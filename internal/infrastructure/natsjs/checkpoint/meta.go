@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/bits"
 	"strconv"
 	"time"
 
@@ -22,12 +23,39 @@ const (
 	headerLimitsHash        = "Checkpoint-Limits-Hash"
 	headerRulesHash         = "Checkpoint-Rules-Hash"
 	headerPartition         = "Checkpoint-Partition"
-	uint16Bits              = 16
-	uint32Bits              = 32
-	uint8Bits               = 8
 )
 
 var errBadHeader = errors.New("checkpoint meta header does not parse")
+
+type unsignedInteger interface {
+	~uint8 | ~uint16 | ~uint32 | ~uint64
+}
+
+func number[T unsignedInteger](name string, at func(*processing.CheckpointMeta) *T) headerField {
+	return headerField{
+		name: name,
+		bits: bits.Len64(uint64(^T(0))),
+		load: func(m *processing.CheckpointMeta) uint64 {
+			return uint64(*at(m))
+		},
+		store: func(m *processing.CheckpointMeta, v uint64) {
+			*at(m) = T(v)
+		},
+	}
+}
+
+func instant(name string, at func(*processing.CheckpointMeta) *time.Time) headerField {
+	return headerField{
+		name: name,
+		bits: uintBits,
+		load: func(m *processing.CheckpointMeta) uint64 {
+			return unixNanos(*at(m))
+		},
+		store: func(m *processing.CheckpointMeta, v uint64) {
+			*at(m) = unixTime(v)
+		},
+	}
+}
 
 type headerField struct {
 	name  string
@@ -37,96 +65,33 @@ type headerField struct {
 }
 
 var headerFields = []headerField{
-	{
-		name: headerPartition,
-		bits: uint16Bits,
-		load: func(m *processing.CheckpointMeta) uint64 {
-			return uint64(m.Position.Partition)
-		},
-		store: func(m *processing.CheckpointMeta, v uint64) {
-			m.Position.Partition = uint16(v)
-		},
-	},
-	{
-		name: headerPosition,
-		bits: uintBits,
-		load: func(m *processing.CheckpointMeta) uint64 {
-			return m.Position.Sequence
-		},
-		store: func(m *processing.CheckpointMeta, v uint64) {
-			m.Position.Sequence = v
-		},
-	},
-	{
-		name: headerReceivedAt,
-		bits: uintBits,
-		load: func(m *processing.CheckpointMeta) uint64 {
-			return unixNanos(m.ReceivedAt)
-		},
-		store: func(m *processing.CheckpointMeta, v uint64) {
-			m.ReceivedAt = unixTime(v)
-		},
-	},
-	{
-		name: headerStreamCreated,
-		bits: uintBits,
-		load: func(m *processing.CheckpointMeta) uint64 {
-			return unixNanos(m.StreamCreated)
-		},
-		store: func(m *processing.CheckpointMeta, v uint64) {
-			m.StreamCreated = unixTime(v)
-		},
-	},
-	{
-		name: headerEpoch,
-		bits: uintBits,
-		load: func(m *processing.CheckpointMeta) uint64 {
-			return m.Epoch
-		},
-		store: func(m *processing.CheckpointMeta, v uint64) {
-			m.Epoch = v
-		},
-	},
-	{
-		name: headerCheckpointVersion,
-		bits: uint32Bits,
-		load: func(m *processing.CheckpointMeta) uint64 {
-			return uint64(m.CheckpointVersion)
-		},
-		store: func(m *processing.CheckpointMeta, v uint64) {
-			m.CheckpointVersion = uint32(v)
-		},
-	},
-	{
-		name: headerRecordVersion,
-		bits: uint8Bits,
-		load: func(m *processing.CheckpointMeta) uint64 {
-			return uint64(m.RecordVersion)
-		},
-		store: func(m *processing.CheckpointMeta, v uint64) {
-			m.RecordVersion = uint8(v)
-		},
-	},
-	{
-		name: headerLimitsHash,
-		bits: uintBits,
-		load: func(m *processing.CheckpointMeta) uint64 {
-			return m.LimitsHash
-		},
-		store: func(m *processing.CheckpointMeta, v uint64) {
-			m.LimitsHash = v
-		},
-	},
-	{
-		name: headerRulesHash,
-		bits: uint32Bits,
-		load: func(m *processing.CheckpointMeta) uint64 {
-			return uint64(m.RulesHash)
-		},
-		store: func(m *processing.CheckpointMeta, v uint64) {
-			m.RulesHash = uint32(v)
-		},
-	},
+	number(headerPartition, func(m *processing.CheckpointMeta) *uint16 {
+		return &m.Position.Partition
+	}),
+	number(headerPosition, func(m *processing.CheckpointMeta) *uint64 {
+		return &m.Position.Sequence
+	}),
+	instant(headerReceivedAt, func(m *processing.CheckpointMeta) *time.Time {
+		return &m.ReceivedAt
+	}),
+	instant(headerStreamCreated, func(m *processing.CheckpointMeta) *time.Time {
+		return &m.StreamCreated
+	}),
+	number(headerEpoch, func(m *processing.CheckpointMeta) *uint64 {
+		return &m.Epoch
+	}),
+	number(headerCheckpointVersion, func(m *processing.CheckpointMeta) *uint32 {
+		return &m.CheckpointVersion
+	}),
+	number(headerRecordVersion, func(m *processing.CheckpointMeta) *uint8 {
+		return &m.RecordVersion
+	}),
+	number(headerLimitsHash, func(m *processing.CheckpointMeta) *uint64 {
+		return &m.LimitsHash
+	}),
+	number(headerRulesHash, func(m *processing.CheckpointMeta) *uint32 {
+		return &m.RulesHash
+	}),
 }
 
 func encodeMeta(meta *processing.CheckpointMeta) nats.Header {
