@@ -112,15 +112,17 @@ func newPartitionUnit(
 ) *partitionUnit {
 	stopped := make(chan struct{})
 	return &partitionUnit{
-		config:         cfg,
-		source:         source,
-		graph:          graph,
-		phases:         phases,
-		logger:         logger,
-		clock:          systemClock{},
-		label:          partitionLabel(cfg.Partition),
-		stopped:        stopped,
-		closeStopped:   sync.OnceFunc(func() { close(stopped) }),
+		config:  cfg,
+		source:  source,
+		graph:   graph,
+		phases:  phases,
+		logger:  logger,
+		clock:   systemClock{},
+		label:   partitionLabel(cfg.Partition),
+		stopped: stopped,
+		closeStopped: sync.OnceFunc(func() {
+			close(stopped)
+		}),
 		cancelRenew:    func() {},
 		cancelPipeline: func() {},
 		cancelCatchUp:  func() {},
