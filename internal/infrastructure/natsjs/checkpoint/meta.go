@@ -95,9 +95,11 @@ var headerFields = []headerField{
 }
 
 func encodeMeta(meta *processing.CheckpointMeta) nats.Header {
-	headers := nats.Header{}
-	for _, field := range headerFields {
-		headers.Set(field.name, strconv.FormatUint(field.load(meta), decimal))
+	headers := make(nats.Header, len(headerFields))
+	values := make([]string, len(headerFields))
+	for index, field := range headerFields {
+		values[index] = strconv.FormatUint(field.load(meta), decimal)
+		headers[field.name] = values[index : index+1 : index+1]
 	}
 	return headers
 }
