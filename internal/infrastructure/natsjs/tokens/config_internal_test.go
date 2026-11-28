@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/samber/lo"
 )
 
 const (
@@ -15,19 +16,50 @@ const (
 	threeReplicas = 3
 )
 
+var serverFilledFields = []string{"Name", "Description", "MaxConsumers", "ConsumerLimits", "Metadata", "Template"}
+
 func TestEveryStreamConfigFieldHasAClass(t *testing.T) {
-	var got []string
+	desired := desiredConfig(threeReplicas)
 	for field := range reflect.TypeFor[jetstream.StreamConfig]().Fields() {
-		got = append(got, field.Name)
+		t.Run(field.Name, func(t *testing.T) {
+			actual := desiredConfig(threeReplicas)
+			changeField(t, reflect.ValueOf(&actual).Elem().FieldByIndex(field.Index))
+			verdict := checkConfig(&desired, &actual)
+
+			want := []string{field.Name}
+			if slices.Contains(serverFilledFields, field.Name) {
+				want = nil
+			}
+			if diff := cmp.Diff(want, verdict.notes()); diff != "" {
+				t.Errorf("a change of %s must be reported under its own name in exactly one class, "+
+					"or the field must be listed as server-filled (-want +got):\n%s", field.Name, diff)
+			}
+		})
 	}
-	var classified []string
-	for _, field := range configFields {
-		classified = append(classified, field.name)
-	}
-	slices.Sort(got)
-	slices.Sort(classified)
-	if diff := cmp.Diff(got, classified); diff != "" {
-		t.Errorf("every StreamConfig field must stand in exactly one class (-nats.go +configFields):\n%s", diff)
+}
+
+func changeField(t *testing.T, value reflect.Value) {
+	t.Helper()
+	switch value.Kind() {
+	case reflect.Bool:
+		value.SetBool(!value.Bool())
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		value.SetInt(lo.Ternary[int64](value.IsZero(), 1, 0))
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		value.SetUint(lo.Ternary[uint64](value.IsZero(), 1, 0))
+	case reflect.String:
+		value.SetString(value.String() + "changed")
+	case reflect.Slice:
+		value.Set(reflect.MakeSlice(value.Type(), 1, 1))
+	case reflect.Pointer:
+		value.Set(reflect.New(value.Type().Elem()))
+	case reflect.Map:
+		value.Set(reflect.MakeMapWithSize(value.Type(), 1))
+		value.SetMapIndex(reflect.Zero(value.Type().Key()), reflect.Zero(value.Type().Elem()))
+	case reflect.Struct:
+		value.Set(reflect.Zero(value.Type()))
+	default:
+		t.Fatalf("no way to change a %s field", value.Kind())
 	}
 }
 

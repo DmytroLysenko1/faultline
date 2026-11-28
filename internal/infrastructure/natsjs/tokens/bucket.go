@@ -106,19 +106,19 @@ func readBack(ctx context.Context, js jetstream.JetStream) error {
 func repaired(actual *jetstream.StreamConfig, replicas int) jetstream.StreamConfig {
 	update := *actual
 	want := desiredConfig(max(actual.Replicas, replicas))
+	verdict := checkConfig(&want, actual)
 	target := reflect.ValueOf(&update).Elem()
 	source := reflect.ValueOf(&want).Elem()
-	for _, field := range configFields {
-		if field.repairable() && field.differs(&want, actual) {
-			target.FieldByName(field.name).Set(source.FieldByName(field.name))
-		}
-	}
+	copyFields(target, source, verdict.byClass[classBlocksReading])
+	copyFields(target, source, verdict.byClass[classStrict])
 	update.Replicas = want.Replicas
 	return update
 }
 
-func (f configField) repairable() bool {
-	return f.class == classBlocksReading || f.class == classStrict
+func copyFields(target, source reflect.Value, names []string) {
+	for _, name := range names {
+		target.FieldByName(name).Set(source.FieldByName(name))
+	}
 }
 
 func readConfig(ctx context.Context, js jetstream.JetStream) (*jetstream.StreamConfig, error) {
