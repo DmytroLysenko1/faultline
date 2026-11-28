@@ -42,30 +42,52 @@ func (c *Conn) Publisher(topology Topology) (*Publisher, error) {
 }
 
 func (p *Publisher) Publish(ctx context.Context, partition uint16, data []byte, msgID string) (bool, error) {
-	if int(partition) >= len(p.Subjects) || int(partition) >= len(p.Streams) {
-		return false, &PublishError{
-			Reason: ReasonUnexpected,
-			Cause:  fmt.Errorf("%w: %d of %d", ErrUnknownPartition, partition, len(p.Subjects)),
-		}
+	if !p.knows(partition) {
+		return false, p.unknownPartition(partition)
 	}
-	message := &nats.Msg{
+	ack, err := p.JetStream.PublishMsg(ctx, p.message(partition, data), p.options(partition, msgID)...)
+	if err != nil {
+		return false, Classify(err)
+	}
+	if err := p.acknowledgedByOwnStream(partition, ack.Stream); err != nil {
+		return false, err
+	}
+	return ack.Duplicate, nil
+}
+
+func (p *Publisher) knows(partition uint16) bool {
+	return int(partition) < len(p.Subjects) && int(partition) < len(p.Streams)
+}
+
+func (p *Publisher) unknownPartition(partition uint16) error {
+	return &PublishError{
+		Reason: ReasonUnexpected,
+		Cause:  fmt.Errorf("%w: %d of %d", ErrUnknownPartition, partition, len(p.Subjects)),
+	}
+}
+
+func (p *Publisher) message(partition uint16, data []byte) *nats.Msg {
+	return &nats.Msg{
 		Subject: p.Subjects[partition],
 		Data:    data,
 	}
-	ack, err := p.JetStream.PublishMsg(ctx, message,
+}
+
+func (p *Publisher) options(partition uint16, msgID string) []jetstream.PublishOpt {
+	return []jetstream.PublishOpt{
 		jetstream.WithMsgID(msgID),
 		jetstream.WithExpectStream(p.Streams[partition]),
 		jetstream.WithRetryAttempts(publishRetries),
 		jetstream.WithRetryWait(publishRetryWait),
-	)
-	if err != nil {
-		return false, Classify(err)
 	}
-	if ack.Stream != p.Streams[partition] {
-		return false, &PublishError{
-			Reason: ReasonStreamMismatch,
-			Cause:  fmt.Errorf("%w: acknowledged by %q, want %q", errForeignAck, ack.Stream, p.Streams[partition]),
-		}
+}
+
+func (p *Publisher) acknowledgedByOwnStream(partition uint16, stream string) error {
+	if stream == p.Streams[partition] {
+		return nil
 	}
-	return ack.Duplicate, nil
+	return &PublishError{
+		Reason: ReasonStreamMismatch,
+		Cause:  fmt.Errorf("%w: acknowledged by %q, want %q", errForeignAck, stream, p.Streams[partition]),
+	}
 }

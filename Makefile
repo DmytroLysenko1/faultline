@@ -165,8 +165,8 @@ KILL_NAMES := TestAKilledProcessorRestartsToTheSameGraphAsAnUninterruptedRun Tes
 	TestALeaseLostWhileServingStopsWithoutRelease
 KILL_STRESS_POINTS := 10
 KILL_STRESS_TIMEOUT := 45m
-CONN_FLOOD_TESTS := ^(TestAConnectionFloodDoesNotDisturbAConnectedClient|TestALegitimateClientReconnectsDuringAConnectionFlood)$$
-CONN_FLOOD_TIMEOUT := 5m
+CONN_FLOOD_TESTS := ^(TestAConnectionFloodDoesNotDisturbAConnectedClient|TestALegitimateClientReconnectsDuringAConnectionFlood|TestARefusedFloodStaysWithinTheConnectionsBudget)$$
+CONN_FLOOD_TIMEOUT := 10m
 empty :=
 space := $(empty) $(empty)
 SHUTDOWN_NAMES := TestAServedStackStopsInReverseOnASignal TestRollbackGetsTheFullBudgetAfterASignal \

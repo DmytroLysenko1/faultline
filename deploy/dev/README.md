@@ -143,6 +143,9 @@ The skeleton runs one `faultline all` pod (the image entrypoint) and one NATS po
 | `msg ∈ {lifecycle.stop_failed, lease.lost} ∧ followup=true` (Warn) | ticket | a stop failure or a lease loss next to an incident that already paged: one page, one ticket for the leak; ship this rule together with the page rule |
 | Warn `otlp.export.overloaded` | ticket | the stream is full or the journal is slow: senders get `RESOURCE_EXHAUSTED` with `RetryInfo` |
 | Warn `lifecycle.still_waiting{state=connecting}` or `{state=waiting_streams}` lasting minutes | ticket | NATS is down or JetStream is out of storage |
+| Warn `otlp.admission.rejected` | none, see runbook | a retryable refusal before the body is decoded: [Refusals with `RESOURCE_EXHAUSTED`](#refusals-with-resource_exhausted) |
+| Warn `otlp.export.too_slow` | none, see runbook | a body not delivered within the 15 s hold limit, the client retries: [Refusals with `RESOURCE_EXHAUSTED`](#refusals-with-resource_exhausted), row `slots` |
+| Warn `otlp.connections.refused` | none, see runbook | a new connection closed at accept, the gRPC client retries: [`otlp.connections.refused`](#otlpconnectionsrefused) |
 | Warn `lifecycle.forced_stop` | none | a normal outcome: a server closed by force whose goroutine exited, or unflushed tracing |
 
 A late Error `lease.lost` can arrive up to about 10 s after the partition stopped (the layers above it stop first); it is the same incident, no extra rule.
@@ -163,7 +166,7 @@ SIGTERM stops the layers in reverse: OTLP, journal, the partition (drain, final 
 
 ### Memory of `all`
 
-The process refuses to start (code 2) when its worst case does not fit 0.85 × `GOMEMLIMIT` (1 632 MiB → 1 387.2 MiB). At the defaults `all` needs 1 340.1 MiB: OTLP requests 440.0, pairing, graph and traffic 402.1 (sketch arena 2 Mi entries), API responses 256.0, feed credit, pull and the message held 88.0, records waiting for PubAck 60.0, `Apply` 27.8, snapshots 23.5, OTLP connections 20.3 (4 connections, the flood of refused requests measured on them included), publish buffer 8.0, NATS connections 7.0, checkpoint 6.2, token directory 0.8 (two snapshots of 1 024 grants), admission tokens 0.4. Headroom is 47.1 MiB. Self-tracing (`SELF_TRACING_ENDPOINT`) takes about 2 MiB of it; the next ingest slices take theirs from the 11.1 MiB above the 36 MiB floor that `TestTheAllHeadroomIsPinned` keeps.
+The process refuses to start (code 2) when its worst case does not fit 0.85 × `GOMEMLIMIT` (1 632 MiB → 1 387.2 MiB). At the defaults `all` needs 1 340.1 MiB: OTLP requests 440.0, pairing, graph and traffic 402.1 (sketch arena 2 Mi entries), API responses 256.0, feed credit, pull and the message held 88.0, records waiting for PubAck 60.0, `Apply` 27.8, snapshots 23.5, OTLP connections 20.3 (4 connections, the flood of refused requests measured on them included), publish buffer 8.0, NATS connections 7.0, checkpoint 6.2, token directory 0.8 (two snapshots of 1 024 grants), admission tokens 0.4. Headroom is 47.1 MiB. Self-tracing (`SELF_TRACING_ENDPOINT`) takes about 2 MiB of it; the next ingest slices take theirs from the 11.1 MiB above the 36 MiB floor that `TestTheAllHeadroomIsPinned` keeps. An `ingester` at the default 64 connections needs 655.3 MiB: its `GOMEMLIMIT` is at least 771 MiB. Limits of OTLP ingest: [OTLP ingest limits](#otlp-ingest-limits).
 
 Raising `SKETCH_MAX_ENTRIES` or `PAIRING_MAX_PENDING` needs a larger `GOMEMLIMIT` (and the pod memory limit with it). A subject (a service or an edge) takes arena entries in proportion to its call rate: about 700 at 4 calls/s, 2 082 at 16 calls/s and 3 584 at saturation (64 calls/s and above: 7 live windows of a 512-entry block). The 2 Mi arena holds about 2 900 subjects at 4 calls/s and about 585 at saturation without losing a sample; beyond that the arena collapses buckets and then drops samples (`sketch.dropped_samples` in `pipeline.stats`). The graph limits (10 000 services, 50 000 edges) are not an arena size: at saturation they need about 1.6 GiB of arena. Step 11 sizes the processor arena from the measured entries per subject. The hint printed for a wrong `SKETCH_MAX_ENTRIES` names the processor default 8388608, not the `all` default 2097152 (known).
 
@@ -176,6 +179,51 @@ Raising `SKETCH_MAX_ENTRIES` or `PAIRING_MAX_PENDING` needs a larger `GOMEMLIMIT
 ### Upgrading from the image before the `all` defaults changed
 
 A checkpoint written by `all` with the earlier defaults (`TOMBSTONE_TTL=1m`, `SKETCH_MAX_ENTRIES=8388608`) does not restore with the new ones: the start logs Error `checkpoint.restore_failed` with a hint. Set the hinted `CHECKPOINT_RECOVERY=discard:p0:…` once, let the pod start with an empty graph, then remove the variable. Going back to the old values is not an option at the default `GOMEMLIMIT`: the 8 Mi arena does not fit the budget.
+
+## OTLP ingest limits
+
+One ingester instance (`all` or `ingester`) admits at most 10 requests at a time (request slots), spends at most `INGEST_MAX_REQUESTS_PER_SEC` requests per second and keeps at most `OTLP_GRPC_MAX_CONNECTIONS` gRPC connections open. The slot, the share and the rate are decided after the token is accepted and before the body is decoded; a refused request gets `RESOURCE_EXHAUSTED` with `RetryInfo` 1 s and holds no memory.
+
+| Variable | Default | Range | Why |
+|---|---|---|---|
+| `INGEST_MAX_REQUESTS_PER_SEC` | 2 000 | 1 … 100 000 | caps the NATS dedup map: ≤ 2 000 × 300 × 153 B ≈ 92 MB per NATS replica for each ingester instance; one token spends at most `R / n` of it (`n` as in Rate below) |
+| `OTLP_GRPC_MAX_CONNECTIONS` | `ingester` 64, `all` 4 | 1 … 1 024 | each connection and the flood of refused requests on it is part of the memory budget: `L × (80 KiB + 2 MiB) + 12 MiB` (20.3 MiB at 4, 145.0 MiB at 64); the start fails (code 2) when the budget does not fit |
+
+`GOMEMLIMIT` of `all` is 1 632 MiB (the default and the skeleton); with 4 connections the headroom is 47.1 MiB. An `ingester` at 64 connections needs 655.3 MiB, so its `GOMEMLIMIT` is at least 771 MiB (655.3 / 0.85).
+
+### What a token is guaranteed
+
+- **Slots.** A token holds at most `share = max(2, ⌈10 / waiting tokens⌉)` slots. `waiting tokens` are the tokens with a slot or a request in the last 10 s, and the tokens refused for `share` or `slots` in the last 60 s (`WaitingTokenWindow`: the 15 s slot hold limit plus the longest Collector retry pause, 45 s). A token refused once therefore keeps the share of the others reduced for up to 60 s, even if it never comes back. `active_tokens` in `pipeline.stats` counts these entries; a token leaves it when it holds no slot, has been quiet for 10 s and its 60 s wait is over.
+- **Rate.** The per-token bucket refills at `R / n` per second, where `n` is the number of tokens with a slot or a request in the last 10 s; a token kept in `active_tokens` only by its 60 s wait (refused for `share` or `slots`, then quiet for 10 s) does not count, so `n ≤ active_tokens` and a token gets at least `R / active_tokens`. The instance bucket refills at `R`. A refused request spends nothing. `n` itself is not in `pipeline.stats`.
+- **Many tokens.** The minimum share is 2, so 5 tokens that each hold 2 slots fill all 10 and a 6th is refused with `slots` until one of them releases; if their bodies stall, only the 15 s hold limit frees them. With more than a few busy tokens per instance, add ingester replicas.
+- **Slow body.** A slot is held for at most 15 s from the moment it is taken until the body is decoded; then the request is cancelled and the client sees `CANCELLED` (retryable). The connection and the other streams on it stay up. `AcceptBatch` adds at most `PUBLISH_TIMEOUT` (2 s) after that.
+- **Body size against round trip.** Before a slot is taken a stream is held to a 64 KiB window; while the body is decoded the window grows to the message size, bounded by the 40 MiB connection window. A body that is not delivered in 15 s is cancelled, and a retry does not help: a 4 MiB body needs one round trip (the window update after the first 64 KiB) and the answer one more, also with 10 such bodies on one connection. Measured on loopback with only the server's writes delayed (no bandwidth limit, no TCP slow start): one 4 MiB export takes 2.0 s at a 1 s round trip and 4.0 s at 2 s. So the 15 s hold limit cuts a 4 MiB body at a round trip of about 15 s, and the default Collector exporter timeout of 5 s cuts the whole call earlier, at about 2.5 s. On a slow link the transfer time of the body adds to this: 4 MiB at 10 Mbit/s is about 3.4 s.
+- **Connections.** When the limit is reached, a new connection evicts, in this order: a connection that never authenticated (the oldest); a connection whose mark lapsed (60 s without an authenticated request); a fresh connection of the token that holds the most of them, if it holds more than `connShare = max(1, ⌊L / (T + 1)⌋)` (`T` is the number of tokens with a fresh mark; on a tie the token whose earliest fresh connection is younger yields). If there is nobody to evict the new connection is closed and the gRPC client retries with its own backoff. A token always keeps at least `⌊L / (T + 1)⌋` connections open; **which replica's** connection is dropped rotates, so no replica of a token is safe. At two tokens and `all` (L = 4) that is one connection per token.
+- **Replicas of one token.** Keep the replicas per token at or below `⌊L / (T + 1)⌋`; with more, either give each Collector replica its own token or put a Collector-gateway in front. With more than 4 Collectors in front of `all` use a Collector-gateway: `all` has 4 connections.
+- **Connection flood.** A client that needs `t_first` (the delay before its first accepted stream, 20 ms in the measurement) is not admitted when new connections arrive faster than `λ_max = L / t_first`: 200 connections/s for `all` (L = 4), 3 200 for `ingester` (L = 64).
+
+### Refusals with `RESOURCE_EXHAUSTED`
+
+What you see: Warn `otlp.admission.rejected{reason, token_id, peer, suppressed_requests}` and, for `share` and `slots`, `top_holder_id` and `top_holder_held`. One line per `reason` per 10 s; `suppressed_requests` counts the others. The same run in `pipeline.stats`: `admission{in_use, active_tokens, admitted, rejected{share, slots, rate}, too_slow}`. A stream-full refusal of the journal is another event, Warn `otlp.export.overloaded` (see Alerts above).
+
+| `reason` | Meaning | What to do |
+|---|---|---|
+| `share` | the token holds its share of the 10 slots (`token_id`) while others wait | normal for a chatty client; it retries after 2.5–7.5 s (Collector backoff). If `active_tokens` is high and `rejected.share` keeps growing at `in_use` below 10, a token refused earlier holds the share of the others for up to 60 s |
+| `slots` | all 10 slots are held; `top_holder_id` holds `top_holder_held` of them | a slow body: look for Warn `otlp.export.too_slow{token_id, peer, suppressed_requests}` and `too_slow` in `pipeline.stats`; the holder is cut after 15 s. A holder with fast bodies means the instance is too small: add ingester replicas |
+| `rate` | the token bucket (`R / n`, `n ≤ active_tokens`, see Rate above) or the instance bucket (`R`) is empty; the log and `pipeline.stats` count both as `rate` and do not tell them apart, and `n` is not in `pipeline.stats` (judge by the instance-wide rate, `admitted` per second against `R`: near `R` means the instance bucket, far below `R` means the token in the Warn's `token_id` spent its own bucket) | one SDK sending single-span requests: have it batch, or put a Collector in front. Many tokens each at their share: raise `INGEST_MAX_REQUESTS_PER_SEC` (and size NATS by the dedup map above) or add replicas. A rate refusal does not mark the token as waiting |
+
+Numbers to look at: `admission.in_use` against 10, `admission.active_tokens`, the three `rejected` counters, `too_slow`. Data is not lost: every refusal is retryable and happens before the body is decoded.
+
+### `otlp.connections.refused`
+
+What you see: Warn `otlp.connections.refused{peer, open, max_connections, suppressed_connections}`, at most one per 10 s. A new connection was closed at accept because the limit is full and nobody could be evicted: every open connection is fresh and its token holds no more than its `connShare`. In `pipeline.stats` `connections{open, accepted, evicted_unauthenticated, evicted_lapsed, evicted_over_share, refused}`.
+
+| Counter | Meaning | What to do |
+|---|---|---|
+| `refused` grows, `open` equals `max_connections` | more tokens than connections (`connShare` is 1): the (L + 1)-th token waits until another mark lapses (60 s without an authenticated request) | fewer tokens per ingester, more ingester replicas, or a larger `OTLP_GRPC_MAX_CONNECTIONS` (the budget is checked at start) |
+| `evicted_unauthenticated` grows | clients without a token, or with a refused one, open connections and are closed in favour of newcomers | normal under a connection flood; the authenticated connections within their share are not touched. If a legitimate client is stuck, compare the rate with `λ_max` |
+| `evicted_lapsed` grows | connections whose mark lapsed (no authenticated request for 60 s) are replaced by newcomers | normal; an idle Collector reconnects |
+| `evicted_over_share` grows | a token with more than `connShare` connections is being cut back for a newcomer: its replicas reconnect, requests on them get `UNAVAILABLE` and are retried (the journal dedups) | too many replicas per token: one token per Collector replica, or a Collector-gateway |
 
 ## Tokens
 

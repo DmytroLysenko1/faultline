@@ -67,7 +67,7 @@
                record.Encode(тенант, партиция, спаны, метка писателя) → PublishAsync(Msg-Id, Expect-Stream)
                слот декодирования свободен сразу после кодирования; ожидание подтверждений — из бюджета байтов (D-27)
                все PubAck / Duplicate ≤ min(publish_timeout, остаток дедлайна − 100 ms) → nil → OK
-               10077 «maximum bytes exceeded» → ErrOverloaded → RESOURCE_EXHAUSTED + RetryInfo (с разбросом)
+               10077 «maximum bytes exceeded» → ErrOverloaded → RESOURCE_EXHAUSTED + RetryInfo 1 s (разброс даёт backoff клиента)
                таймаут / нет ответа / разрыв / прочее → ErrUnavailable → UNAVAILABLE
 [3b] interfaces/otlp/otlphttp: POST /v1/traces (4318) ── тот же порядок до чтения тела → 200 / 429 / 503 / 401 / 413
 
@@ -575,9 +575,9 @@ OK на `Export` отдаётся **только** после того, как `
 
 | Источник | Ошибка → sentinel порта | Код клиенту |
 |---|---|---|
-| стрим тенанта полон | 10077 «maximum bytes exceeded» → `ingest.ErrOverloaded` | `RESOURCE_EXHAUSTED` + `RetryInfo` (1 … 5 s, разброс, ниже) |
-| [3b] слоты приёма экземпляра заняты (D-18) | тап, до создания потока | `RESOURCE_EXHAUSTED` + `RetryInfo` (1 … 5 s, разброс, ниже) |
-| [3b] бюджет запросов/с экземпляра исчерпан (D-21) | тап, до создания потока | `RESOURCE_EXHAUSTED` + `RetryInfo` (1 … 5 s, разброс, ниже) |
+| стрим тенанта полон | 10077 «maximum bytes exceeded» → `ingest.ErrOverloaded` | `RESOURCE_EXHAUSTED` + `RetryInfo` 1 s |
+| [3b] слоты приёма экземпляра заняты (D-18) или доля токена исчерпана | обработчик после аутентификации, до декодирования | `RESOURCE_EXHAUSTED` + `RetryInfo` 1 s; разброс даёт backoff клиента (2,5–7,5 s). **Отступление**: разброс `RetryInfo` ред. 3 отменён |
+| [3b] бюджет запросов/с экземпляра или токена исчерпан (D-21) | обработчик после аутентификации, до декодирования | `RESOURCE_EXHAUSTED` + `RetryInfo` 1 s; разброс даёт backoff клиента (2,5–7,5 s) |
 | NATS недоступен, нет кворума, выборы, разрыв, сбой хранилища, нет ресурсов, дубль в полёте, неизвестное | `natsjs.classify` → `ingest.ErrUnavailable` (с причиной) | `UNAVAILABLE` — **не** `INTERNAL`: исход неизвестен, повтор безопасен по дедупу, а `INTERNAL` клиент OTLP не повторяет и выбросил бы данные |
 | запись > `MaxRecordBytes` или > `max_payload` | `ingest.ErrBatchTooLarge` | `INVALID_ARGUMENT` |
 | дедлайн или отмена клиента | ошибка ctx | `DEADLINE_EXCEEDED` / `CANCELLED` |
@@ -623,30 +623,30 @@ waitCtx := WithTimeout(ctx, min(publish_timeout (2 s), remaining − publish_res
 
 Разделы ниже — дизайн шага 3b (D-25): реализуется сразу после шага 3, без линии отсечения. Ред. 3 меняет в них только то, что вытекает из решений 12.11: справедливая доля слотов по токену (ревью osmani), тенант токена = метка записи (D-3').
 
-**Справедливая доля слотов (ревью osmani, второй круг).** 10 слотов и бюджет запросов/с — общие на экземпляр: один болтливый Collector забирает всё. Тап учитывает занятые слоты по id токена: один токен — не больше `max(2, ⌈слоты / активные токены⌉)` слотов (простая справедливая очередь без ожидания: сверх доли — `RESOURCE_EXHAUSTED`), счётчики отказов с меткой id токена (≤ 1 024 — кардинальность ограничена). Балансировку долгих HTTP/2-соединений между экземплярами ингестера даёт `MaxConnectionAge` 5 min (README).
+**Справедливая доля слотов (ревью osmani, второй круг).** 10 слотов и бюджет запросов/с — общие на экземпляр: один болтливый Collector забирает всё. Слоты по id токена учитывает обработчик (`admission.Gate.Enter` после `enforce`, не тап): один токен — не больше `max(2, ⌈слоты / активные токены⌉)` слотов (простая справедливая очередь без ожидания: сверх доли — `RESOURCE_EXHAUSTED`). `active` — токены со слотом или запросом за 10 s, плюс отказанные по доле или слотам за последние 60 s (окно ждущих). Счётчики отказов — итоги по причинам (`admission.rejected{share,slots,rate}`); id нарушителя и держателя — в Warn `otlp.admission.rejected` (**отступление**: счётчиков с меткой id токена нет). Балансировку долгих HTTP/2-соединений между экземплярами ингестера даёт `MaxConnectionAge` 5 min (README).
 
 ### Слоты приёма вместо одного соединения (D-18)
 
-Ред. 1 держала границу «≤ 10 запросов в полёте» на `MaxConnections = 1` (`otlp.go:14`, `LimitListener(1)`, `server.go:27`). В проде Collector'ов много (DaemonSet, gateway): все, кроме одного, висят в backlog листенера до `MaxConnectionAge` 5 min, а любой клиент без токена держит единственный слот, переподключаясь (ревью osmani и pstack). Решение — граница по запросам, а не по соединениям:
+Ред. 1 держала границу «≤ 10 запросов в полёте» на одном соединении (`LimitListener(1)`); с 3b-2 лимит соединений — `connlimit.Listener`, по роли. В проде Collector'ов много (DaemonSet, gateway): все, кроме одного, висят в backlog листенера до `MaxConnectionAge` 5 min, а любой клиент без токена держит единственный слот, переподключаясь (ревью osmani и pstack). Решение — граница по запросам, а не по соединениям:
 - `otlp.admission`: 10 слотов на экземпляр (`semaphore.Weighted`, вес слота = `MaxRecvMsgBytes × ExportHeapRatio`, то есть бюджет памяти I5 прежний: 10 × 44 MiB);
-- тап берёт слот `TryAcquire` **до** создания потока и до аутентификации: нет слота — `RESOURCE_EXHAUSTED` + `RetryInfo` без расхода кучи;
-- слот освобождается в `stats.Handler.HandleRPC(*stats.End)` — он вызывается для каждого RPC, прошедшего тап, включая упавшие при декодировании (до интерсепторов). Связь тапа и `stats.Handler` — значение в ctx по **неэкспортируемому ключу внутри пакета `otlp`** (разрешено CLAUDE.md как деталь реализации адаптера; наружу пакета не выходит). **ПРОВЕРИТЬ В СРЕЗЕ 4** (`TestEveryAdmittedRPCReleasesItsSlot`: декодирование упало, клиент отменил, паника, успех — счётчик слотов вернулся к 10);
-- после этого `MaxConnections` поднимается до 64 без изменения бюджета памяти (соединение без потоков стоит ≈ 64 KiB буферов HTTP/2 — 4 MiB на 64 соединения, строка бюджета).
+- слот берёт обработчик после аутентификации (`enforce`) и до `decode`, одной операцией `Gate.Enter`: нет слота или доля токена исчерпана — `RESOURCE_EXHAUSTED` + `RetryInfo` 1 s без расхода кучи. Окно потока HTTP/2 — 64 KiB, окно соединения — 40 MiB; тело, не дошедшее за срок удержания слота 15 s, отменяется (`CANCELLED`);
+- слот освобождается `defer release()` того же обработчика на любом выходе (успех, ошибка `decode`, ошибка `AcceptBatch`, отмена клиентом, срок удержания, паника), не `stats.Handler` (проба П3: `End` приходит не на каждый RPC). Тест — `TestEveryAdmittedRPCReleasesItsSlot` (декодирование упало, клиент отменил, паника, успех — счётчик слотов вернулся к 10);
+- лимит соединений — `OTLP_GRPC_MAX_CONNECTIONS`: `ingester` 64, `all` 4. Вклад соединений в бюджет — по замеру потока отказов, `L × (80 KiB + 2 MiB) + 12 MiB` (145,0 MiB при L 64; 20,3 MiB при L 4), а не «≈ 64 KiB на соединение»; `GOMEMLIMIT` `all` по умолчанию 1632 MiB, ингестеру — не меньше 771 MiB.
 
 Цена: 0,5 дня; входит в шаг (D-24). Слоты общие для gRPC и OTLP/HTTP — граница памяти одна на экземпляр.
 
 ### Бюджет запросов в секунду (D-21)
 
-Карта дедупа сервера стоит ≈ 153 B кучи на запись (проба P5 ревью pstack) и живёт окно 5 min. При 512 спанах на запрос и 50 000 событий/с — 29 400 ключей ≈ 4,5 MB; при запросах по 1 спану от SDK без Collector'а ≈ 40 000 запросов/с на один ингестер — 12 млн ключей ≈ 1,8 GB на каждой реплике, OOM пода NATS. Поэтому тап держит token bucket экземпляра `INGEST_MAX_REQUESTS_PER_SEC` (по умолчанию 2 000; карта дедупа ≤ 2 000 × 300 × 153 B ≈ 92 MB на реплику на каждый экземпляр ингестера), превышение — `RESOURCE_EXHAUSTED`. Ред. 3: предел выводится из ёмкости стрима в записях/с (кривая C7), а не задаётся числом наугад — при `ha-strict` одна Raft-группа коммитит меньше 750 записей/с, и тогда реальную границу держат слоты (ревью pstack); бюджет ограничивает карту дедупа в профиле `ha`, где записи/с на порядок выше. Формула размера пода NATS — в README (`Σ лимитов ингестеров × окно × 153 B + 2 × Σ MaxBytes` на диске).
+Карта дедупа сервера стоит ≈ 153 B кучи на запись (проба P5 ревью pstack) и живёт окно 5 min. При 512 спанах на запрос и 50 000 событий/с — 29 400 ключей ≈ 4,5 MB; при запросах по 1 спану от SDK без Collector'а ≈ 40 000 запросов/с на один ингестер — 12 млн ключей ≈ 1,8 GB на каждой реплике, OOM пода NATS. Поэтому обработчик держит два ведра: токена (`R / active`) и экземпляра `INGEST_MAX_REQUESTS_PER_SEC` (по умолчанию 2 000; карта дедупа ≤ 2 000 × 300 × 153 B ≈ 92 MB на реплику на каждый экземпляр ингестера); порядок проверок — доля → слот → ведро токена → ведро экземпляра, жетоны тратит только допущенный запрос; превышение — `RESOURCE_EXHAUSTED`. Предел — фиксированные 2 000 по умолчанию и переменная окружения (**отступление**: ред. 3 выводила его из ёмкости стрима, кривая C7; она остаётся ориентиром для оператора, README). Ориентир: при `ha-strict` одна Raft-группа коммитит меньше 750 записей/с, и тогда реальную границу держат слоты (ревью pstack); бюджет ограничивает карту дедупа в профиле `ha`, где записи/с на порядок выше. Формула размера пода NATS — в README (`Σ лимитов ингестеров × окно × 153 B + 2 × Σ MaxBytes` на диске).
 
 ### OTLP/HTTP (D-14 — входит в шаг)
 
 Второй входной адаптер `interfaces/otlp/otlphttp` поверх того же `ingest.AcceptBatch` (FR-ING-001, FR-ING-005 — `429 + Retry-After`). Отдельный порт `OTLP_HTTP_ADDR` (по умолчанию `127.0.0.1:4318`, стандарт OTLP), `POST /v1/traces`, `Content-Type` `application/x-protobuf` и `application/json`, `Content-Encoding: gzip`.
 
-Порядок — тот же, что у тапа gRPC, и **до чтения тела** (тело не читается, пока хэндлер его не запросил):
-1. слот приёма (`otlp.admission`, общий с gRPC) → иначе `429` + `Retry-After: 1`;
-2. бюджет запросов/с (общий) → иначе `429` + `Retry-After: 1`;
-3. `ingestauth.Authenticate(r.Header.Get("Authorization"))` → `401` / `503` + `Retry-After: 5` (справочник устарел);
+Порядок — тот же, что у gRPC, и **до чтения тела** (тело не читается, пока хэндлер его не запросил): аутентификация → один вызов `Gate.Enter` (доля → слот → ведро токена → ведро экземпляра, общий с gRPC) → чтение тела:
+1. `ingestauth.Authenticate(r.Header.Get("Authorization"))` → `401` / `503` + `Retry-After: 5` (справочник устарел);
+2. `Gate.Enter` → иначе `429` + `Retry-After: 1`;
+3. срок удержания слота 15 s — `http.ResponseController.SetReadDeadline`: это обязанность транспорта (`Gate` срок не держит), у 3b-3 свой тест срока и свой ответ на `AcceptBatch` после срока чтения; на `OTLP_HTTP_ADDR` — свой `connlimit`;
 4. `Content-Length` > 4 MiB → `413` без чтения; тело — `http.MaxBytesReader(4 MiB)` и тот же предел на **распакованное** gzip (иначе gzip-бомба), превышение по ходу чтения → `413`;
 5. protobuf — тот же `decodelimit.Weigher` (вес дерева до декодирования, `MaxDecodedBytes` 32 MiB); у JSON вес заранее не посчитать, поэтому JSON-тело ограничено `MaxJSONBytes` так, чтобы куча декодирования помещалась в слот (`ExportHeapRatio × 4 MiB`): **проба среза 4c** `TestHeldJSONRequestStaysWithinTheSlot` на минимальных спанах задаёт число (гипотеза 1 MiB);
 6. `AcceptBatch` → `200` + `ExportTraceServiceResponse` (с `partial_success`) в формате запроса; `ErrOverloaded` → `429` + `Retry-After: 1`; `ErrUnavailable` и ошибки ctx → `503` + `Retry-After: 1`; `ErrBatchTooLarge` → `413`; паника → `500` (recovery, процесс жив). **Никогда `200` без PubAck** (I13).
@@ -680,9 +680,9 @@ waitCtx := WithTimeout(ctx, min(publish_timeout (2 s), remaining − publish_res
 
 #### Аутентификация до декодирования 4 MiB тела
 
-Унарный интерсептор получает уже декодированный запрос (кодек `decodelimit`, `codec.go:43–63`). Поэтому проверка — в `grpc.InTapHandle(tap)`: выполняется **до создания потока**, получает `Info.Header`, а ошибка со статусом уходит клиенту этим статусом (`go doc google.golang.org/grpc/tap.ServerInHandle`, grpc v1.85.0). Ограничения той же документации: I/O-горутина соединения, не параллельно, блокировать нельзя — `Authenticate` работает только со снимком в памяти (бюджет ≤ 2 µs, 0 аллокаций); требование «не блокировать» записано в контракте порта `authenticator`. Заголовок `authorization` разбирает `ingestauth` целиком (`Bearer ` + токен; все причины — `missing`, `malformed`, `unknown`, `mismatch`, `tenant` — в одном модуле; ревью pocock). Тап в ctx кладёт только слот приёма (неэкспортируемый ключ пакета `otlp`, для его освобождения), значения аутентификации — нет.
+Унарный интерсептор получает уже декодированный запрос (кодек `decodelimit`, `codec.go:43–63`). Поэтому проверка — в `grpc.InTapHandle(tap)`: выполняется **до создания потока**, получает `Info.Header`, а ошибка со статусом уходит клиенту этим статусом (`go doc google.golang.org/grpc/tap.ServerInHandle`, grpc v1.85.0). Ограничения той же документации: I/O-горутина соединения, не параллельно, блокировать нельзя — `Authenticate` работает только со снимком в памяти (бюджет ≤ 2 µs, 0 аллокаций); требование «не блокировать» записано в контракте порта `authenticator`. Заголовок `authorization` разбирает `ingestauth` целиком (`Bearer ` + токен; все причины — `missing`, `malformed`, `unknown`, `mismatch`, `tenant` — в одном модуле; ревью pocock). Тап в ctx кладёт вердикт, `Principal` и `cancel` для сторожа срока удержания (неэкспортируемый ключ пакета `otlp`); слот и сторож — в обработчике, не в тапе.
 
-**3b-1 (как сделано).** `Bearer` разбирает `interfaces/otlp/bearer` (решение 4 дизайна 3b-1; счётчики заголовка — в `otlp.TapStats`), `ingestauth` получает уже токен. Тап **никогда не отказывает**: отказ из `InTapHandle` в grpc v1.85.0 не зовёт `s.cancel()` и держит таймер клиентского `grpc-timeout` до дедлайна. Тап кладёт вердикт под неэкспортируемый ключ и убирает `authorization` из входящей metadata; отказ отдаёт свой `grpc.ServiceDesc` `TraceService/Export` — `enforce(ctx)` до `decode`, кодек на отказе не вызывается (A2). `MaxHeaderListSize` 16 KiB режет большие метаданные в транспорте. Бюджет — время (≈ 0,6 µs), не аллокации: «0 аллокаций» снято. `MaxConnections = 1` до 3b-2.
+**3b-1 (как сделано).** `Bearer` разбирает `interfaces/otlp/bearer` (решение 4 дизайна 3b-1; счётчики заголовка — в `otlp.TapStats`), `ingestauth` получает уже токен. Тап **никогда не отказывает**: отказ из `InTapHandle` в grpc v1.85.0 не зовёт `s.cancel()` и держит таймер клиентского `grpc-timeout` до дедлайна. Тап кладёт вердикт под неэкспортируемый ключ и убирает `authorization` из входящей metadata; отказ отдаёт свой `grpc.ServiceDesc` `TraceService/Export` — `enforce(ctx)` до `decode`, кодек на отказе не вызывается (A2). `MaxHeaderListSize` 16 KiB режет большие метаданные в транспорте. Бюджет — время (≈ 0,6 µs), не аллокации: «0 аллокаций» снято. Лимит соединений 1 (`LimitListener`) действовал до 3b-2.
 
 Риск: `InTapHandle` помечен **EXPERIMENTAL**. Страховка: `TestAnUnauthenticatedRequestIsRejectedBeforeDecoding` (кодек не вызван) ломается при смене семантики; запасной вариант — проверка в интерсепторе (цена — декодирование неаутентифицированного запроса в пределах слота).
 
@@ -777,7 +777,7 @@ waitCtx := WithTimeout(ctx, min(publish_timeout (2 s), remaining − publish_res
 | удержание (`Purge` / `AckAll`) | да (идемпотентно по позиции) | следующий цикл |
 | пульс, аренда, DLQ, справочник [3b] | как в ред. 2 (приложение А) | как в ред. 2 (приложение А) |
 
-Circuit breaker не нужен: зависимость одна (NATS), отказ виден за микросекунды, клиент OTLP отступает сам; ретраи с разбросом `RetryInfo`.
+Circuit breaker не нужен: зависимость одна (NATS), отказ виден за микросекунды, клиент OTLP отступает сам; ретраи: `RetryInfo` фиксированные 1 s, разброс даёт backoff клиента.
 
 **Карта ошибок OTLP** — `failureOf` (`failure.go:35`, правила без изменений) + [3b] `authStatus` и `otlphttp.statusOf` из одной таблицы правил (как в ред. 2 (приложение А)).
 
@@ -818,7 +818,7 @@ Circuit breaker не нужен: зависимость одна (NATS), отк�
 | 2 | публикация ушла, PubAck не пришёл до под-дедлайна | `UNAVAILABLE` ≤ 2 s → повтор → OK | одна запись в окне 5 min | I13 | U `TestTimeoutAfterApplyIsUnavailableAndTheRetryIsADuplicate` |
 | 3 | 2 из 3 реплик недоступны (FR-ING-003) | `UNAVAILABLE` 0,5 s / 2 s | не подтверждено ничего | I13 | E `TestTwoOfThreeReplicasDownGivesRetryableErrorNotOK`; C `TestDockerStopOfTwoReplicasGivesUnavailable` |
 | 4 | смена лидера посреди потока | OK или `UNAVAILABLE` | закоммиченное не теряется | I13 | E `TestLeaderChangeKeepsAcknowledgedRecords`; L E0.5 |
-| 5 | стрим партиции полон | `RESOURCE_EXHAUSTED` + `RetryInfo` с разбросом | подтверждённое не удалено | I15 | E `TestAFullStreamRejectsNewRecordsAndKeepsEveryAcknowledgedOne` |
+| 5 | стрим партиции полон | `RESOURCE_EXHAUSTED` + `RetryInfo` 1 s (разброс даёт backoff клиента; **отступление**: разброс `RetryInfo` отменён) | подтверждённое не удалено | I15 | E `TestAFullStreamRejectsNewRecordsAndKeepsEveryAcknowledgedOne` |
 | 6a–c | NATS недоступен при старте / во время / при остановке | exit 1 / `UNAVAILABLE` за 55 µs / `UNAVAILABLE` | — | I13 | E (как в ред. 2 (приложение А)) |
 | 7 | **процессор убит `SIGKILL`** | ничего | состояние из чекпоинта ≤ 10 s + повтор с его позиции; финалы = непрерывный прогон | I14, I15 | E `TestKilledProcessorProducesTheSameFinalsAsAnUninterruptedRun`; C `TestKillLeaderAndProcessorTogether` |
 | 8 | процессор медленнее входа 30 min | OK, пока стрим не полон, затем `RESOURCE_EXHAUSTED` | ничего не удалено; чекпоинты идут, удержание отстаёт; `feed.lag_seconds`, `journal.time_to_full_low` | I15, NFR-SELF-003 | E `TestASlowProcessorTurnsIntoBackpressureNotLoss`; L E0.3 |
@@ -840,7 +840,7 @@ Circuit breaker не нужен: зависимость одна (NATS), отк�
 | 23 | часы лидера впереди на 10 min | ничего | `ReceivedAt` по метке писателя; `journal.clock_skew` | I14 | U `TestAFastLeaderClockDoesNotMoveReceivedAt` |
 | 24 | **два процессора / зомби-держатель после паузы GC** | ничего | второй ждёт аренду; зомби не проходит CAS указателя по эпохе; удержание только после CAS нового | I15, I14 | E `TestAStaleLeaseHolderCannotMoveTheCheckpointPointer`, `TestOnlyTheLeaseHolderReadsWritesHeartbeatsAndPurges` |
 | 25 | системная порча | ничего | стоп на 3-й порче в пределах 100 позиций стрима; окно переживает рестарт | I15, I19 | U+E `TestSystemicCorruptionHaltsInsteadOfDraining` |
-| 26–27 | [3b] поток мелких запросов; N клиентов и злой клиент | `RESOURCE_EXHAUSTED`; справедливая доля по токену | — | I5 | как в ред. 2 (приложение А) + `TestOneTokenCannotTakeAllSlots` |
+| 26–27 | [3b] поток мелких запросов; N клиентов и злой клиент | `RESOURCE_EXHAUSTED`; справедливая доля по токену | — | I5 | как в ред. 2 (приложение А) + `TestTheShareFollowsTheActiveTokens`, `TestEveryAdmittedRPCReleasesItsSlot` |
 | 29 | [3b] лидер KV токенов потерян > 45 s | `UNAVAILABLE` всем | — | FR-SEC-002 | E |
 | 30–33 | [3b] OTLP/HTTP перегрузка, без токена / gzip-бомба, недоступность; NATS без сертификата | `429` / `401`, `413` / `503` / отказ соединения | — | FR-ING-005, NFR-SEC-001 | как в ред. 2 (приложение А) |
 | 34 | **загрузка чекпоинта падает (Object Store недоступен)** | ничего (до заполнения стрима) | удержание стоит, стрим растёт; `checkpoint.age_seconds` → self-alert `checkpoint.stale` > 60 s | I15, NFR-SELF-003 | E `TestCheckpointUploadOutageStopsRetentionNotProcessing` |
@@ -855,7 +855,7 @@ FSM ингестера — как в ред. 2 (приложение А) с за
 
 ## Изоляция, перегрузка и защита от злоумышленника
 
-Как в ред. 2 с заменами: шумный тенант ограничивается справедливой долей слотов по токену (3b) и token bucket тенанта (шаг 18), а не стримом; два процессора — аренда с эпохой; зомби-держатель — CAS указателя по эпохе; повреждённый чекпоинт — fail-closed. Бэкпрешер: `RetryInfo` с разбросом.
+Как в ред. 2 с заменами: шумный тенант ограничивается справедливой долей слотов по токену (3b) и token bucket тенанта (шаг 18), а не стримом; два процессора — аренда с эпохой; зомби-держатель — CAS указателя по эпохе; повреждённый чекпоинт — fail-closed. Бэкпрешер: `RetryInfo` 1 s (разброс даёт backoff клиента; **отступление**: разброс `RetryInfo` отменён).
 
 ---
 
@@ -924,7 +924,7 @@ FSM ингестера — как в ред. 2 (приложение А) с за
 | C7 | кривая PubAck × параллелизм на целевом PV | **E0.1** (H1, H2) |
 | C8 | консьюмер продолжает без пробела после рестарта сервера | **E0.2** + срез 3 |
 | C9 | клиентские аллокации чтения ≤ 25 на запись | **E0.2** |
-| C10 | [3b] тап отдаёт статус и не вызывает кодек; `stats.Handler` End на каждый RPC | срез 3b-2 |
+| C10 | [3b] тап отдаёт статус и не вызывает кодек; `stats.Handler` End на каждый RPC | закрыто пробой П3 (срез 3b-2) с поправкой: `End` приходит не на каждый RPC, прошедший тап; дизайн на это не опирается (слот освобождает `defer` обработчика) |
 | C12 | аренда `kv.Create`/`kv.Update` без двух держателей | срез 3b… — срез 3 (аренда) |
 | C13 | декодированный запрос недостижим после кодирования, пока хэндлер ждёт PubAck | **E0.4** (H7) |
 | C14 | сериализация худшего состояния ≤ 1 s, восстановление ≤ 60 s при ёмкости партиции | срез 3c (пробы) |
@@ -1807,8 +1807,8 @@ pocock — approve after MEDIUM (2 HIGH); osmani — approve after MEDIUM (1 HIG
 | 23 | **часы лидера впереди на 10 min** | ничего | `ReceivedAt` по метке писателя (`min`); watermark и хвост не уходят в будущее; `journal.clock_skew` | I14, I9 | U `TestAFastLeaderClockDoesNotMoveReceivedAt`; E с подменой метки писателя |
 | 24 | **два процессора** (`kubectl delete pod`, eviction, NotReady узла) | ничего | второй ждёт аренду (≤ 15 s), не читает и не отвечает ready; один писатель пульсов, одна отсечка, один `GetGraph` | I15, I14 | E `TestOnlyTheLeaseHolderReadsWritesHeartbeatsAndPurges`, `TestALostLeaseStopsPurgeBeforeAnythingElse` |
 | 25 | **системная порча** (баг кодировщика) | ничего (до заполнения стрима) | 3 порчи в пределах 100 позиций → стоп до 3-й копии, ничего не вытеснено из DLQ (`DiscardNew`), записи в стриме | I15, I18 | E `TestSystemicCorruptionHaltsInsteadOfDraining` |
-| 26 | **поток крошечных запросов** (SDK по 1 спану) | сверх 2 000 запросов/с экземпляра — `RESOURCE_EXHAUSTED` | карта дедупа сервера ограничена | I5 (NATS) | U `TestRequestRateBudgetRejectsBeforeDecoding` |
-| 27 | **N Collector'ов и злой клиент без токена** | 11-й одновременный запрос — `RESOURCE_EXHAUSTED`; соединений до 64 | бюджет памяти прежний (10 слотов) | I5 | E `TestManyClientsShareTheSlotsAndEveryRPCReturnsItsSlot` |
+| 26 | **поток крошечных запросов** (SDK по 1 спану) | сверх 2 000 запросов/с экземпляра — `RESOURCE_EXHAUSTED` | карта дедупа сервера ограничена | I5 (NATS) | U `TestOneTokenCannotSpendTheWholeRateBudget`, `TestTheRateBudgetRefusesBeyondItsBurstAndRefills` |
+| 27 | **N Collector'ов и злой клиент без токена** | 11-й одновременный запрос — `RESOURCE_EXHAUSTED`; соединений до `OTLP_GRPC_MAX_CONNECTIONS` (64 / 4), вытеснение неаутентифицированных, погасших и сверх доли токена | бюджет памяти прежний (10 слотов) | I5 | E `TestEveryAdmittedRPCReleasesItsSlot` + гейт G4 (**отступление**: имя теста) |
 | 28 | **rolling upgrade: ингестер с v2, живой процессор читает только v1** | — | ингестер не стартует (exit 1) по объявлениям `faultline_control` | I15 | E `TestIngesterRefusesAWriteVersionNoReaderSupports` |
 | 29 | **лидер группы KV токенов потерян > 45 s при живом стриме** | `UNAVAILABLE` всем (цена fail-closed); откат бакета в эпохе — липкий fail-closed + алерт, смена эпохи — алерт (3b-1) | — | FR-SEC-002 | E `TestLostKVLeaderMakesTheDirectoryStale` |
 | 30 | **OTLP/HTTP: перегрузка** (стрим полон, слоты, скорость) | `429` + `Retry-After: 1` | ничего не записано | FR-ING-005 | E `TestHTTPOverloadIs429WithRetryAfter` |
@@ -1878,8 +1878,8 @@ stateDiagram-v2
 |---|---|---|
 | поток выше пропускной способности обработки | стрим тенанта растёт до `MaxBytes` → `RESOURCE_EXHAUSTED` | `feed.lag_seconds`, `journal.time_to_full_seconds`, Warn `feed.lag_high`, `journal.time_to_full_low` |
 | шумный тенант (шаг 18) | стрим на тенанта: заполняет только свой `MaxBytes` | по стриму |
-| много клиентов / захват соединения | 10 слотов на экземпляр в тапе, до 64 соединений; слот берётся до аутентификации | `ingest.slots_*`, `otlp.connections_*` |
-| запросы-крошки раздувают карту дедупа NATS | бюджет 2 000 запросов/с экземпляра | `ingest.rate_rejections` |
+| много клиентов / захват соединения | 10 слотов на экземпляр в обработчике, до `OTLP_GRPC_MAX_CONNECTIONS` соединений (64 / 4); слот берётся после аутентификации | группы `admission{…}`, `connections{…}` в `pipeline.stats` (**отступление**: имена) |
+| запросы-крошки раздувают карту дедупа NATS | бюджет 2 000 запросов/с экземпляра | `admission{rejected{rate}}` |
 | запрос без токена / с чужим токеном | отказ в тапе до декодирования | `auth.rejected_*`, Warn `otlp.auth.rejected` (дросселирован) |
 | подбор токена | 256 бит энтропии, константное сравнение | `auth.rejected_mismatch` |
 | утечка токена в логах / базы токенов | `[redacted]`; в KV только SHA-256 | тест-маркер |
@@ -1889,7 +1889,7 @@ stateDiagram-v2
 | часы лидера или писателя сбиты | `ReceivedAt = max(prev, min(лидер, писатель))` | `journal.clock_skew` |
 | новая версия формата у старого процессора | объявления версий, ингестер не стартует; процессор на неизвестной версии — стоп | `journal.unknown_record_version` |
 | паника на кривом входе декодера | fuzz декодера и парсера токена; `recover` в Pipeline нет (шаг 1) | рестарт k8s, повтор хвоста |
-| удержание соединений клиентом без токена (3b-1: `MaxConnections = 1`) | 3b-2 (решение 6 дизайна 3b-1) | — |
+| удержание соединений клиентом без токена (3b-1: лимит соединений 1) | 3b-2 (решение 6 дизайна 3b-1): `connlimit`, `OTLP_GRPC_MAX_CONNECTIONS` | `connections{…}` |
 | запись в бакет токенов клиентом NATS; bearer по h2c | 3b-4: учётки по ролям с `deny` на бакет, TLS 1.3 (решения 1, 2) | — |
 | восстановление бакета из бэкапа (воскрешение отозванных) | бакет не бэкапится; откат в эпохе — липкий fail-closed; runbook пересоздания | алерты `auth.token_sequence_regressed`, `auth.token_epoch_changed` |
 
@@ -1904,8 +1904,8 @@ stateDiagram-v2
 | Вопрос дежурного | Сигнал (группа.поле) |
 |---|---|
 | Подтверждаем ли и как быстро? | `journal.published`, `journal.duplicates`, гистограмма `journal.puback_le_ms` (1 … 2 000, +Inf; публикация, упёршаяся в под-дедлайн 2 s, ложится в +Inf (фактическое время чуть больше границы), под-дедлайн короче 2 s — в корзину своего времени, поэтому p99 при остановке диска не «слепнет» — ревью osmani), `journal.append_le_ms` (весь запрос, только начатые), `journal.puback_p99_ms` |
-| Почему отказываем? | `journal.failed_{причина}` по всем причинам `natsjs.Reason` (`no_responders`, `timeout`, `disconnected`, `store_failed`, `in_process`, `insufficient_resources`, `stream_mismatch`, `sealed`, `account_limits`, `stream_full`, `too_large`, `canceled`, `closed`, `unexpected`), `journal.encode_too_large`, `journal.doomed`, `journal.closing`, `journal.interrupted`, `ingest.slot_rejections`, `ingest.rate_rejections` (имена полей — из `journal.Stats`, перенос в `pipeline.stats` — срез 5, решение 16 шага 4) |
-| Хватает ли слотов? | `ingest.slots_in_use_max`, `ingest.slots_busy_ratio` (взвешенная по времени занятость), `otlp.connections_open`, `otlp.connections_closed_by_age` |
+| Почему отказываем? | `journal.failed_{причина}` по всем причинам `natsjs.Reason` (`no_responders`, `timeout`, `disconnected`, `store_failed`, `in_process`, `insufficient_resources`, `stream_mismatch`, `sealed`, `account_limits`, `stream_full`, `too_large`, `canceled`, `closed`, `unexpected`), `journal.encode_too_large`, `journal.doomed`, `journal.closing`, `journal.interrupted` (имена полей — из `journal.Stats`, перенос в `pipeline.stats` — срез 5, решение 16 шага 4), `admission.rejected{share, slots, rate}`, `admission.too_slow`, `connections.refused` (**отступление**: имена; в плане были `ingest.slot_rejections`, `ingest.rate_rejections`) |
+| Хватает ли слотов? | группа `admission{in_use, active_tokens, admitted, rejected{share, slots, rate}, too_slow}`, группа `connections{open, accepted, evicted_unauthenticated, evicted_lapsed, evicted_over_share, refused}` (**отступление**: имена; занятости во времени и закрытий по возрасту в коде нет) |
 | Аутентификация | `auth.accepted`, `auth.rejected_{missing,malformed,unknown,mismatch,tenant}`, `auth.stale_rejections`, `auth.directory_age_seconds`, `auth.tokens` |
 | Отстаёт ли обработка? | **`feed.lag_seconds`** = время процессора − `ReceivedAt` последней завершённой записи; **`feed.pending_records`** = `LastSeq` стрима − позиция насоса (из `Stream.Info` раз в 30 s — у ред. 1 значение из `NumPending` последней записи замерзало, когда процессор стоял); `journal.stream_bytes`, **`journal.time_to_full_seconds`** = свободно / Δбайт за интервал |
 | Сходится ли учёт чтения (I18)? | `feed.read`, `feed.delivered_batches`, `feed.heartbeats`, `feed.poison_skipped`, `feed.released`, `feed.held`, `feed.sequence_gap_records` |
@@ -1920,7 +1920,7 @@ stateDiagram-v2
 | `feed.lag_high` | `feed.lag_seconds` > 30 s два отчёта подряд (NFR-SELF-003: «отставание обработки > 30 s» не позже 2 min) | два отчёта подряд ≤ 30 s |
 | `journal.time_to_full_low` | время до заполнения стрима < 10 min | два отчёта подряд ≥ 20 min |
 | `journal.puback_slow` | p99 PubAck (таймауты — в корзине под-дедлайна) > 200 ms **два** отчёта подряд (ред. 1 — три, до 120 s; ревью osmani) | два отчёта подряд ≤ 200 ms |
-| `ingest.slots_saturated` | занятость слотов ≥ 8 из 10 весь интервал два отчёта подряд | два отчёта подряд < 6 |
+| `ingest.slots_saturated` (**отступление**: в 3b-2 self-alert нет, код его не порождает; запланирован на шаг 6) | занятость слотов ≥ 8 из 10 весь интервал два отчёта подряд | два отчёта подряд < 6 |
 | `journal.sequence_gap` | Δ`feed.sequence_gap_records` > 0 | два отчёта подряд без новых |
 | `journal.poison_records` | Δ`feed.dead_lettered` > 0 | два отчёта подряд без новых |
 | `journal.heartbeat_conflict_unread` | Δ`feed.heartbeat_conflicts_unread` > 0 (Warn с дросселем: пульса не будет, простой не закроется) | два отчёта подряд без новых |
@@ -1951,7 +1951,8 @@ stateDiagram-v2
 | `STREAM_DUPLICATE_WINDOW` | `5m` | **5 min** … 15 min (ред. 1 допускала 1 min < 300 s повторов Collector — ревью pstack) |
 | `STREAM_COMPRESSION` | `none` | `none`, `s2` |
 | `PUBLISH_TIMEOUT` | `2s` | 100 ms … 10 s; `< otlp_grace − 0,5 s` |
-| `INGEST_MAX_REQUESTS_PER_SEC` | `2000` | 10 … 100 000 |
+| `INGEST_MAX_REQUESTS_PER_SEC` | `2000` | 1 … 100 000 |
+| `OTLP_GRPC_MAX_CONNECTIONS` | `64` (`ingester`); `4` (`all`) | 1 … 1 024; бюджет памяти проверяется на старте |
 | `RECORD_WRITE_VERSION` | `1` | версии, которые знает бинарник |
 | `FEED_MAX_BYTES` | `64MiB` | 48 MiB … 512 MiB |
 | `REPLAY_TAIL` | `2m` | ≥ `PAIRING_TTL + WATERMARK_DELAY + ALLOWED_LATENESS + IDLE_ADVANCE_AFTER`, ≤ 30 min; по байтам всегда ≤ ¼ `MaxBytes` (константа) |
@@ -2256,7 +2257,7 @@ func (a *Admin) List(ctx context.Context) ([]credential.Grant, error)
 
 `interfaces/otlp/bearer`: `Credential(values []string) (string, error)` — `ErrMissing`, `ErrHeader`. `interfaces/otlp` (3b-1): `NewTap(authenticator, options) *Tap`; `NewServer(acceptor, tap *Tap, options) *grpc.Server` (nil-тап — паника); свой `ServiceDesc` `TraceService/Export` с `enforce` до `decode`; `TapStats{Missing, Header, Failed}`. Режима без аутентификации нет (`AUTH` нет). `Options.Admission` (слоты, бюджет запросов/с) — 3b-2.
 
-Тесты среза 4–4b: `TestParseAcceptsOnlyTheExactFormat`, `FuzzParseToken`, `TestGenerateUsesTheInjectedRandomness`, `TestTheSecretPrintsRedactedEverywhere`, `TestAuthenticateTable` (каждая причина, включая отсутствующий и кривой заголовок), `TestARevokedTokenIsRejectedWithinTheReloadInterval`, `TestAStaleDirectoryRejectsEveryoneAsUnavailable`, `TestTwoTokensOfATenantWorkDuringRotation`, `TestRevokePurgesDeleteMarkers`, `TestAnUnauthenticatedRequestIsRejectedBeforeDecoding`, `TestTheTokenNeverAppearsInLogsErrorsOrStats`, `TestIngesterExitsWhenTheTokenDirectoryCannotLoad`, `TestLostKVLeaderMakesTheDirectoryStale`, `TestEveryAdmittedRPCReleasesItsSlot`, `TestManyClientsShareTheSlotsAndEveryRPCReturnsItsSlot`, `TestRequestRateBudgetRejectsBeforeDecoding`, `BenchmarkTap`.
+Тесты среза 4–4b: `TestParseAcceptsOnlyTheExactFormat`, `FuzzParseToken`, `TestGenerateUsesTheInjectedRandomness`, `TestTheSecretPrintsRedactedEverywhere`, `TestAuthenticateTable` (каждая причина, включая отсутствующий и кривой заголовок), `TestARevokedTokenIsRejectedWithinTheReloadInterval`, `TestAStaleDirectoryRejectsEveryoneAsUnavailable`, `TestTwoTokensOfATenantWorkDuringRotation`, `TestRevokePurgesDeleteMarkers`, `TestAnUnauthenticatedRequestIsRejectedBeforeDecoding`, `TestTheTokenNeverAppearsInLogsErrorsOrStats`, `TestIngesterExitsWhenTheTokenDirectoryCannotLoad`, `TestLostKVLeaderMakesTheDirectoryStale`, `TestEveryAdmittedRPCReleasesItsSlot`, `TestOneTokenCannotSpendTheWholeRateBudget`, `TestTheRateBudgetRefusesBeyondItsBurstAndRefills`, `BenchmarkTap`.
 
 **`cmd/faultline`** (срез 5) — меняются: `app.go` (команды), `config.go` / `env.go`, `budget.go` (`contributionsFor(role, cfg)`), `system.go` (`provideJournal`/`provideFeed` по `JOURNAL`; `spanJournal` → шов `drainSource`; `pipelineCadence` от `feed_max_bytes`), `run.go` (`startComponents` из `roles.go`; `otlpGrace` 3,5 s), `stop.go` (этапы из набора компонентов), `lifecycle.go` (`/readyz`). Новые: `tokens.go`, `roles.go`, `drain.go`. Тесты: `TestRolesStartTheirComponents`, `TestIngesterAndProcessorBuildAnEdgeThroughNATS`, `TestEachRoleStopsWithinItsBudget`, `TestAllWithTheMemoryJournalPassesTheStep2EndToEnd`, `TestJournalMemoryIsOnlyAllowedForAll`, `TestAuthNoneIsOnlyAllowedWithTheMemoryJournal`, `TestDefaultWorstCaseIsPinnedPerRole`, `TestTokensIssuePrintsTheTokenOnce`, `TestReadinessFollowsTheRole`, `TestIngesterRefusesAWriteVersionNoReaderSupports`, `TestOnlyTheProcessorUpdatesTheStream`.
 
