@@ -47,5 +47,10 @@ func NewGrant(id ID, tenant string, digest Digest, issuedAt time.Time) (Grant, e
 	if digest.isZero() {
 		return Grant{}, fmt.Errorf("grant %s without a digest: %w", id, ErrInvalidGrant)
 	}
-	return Grant{ID: id, Tenant: tenant, Digest: digest, IssuedAt: issuedAt}, nil
+	return Grant{
+		ID:       id,
+		Tenant:   tenant,
+		Digest:   digest,
+		IssuedAt: issuedAt,
+	}, nil
 }

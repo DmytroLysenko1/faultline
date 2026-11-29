@@ -40,7 +40,10 @@ func newVerdict(expected *reference.Reference, shown *shownGraph, result referen
 		i1:          i1Of(&stats.Pairing),
 	}
 	if stats.Revision == shown.revision {
-		built.i3 = &balance{left: shown.calls + stats.Graph.GraphOverflow, right: stats.Pairing.Matched}
+		built.i3 = &balance{
+			left:  shown.calls + stats.Graph.GraphOverflow,
+			right: stats.Pairing.Matched,
+		}
 	}
 	return built
 }

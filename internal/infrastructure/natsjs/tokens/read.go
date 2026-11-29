@@ -170,7 +170,9 @@ func refuseDrift(verdict *configVerdict) error {
 
 func (r bucketReader) info(ctx context.Context, subjects string) (*jetstream.StreamInfo, error) {
 	var response infoResponse
-	if err := request(ctx, r.nc, infoSubject+r.stream, infoRequest{SubjectsFilter: subjects}, &response); err != nil {
+	if err := request(ctx, r.nc, infoSubject+r.stream, infoRequest{
+		SubjectsFilter: subjects,
+	}, &response); err != nil {
 		return nil, err
 	}
 	if response.Error == nil {

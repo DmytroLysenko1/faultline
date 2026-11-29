@@ -93,7 +93,10 @@ func refusedAfterStop(t *testing.T, harness *SinkHarness) {
 		t.Fatalf("Stop = %v", err)
 	}
 	for name, begin := range map[string]func(context.Context, *processing.CheckpointMeta) (
-		processing.CheckpointWriter, error){"Begin": harness.Sink.Begin, "BeginFinal": harness.Sink.BeginOnStop} {
+		processing.CheckpointWriter, error){
+		"Begin":      harness.Sink.Begin,
+		"BeginFinal": harness.Sink.BeginOnStop,
+	} {
 		if _, err := begin(t.Context(), harness.metaAt(firstPosition)); !errors.Is(err, processing.ErrCheckpointRefused) {
 			t.Errorf("%s after the stop = %v, want ErrCheckpointRefused", name, err)
 		}

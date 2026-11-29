@@ -150,7 +150,9 @@ func (w *sweeper) view(ctx context.Context) (bucketView, error) {
 	if err != nil {
 		return bucketView{}, fmt.Errorf("list bucket subjects: %w", err)
 	}
-	view := bucketView{subjects: subjects}
+	view := bucketView{
+		subjects: subjects,
+	}
 	if err := w.storedMetas(ctx, &view); err != nil {
 		return bucketView{}, err
 	}

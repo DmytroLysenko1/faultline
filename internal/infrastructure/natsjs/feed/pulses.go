@@ -53,7 +53,10 @@ func (j journalPulses) publish(ctx context.Context, beat *pulse, msgID string, e
 		jetstream.WithMsgID(msgID),
 		jetstream.WithExpectStream(j.stream),
 	}, expect...)
-	ack, err := j.js.PublishMsg(ctx, &nats.Msg{Subject: j.subject, Data: data}, options...)
+	ack, err := j.js.PublishMsg(ctx, &nats.Msg{
+		Subject: j.subject,
+		Data:    data,
+	}, options...)
 	if natsjs.WrongLastSequence(err) {
 		return fmt.Errorf("%w: %w", errPulseConflict, err)
 	}

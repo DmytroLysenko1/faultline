@@ -47,11 +47,16 @@ func openBuckets(
 	options *Options,
 	window time.Duration,
 ) (buckets, error) {
-	pointers := bucketWant{config: pointerConfig(options.Topology.Replicas)}
+	pointers := bucketWant{
+		config: pointerConfig(options.Topology.Replicas),
+	}
 	if err := ensureStream(ctx, control, &pointers); err != nil {
 		return buckets{}, fmt.Errorf("pointer bucket: %w", err)
 	}
-	objects := bucketWant{config: objectConfig(options, window), holdsObjects: true}
+	objects := bucketWant{
+		config:       objectConfig(options, window),
+		holdsObjects: true,
+	}
 	if err := ensureStream(ctx, control, &objects); err != nil {
 		return buckets{}, fmt.Errorf("object bucket %s: %w", options.objectBucket(), err)
 	}

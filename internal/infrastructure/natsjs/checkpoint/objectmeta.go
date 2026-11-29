@@ -56,7 +56,9 @@ func (u *uploader) sendMeta(ctx context.Context, written *object) error {
 	msg := &nats.Msg{
 		Subject: u.store.metaSubject(written.name),
 		Data:    data,
-		Header:  nats.Header{nats.MsgRollup: []string{rollupSubject}},
+		Header: nats.Header{
+			nats.MsgRollup: []string{rollupSubject},
+		},
 	}
 	written.metaSent = true
 	_, err = u.publish(ctx, nothingLeftToSend, msg, jetstream.WithMsgID(written.metaID()),

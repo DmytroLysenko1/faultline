@@ -60,7 +60,9 @@ type purgeResponse struct {
 
 func leaderGet(ctx context.Context, nc *nats.Conn, stream, subject string) (rawEntry, bool, error) {
 	var response msgGetResponse
-	if err := request(ctx, nc, msgGetSubject+stream, msgGetRequest{LastFor: subject}, &response); err != nil {
+	if err := request(ctx, nc, msgGetSubject+stream, msgGetRequest{
+		LastFor: subject,
+	}, &response); err != nil {
 		return rawEntry{}, false, err
 	}
 	if response.Error != nil {
@@ -130,7 +132,9 @@ func headerField(line string) (string, string, error) {
 
 func purge(ctx context.Context, nc *nats.Conn, stream, subject string) (uint64, error) {
 	var response purgeResponse
-	if err := request(ctx, nc, purgeSubject+stream, purgeRequest{Filter: subject}, &response); err != nil {
+	if err := request(ctx, nc, purgeSubject+stream, purgeRequest{
+		Filter: subject,
+	}, &response); err != nil {
 		return 0, err
 	}
 	if response.Error != nil {

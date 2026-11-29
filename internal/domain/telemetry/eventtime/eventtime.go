@@ -14,7 +14,9 @@ func FromUnixNanos(start, end uint64) Interval {
 	if end == 0 || end > math.MaxInt64 {
 		return Interval{}
 	}
-	interval := Interval{end: int64(end)}
+	interval := Interval{
+		end: int64(end),
+	}
 	if start != 0 && start <= end {
 		interval.latencyPlusOne = int64(end-start) + 1
 	}

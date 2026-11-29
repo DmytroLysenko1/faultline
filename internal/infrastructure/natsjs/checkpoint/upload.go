@@ -173,7 +173,10 @@ func (c *chunkSender) chunk(ctx context.Context, data []byte) error {
 	}
 	c.digest.Write(data)
 	c.object.size += int64(len(data))
-	ack, err := c.up.publish(ctx, left, &nats.Msg{Subject: c.up.store.chunkSubject(c.object.nuid), Data: data},
+	ack, err := c.up.publish(ctx, left, &nats.Msg{
+		Subject: c.up.store.chunkSubject(c.object.nuid),
+		Data:    data,
+	},
 		jetstream.WithMsgID(fmt.Sprintf(chunkIDFormat, c.object.nuid, c.object.chunks)))
 	if err != nil {
 		return err

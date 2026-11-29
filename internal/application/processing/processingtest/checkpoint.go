@@ -58,7 +58,11 @@ type CheckpointStore struct {
 
 func NewCheckpointStore(tb testing.TB, retention Retention) *CheckpointStore {
 	tb.Helper()
-	return &CheckpointStore{tb: tb, retention: retention, latest: map[uint16]storedCheckpoint{}}
+	return &CheckpointStore{
+		tb:        tb,
+		retention: retention,
+		latest:    map[uint16]storedCheckpoint{},
+	}
 }
 
 func (s *CheckpointStore) SetBusy(busy bool) {

@@ -160,7 +160,10 @@ func (s *Store) put(ctx context.Context, found *pointer, value *pointerValue) (*
 	}
 	revision, err := s.send(ctx, found, data)
 	if err == nil {
-		return &pointer{value: *value, revision: revision}, nil
+		return &pointer{
+			value:    *value,
+			revision: revision,
+		}, nil
 	}
 	if !natsjs.Temporary(err) && !conflict(err) {
 		return nil, err

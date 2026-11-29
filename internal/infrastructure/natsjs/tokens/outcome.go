@@ -53,19 +53,29 @@ func (n next) final() bool {
 }
 
 func done() next {
-	return next{move: moveDone}
+	return next{
+		move: moveDone,
+	}
 }
 
 func retryLater() next {
-	return next{move: moveRetry}
+	return next{
+		move: moveRetry,
+	}
 }
 
 func fail(err error) next {
-	return next{move: moveFail, err: err}
+	return next{
+		move: moveFail,
+		err:  err,
+	}
 }
 
 func settle(ifAbsent move) next {
-	return next{move: moveSettle, ifAbsent: ifAbsent}
+	return next{
+		move:     moveSettle,
+		ifAbsent: ifAbsent,
+	}
 }
 
 var registerReasons = map[natsjs.Reason]next{

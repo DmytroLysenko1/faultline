@@ -30,7 +30,9 @@ type Cluster struct {
 
 func Start(tb testing.TB, nodes int, configure ...func(*server.Options)) *Cluster {
 	tb.Helper()
-	cluster := &Cluster{tb: tb}
+	cluster := &Cluster{
+		tb: tb,
+	}
 	store := tb.TempDir()
 	tb.Cleanup(cluster.stopAll)
 	ports := clusterPorts(tb, nodes)

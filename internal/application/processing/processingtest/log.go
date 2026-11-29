@@ -24,7 +24,11 @@ type RetainedLog struct {
 }
 
 func NewRetainedLog(partition uint16, batches []batch.Batch) *RetainedLog {
-	return &RetainedLog{partition: partition, batches: batches, firstRetained: 1}
+	return &RetainedLog{
+		partition:     partition,
+		batches:       batches,
+		firstRetained: 1,
+	}
 }
 
 func (l *RetainedLog) Commit(_ context.Context, through processing.Position) error {

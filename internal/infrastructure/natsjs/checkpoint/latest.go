@@ -96,7 +96,9 @@ func (s *Store) withoutPointer(ctx context.Context) error {
 	case err != nil:
 		return err
 	}
-	s.remember(&address{firstSeq: state.State.FirstSeq})
+	s.remember(&address{
+		firstSeq: state.State.FirstSeq,
+	})
 	if state.State.FirstSeq > firstJournalSeq {
 		return fmt.Errorf("%w: partition %d stream starts at %d", errCheckpointMissing, s.options.Partition,
 			state.State.FirstSeq)
@@ -259,7 +261,10 @@ func (s *Store) readPointer(ctx context.Context) (pointer, error) {
 	}
 	found, err := decodePointer(entry.Value(), entry.Revision(), s.options.MaxBytes)
 	if err != nil {
-		return pointer{revision: entry.Revision(), corrupt: true}, err
+		return pointer{
+			revision: entry.Revision(),
+			corrupt:  true,
+		}, err
 	}
 	return found, nil
 }

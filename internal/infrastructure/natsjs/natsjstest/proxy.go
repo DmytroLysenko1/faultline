@@ -132,7 +132,9 @@ type relay struct {
 }
 
 func passed() relay {
-	return relay{pass: true}
+	return relay{
+		pass: true,
+	}
 }
 
 func (r relay) wire(line string, payload []byte, f *Frame) []byte {
@@ -391,10 +393,11 @@ func (p *Proxy) relayFrame(reader *bufio.Reader, to io.Writer, judge func(f *Fra
 	if err != nil {
 		return err
 	}
-	decided := passed()
-	if f != nil {
-		decided = judge(f)
+	if f == nil {
+		_, err = to.Write([]byte(line))
+		return err
 	}
+	decided := judge(f)
 	if decided.held != nil {
 		p.park(decided.held, to, decided.wire(line, payload, f))
 		return nil
