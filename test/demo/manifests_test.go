@@ -351,6 +351,7 @@ func TestSkeletonDeploymentIsHardenedAndFitsTheMemoryBudget(t *testing.T) {
 			"CHECKPOINT_DIR":   "/spool",
 			"PARTITIONS":       "1",
 			"STREAM_MAX_BYTES": "2GiB",
+			"NATS_WRITE_PROBE": "warn",
 		},
 		Spool: disk{
 			Mounted:   true,

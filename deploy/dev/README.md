@@ -130,6 +130,9 @@ The skeleton runs one `faultline all` pod (the image entrypoint) and one NATS po
 | the streams are missing or being repaired | Warn `lifecycle.still_waiting{state=waiting_streams}` | waits until SIGTERM |
 | the token bucket is missing, or its group has no leader or no quorum | `/readyz` 503 in `waiting_tokens`, Warn `lifecycle.still_waiting{state=waiting_tokens}`; `faultline tokens init` ends the wait | waits until SIGTERM |
 | the token bucket config lets grants in or hides them (`tokens.ErrBucketDrift`) | Error `lifecycle.start_failed` with the hint to run `faultline tokens init` and, if it reports that the bucket needs recreating, [the runbook](#tokens--recreate-the-bucket) | code 1 |
+| a link of the role may write the token bucket: a stream or account JetStream API call on `KV_ingest_tokens` (in a cluster also `ACCOUNT.STREAM.MOVE` / `CANCEL_MOVE`) or a token key is not denied (`NATS_WRITE_PROBE=enforce`, the default) | Error `nats.write_not_denied{stage=conn/write_probe, link, open, hint}`: `link` names the first such link, `open` the subjects its permissions let through | code 2 |
+| the write probe got no answer within 2 s for some subject of a link, or could not read the user's account in a cluster | Error `nats.write_probe_unresolved{stage=conn/write_probe, link, unresolved, hint}`: `link` names the link, `unresolved` the subjects without an answer; the start is held up to 2 s per link | code 1 |
+| `NATS_WRITE_PROBE` is neither `enforce` nor `warn` | one line on stderr: `NATS_WRITE_PROBE: unknown value "…", want enforce or warn` | code 2 |
 | the checkpoint cannot be restored | Error `checkpoint.restore_failed{hint="CHECKPOINT_RECOVERY=discard:p0:…"}` | code 1 |
 | everything is up | Info `lifecycle.state{state=serving}`, `/readyz` 200 | — |
 
@@ -174,6 +177,7 @@ Raising `SKETCH_MAX_ENTRIES` or `PAIRING_MAX_PENDING` needs a larger `GOMEMLIMIT
 
 - The ingester's `STREAM_DUPLICATE_WINDOW` must not be longer than the processor's. The ingester only checks the dedup window of the streams at start and waits in `waiting_streams` until it is long enough; the processor's `EnsureTopology` sets its own window, so a longer one on the ingester is a wait that never ends (visible as `still_waiting{state=waiting_streams}`). `all` uses one value for both.
 - `NATS_TLS_CA_FILE` turns TLS on for every URL, `nats://` ones too (nats.go 1.56): set it only for a server that speaks TLS, otherwise the connection fails.
+- `NATS_WRITE_PROBE` is `enforce` (the default) or `warn`. At the start every NATS link (`publish`, `feed`, `control`) publishes to each write subject of the token bucket and expects the server to deny it. `enforce` stops the start at the first link that is not denied (code 2) or that gets no answer (code 1); `warn` starts anyway and logs Warn `nats.write_not_denied{link, open}` or `nats.write_probe_unresolved{link, unresolved}` per link; an unresolved link holds the start up to 2 s, so `warn` can hold it up to 6 s. The dev skeleton runs NATS without users, so nothing is denied there and it sets `warn`; a deployment with per-role NATS permissions keeps `enforce`.
 - `all` defaults `TOMBSTONE_TTL` to 15 s. Setting `PAIRING_TTL` above 15 s needs `TOMBSTONE_TTL` ≥ `PAIRING_TTL`, otherwise the start fails with code 2.
 
 ### Upgrading from the image before the `all` defaults changed

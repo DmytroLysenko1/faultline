@@ -46,7 +46,7 @@ func asyncLines(t *testing.T, logs *bytes.Buffer) []asyncLine {
 func TestAnAsyncErrorRepeatsOncePerPeriodWithWhatItSuppressed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := &bytes.Buffer{}
-		log := newAsyncLog(slog.New(slog.NewJSONHandler(logs, nil)), rolePublish, &Link{})
+		log := newAsyncLog(slog.New(slog.NewJSONHandler(logs, nil)), rolePublish, quietLink())
 		denied := fmt.Errorf("%w: publish to a", nats.ErrPermissionViolation)
 		deniedElsewhere := fmt.Errorf("%w: publish to b", nats.ErrPermissionViolation)
 
@@ -72,7 +72,7 @@ func TestAnAsyncErrorRepeatsOncePerPeriodWithWhatItSuppressed(t *testing.T) {
 
 func TestUnclassifiedAsyncErrorsKeepTheirOwnClassUpToTheCap(t *testing.T) {
 	logs := &bytes.Buffer{}
-	log := newAsyncLog(slog.New(slog.NewJSONHandler(logs, nil)), rolePublish, &Link{})
+	log := newAsyncLog(slog.New(slog.NewJSONHandler(logs, nil)), rolePublish, quietLink())
 
 	for index := range maxAsyncClasses + 2 {
 		log.handle(nil, nil, errors.New("unknown "+fmt.Sprint(index)))
@@ -85,7 +85,7 @@ func TestUnclassifiedAsyncErrorsKeepTheirOwnClassUpToTheCap(t *testing.T) {
 
 func TestReconnectNoiseCannotHideALaterSentinel(t *testing.T) {
 	logs := &bytes.Buffer{}
-	log := newAsyncLog(slog.New(slog.NewJSONHandler(logs, nil)), rolePublish, &Link{})
+	log := newAsyncLog(slog.New(slog.NewJSONHandler(logs, nil)), rolePublish, quietLink())
 
 	for port := range maxAsyncClasses + 1 {
 		log.handle(nil, nil, &net.OpError{
@@ -107,5 +107,11 @@ func TestReconnectNoiseCannotHideALaterSentinel(t *testing.T) {
 	}
 	if diff := cmp.Diff(1, noise); diff != "" {
 		t.Errorf("nats.error lines for write errors from new local ports (-want +got):\n%s", diff)
+	}
+}
+
+func quietLink() *Link {
+	return &Link{
+		Violations: &Violations{},
 	}
 }

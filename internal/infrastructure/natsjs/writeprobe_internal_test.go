@@ -1,0 +1,356 @@
+package natsjs
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/nats-io/nats.go"
+)
+
+const (
+	probedSubject  = "kv.guarded"
+	foreignSubject = "kv.foreign"
+	probedAccount  = "TEAM"
+)
+
+func violation(direction, subject string) error {
+	return fmt.Errorf("%w: Permissions Violation for %s to %q", nats.ErrPermissionViolation, direction, subject)
+}
+
+func begun(t *testing.T, targets ...ProbeTarget) (*Violations, *writeProbe) {
+	t.Helper()
+	violations := &Violations{}
+	run, err := violations.begin(&nats.Conn{}, targets)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	return violations, run
+}
+
+func TestALateAnswerDoesNotOverturnADenial(t *testing.T) {
+	violations, run := begun(t, PublishGuard(probedSubject, nil, nil))
+
+	consumed := violations.consume(violation("Publish", probedSubject))
+	run.delivered(&nats.Msg{
+		Subject: run.inbox + ".0",
+	})
+
+	if !consumed {
+		t.Errorf("the expected violation was not consumed")
+	}
+	if diff := cmp.Diff(WriteProbe{}, run.end()); diff != "" {
+		t.Errorf("outcomes (-want +got):\n%s", diff)
+	}
+}
+
+func TestOnlyAPendingPublishViolationIsConsumed(t *testing.T) {
+	tests := []struct {
+		name   string
+		active bool
+		err    error
+		want   bool
+	}{
+		{
+			name:   "the probed subject",
+			active: true,
+			err:    violation("Publish", probedSubject),
+			want:   true,
+		},
+		{
+			name:   "a foreign subject",
+			active: true,
+			err:    violation("Publish", foreignSubject),
+			want:   false,
+		},
+		{
+			name:   "a subscription to the probed subject",
+			active: true,
+			err:    violation("Subscription", probedSubject),
+			want:   false,
+		},
+		{
+			name:   "not a permission violation",
+			active: true,
+			err:    errors.New(`Violation for Publish to "kv.guarded"`),
+			want:   false,
+		},
+		{
+			name:   "no run",
+			active: false,
+			err:    violation("Publish", probedSubject),
+			want:   false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			violations, run := begun(t, PublishGuard(probedSubject, nil, nil))
+			if !tt.active {
+				run.end()
+			}
+
+			if diff := cmp.Diff(tt.want, violations.consume(tt.err)); diff != "" {
+				t.Errorf("consumed (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestASecondProbeOnALinkWaitsForTheFirst(t *testing.T) {
+	violations, run := begun(t, PublishGuard(probedSubject, nil, nil))
+
+	_, busy := violations.begin(&nats.Conn{}, nil)
+	run.end()
+	_, free := violations.begin(&nats.Conn{}, nil)
+
+	if !errors.Is(busy, errProbeBusy) {
+		t.Errorf("begin while running = %v, want errProbeBusy", busy)
+	}
+	if free != nil {
+		t.Errorf("begin after the end = %v, want nil", free)
+	}
+}
+
+func TestAnUnknownKindIsUnresolvedNotSent(t *testing.T) {
+	target := PublishGuard(probedSubject, nil, nil)
+	target.Kind = "unknown"
+	_, run := begun(t, target)
+
+	if err := run.fire(0); err != nil {
+		t.Fatalf("fire: %v", err)
+	}
+
+	want := WriteProbe{
+		Unresolved: []string{
+			probedSubject,
+		},
+	}
+	if diff := cmp.Diff(want, run.end()); diff != "" {
+		t.Errorf("outcomes (-want +got):\n%s", diff)
+	}
+}
+
+func TestTheVerdictNamesAnOpenWriteFirst(t *testing.T) {
+	failed := errors.New("flush failed")
+	tests := []struct {
+		name    string
+		probe   WriteProbe
+		err     error
+		wantErr error
+	}{
+		{
+			name: "open and failed",
+			probe: WriteProbe{
+				Open: []string{
+					probedSubject,
+				},
+			},
+			err:     failed,
+			wantErr: ErrWriteNotDenied,
+		},
+		{
+			name:    "failed",
+			err:     failed,
+			wantErr: failed,
+		},
+		{
+			name: "unresolved",
+			probe: WriteProbe{
+				Unresolved: []string{
+					probedSubject,
+				},
+			},
+			wantErr: errProbeUnresolved,
+		},
+		{
+			name: "denied",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := verdict(tt.probe, tt.err)
+			if !errors.Is(err, tt.wantErr) || (tt.wantErr == nil) != (err == nil) {
+				t.Errorf("verdict = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+type probeGauges struct {
+	WriteNotDenied       uint64
+	WriteProbes          uint64
+	WriteProbeUnresolved uint64
+	UnresolvedStreak     uint64
+}
+
+func TestARunIsRecordedUnlessItWasCanceled(t *testing.T) {
+	tests := []struct {
+		name  string
+		probe WriteProbe
+		err   error
+		want  probeGauges
+	}{
+		{
+			name: "canceled",
+			err:  fmt.Errorf("wait: %w", context.Canceled),
+			want: probeGauges{},
+		},
+		{
+			name: "canceled with an open write",
+			probe: WriteProbe{
+				Open: []string{
+					probedSubject,
+				},
+			},
+			err: fmt.Errorf("wait: %w", context.Canceled),
+			want: probeGauges{
+				WriteNotDenied: 1,
+			},
+		},
+		{
+			name: "failed without unresolved targets",
+			err:  errors.New("flush failed"),
+			want: probeGauges{
+				WriteProbes:          1,
+				WriteProbeUnresolved: 1,
+				UnresolvedStreak:     1,
+			},
+		},
+		{
+			name: "open beside unresolved",
+			probe: WriteProbe{
+				Open: []string{
+					probedSubject,
+				},
+				Unresolved: []string{
+					foreignSubject,
+				},
+			},
+			want: probeGauges{
+				WriteNotDenied:       1,
+				WriteProbes:          1,
+				WriteProbeUnresolved: 1,
+				UnresolvedStreak:     1,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			link := &Link{}
+
+			link.record(tt.probe, tt.err)
+
+			got := probeGauges{
+				WriteNotDenied:       link.WriteNotDenied.Load(),
+				WriteProbes:          link.WriteProbes.Load(),
+				WriteProbeUnresolved: link.WriteProbeUnresolved.Load(),
+				UnresolvedStreak:     link.UnresolvedStreak.Load(),
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("gauges (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestAnAnswerOnAnIndexOutsideTheRunSettlesNothing(t *testing.T) {
+	tests := []struct {
+		name   string
+		suffix string
+	}{
+		{
+			name:   "past the last target",
+			suffix: ".99",
+		},
+		{
+			name:   "negative",
+			suffix: ".-1",
+		},
+		{
+			name:   "not a number",
+			suffix: ".x",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, run := begun(t, PublishGuard(probedSubject, nil, nil))
+
+			run.delivered(&nats.Msg{
+				Subject: run.inbox + tt.suffix,
+			})
+
+			want := WriteProbe{
+				Unresolved: []string{
+					probedSubject,
+				},
+			}
+			if diff := cmp.Diff(want, run.end()); diff != "" {
+				t.Errorf("outcomes (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestOneViolationDeniesEveryTargetOnItsSubject(t *testing.T) {
+	violations, run := begun(t, PublishGuard(probedSubject, nil, nil), PublishGuard(probedSubject, []byte(`{}`), nil))
+
+	violations.consume(violation("Publish", probedSubject))
+
+	if diff := cmp.Diff(WriteProbe{}, run.end()); diff != "" {
+		t.Errorf("outcomes (-want +got):\n%s", diff)
+	}
+}
+
+func TestACanceledWaitIsAnErrorAndAnExpiredOneIsNot(t *testing.T) {
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, expire := context.WithTimeout(t.Context(), 0)
+	defer expire()
+	_, run := begun(t, PublishGuard(probedSubject, nil, nil))
+
+	if err := run.wait(canceled); !errors.Is(err, context.Canceled) {
+		t.Errorf("wait on a canceled context = %v, want context.Canceled", err)
+	}
+	if err := run.wait(expired); err != nil {
+		t.Errorf("wait on an expired budget = %v, want nil", err)
+	}
+}
+
+func TestTheAccountComesFromUserInfo(t *testing.T) {
+	tests := []struct {
+		name    string
+		data    string
+		want    string
+		wantErr error
+	}{
+		{
+			name: "an account",
+			data: `{"data":{"user":"x","account":"TEAM"}}`,
+			want: probedAccount,
+		},
+		{
+			name:    "no account",
+			data:    `{"data":{}}`,
+			wantErr: errNoAccount,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := accountOf([]byte(tt.data))
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("accountOf = %v, want %v", err, tt.wantErr)
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("account (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestAnUnreadableUserInfoIsAnError(t *testing.T) {
+	if _, err := accountOf([]byte("{")); err == nil {
+		t.Errorf("accountOf on broken JSON = nil, want an error")
+	}
+}

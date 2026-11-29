@@ -42,6 +42,8 @@ spec:
               value: "1"
             - name: STREAM_MAX_BYTES
               value: 2GiB
+            - name: NATS_WRITE_PROBE
+              value: warn
           ports:
             - name: otlp-grpc
               containerPort: 4317

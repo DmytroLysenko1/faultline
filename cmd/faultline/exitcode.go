@@ -57,6 +57,14 @@ func exitRules() []exitRule {
 			outcome: unitOutcome,
 		},
 		{
+			applies: writeNotDenied,
+			outcome: writeNotDeniedOutcome,
+		},
+		{
+			applies: writeProbeUnresolved,
+			outcome: writeProbeUnresolvedOutcome,
+		},
+		{
 			applies: startFailed,
 			outcome: startFailureOutcome,
 		},

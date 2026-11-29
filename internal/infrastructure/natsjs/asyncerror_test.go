@@ -39,6 +39,9 @@ func (b *lockedBuffer) count(t *testing.T, message string) int {
 	defer b.lock.Unlock()
 	count := 0
 	for _, line := range strings.Split(strings.TrimSpace(b.buffer.String()), "\n") {
+		if line == "" {
+			continue
+		}
 		record := map[string]any{}
 		if err := json.Unmarshal([]byte(line), &record); err != nil {
 			t.Fatalf("log line is not JSON: %v", err)

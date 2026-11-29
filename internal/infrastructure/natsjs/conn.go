@@ -74,11 +74,16 @@ func (o *ConnOptions) checkTimeouts() error {
 }
 
 type Link struct {
-	NATS        *nats.Conn
-	Closed      <-chan struct{}
-	Disconnects atomic.Uint64
-	Reconnects  atomic.Uint64
-	AsyncErrors atomic.Uint64
+	NATS                 *nats.Conn
+	Closed               <-chan struct{}
+	Violations           *Violations
+	Disconnects          atomic.Uint64
+	Reconnects           atomic.Uint64
+	AsyncErrors          atomic.Uint64
+	WriteNotDenied       atomic.Uint64
+	WriteProbes          atomic.Uint64
+	WriteProbeUnresolved atomic.Uint64
+	UnresolvedStreak     atomic.Uint64
 }
 
 type Conn struct {
@@ -231,7 +236,8 @@ func connect(ctx context.Context, options *ConnOptions, role string) (*Link, err
 	}
 	closed := make(chan struct{})
 	link := &Link{
-		Closed: closed,
+		Closed:     closed,
+		Violations: &Violations{},
 	}
 	settings := append(baseOptions(options, role, timeout), handlers(loggerOf(options), role, link, closed)...)
 	nc, err := connectWith(ctx, strings.Join(options.URLs, ","), settings)
@@ -353,6 +359,9 @@ func newAsyncLog(logger *slog.Logger, role string, link *Link) *asyncLog {
 }
 
 func (l *asyncLog) handle(_ *nats.Conn, _ *nats.Subscription, err error) {
+	if l.link.Violations.consume(err) {
+		return
+	}
 	total := l.link.AsyncErrors.Add(1)
 	suppressed, due := l.due(asyncClassOf(err))
 	if !due {

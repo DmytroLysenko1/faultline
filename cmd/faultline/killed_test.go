@@ -382,7 +382,7 @@ func startRole(t *testing.T, role string, values map[string]string) *processorLi
 		grantTestToken(t, tenantOf(values), strings.Split(values[envNATSURL], ",")...)
 	}
 	command := exec.CommandContext(t.Context(), os.Args[0], role)
-	command.Env = append(os.Environ(), reexecFlag+"=1")
+	command.Env = append(os.Environ(), reexecFlag+"=1", probeWarned)
 	for name, value := range values {
 		command.Env = append(command.Env, name+"="+value)
 	}

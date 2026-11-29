@@ -37,19 +37,21 @@ type phaseLog interface {
 }
 
 type connUnit struct {
-	options  *natsjs.ConnOptions
-	phases   phaseLog
-	logger   *slog.Logger
-	conn     *natsjs.Conn
-	stopping chan struct{}
-	claimed  atomic.Bool
+	options   *natsjs.ConnOptions
+	probeMode probeMode
+	phases    phaseLog
+	logger    *slog.Logger
+	conn      *natsjs.Conn
+	stopping  chan struct{}
+	claimed   atomic.Bool
 }
 
 func connLayer(cfg *natsConfig, phases phaseLog, logger *slog.Logger) (layer, *connUnit) {
 	connector := &connUnit{
-		options: cfg.connOptions(logger),
-		phases:  phases,
-		logger:  logger,
+		options:   cfg.connOptions(logger),
+		probeMode: cfg.WriteProbe,
+		phases:    phases,
+		logger:    logger,
 	}
 	return layer{
 		name:          layerConn,
@@ -80,6 +82,9 @@ func (u *connUnit) start(ctx context.Context, sup unitSupervisor) error {
 	}
 	u.conn = conn
 	u.stopping = make(chan struct{})
+	if err := u.probeAll(ctx); err != nil {
+		return err
+	}
 	sup.spawn(componentConn, u.watch)
 	return nil
 }

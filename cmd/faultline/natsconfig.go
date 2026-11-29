@@ -29,6 +29,7 @@ const (
 	envDuplicateWindow    = "STREAM_DUPLICATE_WINDOW"
 	envStreamCompression  = "STREAM_COMPRESSION"
 	envPublishTimeout     = "PUBLISH_TIMEOUT"
+	envNATSWriteProbe     = "NATS_WRITE_PROBE"
 
 	defaultConnectTimeout  = 10 * time.Second
 	minConnectTimeout      = time.Second
@@ -65,12 +66,20 @@ var (
 	errNoHostname    = errors.New("hostname unavailable, set " + envInstance)
 )
 
+type probeMode uint8
+
+const (
+	probeEnforce probeMode = iota
+	probeWarn
+)
+
 type natsConfig struct {
 	URLs           []string
 	CredsFile      string
 	TLSCAFile      string
 	ConnectTimeout time.Duration
 	Instance       string
+	WriteProbe     probeMode
 }
 
 func loadNATS(lookup lookupFunc, hostname func() (string, error)) (natsConfig, error) {
@@ -81,6 +90,7 @@ func loadNATS(lookup lookupFunc, hostname func() (string, error)) (natsConfig, e
 		TLSCAFile:      reader.file(envNATSTLSCAFile),
 		ConnectTimeout: reader.duration(envNATSConnectTimeout, defaultConnectTimeout, minConnectTimeout, maxConnectTimeout),
 		Instance:       reader.instance(envInstance, hostname),
+		WriteProbe:     reader.probeMode(envNATSWriteProbe),
 	}
 	return cfg, errors.Join(reader.errs...)
 }
@@ -223,6 +233,26 @@ func (r *envReader) compression(name string) natsjs.Compression {
 		return natsjs.CompressionNone
 	}
 	return chosen
+}
+
+func (r *envReader) probeMode(name string) probeMode {
+	raw, set := r.value(name)
+	if !set {
+		return probeEnforce
+	}
+	chosen, known := probeModes()[raw]
+	if !known {
+		r.fail(name, fmt.Errorf("%w %q, want enforce or warn", errUnknownChoice, raw))
+		return probeEnforce
+	}
+	return chosen
+}
+
+func probeModes() map[string]probeMode {
+	return map[string]probeMode{
+		"enforce": probeEnforce,
+		"warn":    probeWarn,
+	}
 }
 
 func compressions() map[string]natsjs.Compression {

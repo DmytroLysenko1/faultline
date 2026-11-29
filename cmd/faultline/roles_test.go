@@ -218,6 +218,7 @@ func TestASecondSignalReachesTheSystemThroughTheIngesterWiring(t *testing.T) {
 	command := exec.CommandContext(ctx, os.Args[0], commandIngester)
 	command.Env = append(os.Environ(),
 		reexecFlag+"=1",
+		probeWarned,
 		envNATSURL+"="+cluster.URLs()[0],
 		envInstance+"="+testInstance,
 		envAPIAddr+"="+localAddress(t),

@@ -34,7 +34,9 @@ func missingHostname() (string, error) {
 }
 
 func TestLoadNATSDefaults(t *testing.T) {
-	got, err := loadNATS(environment(map[string]string{envNATSURL: testNATSURL}), podHostname)
+	got, err := loadNATS(exactEnvironment(map[string]string{
+		envNATSURL: testNATSURL,
+	}), podHostname)
 	if err != nil {
 		t.Fatalf("loadNATS: %v", err)
 	}
@@ -60,6 +62,7 @@ func TestLoadNATSTakesEveryURLAndFile(t *testing.T) {
 		envNATSTLSCAFile:      creds,
 		envNATSConnectTimeout: "3s",
 		envInstance:           "ingester-a",
+		envNATSWriteProbe:     "warn",
 	})
 
 	got, err := loadNATS(lookup, missingHostname)
@@ -73,6 +76,7 @@ func TestLoadNATSTakesEveryURLAndFile(t *testing.T) {
 		TLSCAFile:      creds,
 		ConnectTimeout: 3 * time.Second,
 		Instance:       "ingester-a",
+		WriteProbe:     probeWarn,
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("loadNATS (-want +got):\n%s", diff)

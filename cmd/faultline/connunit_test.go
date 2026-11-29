@@ -39,6 +39,7 @@ func natsSetup(urls ...string) *natsConfig {
 		URLs:           urls,
 		ConnectTimeout: testConnectTimeout,
 		Instance:       testInstance,
+		WriteProbe:     probeWarn,
 	}
 }
 

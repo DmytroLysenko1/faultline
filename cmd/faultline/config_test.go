@@ -13,7 +13,20 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/stream"
 )
 
+const probeWarned = envNATSWriteProbe + "=warn"
+
 func environment(values map[string]string) lookupFunc {
+	exact := exactEnvironment(values)
+	return func(name string) (string, bool) {
+		value, found := exact(name)
+		if !found && name == envNATSWriteProbe {
+			return "warn", true
+		}
+		return value, found
+	}
+}
+
+func exactEnvironment(values map[string]string) lookupFunc {
 	return func(name string) (string, bool) {
 		value, found := values[name]
 		return value, found

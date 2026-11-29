@@ -386,6 +386,9 @@ linters:
         - pattern: ^jetstream\.Err[A-Z][A-Za-z]*$
           pkg: ^github\.com/nats-io/nats\.go/jetstream$
           msg: natsjs/tokens reads raw API codes and natsjs classes (Classify, WrongLastSequence, PurgeDenied), never client sentinels whose meaning shifts between nats.go versions
+        - pattern: ^natsjs\.(ScopeOf|ProbeWriteDenied)$
+          pkg: ^github\.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs$
+          msg: only natsjs.ProbeLink scopes, probes and records a write probe run — cmd cannot forget the record (I5, §3.1)
         - pattern: ^reflect\.DeepEqual$
           msg: digests and secrets compare only through Digest.Equal (constant time, A7)
         - pattern: ^credential\.Reveal$
@@ -451,6 +454,10 @@ linters:
         linters:
           - forbidigo
         text: digests and secrets compare only through Digest.Equal
+      - path: (internal/infrastructure/natsjs/[^/]+\.go$|_test\.go$)
+        linters:
+          - forbidigo
+        text: only natsjs.ProbeLink scopes, probes and records
       - path: (_test\.go$|cmd/faultline/tokenoutput\.go$)
         linters:
           - forbidigo
