@@ -51,3 +51,5 @@ internal/application/selfalert/evaluator.go 3b-1:tokens
 internal/domain/topology/graph/heap.go budget:expert26
 internal/domain/topology/heap.go budget:expert26
 internal/domain/telemetry/eventtime/eventtime.go refactor:9675038
+pkg/clock/clock.go B9:clocks
+pkg/ctxtime/ctxtime.go B9:clocks
