@@ -8,6 +8,9 @@ import (
 	"strings"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 )
 
 const (
@@ -18,6 +21,8 @@ const (
 	eventRestoreFailed = "checkpoint.restore_failed"
 	reasonLeaseLost    = "lease_lost"
 	stageStopping      = "stopping"
+	eventTopologyDrift = "nats.topology_drift"
+	hintTopologyDrift  = "run faultline provision; immutable fields — runbook streams: changing partitions or replicas"
 )
 
 type observed struct {
@@ -96,6 +101,30 @@ func startFailed(seen *observed) bool {
 		!errors.Is(seen.err, context.Canceled)
 }
 
+func drifted(err error) bool {
+	return errors.Is(err, natsjs.ErrStreamDrift) ||
+		errors.Is(err, checkpoint.ErrBucketDrift) ||
+		errors.Is(err, lease.ErrBucketDrift)
+}
+
+func topologyDriftOutcome(seen *observed) exitOutcome {
+	return probeOutcome(seen, exitConfig, eventTopologyDrift, driftAttrs(seen.err)...)
+}
+
+func driftAttrs(err error) []slog.Attr {
+	return []slog.Attr{
+		slog.String("diff", driftDiff(err)),
+		slog.String("hint", hintTopologyDrift),
+	}
+}
+
+func driftDiff(err error) string {
+	if drift, found := errors.AsType[*natsjs.DriftError](err); found {
+		return drift.Error()
+	}
+	return err.Error()
+}
+
 func stoppedBySignal(seen *observed) bool {
 	return seen.signal != nil &&
 		errors.Is(seen.cause, seen.signal)
@@ -125,6 +154,9 @@ func independentStartFailure(seen *observed) bool {
 }
 
 func startFailureOutcome(seen *observed) exitOutcome {
+	if drifted(seen.err) {
+		return topologyDriftOutcome(seen)
+	}
 	outcome := failureOutcome(seen, reasonStartFailed, seen.err)
 	failure, found := errors.AsType[*restoreError](seen.err)
 	if !found {

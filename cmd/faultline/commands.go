@@ -16,6 +16,9 @@ func commands() map[string]command {
 		commandProcessor: {
 			run: processorRole().run,
 		},
+		commandProvision: {
+			run: provisionCommand,
+		},
 		commandTokens: {
 			run:       tokensCommand,
 			arguments: true,

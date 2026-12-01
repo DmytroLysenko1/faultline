@@ -55,6 +55,7 @@ func passedThrough() []error {
 		processing.ErrForeignCheckpoint,
 		ErrInvalidOptions,
 		ErrBucketDrift,
+		ErrNotProvisioned,
 	}
 }
 

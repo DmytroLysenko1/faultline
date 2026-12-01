@@ -139,9 +139,7 @@ func (u *directoryUnit) guard(directory *tokens.Directory) (*tokenGuard, error) 
 }
 
 func (u *directoryUnit) awaitTokens(ctx context.Context, conn *natsjs.Conn) (*tokens.Directory, error) {
-	wait := &streamWait{
-		warned: map[string]bool{},
-	}
+	wait := newStreamWait(noHint)
 	for {
 		directory, err := u.openOnce(ctx, conn, wait)
 		if directory != nil || err != nil {
@@ -173,6 +171,7 @@ func (u *directoryUnit) waits() waitLog {
 		prefix: eventTokenWaitPrefix,
 		phases: u.phases,
 		logger: u.logger,
+		clock:  u.clock,
 	}
 }
 

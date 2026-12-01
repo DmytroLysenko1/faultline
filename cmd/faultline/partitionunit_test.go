@@ -41,6 +41,10 @@ func (f fakeConns) conns() *natsjs.Conn {
 	return nil
 }
 
+func (f fakeConns) verifyMode() natsjs.VerifyMode {
+	return natsjs.VerifyShared
+}
+
 func (f fakeConns) sever(context.Context) error {
 	f.events.add("sever")
 	return f.err
@@ -513,7 +517,7 @@ func TestTheLeaseWaitNamesTheHolderOrTheLastError(t *testing.T) {
 			began := time.Now().Add(-2 * waitReportPeriod)
 			wait := newLeaseWait(began, "p0")
 			wait.attempted(tt.err)
-			wait.remind(t.Context(), testLogger(logs))
+			wait.remind(t.Context(), testLogger(logs), time.Now())
 			got := lo.PickByKeys(logs.event(t, eventStillWaiting), []string{"level", "partition", "holder", "last_error"})
 			assertDiff(t, "reminder", tt.want, got)
 		})

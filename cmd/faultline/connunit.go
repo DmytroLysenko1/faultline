@@ -41,6 +41,7 @@ type connUnit struct {
 	probeMode probeMode
 	phases    phaseLog
 	logger    *slog.Logger
+	clock     wallClock
 	conn      *natsjs.Conn
 	stopping  chan struct{}
 	claimed   atomic.Bool
@@ -52,6 +53,7 @@ func connLayer(cfg *natsConfig, phases phaseLog, logger *slog.Logger) (layer, *c
 		probeMode: cfg.WriteProbe,
 		phases:    phases,
 		logger:    logger,
+		clock:     systemClock{},
 	}
 	return layer{
 		name:          layerConn,
@@ -153,6 +155,13 @@ func (u *connUnit) conns() *natsjs.Conn {
 	return u.conn
 }
 
+func (u *connUnit) verifyMode() natsjs.VerifyMode {
+	if u.options.CredsFile == "" {
+		return natsjs.VerifyShared
+	}
+	return natsjs.VerifyProvisioned
+}
+
 func (u *connUnit) sever(ctx context.Context) error {
 	closed := u.claimClosedBefore()
 	u.claimed.Store(true)
@@ -164,7 +173,7 @@ func (u *connUnit) sever(ctx context.Context) error {
 }
 
 func (u *connUnit) dial(ctx context.Context) (*natsjs.Conn, error) {
-	wait := newDialWait(time.Now())
+	wait := newDialWait(u.clock.Now())
 	for {
 		conn, err := u.attempt(ctx)
 		if err == nil {
@@ -196,7 +205,7 @@ func (u *connUnit) awaitRetry(ctx context.Context, wait *dialWait, err error) er
 	if passErr != nil {
 		return passErr
 	}
-	wait.remind(ctx, u.logger)
+	wait.remind(ctx, u.logger, u.clock.Now())
 	if retryNow {
 		return nil
 	}
@@ -204,14 +213,14 @@ func (u *connUnit) awaitRetry(ctx context.Context, wait *dialWait, err error) er
 }
 
 func (u *connUnit) passIfDue(ctx context.Context, wait *dialWait) (bool, error) {
-	if time.Now().Before(wait.nextPass) {
+	if u.clock.Now().Before(wait.nextPass) {
 		return false, nil
 	}
 	failures, err := natsjs.DialEach(ctx, u.options)
 	if err != nil {
 		return false, err
 	}
-	wait.passed(time.Now(), failures)
+	wait.passed(u.clock.Now(), failures)
 	if refused, found := lo.Find(failures, notWaitable); found {
 		return false, fmt.Errorf("nats %s: %w", refused.Host, refused.Err)
 	}
@@ -291,8 +300,7 @@ type reminder struct {
 	detail func() []any
 }
 
-func (r *reminder) remind(ctx context.Context, logger *slog.Logger) {
-	now := time.Now()
+func (r *reminder) remind(ctx context.Context, logger *slog.Logger, now time.Time) {
 	if now.Before(r.next) {
 		return
 	}

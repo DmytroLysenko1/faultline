@@ -24,6 +24,7 @@ const (
 	partitionCheckpoint  = "checkpoint"
 
 	stepAcquire        = "acquire"
+	stepVerifyTopology = "verify_topology"
 	stepEnsureTopology = "ensure_topology"
 	stepOpenStore      = "open_store"
 	stepResume         = "resume"
@@ -47,6 +48,7 @@ var (
 
 type severableConns interface {
 	conns() *natsjs.Conn
+	verifyMode() natsjs.VerifyMode
 	sever(ctx context.Context) error
 }
 
@@ -138,6 +140,12 @@ func (u *partitionUnit) start(ctx context.Context, sup unitSupervisor) error {
 	if err := u.acquire(ctx); err != nil {
 		return err
 	}
+	if err := u.awaitProvisioned(ctx); err != nil {
+		return &stageError{
+			stage: u.component(stepVerifyTopology),
+			err:   err,
+		}
+	}
 	if err := u.restore(ctx); err != nil {
 		return err
 	}
@@ -164,21 +172,68 @@ func (u *partitionUnit) acquire(ctx context.Context) error {
 }
 
 func (u *partitionUnit) awaitLease(ctx context.Context) (*lease.Lease, error) {
-	wait := newLeaseWait(time.Now(), u.label)
+	wait := newLeaseWait(u.clock.Now(), u.label)
+	streams := newStreamWait(provisionHint)
 	for {
 		held, err := u.acquireOnce(ctx)
-		if !errors.Is(err, errLeaseWaiting) {
+		waiting, err := u.waitedFor(ctx, wait, streams, err)
+		if !waiting || err != nil {
 			return held, err
 		}
-		wait.attempted(err)
-		wait.remind(ctx, u.logger)
 	}
+}
+
+func (u *partitionUnit) waitedFor(ctx context.Context, leases *leaseWait, streams *streamWait, err error) (bool, error) {
+	if notProvisioned(err) {
+		return true, waited(ctx, streamWaits(u.phases, u.logger, u.clock), streams, natsjs.Verification{}, err)
+	}
+	if !errors.Is(err, errLeaseWaiting) {
+		return false, err
+	}
+	leases.attempted(err)
+	leases.remind(ctx, u.logger, u.clock.Now())
+	return true, nil
+}
+
+func (u *partitionUnit) provisioned() bool {
+	return u.source.verifyMode() == natsjs.VerifyProvisioned
+}
+
+func (u *partitionUnit) claim(ctx context.Context) (*lease.Lease, error) {
+	options := leaseOptions(u.config, u.logger)
+	options.Mode = u.source.verifyMode()
+	held, notes, err := lease.Acquire(ctx, u.source.conns(), options)
+	warnDrifts(ctx, u.logger, eventStreamNotes, notes)
+	return held, err
+}
+
+func (u *partitionUnit) awaitProvisioned(ctx context.Context) error {
+	if !u.provisioned() {
+		return nil
+	}
+	waits := streamWaits(u.phases, u.logger, u.clock)
+	return awaitVerified(ctx, waits, newStreamWait(provisionHint), u.verifyProvisioned)
+}
+
+func (u *partitionUnit) verifyProvisioned(ctx context.Context) (natsjs.Verification, error) {
+	verified, err := verifyWithin(ctx, u.source.conns(), u.config.Streams, natsjs.VerifyProvisioned)
+	if err != nil {
+		return verified, err
+	}
+	openCtx, cancel := context.WithTimeout(ctx, verifyBudget)
+	defer cancel()
+	options := checkpointOptions(u.config, u.lease.Epoch)
+	options.Mode = natsjs.VerifyProvisioned
+	store, notes, err := checkpoint.Open(openCtx, u.source.conns(), u.lease, options)
+	u.store = store
+	warnDrifts(ctx, u.logger, eventStreamNotes, notes)
+	return verified, err
 }
 
 func (u *partitionUnit) acquireOnce(ctx context.Context) (*lease.Lease, error) {
 	attemptCtx, cancel := context.WithTimeout(ctx, waitReportPeriod)
 	defer cancel()
-	held, err := lease.Acquire(attemptCtx, u.source.conns(), leaseOptions(u.config, u.logger))
+	held, err := u.claim(attemptCtx)
 	if err != nil && ctx.Err() == nil && attemptCtx.Err() != nil {
 		return nil, fmt.Errorf("%w: %w", errLeaseWaiting, err)
 	}
@@ -233,8 +288,11 @@ func (u *partitionUnit) restore(ctx context.Context) error {
 	return err
 }
 
-func restoreSteps() []restoreStep {
-	return []restoreStep{
+func restoreSteps(provisioned bool) []restoreStep {
+	if provisioned {
+		return servingSteps()
+	}
+	return append([]restoreStep{
 		{
 			name: stepEnsureTopology,
 			run:  (*partitionUnit).ensureTopology,
@@ -243,6 +301,11 @@ func restoreSteps() []restoreStep {
 			name: stepOpenStore,
 			run:  (*partitionUnit).openStore,
 		},
+	}, servingSteps()...)
+}
+
+func servingSteps() []restoreStep {
+	return []restoreStep{
 		{
 			name: stepResume,
 			run:  (*partitionUnit).resume,
@@ -267,7 +330,7 @@ func restoreSteps() []restoreStep {
 }
 
 func (u *partitionUnit) runRestore(ctx context.Context) error {
-	for _, step := range restoreSteps() {
+	for _, step := range restoreSteps(u.provisioned()) {
 		if err := step.run(u, ctx); err != nil {
 			return &stageError{
 				stage: u.component(step.name),
@@ -283,13 +346,13 @@ func (u *partitionUnit) ensureTopology(ctx context.Context) error {
 }
 
 func (u *partitionUnit) openStore(ctx context.Context) error {
-	store, err := checkpoint.Open(ctx, u.source.conns(), u.lease, checkpointOptions(u.config, u.lease.Epoch))
+	store, _, err := checkpoint.Open(ctx, u.source.conns(), u.lease, checkpointOptions(u.config, u.lease.Epoch))
 	u.store = store
 	return err
 }
 
 func (u *partitionUnit) resume(ctx context.Context) error {
-	resumed, err := processing.Resume(ctx, u.store, resumeRequest(u.config, time.Now()))
+	resumed, err := processing.Resume(ctx, u.store, resumeRequest(u.config, u.clock.Now()))
 	if err != nil {
 		return &restoreError{
 			err:         err,
@@ -325,7 +388,7 @@ func (u *partitionUnit) startStore(ctx context.Context) error {
 }
 
 func (u *partitionUnit) buildPipeline(_ context.Context) error {
-	built, err := processing.NewPipeline(u.feed, u.resumed.Builder, u.graph, u.sink, systemClock{}, partitionCadence(u.config))
+	built, err := processing.NewPipeline(u.feed, u.resumed.Builder, u.graph, u.sink, u.clock, partitionCadence(u.config))
 	if err != nil {
 		return fmt.Errorf("build pipeline: %w", err)
 	}
@@ -343,7 +406,7 @@ func (u *partitionUnit) serve(ctx context.Context) {
 		return u.pipeline.Run(pipelineCtx)
 	})
 	u.sup.spawn(u.component(partitionCheckpoint), u.watch)
-	began := time.Now()
+	began := u.clock.Now()
 	u.catchUp.Go(func() {
 		u.awaitCatchUp(catchUpCtx, began)
 	})
@@ -393,7 +456,7 @@ func (u *partitionUnit) awaitCatchUp(ctx context.Context, began time.Time) {
 		if u.caughtUp() {
 			u.logger.InfoContext(ctx, eventFeedCaughtUp,
 				"partition", u.label,
-				slog.Float64("elapsed_seconds", time.Since(began).Seconds()),
+				slog.Float64("elapsed_seconds", u.clock.Now().Sub(began).Seconds()),
 			)
 			return
 		}

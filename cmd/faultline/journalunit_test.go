@@ -24,7 +24,6 @@ const (
 	repeatedAsks     = 12
 	foreignSubject   = "other.p0"
 	fastStop         = 100 * time.Millisecond
-	readyFlipWithin  = 10 * time.Second
 )
 
 func TestTheIngesterWaitsForTheProcessorToCreateTheStreams(t *testing.T) {
@@ -51,7 +50,7 @@ func TestTheIngesterWaitsForTheProcessorToCreateTheStreams(t *testing.T) {
 	assertNoLine(t, logs, eventLayerStopFailed)
 }
 
-func TestABadTopologyConfigExitsOneNotWaits(t *testing.T) {
+func TestABadTopologyConfigExitsTwoNotWaits(t *testing.T) {
 	cluster := natsjstest.Start(t, singleNATSNode)
 	js := natsjstest.JetStream(t, cluster.URLs()[0])
 	_, err := js.CreateStream(t.Context(), jetstream.StreamConfig{
@@ -67,11 +66,15 @@ func TestABadTopologyConfigExitsOneNotWaits(t *testing.T) {
 		layers: publishingLayers(natsSetup(cluster.URLs()...), life, logs),
 	}
 
-	assertCode(t, <-launchRoleWith(t, role, notify.notify, life), exitFailure, logs)
+	assertCode(t, <-launchRoleWith(t, role, notify.notify, life), exitConfig, logs)
 
-	assertDiff(t, "stage", stageAwaitStreams, logs.event(t, eventStartFailed)["stage"])
+	drift := logs.event(t, topologyDriftEvent)
+	assertDiff(t, "stage", stageAwaitStreams, drift["stage"])
+	if diff, _ := drift["diff"].(string); !strings.Contains(diff, "SPANS_P0 subjects: want spans.p0, nats has other.p0") {
+		t.Errorf("topology_drift diff = %q, want the foreign subjects named", diff)
+	}
 	assertDiff(t, "timeline", []string{"starting", "connecting", "aborting", "stopped"}, logs.timeline(t))
-	assertErrors(t, logs, eventStartFailed)
+	assertErrors(t, logs, topologyDriftEvent)
 }
 
 func TestAStreamNoteIsAWarningNotAWait(t *testing.T) {
@@ -92,10 +95,14 @@ func TestAStreamNoteIsAWarningNotAWait(t *testing.T) {
 	notify.send()
 
 	assertCode(t, <-done, exitOK, logs)
-	diff, _ := logs.event(t, eventStreamNotes)["diff"].(string)
+	note := logs.event(t, eventStreamNotes)
+	diff, _ := note["diff"].(string)
 	if !strings.Contains(diff, "max_bytes") {
 		t.Errorf("stream_notes diff = %q, want the max_bytes note", diff)
 	}
+	_, hasRatio := note["ratio"]
+	assertDiff(t, "the note's found value under its field, no ratio for a stream note", []bool{true, false},
+		[]bool{note["max_bytes"] != nil, hasRatio})
 	assertNoLine(t, logs, eventWaitPrefix+reasonStreamsNotReady)
 }
 
@@ -355,7 +362,7 @@ func TestAStreamWaitWarnsOncePerClassAndRemindsWithTheCurrentError(t *testing.T)
 
 		for _, round := range rounds {
 			time.Sleep(time.Until(began.Add(round.at)))
-			waiting.waits().keep(t.Context(), wait, round.reason, round.err)
+			streamWaits(waiting.phases, waiting.logger, systemClock{}).keep(t.Context(), wait, round.reason, round.err)
 		}
 
 		assertDiff(t, "one warning per class", []any{errA.Error(), errB.Error()}, append(

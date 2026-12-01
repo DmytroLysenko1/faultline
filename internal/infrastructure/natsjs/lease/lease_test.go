@@ -115,7 +115,7 @@ func acquire(t *testing.T, conn *natsjs.Conn, instance string) *lease.Lease {
 
 func acquireReplicated(t *testing.T, conn *natsjs.Conn, instance string, replicas int) *lease.Lease {
 	t.Helper()
-	held, err := lease.Acquire(t.Context(), conn, fastOptions(instance, replicas))
+	held, _, err := lease.Acquire(t.Context(), conn, fastOptions(instance, replicas))
 	if err != nil {
 		t.Fatalf("Acquire %s: %v", instance, err)
 	}
@@ -131,7 +131,7 @@ func acquiringReplicated(t *testing.T, conn *natsjs.Conn, instance string, repli
 	t.Helper()
 	done := make(chan acquired, 1)
 	go func() {
-		held, err := lease.Acquire(t.Context(), conn, fastOptions(instance, replicas))
+		held, _, err := lease.Acquire(t.Context(), conn, fastOptions(instance, replicas))
 		done <- acquired{lease: held, err: err}
 	}()
 	return done
@@ -273,7 +273,7 @@ type bucketShape struct {
 	History int64
 }
 
-func TestTheLeaseBucketIsAFileBucketWhoseMaxAgeOnlyGrows(t *testing.T) {
+func TestTheLeaseBucketIsAFileBucketWhoseMaxAgeIsTheTTL(t *testing.T) {
 	tests := []struct {
 		Name     string
 		Nodes    int
@@ -289,10 +289,22 @@ func TestTheLeaseBucketIsAFileBucketWhoseMaxAgeOnlyGrows(t *testing.T) {
 			Args: &jetstream.KeyValueConfig{Bucket: lease.Bucket,
 				TTL: shortBucket, History: keyHistory, Storage: jetstream.FileStorage},
 			Want: bucketShape{Storage: jetstream.FileStorage, MaxAge: fastTTL, History: keyHistory}},
-		{Name: "a longer max age stays", Nodes: singleNode, Replicas: oneReplica,
-			Args: &jetstream.KeyValueConfig{Bucket: lease.Bucket, TTL: longBucket,
-				History: keyHistory, Storage: jetstream.FileStorage},
-			Want: bucketShape{Storage: jetstream.FileStorage, MaxAge: longBucket, History: keyHistory}},
+		{
+			Name:     "a longer max age shrinks to the TTL",
+			Nodes:    singleNode,
+			Replicas: oneReplica,
+			Args: &jetstream.KeyValueConfig{
+				Bucket:  lease.Bucket,
+				TTL:     longBucket,
+				History: keyHistory,
+				Storage: jetstream.FileStorage,
+			},
+			Want: bucketShape{
+				Storage: jetstream.FileStorage,
+				MaxAge:  fastTTL,
+				History: keyHistory,
+			},
+		},
 		{Name: "a memory bucket is refused", Nodes: singleNode, Replicas: oneReplica,
 			Args: &jetstream.KeyValueConfig{Bucket: lease.Bucket, TTL: fastTTL,
 				History: keyHistory, Storage: jetstream.MemoryStorage},
@@ -314,7 +326,7 @@ func TestTheLeaseBucketIsAFileBucketWhoseMaxAgeOnlyGrows(t *testing.T) {
 				}
 			}
 
-			_, err := lease.Acquire(t.Context(), dial(t, cluster), fastOptions(first, tt.Replicas))
+			_, _, err := lease.Acquire(t.Context(), dial(t, cluster), fastOptions(first, tt.Replicas))
 
 			if !errors.Is(err, tt.WantErr) {
 				t.Fatalf("Acquire = %v, want %v", err, tt.WantErr)
@@ -342,7 +354,7 @@ func shapeOf(t *testing.T, js jetstream.JetStream) bucketShape {
 func TestAcquireRefusesInvalidOptionsBeforeTouchingNATS(t *testing.T) {
 	options := fastOptions("", oneReplica)
 
-	_, err := lease.Acquire(t.Context(), nil, options)
+	_, _, err := lease.Acquire(t.Context(), nil, options)
 
 	if !errors.Is(err, lease.ErrInvalidOptions) {
 		t.Errorf("Acquire = %v, want ErrInvalidOptions", err)

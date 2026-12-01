@@ -28,6 +28,8 @@ const (
 	subjectFilterAll  = ".>"
 )
 
+type bucketStep func(ctx context.Context, js jetstream.JetStream, want *bucketWant) ([]natsjs.Drift, error)
+
 type buckets struct {
 	pointers jetstream.KeyValue
 	objects  jetstream.ObjectStore
@@ -41,34 +43,12 @@ type buckets struct {
 	window   time.Duration
 }
 
-func openBuckets(
+func bind(
 	ctx context.Context,
 	control, data jetstream.JetStream,
 	options *Options,
 	window time.Duration,
 ) (buckets, error) {
-	pointers := bucketWant{
-		config: pointerConfig(options.Topology.Replicas),
-	}
-	if err := ensureStream(ctx, control, &pointers); err != nil {
-		return buckets{}, fmt.Errorf("pointer bucket: %w", err)
-	}
-	objects := bucketWant{
-		config:       objectConfig(options, window),
-		holdsObjects: true,
-	}
-	if err := ensureStream(ctx, control, &objects); err != nil {
-		return buckets{}, fmt.Errorf("object bucket %s: %w", options.objectBucket(), err)
-	}
-	bound, err := bind(ctx, control, data, options)
-	if err != nil {
-		return buckets{}, err
-	}
-	bound.window = window
-	return bound, nil
-}
-
-func bind(ctx context.Context, control, data jetstream.JetStream, options *Options) (buckets, error) {
 	var bound buckets
 	err := retrying(ctx, func(attempt context.Context) error {
 		var err error
@@ -78,6 +58,7 @@ func bind(ctx context.Context, control, data jetstream.JetStream, options *Optio
 	if err != nil {
 		return buckets{}, fmt.Errorf("bind checkpoint buckets: %w", err)
 	}
+	bound.window = window
 	return bound, nil
 }
 
@@ -184,33 +165,57 @@ type bucketWant struct {
 	holdsObjects bool
 }
 
-func ensureStream(ctx context.Context, js jetstream.JetStream, want *bucketWant) error {
+func bucketWants(options *Options, window time.Duration) []bucketWant {
+	return []bucketWant{
+		{
+			config: pointerConfig(options.Topology.Replicas),
+		},
+		{
+			config:       objectConfig(options, window),
+			holdsObjects: true,
+		},
+	}
+}
+
+func prepareBuckets(
+	ctx context.Context,
+	js jetstream.JetStream,
+	options *Options,
+	window time.Duration,
+	prepare bucketStep,
+) ([]natsjs.Drift, error) {
+	var drifts []natsjs.Drift
+	wants := bucketWants(options, window)
+	for i := range wants {
+		found, err := prepare(ctx, js, &wants[i])
+		if err != nil {
+			return nil, fmt.Errorf("bucket %s: %w", wants[i].config.Name, err)
+		}
+		drifts = append(drifts, found...)
+	}
+	return drifts, nil
+}
+
+func ensureStream(ctx context.Context, js jetstream.JetStream, want *bucketWant) ([]natsjs.Drift, error) {
 	err := retrying(ctx, func(attempt context.Context) error {
 		_, err := js.CreateStream(attempt, want.config)
 		return err
 	})
 	if !errors.Is(err, jetstream.ErrStreamNameAlreadyInUse) {
-		return err
+		return nil, err
 	}
 	return reconcile(ctx, js, want)
 }
 
-func reconcile(ctx context.Context, js jetstream.JetStream, want *bucketWant) error {
-	var have jetstream.StreamConfig
-	err := retrying(ctx, func(attempt context.Context) error {
-		stream, err := js.Stream(attempt, want.config.Name)
-		if err == nil {
-			have = stream.CachedInfo().Config
-		}
-		return err
-	})
+func reconcile(ctx context.Context, js jetstream.JetStream, want *bucketWant) ([]natsjs.Drift, error) {
+	info, err := natsjs.StreamInfo(ctx, js, want.config.Name)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err := want.drift(&have); err != nil {
-		return err
+	if err := want.drift(&info.Config); err != nil {
+		return nil, err
 	}
-	return grow(ctx, js, &have, want.config.MaxBytes)
+	return resize(ctx, js, info, &want.config)
 }
 
 func (w *bucketWant) drift(have *jetstream.StreamConfig) error {
@@ -239,24 +244,37 @@ func checkObjectDrift(have, want *jetstream.StreamConfig) error {
 			want.Name, have.Discard, have.MaxAge, have.MaxMsgsPerSubject, want.Discard, want.MaxAge,
 			want.MaxMsgsPerSubject)
 	}
-	return checkDuplicates(have, want.Duplicates)
-}
-
-func checkDuplicates(have *jetstream.StreamConfig, window time.Duration) error {
-	if have.Duplicates < window {
-		return fmt.Errorf("%w: %s keeps duplicates for %s, under the %s window", ErrBucketDrift, have.Name,
-			have.Duplicates, window)
-	}
 	return nil
 }
 
-func grow(ctx context.Context, js jetstream.JetStream, have *jetstream.StreamConfig, maxBytes int64) error {
-	if maxBytes == unlimited || have.MaxBytes == unlimited || have.MaxBytes >= maxBytes {
-		return nil
+func resize(
+	ctx context.Context,
+	js jetstream.JetStream,
+	info *jetstream.StreamInfo,
+	want *jetstream.StreamConfig,
+) ([]natsjs.Drift, error) {
+	overused := natsjs.UsedAbove(want.Name, want.MaxBytes, natsjs.StoredBytes(info))
+	target := info.Config
+	target.Duplicates = want.Duplicates
+	if overused == nil {
+		target.MaxBytes = want.MaxBytes
 	}
-	have.MaxBytes = maxBytes
+	if !limitsChanged(&info.Config, &target) {
+		return overused, nil
+	}
+	if err := updateStream(ctx, js, &target); err != nil {
+		return nil, err
+	}
+	return overused, nil
+}
+
+func limitsChanged(have, target *jetstream.StreamConfig) bool {
+	return have.MaxBytes != target.MaxBytes || have.Duplicates != target.Duplicates
+}
+
+func updateStream(ctx context.Context, js jetstream.JetStream, config *jetstream.StreamConfig) error {
 	return retrying(ctx, func(attempt context.Context) error {
-		_, err := js.UpdateStream(attempt, *have)
+		_, err := js.UpdateStream(attempt, *config)
 		return err
 	})
 }

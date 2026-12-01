@@ -217,9 +217,7 @@ func runTokens(ctx context.Context, request *tokensRequest, action tokensAction,
 }
 
 func closeTokens(ctx context.Context, conn connCloser, out *tokenOutput) error {
-	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), connCloseBudget)
-	defer cancel()
-	closeErr := conn.Close(closeCtx)
+	closeErr := closeConn(ctx, conn)
 	if closeErr == nil {
 		return nil
 	}

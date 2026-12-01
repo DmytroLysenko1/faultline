@@ -95,7 +95,7 @@ func TestTwoProcessorsEnsuringTheSameTopologyAgree(t *testing.T) {
 			t.Errorf("processor %d: %v", index, err)
 		}
 	}
-	if _, err := conns[0].VerifyTopology(t.Context(), topology); err != nil {
+	if _, err := conns[0].VerifyTopology(t.Context(), topology, natsjs.VerifyShared); err != nil {
 		t.Errorf("after the race: %v", err)
 	}
 }
@@ -158,7 +158,7 @@ func TestVerifyTopologyAcceptsTheStreamsTheProcessorEnsured(t *testing.T) {
 	topology := topologyOf(twoPartitions, threeReplicas)
 	ensured(t, cluster, topology)
 
-	verified, err := dial(t, cluster).VerifyTopology(t.Context(), topology)
+	verified, err := dial(t, cluster).VerifyTopology(t.Context(), topology, natsjs.VerifyShared)
 
 	if err != nil || len(verified.Notes) > 0 {
 		t.Errorf("VerifyTopology = %+v, %v; want no drift at all", verified, err)
@@ -173,7 +173,7 @@ func TestVerifyTopologyIgnoresWhatTheServerAddsAfterARestart(t *testing.T) {
 	cluster.Restart(0)
 	cluster.AwaitLeader()
 
-	verified, err := dial(t, cluster).VerifyTopology(t.Context(), topology)
+	verified, err := dial(t, cluster).VerifyTopology(t.Context(), topology, natsjs.VerifyShared)
 
 	if err != nil || len(verified.Notes) > 0 {
 		t.Errorf("VerifyTopology after a restart = %+v, %v; want no drift at all", verified, err)
@@ -210,7 +210,7 @@ func TestVerifyTopologyStopsOnlyWhatTheIngesterDependsOn(t *testing.T) {
 			ingester := topologyOf(twoPartitions, oneReplica)
 			tt.args(&ingester)
 
-			verified, err := dial(t, cluster).VerifyTopology(t.Context(), ingester)
+			verified, err := dial(t, cluster).VerifyTopology(t.Context(), ingester, natsjs.VerifyShared)
 
 			assertVerification(t, verified, err, tt.wantBlocking, tt.wantNote)
 		})
@@ -223,14 +223,22 @@ func TestAShortDedupWindowSaysWhatNATSHas(t *testing.T) {
 	ingester := topologyOf(onePartition, oneReplica)
 	ingester.DuplicateWindow = 2 * testWindow
 
-	verified, _ := dial(t, cluster).VerifyTopology(t.Context(), ingester)
+	verified, _ := dial(t, cluster).VerifyTopology(t.Context(), ingester, natsjs.VerifyShared)
 
-	want := []natsjs.Drift{{
-		Stream: ingester.Stream(firstPartition),
-		Field:  "duplicate_window",
-		Want:   (2 * testWindow).String(),
-		Got:    testWindow.String(),
-	}}
+	want := []natsjs.Drift{
+		{
+			Stream: ingester.Stream(firstPartition),
+			Field:  "duplicate_window",
+			Want:   (2 * testWindow).String(),
+			Got:    testWindow.String(),
+		},
+		{
+			Stream: "DLQ",
+			Field:  "duplicate_window",
+			Want:   (2 * testWindow).String(),
+			Got:    testWindow.String(),
+		},
+	}
 	if diff := cmp.Diff(want, verified.Blocking); diff != "" {
 		t.Errorf("blocking drift (-want +got):\n%s", diff)
 	}
@@ -294,7 +302,7 @@ func TestEnsureTopologyWaitsForTheClusterToElectALeader(t *testing.T) {
 	if err := <-ensuredErr; err != nil {
 		t.Fatalf("EnsureTopology across the election: %v", err)
 	}
-	if _, err := conn.VerifyTopology(t.Context(), topology); err != nil {
+	if _, err := conn.VerifyTopology(t.Context(), topology, natsjs.VerifyShared); err != nil {
 		t.Errorf("VerifyTopology: %v", err)
 	}
 }

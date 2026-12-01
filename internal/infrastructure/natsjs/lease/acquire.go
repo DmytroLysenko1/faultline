@@ -13,40 +13,58 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/retry"
 )
 
-func Acquire(ctx context.Context, conn *natsjs.Conn, options *Options) (*Lease, error) {
+type opening struct {
+	kv    jetstream.KeyValue
+	notes []natsjs.Drift
+	below error
+}
+
+type opener func(ctx context.Context, js jetstream.JetStream, options *Options) (opening, error)
+
+func Acquire(ctx context.Context, conn *natsjs.Conn, options *Options) (*Lease, []natsjs.Drift, error) {
+	opened, err := openWith(ctx, conn, options, openByMode)
+	if err != nil {
+		return nil, nil, err
+	}
+	held, err := claimConfirmed(ctx, opened, options)
+	if err != nil {
+		return nil, nil, err
+	}
+	return held, opened.notes, nil
+}
+
+func openWith(ctx context.Context, conn *natsjs.Conn, options *Options, open opener) (opening, error) {
 	if err := options.validate(); err != nil {
-		return nil, err
+		return opening{}, err
 	}
 	js, err := jetstream.New(conn.Control.NATS)
 	if err != nil {
-		return nil, fmt.Errorf("jetstream on the control connection: %w", err)
+		return opening{}, fmt.Errorf("jetstream on the control connection: %w", err)
 	}
-	kv, maxAge, err := openBucket(ctx, js, options)
-	if err != nil {
-		return nil, err
-	}
-	return claimConfirmed(ctx, kv, maxAge, options)
+	return open(ctx, js, options)
 }
 
-func claimConfirmed(
-	ctx context.Context,
-	kv jetstream.KeyValue,
-	maxAge time.Duration,
-	options *Options,
-) (*Lease, error) {
-	held, err := claim(ctx, kv, deleterOf(kv), maxAge, options)
+func claimConfirmed(ctx context.Context, opened opening, options *Options) (*Lease, error) {
+	held, err := claim(ctx, opened.kv, deleterOf(opened.kv), options.TTL, options)
 	if err != nil {
 		return nil, err
 	}
-	status, err := checkedStatus(ctx, kv, options)
-	if err == nil && status.TTL() < maxAge {
-		err = fmt.Errorf("%w: max age fell to %s below %s while acquiring", ErrBucketDrift, status.TTL(), maxAge)
-	}
-	if err != nil {
+	if err := confirmTTL(ctx, &opened, options); err != nil {
 		held.abandon(ctx)
 		return nil, err
 	}
 	return held, nil
+}
+
+func confirmTTL(ctx context.Context, opened *opening, options *Options) error {
+	status, err := checkedStatus(ctx, opened.kv, options)
+	if err != nil {
+		return err
+	}
+	if status.TTL() < options.TTL {
+		return fmt.Errorf("%w: max age fell to %s below %s while acquiring", opened.below, status.TTL(), options.TTL)
+	}
+	return nil
 }
 
 func claim(

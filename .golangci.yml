@@ -382,7 +382,7 @@ linters:
           msg: only the journals (journaltest, natsjs/feed) stamp ReceivedAt and make heartbeats — journal order is ReceivedAt order
         - pattern: ^checkpoint\.Err[A-Za-z]+$
           pkg: ^github\.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint$
-          msg: branch on processing.* — the checkpoint store translates its errors at its exit (docs/design/step-03-journal-and-reliable-ingest.md, slice natsjs/checkpoint)
+          msg: branch on processing.* — the checkpoint store translates its errors at its exit (docs/design/step-03-journal-and-reliable-ingest.md, slice natsjs/checkpoint); cmd/faultline reads only the open-time checkpoint.ErrBucketDrift and checkpoint.ErrNotProvisioned
         - pattern: ^jetstream\.Err[A-Z][A-Za-z]*$
           pkg: ^github\.com/nats-io/nats\.go/jetstream$
           msg: natsjs/tokens reads raw API codes and natsjs classes (Classify, WrongLastSequence, PurgeDenied), never client sentinels whose meaning shifts between nats.go versions
@@ -438,6 +438,10 @@ linters:
         linters:
           - forbidigo
         text: the checkpoint store translates its errors
+      - path: cmd/faultline/
+        linters:
+          - forbidigo
+        text: use of `checkpoint\.Err(BucketDrift|NotProvisioned)`
       - path-except: internal/infrastructure/natsjs/tokens/
         linters:
           - forbidigo

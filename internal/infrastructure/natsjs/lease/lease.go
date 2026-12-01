@@ -21,6 +21,7 @@ import (
 var (
 	ErrInvalidOptions = errors.New("invalid lease options")
 	ErrBucketDrift    = errors.New("lease bucket configuration drifted")
+	ErrNotProvisioned = errors.New("lease bucket is not provisioned")
 	ErrAlreadyRunning = errors.New("lease already renewed by Run")
 )
 
@@ -50,6 +51,7 @@ type Options struct {
 	AttemptTime    time.Duration
 	LostAfter      time.Duration
 	Logger         *slog.Logger
+	Mode           natsjs.VerifyMode
 	electionBudget time.Duration
 }
 
@@ -57,7 +59,7 @@ func (o *Options) validate() error {
 	if o == nil {
 		return fmt.Errorf("%w: no options", ErrInvalidOptions)
 	}
-	for _, check := range []func() error{o.validateOwner, o.validatePositive, o.validateMargins} {
+	for _, check := range []func() error{o.validateOwner, o.validateMode, o.validatePositive, o.validateMargins} {
 		if err := check(); err != nil {
 			return err
 		}
@@ -74,6 +76,13 @@ func (o *Options) validateOwner() error {
 	}
 	if int(o.Partition) >= o.Topology.Partitions {
 		return fmt.Errorf("%w: partition %d of %d", ErrInvalidOptions, o.Partition, o.Topology.Partitions)
+	}
+	return nil
+}
+
+func (o *Options) validateMode() error {
+	if !o.Mode.Known() {
+		return fmt.Errorf("%w: verify mode %q", ErrInvalidOptions, o.Mode)
 	}
 	return nil
 }

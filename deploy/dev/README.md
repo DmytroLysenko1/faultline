@@ -128,6 +128,9 @@ The skeleton runs one `faultline all` pod (the image entrypoint) and one NATS po
 | NATS is not up yet | Warn `nats.unreachable{reason=dns\|…}` at once, then Warn `lifecycle.still_waiting{state=connecting}` every 30 s, the first one 30 s after the start; `/readyz` 503 | waits until SIGTERM |
 | another pod holds the partition lease | `/readyz` 503 in `waiting_lease`; the old pod's lease expires within 25 s if it was killed | waits until SIGTERM |
 | the streams are missing or being repaired | Warn `lifecycle.still_waiting{state=waiting_streams}` | waits until SIGTERM |
+| with `NATS_CREDS_FILE`: a stream, `DLQ` or a checkpoint or lease bucket is missing, a dedup window, checkpoint bucket or lease TTL is below the wanted one, or the streams carry an older `config_version` | Warn `nats.streams_not_ready{hint="run faultline provision"}`, then `lifecycle.still_waiting{state=waiting_streams, hint}` every 30 s; the role creates and repairs nothing, `faultline provision` ends the wait | waits until SIGTERM |
+| with `NATS_CREDS_FILE`: `max_bytes`, `compression` or `allow_direct` of a stream differ, a dedup window is longer, or a bucket is larger than wanted | Warn `nats.stream_notes{diff, bucket, want, <field>, ratio}`, one per difference: `bucket` names the stream or bucket, the key named after the field (`max_bytes`, `duplicate_window`, `max_age`, …) holds what NATS has, `ratio` = found / wanted is there only for a bounded checkpoint bucket or lease limit (above 1 when it is larger); the role serves | — |
+| an immutable field drifted (`subjects`, `retention`, `discard`, `storage`, `replicas`, `max_age`, `max_msg_size`, the `partitions` metadata, bucket storage, replicas or limits), or the streams carry a newer `config_version` | Error `nats.topology_drift{diff, hint}`: `diff` names stream, field, wanted and found value; the hint points to `faultline provision` and [the runbook](#streams-changing-partitions-or-replicas) | code 2 |
 | the token bucket is missing, or its group has no leader or no quorum | `/readyz` 503 in `waiting_tokens`, Warn `lifecycle.still_waiting{state=waiting_tokens}`; `faultline tokens init` ends the wait | waits until SIGTERM |
 | the token bucket config lets grants in or hides them (`tokens.ErrBucketDrift`) | Error `lifecycle.start_failed` with the hint to run `faultline tokens init` and, if it reports that the bucket needs recreating, [the runbook](#tokens--recreate-the-bucket) | code 1 |
 | a link of the role may write the token bucket: a stream or account JetStream API call on `KV_ingest_tokens` (in a cluster also `ACCOUNT.STREAM.MOVE` / `CANCEL_MOVE`) or a token key is not denied (`NATS_WRITE_PROBE=enforce`, the default) | Error `nats.write_not_denied{stage=conn/write_probe, link, open, hint}`: `link` names the first such link, `open` the subjects its permissions let through | code 2 |
@@ -137,6 +140,18 @@ The skeleton runs one `faultline all` pod (the image entrypoint) and one NATS po
 | everything is up | Info `lifecycle.state{state=serving}`, `/readyz` 200 | — |
 
 `/healthz` is the liveness probe and answers 200 while the process runs, including while it waits for NATS, the token bucket, the lease or the streams; `/readyz` is the readiness probe and answers 200 only while serving. Never put `/readyz` on a liveness or startup probe: a standby waits for the lease without a limit. If you add a startup probe on `/readyz` anyway, give it at least 80 s, the restore budget at the defaults.
+
+`faultline provision` creates or updates the streams `SPANS_*`, `DLQ` and the checkpoint and lease buckets to exactly the wanted limits from the same variables as the roles (`CHECKPOINT_DIR` included), then exits 0; two runs at once converge. It runs once after NATS is up and before the roles with the `provisioner` creds; creds that cannot create streams exit 2 with `these creds cannot create streams — use the provisioner creds`. A stream shrunk below what it holds logs Warn `provision.shrunk_below_usage{diff, bucket, want, used, ratio}` (nothing is evicted, publishing waits for the reader); a checkpoint bucket that holds more than wanted keeps its current limit with Warn `provision.used_above_want{diff, bucket, want, used, ratio}` (`used` is what the bucket holds, `ratio` = used / want), and the next provision after the space is freed sets the wanted limit. Without `NATS_CREDS_FILE` the roles keep creating the topology themselves.
+
+### streams: changing partitions or replicas
+
+`provision` cannot change an immutable field: it exits 2 with Error `nats.topology_drift{diff}`.
+
+- `STREAM_REPLICAS`, no loss: with the `provisioner` creds run `nats stream edit <stream> --replicas N` for every `SPANS_P<n>`, `DLQ`, `KV_checkpoint_pointers`, every `OBJ_checkpoints_p<n>` and `KV_leases`, then `faultline provision`; edit every stream named in `diff`, repeat until `faultline provision` exits 0.
+- `PARTITIONS` or the storage of a stream: stop the roles, delete **all** `SPANS_*` streams (`nats stream rm SPANS_P<n>`; `PARTITIONS` changes the metadata of every stream), run `faultline provision`, start the roles. **The spans not yet read from a deleted stream are lost.** The processor restores from the last checkpoint if its bucket survived.
+- A stream without `config_version` (created before the topology was versioned) exits 2 the same way and is fixed by the same deletion.
+
+A newer `config_version` means the image is older than the topology: roll the image forward instead.
 
 ### Alerts
 

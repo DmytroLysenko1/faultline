@@ -1,6 +1,6 @@
 cmd/faultctl - 1.31
 cmd/faultline - 420.644
-cmd/faultline TestABadTopologyConfigExitsOneNotWaits 0.04
+cmd/faultline TestABadTopologyConfigExitsTwoNotWaits 0.04
 cmd/faultline TestABlockingHookCannotHoldTheFinalReport 0
 cmd/faultline TestABrokenRouteRulesFileIsAConfigError 0.06
 cmd/faultline TestABrokenTracingEndpointFailsItsStage 0

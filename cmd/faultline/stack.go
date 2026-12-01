@@ -59,10 +59,10 @@ func (l *layer) supervisedBy(sup *supervisor) layerSupervisor {
 	}
 }
 
-func (l *layer) stopLogged(base context.Context, sup *supervisor, logger *slog.Logger) error {
-	began := time.Now()
+func (l *layer) stopLogged(base context.Context, sup *supervisor, logger *slog.Logger, clock wallClock) error {
+	began := clock.Now()
 	err := l.stopWithin(base, sup)
-	elapsed := time.Since(began)
+	elapsed := clock.Now().Sub(began)
 	if err != nil {
 		logger.WarnContext(base, eventLayerStopFailed,
 			"layer", l.name,
@@ -158,12 +158,12 @@ func (s *stack) enter(ctx context.Context, sup *supervisor, index int) error {
 	)
 }
 
-func (s *stack) stop(base context.Context, sup *supervisor, logger *slog.Logger) []stopFailure {
+func (s *stack) stop(base context.Context, sup *supervisor, logger *slog.Logger, clock wallClock) []stopFailure {
 	var failures []stopFailure
 	for index := range slices.Backward(s.layers[:s.entered]) {
 		current := &s.layers[index]
 		sup.stopping(current.components...)
-		if err := current.stopLogged(base, sup, logger); err != nil {
+		if err := current.stopLogged(base, sup, logger, clock); err != nil {
 			failures = append(failures, stopFailure{
 				layer: current.name,
 				err:   err,

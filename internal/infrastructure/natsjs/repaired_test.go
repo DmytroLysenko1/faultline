@@ -81,7 +81,7 @@ func TestAMissingStreamIsRepairedByTheProcessorsEnsure(t *testing.T) {
 	conn := dial(t, cluster)
 	topology := topologyOf(onePartition, oneReplica)
 
-	verified, err := conn.VerifyTopology(t.Context(), topology)
+	verified, err := conn.VerifyTopology(t.Context(), topology, natsjs.VerifyShared)
 
 	if !verified.RepairedByEnsure() {
 		t.Fatalf("VerifyTopology on an empty server = %+v, %v; want a drift the processor repairs", verified, err)
@@ -89,7 +89,7 @@ func TestAMissingStreamIsRepairedByTheProcessorsEnsure(t *testing.T) {
 	if err := conn.EnsureTopology(t.Context(), topology, natsjstest.Held{}); err != nil {
 		t.Fatalf("EnsureTopology: %v", err)
 	}
-	if _, err := conn.VerifyTopology(t.Context(), topology); err != nil {
+	if _, err := conn.VerifyTopology(t.Context(), topology, natsjs.VerifyShared); err != nil {
 		t.Errorf("VerifyTopology after the processor ensured = %v, want nil", err)
 	}
 }
@@ -104,7 +104,7 @@ func TestAShortDedupWindowIsRepairedByTheProcessorsEnsure(t *testing.T) {
 	}
 	topology := topologyOf(onePartition, oneReplica)
 
-	verified, err := conn.VerifyTopology(t.Context(), topology)
+	verified, err := conn.VerifyTopology(t.Context(), topology, natsjs.VerifyShared)
 
 	if !verified.RepairedByEnsure() {
 		t.Fatalf("VerifyTopology on a short window = %+v, %v; want a drift the processor repairs", verified, err)
@@ -112,7 +112,7 @@ func TestAShortDedupWindowIsRepairedByTheProcessorsEnsure(t *testing.T) {
 	if err := conn.EnsureTopology(t.Context(), topology, natsjstest.Held{}); err != nil {
 		t.Fatalf("EnsureTopology: %v", err)
 	}
-	if _, err := conn.VerifyTopology(t.Context(), topology); err != nil {
+	if _, err := conn.VerifyTopology(t.Context(), topology, natsjs.VerifyShared); err != nil {
 		t.Errorf("VerifyTopology after the processor raised the window = %v, want nil", err)
 	}
 }

@@ -1,0 +1,540 @@
+package checkpoint_test
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+)
+
+const (
+	wantDuplicates   = 2 * time.Minute
+	oversizeFactor   = 4
+	filledChunk      = 512 << 10
+	filledChunks     = 100
+	chunkSubject     = "$O.checkpoints_p0.C.zz-filled"
+	provisionedRatio = 4.0
+	leftSpool        = "left-by-a-crash.spool"
+	usedField        = "used"
+	spoolMode        = 0o600
+
+	cappedPointerBytes = 1 << 20
+	unlimitedBytes     = -1
+
+	provisionerUser = "provisioner"
+	noUpdateUser    = "no-update"
+	testPassword    = "secret"
+	streamUpdateAPI = "$JS.API.STREAM.UPDATE.>"
+	repeatBudget    = 3 * time.Second
+	unknownMode     = natsjs.VerifyMode("bogus")
+)
+
+type bucketShape struct {
+	MaxBytes   int64
+	Duplicates time.Duration
+}
+
+func (l *live) shape(t *testing.T, name string) bucketShape {
+	t.Helper()
+	stream, err := l.js.Stream(t.Context(), name)
+	if err != nil {
+		t.Fatalf("stream %s: %v", name, err)
+	}
+	config := stream.CachedInfo().Config
+	return bucketShape{
+		MaxBytes:   config.MaxBytes,
+		Duplicates: config.Duplicates,
+	}
+}
+
+func (l *live) provision(t *testing.T) []natsjs.Drift {
+	t.Helper()
+	overused, err := checkpoint.Provision(t.Context(), l.conn, l.options)
+	if err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+	return overused
+}
+
+func (l *live) fill(t *testing.T) int64 {
+	t.Helper()
+	chunk := make([]byte, filledChunk)
+	for range filledChunks {
+		if _, err := l.js.Publish(t.Context(), chunkSubject, chunk); err != nil {
+			t.Fatalf("publish a chunk: %v", err)
+		}
+	}
+	stream, err := l.js.Stream(t.Context(), objectStream)
+	if err != nil {
+		t.Fatalf("stream: %v", err)
+	}
+	return int64(stream.CachedInfo().State.Bytes)
+}
+
+func TestProvisionSetsOversizedCheckpointToWant(t *testing.T) {
+	l := startLive(t, singleNode)
+	l.provision(t)
+	l.changeStream(t, &streamChange{
+		stream: objectStream,
+		change: func(c *jetstream.StreamConfig) {
+			c.MaxBytes = oversizeFactor * bucketBytes
+			c.Duplicates = oversizeFactor * wantDuplicates
+		},
+	})
+
+	overused := l.provision(t)
+
+	want := bucketShape{
+		MaxBytes:   bucketBytes,
+		Duplicates: wantDuplicates,
+	}
+	if diff := cmp.Diff(want, l.shape(t, objectStream)); diff != "" || len(overused) > 0 {
+		t.Errorf("bucket after provision (-want +got):\n%s; over used %+v", diff, overused)
+	}
+}
+
+func TestProvisionRaisesAShortCheckpointToWant(t *testing.T) {
+	l := startLive(t, singleNode)
+	l.provision(t)
+	l.changeStream(t, &streamChange{
+		stream: objectStream,
+		change: func(c *jetstream.StreamConfig) {
+			c.MaxBytes = bucketBytes / oversizeFactor
+			c.Duplicates = wantDuplicates / oversizeFactor
+		},
+	})
+
+	l.provision(t)
+
+	want := bucketShape{
+		MaxBytes:   bucketBytes,
+		Duplicates: wantDuplicates,
+	}
+	if diff := cmp.Diff(want, l.shape(t, objectStream)); diff != "" {
+		t.Errorf("bucket after provision (-want +got):\n%s", diff)
+	}
+}
+
+func TestProvisionKeepsCheckpointUsedAboveWant(t *testing.T) {
+	l := startLive(t, singleNode)
+	l.options.MaxBytes = oversizeFactor * bucketBytes
+	l.provision(t)
+	used := l.fill(t)
+	l.options.MaxBytes = bucketBytes
+
+	overused := l.provision(t)
+
+	wantOverused := []natsjs.Drift{{
+		Stream: objectStream,
+		Field:  "used",
+		Want:   strconv.Itoa(bucketBytes),
+		Got:    strconv.FormatInt(used, 10),
+		Ratio:  float64(used) / bucketBytes,
+	}}
+	if diff := cmp.Diff(wantOverused, overused); diff != "" {
+		t.Errorf("over used (-want +got):\n%s", diff)
+	}
+	if got := l.shape(t, objectStream).MaxBytes; got != oversizeFactor*bucketBytes {
+		t.Errorf("max bytes = %d, want %d kept above the %d used", got, oversizeFactor*bucketBytes, used)
+	}
+}
+
+func TestProvisionShrinksACheckpointToExactlyWhatItHolds(t *testing.T) {
+	l := startLive(t, singleNode)
+	l.options.MaxBytes = oversizeFactor * bucketBytes
+	l.provision(t)
+	used := l.fill(t)
+	l.options.MaxBytes = used
+
+	overused := l.provision(t)
+
+	if diff := cmp.Diff([]natsjs.Drift(nil), overused); diff != "" {
+		t.Errorf("over used (-want +got):\n%s", diff)
+	}
+	if got := l.shape(t, objectStream).MaxBytes; got != used {
+		t.Errorf("max bytes = %d, want %d — exactly what the bucket holds", got, used)
+	}
+}
+
+func TestProvisionFitsUnlimitedLimits(t *testing.T) {
+	tests := []struct {
+		name   string
+		stream string
+		args   int64
+		want   int64
+	}{
+		{
+			name:   "a capped pointer bucket",
+			stream: pointerStream,
+			args:   cappedPointerBytes,
+			want:   unlimitedBytes,
+		},
+		{
+			name:   "an unlimited object bucket",
+			stream: objectStream,
+			args:   unlimitedBytes,
+			want:   bucketBytes,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l := startLive(t, singleNode)
+			l.provision(t)
+			changed(tt.stream, func(c *jetstream.StreamConfig) {
+				c.MaxBytes = tt.args
+			})(t, l)
+
+			l.provision(t)
+
+			if got := l.shape(t, tt.stream).MaxBytes; got != tt.want {
+				t.Errorf("%s max bytes after provision = %d, want %d", tt.stream, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestProvisionNeedsNoOwner(t *testing.T) {
+	l := startLive(t, singleNode)
+	l.options.Epoch = 0
+	l.options.SpoolDir = ""
+	l.options.LeaseTTL = 0
+
+	l.provision(t)
+
+	if got := l.shape(t, objectStream).MaxBytes; got != bucketBytes {
+		t.Errorf("max bytes = %d, want %d", got, bucketBytes)
+	}
+}
+
+func TestProvisionRefusesWhatTheBucketsCannotHold(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    func(*checkpoint.Options)
+		wantErr error
+	}{
+		{
+			name: "a partition outside the topology",
+			args: func(o *checkpoint.Options) {
+				o.Partition = 1
+			},
+			wantErr: checkpoint.ErrInvalidOptions,
+		},
+		{
+			name: "no bucket bytes",
+			args: func(o *checkpoint.Options) {
+				o.MaxBytes = 0
+			},
+			wantErr: checkpoint.ErrInvalidOptions,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l := startLive(t, singleNode)
+			tt.args(l.options)
+
+			_, err := checkpoint.Provision(t.Context(), l.conn, l.options)
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Provision: err = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestAProvisionedOpenOnlyChecksTheBuckets(t *testing.T) {
+	tests := []struct {
+		name      string
+		args      func(*testing.T, *live)
+		wantNotes []natsjs.Drift
+		wantErr   error
+	}{
+		{
+			name: "the buckets provision set",
+		},
+		{
+			name: "no buckets",
+			args: func(t *testing.T, l *live) {
+				deleteStream(t, l, objectStream)
+				deleteStream(t, l, pointerStream)
+			},
+			wantErr: checkpoint.ErrNotProvisioned,
+		},
+		{
+			name: "no object bucket",
+			args: func(t *testing.T, l *live) {
+				deleteStream(t, l, objectStream)
+			},
+			wantErr: checkpoint.ErrNotProvisioned,
+		},
+		{
+			name: "smaller max bytes",
+			args: changed(objectStream, func(c *jetstream.StreamConfig) {
+				c.MaxBytes = bucketBytes - 1
+			}),
+			wantErr: checkpoint.ErrNotProvisioned,
+		},
+		{
+			name: "shorter duplicates",
+			args: changed(objectStream, func(c *jetstream.StreamConfig) {
+				c.Duplicates = wantDuplicates - time.Second
+			}),
+			wantErr: checkpoint.ErrNotProvisioned,
+		},
+		{
+			name: "shorter pointer duplicates",
+			args: changed(pointerStream, func(c *jetstream.StreamConfig) {
+				c.Duplicates = wantDuplicates - time.Second
+			}),
+			wantErr: checkpoint.ErrNotProvisioned,
+		},
+		{
+			name: "larger max bytes",
+			args: changed(objectStream, func(c *jetstream.StreamConfig) {
+				c.MaxBytes = oversizeFactor * bucketBytes
+			}),
+			wantNotes: []natsjs.Drift{{
+				Stream: objectStream,
+				Field:  "max_bytes",
+				Want:   "41943040",
+				Got:    "167772160",
+				Ratio:  provisionedRatio,
+			}},
+		},
+		{
+			name: "longer duplicates",
+			args: changed(objectStream, func(c *jetstream.StreamConfig) {
+				c.Duplicates = oversizeFactor * wantDuplicates
+			}),
+			wantNotes: []natsjs.Drift{{
+				Stream: objectStream,
+				Field:  "duplicates",
+				Want:   "2m0s",
+				Got:    "8m0s",
+				Ratio:  provisionedRatio,
+			}},
+		},
+		{
+			name: "a capped pointer bucket",
+			args: changed(pointerStream, func(c *jetstream.StreamConfig) {
+				c.MaxBytes = cappedPointerBytes
+			}),
+			wantErr: checkpoint.ErrNotProvisioned,
+		},
+		{
+			name: "an unlimited object bucket",
+			args: changed(objectStream, func(c *jetstream.StreamConfig) {
+				c.MaxBytes = unlimitedBytes
+			}),
+			wantNotes: []natsjs.Drift{{
+				Stream: objectStream,
+				Field:  "max_bytes",
+				Want:   "41943040",
+				Got:    "-1",
+			}},
+		},
+		{
+			name: "direct reads",
+			args: changed(objectStream, func(c *jetstream.StreamConfig) {
+				c.AllowDirect = true
+			}),
+			wantErr: checkpoint.ErrBucketDrift,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l := startLive(t, singleNode)
+			l.provision(t)
+			if tt.args != nil {
+				tt.args(t, l)
+			}
+
+			_, notes, err := checkpoint.Open(t.Context(), l.conn, natsjstest.Held{}, provisionedMode(l.options))
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Open: err = %v, want %v", err, tt.wantErr)
+			}
+			if diff := cmp.Diff(tt.wantNotes, notes); diff != "" {
+				t.Errorf("notes (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestAProvisionedOpenRemovesTheSpoolsAnEarlierRunLeft(t *testing.T) {
+	l := startLive(t, singleNode)
+	l.provision(t)
+	left := filepath.Join(l.options.SpoolDir, leftSpool)
+	if err := os.WriteFile(left, []byte(leftSpool), spoolMode); err != nil {
+		t.Fatalf("leave a spool: %v", err)
+	}
+
+	if _, _, err := checkpoint.Open(t.Context(), l.conn, natsjstest.Held{}, provisionedMode(l.options)); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+
+	if _, err := os.Stat(left); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("spool %s after the open: err = %v, want it removed", left, err)
+	}
+}
+
+func TestAnOpenThatMustNotCreateTheBucketsCreatesNothing(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    natsjs.VerifyMode
+		wantErr error
+	}{
+		{
+			name:    "a role with creds",
+			args:    natsjs.VerifyProvisioned,
+			wantErr: checkpoint.ErrNotProvisioned,
+		},
+		{
+			name:    "an unknown mode",
+			args:    unknownMode,
+			wantErr: checkpoint.ErrInvalidOptions,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l := startLive(t, singleNode)
+			l.options.Mode = tt.args
+
+			_, _, err := checkpoint.Open(t.Context(), l.conn, natsjstest.Held{}, l.options)
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Open: err = %v, want %v", err, tt.wantErr)
+			}
+			for _, name := range []string{objectStream, pointerStream} {
+				if _, err := l.js.Stream(t.Context(), name); !errors.Is(err, jetstream.ErrStreamNotFound) {
+					t.Errorf("stream %s: err = %v, want it not created", name, err)
+				}
+			}
+		})
+	}
+}
+
+func TestAProvisionedOpenThatCannotReachNATSIsUnavailableForProcessing(t *testing.T) {
+	l := startLive(t, singleNode)
+	expired, cancel := context.WithTimeout(t.Context(), 0)
+	defer cancel()
+
+	_, _, err := checkpoint.Open(expired, l.conn, natsjstest.Held{}, provisionedMode(l.options))
+
+	if !errors.Is(err, processing.ErrCheckpointUnavailable) {
+		t.Fatalf("Open: err = %v, want %v", err, processing.ErrCheckpointUnavailable)
+	}
+}
+
+func provisionedMode(options *checkpoint.Options) *checkpoint.Options {
+	options.Mode = natsjs.VerifyProvisioned
+	return options
+}
+
+func changed(stream string, change func(*jetstream.StreamConfig)) func(*testing.T, *live) {
+	return func(t *testing.T, l *live) {
+		l.changeStream(t, &streamChange{
+			stream: stream,
+			change: change,
+		})
+	}
+}
+
+func deleteStream(t *testing.T, l *live, name string) {
+	t.Helper()
+	if err := l.js.DeleteStream(t.Context(), name); err != nil {
+		t.Fatalf("delete %s: %v", name, err)
+	}
+}
+
+func TestARepeatedProvisionLeavesAnOverusedBucketUntouched(t *testing.T) {
+	cluster := natsjstest.Start(t, singleNode, func(options *server.Options) {
+		options.Users = []*server.User{
+			{
+				Username: provisionerUser,
+				Password: testPassword,
+			},
+			{
+				Username: noUpdateUser,
+				Password: testPassword,
+				Permissions: &server.Permissions{
+					Publish: &server.SubjectPermission{
+						Deny: []string{streamUpdateAPI},
+					},
+				},
+			},
+		}
+	})
+	provisioner := dialAs(t, cluster, provisionerUser)
+	options := liveOptions(singleNode)
+	options.MaxBytes = oversizeFactor * bucketBytes
+	if _, err := checkpoint.Provision(t.Context(), provisioner, options); err != nil {
+		t.Fatalf("first Provision: %v", err)
+	}
+	fillBucket(t, provisioner)
+	options.MaxBytes = bucketBytes
+	ctx, cancel := context.WithTimeout(t.Context(), repeatBudget)
+	defer cancel()
+
+	notes, err := checkpoint.Provision(ctx, dialAs(t, cluster, noUpdateUser), options)
+
+	if err != nil {
+		t.Fatalf("a repeated Provision wrote to a bucket it keeps as is: %v", err)
+	}
+	if len(notes) != 1 || notes[0].Field != usedField {
+		t.Errorf("notes = %v, want one note on what the bucket holds", notes)
+	}
+}
+
+func fillBucket(t *testing.T, conn *natsjs.Conn) {
+	t.Helper()
+	js, err := jetstream.New(conn.Control.NATS)
+	if err != nil {
+		t.Fatalf("jetstream: %v", err)
+	}
+	chunk := make([]byte, filledChunk)
+	for range filledChunks {
+		if _, err := js.Publish(t.Context(), chunkSubject, chunk); err != nil {
+			t.Fatalf("publish a chunk: %v", err)
+		}
+	}
+}
+
+func dialAs(t *testing.T, cluster *natsjstest.Cluster, user string) *natsjs.Conn {
+	t.Helper()
+	address, err := url.Parse(cluster.URLs()[0])
+	if err != nil {
+		t.Fatalf("parse url: %v", err)
+	}
+	address.User = url.UserPassword(user, testPassword)
+	conn, err := natsjs.Dial(t.Context(), &natsjs.ConnOptions{
+		URLs:           []string{address.String()},
+		Name:           user,
+		ConnectTimeout: connectTimeout,
+		DrainTimeout:   drainTimeout,
+	})
+	if err != nil {
+		t.Fatalf("Dial as %s: %v", user, err)
+	}
+	t.Cleanup(func() {
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), closeTimeout)
+		defer cancel()
+		if err := conn.Close(closeCtx); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	})
+	return conn
+}

@@ -24,13 +24,31 @@ const (
 	fieldStream    = "stream"
 
 	fieldDuplicateWindow = "duplicate_window"
+	fieldNewerTopology   = "newer_topology"
+	fieldMaxBytes        = "max_bytes"
 )
+
+type VerifyMode string
+
+const (
+	VerifyShared      VerifyMode = "shared"
+	VerifyProvisioned VerifyMode = "provisioned"
+)
+
+func (m VerifyMode) Known() bool {
+	return m == "" || m == VerifyShared || m == VerifyProvisioned
+}
 
 type Drift struct {
 	Stream string
 	Field  string
 	Want   string
 	Got    string
+	Ratio  float64
+}
+
+func (d Drift) String() string {
+	return fmt.Sprintf("%s %s: want %s, nats has %s", d.Stream, d.Field, d.Want, d.Got)
 }
 
 type DriftError struct {
@@ -40,7 +58,7 @@ type DriftError struct {
 func (e *DriftError) Error() string {
 	parts := make([]string, 0, len(e.Drifts))
 	for _, drift := range e.Drifts {
-		parts = append(parts, fmt.Sprintf("%s %s: want %s, nats has %s", drift.Stream, drift.Field, drift.Want, drift.Got))
+		parts = append(parts, drift.String())
 	}
 	return fmt.Sprintf("%v: %s", ErrStreamDrift, strings.Join(parts, "; "))
 }
@@ -83,7 +101,7 @@ var fields = []field{
 	{name: metaPartitions, value: func(c *jetstream.StreamConfig) string {
 		return c.Metadata[metaPartitions]
 	}},
-	{name: "max_bytes", mutable: true, value: func(c *jetstream.StreamConfig) string {
+	{name: fieldMaxBytes, mutable: true, value: func(c *jetstream.StreamConfig) string {
 		return strconv.FormatInt(c.MaxBytes, 10)
 	}},
 	{name: fieldDuplicateWindow, mutable: true, value: func(c *jetstream.StreamConfig) string {
@@ -189,17 +207,19 @@ func (v Verification) RepairedByEnsure() bool {
 
 func ensureRepairs(drift Drift) bool {
 	return drift.Field == fieldStream ||
-		drift.Field == fieldDuplicateWindow
+		drift.Field == fieldDuplicateWindow ||
+		drift.Field == metaVersion
 }
 
-func (c *Conn) VerifyTopology(ctx context.Context, topology Topology) (Verification, error) {
+func (c *Conn) VerifyTopology(ctx context.Context, topology Topology, mode VerifyMode) (Verification, error) {
 	js, err := c.control(topology)
 	if err != nil {
 		return Verification{}, err
 	}
 	var verified Verification
-	for partition := range topology.Partitions {
-		found, err := verifyStream(ctx, js, new(topology.config(uint16(partition))))
+	configs := topology.configs()
+	for i := range configs {
+		found, err := verifyStream(ctx, js, &configs[i], mode)
 		if err != nil {
 			return Verification{}, err
 		}
@@ -207,6 +227,23 @@ func (c *Conn) VerifyTopology(ctx context.Context, topology Topology) (Verificat
 		verified.Notes = append(verified.Notes, found.Notes...)
 	}
 	return verified, driftError(verified.Blocking)
+}
+
+func (c *Conn) OverUsed(ctx context.Context, topology Topology) ([]Drift, error) {
+	js, err := c.control(topology)
+	if err != nil {
+		return nil, err
+	}
+	var overused []Drift
+	configs := topology.configs()
+	for i := range configs {
+		info, err := StreamInfo(ctx, js, configs[i].Name)
+		if err != nil {
+			return nil, err
+		}
+		overused = append(overused, UsedAbove(info.Config.Name, info.Config.MaxBytes, StoredBytes(info))...)
+	}
+	return overused, nil
 }
 
 func (c *Conn) control(topology Topology) (jetstream.JetStream, error) {
@@ -234,7 +271,7 @@ func planStreams(ctx context.Context, js jetstream.JetStream, topology Topology)
 }
 
 func planStream(ctx context.Context, js jetstream.JetStream, want *jetstream.StreamConfig) (plan, []Drift, error) {
-	got, err := streamConfig(ctx, js, want.Name)
+	got, err := StreamInfo(ctx, js, want.Name)
 	if errors.Is(err, jetstream.ErrStreamNotFound) {
 		return plan{
 			want:   want,
@@ -246,10 +283,10 @@ func planStream(ctx context.Context, js jetstream.JetStream, want *jetstream.Str
 	}
 	return plan{
 		want: want,
-	}, olderOrDrift(want, got), nil
+	}, olderOrDrift(want, &got.Config), nil
 }
 
-type configReader func(ctx context.Context, js jetstream.JetStream, name string) (*jetstream.StreamConfig, error)
+type configReader func(ctx context.Context, js jetstream.JetStream, name string) (*jetstream.StreamInfo, error)
 
 func (w writer) apply(ctx context.Context, next plan) error {
 	read := next.reader()
@@ -261,9 +298,9 @@ func (w writer) apply(ctx context.Context, next plan) error {
 
 func (p plan) reader() configReader {
 	if p.create {
-		return visibleStreamConfig
+		return visibleStreamInfo
 	}
-	return streamConfig
+	return StreamInfo
 }
 
 func (w writer) createOrUpdate(ctx context.Context, next plan, read configReader) error {
@@ -288,7 +325,7 @@ func (w writer) update(ctx context.Context, want *jetstream.StreamConfig, read c
 	if err != nil {
 		return err
 	}
-	if drifts := olderOrDrift(want, got); len(drifts) > 0 {
+	if drifts := olderOrDrift(want, &got.Config); len(drifts) > 0 {
 		return driftError(drifts)
 	}
 	return retrying(ctx, func(attempt context.Context) error {
@@ -305,55 +342,91 @@ func readBack(ctx context.Context, js jetstream.JetStream, want *jetstream.Strea
 	if err != nil {
 		return err
 	}
-	return driftError(compare(want, got, fields))
+	return driftError(compare(want, &got.Config, fields))
 }
 
-func verifyStream(ctx context.Context, js jetstream.JetStream, want *jetstream.StreamConfig) (Verification, error) {
-	got, err := streamConfig(ctx, js, want.Name)
+func verifyStream(
+	ctx context.Context,
+	js jetstream.JetStream,
+	want *jetstream.StreamConfig,
+	mode VerifyMode,
+) (Verification, error) {
+	info, err := StreamInfo(ctx, js, want.Name)
 	if errors.Is(err, jetstream.ErrStreamNotFound) {
-		missing := Drift{
-			Stream: want.Name,
-			Field:  fieldStream,
-			Want:   presentStream,
-			Got:    missingStream,
-		}
-		return Verification{
-			Blocking: []Drift{missing},
-		}, nil
+		return missingVerification(want.Name), nil
 	}
 	if err != nil {
 		return Verification{}, err
 	}
-	blocking := compare(want, got, immutableFields)
-	if got.Duplicates < want.Duplicates {
-		blocking = append(blocking, Drift{
-			Stream: want.Name,
-			Field:  fieldDuplicateWindow,
-			Want:   want.Duplicates.String(),
-			Got:    got.Duplicates.String(),
-		})
+	got := &info.Config
+	verified := Verification{
+		Blocking: append(compare(want, got, immutableFields), shorterWindow(want, got)...),
+		Notes:    compare(want, got, mutableFields),
+	}
+	if mode == VerifyProvisioned {
+		return verified.strict(want, got), nil
+	}
+	return verified, nil
+}
+
+func missingVerification(stream string) Verification {
+	return Verification{
+		Blocking: []Drift{{
+			Stream: stream,
+			Field:  fieldStream,
+			Want:   presentStream,
+			Got:    missingStream,
+		}},
+	}
+}
+
+func shorterWindow(want, got *jetstream.StreamConfig) []Drift {
+	if got.Duplicates >= want.Duplicates {
+		return nil
+	}
+	return []Drift{{
+		Stream: want.Name,
+		Field:  fieldDuplicateWindow,
+		Want:   want.Duplicates.String(),
+		Got:    got.Duplicates.String(),
+	}}
+}
+
+func (v Verification) strict(want, got *jetstream.StreamConfig) Verification {
+	version, drifted := lo.Find(v.Notes, isVersion)
+	if !drifted {
+		return v
+	}
+	if newer(got, want) {
+		version.Field = fieldNewerTopology
 	}
 	return Verification{
-		Blocking: blocking,
-		Notes:    compare(want, got, mutableFields),
-	}, nil
+		Blocking: append(v.Blocking, version),
+		Notes: lo.Reject(v.Notes, func(drift Drift, _ int) bool {
+			return isVersion(drift)
+		}),
+	}
 }
 
-func streamConfig(ctx context.Context, js jetstream.JetStream, name string) (*jetstream.StreamConfig, error) {
-	return readStreamConfig(ctx, js, name, Temporary)
+func isVersion(drift Drift) bool {
+	return drift.Field == metaVersion
 }
 
-func visibleStreamConfig(ctx context.Context, js jetstream.JetStream, name string) (*jetstream.StreamConfig, error) {
+func StreamInfo(ctx context.Context, js jetstream.JetStream, name string) (*jetstream.StreamInfo, error) {
+	return readStreamInfo(ctx, js, name, Temporary)
+}
+
+func visibleStreamInfo(ctx context.Context, js jetstream.JetStream, name string) (*jetstream.StreamInfo, error) {
 	appearing, cancel := context.WithTimeout(ctx, appearWithin)
 	defer cancel()
 	answers := lastAnswer{
 		err: errNoAnswer,
 	}
-	config, err := readStreamConfig(appearing, js, name, answers.stillAppearing)
+	info, err := readStreamInfo(appearing, js, name, answers.stillAppearing)
 	if err != nil && ctx.Err() == nil && appearing.Err() != nil {
 		return nil, fmt.Errorf("%w: %s within %s: %s", errStreamNotVisible, name, appearWithin, answers.err.Error())
 	}
-	return config, err
+	return info, err
 }
 
 type lastAnswer struct {
@@ -367,25 +440,25 @@ func (l *lastAnswer) stillAppearing(err error) bool {
 	return Temporary(err) || errors.Is(err, jetstream.ErrStreamNotFound)
 }
 
-func readStreamConfig(
+func readStreamInfo(
 	ctx context.Context,
 	js jetstream.JetStream,
 	name string,
 	retryable func(err error) bool,
-) (*jetstream.StreamConfig, error) {
-	var config *jetstream.StreamConfig
+) (*jetstream.StreamInfo, error) {
+	var info *jetstream.StreamInfo
 	err := retry.Do(ctx, retryPolicy(retryable), func(attempt context.Context) error {
 		stream, err := js.Stream(attempt, name)
 		if err != nil {
 			return err
 		}
-		config = &stream.CachedInfo().Config
+		info = stream.CachedInfo()
 		return nil
 	})
 	if err != nil {
 		return nil, wrapStream("read", name, err)
 	}
-	return config, nil
+	return info, nil
 }
 
 func retrying(ctx context.Context, call func(attempt context.Context) error) error {

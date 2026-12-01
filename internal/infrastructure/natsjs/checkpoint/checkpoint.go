@@ -12,6 +12,7 @@ import (
 var (
 	ErrInvalidOptions = errors.New("invalid checkpoint options")
 	ErrBucketDrift    = errors.New("checkpoint bucket configuration drifted")
+	ErrNotProvisioned = errors.New("checkpoint buckets are not provisioned")
 )
 
 var (
@@ -53,6 +54,7 @@ type Options struct {
 	SpoolDir   string
 	LimitsHash uint64
 	RulesHash  uint32
+	Mode       natsjs.VerifyMode
 }
 
 func (o *Options) Validate() error {
@@ -60,6 +62,16 @@ func (o *Options) Validate() error {
 }
 
 func (o *Options) validate(window time.Duration) error {
+	if err := o.validateBuckets(window); err != nil {
+		return err
+	}
+	if !o.Mode.Known() {
+		return fmt.Errorf("%w: verify mode %q", ErrInvalidOptions, o.Mode)
+	}
+	return o.validateOwner()
+}
+
+func (o *Options) validateBuckets(window time.Duration) error {
 	if o == nil {
 		return fmt.Errorf("%w: no options", ErrInvalidOptions)
 	}
@@ -67,7 +79,7 @@ func (o *Options) validate(window time.Duration) error {
 		return fmt.Errorf("%w: %w", ErrInvalidOptions, err)
 	}
 	checks := []func() error{
-		o.validateOwner,
+		o.validatePartition,
 		o.validateRates,
 		func() error {
 			return o.validateWindow(window)
@@ -94,10 +106,16 @@ func (o *Options) validateWindow(window time.Duration) error {
 	return nil
 }
 
+func (o *Options) validatePartition() error {
+	if int(o.Partition) >= o.Topology.Partitions {
+		return fmt.Errorf("%w: partition %d of %d", ErrInvalidOptions, o.Partition, o.Topology.Partitions)
+	}
+	return nil
+}
+
 func (o *Options) validateOwner() error {
-	if int(o.Partition) >= o.Topology.Partitions || o.Epoch == 0 || o.LeaseTTL <= 0 || o.SpoolDir == "" {
-		return fmt.Errorf("%w: partition %d of %d, epoch %d, lease ttl %s, spool dir %q",
-			ErrInvalidOptions, o.Partition, o.Topology.Partitions, o.Epoch, o.LeaseTTL, o.SpoolDir)
+	if o.Epoch == 0 || o.LeaseTTL <= 0 || o.SpoolDir == "" {
+		return fmt.Errorf("%w: epoch %d, lease ttl %s, spool dir %q", ErrInvalidOptions, o.Epoch, o.LeaseTTL, o.SpoolDir)
 	}
 	return nil
 }

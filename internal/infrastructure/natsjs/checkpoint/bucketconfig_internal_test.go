@@ -1,7 +1,9 @@
 package checkpoint
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats.go/jetstream"
@@ -22,6 +24,18 @@ type bucketShape struct {
 	DenyDelete        bool
 	MaxMsgsPerSubject int64
 	AllowDirect       bool
+}
+
+func openBuckets(
+	ctx context.Context,
+	control, data jetstream.JetStream,
+	options *Options,
+	window time.Duration,
+) (buckets, error) {
+	if _, err := prepareBuckets(ctx, control, options, window, ensureStream); err != nil {
+		return buckets{}, err
+	}
+	return bind(ctx, control, data, options, window)
 }
 
 func shapeOfStream(config *jetstream.StreamConfig) bucketShape {

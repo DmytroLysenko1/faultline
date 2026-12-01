@@ -24,52 +24,48 @@ func deleterOf(kv jetstream.KeyValue) deleteAt {
 	}
 }
 
-func openBucket(
-	ctx context.Context,
-	js jetstream.JetStream,
-	options *Options,
-) (jetstream.KeyValue, time.Duration, error) {
+func openBucket(ctx context.Context, js jetstream.JetStream, options *Options) (opening, error) {
 	kv, err := createOrOpen(ctx, js, options)
 	if err != nil {
-		return nil, 0, err
+		return opening{}, err
 	}
-	maxAge, err := grownMaxAge(ctx, js, kv, options)
-	if err != nil {
-		return nil, 0, err
+	if err := fitMaxAge(ctx, js, kv, options); err != nil {
+		return opening{}, err
 	}
-	return kv, maxAge, nil
+	return opening{
+		kv:    kv,
+		below: ErrBucketDrift,
+	}, nil
 }
 
-func grownMaxAge(
+func fitMaxAge(
 	ctx context.Context,
 	js jetstream.JetStream,
 	kv jetstream.KeyValue,
 	options *Options,
-) (time.Duration, error) {
+) error {
 	status, err := checkedStatus(ctx, kv, options)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	if status.TTL() >= options.TTL {
-		return status.TTL(), nil
+	if status.TTL() == options.TTL {
+		return nil
 	}
-	if err := grow(ctx, js, new(status.Config()), options.TTL); err != nil {
-		return 0, err
+	if err := resize(ctx, js, new(status.Config()), options.TTL); err != nil {
+		return err
 	}
-	return grownTo(ctx, kv, options)
+	return fittedTo(ctx, kv, options)
 }
 
-func grownTo(ctx context.Context, kv jetstream.KeyValue, options *Options) (time.Duration, error) {
+func fittedTo(ctx context.Context, kv jetstream.KeyValue, options *Options) error {
 	status, err := checkedStatus(ctx, kv, options)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	if status.TTL() < options.TTL {
-		return 0, fmt.Errorf("%w: max age %s after growing it to %s",
-			ErrBucketDrift, status.TTL(), options.TTL,
-		)
+	if status.TTL() != options.TTL {
+		return fmt.Errorf("%w: max age %s after setting it to %s", ErrBucketDrift, status.TTL(), options.TTL)
 	}
-	return status.TTL(), nil
+	return nil
 }
 
 func createOrOpen(
@@ -87,9 +83,22 @@ func createOrOpen(
 			Storage:  jetstream.FileStorage,
 			Replicas: options.Topology.Replicas,
 		})
-		if errors.Is(err, jetstream.ErrBucketExists) {
-			kv, err = js.KeyValue(attempt, Bucket)
-		}
+		return err
+	})
+	if errors.Is(err, jetstream.ErrBucketExists) {
+		return openExisting(ctx, js)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("create lease bucket: %w", err)
+	}
+	return kv, nil
+}
+
+func openExisting(ctx context.Context, js jetstream.JetStream) (jetstream.KeyValue, error) {
+	var kv jetstream.KeyValue
+	err := retrying(ctx, func(attempt context.Context) error {
+		var err error
+		kv, err = js.KeyValue(attempt, Bucket)
 		return err
 	})
 	if err != nil {
@@ -121,7 +130,7 @@ func checkedStatus(
 	return status, nil
 }
 
-func grow(
+func resize(
 	ctx context.Context,
 	js jetstream.JetStream,
 	config *jetstream.KeyValueConfig,
@@ -133,7 +142,7 @@ func grow(
 		return err
 	})
 	if err != nil {
-		return fmt.Errorf("grow lease bucket max age to %s: %w", ttl, err)
+		return fmt.Errorf("set lease bucket max age to %s: %w", ttl, err)
 	}
 	return nil
 }

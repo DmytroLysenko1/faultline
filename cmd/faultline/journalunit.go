@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 )
@@ -27,6 +29,7 @@ const (
 
 type connSource interface {
 	conns() *natsjs.Conn
+	verifyMode() natsjs.VerifyMode
 }
 
 type journalUnit struct {
@@ -117,62 +120,101 @@ func (u *journalUnit) opened() *journal.Journal {
 }
 
 func (u *journalUnit) awaitStreams(ctx context.Context, conn *natsjs.Conn) error {
-	wait := &streamWait{
-		warned: map[string]bool{},
-	}
+	wait := newStreamWait(hintFor(u.source.verifyMode()))
+	waits := streamWaits(u.phases, u.logger, u.options.Clock)
+	return awaitVerified(ctx, waits, wait, func(ctx context.Context) (natsjs.Verification, error) {
+		return verifyWithin(ctx, conn, u.options.Topology, u.source.verifyMode())
+	})
+}
+
+func awaitVerified(
+	ctx context.Context,
+	waits waitLog,
+	wait *streamWait,
+	verify func(ctx context.Context) (natsjs.Verification, error),
+) error {
 	for {
-		done, err := u.verifyOnce(ctx, conn, wait)
-		if done || err != nil {
+		verified, err := verify(ctx)
+		if err == nil {
+			warnDrifts(ctx, waits.logger, eventStreamNotes, verified.Notes)
+			return nil
+		}
+		if err := waited(ctx, waits, wait, verified, err); err != nil {
 			return err
 		}
 	}
 }
 
-func (u *journalUnit) verifyOnce(ctx context.Context, conn *natsjs.Conn, wait *streamWait) (bool, error) {
-	verified, err := u.verify(ctx, conn)
-	if err == nil {
-		u.note(ctx, verified.Notes)
-		return true, nil
+func waited(ctx context.Context, waits waitLog, wait *streamWait, verified natsjs.Verification, err error) error {
+	reason, waiting := streamWaitOf(verified, err)
+	if !waiting {
+		return err
 	}
-	reason, waits := streamWaitOf(verified, err)
-	if !waits {
-		return false, err
-	}
-	u.waits().keep(ctx, wait, reason, err)
-	return false, pause(ctx, verifyPause)
+	waits.keep(ctx, wait, reason, err)
+	return pause(ctx, verifyPause)
 }
 
-func (u *journalUnit) verify(ctx context.Context, conn *natsjs.Conn) (natsjs.Verification, error) {
+func verifyWithin(
+	ctx context.Context,
+	conn *natsjs.Conn,
+	topology natsjs.Topology,
+	mode natsjs.VerifyMode,
+) (natsjs.Verification, error) {
 	verifyCtx, cancel := context.WithTimeout(ctx, verifyBudget)
 	defer cancel()
-	return conn.VerifyTopology(verifyCtx, u.options.Topology)
+	return conn.VerifyTopology(verifyCtx, topology, mode)
 }
 
-func (u *journalUnit) waits() waitLog {
+func streamWaits(phases phaseLog, logger *slog.Logger, clock wallClock) waitLog {
 	return waitLog{
 		state:  stateWaitingStreams,
 		prefix: eventWaitPrefix,
-		phases: u.phases,
-		logger: u.logger,
+		phases: phases,
+		logger: logger,
+		clock:  clock,
 	}
 }
 
-func (u *journalUnit) note(ctx context.Context, notes []natsjs.Drift) {
-	if len(notes) == 0 {
-		return
+func hintFor(mode natsjs.VerifyMode) waitHint {
+	if mode == natsjs.VerifyProvisioned {
+		return provisionHint
 	}
-	drifted := &natsjs.DriftError{
-		Drifts: notes,
+	return noHint
+}
+
+func warnDrifts(ctx context.Context, logger *slog.Logger, event string, drifts []natsjs.Drift) {
+	for _, drift := range drifts {
+		logger.LogAttrs(ctx, slog.LevelWarn, event, driftFields(drift)...)
 	}
-	u.logger.WarnContext(ctx, eventStreamNotes, "diff", drifted.Error())
+}
+
+func driftFields(drift natsjs.Drift) []slog.Attr {
+	fields := []slog.Attr{
+		slog.String("diff", drift.String()),
+		slog.String("bucket", drift.Stream),
+		slog.String("want", drift.Want),
+		slog.String(drift.Field, drift.Got),
+	}
+	if drift.Ratio > 0 {
+		return append(fields, slog.Float64("ratio", drift.Ratio))
+	}
+	return fields
 }
 
 func streamWaitOf(verified natsjs.Verification, err error) (string, bool) {
 	if errors.Is(err, natsjs.ErrStreamDrift) && verified.RepairedByEnsure() {
 		return reasonStreamsNotReady, true
 	}
+	if notProvisioned(err) {
+		return reasonStreamsNotReady, true
+	}
 	if natsjs.Temporary(err) {
 		return reasonJetStreamUnavailable, true
 	}
 	return "", false
+}
+
+func notProvisioned(err error) bool {
+	return errors.Is(err, checkpoint.ErrNotProvisioned) ||
+		errors.Is(err, lease.ErrNotProvisioned)
 }

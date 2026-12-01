@@ -75,39 +75,49 @@ func Open(
 	conn *natsjs.Conn,
 	lease partitionLease,
 	options *Options,
-) (*Store, error) {
-	store, err := open(ctx, conn, lease, options, dedupWindow)
-	return store, translate(err)
+) (*Store, []natsjs.Drift, error) {
+	store, notes, err := open(ctx, conn, lease, options)
+	return store, notes, translate(err)
 }
 
-func open(
-	ctx context.Context,
-	conn *natsjs.Conn,
-	lease partitionLease,
-	options *Options,
-	window time.Duration,
-) (*Store, error) {
-	if err := options.validate(window); err != nil {
-		return nil, err
+func open(ctx context.Context, conn *natsjs.Conn, lease partitionLease, options *Options) (*Store, []natsjs.Drift, error) {
+	if err := ready(options); err != nil {
+		return nil, nil, err
 	}
 	control, data, err := jetStreams(conn)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := removeSpools(options.SpoolDir); err != nil {
-		return nil, err
-	}
-	bound, err := openBuckets(ctx, control, data, options, window)
+	notes, err := prepareBuckets(ctx, control, options, dedupWindow, options.bucketStep())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return newStore(options, lease, &bound, time.Now), nil
+	bound, err := bind(ctx, control, data, options, dedupWindow)
+	if err != nil {
+		return nil, nil, err
+	}
+	return newStore(options, lease, &bound, time.Now), notes, nil
+}
+
+func ready(options *Options) error {
+	if err := options.validate(dedupWindow); err != nil {
+		return err
+	}
+	return removeSpools(options.SpoolDir)
+}
+
+func controlJetStream(conn *natsjs.Conn) (jetstream.JetStream, error) {
+	control, err := jetstream.New(conn.Control.NATS)
+	if err != nil {
+		return nil, fmt.Errorf("checkpoint control jetstream: %w", err)
+	}
+	return control, nil
 }
 
 func jetStreams(conn *natsjs.Conn) (jetstream.JetStream, jetstream.JetStream, error) {
-	control, err := jetstream.New(conn.Control.NATS)
+	control, err := controlJetStream(conn)
 	if err != nil {
-		return nil, nil, fmt.Errorf("checkpoint control jetstream: %w", err)
+		return nil, nil, err
 	}
 	data, err := jetstream.New(conn.Publish.NATS)
 	if err != nil {

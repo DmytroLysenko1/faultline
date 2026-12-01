@@ -22,6 +22,7 @@ const (
 	embeddedLost     = time.Second
 	embeddedElection = 400 * time.Millisecond
 	shrunkMaxAge     = 3 * time.Second
+	longMaxAge       = 12 * time.Second
 	embeddedBound    = 10 * time.Second
 	singleNode       = 1
 	threeNodes       = 3
@@ -43,30 +44,87 @@ func embeddedOptions(replicas int) *Options {
 	return options
 }
 
-func embeddedBucket(t *testing.T, ctx context.Context, url string, replicas int) (jetstream.KeyValue, time.Duration) {
+func embeddedBucket(t *testing.T, ctx context.Context, url string, replicas int) jetstream.KeyValue {
 	t.Helper()
-	kv, maxAge, err := openBucket(ctx, natsjstest.JetStream(t, url), embeddedOptions(replicas))
+	opened, err := openBucket(ctx, natsjstest.JetStream(t, url), embeddedOptions(replicas))
 	if err != nil {
 		t.Fatalf("open bucket: %v", err)
 	}
-	return kv, maxAge
+	return opened.kv
 }
 
 func TestAMaxAgeThatFallsWhileAcquiringGivesTheKeyBack(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    opener
+		wantErr error
+	}{
+		{
+			name:    "a role that provisions",
+			args:    openBucket,
+			wantErr: ErrBucketDrift,
+		},
+		{
+			name:    "a role with creds waits for provision",
+			args:    provisionedBucket,
+			wantErr: ErrNotProvisioned,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cluster := natsjstest.Start(t, singleNode)
+			ctx, cancel := context.WithTimeout(t.Context(), embeddedBound)
+			defer cancel()
+			js := natsjstest.JetStream(t, cluster.URLs()[0])
+			embeddedBucket(t, ctx, cluster.URLs()[0], singleNode)
+			opened, err := tt.args(ctx, js, embeddedOptions(singleNode))
+			if err != nil {
+				t.Fatalf("open bucket: %v", err)
+			}
+			shrink(t, ctx, js)
+
+			_, err = claimConfirmed(ctx, opened, embeddedOptions(singleNode))
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("claimConfirmed = %v, want %v", err, tt.wantErr)
+			}
+			if _, err := opened.kv.Get(ctx, firstKey); !errors.Is(err, jetstream.ErrKeyNotFound) {
+				t.Errorf("key after a refused acquire: %v, want it given back", err)
+			}
+		})
+	}
+}
+
+func TestAProvisionedHolderCountsOnTheShorterMaxAge(t *testing.T) {
 	cluster := natsjstest.Start(t, singleNode)
 	ctx, cancel := context.WithTimeout(t.Context(), embeddedBound)
 	defer cancel()
-	kv, maxAge := embeddedBucket(t, ctx, cluster.URLs()[0], singleNode)
-	shrink(t, ctx, natsjstest.JetStream(t, cluster.URLs()[0]))
-
-	_, err := claimConfirmed(ctx, kv, maxAge, embeddedOptions(singleNode))
-
-	if !errors.Is(err, ErrBucketDrift) {
-		t.Fatalf("claimConfirmed = %v, want ErrBucketDrift", err)
+	js := natsjstest.JetStream(t, cluster.URLs()[0])
+	options := embeddedOptions(singleNode)
+	options.TTL = longMaxAge
+	bucketFor(t, ctx, cluster.URLs()[0], options)
+	opened, err := provisionedBucket(ctx, js, embeddedOptions(singleNode))
+	if err != nil {
+		t.Fatalf("open bucket: %v", err)
 	}
-	if _, err := kv.Get(ctx, firstKey); !errors.Is(err, jetstream.ErrKeyNotFound) {
-		t.Errorf("key after a refused acquire: %v, want it given back", err)
+
+	held, err := claimConfirmed(ctx, opened, embeddedOptions(singleNode))
+
+	if err != nil {
+		t.Fatalf("claimConfirmed = %v, want the lease", err)
 	}
+	if held.maxAge != embeddedTTL {
+		t.Errorf("the lease counts on a max age of %s, want the role's %s", held.maxAge, embeddedTTL)
+	}
+}
+
+func bucketFor(t *testing.T, ctx context.Context, url string, options *Options) opening {
+	t.Helper()
+	opened, err := openBucket(ctx, natsjstest.JetStream(t, url), options)
+	if err != nil {
+		t.Fatalf("open bucket: %v", err)
+	}
+	return opened
 }
 
 func shrink(t *testing.T, ctx context.Context, operator jetstream.JetStream) {
@@ -142,7 +200,7 @@ func TestNATSAnswersWhatTheFakeAnswers(t *testing.T) {
 			opening, cancel := context.WithTimeout(t.Context(), embeddedBound)
 			defer cancel()
 			url := natsjstest.Start(t, nodes).URLs()[0]
-			kv, _ := embeddedBucket(t, opening, url, nodes)
+			kv := embeddedBucket(t, opening, url, nodes)
 			natsjstest.AwaitStreamLeader(t, natsjstest.JetStream(t, url), kvStreamPrefix+kv.Bucket())
 			for i, tt := range tests {
 				t.Run(tt.name, func(t *testing.T) {

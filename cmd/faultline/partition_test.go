@@ -322,9 +322,7 @@ func TestTheWaitRemindersCarryTheirLevel(t *testing.T) {
 	logs := &logBuffer{}
 	began := time.Now().Add(-2 * waitReportPeriod)
 	streams := &streamWait{}
-	(&journalUnit{
-		phases: newLifecycle(testLogger(&logBuffer{})),
-	}).waits().enter(streams, reasonStreamsNotReady)
+	streamWaits(newLifecycle(testLogger(&logBuffer{})), nil, systemClock{}).enter(streams, reasonStreamsNotReady)
 	streams.began, streams.next = began, began
 	dials := newDialWait(began)
 	dials.next = began
@@ -332,7 +330,7 @@ func TestTheWaitRemindersCarryTheirLevel(t *testing.T) {
 		if wait.next.After(time.Now()) {
 			wait.next = began
 		}
-		wait.remind(t.Context(), testLogger(logs))
+		wait.remind(t.Context(), testLogger(logs), time.Now())
 	}
 	got := picked(logs.all(t, eventStillWaiting), "state", "level")
 	want := []map[string]any{
@@ -535,14 +533,18 @@ func TestALeaseBucketThatDriftedFailsTheStartInsteadOfWaiting(t *testing.T) {
 	run := startPartition(t, testPartitionConfig(t), cluster.URLs()...)
 	select {
 	case code := <-run.done:
-		assertCode(t, code, exitFailure, run.logs)
+		assertCode(t, code, exitConfig, run.logs)
 	case <-time.After(driftDeadline):
 		run.sig.send()
 		<-run.done
 		t.Fatalf("a drifted lease bucket was read as waiting for the lease")
 	}
-	assertDiff(t, "stage", "p0/acquire", run.logs.event(t, eventStartFailed)["stage"])
-	assertErrors(t, run.logs, eventStartFailed)
+	drift := run.logs.event(t, topologyDriftEvent)
+	assertDiff(t, "stage", "p0/acquire", drift["stage"])
+	if diff, _ := drift["diff"].(string); !strings.Contains(diff, "storage Memory") {
+		t.Errorf("topology_drift diff = %q, want the memory storage named", diff)
+	}
+	assertErrors(t, run.logs, topologyDriftEvent)
 }
 
 func dropEverySubject(proxy *natsjstest.Proxy, part string) <-chan struct{} {

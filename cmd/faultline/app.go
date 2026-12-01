@@ -9,7 +9,7 @@ import (
 
 const (
 	commandAll  = "all"
-	usage       = "usage: faultline all | ingester | processor | tokens init|issue|revoke|list"
+	usage       = "usage: faultline all | ingester | processor | provision | tokens init|issue|revoke|list"
 	exitOK      = 0
 	exitFailure = 1
 	exitConfig  = 2

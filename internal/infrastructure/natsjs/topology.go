@@ -133,6 +133,14 @@ func (t Topology) deadLetterConfig() jetstream.StreamConfig {
 	}
 }
 
+func (t Topology) configs() []jetstream.StreamConfig {
+	configs := make([]jetstream.StreamConfig, 0, t.Partitions+1)
+	for partition := range t.Partitions {
+		configs = append(configs, t.config(uint16(partition)))
+	}
+	return append(configs, t.deadLetterConfig())
+}
+
 func (t Topology) config(partition uint16) jetstream.StreamConfig {
 	return jetstream.StreamConfig{
 		Name:        t.Stream(partition),

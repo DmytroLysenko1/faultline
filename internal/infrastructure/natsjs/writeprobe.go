@@ -120,6 +120,10 @@ func StreamGuards(stream string, ops []StreamOp) []ProbeTarget {
 	})
 }
 
+func StreamCreateGuard(_ ProbeScope) []ProbeTarget {
+	return StreamGuards(probeName, []StreamOp{StreamCreate})
+}
+
 func AccountGuards(account, stream string) []ProbeTarget {
 	scoped := account + subjectSeparator + stream
 	return []ProbeTarget{

@@ -55,7 +55,7 @@ func stopStack(
 ) int {
 	settle(signalCtx, outcome, life)
 	unwatch := watchAbortSignal(signalCtx, life.logger, outcome)
-	failures := role.stop(context.WithoutCancel(signalCtx), sup, life.logger)
+	failures := role.stop(context.WithoutCancel(signalCtx), sup, life.logger, systemClock{})
 	unwatch()
 	loss := leaseLossIn(sup.lostLease(), role.stageAt(life.Served()), failures)
 	return finishStack(signalCtx, sup, life, outcome, failures, loss)
