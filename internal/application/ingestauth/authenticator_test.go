@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
@@ -29,14 +31,6 @@ type fakeDirectory struct {
 
 func (d *fakeDirectory) Snapshot(context.Context) ingestauth.Snapshot {
 	return d.snapshot
-}
-
-type fakeClock struct {
-	now time.Time
-}
-
-func (c *fakeClock) Now() time.Time {
-	return c.now
 }
 
 type issued struct {
@@ -69,7 +63,7 @@ func policy() ingestauth.Policy {
 func newAuthenticator(t *testing.T, grants credential.Grants, age time.Duration) *ingestauth.Authenticator {
 	t.Helper()
 	directory := &fakeDirectory{snapshot: ingestauth.Snapshot{Grants: grants, CheckedAt: checkedAt}}
-	authenticator, err := ingestauth.NewAuthenticator(directory, &fakeClock{now: checkedAt.Add(age)}, policy())
+	authenticator, err := ingestauth.NewAuthenticator(directory, clocktest.NewManual(checkedAt.Add(age)), policy())
 	if err != nil {
 		t.Fatalf("NewAuthenticator: %v", err)
 	}
@@ -232,7 +226,7 @@ func TestAStaleDirectoryRejectsEveryoneAsUnavailable(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			directory := &fakeDirectory{snapshot: ingestauth.Snapshot{Grants: grantsOf(shop), CheckedAt: tt.checkedAt}}
-			clock := &fakeClock{now: checkedAt.Add(tt.age)}
+			clock := clocktest.NewManual(checkedAt.Add(tt.age))
 			authenticator, err := ingestauth.NewAuthenticator(directory, clock, policy())
 			if err != nil {
 				t.Fatalf("NewAuthenticator: %v", err)
@@ -267,15 +261,15 @@ func TestANegativeAgeIsStale(t *testing.T) {
 func TestFreshFollowsTheDirectory(t *testing.T) {
 	shop := issue(t, 1, tenant)
 	directory := &fakeDirectory{snapshot: ingestauth.Snapshot{Grants: grantsOf(shop), CheckedAt: checkedAt}}
-	clock := &fakeClock{now: checkedAt.Add(maxStaleness)}
+	clock := clocktest.NewManual(checkedAt.Add(maxStaleness))
 	authenticator, err := ingestauth.NewAuthenticator(directory, clock, policy())
 	if err != nil {
 		t.Fatalf("NewAuthenticator: %v", err)
 	}
 	got := []bool{authenticator.Fresh(t.Context())}
-	clock.now = clock.now.Add(time.Nanosecond)
+	clock.Advance(time.Nanosecond)
 	got = append(got, authenticator.Fresh(t.Context()))
-	directory.snapshot.CheckedAt = clock.now
+	directory.snapshot.CheckedAt = clock.Now()
 	got = append(got, authenticator.Fresh(t.Context()))
 	if diff := cmp.Diff([]bool{true, false, true}, got); diff != "" {
 		t.Errorf("Fresh mismatch (-want +got):\n%s", diff)
@@ -321,7 +315,7 @@ func TestPolicyMustCoverTheCheckHorizon(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			authenticator, err := ingestauth.NewAuthenticator(&fakeDirectory{}, &fakeClock{}, tt.args)
+			authenticator, err := ingestauth.NewAuthenticator(&fakeDirectory{}, clocktest.NewManual(time.Time{}), tt.args)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
@@ -333,7 +327,7 @@ func TestPolicyMustCoverTheCheckHorizon(t *testing.T) {
 }
 
 func TestNewAuthenticatorRefusesAMissingDependency(t *testing.T) {
-	_, noDirectory := ingestauth.NewAuthenticator(nil, &fakeClock{}, policy())
+	_, noDirectory := ingestauth.NewAuthenticator(nil, clocktest.NewManual(time.Time{}), policy())
 	_, noClock := ingestauth.NewAuthenticator(&fakeDirectory{}, nil, policy())
 	for _, err := range []error{noDirectory, noClock} {
 		if !errors.Is(err, ingestauth.ErrMissingDependency) {
@@ -365,7 +359,7 @@ func FuzzAuthenticate(f *testing.F) {
 	f.Add("")
 	snapshot := ingestauth.Snapshot{Grants: credential.Grants{grant.ID: grant}, CheckedAt: checkedAt}
 	directory := &fakeDirectory{snapshot: snapshot}
-	authenticator, err := ingestauth.NewAuthenticator(directory, &fakeClock{now: checkedAt}, policy())
+	authenticator, err := ingestauth.NewAuthenticator(directory, clocktest.NewManual(checkedAt), policy())
 	if err != nil {
 		f.Fatalf("NewAuthenticator: %v", err)
 	}

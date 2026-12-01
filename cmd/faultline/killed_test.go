@@ -19,6 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	"connectrpc.com/connect"
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats.go"
@@ -325,8 +327,8 @@ func (w *killWorld) write(t *testing.T, batches [][]span.Span) {
 		Tenant:         defaultTenant,
 		Topology:       w.topology(t),
 		PublishTimeout: testPublishBudget,
-		Clock: fixedClock{
-			now: telemetrytest.Epoch().Add(killWrittenAfter),
+		Clock: clocktest.Fixed{
+			At: telemetrytest.Epoch().Add(killWrittenAfter),
 		},
 	})
 	if err != nil {

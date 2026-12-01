@@ -11,6 +11,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -37,7 +38,7 @@ func testJournalOptions() *journal.Options {
 		Tenant:         defaultTenant,
 		Topology:       testTopology(),
 		PublishTimeout: testPublishBudget,
-		Clock:          systemClock{},
+		Clock:          clock.System{},
 	}
 }
 

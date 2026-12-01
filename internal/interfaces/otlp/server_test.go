@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	"github.com/google/go-cmp/cmp"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
@@ -203,7 +205,7 @@ func startTCP(t *testing.T, acceptor acceptorFunc, keepalive otlp.Keepalive) str
 		maxConnections: 1,
 		acceptor:       acceptor,
 		keepalive:      &keepalive,
-		clock:          &fakeClock{},
+		clock:          clocktest.NewManual(time.Time{}),
 	}).address
 }
 

@@ -31,6 +31,12 @@ const (
 	tracerName = "github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 )
 
+type clock interface {
+	Now() time.Time
+}
+
+type reflectionHandler func(*grpcreflect.Reflector, ...connect.HandlerOption) (string, http.Handler)
+
 type Options struct {
 	Timeout                 time.Duration
 	SendTimeout             time.Duration
@@ -41,11 +47,10 @@ type Options struct {
 	ResponseBudget          int64
 	Logger                  *slog.Logger
 	TracerProvider          trace.TracerProvider
+	Clock                   clock
 }
 
-type reflectionHandler func(*grpcreflect.Reflector, ...connect.HandlerOption) (string, http.Handler)
-
-func DefaultOptions(logger *slog.Logger) Options {
+func DefaultOptions(logger *slog.Logger, clock clock) Options {
 	return Options{
 		Timeout:                 RequestTimeout,
 		SendTimeout:             SendTimeout,
@@ -56,6 +61,7 @@ func DefaultOptions(logger *slog.Logger) Options {
 		ResponseBudget:          DefaultResponseBudget,
 		Logger:                  logger,
 		TracerProvider:          noop.NewTracerProvider(),
+		Clock:                   clock,
 	}
 }
 
@@ -93,7 +99,7 @@ func mountReflection(mux *http.ServeMux, options *Options) error {
 }
 
 func mountLimited(mux *http.ServeMux, pattern string, next http.Handler, maxConcurrent int64, options *Options) error {
-	limited, err := limit.New(next, maxConcurrent, options.Timeout+options.SendTimeout, options.Logger)
+	limited, err := limit.New(next, maxConcurrent, options.Timeout+options.SendTimeout, options.Clock, options.Logger)
 	if err != nil {
 		return fmt.Errorf("limit %s: %w", pattern, err)
 	}

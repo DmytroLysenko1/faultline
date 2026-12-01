@@ -3,6 +3,9 @@ package admission_test
 import (
 	"errors"
 	"testing"
+	"time"
+
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -63,7 +66,7 @@ func slotsHeldBy(holder credential.ID, held int) []topHolder {
 func TestTheTopHolderIsTheLargestHolder(t *testing.T) {
 	limits := unlimitedRate()
 	limits.MinShare = 5
-	gate := newGate(t, limits, newClock())
+	gate := newGate(t, limits, clocktest.NewManual(time.Unix(startSeconds, 0)))
 	for index := range bookEntries - 3 {
 		enterAndLeave(gate, numbered(index))
 	}
@@ -89,7 +92,7 @@ func TestTheTopHolderIsTheLargestHolder(t *testing.T) {
 func TestATieAmongTheTopHoldersNamesTheSmallerTokenID(t *testing.T) {
 	limits := unlimitedRate()
 	limits.Slots = 4
-	gate := newGate(t, limits, newClock())
+	gate := newGate(t, limits, clocktest.NewManual(time.Unix(startSeconds, 0)))
 	hold(t, gate, token("tokenY000000"), 2)
 	hold(t, gate, token("tokenX000000"), 2)
 	want := slotsHeldBy(token("tokenX000000"), 2)
@@ -99,7 +102,7 @@ func TestATieAmongTheTopHoldersNamesTheSmallerTokenID(t *testing.T) {
 }
 
 func TestAShareRefusalNamesTheRefusedTokenAsTheHolder(t *testing.T) {
-	gate := newGate(t, unlimitedRate(), newClock())
+	gate := newGate(t, unlimitedRate(), clocktest.NewManual(time.Unix(startSeconds, 0)))
 	hold(t, gate, tokenA, 10)
 	want := topHolder{
 		Reason: admission.ReasonShare,
@@ -115,7 +118,7 @@ func TestAShareRefusalNamesTheRefusedTokenAsTheHolder(t *testing.T) {
 func TestARateRefusalNamesNoHolder(t *testing.T) {
 	limits := defaultLimits()
 	limits.RequestsPerSecond = 1
-	gate := newGate(t, limits, newClock())
+	gate := newGate(t, limits, clocktest.NewManual(time.Unix(startSeconds, 0)))
 	hold(t, gate, tokenA, 1)
 	want := topHolder{
 		Reason: admission.ReasonRate,

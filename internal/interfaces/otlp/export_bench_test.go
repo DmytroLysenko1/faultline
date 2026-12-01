@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/grpc"
@@ -83,9 +85,7 @@ func newAcceptor(tb testing.TB, journal *countingJournal) *ingest.AcceptBatch {
 func benchServer(b *testing.B, acceptor *ingest.AcceptBatch) ptraceotlp.GRPCClient {
 	b.Helper()
 	listener := bufconn.Listen(bufferBytes)
-	clock := &fakeClock{
-		now: time.Unix(0, 0),
-	}
+	clock := clocktest.NewManual(time.Unix(0, 0))
 	settings := otlp.DefaultOptions(slog.New(slog.DiscardHandler), clock)
 	server := otlp.NewServer(acceptor, otlp.Guards{
 		Tap:  otlp.NewTap(otlptest.Admitting(), settings),

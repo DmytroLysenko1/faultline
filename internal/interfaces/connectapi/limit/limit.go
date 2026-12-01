@@ -18,7 +18,14 @@ const (
 	slotsPerRequest = 1
 )
 
-var ErrTooManyRequests = errors.New("too many concurrent requests")
+var (
+	ErrTooManyRequests = errors.New("too many concurrent requests")
+	ErrInvalidLimit    = errors.New("invalid request limit")
+)
+
+type clock interface {
+	Now() time.Time
+}
 
 type Handler struct {
 	Next     http.Handler
@@ -27,9 +34,13 @@ type Handler struct {
 	Errors   *connect.ErrorWriter
 	Retry    *connect.ErrorDetail
 	Logger   *slog.Logger
+	Clock    clock
 }
 
-func New(next http.Handler, maxConcurrent int64, deadline time.Duration, logger *slog.Logger) (*Handler, error) {
+func New(next http.Handler, maxConcurrent int64, deadline time.Duration, clock clock, logger *slog.Logger) (*Handler, error) {
+	if clock == nil {
+		return nil, fmt.Errorf("%w: a clock is required", ErrInvalidLimit)
+	}
 	retry, err := connect.NewErrorDetail(&errdetails.RetryInfo{
 		RetryDelay: durationpb.New(RetryDelay),
 	})
@@ -43,6 +54,7 @@ func New(next http.Handler, maxConcurrent int64, deadline time.Duration, logger 
 		Errors:   connect.NewErrorWriter(),
 		Retry:    retry,
 		Logger:   logger,
+		Clock:    clock,
 	}, nil
 }
 
@@ -57,7 +69,7 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 }
 
 func (h *Handler) boundIO(response http.ResponseWriter, request *http.Request) {
-	deadline := time.Now().Add(h.Deadline)
+	deadline := h.Clock.Now().Add(h.Deadline)
 	controller := http.NewResponseController(response)
 	err := errors.Join(controller.SetReadDeadline(deadline), controller.SetWriteDeadline(deadline))
 	if err != nil {

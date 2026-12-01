@@ -18,6 +18,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -41,12 +42,6 @@ func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m)
 }
 
-type wallClock struct{}
-
-func (wallClock) Now() time.Time {
-	return time.Now()
-}
-
 func topologyOf(partitions, replicas int) natsjs.Topology {
 	return natsjs.Topology{
 		Partitions:           partitions,
@@ -58,19 +53,13 @@ func topologyOf(partitions, replicas int) natsjs.Topology {
 	}
 }
 
-type frozenClock struct{}
-
-func (frozenClock) Now() time.Time {
-	return time.Unix(0, 0)
-}
-
 func optionsOf(topology natsjs.Topology) *journal.Options {
 	return &journal.Options{
 		Tenant:         testTenant,
 		Topology:       topology,
 		RulesVersion:   rulesVersion,
 		PublishTimeout: publishTimeout,
-		Clock:          wallClock{},
+		Clock:          clock.System{},
 	}
 }
 

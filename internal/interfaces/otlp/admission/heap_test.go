@@ -4,6 +4,9 @@ import (
 	"math"
 	"runtime"
 	"testing"
+	"time"
+
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
@@ -16,7 +19,7 @@ func TestABookEntryFitsItsHeapBudget(t *testing.T) {
 	for index := range ids {
 		ids[index] = numbered(index)
 	}
-	gate := newGate(t, unlimitedRate(), newClock())
+	gate := newGate(t, unlimitedRate(), clocktest.NewManual(time.Unix(startSeconds, 0)))
 	before := heapInUse()
 	for _, id := range ids {
 		enterAndLeave(gate, id)

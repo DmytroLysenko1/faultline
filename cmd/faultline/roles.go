@@ -9,6 +9,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const commandIngester = "ingester"
@@ -71,7 +72,7 @@ func journalOptions(base *roleBase, publish *publishConfig) journal.Options {
 		Topology:       base.Streams,
 		RulesVersion:   base.Rules.Hash,
 		PublishTimeout: publish.PublishTimeout,
-		Clock:          systemClock{},
+		Clock:          clock.System{},
 	}
 }
 

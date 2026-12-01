@@ -22,6 +22,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -322,7 +323,7 @@ func TestTheWaitRemindersCarryTheirLevel(t *testing.T) {
 	logs := &logBuffer{}
 	began := time.Now().Add(-2 * waitReportPeriod)
 	streams := &streamWait{}
-	streamWaits(newLifecycle(testLogger(&logBuffer{})), nil, systemClock{}).enter(streams, reasonStreamsNotReady)
+	streamWaits(newLifecycle(testLogger(&logBuffer{})), nil, clock.System{}).enter(streams, reasonStreamsNotReady)
 	streams.began, streams.next = began, began
 	dials := newDialWait(began)
 	dials.next = began

@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
@@ -30,7 +32,7 @@ var (
 )
 
 func TestALateTokenGetsASlotOnceAHolderReleases(t *testing.T) {
-	clock := newClock()
+	clock := clocktest.NewManual(time.Unix(startSeconds, 0))
 	gate := newGate(t, defaultLimits(), clock)
 	held := hold(t, gate, tokenA, 10)
 	clock.Advance(5 * time.Second)
@@ -80,7 +82,7 @@ func TestALateTokenGetsInAgainstACollectorBackoff(t *testing.T) {
 func lateTokenGetsIn(t *testing.T, seed uint64) bool {
 	t.Helper()
 	random := rand.New(rand.NewPCG(seed, seedStream))
-	clock := newClock()
+	clock := clocktest.NewManual(time.Unix(startSeconds, 0))
 	gate := newGate(t, defaultLimits(), clock)
 	begin := clock.Now()
 	retry := &backoff{
@@ -130,7 +132,7 @@ func stallEveryAdmitted(gate admission.Gate, now time.Time, stalled []stalledBod
 }
 
 func TestAQuietHolderKeepsItsShare(t *testing.T) {
-	clock := newClock()
+	clock := clocktest.NewManual(time.Unix(startSeconds, 0))
 	gate := newGate(t, defaultLimits(), clock)
 	enterAndLeave(gate, tokenB)
 	hold(t, gate, tokenA, 5)
@@ -186,7 +188,7 @@ func TestTheShareFollowsTheActiveTokens(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			gate := newGate(t, defaultLimits(), newClock())
+			gate := newGate(t, defaultLimits(), clocktest.NewManual(time.Unix(startSeconds, 0)))
 			for index := range tt.args - 1 {
 				enterAndLeave(gate, numbered(index))
 			}
@@ -207,7 +209,7 @@ func TestTheShareFollowsTheActiveTokens(t *testing.T) {
 }
 
 func TestAReleaseKeepsATokenActive(t *testing.T) {
-	clock := newClock()
+	clock := clocktest.NewManual(time.Unix(startSeconds, 0))
 	gate := newGate(t, defaultLimits(), clock)
 	releaseB := hold(t, gate, tokenB, 1)[0]
 	clock.Advance(15 * time.Second)
@@ -291,7 +293,7 @@ func TestTheActiveWindowForgetsAQuietToken(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			clock := newClock()
+			clock := clocktest.NewManual(time.Unix(startSeconds, 0))
 			gate := newGate(t, defaultLimits(), clock)
 			tt.args.setup(t, gate)
 			clock.Advance(tt.args.quiet)
@@ -331,7 +333,7 @@ func refusedByRateOnce(t *testing.T, gate admission.Gate) {
 }
 
 func TestAWaitingTokenStopsWaitingOnceAdmitted(t *testing.T) {
-	clock := newClock()
+	clock := clocktest.NewManual(time.Unix(startSeconds, 0))
 	gate := newGate(t, defaultLimits(), clock)
 	held := hold(t, gate, tokenA, 10)
 	clock.Advance(500 * time.Millisecond)
@@ -360,7 +362,7 @@ func TestAWaitingTokenStopsWaitingOnceAdmitted(t *testing.T) {
 }
 
 func TestStatsForgetTokensQuietBeyondTheirWindows(t *testing.T) {
-	clock := newClock()
+	clock := clocktest.NewManual(time.Unix(startSeconds, 0))
 	gate := newGate(t, defaultLimits(), clock)
 	held := hold(t, gate, tokenA, 10)
 	if _, outcome := enter(gate, tokenB); outcome != refusedBySlots {

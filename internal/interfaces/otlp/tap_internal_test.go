@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	"github.com/google/go-cmp/cmp"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -28,14 +30,10 @@ const (
 
 var errBrokenDirectory = errors.New("broken directory")
 
-type benchClock struct{}
-
-func (benchClock) Now() time.Time {
-	return time.Unix(0, 0)
-}
-
 func benchOptions() Options {
-	return DefaultOptions(slog.New(slog.DiscardHandler), benchClock{})
+	return DefaultOptions(slog.New(slog.DiscardHandler), clocktest.Fixed{
+		At: time.Unix(0, 0),
+	})
 }
 
 const grantedTokenID = "granted00001"
@@ -229,7 +227,9 @@ func realTap(b *testing.B) *Tap {
 			Grants:    fullGrants(b),
 			CheckedAt: time.Unix(0, 0),
 		},
-	}, benchClock{}, ingestauth.Policy{
+	}, clocktest.Fixed{
+		At: time.Unix(0, 0),
+	}, ingestauth.Policy{
 		Tenant:       benchTenant,
 		MaxStaleness: benchStaleness,
 		CheckHorizon: benchStaleness,

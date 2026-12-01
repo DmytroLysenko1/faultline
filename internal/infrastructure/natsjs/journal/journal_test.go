@@ -10,6 +10,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 
@@ -347,7 +349,9 @@ func TestThePublishDeadlineLeavesTheCallerTimeToHearTheAnswer(t *testing.T) {
 				ctx, cancel := withBudget(t.Context(), tt.args)
 				defer cancel()
 				options := optionsOf(topologyOf(onePartition, oneReplica))
-				options.Clock = frozenClock{}
+				options.Clock = clocktest.Fixed{
+					At: time.Unix(0, 0),
+				}
 				journalOf, err := journal.New(publisher, options)
 				if err != nil {
 					t.Fatalf("New: %v", err)

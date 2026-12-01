@@ -12,6 +12,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/tokenadmin"
@@ -44,12 +46,6 @@ var (
 	bubbleStart = time.Date(bubbleYear, time.January, 1, 0, 0, 0, 0, time.UTC)
 	issuedAt    = bubbleStart.Add(issuedAtOffset)
 )
-
-type fakeClock struct{}
-
-func (fakeClock) Now() time.Time {
-	return issuedAt
-}
 
 type registerFault struct {
 	err         error
@@ -198,7 +194,9 @@ func newFixture(t *testing.T, store *fakeStore, budget tokenadmin.Budget) fixtur
 	t.Helper()
 	output := &fakeOutput{store: store}
 	random := bytes.NewReader(entropyBytes())
-	admin, err := tokenadmin.NewAdmin(store, random, fakeClock{}, output, budget)
+	admin, err := tokenadmin.NewAdmin(store, random, clocktest.Fixed{
+		At: issuedAt,
+	}, output, budget)
 	if err != nil {
 		t.Fatalf("NewAdmin: %v", err)
 	}
@@ -712,7 +710,9 @@ func TestNewAdminRefusesAZeroBudget(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			store := newFakeStore()
 			output := &fakeOutput{store: store}
-			admin, err := tokenadmin.NewAdmin(store, bytes.NewReader(nil), fakeClock{}, output, tt.args.budget)
+			admin, err := tokenadmin.NewAdmin(store, bytes.NewReader(nil), clocktest.Fixed{
+				At: issuedAt,
+			}, output, tt.args.budget)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
@@ -737,19 +737,27 @@ func TestNewAdminRefusesAMissingDependency(t *testing.T) {
 		wantErr error
 	}{
 		{name: "everything", args: args{build: func() (*tokenadmin.Admin, error) {
-			return tokenadmin.NewAdmin(store, random, fakeClock{}, output, defaultBudget())
+			return tokenadmin.NewAdmin(store, random, clocktest.Fixed{
+				At: issuedAt,
+			}, output, defaultBudget())
 		}}, want: ""},
 		{name: "no store", want: "grant store", args: args{build: func() (*tokenadmin.Admin, error) {
-			return tokenadmin.NewAdmin(nil, random, fakeClock{}, output, defaultBudget())
+			return tokenadmin.NewAdmin(nil, random, clocktest.Fixed{
+				At: issuedAt,
+			}, output, defaultBudget())
 		}}, wantErr: tokenadmin.ErrMissingDependency},
 		{name: "no randomness", want: "random reader", args: args{build: func() (*tokenadmin.Admin, error) {
-			return tokenadmin.NewAdmin(store, nil, fakeClock{}, output, defaultBudget())
+			return tokenadmin.NewAdmin(store, nil, clocktest.Fixed{
+				At: issuedAt,
+			}, output, defaultBudget())
 		}}, wantErr: tokenadmin.ErrMissingDependency},
 		{name: "no clock", want: "clock", args: args{build: func() (*tokenadmin.Admin, error) {
 			return tokenadmin.NewAdmin(store, random, nil, output, defaultBudget())
 		}}, wantErr: tokenadmin.ErrMissingDependency},
 		{name: "no output", want: "token output", args: args{build: func() (*tokenadmin.Admin, error) {
-			return tokenadmin.NewAdmin(store, random, fakeClock{}, nil, defaultBudget())
+			return tokenadmin.NewAdmin(store, random, clocktest.Fixed{
+				At: issuedAt,
+			}, nil, defaultBudget())
 		}}, wantErr: tokenadmin.ErrMissingDependency},
 	}
 	for _, tt := range tests {
@@ -776,7 +784,9 @@ func missingName(admin *tokenadmin.Admin, err error) string {
 func TestIssueStopsWhenRandomnessFails(t *testing.T) {
 	store := newFakeStore()
 	output := &fakeOutput{store: store}
-	admin, err := tokenadmin.NewAdmin(store, iotest.ErrReader(errEntropy), fakeClock{}, output, defaultBudget())
+	admin, err := tokenadmin.NewAdmin(store, iotest.ErrReader(errEntropy), clocktest.Fixed{
+		At: issuedAt,
+	}, output, defaultBudget())
 	if err != nil {
 		t.Fatalf("NewAdmin: %v", err)
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 )
 
 var (
@@ -27,7 +28,7 @@ type recordPublisher interface {
 	Publish(ctx context.Context, partition uint16, data []byte, msgID string) (bool, error)
 }
 
-type Clock interface {
+type clock interface {
 	Now() time.Time
 }
 
@@ -36,7 +37,7 @@ type Options struct {
 	Topology       natsjs.Topology
 	RulesVersion   uint32
 	PublishTimeout time.Duration
-	Clock          Clock
+	Clock          clock
 }
 
 func (o *Options) validate() error {
@@ -168,11 +169,10 @@ func (j *Journal) budget(ctx context.Context) (time.Duration, error) {
 		j.counters.interrupted.Add(1)
 		return 0, fmt.Errorf("append: %w", err)
 	}
-	deadline, bounded := ctx.Deadline()
+	remaining, bounded := ctxtime.Remaining(ctx)
 	if !bounded {
 		return j.options.PublishTimeout, nil
 	}
-	remaining := time.Until(deadline)
 	if remaining <= publishReserve+minAttempt {
 		j.counters.doomed.Add(1)
 		return 0, fmt.Errorf("append with %s left: %w", remaining,

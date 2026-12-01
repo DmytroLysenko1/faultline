@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	"connectrpc.com/connect"
 	"github.com/google/go-cmp/cmp"
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -32,6 +34,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -50,12 +53,6 @@ func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m)
 }
 
-type fixedClock struct{}
-
-func (fixedClock) Now() time.Time {
-	return time.Unix(0, 0)
-}
-
 type system struct {
 	journal  *journaltest.Memory
 	otlp     *grpc.Server
@@ -69,11 +66,14 @@ type system struct {
 
 func start(t *testing.T) *system {
 	t.Helper()
+	clock := clocktest.Fixed{
+		At: time.Unix(0, 0),
+	}
 	journal, err := journaltest.NewMemory(journaltest.Limits{
 		MaxBytes:   journalBytes,
 		MaxBatches: journalBatches,
 		IdleAfter:  journalIdleAfter,
-	}, fixedClock{})
+	}, clock)
 	if err != nil {
 		t.Fatalf("journaltest.NewMemory: %v", err)
 	}
@@ -94,12 +94,15 @@ func start(t *testing.T) *system {
 
 func (s *system) startPipeline(t *testing.T) *memgraph.Store {
 	t.Helper()
+	clock := clocktest.Fixed{
+		At: time.Unix(0, 0),
+	}
 	builder := processingtest.NewBuilder(t)
 	store, err := memgraph.New(builder.Snapshot())
 	if err != nil {
 		t.Fatalf("memgraph.New: %v", err)
 	}
-	pipeline := processingtest.NewPipeline(t, s.journal, builder, store, fixedClock{})
+	pipeline := processingtest.NewPipeline(t, s.journal, builder, store, clock)
 	s.pipeline.Go(func() {
 		s.runErr = pipeline.Run(t.Context())
 	})
@@ -109,7 +112,7 @@ func (s *system) startPipeline(t *testing.T) *memgraph.Store {
 func startAPI(t *testing.T, store *memgraph.Store) faultlinev1connect.GraphServiceClient {
 	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
-	options := connectapi.DefaultOptions(logger)
+	options := connectapi.DefaultOptions(logger, clock.System{})
 	mux, err := connectapi.NewMux(graphservice.NewHandler(query.NewGetGraph(store), logger), &options)
 	if err != nil {
 		t.Fatalf("NewMux: %v", err)
@@ -123,7 +126,10 @@ func startAPI(t *testing.T, store *memgraph.Store) faultlinev1connect.GraphServi
 
 func (s *system) startOTLP(t *testing.T) ptraceotlp.GRPCClient {
 	t.Helper()
-	settings := otlp.DefaultOptions(slog.New(slog.DiscardHandler), fixedClock{})
+	clock := clocktest.Fixed{
+		At: time.Unix(0, 0),
+	}
+	settings := otlp.DefaultOptions(slog.New(slog.DiscardHandler), clock)
 	accept := ingest.NewAcceptBatch(s.journal, operation.NewNormalizer(nil))
 	s.otlp = otlp.NewServer(accept, otlp.Guards{
 		Tap:  otlp.NewTap(otlptest.Admitting(), settings),

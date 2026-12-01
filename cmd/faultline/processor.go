@@ -22,6 +22,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -188,7 +189,7 @@ func observedPartition(
 
 func graphRoutes(graph *memgraph.Store, ready readiness, responseBudget int64, logger *slog.Logger) apiRoutes {
 	return func(tracer trace.TracerProvider) (http.Handler, error) {
-		options := connectapi.DefaultOptions(logger)
+		options := connectapi.DefaultOptions(logger, clock.System{})
 		options.TracerProvider = tracer
 		options.ResponseBudget = responseBudget
 		mux, err := connectapi.NewMux(graphservice.NewHandler(query.NewGetGraph(graph), logger), &options)

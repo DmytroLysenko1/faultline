@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	"connectrpc.com/connect"
 	"github.com/google/go-cmp/cmp"
 	"github.com/samber/lo"
@@ -443,15 +445,6 @@ func TestAPartitionWithoutAGraphWarnsThatItsStatsFailed(t *testing.T) {
 	}
 }
 
-type tickingClock struct {
-	now time.Time
-}
-
-func (c *tickingClock) Now() time.Time {
-	c.now = c.now.Add(time.Millisecond)
-	return c.now
-}
-
 type droppedSnapshots struct{}
 
 func (droppedSnapshots) Publish(context.Context, *topology.Snapshot) error {
@@ -460,8 +453,9 @@ func (droppedSnapshots) Publish(context.Context, *topology.Snapshot) error {
 
 func TestAStatsLineWithoutAGraphKeepsThePipelineTimingsForTheNextLine(t *testing.T) {
 	feed := processingtest.NewIterationFeed([]processing.Delivery{processingtest.NewDelivery(processingtest.Pairs(t, 1, 1))})
-	clock := &tickingClock{
-		now: telemetrytest.Epoch(),
+	clock := &clocktest.Ticking{
+		At:   telemetrytest.Epoch(),
+		Step: time.Millisecond,
 	}
 	pipeline := processingtest.NewPipeline(t, feed, processingtest.NewBuilder(t), droppedSnapshots{}, clock)
 	if err := pipeline.Run(t.Context()); err != nil {

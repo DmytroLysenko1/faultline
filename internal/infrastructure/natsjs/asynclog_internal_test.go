@@ -13,6 +13,10 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
+	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
+
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats.go"
 )
@@ -46,7 +50,7 @@ func asyncLines(t *testing.T, logs *bytes.Buffer) []asyncLine {
 func TestAnAsyncErrorRepeatsOncePerPeriodWithWhatItSuppressed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := &bytes.Buffer{}
-		log := newAsyncLog(slog.New(slog.NewJSONHandler(logs, nil)), rolePublish, quietLink())
+		log := newAsyncLog(slog.New(slog.NewJSONHandler(logs, nil)), wallclock.System{}, rolePublish, quietLink())
 		denied := fmt.Errorf("%w: publish to a", nats.ErrPermissionViolation)
 		deniedElsewhere := fmt.Errorf("%w: publish to b", nats.ErrPermissionViolation)
 
@@ -70,9 +74,33 @@ func TestAnAsyncErrorRepeatsOncePerPeriodWithWhatItSuppressed(t *testing.T) {
 	})
 }
 
+func TestTheRepeatPeriodIsMeasuredOnTheClockTheConnectionWasHanded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := &bytes.Buffer{}
+		log := newAsyncLog(slog.New(slog.NewJSONHandler(logs, nil)), clocktest.Fixed{
+			At: time.Date(2030, time.January, 1, 0, 0, 0, 0, time.UTC),
+		}, rolePublish, quietLink())
+		denied := fmt.Errorf("%w: publish to a", nats.ErrPermissionViolation)
+
+		log.handle(nil, nil, denied)
+		time.Sleep(2 * asyncRepeatPeriod)
+		log.handle(nil, nil, denied)
+
+		want := []asyncLine{
+			{
+				Error: denied.Error(),
+				Total: 1,
+			},
+		}
+		if diff := cmp.Diff(want, asyncLines(t, logs)); diff != "" {
+			t.Errorf("nats.error lines (-want +got):\n%s", diff)
+		}
+	})
+}
+
 func TestUnclassifiedAsyncErrorsKeepTheirOwnClassUpToTheCap(t *testing.T) {
 	logs := &bytes.Buffer{}
-	log := newAsyncLog(slog.New(slog.NewJSONHandler(logs, nil)), rolePublish, quietLink())
+	log := newAsyncLog(slog.New(slog.NewJSONHandler(logs, nil)), wallclock.System{}, rolePublish, quietLink())
 
 	for index := range maxAsyncClasses + 2 {
 		log.handle(nil, nil, errors.New("unknown "+fmt.Sprint(index)))
@@ -85,7 +113,7 @@ func TestUnclassifiedAsyncErrorsKeepTheirOwnClassUpToTheCap(t *testing.T) {
 
 func TestReconnectNoiseCannotHideALaterSentinel(t *testing.T) {
 	logs := &bytes.Buffer{}
-	log := newAsyncLog(slog.New(slog.NewJSONHandler(logs, nil)), rolePublish, quietLink())
+	log := newAsyncLog(slog.New(slog.NewJSONHandler(logs, nil)), wallclock.System{}, rolePublish, quietLink())
 
 	for port := range maxAsyncClasses + 1 {
 		log.handle(nil, nil, &net.OpError{

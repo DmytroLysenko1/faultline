@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
@@ -20,7 +22,7 @@ const (
 )
 
 func TestElevenTokensDoNotExceedTheSlots(t *testing.T) {
-	gate := newGate(t, defaultLimits(), newClock())
+	gate := newGate(t, defaultLimits(), clocktest.NewManual(time.Unix(startSeconds, 0)))
 	for index := range 10 {
 		hold(t, gate, numbered(index), 1)
 	}
@@ -43,7 +45,7 @@ func TestElevenTokensDoNotExceedTheSlots(t *testing.T) {
 }
 
 func TestAdmitNeverExceedsTheSlots(t *testing.T) {
-	gate := newGate(t, unlimitedRate(), newClock())
+	gate := newGate(t, unlimitedRate(), clocktest.NewManual(time.Unix(startSeconds, 0)))
 	var most, entered atomic.Int64
 	var racing sync.WaitGroup
 	for index := range racers {
@@ -90,7 +92,7 @@ func raiseTo(most *atomic.Int64, seen int64) {
 }
 
 func TestASecondReleaseChangesNothing(t *testing.T) {
-	gate := newGate(t, defaultLimits(), newClock())
+	gate := newGate(t, defaultLimits(), clocktest.NewManual(time.Unix(startSeconds, 0)))
 	first := hold(t, gate, token("tokenA000000"), 2)[0]
 	first()
 	first()
@@ -120,7 +122,7 @@ func TestEnterMarksTheConnectionEvenWhenRefused(t *testing.T) {
 		WaitingWindow:     60 * time.Second,
 		RequestsPerSecond: 3,
 	}
-	books, err := admission.New(limits, newClock())
+	books, err := admission.New(limits, clocktest.NewManual(time.Unix(startSeconds, 0)))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -232,7 +234,7 @@ func TestNewRefusesLimitsThatCannotAdmit(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			limits := valid
 			tt.args(&limits)
-			_, err := admission.New(limits, newClock())
+			_, err := admission.New(limits, clocktest.NewManual(time.Unix(startSeconds, 0)))
 			if !errors.Is(err, tt.wantErr) {
 				t.Errorf("New(%+v) = %v, want %v", limits, err, tt.wantErr)
 			}

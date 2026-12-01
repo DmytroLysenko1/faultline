@@ -15,6 +15,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -119,7 +120,7 @@ func newPartitionUnit(
 		graph:   graph,
 		phases:  phases,
 		logger:  logger,
-		clock:   systemClock{},
+		clock:   clock.System{},
 		label:   partitionLabel(cfg.Partition),
 		stopped: stopped,
 		closeStopped: sync.OnceFunc(func() {

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -38,7 +39,7 @@ func statsLayer(
 			layers:   layers,
 			served:   served,
 			alerts:   selfalert.NewEvaluator(thresholds),
-			clock:    systemClock{},
+			clock:    clock.System{},
 			logger:   logger,
 			interval: statsInterval,
 		},

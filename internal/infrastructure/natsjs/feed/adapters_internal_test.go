@@ -12,6 +12,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -36,8 +37,13 @@ func onNATSBehind(t *testing.T) (jetstream.JetStream, *Options, *natsjstest.Prox
 func ensured(t *testing.T) (*natsjstest.Cluster, *Options) {
 	t.Helper()
 	cluster := natsjstest.Start(t, 1)
-	conn, err := natsjs.Dial(t.Context(), &natsjs.ConnOptions{URLs: cluster.URLs(), Name: t.Name(),
-		ConnectTimeout: time.Second, DrainTimeout: time.Second})
+	conn, err := natsjs.Dial(t.Context(), &natsjs.ConnOptions{
+		URLs:           cluster.URLs(),
+		Name:           t.Name(),
+		ConnectTimeout: time.Second,
+		DrainTimeout:   time.Second,
+		Clock:          clock.System{},
+	})
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}

@@ -13,11 +13,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
 )
 
 const (
+	startSeconds  = 1_000_000
 	markLifetime  = 60 * time.Second
 	lockProbeWait = time.Second
 	eventRefused  = "otlp.connections.refused"
@@ -27,24 +30,6 @@ const (
 )
 
 var errDrained = errors.New("no connection is queued")
-
-type fakeClock struct {
-	now time.Time
-}
-
-func newClock() *fakeClock {
-	return &fakeClock{
-		now: time.Unix(1_000_000, 0),
-	}
-}
-
-func (c *fakeClock) Now() time.Time {
-	return c.now
-}
-
-func (c *fakeClock) Advance(step time.Duration) {
-	c.now = c.now.Add(step)
-}
 
 type fakeAddr string
 
@@ -136,7 +121,7 @@ func (b *lockedBuffer) events(t *testing.T, name string) []map[string]any {
 
 type fixture struct {
 	t        *testing.T
-	clock    *fakeClock
+	clock    *clocktest.Manual
 	base     time.Time
 	inner    *queuedListener
 	logs     *lockedBuffer
@@ -151,7 +136,7 @@ func newFixture(t *testing.T, maxConnections int) *fixture {
 	t.Helper()
 	f := &fixture{
 		t:        t,
-		clock:    newClock(),
+		clock:    clocktest.NewManual(time.Unix(startSeconds, 0)),
 		inner:    &queuedListener{},
 		logs:     &lockedBuffer{},
 		conns:    map[string]*fakeConn{},
@@ -168,7 +153,7 @@ func newFixture(t *testing.T, maxConnections int) *fixture {
 	if err != nil {
 		t.Fatalf("NewListener: %v", err)
 	}
-	f.base = f.clock.now
+	f.base = f.clock.Now()
 	f.listener = listener
 	f.logs.probe = f.lockFree
 	return f

@@ -29,12 +29,6 @@ type clock interface {
 	Now() time.Time
 }
 
-type systemClock struct{}
-
-func (systemClock) Now() time.Time {
-	return time.Now()
-}
-
 type DirectoryOptions struct {
 	ReloadInterval time.Duration
 	RetryEvery     time.Duration
@@ -48,6 +42,20 @@ func (o *DirectoryOptions) validate() error {
 	if o == nil {
 		return fmt.Errorf("no directory options: %w", ErrInvalidOptions)
 	}
+	if err := o.validateClock(); err != nil {
+		return err
+	}
+	return o.validatePeriods()
+}
+
+func (o *DirectoryOptions) validateClock() error {
+	if o.Clock == nil {
+		return fmt.Errorf("no directory clock: %w", ErrInvalidOptions)
+	}
+	return nil
+}
+
+func (o *DirectoryOptions) validatePeriods() error {
 	if !allPositive(o.ReloadInterval, o.RetryEvery, o.CheckTime, o.RereadTime) {
 		return fmt.Errorf("directory periods must be positive: %w", ErrInvalidOptions)
 	}
@@ -128,7 +136,7 @@ func newDirectory(state readState, entries readEntries, options *DirectoryOption
 		entries: entries,
 		options: *options,
 		logger:  loggerOf(options.Logger),
-		clock:   clockOf(options.Clock),
+		clock:   options.Clock,
 		checks: checkLog{
 			next:       map[string]time.Time{},
 			suppressed: map[string]uint64{},
@@ -195,13 +203,6 @@ func loggerOf(logger *slog.Logger) *slog.Logger {
 		return slog.New(slog.DiscardHandler)
 	}
 	return logger
-}
-
-func clockOf(given clock) clock {
-	if given == nil {
-		return systemClock{}
-	}
-	return given
 }
 
 func allPositive(periods ...time.Duration) bool {

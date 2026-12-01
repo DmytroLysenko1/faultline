@@ -69,7 +69,7 @@ endif
 verify: verify-static verify-tests-group verify-coverage verify-probes ## Everything CI runs
 
 .PHONY: verify-static
-verify-static: mod-check lint vuln proto-lint gen-check core-diff-check shutdown-tests-check ci-verify-check ## Static checks, one CI job
+verify-static: mod-check lint vuln proto-lint gen-check core-diff-check shutdown-tests-check clock-twins-check ci-verify-check ## Static checks, one CI job
 
 .PHONY: verify-tests
 verify-tests: verify-tests-group verify-coverage ## Race tests and coverage thresholds on one machine
@@ -79,6 +79,10 @@ verify-tests-group: test-race ## Race tests of RACE_GROUP of RACE_GROUPS (all of
 
 .PHONY: verify-probes
 verify-probes: test-probes ## Heap and time probes, one CI job
+
+.PHONY: clock-twins-check
+clock-twins-check: ## Fail when a type with Now() time.Time lives outside pkg/clock and is not justified in hack/clock-twins.allow
+	@hack/clock-twins-check.sh
 
 .PHONY: ci-verify-check
 ci-verify-check: ## Fail when a prerequisite of verify is not run by exactly one job of ci.yml

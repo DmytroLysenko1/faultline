@@ -5,7 +5,9 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest"
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 )
 
 const batchesPerSecond = "batches/s"
@@ -31,7 +33,9 @@ func BenchmarkIteration50kEdges(b *testing.B) {
 		b.StopTimer()
 		feed := processingtest.NewIterationFeed(iterationAfterPrefill(b, batches))
 		b.StartTimer()
-		pipeline := processingtest.NewPipeline(b, feed, builder, store, processingtest.StoppedClock{})
+		pipeline := processingtest.NewPipeline(b, feed, builder, store, clocktest.Fixed{
+			At: telemetrytest.Epoch(),
+		})
 		if err := pipeline.Run(b.Context()); err != nil {
 			b.Fatalf("Run: %v", err)
 		}

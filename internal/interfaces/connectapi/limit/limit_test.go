@@ -10,9 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/limit"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -72,7 +75,7 @@ func connectRequest(t *testing.T) *http.Request {
 
 func newHandler(t *testing.T, next http.Handler, maxConcurrent int64, logger *slog.Logger) *limit.Handler {
 	t.Helper()
-	handler, err := limit.New(next, maxConcurrent, writeTimeout, logger)
+	handler, err := limit.New(next, maxConcurrent, writeTimeout, clock.System{}, logger)
 	if err != nil {
 		t.Fatalf("limit.New: %v", err)
 	}
@@ -117,6 +120,31 @@ func TestEveryAcceptedRequestGetsReadAndWriteDeadlines(t *testing.T) {
 	deadline := writer.WriteDeadlines[0]
 	if deadline.Before(started.Add(writeTimeout)) || deadline.After(finished.Add(writeTimeout)) {
 		t.Errorf("deadline %v is not %v after the request", deadline, writeTimeout)
+	}
+}
+
+func TestTheDeadlineIsCountedFromTheClockItWasHanded(t *testing.T) {
+	handed := clocktest.Fixed{
+		At: time.Date(2030, time.January, 1, 0, 0, 0, 0, time.UTC),
+	}
+	handler, err := limit.New(&countingHandler{}, 1, writeTimeout, handed, silentLogger())
+	if err != nil {
+		t.Fatalf("limit.New: %v", err)
+	}
+	writer := &deadlineWriter{
+		ResponseRecorder: httptest.NewRecorder(),
+	}
+	handler.ServeHTTP(writer, connectRequest(t))
+	want := []time.Time{handed.At.Add(writeTimeout)}
+	if diff := cmp.Diff(want, writer.WriteDeadlines); diff != "" {
+		t.Errorf("write deadlines mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestALimitWithoutAClockIsRefused(t *testing.T) {
+	_, err := limit.New(&countingHandler{}, 1, writeTimeout, nil, silentLogger())
+	if !errors.Is(err, limit.ErrInvalidLimit) {
+		t.Errorf("limit.New = %v, want ErrInvalidLimit", err)
 	}
 }
 

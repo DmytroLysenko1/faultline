@@ -39,6 +39,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/limit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/recovery"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -119,7 +120,7 @@ func silentLogger() *slog.Logger {
 }
 
 func defaultOptions() *connectapi.Options {
-	return new(connectapi.DefaultOptions(silentLogger()))
+	return new(connectapi.DefaultOptions(silentLogger(), clock.System{}))
 }
 
 type transport struct {
@@ -404,8 +405,9 @@ func TestDefaultOptions(t *testing.T) {
 		ResponseBudget:          256 << 20,
 		Logger:                  logger,
 		TracerProvider:          noop.NewTracerProvider(),
+		Clock:                   clock.System{},
 	}
-	got := connectapi.DefaultOptions(logger)
+	got := connectapi.DefaultOptions(logger, clock.System{})
 	if diff := cmp.Diff(want, got, cmpopts.IgnoreFields(connectapi.Options{}, "Logger")); diff != "" {
 		t.Errorf("options mismatch (-want +got):\n%s", diff)
 	}

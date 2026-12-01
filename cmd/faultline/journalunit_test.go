@@ -16,6 +16,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -362,7 +363,7 @@ func TestAStreamWaitWarnsOncePerClassAndRemindsWithTheCurrentError(t *testing.T)
 
 		for _, round := range rounds {
 			time.Sleep(time.Until(began.Add(round.at)))
-			streamWaits(waiting.phases, waiting.logger, systemClock{}).keep(t.Context(), wait, round.reason, round.err)
+			streamWaits(waiting.phases, waiting.logger, clock.System{}).keep(t.Context(), wait, round.reason, round.err)
 		}
 
 		assertDiff(t, "one warning per class", []any{errA.Error(), errB.Error()}, append(

@@ -12,6 +12,10 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
+	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
+
 	gocmp "github.com/google/go-cmp/cmp"
 )
 
@@ -151,7 +155,7 @@ func TestFailedChecksWarnOncePerReasonPerInterval(t *testing.T) {
 					w.stateFault = slices.Clone(tt.args)
 				})
 				logs := &jsonLogs{}
-				_, began := startLogged(t, w, logs, nil)
+				_, began := startLogged(t, w, logs, wallclock.System{})
 				time.Sleep(reload + time.Duration(len(tt.args))*retryEvery + reload)
 				synctest.Wait()
 				if diff := gocmp.Diff(tt.want, logs.warnings(t, checkFailedEvent, began)); diff != "" {
@@ -271,7 +275,7 @@ func TestTheFirstFreshCheckReportsTheSuppressedFailures(t *testing.T) {
 					w.stateFault = slices.Clone(tt.args.faults)
 				})
 				logs := &jsonLogs{}
-				r, began := startLogged(t, w, logs, nil)
+				r, began := startLogged(t, w, logs, wallclock.System{})
 				issued := testGrant(t, 2)
 				if tt.args.issued {
 					w.issue(&issued)
@@ -287,14 +291,6 @@ func TestTheFirstFreshCheckReportsTheSuppressedFailures(t *testing.T) {
 			})
 		})
 	}
-}
-
-type frozenClock struct {
-	at time.Time
-}
-
-func (c frozenClock) Now() time.Time {
-	return c.at
 }
 
 func TestTheDirectoryKeepsTimeByItsOwnClock(t *testing.T) {
@@ -341,8 +337,8 @@ func TestTheDirectoryKeepsTimeByItsOwnClock(t *testing.T) {
 				})
 				logs := &jsonLogs{}
 				frozen := time.Now().Add(tt.args)
-				r, _ := startLogged(t, w, logs, frozenClock{
-					at: frozen,
+				r, _ := startLogged(t, w, logs, clocktest.Fixed{
+					At: frozen,
 				})
 				t.Cleanup(func() {
 					close(w.unpark)
@@ -368,7 +364,7 @@ func TestTheFirstLoadLogsTheBucketEpoch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w, _ := seeded(t, 2)
 		logs := &jsonLogs{}
-		startLogged(t, w, logs, nil)
+		startLogged(t, w, logs, wallclock.System{})
 
 		epochs := logs.records(t, "tokens.bucket_epoch")
 		if len(epochs) != 1 {

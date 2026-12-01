@@ -14,6 +14,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -76,7 +77,7 @@ func directoryLayer(source connSource, tenant string, phases phaseLog, logger *s
 			RereadTime:     tokenReread,
 			Logger:         logger,
 		},
-		clock:  systemClock{},
+		clock:  clock.System{},
 		phases: phases,
 		logger: logger,
 	}

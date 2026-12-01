@@ -19,6 +19,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -525,6 +526,7 @@ func dialAs(t *testing.T, cluster *natsjstest.Cluster, user string) *natsjs.Conn
 		Name:           user,
 		ConnectTimeout: connectTimeout,
 		DrainTimeout:   drainTimeout,
+		Clock:          clock.System{},
 	})
 	if err != nil {
 		t.Fatalf("Dial as %s: %v", user, err)

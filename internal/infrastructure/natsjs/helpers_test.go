@@ -11,6 +11,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -39,6 +40,7 @@ func optionsFor(urls []string) *natsjs.ConnOptions {
 		Name:           connName,
 		ConnectTimeout: connectTimeout,
 		DrainTimeout:   drainTimeout,
+		Clock:          clock.System{},
 	}
 }
 

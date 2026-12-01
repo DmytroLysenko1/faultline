@@ -16,6 +16,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -49,7 +50,11 @@ func startJournal(tb testing.TB, topology natsjs.Topology) *liveJournal {
 	tb.Helper()
 	cluster := natsjstest.Start(tb, threeNodes)
 	conn, err := natsjs.Dial(tb.Context(), &natsjs.ConnOptions{
-		URLs: cluster.URLs(), Name: "faultline-journal-test", ConnectTimeout: connectTimeout, DrainTimeout: drainTimeout,
+		URLs:           cluster.URLs(),
+		Name:           "faultline-journal-test",
+		ConnectTimeout: connectTimeout,
+		DrainTimeout:   drainTimeout,
+		Clock:          clock.System{},
 	})
 	if err != nil {
 		tb.Fatalf("Dial: %v", err)

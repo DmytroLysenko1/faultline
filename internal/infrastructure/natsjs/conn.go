@@ -17,6 +17,7 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 )
 
 var ErrInvalidConnOptions = errors.New("invalid nats connection options")
@@ -46,6 +47,11 @@ type ConnOptions struct {
 	ConnectTimeout time.Duration
 	DrainTimeout   time.Duration
 	Logger         *slog.Logger
+	Clock          clock
+}
+
+type clock interface {
+	Now() time.Time
 }
 
 func (o *ConnOptions) validate() error {
@@ -55,7 +61,17 @@ func (o *ConnOptions) validate() error {
 	if err := o.checkTargets(); err != nil {
 		return err
 	}
+	if err := o.checkClock(); err != nil {
+		return err
+	}
 	return o.checkTimeouts()
+}
+
+func (o *ConnOptions) checkClock() error {
+	if o.Clock == nil {
+		return fmt.Errorf("%w: a clock is required", ErrInvalidConnOptions)
+	}
+	return nil
 }
 
 func (o *ConnOptions) checkTargets() error {
@@ -239,7 +255,7 @@ func connect(ctx context.Context, options *ConnOptions, role string) (*Link, err
 		Closed:     closed,
 		Violations: &Violations{},
 	}
-	settings := append(baseOptions(options, role, timeout), handlers(loggerOf(options), role, link, closed)...)
+	settings := append(baseOptions(options, role, timeout), handlers(loggerOf(options), options.Clock, role, link, closed)...)
 	nc, err := connectWith(ctx, strings.Join(options.URLs, ","), settings)
 	if err != nil {
 		return nil, fmt.Errorf("connect %s: %w", role, err)
@@ -281,11 +297,11 @@ func serveTimeout(ctx context.Context, options *ConnOptions) (time.Duration, err
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	deadline, bounded := ctx.Deadline()
+	left, bounded := ctxtime.Remaining(ctx)
 	if !bounded {
 		return options.ConnectTimeout, nil
 	}
-	share := time.Until(deadline) / time.Duration(len(options.URLs))
+	share := left / time.Duration(len(options.URLs))
 	if share <= 0 {
 		return 0, context.DeadlineExceeded
 	}
@@ -309,7 +325,7 @@ func baseOptions(options *ConnOptions, role string, timeout time.Duration) []nat
 	return settings
 }
 
-func handlers(logger *slog.Logger, role string, link *Link, closed chan<- struct{}) []nats.Option {
+func handlers(logger *slog.Logger, clock clock, role string, link *Link, closed chan<- struct{}) []nats.Option {
 	return []nats.Option{
 		nats.DisconnectErrHandler(func(_ *nats.Conn, err error) {
 			if err == nil {
@@ -322,7 +338,7 @@ func handlers(logger *slog.Logger, role string, link *Link, closed chan<- struct
 			link.Reconnects.Add(1)
 			logger.Info("nats.reconnected", "connection", role, "url", nc.ConnectedUrlRedacted())
 		}),
-		nats.ErrorHandler(newAsyncLog(logger, role, link).handle),
+		nats.ErrorHandler(newAsyncLog(logger, clock, role, link).handle),
 		nats.ClosedHandler(func(*nats.Conn) {
 			logger.Info("nats.closed", "connection", role)
 			close(closed)
@@ -342,6 +358,7 @@ type asyncKey struct {
 
 type asyncLog struct {
 	logger  *slog.Logger
+	clock   clock
 	role    string
 	link    *Link
 	lock    sync.Mutex
@@ -349,9 +366,10 @@ type asyncLog struct {
 	textual int
 }
 
-func newAsyncLog(logger *slog.Logger, role string, link *Link) *asyncLog {
+func newAsyncLog(logger *slog.Logger, clock clock, role string, link *Link) *asyncLog {
 	return &asyncLog{
 		logger:  logger,
+		clock:   clock,
 		role:    role,
 		link:    link,
 		classes: map[string]*asyncClass{},
@@ -374,7 +392,7 @@ func (l *asyncLog) due(key asyncKey) (uint64, bool) {
 	l.lock.Lock()
 	defer l.lock.Unlock()
 	class := l.classOf(key)
-	now := time.Now()
+	now := l.clock.Now()
 	if !class.warnedAt.IsZero() && now.Sub(class.warnedAt) < asyncRepeatPeriod {
 		class.suppressed++
 		return 0, false

@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
@@ -32,7 +34,7 @@ func (a *arrivals) advance() {
 }
 
 func TestOneTokenCannotSpendTheWholeRateBudget(t *testing.T) {
-	clock := newClock()
+	clock := clocktest.NewManual(time.Unix(startSeconds, 0))
 	gate := newGate(t, defaultLimits(), clock)
 	begin := clock.Now()
 	random := rand.New(rand.NewPCG(1, 2))
@@ -84,7 +86,7 @@ func TestOneTokenCannotSpendTheWholeRateBudget(t *testing.T) {
 }
 
 func TestATokenSpendsAtMostItsPartOfTheRate(t *testing.T) {
-	clock := newClock()
+	clock := clocktest.NewManual(time.Unix(startSeconds, 0))
 	gate := newGate(t, defaultLimits(), clock)
 	begin := clock.Now()
 	enterAndLeave(gate, tokenB)
@@ -121,7 +123,7 @@ func TestATokenSpendsAtMostItsPartOfTheRate(t *testing.T) {
 }
 
 func TestArrivingTokensCannotStackTheirBursts(t *testing.T) {
-	gate := newGate(t, defaultLimits(), newClock())
+	gate := newGate(t, defaultLimits(), clocktest.NewManual(time.Unix(startSeconds, 0)))
 	total := 0
 	stops := map[string]int{}
 	for index := range 10 {
@@ -159,7 +161,7 @@ func admitUntilReleased(gate admission.Gate, id credential.ID) (int, string) {
 }
 
 func TestWaitingTokensDoNotDiluteTheRate(t *testing.T) {
-	clock := newClock()
+	clock := clocktest.NewManual(time.Unix(startSeconds, 0))
 	gate := newGate(t, defaultLimits(), clock)
 	begin := clock.Now()
 	stalled := hold(t, gate, tokenC, 10)
@@ -191,7 +193,7 @@ func TestAShareRefusalSpendsNoRate(t *testing.T) {
 	limits := defaultLimits()
 	limits.Slots = 4
 	limits.RequestsPerSecond = 6
-	gate := newGate(t, limits, newClock())
+	gate := newGate(t, limits, clocktest.NewManual(time.Unix(startSeconds, 0)))
 	enterAndLeave(gate, tokenB)
 	held := hold(t, gate, tokenA, 2)
 	refusals := map[string]int{}
@@ -221,7 +223,7 @@ func TestAShareRefusalSpendsNoRate(t *testing.T) {
 }
 
 func TestTheRateBudgetRefusesBeyondItsBurstAndRefills(t *testing.T) {
-	clock := newClock()
+	clock := clocktest.NewManual(time.Unix(startSeconds, 0))
 	gate := newGate(t, defaultLimits(), clock)
 	burst, burstStop := admitUntilReleased(gate, tokenA)
 	clock.Advance(time.Millisecond)
@@ -252,7 +254,7 @@ func TestTheRateBudgetRefusesBeyondItsBurstAndRefills(t *testing.T) {
 }
 
 func TestThirtyDaysIdleRefillsToTheBurstOnly(t *testing.T) {
-	clock := newClock()
+	clock := clocktest.NewManual(time.Unix(startSeconds, 0))
 	gate := newGate(t, defaultLimits(), clock)
 	enterAndLeave(gate, tokenA)
 	clock.Advance(30 * 24 * time.Hour)
@@ -267,7 +269,7 @@ func TestThirtyDaysIdleRefillsToTheBurstOnly(t *testing.T) {
 }
 
 func TestANewTokenNextToAnActiveOneGetsHalfTheBurst(t *testing.T) {
-	gate := newGate(t, defaultLimits(), newClock())
+	gate := newGate(t, defaultLimits(), clocktest.NewManual(time.Unix(startSeconds, 0)))
 	enterAndLeave(gate, tokenA)
 	count, stop := admitUntilReleased(gate, tokenB)
 	want := refusal{
@@ -284,7 +286,7 @@ func TestANewTokenNextToAnActiveOneGetsHalfTheBurst(t *testing.T) {
 }
 
 func TestATokenRefusedOnArrivalKeepsTheBurstOfItsArrival(t *testing.T) {
-	clock := newClock()
+	clock := clocktest.NewManual(time.Unix(startSeconds, 0))
 	limits := defaultLimits()
 	limits.Slots = 2
 	gate := newGate(t, limits, clock)

@@ -100,15 +100,15 @@ func settle(t *testing.T, limit int, conns []held) *fixture {
 			f.markAt(conn)
 		}
 	}
-	f.clock.now = base
+	f.clock.Set(base)
 	return f
 }
 
 func (f *fixture) markAt(conn held) {
 	f.t.Helper()
-	f.clock.now = f.base.Add(conn.markedAt)
+	f.clock.Set(f.base.Add(conn.markedAt))
 	f.mark(conn.name, conn.token)
-	f.clock.now = f.base
+	f.clock.Set(f.base)
 }
 
 func (f *fixture) rejoin(r rejoin) {
@@ -123,7 +123,7 @@ func (f *fixture) rejoin(r rejoin) {
 }
 
 func evictionAt(f *fixture, offset time.Duration) eviction {
-	f.clock.now = f.base.Add(offset)
+	f.clock.Set(f.base.Add(offset))
 	before := f.listener.Stats()
 	closedBefore := f.closedByTheListener()
 	f.offer(newcomerName)
@@ -442,7 +442,7 @@ func TestAMarkLapsesAfterItsLifetime(t *testing.T) {
 			base := f.base
 			f.offer("c1")
 			for _, at := range tt.args.marks {
-				f.clock.now = base.Add(at)
+				f.clock.Set(base.Add(at))
 				f.mark("c1", "A")
 			}
 			if diff := cmp.Diff(tt.want, evictionAt(f, tt.args.newcomerAt)); diff != "" {
@@ -539,10 +539,10 @@ func (fl *flood) replicasAllCall() {
 
 func (fl *flood) run(staggered, rejoining bool) (int, int) {
 	fewestOpen := replicaCount
-	base := fl.f.clock.now
+	base := fl.f.clock.Now()
 	for step := range floodSteps {
 		elapsed := time.Duration(step+1) * floodStep
-		fl.f.clock.now = base.Add(elapsed)
+		fl.f.clock.Set(base.Add(elapsed))
 		fl.call(staggered, step, elapsed)
 		if rejoining {
 			fl.rejoinReplica(replicaCount - 1)
@@ -663,7 +663,7 @@ func TestAThirdTokenEntersPastTwoTiedTokens(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := settle(t, tt.args.limit, blocks(tt.args.parts...))
-			f.clock.now = f.base.Add(victimAt)
+			f.clock.Set(f.base.Add(victimAt))
 			if f.offer(newcomerName) == nil {
 				t.Errorf("the newcomer of a third token was refused, want one tied token to yield")
 			}

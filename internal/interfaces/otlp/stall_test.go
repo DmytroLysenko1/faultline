@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	"github.com/google/go-cmp/cmp"
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/hpack"
@@ -218,9 +220,7 @@ type stallServer struct {
 func serveStalling(t *testing.T, acceptor acceptorFunc, holdLimit time.Duration) stallServer {
 	t.Helper()
 	logs := &logBuffer{}
-	settings := options(logs, &fakeClock{
-		now: time.Unix(0, 0),
-	})
+	settings := options(logs, clocktest.NewManual(time.Unix(0, 0)))
 	settings.SlotHoldLimit = holdLimit
 	served := stallServer{
 		listener: bufconn.Listen(bufferBytes),

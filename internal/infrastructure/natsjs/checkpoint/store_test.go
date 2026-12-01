@@ -20,6 +20,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -57,8 +58,13 @@ type live struct {
 func startLive(t *testing.T, nodes int) *live {
 	t.Helper()
 	cluster := natsjstest.Start(t, nodes)
-	conn, err := natsjs.Dial(t.Context(), &natsjs.ConnOptions{URLs: cluster.URLs(), Name: t.Name(),
-		ConnectTimeout: connectTimeout, DrainTimeout: drainTimeout})
+	conn, err := natsjs.Dial(t.Context(), &natsjs.ConnOptions{
+		URLs:           cluster.URLs(),
+		Name:           t.Name(),
+		ConnectTimeout: connectTimeout,
+		DrainTimeout:   drainTimeout,
+		Clock:          clock.System{},
+	})
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}

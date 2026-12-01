@@ -18,6 +18,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -128,7 +129,7 @@ func TestAConnectionFloodDoesNotDisturbAConnectedClient(t *testing.T) {
 	server := startLimited(t, limitedSetup{
 		maxConnections: otlp.DefaultMaxConnections,
 		acceptor:       returning(ingest.AcceptResult{}, nil),
-		clock:          wallClock{},
+		clock:          clock.System{},
 	})
 	connected := clientOf(t, server.address, tokenOfA)
 	if err := exportWithinOn(t.Context(), connected, connectDeadline); err != nil {
@@ -190,7 +191,7 @@ func TestALegitimateClientReconnectsDuringAConnectionFlood(t *testing.T) {
 			server := startLimited(t, limitedSetup{
 				maxConnections: tt.args.maxConnections,
 				acceptor:       returning(ingest.AcceptResult{}, nil),
-				clock:          wallClock{},
+				clock:          clock.System{},
 			})
 			startFlood(t, server.address, tt.args.rate)
 			for index := range reconnectingClients {

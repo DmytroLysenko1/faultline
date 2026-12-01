@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	"github.com/google/go-cmp/cmp"
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/hpack"
@@ -294,7 +296,7 @@ func TestHugeMetadataIsRefusedByTheTransport(t *testing.T) {
 			if err != nil {
 				t.Fatalf("listen: %v", err)
 			}
-			settings := options(&logBuffer{}, &fakeClock{})
+			settings := options(&logBuffer{}, clocktest.NewManual(time.Time{}))
 			counted := func(ctx context.Context, token string) (ingestauth.Principal, error) {
 				authentications.Add(1)
 				return otlptest.AdmitToken(ctx, token)

@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
@@ -187,12 +189,12 @@ func TestRefusedNewcomersWriteOneWarnPerInterval(t *testing.T) {
 	f := newFixture(t, 1)
 	f.offer("c1")
 	f.mark("c1", "A")
-	base := f.clock.now
+	base := f.clock.Now()
 	for index := range refusedNewcomers {
-		f.clock.now = base.Add(time.Duration(index) * refusalStep)
+		f.clock.Set(base.Add(time.Duration(index) * refusalStep))
 		f.offer(fmt.Sprintf("n%d", index))
 	}
-	f.clock.now = base.Add(warnInterval)
+	f.clock.Set(base.Add(warnInterval))
 	f.offerFrom("late", sharedRemote)
 	got := want{
 		Refusals:  refusalsOf(t, f),
@@ -345,7 +347,7 @@ func TestNewListenerRefusesLimitsThatCannotHoldAConnection(t *testing.T) {
 	type args struct {
 		inner  net.Listener
 		limits connlimit.Limits
-		clock  *fakeClock
+		clock  *clocktest.Manual
 		logger *slog.Logger
 	}
 	tests := []struct {
@@ -358,7 +360,7 @@ func TestNewListenerRefusesLimitsThatCannotHoldAConnection(t *testing.T) {
 			args: args{
 				inner:  &queuedListener{},
 				limits: valid,
-				clock:  newClock(),
+				clock:  clocktest.NewManual(time.Unix(startSeconds, 0)),
 				logger: logger,
 			},
 		},
@@ -370,7 +372,7 @@ func TestNewListenerRefusesLimitsThatCannotHoldAConnection(t *testing.T) {
 					MarkLifetime:       time.Nanosecond,
 					RefusalLogInterval: time.Nanosecond,
 				},
-				clock:  newClock(),
+				clock:  clocktest.NewManual(time.Unix(startSeconds, 0)),
 				logger: logger,
 			},
 			wantErr: connlimit.ErrInvalidLimits,
@@ -383,7 +385,7 @@ func TestNewListenerRefusesLimitsThatCannotHoldAConnection(t *testing.T) {
 					MaxConnections:     1,
 					RefusalLogInterval: time.Nanosecond,
 				},
-				clock:  newClock(),
+				clock:  clocktest.NewManual(time.Unix(startSeconds, 0)),
 				logger: logger,
 			},
 			wantErr: connlimit.ErrInvalidLimits,
@@ -396,7 +398,7 @@ func TestNewListenerRefusesLimitsThatCannotHoldAConnection(t *testing.T) {
 					MaxConnections: 1,
 					MarkLifetime:   time.Nanosecond,
 				},
-				clock:  newClock(),
+				clock:  clocktest.NewManual(time.Unix(startSeconds, 0)),
 				logger: logger,
 			},
 			wantErr: connlimit.ErrInvalidLimits,
@@ -405,7 +407,7 @@ func TestNewListenerRefusesLimitsThatCannotHoldAConnection(t *testing.T) {
 			name: "no inner listener",
 			args: args{
 				limits: valid,
-				clock:  newClock(),
+				clock:  clocktest.NewManual(time.Unix(startSeconds, 0)),
 				logger: logger,
 			},
 			wantErr: connlimit.ErrInvalidLimits,
@@ -424,7 +426,7 @@ func TestNewListenerRefusesLimitsThatCannotHoldAConnection(t *testing.T) {
 			args: args{
 				inner:  &queuedListener{},
 				limits: valid,
-				clock:  newClock(),
+				clock:  clocktest.NewManual(time.Unix(startSeconds, 0)),
 			},
 			wantErr: connlimit.ErrInvalidLimits,
 		},

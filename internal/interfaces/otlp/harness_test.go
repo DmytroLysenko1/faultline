@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"go.uber.org/goleak"
@@ -37,23 +39,6 @@ var errNotRaw = errors.New("raw codec carries only *rawMessage")
 
 func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m)
-}
-
-type fakeClock struct {
-	lock sync.Mutex
-	now  time.Time
-}
-
-func (c *fakeClock) Now() time.Time {
-	c.lock.Lock()
-	defer c.lock.Unlock()
-	return c.now
-}
-
-func (c *fakeClock) Advance(step time.Duration) {
-	c.lock.Lock()
-	defer c.lock.Unlock()
-	c.now = c.now.Add(step)
 }
 
 type logBuffer struct {
@@ -104,7 +89,7 @@ type harness struct {
 	Client ptraceotlp.GRPCClient
 	Conn   *grpc.ClientConn
 	Logs   *logBuffer
-	Clock  *fakeClock
+	Clock  *clocktest.Manual
 	Tap    *otlp.Tap
 	Gate   *admission.Gate
 }
@@ -117,7 +102,7 @@ type setup struct {
 	credentials   []grpc.DialOption
 }
 
-func options(logs *logBuffer, clock *fakeClock) otlp.Options {
+func options(logs *logBuffer, clock *clocktest.Manual) otlp.Options {
 	return otlp.DefaultOptions(slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{
 		Level: slog.LevelDebug,
 	})), clock)
@@ -173,9 +158,7 @@ func startGuarded(
 func startWith(t *testing.T, chosen setup) harness {
 	t.Helper()
 	logs := &logBuffer{}
-	clock := &fakeClock{
-		now: time.Unix(0, 0),
-	}
+	clock := clocktest.NewManual(time.Unix(0, 0))
 	listener := bufconn.Listen(bufferBytes)
 	settings := options(logs, clock)
 	settings.SlotHoldLimit = cmp.Or(chosen.holdLimit, settings.SlotHoldLimit)

@@ -18,6 +18,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -77,6 +78,7 @@ func dial(t *testing.T, cluster *natsjstest.Cluster) *natsjs.Conn {
 		Name:           t.Name(),
 		ConnectTimeout: connectTimeout,
 		DrainTimeout:   drainTimeout,
+		Clock:          clock.System{},
 	})
 	if err != nil {
 		t.Fatalf("Dial: %v", err)

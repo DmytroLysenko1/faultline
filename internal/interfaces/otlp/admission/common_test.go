@@ -7,11 +7,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 )
 
 const (
+	startSeconds   = 1_000_000
 	admitted       = "admitted"
 	refusedByShare = "share"
 	refusedBySlots = "slots"
@@ -19,28 +22,6 @@ const (
 	neverRefused   = "never refused"
 	attemptCap     = 100_000
 )
-
-type fakeClock struct {
-	now time.Time
-}
-
-func newClock() *fakeClock {
-	return &fakeClock{
-		now: time.Unix(1_000_000, 0),
-	}
-}
-
-func (c *fakeClock) Now() time.Time {
-	return c.now
-}
-
-func (c *fakeClock) Advance(step time.Duration) {
-	c.now = c.now.Add(step)
-}
-
-func (c *fakeClock) Set(at time.Time) {
-	c.now = at
-}
 
 type mark struct {
 	Remote string
@@ -78,7 +59,7 @@ func unlimitedRate() admission.Limits {
 	return limits
 }
 
-func newGate(t testing.TB, limits admission.Limits, clock *fakeClock) admission.Gate {
+func newGate(t testing.TB, limits admission.Limits, clock *clocktest.Manual) admission.Gate {
 	t.Helper()
 	books, err := admission.New(limits, clock)
 	if err != nil {

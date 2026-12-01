@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	"github.com/google/go-cmp/cmp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -46,9 +48,7 @@ type admissionMarks interface {
 
 func gateWith(t *testing.T, limits admission.Limits, marks admissionMarks) *admission.Gate {
 	t.Helper()
-	books, err := admission.New(limits, &fakeClock{
-		now: time.Unix(0, 0),
-	})
+	books, err := admission.New(limits, clocktest.NewManual(time.Unix(0, 0)))
 	if err != nil {
 		t.Fatalf("admission.New: %v", err)
 	}
@@ -583,9 +583,7 @@ func admissionWarn(reason string, holder string, held int, suppressed int) map[s
 }
 
 func TestAdmissionRejectionsWriteOneWarnPerReasonPerInterval(t *testing.T) {
-	clock := &fakeClock{
-		now: time.Unix(0, 0),
-	}
+	clock := clocktest.NewManual(time.Unix(0, 0))
 	books, err := admission.New(otlp.AdmissionLimits(otlp.DefaultRequestsPerSecond), clock)
 	if err != nil {
 		t.Fatalf("admission.New: %v", err)

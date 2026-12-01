@@ -21,6 +21,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -300,7 +301,7 @@ func openAdmin(ctx context.Context, conn *natsjs.Conn, out *tokenOutput) (*token
 	if err != nil {
 		return nil, fmt.Errorf("open the token bucket: %w", err)
 	}
-	return tokenadmin.NewAdmin(store, rand.Reader, systemClock{}, out, tokenadmin.Budget{
+	return tokenadmin.NewAdmin(store, rand.Reader, clock.System{}, out, tokenadmin.Budget{
 		Settle:       tokenSettle,
 		Compensation: tokenCompensation,
 	})

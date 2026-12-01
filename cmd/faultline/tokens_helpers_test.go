@@ -11,6 +11,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const singleTokenReplica = 1
@@ -27,7 +28,7 @@ func (f fixedTap) tap() (*otlp.Tap, error) {
 
 func admittingTaps() fixedTap {
 	return fixedTap{
-		gate: otlp.NewTap(otlptest.Admitting(), otlp.DefaultOptions(slog.New(slog.DiscardHandler), systemClock{})),
+		gate: otlp.NewTap(otlptest.Admitting(), otlp.DefaultOptions(slog.New(slog.DiscardHandler), clock.System{})),
 	}
 }
 

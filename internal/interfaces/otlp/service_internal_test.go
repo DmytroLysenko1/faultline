@@ -9,6 +9,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	"github.com/google/go-cmp/cmp"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/grpc"
@@ -117,14 +119,6 @@ func TestABodyDecodedAfterTheHoldLimitIsRefused(t *testing.T) {
 	})
 }
 
-type steppedClock struct {
-	now time.Time
-}
-
-func (c *steppedClock) Now() time.Time {
-	return c.now
-}
-
 type tooSlowRecord struct {
 	Level      string  `json:"level"`
 	Message    string  `json:"msg"`
@@ -146,15 +140,13 @@ func tooSlowRecords(t *testing.T, logs *bytes.Buffer) []tooSlowRecord {
 
 func TestSlowBodiesWriteOneWarnPerInterval(t *testing.T) {
 	logs := &bytes.Buffer{}
-	clock := &steppedClock{
-		now: time.Unix(0, 0),
-	}
+	clock := clocktest.NewManual(time.Unix(0, 0))
 	shared := newEvents(DefaultOptions(slog.New(slog.NewJSONHandler(logs, nil)), clock))
 	shared.bodyTooSlow(t.Context(), grantedTokenID, admission.ErrSlotHeldTooLong)
-	clock.now = clock.now.Add(500 * time.Millisecond)
+	clock.Advance(500 * time.Millisecond)
 	shared.bodyTooSlow(t.Context(), grantedTokenID, admission.ErrSlotHeldTooLong)
 	withinASecond := tooSlowRecords(t, logs)
-	clock.now = clock.now.Add(LogInterval)
+	clock.Advance(LogInterval)
 	shared.bodyTooSlow(t.Context(), grantedTokenID, admission.ErrSlotHeldTooLong)
 	type outcome struct {
 		WithinASecond []tooSlowRecord
@@ -186,9 +178,7 @@ func TestSlowBodiesWriteOneWarnPerInterval(t *testing.T) {
 
 func TestARefusalForAnUnknownReasonIsInternal(t *testing.T) {
 	logs := &bytes.Buffer{}
-	clock := &steppedClock{
-		now: time.Unix(0, 0),
-	}
+	clock := clocktest.NewManual(time.Unix(0, 0))
 	shared := newEvents(DefaultOptions(slog.New(slog.NewJSONHandler(logs, nil)), clock))
 	refusal := admission.RejectionError{
 		Reason: admission.ReasonCount,
@@ -238,9 +228,7 @@ func logLines(t *testing.T, logs *bytes.Buffer) []logLine {
 
 func TestARefusalWithoutItsDetailsIsLoggedAsAnInternalFailure(t *testing.T) {
 	logs := &bytes.Buffer{}
-	clock := &steppedClock{
-		now: time.Unix(0, 0),
-	}
+	clock := clocktest.NewManual(time.Unix(0, 0))
 	shared := newEvents(DefaultOptions(slog.New(slog.NewJSONHandler(logs, nil)), clock))
 	shared.admissionRejected(t.Context(), grantedTokenID, admission.ErrShareExceeded)
 	want := []logLine{

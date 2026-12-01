@@ -15,6 +15,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/journaltest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -25,12 +26,6 @@ const (
 	drainBudget          = 2500 * time.Millisecond
 	journalIdleAfter     = 35 * time.Second
 )
-
-type systemClock struct{}
-
-func (systemClock) Now() time.Time {
-	return time.Now()
-}
 
 func singlePairBatches(t *testing.T) []batch.Batch {
 	t.Helper()
@@ -53,7 +48,7 @@ func fullJournal(t *testing.T, batches []batch.Batch) *journaltest.Memory {
 		MaxBytes:   journalMaxBytes,
 		MaxBatches: journalMaxBatches,
 		IdleAfter:  journalIdleAfter,
-	}, systemClock{})
+	}, clock.System{})
 	if err != nil {
 		t.Fatalf("journaltest.NewMemory: %v", err)
 	}
@@ -92,7 +87,7 @@ func TestDrainFullJournal(t *testing.T) {
 			}
 			journal := fullJournal(t, tt.Args(t))
 			started := time.Now()
-			if err := processingtest.NewPipeline(t, journal, builder, store, systemClock{}).Run(t.Context()); err != nil {
+			if err := processingtest.NewPipeline(t, journal, builder, store, clock.System{}).Run(t.Context()); err != nil {
 				t.Fatalf("Run: %v", err)
 			}
 			elapsed := time.Since(started)

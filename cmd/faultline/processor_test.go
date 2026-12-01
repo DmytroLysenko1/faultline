@@ -12,6 +12,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/samber/lo"
@@ -380,8 +382,8 @@ func TestThePartitionStatsReadTheRoleClock(t *testing.T) {
 	part := newPartitionUnit(&cfg, nil, graph, nil, nil)
 	part.pipeline = &processing.Pipeline{}
 	now := telemetrytest.Epoch().Add(watermarkBehind)
-	part.clock = fixedClock{
-		now: now,
+	part.clock = clocktest.Fixed{
+		At: now,
 	}
 	windows, found := lo.Find(part.statsGroups(t.Context()), func(attr slog.Attr) bool { return attr.Key == "windows" })
 	if !found {

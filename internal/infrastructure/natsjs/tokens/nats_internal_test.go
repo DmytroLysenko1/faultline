@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
+
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -79,6 +81,7 @@ func dial(t *testing.T, urls []string) *natsjs.Conn {
 		Name:           t.Name(),
 		ConnectTimeout: connectTimeout,
 		DrainTimeout:   drainTimeout,
+		Clock:          wallclock.System{},
 	})
 	if err != nil {
 		t.Fatalf("Dial: %v", err)

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/journaltest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const benchSpans = 512
@@ -14,7 +15,7 @@ func BenchmarkAppendReceiveRelease512(b *testing.B) {
 		MaxBytes:   roomyBytes,
 		MaxBatches: roomyBatches,
 		IdleAfter:  quietJournal,
-	}, wallClock{})
+	}, clock.System{})
 	if err != nil {
 		b.Fatalf("journaltest.NewMemory: %v", err)
 	}

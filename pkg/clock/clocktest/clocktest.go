@@ -1,0 +1,66 @@
+package clocktest
+
+import (
+	"sync"
+	"time"
+)
+
+type Fixed struct {
+	At time.Time
+}
+
+func (c Fixed) Now() time.Time {
+	return c.At
+}
+
+type Ticking struct {
+	At   time.Time
+	Step time.Duration
+}
+
+func (c *Ticking) Now() time.Time {
+	c.At = c.At.Add(c.Step)
+	return c.At
+}
+
+type Stepping struct {
+	At   time.Time
+	Step time.Duration
+}
+
+func (c *Stepping) Now() time.Time {
+	return c.At
+}
+
+func (c *Stepping) Advance() {
+	c.At = c.At.Add(c.Step)
+}
+
+type Manual struct {
+	mutex sync.Mutex
+	at    time.Time
+}
+
+func NewManual(at time.Time) *Manual {
+	return &Manual{
+		at: at,
+	}
+}
+
+func (c *Manual) Now() time.Time {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	return c.at
+}
+
+func (c *Manual) Set(at time.Time) {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	c.at = at
+}
+
+func (c *Manual) Advance(by time.Duration) {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	c.at = c.at.Add(by)
+}

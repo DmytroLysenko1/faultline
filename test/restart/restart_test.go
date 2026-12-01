@@ -19,6 +19,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 )
 
 const (
@@ -130,7 +131,10 @@ func openAt(t *testing.T, log *processingtest.RetainedLog, from uint64) *process
 
 func (s *scenario) process(ctx context.Context, t *testing.T, r *run) *lastPublisher {
 	t.Helper()
-	clock := &processingtest.SteppingClock{At: telemetrytest.Epoch(), Step: receiveStep}
+	clock := &clocktest.Stepping{
+		At:   telemetrytest.Epoch(),
+		Step: receiveStep,
+	}
 	r.reader.Clock, r.reader.PerReceive = clock, s.perReceive
 	publisher := &lastPublisher{}
 	pipeline, err := processing.NewPipeline(r.reader, r.builder, publisher, r.store, clock,

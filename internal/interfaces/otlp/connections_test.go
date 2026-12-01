@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	"github.com/google/go-cmp/cmp"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"golang.org/x/net/http2"
@@ -25,6 +27,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -39,12 +42,6 @@ const (
 	openWithin        = 10 * time.Second
 	limitOfAllRole    = 4
 )
-
-type wallClock struct{}
-
-func (wallClock) Now() time.Time {
-	return time.Now()
-}
 
 type connClock interface {
 	Now() time.Time
@@ -81,7 +78,7 @@ func startLimited(t *testing.T, chosen limitedSetup) limitedServer {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	settings := options(&logBuffer{}, &fakeClock{})
+	settings := options(&logBuffer{}, clocktest.NewManual(time.Time{}))
 	if chosen.keepalive != nil {
 		settings.Keepalive = *chosen.keepalive
 	}
@@ -182,7 +179,7 @@ func TestAcceptNeverReturnsAnErrorForARefusal(t *testing.T) {
 	server := startLimited(t, limitedSetup{
 		maxConnections: 1,
 		acceptor:       returning(ingest.AcceptResult{}, nil),
-		clock:          &fakeClock{},
+		clock:          clocktest.NewManual(time.Time{}),
 	})
 	fresh := clientOf(t, server.address, tokenOfA)
 	if err := exportWithinOn(t.Context(), fresh, connectDeadline); err != nil {
@@ -233,7 +230,7 @@ func TestAnEvictedConnectionReleasesItsSlot(t *testing.T) {
 		InUseAfter    int
 		EvictedLapsed uint64
 	}
-	clock := &fakeClock{}
+	clock := clocktest.NewManual(time.Time{})
 	parked := &parkedAcceptor{
 		entered: make(chan struct{}),
 	}
@@ -276,7 +273,7 @@ func TestTheTransportClosingAnEvictedConnectionDoesNotDeadlockTheListener(t *tes
 		Newcomer codes.Code
 		Stats    connlimit.Stats
 	}
-	clock := &fakeClock{}
+	clock := clocktest.NewManual(time.Time{})
 	server := startLimited(t, limitedSetup{
 		maxConnections: 1,
 		acceptor:       returning(ingest.AcceptResult{}, nil),
@@ -312,7 +309,7 @@ func TestSixtyFourSilentConnectionsDoNotLockOutALegitimateClient(t *testing.T) {
 	server := startLimited(t, limitedSetup{
 		maxConnections: otlp.DefaultMaxConnections,
 		acceptor:       returning(ingest.AcceptResult{}, nil),
-		clock:          wallClock{},
+		clock:          clock.System{},
 	})
 	for range silentConnections {
 		dialSilent(t, server.address)
@@ -349,7 +346,7 @@ func TestOneTokenCannotHoldAllConnections(t *testing.T) {
 			server := startLimited(t, limitedSetup{
 				maxConnections: tt.args,
 				acceptor:       returning(ingest.AcceptResult{}, nil),
-				clock:          wallClock{},
+				clock:          clock.System{},
 			})
 			for index := range tt.args {
 				if err := exportWithinOn(t.Context(), clientOf(t, server.address, tokenOfA), connectDeadline); err != nil {

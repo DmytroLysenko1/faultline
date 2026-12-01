@@ -22,6 +22,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -106,7 +107,11 @@ func startLive(t testing.TB, nodes, replicas int) *live {
 	t.Helper()
 	cluster := natsjstest.Start(t, nodes)
 	conn, err := natsjs.Dial(t.Context(), &natsjs.ConnOptions{
-		URLs: cluster.URLs(), Name: t.Name(), ConnectTimeout: connectTimeout, DrainTimeout: drainTimeout,
+		URLs:           cluster.URLs(),
+		Name:           t.Name(),
+		ConnectTimeout: connectTimeout,
+		DrainTimeout:   drainTimeout,
+		Clock:          clock.System{},
 	})
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
@@ -416,7 +421,11 @@ func settled(t testing.TB, what string, condition func() bool) {
 func (l *live) redial(t testing.TB) *natsjs.Conn {
 	t.Helper()
 	conn, err := natsjs.Dial(t.Context(), &natsjs.ConnOptions{
-		URLs: l.cluster.URLs(), Name: t.Name(), ConnectTimeout: connectTimeout, DrainTimeout: drainTimeout,
+		URLs:           l.cluster.URLs(),
+		Name:           t.Name(),
+		ConnectTimeout: connectTimeout,
+		DrainTimeout:   drainTimeout,
+		Clock:          clock.System{},
 	})
 	if err != nil {
 		t.Fatalf("Dial: %v", err)

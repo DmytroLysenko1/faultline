@@ -20,6 +20,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/journaltest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -42,18 +43,12 @@ func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m)
 }
 
-type wallClock struct{}
-
-func (wallClock) Now() time.Time {
-	return time.Now()
-}
-
 func newJournal(t *testing.T, limits journaltest.Limits) *journaltest.Memory {
 	t.Helper()
 	if limits.IdleAfter == 0 {
 		limits.IdleAfter = quietJournal
 	}
-	journal, err := journaltest.NewMemory(limits, wallClock{})
+	journal, err := journaltest.NewMemory(limits, clock.System{})
 	if err != nil {
 		t.Fatalf("journaltest.NewMemory(%+v): %v", limits, err)
 	}
@@ -174,7 +169,7 @@ func TestNewRejectsNonPositiveLimits(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
-			if _, err := journaltest.NewMemory(tt.Args, wallClock{}); !errors.Is(err, tt.WantErr) {
+			if _, err := journaltest.NewMemory(tt.Args, clock.System{}); !errors.Is(err, tt.WantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.WantErr)
 			}
 		})

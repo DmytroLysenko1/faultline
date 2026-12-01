@@ -76,6 +76,9 @@ func TestDialRefusesOptionsItCannotKeep(t *testing.T) {
 		{name: "no drain timeout — in-flight answers would be cut at once", args: func(o *natsjs.ConnOptions) {
 			o.DrainTimeout = 0
 		}},
+		{name: "no clock — async errors could not be throttled", args: func(o *natsjs.ConnOptions) {
+			o.Clock = nil
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

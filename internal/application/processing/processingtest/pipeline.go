@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 )
 
@@ -25,25 +24,6 @@ type Publisher interface {
 
 type Clock interface {
 	Now() time.Time
-}
-
-type StoppedClock struct{}
-
-func (StoppedClock) Now() time.Time {
-	return telemetrytest.Epoch()
-}
-
-type SteppingClock struct {
-	At   time.Time
-	Step time.Duration
-}
-
-func (c *SteppingClock) Now() time.Time {
-	return c.At
-}
-
-func (c *SteppingClock) Advance() {
-	c.At = c.At.Add(c.Step)
 }
 
 func Cadence() processing.Cadence {

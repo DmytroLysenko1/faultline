@@ -13,6 +13,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
+
 	gocmp "github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -182,6 +184,7 @@ type running struct {
 
 func testOptions() *DirectoryOptions {
 	return &DirectoryOptions{
+		Clock:          wallclock.System{},
 		ReloadInterval: reload,
 		RetryEvery:     retryEvery,
 		CheckTime:      checkTime,
@@ -920,6 +923,11 @@ func TestRetryMayNotExceedReload(t *testing.T) {
 		{
 			name:    "negative check",
 			change:  func(o *DirectoryOptions) { o.CheckTime = -1 },
+			wantErr: ErrInvalidOptions,
+		},
+		{
+			name:    "no clock",
+			change:  func(o *DirectoryOptions) { o.Clock = nil },
 			wantErr: ErrInvalidOptions,
 		},
 		{

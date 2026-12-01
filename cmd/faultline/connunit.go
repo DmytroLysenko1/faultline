@@ -13,6 +13,7 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -53,7 +54,7 @@ func connLayer(cfg *natsConfig, phases phaseLog, logger *slog.Logger) (layer, *c
 		probeMode: cfg.WriteProbe,
 		phases:    phases,
 		logger:    logger,
-		clock:     systemClock{},
+		clock:     clock.System{},
 	}
 	return layer{
 		name:          layerConn,

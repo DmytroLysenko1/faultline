@@ -21,6 +21,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -98,7 +99,7 @@ func refusedFloodPeak(t *testing.T, row refusedFloodRow) int64 {
 	server := startLimited(t, limitedSetup{
 		maxConnections: row.maxConnections,
 		acceptor:       acceptor.accept,
-		clock:          wallClock{},
+		clock:          clock.System{},
 	})
 	slotsTaken(t, *server.gate)
 	base := liveHeap()

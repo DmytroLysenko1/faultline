@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"go.uber.org/goleak"
@@ -44,12 +46,6 @@ func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m)
 }
 
-type fixedClock struct{}
-
-func (fixedClock) Now() time.Time {
-	return time.Unix(0, 0)
-}
-
 type pipeline struct {
 	Journal *journaltest.Memory
 	Client  ptraceotlp.GRPCClient
@@ -57,12 +53,15 @@ type pipeline struct {
 
 func startPipeline(t *testing.T, limits journaltest.Limits) pipeline {
 	t.Helper()
+	clock := clocktest.Fixed{
+		At: time.Unix(0, 0),
+	}
 	limits.IdleAfter = cmp.Or(limits.IdleAfter, journalIdleAfter)
-	journal, err := journaltest.NewMemory(limits, fixedClock{})
+	journal, err := journaltest.NewMemory(limits, clock)
 	if err != nil {
 		t.Fatalf("journaltest.NewMemory: %v", err)
 	}
-	settings := otlp.DefaultOptions(slog.New(slog.DiscardHandler), fixedClock{})
+	settings := otlp.DefaultOptions(slog.New(slog.DiscardHandler), clock)
 	accept := ingest.NewAcceptBatch(journal, operation.NewNormalizer(nil))
 	server := otlp.NewServer(accept, otlp.Guards{
 		Tap:  otlp.NewTap(otlptest.Admitting(), settings),

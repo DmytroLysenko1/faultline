@@ -17,6 +17,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/red"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 )
 
 const (
@@ -84,7 +85,7 @@ type observedFeed struct {
 	iterations [][]processing.Delivery
 	handedOut  uint64
 	readers    *progress
-	clock      *processingtest.SteppingClock
+	clock      *clocktest.Stepping
 }
 
 func (f *observedFeed) Receive(ctx context.Context, _ int, _ time.Duration) ([]processing.Delivery, error) {
@@ -112,7 +113,7 @@ func newAtomicityScenario(t *testing.T, readers *progress) atomicityScenario {
 	scenario := atomicityScenario{
 		feed: &observedFeed{
 			readers: readers,
-			clock: &processingtest.SteppingClock{
+			clock: &clocktest.Stepping{
 				At:   telemetrytest.Epoch(),
 				Step: processingtest.Cadence().FirePeriod,
 			},

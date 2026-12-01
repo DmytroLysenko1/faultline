@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/throttle"
@@ -17,29 +19,6 @@ const (
 	concurrentCallers = 8
 	callsPerCaller    = 500
 )
-
-type fakeClock struct {
-	lock sync.Mutex
-	now  time.Time
-}
-
-func newClock() *fakeClock {
-	return &fakeClock{
-		now: time.Unix(0, 0),
-	}
-}
-
-func (c *fakeClock) Now() time.Time {
-	c.lock.Lock()
-	defer c.lock.Unlock()
-	return c.now
-}
-
-func (c *fakeClock) Advance(step time.Duration) {
-	c.lock.Lock()
-	defer c.lock.Unlock()
-	c.now = c.now.Add(step)
-}
 
 type admission struct {
 	Suppressed throttle.Suppressed
@@ -55,7 +34,7 @@ func admit(gate *throttle.Throttle, weight int64) admission {
 }
 
 func TestFirstEventIsWrittenImmediately(t *testing.T) {
-	gate := throttle.New(interval, newClock())
+	gate := throttle.New(interval, clocktest.NewManual(time.Unix(0, 0)))
 	want := admission{
 		Admitted: true,
 	}
@@ -65,7 +44,7 @@ func TestFirstEventIsWrittenImmediately(t *testing.T) {
 }
 
 func TestEventsWithinTheIntervalAreSuppressedAndReportedOnce(t *testing.T) {
-	clock := newClock()
+	clock := clocktest.NewManual(time.Unix(0, 0))
 	gate := throttle.New(interval, clock)
 	admit(gate, 1)
 	clock.Advance(halfInterval)
@@ -93,7 +72,7 @@ func TestEventsWithinTheIntervalAreSuppressedAndReportedOnce(t *testing.T) {
 }
 
 func TestWrittenEventIsNotCountedAsSuppressed(t *testing.T) {
-	clock := newClock()
+	clock := clocktest.NewManual(time.Unix(0, 0))
 	gate := throttle.New(interval, clock)
 	admit(gate, 1)
 	clock.Advance(interval)
@@ -105,7 +84,7 @@ func TestWrittenEventIsNotCountedAsSuppressed(t *testing.T) {
 }
 
 func TestConcurrentAdmitsLoseNoEvent(t *testing.T) {
-	clock := newClock()
+	clock := clocktest.NewManual(time.Unix(0, 0))
 	gate := throttle.New(interval, clock)
 	var admitted atomic.Int64
 	var callers sync.WaitGroup
@@ -128,7 +107,7 @@ func TestConcurrentAdmitsLoseNoEvent(t *testing.T) {
 }
 
 func TestSuppressedCountRestartsAfterEachWrittenRecord(t *testing.T) {
-	clock := newClock()
+	clock := clocktest.NewManual(time.Unix(0, 0))
 	gate := throttle.New(interval, clock)
 	admit(gate, 1)
 	admit(gate, 2)

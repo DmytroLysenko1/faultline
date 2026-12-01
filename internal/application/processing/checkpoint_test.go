@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	gocmp "github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 
@@ -70,7 +72,7 @@ type processor struct {
 	reader    *processingtest.LogReader
 	publisher *lastPublisher
 	pipeline  *processing.Pipeline
-	clock     *processingtest.SteppingClock
+	clock     *clocktest.Stepping
 }
 
 type processorArgs struct {
@@ -88,7 +90,10 @@ func newProcessor(t *testing.T, args *processorArgs) *processor {
 	if err != nil {
 		t.Fatalf("open the log at %d: %v", args.from, err)
 	}
-	clock := &processingtest.SteppingClock{At: telemetrytest.Epoch(), Step: receiveStep}
+	clock := &clocktest.Stepping{
+		At:   telemetrytest.Epoch(),
+		Step: receiveStep,
+	}
 	reader.Clock, reader.PerReceive = clock, args.perReceive
 	built := &processor{reader: reader, publisher: &lastPublisher{}, clock: clock}
 	built.pipeline, err = processing.NewPipeline(reader, args.builder, built.publisher, args.store, clock,
@@ -398,7 +403,7 @@ func TestNewPipelineRefusesACheckpointCadenceItCannotKeep(t *testing.T) {
 			cadence := processing.Cadence{FirePeriod: time.Second, MaxHeldBytes: 1, CheckpointInterval: tt.args}
 
 			_, err := processing.NewPipeline(&scriptedFeed{}, processingtest.NewBuilder(t), &lastPublisher{}, sink,
-				&fakeClock{}, cadence)
+				clocktest.NewManual(time.Time{}), cadence)
 
 			if !errors.Is(err, processing.ErrInvalidCadence) {
 				t.Errorf("NewPipeline = %v, want ErrInvalidCadence", err)
@@ -612,7 +617,10 @@ func TestAStoreThatBreaksTheBeginContractLeavesNoSpoolAndFails(t *testing.T) {
 				t.Fatal(err)
 			}
 			pipeline, err := processing.NewPipeline(reader, processingtest.NewBuilder(t), &lastPublisher{}, tt.args,
-				&processingtest.SteppingClock{At: telemetrytest.Epoch(), Step: receiveStep},
+				&clocktest.Stepping{
+					At:   telemetrytest.Epoch(),
+					Step: receiveStep,
+				},
 				processing.Cadence{FirePeriod: neverFire, MaxHeldBytes: publishEach, CheckpointInterval: time.Hour})
 			if err != nil {
 				t.Fatalf("NewPipeline: %v", err)

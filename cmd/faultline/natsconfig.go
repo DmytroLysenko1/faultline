@@ -14,6 +14,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -132,6 +133,7 @@ func (c *natsConfig) connOptions(logger *slog.Logger) *natsjs.ConnOptions {
 		ConnectTimeout: c.ConnectTimeout,
 		DrainTimeout:   natsDrainTimeout,
 		Logger:         logger,
+		Clock:          clock.System{},
 	}
 }
 

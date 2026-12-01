@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	gocmp "github.com/google/go-cmp/cmp"
 	"go.uber.org/goleak"
 
@@ -40,14 +42,6 @@ func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m)
 }
 
-type fakeClock struct {
-	now time.Time
-}
-
-func (c *fakeClock) Now() time.Time {
-	return c.now
-}
-
 type answer struct {
 	deliveries []*processingtest.Delivery
 	waited     time.Duration
@@ -55,7 +49,7 @@ type answer struct {
 }
 
 type scriptedFeed struct {
-	clock   *fakeClock
+	clock   *clocktest.Manual
 	answers []answer
 	calls   []receiveCall
 }
@@ -72,7 +66,7 @@ func (f *scriptedFeed) Receive(_ context.Context, limit int, maxWait time.Durati
 	}
 	next := f.answers[0]
 	f.answers = f.answers[1:]
-	f.clock.now = f.clock.now.Add(next.waited)
+	f.clock.Advance(next.waited)
 	return asDeliveries(next.deliveries), next.err
 }
 
@@ -113,7 +107,7 @@ type recordingStore struct {
 	cancel       context.CancelFunc
 	published    []published
 	afterPublish func(snapshot *topology.Snapshot)
-	clock        *fakeClock
+	clock        *clocktest.Manual
 	takes        time.Duration
 }
 
@@ -136,7 +130,7 @@ func (s *recordingStore) Publish(ctx context.Context, snapshot *topology.Snapsho
 		FinalRequests: finalRequests(snapshot),
 	})
 	if s.clock != nil {
-		s.clock.now = s.clock.now.Add(s.takes)
+		s.clock.Advance(s.takes)
 	}
 	if s.afterPublish != nil {
 		s.afterPublish(snapshot)
@@ -221,7 +215,7 @@ type runArgs struct {
 
 func run(ctx context.Context, t *testing.T, args *runArgs) (*scriptedFeed, error) {
 	t.Helper()
-	clock := &fakeClock{now: telemetrytest.Epoch()}
+	clock := clocktest.NewManual(telemetrytest.Epoch())
 	feed := &scriptedFeed{clock: clock, answers: args.answers}
 	args.store.watched = deliveriesOf(args.answers)
 	if args.store.takes > 0 {
@@ -254,7 +248,7 @@ func TestNewPipelineRejectsAnInvalidCadence(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
 			_, err := processing.NewPipeline(&scriptedFeed{}, processingtest.NewBuilder(t), &recordingStore{},
-				nil, &fakeClock{}, tt.Args)
+				nil, clocktest.NewManual(time.Time{}), tt.Args)
 			if !errors.Is(err, tt.WantErr) {
 				t.Fatalf("NewPipeline = %v, want %v", err, tt.WantErr)
 			}
@@ -554,7 +548,9 @@ func TestRunStopsWithTheRightOutcome(t *testing.T) {
 func newBlockedPipeline(t *testing.T, feed *blockingFeed) *processing.Pipeline {
 	t.Helper()
 	return processingtest.NewPipeline(t, feed, processingtest.NewBuilder(t), &recordingStore{},
-		processingtest.StoppedClock{})
+		clocktest.Fixed{
+			At: telemetrytest.Epoch(),
+		})
 }
 
 func startBlocked(t *testing.T, pipeline *processing.Pipeline, feed *blockingFeed) (context.CancelFunc, func() error) {
@@ -597,7 +593,9 @@ func TestConcurrentSecondRunIsRejected(t *testing.T) {
 
 func TestSecondRunAfterExitIsRejected(t *testing.T) {
 	var batches scenario
-	feed := &scriptedFeed{clock: &fakeClock{}}
+	feed := &scriptedFeed{
+		clock: clocktest.NewManual(time.Time{}),
+	}
 	store := &recordingStore{}
 	pipeline := processingtest.NewPipeline(t, feed, processingtest.NewBuilder(t), store, feed.clock)
 	if err := pipeline.Run(t.Context()); err != nil {
@@ -646,7 +644,7 @@ func corrupt(snapshot *topology.Snapshot) {
 
 func TestTimingsLeaveOutTheWaitAndKeepTheDrainPublish(t *testing.T) {
 	var batches scenario
-	clock := &fakeClock{now: telemetrytest.Epoch()}
+	clock := clocktest.NewManual(telemetrytest.Epoch())
 	feed := &scriptedFeed{
 		clock: clock,
 		answers: []answer{
@@ -676,15 +674,6 @@ func TestTimingsLeaveOutTheWaitAndKeepTheDrainPublish(t *testing.T) {
 	}
 }
 
-type tickingClock struct {
-	now time.Time
-}
-
-func (c *tickingClock) Now() time.Time {
-	c.now = c.now.Add(time.Millisecond)
-	return c.now
-}
-
 type timedParts struct {
 	Iteration bool
 	Apply     bool
@@ -702,7 +691,7 @@ func partsOf(timings processing.Timings) timedParts {
 }
 
 type takingFeed struct {
-	clock   *tickingClock
+	clock   *clocktest.Ticking
 	answers []answer
 	taken   []processing.Timings
 	source  func() processing.Timings
@@ -715,13 +704,16 @@ func (f *takingFeed) Receive(context.Context, int, time.Duration) ([]processing.
 	}
 	next := f.answers[0]
 	f.answers = f.answers[1:]
-	f.clock.now = f.clock.now.Add(next.waited)
+	f.clock.At = f.clock.At.Add(next.waited)
 	return asDeliveries(next.deliveries), nil
 }
 
 func TestEveryIterationTimesOnlyTheWorkItDid(t *testing.T) {
 	var batches scenario
-	clock := &tickingClock{now: telemetrytest.Epoch()}
+	clock := &clocktest.Ticking{
+		At:   telemetrytest.Epoch(),
+		Step: time.Millisecond,
+	}
 	feed := &takingFeed{
 		clock: clock,
 		answers: []answer{
@@ -754,7 +746,7 @@ func TestEveryIterationTimesOnlyTheWorkItDid(t *testing.T) {
 
 type timedSink struct {
 	store    *processingtest.CheckpointStore
-	clock    *fakeClock
+	clock    *clocktest.Manual
 	takes    time.Duration
 	periodic int
 	onStop   int
@@ -770,13 +762,13 @@ func (s *timedSink) BeginOnStop(
 	meta *processing.CheckpointMeta,
 ) (processing.CheckpointWriter, error) {
 	s.onStop++
-	s.clock.now = s.clock.now.Add(s.takes)
+	s.clock.Advance(s.takes)
 	return s.store.BeginOnStop(ctx, meta)
 }
 
 func TestTheDrainCheckpointGoesThroughTheStopBeginAndIsTimed(t *testing.T) {
 	var batches scenario
-	clock := &fakeClock{now: telemetrytest.Epoch()}
+	clock := clocktest.NewManual(telemetrytest.Epoch())
 	feed := &scriptedFeed{
 		clock:   clock,
 		answers: []answer{waitedFor(idleWait, batches.pair(t))},

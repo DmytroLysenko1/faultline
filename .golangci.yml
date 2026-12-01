@@ -124,6 +124,24 @@ linters:
               desc: transport stays in interfaces
             - pkg: go.opentelemetry.io
               desc: OTLP/pdata types stay in interfaces; self-tracing lives in infrastructure/selftrace and the API adapter
+        clock-from-roots:
+          files:
+            - $all
+            - "!$test"
+            - "!**/cmd/**"
+            - "!**/test/**"
+            - "!**/*test/**"
+          deny:
+            - pkg: github.com/DmytroLysenko1/faultline/pkg/clock
+              desc: only the composition roots build clock.System and hand it in — inject a clock
+        clocktest-in-tests:
+          files:
+            - $all
+            - "!$test"
+            - "!**/*test/**"
+          deny:
+            - pkg: github.com/DmytroLysenko1/faultline/pkg/clock/clocktest
+              desc: fake clocks are for tests only
         pkg-pure:
           files:
             - "**/pkg/**"
@@ -402,7 +420,8 @@ linters:
           pkg: ^os/signal$
           msg: only launchstack.go registers the stop signals — a second registration swallows the second SIGTERM (decision 13)
         - pattern: ^time\.(Now|Since|Until)$
-          msg: inject a clock port — domain and application time must be deterministic
+          pkg: ^time$
+          msg: inject a clock — time comes only from the clock its caller hands in (pkg/clock, built in cmd)
     gocritic:
       enabled-tags:
         - diagnostic
@@ -422,10 +441,18 @@ linters:
         linters:
           - forbidigo
         text: only the journals \(journaltest, natsjs/feed\) stamp ReceivedAt
-      - path-except: internal/(domain|application)/
+      - path: (^pkg/clock/clock\.go$|pkg/ctxtime/|/(natsjstest|journaltest|otlptest)/)
         linters:
           - forbidigo
-        text: inject a clock port
+        text: inject a clock
+      - path: ^(cmd|pkg|test|hack|internal/(infrastructure|interfaces|cli))/.*_test\.go$
+        linters:
+          - forbidigo
+        text: inject a clock
+      - path: ^internal/(infrastructure/natsjs/(checkpoint/(reconcile|stop|store|upload)\.go|feed/(idle|pump|stats)\.go|lease/lease\.go))$
+        linters:
+          - forbidigo
+        text: inject a clock
       - path-except: cmd/faultline/
         linters:
           - forbidigo

@@ -9,6 +9,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 )
 
 var (
@@ -59,7 +60,7 @@ type LogReader struct {
 	log        *RetainedLog
 	next       uint64
 	PerReceive int
-	Clock      *SteppingClock
+	Clock      *clocktest.Stepping
 	KillAfter  int
 	Kill       context.CancelFunc
 	receives   int

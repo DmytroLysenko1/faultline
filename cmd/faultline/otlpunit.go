@@ -18,6 +18,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -136,7 +137,7 @@ func (u *otlpUnit) tap() (*otlp.Tap, error) {
 }
 
 func (u *otlpUnit) admission() (*admission.Admission, error) {
-	books, err := admission.New(otlp.AdmissionLimits(u.ingest.RequestsPerSecond), systemClock{})
+	books, err := admission.New(otlp.AdmissionLimits(u.ingest.RequestsPerSecond), clock.System{})
 	if err != nil {
 		return nil, &stageError{
 			stage: stageOTLPAdmission,
@@ -160,7 +161,7 @@ func (u *otlpUnit) listen(ctx context.Context) (*connlimit.Listener, error) {
 
 func (u *otlpUnit) limit(inner net.Listener) (*connlimit.Listener, error) {
 	limits := otlp.ConnectionLimits(u.ingest.MaxConnections)
-	listener, err := connlimit.NewListener(inner, limits, systemClock{}, u.logger)
+	listener, err := connlimit.NewListener(inner, limits, clock.System{}, u.logger)
 	if err != nil {
 		return nil, &stageError{
 			stage: stageOTLPListen,
@@ -173,7 +174,7 @@ func (u *otlpUnit) limit(inner net.Listener) (*connlimit.Listener, error) {
 func (u *otlpUnit) serve(listener *connlimit.Listener, guards otlp.Guards) {
 	accept := ingest.NewAcceptBatch(u.journals.opened(), operation.NewNormalizer(u.rules))
 	u.publishStats(guards.Gate.Admission, listener, accept)
-	u.server = otlp.NewServer(accept, guards, otlp.DefaultOptions(u.logger, systemClock{}))
+	u.server = otlp.NewServer(accept, guards, otlp.DefaultOptions(u.logger, clock.System{}))
 	u.sup.spawn(componentOTLP, func() error {
 		return withoutSentinel(u.server.Serve(listener), grpc.ErrServerStopped)
 	})

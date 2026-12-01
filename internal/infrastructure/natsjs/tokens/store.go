@@ -15,6 +15,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/tokenadmin"
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 	"github.com/DmytroLysenko1/faultline/pkg/retry"
 )
 
@@ -300,8 +301,8 @@ func roomFor(ctx context.Context, first bool) bool {
 }
 
 func roomAfter(ctx context.Context, wait time.Duration) bool {
-	deadline, _ := ctx.Deadline()
-	return time.Until(deadline) >= wait+writeAttempt-scheduleSlack
+	left, bounded := ctxtime.Remaining(ctx)
+	return bounded && left >= wait+writeAttempt-scheduleSlack
 }
 
 func waitForNext(ctx context.Context) bool {

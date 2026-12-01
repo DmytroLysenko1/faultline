@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
@@ -146,8 +148,8 @@ func partitionStatsLine(t *testing.T, snapshot *topology.Snapshot) (map[string]a
 	logs := &logBuffer{}
 	part := newPartitionUnit(&partitionConfig{}, nil, graph, nil, testLogger(logs))
 	part.pipeline = &processing.Pipeline{}
-	part.clock = fixedClock{
-		now: telemetrytest.Epoch().Add(reportedAt),
+	part.clock = clocktest.Fixed{
+		At: telemetrytest.Epoch().Add(reportedAt),
 	}
 	hooks := []layer{
 		{
