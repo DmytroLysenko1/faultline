@@ -36,6 +36,7 @@ type DirectoryOptions struct {
 	RereadTime     time.Duration
 	Logger         *slog.Logger
 	Clock          clock
+	APIPrefix      natsjs.APIPrefix
 }
 
 func (o *DirectoryOptions) validate() error {
@@ -44,6 +45,9 @@ func (o *DirectoryOptions) validate() error {
 	}
 	if err := o.validateClock(); err != nil {
 		return err
+	}
+	if _, err := ParseAPIPrefix(string(o.APIPrefix)); err != nil {
+		return fmt.Errorf("directory: %w: %w", ErrInvalidOptions, err)
 	}
 	return o.validatePeriods()
 }
@@ -179,7 +183,8 @@ func (d *Directory) Stats() DirectoryStats {
 func OpenDirectory(ctx context.Context, conn *natsjs.Conn, options *DirectoryOptions) (*Directory, error) {
 	reader := bucketReader{
 		nc:     conn.Control.NATS,
-		stream: streamName,
+		api:    options.APIPrefix,
+		stream: StreamName,
 	}
 	directory, err := newDirectory(reader.readState, reader.readEntries, options)
 	if err != nil {

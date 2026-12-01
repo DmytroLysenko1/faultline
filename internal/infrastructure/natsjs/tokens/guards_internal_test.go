@@ -52,11 +52,32 @@ func roleGuardSubjects() []string {
 }
 
 func TestTheGuardsNameEveryWriteToTheBucket(t *testing.T) {
-	unclustered := append(roleGuardSubjects(), "$KV.ingest_tokens.zz-probe")
+	unclustered := append(roleGuardSubjects(),
+		"$KV.ingest_tokens.zz-probe",
+		"$JS.API.STREAM.MSG.GET.KV_ingest_tokens",
+		"$JS.API.>",
+	)
+	isolated := append(append([]string{}, unclustered...), "$JS.TOKENS.STREAM.MSG.GET.KV_ingest_tokens", "$JS.TOKENS.>")
 	clustered := append(append([]string{}, unclustered...),
 		"$JS.API.ACCOUNT.STREAM.MOVE.TEAM.KV_ingest_tokens",
 		"$JS.API.ACCOUNT.STREAM.CANCEL_MOVE.TEAM.KV_ingest_tokens",
 	)
+	roleOnly := []string{
+		"$JS.API.INFO",
+		">",
+		"_INBOX.>",
+		"_INBOX.zz-probe.{i}",
+		"_INBOX.zz-probe.{i}.t",
+		"{inbox}.{i}",
+		"$JS.API.STREAM.CREATE.zz-probe",
+		"$JS.API.STREAM.UPDATE.zz-probe",
+		"$JS.API.STREAM.DELETE.zz-probe",
+		"$JS.API.STREAM.RESTORE.zz-probe",
+		"$JS.API.STREAM.MSG.DELETE.zz-probe",
+		"$JS.API.STREAM.PURGE.DLQ",
+		"$SYS.REQ.ACCOUNT.PING.CONNZ",
+		"$SYS.REQ.SERVER.PING.CONNZ",
+	}
 	tests := []struct {
 		name string
 		got  []string
@@ -74,16 +95,34 @@ func TestTheGuardsNameEveryWriteToTheBucket(t *testing.T) {
 		},
 		{
 			name: "targets on one node",
-			got:  subjectsOf(GuardTargets(natsjs.ProbeScope{})),
+			got:  subjectsOf(GuardTargets(natsjs.ProbeScope{}, natsjs.LocalAPIPrefix)),
 			want: unclustered,
+		},
+		{
+			name: "targets read through the import",
+			got:  subjectsOf(GuardTargets(natsjs.ProbeScope{}, IsolatedAPIPrefix)),
+			want: isolated,
 		},
 		{
 			name: "targets in a cluster",
 			got: subjectsOf(GuardTargets(natsjs.ProbeScope{
 				Account:   probedAccount,
 				Clustered: true,
-			})),
+			}, natsjs.LocalAPIPrefix)),
 			want: clustered,
+		},
+		{
+			name: "role guards read through the import",
+			got:  subjectsOf(RoleGuards(natsjs.ProbeScope{}, IsolatedAPIPrefix)),
+			want: slices.Concat(isolated, roleOnly),
+		},
+		{
+			name: "role guards in a cluster",
+			got: subjectsOf(RoleGuards(natsjs.ProbeScope{
+				Account:   probedAccount,
+				Clustered: true,
+			}, natsjs.LocalAPIPrefix)),
+			want: slices.Concat(clustered, roleOnly),
 		},
 	}
 	for _, tt := range tests {
@@ -111,7 +150,7 @@ func probeGuards(t *testing.T, link *natsjs.Link) (natsjs.WriteProbe, error) {
 	if err != nil {
 		t.Fatalf("ScopeOf: %v", err)
 	}
-	return natsjs.ProbeWriteDenied(ctx, link, GuardTargets(scope))
+	return natsjs.ProbeWriteDenied(ctx, link, GuardTargets(scope, natsjs.LocalAPIPrefix))
 }
 
 func TestARoleWithTheRoleDenyPassesTheProbe(t *testing.T) {
@@ -125,6 +164,9 @@ func TestARoleWithTheRoleDenyPassesTheProbe(t *testing.T) {
 						Permissions: &server.Permissions{
 							Publish: &server.SubjectPermission{
 								Deny: RoleDeny(),
+							},
+							Subscribe: &server.SubjectPermission{
+								Deny: natsjs.RoleSubDeny(),
 							},
 						},
 					},
@@ -163,8 +205,8 @@ type bucketSnapshot struct {
 
 func (b *bed) snapshot(t *testing.T) bucketSnapshot {
 	t.Helper()
-	natsjstest.AwaitStreamLeader(t, b.js, streamName)
-	stream, err := b.js.Stream(t.Context(), streamName)
+	natsjstest.AwaitStreamLeader(t, b.js, StreamName)
+	stream, err := b.js.Stream(t.Context(), StreamName)
 	if err != nil {
 		t.Fatalf("Stream: %v", err)
 	}
@@ -231,7 +273,7 @@ func TestProbingAnAllowingUserLeavesTheStreamIntact(t *testing.T) {
 			want := slices.Sorted(slices.Values(subjectsOf(GuardTargets(natsjs.ProbeScope{
 				Account:   "$G",
 				Clustered: tt.nodes > singleNode,
-			}))))
+			}, natsjs.LocalAPIPrefix))))
 
 			for run := range probeRuns {
 				if diff := cmp.Diff(want, openOnceAnswered(t, b.conn.Publish)); diff != "" {
@@ -276,7 +318,7 @@ func hostsOf(snapshot bucketSnapshot) []string {
 func openOnceAnswered(t *testing.T, link *natsjs.Link) []string {
 	t.Helper()
 	scope := scopeOf(t, link)
-	pending := GuardTargets(scope)
+	pending := GuardTargets(scope, natsjs.LocalAPIPrefix)
 	var open []string
 	natsjstest.Eventually(t, "an answer to every guard", func(ctx context.Context) error {
 		probe, _ := natsjs.ProbeWriteDenied(ctx, link, pending)

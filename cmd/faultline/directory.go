@@ -66,53 +66,71 @@ type directoryUnit struct {
 	guarded atomic.Pointer[tokenGuard]
 }
 
-func directoryLayer(source connSource, tenant string, phases phaseLog, logger *slog.Logger) (layer, *directoryUnit) {
-	guard := &directoryUnit{
-		source: source,
-		tenant: tenant,
-		options: tokens.DirectoryOptions{
-			ReloadInterval: tokenReload,
-			RetryEvery:     tokenRetry,
-			CheckTime:      tokenCheck,
-			RereadTime:     tokenReread,
-			Logger:         logger,
-		},
-		clock:  clock.System{},
-		phases: phases,
-		logger: logger,
+func directoryLayer(
+	source connSource,
+	tenant string,
+	apiPrefix natsjs.APIPrefix,
+	phases phaseLog,
+	logger *slog.Logger,
+) (layer, *directoryUnit) {
+	unit := &directoryUnit{
+		source:  source,
+		tenant:  tenant,
+		options: directoryOptions(apiPrefix, logger),
+		clock:   clock.System{},
+		phases:  phases,
+		logger:  logger,
 	}
+	unitLayer := unit.asLayer()
+	return unitLayer, unit
+}
+
+func directoryOptions(apiPrefix natsjs.APIPrefix, logger *slog.Logger) tokens.DirectoryOptions {
+	return tokens.DirectoryOptions{
+		ReloadInterval: tokenReload,
+		RetryEvery:     tokenRetry,
+		CheckTime:      tokenCheck,
+		RereadTime:     tokenReread,
+		Logger:         logger,
+		APIPrefix:      apiPrefix,
+	}
+}
+
+func (u *directoryUnit) asLayer() layer {
 	return layer{
-		name:        layerDirectory,
-		unit:        guard,
-		components:  []string{componentDirectory},
-		stopBudget:  directoryStopGrace + exitGrace,
-		statsGroups: guard.statsGroups,
-		sample:      guard.sample,
-		contributions: []contribution{
-			{
-				name:  "token directory",
-				bytes: directoryHeap,
-			},
+		name:          layerDirectory,
+		unit:          u,
+		components:    []string{componentDirectory},
+		stopBudget:    directoryStopGrace + exitGrace,
+		statsGroups:   u.statsGroups,
+		sample:        u.sample,
+		contributions: directoryContributions(),
+	}
+}
+
+func directoryContributions() []contribution {
+	return []contribution{
+		{
+			name:  "token directory",
+			bytes: directoryHeap,
 		},
-	}, guard
+	}
 }
 
 func (u *directoryUnit) start(ctx context.Context, sup unitSupervisor) error {
-	directory, err := u.awaitTokens(ctx, u.source.conns())
+	directory, err := u.awaitTokens(ctx)
 	if err != nil {
-		return &stageError{
-			stage: stageAwaitTokens,
-			err:   err,
-			hint:  tokenStartHint(err),
-		}
+		return err
 	}
-	guard, err := u.guard(directory)
+	guard, err := u.buildTokenGuard(directory)
 	if err != nil {
-		return &stageError{
-			stage: stageAuthenticator,
-			err:   err,
-		}
+		return err
 	}
+	u.spawnRefresh(ctx, sup, directory, guard)
+	return nil
+}
+
+func (u *directoryUnit) spawnRefresh(ctx context.Context, sup unitSupervisor, directory *tokens.Directory, guard *tokenGuard) {
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	u.sup = sup
 	u.cancel = cancel
@@ -120,17 +138,19 @@ func (u *directoryUnit) start(ctx context.Context, sup unitSupervisor) error {
 	sup.spawn(componentDirectory, func() error {
 		return directory.Run(runCtx)
 	})
-	return nil
 }
 
-func (u *directoryUnit) guard(directory *tokens.Directory) (*tokenGuard, error) {
+func (u *directoryUnit) buildTokenGuard(directory *tokens.Directory) (*tokenGuard, error) {
 	authenticator, err := ingestauth.NewAuthenticator(directory, u.clock, ingestauth.Policy{
 		Tenant:       u.tenant,
 		MaxStaleness: tokenMaxStaleness,
 		CheckHorizon: u.options.Horizon(),
 	})
 	if err != nil {
-		return nil, err
+		return nil, &stageError{
+			stage: stageAuthenticator,
+			err:   err,
+		}
 	}
 	return &tokenGuard{
 		directory:     directory,
@@ -139,12 +159,20 @@ func (u *directoryUnit) guard(directory *tokens.Directory) (*tokenGuard, error) 
 	}, nil
 }
 
-func (u *directoryUnit) awaitTokens(ctx context.Context, conn *natsjs.Conn) (*tokens.Directory, error) {
+func (u *directoryUnit) awaitTokens(ctx context.Context) (*tokens.Directory, error) {
+	conn := u.source.conns()
 	wait := newStreamWait(noHint)
 	for {
 		directory, err := u.openOnce(ctx, conn, wait)
-		if directory != nil || err != nil {
-			return directory, err
+		if err != nil {
+			return nil, &stageError{
+				stage: stageAwaitTokens,
+				err:   err,
+				hint:  tokenStartHint(err),
+			}
+		}
+		if directory != nil {
+			return directory, nil
 		}
 	}
 }

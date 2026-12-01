@@ -14,10 +14,10 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 )
 
 const (
-	infoSubject   = "$JS.API.STREAM.INFO."
 	peerFreshness = 3 * time.Second
 	quorumDivisor = 2
 )
@@ -54,6 +54,7 @@ type infoResponse struct {
 
 type bucketReader struct {
 	nc     *nats.Conn
+	api    natsjs.APIPrefix
 	stream string
 }
 
@@ -124,7 +125,7 @@ func (r bucketReader) readKey(ctx context.Context, subject string) (credential.G
 func published(entry rawEntry, id credential.ID) bool {
 	want := map[string]string{
 		jetstream.MsgIDHeader:               string(id),
-		jetstream.ExpectedStreamHeader:      streamName,
+		jetstream.ExpectedStreamHeader:      StreamName,
 		jetstream.ExpectedLastSubjSeqHeader: strconv.Itoa(emptySubject),
 	}
 	if len(entry.Header) != len(want) {
@@ -139,7 +140,7 @@ func published(entry rawEntry, id credential.ID) bool {
 }
 
 func (r bucketReader) lookup(ctx context.Context, subject string) (rawEntry, bool, error) {
-	entry, found, err := leaderGet(ctx, r.nc, r.stream, subject)
+	entry, found, err := leaderGet(ctx, r.nc, r.api, r.stream, subject)
 	if err != nil || !found || removed(entry) {
 		return rawEntry{}, false, err
 	}
@@ -170,7 +171,7 @@ func refuseDrift(verdict *configVerdict) error {
 
 func (r bucketReader) info(ctx context.Context, subjects string) (*jetstream.StreamInfo, error) {
 	var response infoResponse
-	if err := request(ctx, r.nc, infoSubject+r.stream, infoRequest{
+	if err := request(ctx, r.nc, r.api.StreamInfo(r.stream), infoRequest{
 		SubjectsFilter: subjects,
 	}, &response); err != nil {
 		return nil, err

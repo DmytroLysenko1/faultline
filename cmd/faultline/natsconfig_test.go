@@ -12,6 +12,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 )
 
 const (
@@ -45,6 +46,7 @@ func TestLoadNATSDefaults(t *testing.T) {
 		URLs:           []string{testNATSURL},
 		ConnectTimeout: 10 * time.Second,
 		Instance:       "ingester-7f9c",
+		APIPrefix:      natsjs.LocalAPIPrefix,
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("loadNATS (-want +got):\n%s", diff)
@@ -63,6 +65,8 @@ func TestLoadNATSTakesEveryURLAndFile(t *testing.T) {
 		envNATSConnectTimeout: "3s",
 		envInstance:           "ingester-a",
 		envNATSWriteProbe:     "warn",
+		envNATSInboxPrefix:    "_INBOX.ingester",
+		envDirectoryAPIPrefix: string(tokens.IsolatedAPIPrefix),
 	})
 
 	got, err := loadNATS(lookup, missingHostname)
@@ -77,6 +81,8 @@ func TestLoadNATSTakesEveryURLAndFile(t *testing.T) {
 		ConnectTimeout: 3 * time.Second,
 		Instance:       "ingester-a",
 		WriteProbe:     probeWarn,
+		InboxPrefix:    "_INBOX.ingester",
+		APIPrefix:      tokens.IsolatedAPIPrefix,
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("loadNATS (-want +got):\n%s", diff)
@@ -191,6 +197,100 @@ func TestLoadNATSRefusesWhatItCannotDial(t *testing.T) {
 				t.Errorf("loadNATS = %q echoes the password", err)
 			}
 		})
+	}
+}
+
+func TestCredsRequireBothPrefixes(t *testing.T) {
+	creds := filepath.Join(t.TempDir(), credsFileName)
+	if err := os.WriteFile(creds, []byte("creds"), credsFileMode); err != nil {
+		t.Fatalf("write creds: %v", err)
+	}
+	tests := []struct {
+		name    string
+		args    map[string]string
+		want    string
+		wantErr error
+	}{
+		{
+			name: "no creds needs neither prefix",
+			args: map[string]string{},
+		},
+		{
+			name: "creds without an inbox prefix",
+			args: map[string]string{
+				envNATSCredsFile:      creds,
+				envDirectoryAPIPrefix: string(tokens.IsolatedAPIPrefix),
+			},
+			want:    envNATSInboxPrefix,
+			wantErr: errRequired,
+		},
+		{
+			name: "creds without a tokens api prefix",
+			args: map[string]string{
+				envNATSCredsFile:   creds,
+				envNATSInboxPrefix: "_INBOX.processor",
+			},
+			want:    envDirectoryAPIPrefix,
+			wantErr: errRequired,
+		},
+		{
+			name: "an inbox prefix outside _INBOX",
+			args: map[string]string{
+				envNATSCredsFile:      creds,
+				envNATSInboxPrefix:    "_REPLY.processor",
+				envDirectoryAPIPrefix: string(tokens.IsolatedAPIPrefix),
+			},
+			want:    envNATSInboxPrefix,
+			wantErr: natsjs.ErrInvalidInboxPrefix,
+		},
+		{
+			name: "an api prefix no account imports",
+			args: map[string]string{
+				envNATSCredsFile:      creds,
+				envNATSInboxPrefix:    "_INBOX.processor",
+				envDirectoryAPIPrefix: "$JS.OTHER.",
+			},
+			want:    envDirectoryAPIPrefix,
+			wantErr: tokens.ErrUnknownAPIPrefix,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.args[envNATSURL] = testNATSURL
+
+			_, err := loadBase(processOf(tt.args))
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("loadBase = %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr == nil {
+				return
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("loadBase = %q, want it to name %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestTheTokensCommandNeedsNoPrefixes(t *testing.T) {
+	creds := filepath.Join(t.TempDir(), credsFileName)
+	if err := os.WriteFile(creds, []byte("creds"), credsFileMode); err != nil {
+		t.Fatalf("write creds: %v", err)
+	}
+	current := processOf(map[string]string{
+		envNATSURL:       testNATSURL,
+		envNATSCredsFile: creds,
+	})
+	current.Args = []string{commandTokens, actionList}
+
+	request, _, err := parseTokens(current)
+
+	if err != nil {
+		t.Fatalf("parseTokens = %v, want no prefix required", err)
+	}
+	if diff := cmp.Diff(natsjs.LocalAPIPrefix, request.nats.APIPrefix); diff != "" {
+		t.Errorf("api prefix (-want +got):\n%s", diff)
 	}
 }
 

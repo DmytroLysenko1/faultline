@@ -20,6 +20,7 @@ import (
 )
 
 const (
+	testInboxPrefix    = "_INBOX." + commandIngester
 	testConnectTimeout = time.Second
 	testInstance       = "faultline-test"
 	natsUser           = "faultline"
@@ -40,6 +41,8 @@ func natsSetup(urls ...string) *natsConfig {
 		ConnectTimeout: testConnectTimeout,
 		Instance:       testInstance,
 		WriteProbe:     probeWarn,
+		APIPrefix:      natsjs.LocalAPIPrefix,
+		InboxPrefix:    testInboxPrefix,
 	}
 }
 
@@ -437,8 +440,10 @@ func closedOrNil(link *natsjs.Link) error {
 func TestTheStopReportsTheCauseOfALinkClosedBeforeIt(t *testing.T) {
 	cluster := natsjstest.Start(t, singleNATSNode)
 	stopped := &connUnit{
-		conn:     dialTest(t, cluster.URLs()...),
-		stopping: make(chan struct{}),
+		conn:        dialTest(t, cluster.URLs()...),
+		stopping:    make(chan struct{}),
+		cancelProbe: func() {},
+		sup:         newLayerSupervisor(t, &logBuffer{}, &layer{}),
 	}
 	stopped.conn.Feed.NATS.Close()
 

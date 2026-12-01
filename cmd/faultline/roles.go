@@ -63,7 +63,7 @@ func loadBase(current *process) (roleBase, error) {
 		Rules:   rules,
 		NATS:    nats,
 		Streams: streams,
-	}, errors.Join(cfgErr, natsErr, streamsErr)
+	}, errors.Join(cfgErr, natsErr, requireRolePrefixes(current.Lookup, nats.CredsFile), streamsErr)
 }
 
 func journalOptions(base *roleBase, publish *publishConfig) journal.Options {
@@ -93,7 +93,7 @@ func ingesterStack(setup *ingesterSetup, life *lifecycle, logger *slog.Logger) *
 	tracing, tracer := tracingLayer(&setup.Config, logger)
 	conn, conns := connLayer(&setup.NATS, life, logger)
 	publishing, journals := journalLayer(conns, &setup.Journal, life, logger)
-	guard, taps := directoryLayer(conns, setup.Journal.Tenant, life, logger)
+	guard, taps := directoryLayer(conns, setup.Journal.Tenant, setup.NATS.APIPrefix, life, logger)
 	routes := roleRoutes(readiness{
 		life:   life,
 		layers: role.hooks,

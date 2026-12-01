@@ -51,7 +51,7 @@ func provisionWithin(current *process, budget time.Duration) int {
 	if err == nil {
 		return exitOK
 	}
-	return provisionFailure(ctx, current.Stderr, logger, err)
+	return provisionFailure(ctx, current.Stderr, logger, err, setup.NATS.InboxPrefix)
 }
 
 func provisionAll(ctx context.Context, setup *processorSetup, logger *slog.Logger) error {
@@ -127,7 +127,11 @@ func provisionCheckpoints(ctx context.Context, conn *natsjs.Conn, cfg *partition
 	return nil
 }
 
-func provisionFailure(ctx context.Context, stderr io.Writer, logger *slog.Logger, err error) int {
+func provisionFailure(ctx context.Context, stderr io.Writer, logger *slog.Logger, err error, prefix string) int {
+	if errors.Is(err, natsjs.ErrInboxPrefixDenied) {
+		logger.ErrorContext(ctx, eventInboxPrefixDenied, "prefix", prefix, "hint", hintInboxPrefixDenied, "error", err.Error())
+		return exitConfig
+	}
 	if errors.Is(err, errCannotCreateStreams) {
 		return fail(stderr, err)
 	}

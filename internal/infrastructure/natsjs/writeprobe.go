@@ -1,6 +1,7 @@
 package natsjs
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,21 +16,6 @@ import (
 	"github.com/samber/lo"
 )
 
-type StreamOp string
-
-const (
-	StreamDelete         StreamOp = "DELETE"
-	StreamPurge          StreamOp = "PURGE"
-	StreamUpdate         StreamOp = "UPDATE"
-	StreamCreate         StreamOp = "CREATE"
-	StreamRestore        StreamOp = "RESTORE"
-	StreamMsgDelete      StreamOp = "MSG.DELETE"
-	StreamPeerRemove     StreamOp = "PEER.REMOVE"
-	StreamPeerEvacuate   StreamOp = "PEER.EVACUATE"
-	StreamLeaderStepdown StreamOp = "LEADER.STEPDOWN"
-	StreamCancelMove     StreamOp = "CANCEL_MOVE"
-)
-
 type probeOutcome uint8
 
 const (
@@ -41,36 +27,44 @@ const (
 
 type probeVerb string
 
-const verbPublish probeVerb = "publish"
+const (
+	verbPublish   probeVerb = "publish"
+	verbSubscribe probeVerb = "subscribe"
+)
 
 type ProbeKind string
 
-const ProbePublish ProbeKind = "publish"
+const (
+	ProbePublish   ProbeKind = "publish"
+	ProbeSubscribe ProbeKind = "subscribe"
+	ProbeInbox     ProbeKind = "inbox"
+	ProbeControl   ProbeKind = "control"
+)
 
 const (
 	PlaceInbox = "{inbox}"
 	PlaceIndex = "{i}"
+	placeReply = PlaceInbox + subjectSeparator + PlaceIndex
 )
 
 const ProbeBudget = 2 * time.Second
 
 const (
 	userInfoSubject    = "$SYS.REQ.USER.INFO"
-	streamAPI          = "$JS.API.STREAM."
-	accountStreamAPI   = "$JS.API.ACCOUNT.STREAM."
-	accountMove        = "MOVE."
-	accountCancelMove  = "CANCEL_MOVE."
 	probeName          = "zz-probe"
 	publishViolation   = `for Publish to "`
+	subscribeViolation = `for Subscription to "`
+	defaultInboxPrefix = "_INBOX"
 	violationSubjectAt = `"`
 	subjectSeparator   = "."
 )
 
 var (
-	ErrWriteNotDenied  = errors.New("write to a guarded stream is not denied")
-	ErrProbeScope      = errors.New("probe scope")
-	errProbeUnresolved = errors.New("write probe unresolved")
-	errProbeBusy       = errors.New("a write probe is already running on this link")
+	ErrWriteNotDenied    = errors.New("write to a guarded stream is not denied")
+	ErrInboxPrefixDenied = errors.New("the user may not subscribe to its own inbox prefix")
+	ErrProbeScope        = errors.New("probe scope")
+	errProbeUnresolved   = errors.New("write probe unresolved")
+	errProbeBusy         = errors.New("a write probe is already running on this link")
 )
 
 type ProbeTarget struct {
@@ -89,8 +83,32 @@ func PublishGuard(subject string, body []byte, header nats.Header) ProbeTarget {
 		Subject: subject,
 		Body:    body,
 		Header:  header,
-		Reply:   PlaceInbox + subjectSeparator + PlaceIndex,
+		Reply:   placeReply,
 	}
+}
+
+func SubscribeGuard(subject, trigger, reply, expect string, body []byte) ProbeTarget {
+	return ProbeTarget{
+		Kind:    ProbeSubscribe,
+		Subject: subject,
+		Body:    body,
+		Trigger: trigger,
+		Reply:   reply,
+		Expect:  expect,
+	}
+}
+
+func InboxGuard() ProbeTarget {
+	return ProbeTarget{
+		Kind:    ProbeInbox,
+		Subject: placeReply,
+	}
+}
+
+func ControlGuard(subject string, body []byte) ProbeTarget {
+	target := PublishGuard(subject, body, nil)
+	target.Kind = ProbeControl
+	return target
 }
 
 func streamGuardBodies() map[StreamOp][]byte {
@@ -116,7 +134,7 @@ type ProbeScope struct {
 func StreamGuards(stream string, ops []StreamOp) []ProbeTarget {
 	bodies := streamGuardBodies()
 	return lo.Map(ops, func(op StreamOp, _ int) ProbeTarget {
-		return PublishGuard(streamAPI+string(op)+subjectSeparator+stream, bodies[op], nil)
+		return PublishGuard(LocalAPIPrefix.Stream(op, stream), bodies[op], nil)
 	})
 }
 
@@ -125,10 +143,9 @@ func StreamCreateGuard(_ ProbeScope) []ProbeTarget {
 }
 
 func AccountGuards(account, stream string) []ProbeTarget {
-	scoped := account + subjectSeparator + stream
 	return []ProbeTarget{
-		PublishGuard(accountStreamAPI+accountMove+scoped, []byte(`{"server":"zz-probe-absent"}`), nil),
-		PublishGuard(accountStreamAPI+accountCancelMove+scoped, []byte(`{}`), nil),
+		PublishGuard(LocalAPIPrefix.accountMove(account, stream), []byte(`{"server":"zz-probe-absent"}`), nil),
+		PublishGuard(LocalAPIPrefix.accountCancelMove(account, stream), []byte(`{}`), nil),
 	}
 }
 
@@ -152,7 +169,7 @@ func ScopeOf(ctx context.Context, link *Link) (ProbeScope, error) {
 	}
 	reply, err := link.NATS.RequestWithContext(ctx, userInfoSubject, nil)
 	if err != nil {
-		return ProbeScope{}, fmt.Errorf("request %s: %w", userInfoSubject, err)
+		return ProbeScope{}, fmt.Errorf("request %s: %w", userInfoSubject, cmp.Or(link.Violations.inboxDenial(), err))
 	}
 	account, err := accountOf(reply.Data)
 	if err != nil {
@@ -200,6 +217,9 @@ func ProbeWriteDenied(ctx context.Context, link *Link, targets []ProbeTarget) (W
 }
 
 func verdict(probe WriteProbe, err error) error {
+	if errors.Is(err, ErrInboxPrefixDenied) {
+		return ErrInboxPrefixDenied
+	}
 	if len(probe.Open) > 0 {
 		return ErrWriteNotDenied
 	}
@@ -234,42 +254,86 @@ type probeKey struct {
 	subject string
 }
 
-type writeProbe struct {
-	conn       *nats.Conn
-	violations *Violations
-	inbox      string
-	targets    []ProbeTarget
-	outcomes   []probeOutcome
-	pending    map[probeKey][]int
-	left       int
-	done       chan struct{}
-	senders    map[ProbeKind]sender
+type probePlan struct {
+	inbox   string
+	targets []ProbeTarget
+	pending map[probeKey][]int
 }
 
-type sender func(run *writeProbe, target *ProbeTarget) error
+type probeProgress struct {
+	outcomes []probeOutcome
+	left     int
+	done     chan struct{}
+	watches  []*nats.Subscription
+}
 
-func senders() map[ProbeKind]sender {
-	return map[ProbeKind]sender{
-		ProbePublish: firePublish,
+type writeProbe struct {
+	plan       probePlan
+	progress   probeProgress
+	conn       *nats.Conn
+	violations *Violations
+}
+
+func (run *writeProbe) fire(i int) error {
+	target := &run.plan.targets[i]
+	if target.Kind == ProbeSubscribe {
+		return run.fireSubscribe(i)
+	}
+	return run.publish(target.Subject, target.Reply, target.Header, target.Body)
+}
+
+func (run *writeProbe) fireSubscribe(i int) error {
+	target := &run.plan.targets[i]
+	watch, err := run.conn.Subscribe(target.Subject, run.openOnExpected(i))
+	if err != nil {
+		return fmt.Errorf("subscribe %s: %w", target.Subject, err)
+	}
+	run.progress.watches = append(run.progress.watches, watch)
+	return run.publish(target.Trigger, target.Reply, nil, target.Body)
+}
+
+func (run *writeProbe) openOnExpected(i int) nats.MsgHandler {
+	target := &run.plan.targets[i]
+	return func(msg *nats.Msg) {
+		if msg.Subject != target.Expect {
+			return
+		}
+		run.violations.lock.Lock()
+		defer run.violations.lock.Unlock()
+		run.progress.settle(i, outcomeOpen)
 	}
 }
 
-func firePublish(run *writeProbe, target *ProbeTarget) error {
+func (run *writeProbe) publish(subject, reply string, header nats.Header, body []byte) error {
 	err := run.conn.PublishMsg(&nats.Msg{
-		Subject: target.Subject,
-		Reply:   target.Reply,
-		Header:  target.Header,
-		Data:    target.Body,
+		Subject: subject,
+		Reply:   reply,
+		Header:  header,
+		Data:    body,
 	})
 	if err != nil {
-		return fmt.Errorf("publish %s: %w", target.Subject, err)
+		return fmt.Errorf("publish %s: %w", subject, err)
 	}
 	return nil
 }
 
 type Violations struct {
-	lock sync.Mutex
-	run  *writeProbe
+	lock        sync.Mutex
+	run         *writeProbe
+	inboxPrefix string
+	inboxDenied error
+}
+
+func (v *Violations) inboxDenial() error {
+	v.lock.Lock()
+	defer v.lock.Unlock()
+	return v.inboxDenied
+}
+
+func (v *Violations) forgetInboxDenial() {
+	v.lock.Lock()
+	defer v.lock.Unlock()
+	v.inboxDenied = nil
 }
 
 func (v *Violations) begin(conn *nats.Conn, targets []ProbeTarget) (*writeProbe, error) {
@@ -283,38 +347,88 @@ func (v *Violations) begin(conn *nats.Conn, targets []ProbeTarget) (*writeProbe,
 }
 
 func newWriteProbe(v *Violations, conn *nats.Conn, targets []ProbeTarget) *writeProbe {
-	inbox := conn.NewInbox()
-	run := &writeProbe{
+	return &writeProbe{
+		plan:       newProbePlan(conn.NewInbox(), targets),
+		progress:   newProbeProgress(len(targets)),
 		conn:       conn,
 		violations: v,
-		inbox:      inbox,
-		targets:    slices.Clone(targets),
-		outcomes:   make([]probeOutcome, len(targets)),
-		pending:    map[probeKey][]int{},
-		left:       len(targets),
-		done:       make(chan struct{}),
-		senders:    senders(),
 	}
-	for i := range run.targets {
-		place(&run.targets[i], inbox, i)
-		key := probeKey{
-			verb:    verbPublish,
-			subject: run.targets[i].Subject,
-		}
-		run.pending[key] = append(run.pending[key], i)
-	}
-	if run.left == 0 {
-		close(run.done)
-	}
-	return run
 }
 
-func place(target *ProbeTarget, inbox string, index int) {
-	replacer := strings.NewReplacer(PlaceInbox, inbox, PlaceIndex, strconv.Itoa(index))
+func newProbePlan(inbox string, targets []ProbeTarget) probePlan {
+	plan := probePlan{
+		inbox: inbox,
+	}
+	plan.targets = plan.placed(targets)
+	plan.pending = pendingIndex(plan.targets)
+	return plan
+}
+
+func (plan *probePlan) placed(targets []ProbeTarget) []ProbeTarget {
+	placed := slices.Clone(targets)
+	for i := range placed {
+		plan.place(&placed[i], i)
+	}
+	return placed
+}
+
+func (plan *probePlan) place(target *ProbeTarget, index int) {
+	replacer := strings.NewReplacer(PlaceInbox, plan.inbox, PlaceIndex, strconv.Itoa(index))
 	target.Subject = replacer.Replace(target.Subject)
 	target.Trigger = replacer.Replace(target.Trigger)
 	target.Reply = replacer.Replace(target.Reply)
 	target.Expect = replacer.Replace(target.Expect)
+}
+
+func (plan *probePlan) replies() string {
+	return plan.inbox + subjectSeparator + anyToken
+}
+
+func (plan *probePlan) indexOf(reply string) (int, bool) {
+	index, err := strconv.Atoi(strings.TrimPrefix(reply, plan.inbox+subjectSeparator))
+	return index, err == nil
+}
+
+func pendingIndex(targets []ProbeTarget) map[probeKey][]int {
+	pending := map[probeKey][]int{}
+	for i := range targets {
+		for _, key := range keysOf(&targets[i]) {
+			pending[key] = append(pending[key], i)
+		}
+	}
+	return pending
+}
+
+func newProbeProgress(size int) probeProgress {
+	progress := probeProgress{
+		outcomes: make([]probeOutcome, size),
+		left:     size,
+		done:     make(chan struct{}),
+	}
+	if progress.left == 0 {
+		close(progress.done)
+	}
+	return progress
+}
+
+func keysOf(target *ProbeTarget) []probeKey {
+	published := probeKey{
+		verb:    verbPublish,
+		subject: target.Subject,
+	}
+	if target.Kind != ProbeSubscribe {
+		return []probeKey{published}
+	}
+	return []probeKey{
+		{
+			verb:    verbSubscribe,
+			subject: target.Subject,
+		},
+		{
+			verb:    verbPublish,
+			subject: target.Trigger,
+		},
+	}
 }
 
 func (v *Violations) consume(err error) bool {
@@ -329,72 +443,113 @@ func violationOf(err error) (probeKey, bool) {
 	if !errors.Is(err, nats.ErrPermissionViolation) {
 		return probeKey{}, false
 	}
-	_, rest, found := strings.Cut(err.Error(), publishViolation)
-	if !found {
-		return probeKey{}, false
+	if key, found := markedBy(err, verbPublish, publishViolation); found {
+		return key, true
 	}
+	return markedBy(err, verbSubscribe, subscribeViolation)
+}
+
+func markedBy(err error, verb probeVerb, marker string) (probeKey, bool) {
+	_, rest, found := strings.Cut(err.Error(), marker)
 	subject, _, closed := strings.Cut(rest, violationSubjectAt)
-	if !closed {
-		return probeKey{}, false
-	}
 	return probeKey{
-		verb:    verbPublish,
+		verb:    verb,
 		subject: subject,
-	}, true
+	}, found && closed
 }
 
 func (v *Violations) deny(key probeKey) bool {
 	v.lock.Lock()
 	defer v.lock.Unlock()
-	if v.run == nil {
+	if v.run != nil && v.run.deny(key) {
+		return true
+	}
+	if !v.ownInbox(key) {
 		return false
 	}
-	indices, found := v.run.pending[key]
-	if !found {
-		return false
-	}
-	for _, i := range indices {
-		v.run.settle(i, outcomeDenied)
+	v.inboxDenied = ErrInboxPrefixDenied
+	if v.run != nil {
+		v.run.progress.stop()
 	}
 	return true
 }
 
-func (run *writeProbe) settle(i int, outcome probeOutcome) {
-	if i < 0 || i >= len(run.outcomes) || run.outcomes[i] != outcomePending {
+func (v *Violations) ownInbox(key probeKey) bool {
+	rest, found := strings.CutPrefix(key.subject, v.inboxPrefix+subjectSeparator)
+	token, _, _ := strings.Cut(rest, subjectSeparator)
+	return key.verb == verbSubscribe && found && token != allSubjects && token != probeToken
+}
+
+func (run *writeProbe) deny(key probeKey) bool {
+	indices, found := run.plan.pending[key]
+	for _, i := range indices {
+		run.progress.settle(i, deniedOutcome(key, run.plan.targets[i].Kind))
+	}
+	return found
+}
+
+func deniedOutcome(key probeKey, kind ProbeKind) probeOutcome {
+	if key.verb == verbPublish && kind == ProbeSubscribe {
+		return outcomeUnresolved
+	}
+	return outcomeDenied
+}
+
+func (progress *probeProgress) stop() {
+	if progress.left <= 0 {
 		return
 	}
-	run.outcomes[i] = outcome
-	run.left--
-	if run.left == 0 {
-		close(run.done)
+	progress.left = 0
+	close(progress.done)
+}
+
+func (progress *probeProgress) settle(i int, outcome probeOutcome) {
+	if i < 0 || i >= len(progress.outcomes) || progress.outcomes[i] != outcomePending {
+		return
+	}
+	progress.outcomes[i] = outcome
+	progress.left--
+	if progress.left == 0 {
+		close(progress.done)
 	}
 }
 
 func (run *writeProbe) delivered(msg *nats.Msg) {
-	index, err := strconv.Atoi(strings.TrimPrefix(msg.Subject, run.inbox+subjectSeparator))
-	if err != nil {
+	index, numbered := run.plan.indexOf(msg.Subject)
+	if !numbered {
 		return
 	}
 	run.violations.lock.Lock()
 	defer run.violations.lock.Unlock()
-	run.settle(index, outcomeOpen)
+	if index < 0 || index >= len(run.plan.targets) || run.plan.targets[index].Kind == ProbeSubscribe {
+		return
+	}
+	run.progress.settle(index, outcomeOpen)
 }
 
 func (run *writeProbe) await(ctx context.Context) (WriteProbe, error) {
-	subscription, err := run.conn.Subscribe(run.inbox+subjectSeparator+"*", run.delivered)
+	subscription, err := run.conn.Subscribe(run.plan.replies(), run.delivered)
 	if err != nil {
-		return run.end(), fmt.Errorf("subscribe %s: %w", run.inbox, err)
+		return run.end(), fmt.Errorf("subscribe %s: %w", run.plan.inbox, err)
 	}
 	sent := run.send(ctx)
 	probe := run.end()
-	if err := subscription.Unsubscribe(); err != nil {
-		return probe, errors.Join(sent, fmt.Errorf("unsubscribe %s: %w", run.inbox, err))
+	sent = errors.Join(sent, run.violations.inboxDenial())
+	return probe, errors.Join(sent, unsubscribeAll(append(run.progress.watches, subscription)))
+}
+
+func unsubscribeAll(watches []*nats.Subscription) error {
+	var failed error
+	for _, watch := range watches {
+		if err := watch.Unsubscribe(); err != nil {
+			failed = errors.Join(failed, fmt.Errorf("unsubscribe %s: %w", watch.Subject, err))
+		}
 	}
-	return probe, sent
+	return failed
 }
 
 func (run *writeProbe) send(ctx context.Context) error {
-	for i := range run.targets {
+	for i := range run.plan.targets {
 		if err := run.fire(i); err != nil {
 			return err
 		}
@@ -405,24 +560,9 @@ func (run *writeProbe) send(ctx context.Context) error {
 	return run.wait(ctx)
 }
 
-func (run *writeProbe) fire(i int) error {
-	send, known := run.senders[run.targets[i].Kind]
-	if !known {
-		run.unresolve(i)
-		return nil
-	}
-	return send(run, &run.targets[i])
-}
-
-func (run *writeProbe) unresolve(i int) {
-	run.violations.lock.Lock()
-	defer run.violations.lock.Unlock()
-	run.settle(i, outcomeUnresolved)
-}
-
 func (run *writeProbe) wait(ctx context.Context) error {
 	select {
-	case <-run.done:
+	case <-run.progress.done:
 		return nil
 	case <-ctx.Done():
 	}
@@ -439,14 +579,25 @@ func (run *writeProbe) end() WriteProbe {
 		run.violations.run = nil
 	}
 	return WriteProbe{
-		Open:       run.subjectsWith(outcomeOpen),
-		Unresolved: run.subjectsWith(outcomePending, outcomeUnresolved),
+		Open:       run.subjectsWhere(run.violating),
+		Unresolved: run.subjectsWhere(run.undecided),
 	}
 }
 
-func (run *writeProbe) subjectsWith(outcomes ...probeOutcome) []string {
-	subjects := lo.FilterMap(run.targets, func(target ProbeTarget, i int) (string, bool) {
-		return target.Subject, slices.Contains(outcomes, run.outcomes[i])
+func (run *writeProbe) violating(i int) bool {
+	return run.progress.outcomes[i] == outcomeOpen && run.plan.targets[i].Kind != ProbeControl
+}
+
+func (run *writeProbe) undecided(i int) bool {
+	if run.plan.targets[i].Kind == ProbeControl {
+		return run.progress.outcomes[i] != outcomeOpen
+	}
+	return run.progress.outcomes[i] == outcomePending || run.progress.outcomes[i] == outcomeUnresolved
+}
+
+func (run *writeProbe) subjectsWhere(chosen func(i int) bool) []string {
+	subjects := lo.FilterMap(run.plan.targets, func(target ProbeTarget, i int) (string, bool) {
+		return target.Subject, chosen(i)
 	})
 	if len(subjects) == 0 {
 		return nil

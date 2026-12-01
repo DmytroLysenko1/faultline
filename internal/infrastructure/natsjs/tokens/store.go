@@ -46,7 +46,8 @@ func OpenStore(ctx context.Context, conn *natsjs.Conn) (*Store, error) {
 	}
 	reader := bucketReader{
 		nc:     nc,
-		stream: streamName,
+		api:    natsjs.LocalAPIPrefix,
+		stream: StreamName,
 	}
 	ctx, cancel := bounded(ctx)
 	defer cancel()

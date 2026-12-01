@@ -36,14 +36,15 @@ spec:
               value: 1632MiB
             - name: NATS_URL
               value: nats://nats:4222
-            - name: CHECKPOINT_DIR
-              value: /spool
-            - name: PARTITIONS
-              value: "1"
-            - name: STREAM_MAX_BYTES
-              value: 2GiB
-            - name: NATS_WRITE_PROBE
-              value: warn
+            - name: NATS_CREDS_FILE
+              value: /creds/all.creds
+            - name: NATS_INBOX_PREFIX
+              value: _INBOX.all
+            - name: TOKENS_API_PREFIX
+              value: "$JS.TOKENS."
+          envFrom:
+            - configMapRef:
+                name: faultline-topology
           ports:
             - name: otlp-grpc
               containerPort: 4317
@@ -76,7 +77,14 @@ spec:
           volumeMounts:
             - name: spool
               mountPath: /spool
+            - name: creds
+              mountPath: /creds
+              readOnly: true
       volumes:
+        - name: creds
+          secret:
+            secretName: faultline-creds
+            defaultMode: 0400
         - name: spool
           emptyDir:
             sizeLimit: 512Mi

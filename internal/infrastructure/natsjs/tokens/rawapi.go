@@ -8,11 +8,11 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 )
 
 const (
-	msgGetSubject   = "$JS.API.STREAM.MSG.GET."
-	purgeSubject    = "$JS.API.STREAM.PURGE."
 	headerStatus    = "NATS/1.0"
 	headerLineEnd   = "\r\n"
 	headerSeparator = ":"
@@ -58,9 +58,9 @@ type purgeResponse struct {
 	Purged  uint64    `json:"purged"`
 }
 
-func leaderGet(ctx context.Context, nc *nats.Conn, stream, subject string) (rawEntry, bool, error) {
+func leaderGet(ctx context.Context, nc *nats.Conn, api natsjs.APIPrefix, stream, subject string) (rawEntry, bool, error) {
 	var response msgGetResponse
-	if err := request(ctx, nc, msgGetSubject+stream, msgGetRequest{
+	if err := request(ctx, nc, api.MsgGet(stream), msgGetRequest{
 		LastFor: subject,
 	}, &response); err != nil {
 		return rawEntry{}, false, err
@@ -132,7 +132,7 @@ func headerField(line string) (string, string, error) {
 
 func purge(ctx context.Context, nc *nats.Conn, stream, subject string) (uint64, error) {
 	var response purgeResponse
-	if err := request(ctx, nc, purgeSubject+stream, purgeRequest{
+	if err := request(ctx, nc, natsjs.LocalAPIPrefix.Stream(natsjs.StreamPurge, stream), purgeRequest{
 		Filter: subject,
 	}, &response); err != nil {
 		return 0, err

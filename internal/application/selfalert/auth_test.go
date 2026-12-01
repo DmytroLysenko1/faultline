@@ -18,6 +18,8 @@ const (
 	driftAlert          = "auth.token_bucket_drift"
 	epochAlert          = "auth.token_epoch_changed"
 	massAlert           = "auth.token_mass_revoke"
+	writeNotDeniedAlert = "nats.write_not_denied"
+	writeStaleAlert     = "nats.write_probe_stale"
 )
 
 func flagged(set func(sample *selfalert.Sample), pattern ...bool) []selfalert.Sample {
@@ -65,6 +67,20 @@ func TestAuthStateAlertsRaiseAtOnceAndClearAfterTwoQuietReports(t *testing.T) {
 				sample.BucketDrift = true
 			},
 			want: driftAlert,
+		},
+		{
+			name: "a guarded write the server let through",
+			args: func(sample *selfalert.Sample) {
+				sample.WriteNotDenied = true
+			},
+			want: writeNotDeniedAlert,
+		},
+		{
+			name: "a write probe unresolved three times running",
+			args: func(sample *selfalert.Sample) {
+				sample.WriteProbeStale = true
+			},
+			want: writeStaleAlert,
 		},
 	}
 	for _, tt := range tests {

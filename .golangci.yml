@@ -281,6 +281,8 @@ linters:
               desc: test harnesses stay in tests
             - pkg: github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest
               desc: test harnesses stay in tests
+            - pkg: github.com/DmytroLysenko1/faultline/internal/manifesttest
+              desc: test harnesses stay in tests
         credential-is-a-stdlib-leaf:
           list-mode: strict
           files:

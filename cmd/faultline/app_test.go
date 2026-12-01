@@ -66,7 +66,7 @@ func TestRealMain(t *testing.T) {
 			},
 			Want: outcome{
 				Code:   exitConfig,
-				Stderr: "usage: faultline all | ingester | processor | provision | tokens init|issue|revoke|list\n",
+				Stderr: "usage: faultline all | ingester | processor | provision | tokens init|issue|revoke|list | idle\n",
 			},
 		},
 		{
@@ -79,7 +79,7 @@ func TestRealMain(t *testing.T) {
 			},
 			Want: outcome{
 				Code:   exitConfig,
-				Stderr: "usage: faultline all | ingester | processor | provision | tokens init|issue|revoke|list\n",
+				Stderr: "usage: faultline all | ingester | processor | provision | tokens init|issue|revoke|list | idle\n",
 			},
 		},
 		{
@@ -93,7 +93,7 @@ func TestRealMain(t *testing.T) {
 			},
 			Want: outcome{
 				Code:   exitConfig,
-				Stderr: "usage: faultline all | ingester | processor | provision | tokens init|issue|revoke|list\n",
+				Stderr: "usage: faultline all | ingester | processor | provision | tokens init|issue|revoke|list | idle\n",
 			},
 		},
 		{

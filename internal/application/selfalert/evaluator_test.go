@@ -396,6 +396,12 @@ func TestAlertsReportTheCurrentStateOfEveryRule(t *testing.T) {
 		{
 			Event: massAlert,
 		},
+		{
+			Event: writeNotDeniedAlert,
+		},
+		{
+			Event: writeStaleAlert,
+		},
 	}
 	if diff := cmp.Diff(want, evaluator.Alerts()); diff != "" {
 		t.Errorf("alerts (-want +got):\n%s", diff)

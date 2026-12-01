@@ -1,9 +1,7 @@
 package main
 
 import (
-	"bytes"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -12,16 +10,19 @@ import (
 	"time"
 
 	"github.com/nats-io/nats-server/v2/conf"
-	"go.yaml.in/yaml/v3"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/internal/manifesttest"
 )
 
 const (
 	roleManifest       = "deployment.yaml"
 	natsManifest       = "nats.yaml"
 	natsConfigFile     = "nats.conf"
+	topologyManifest   = "topology.yaml"
+	configMapKind      = "ConfigMap"
+	natsIncludeLine    = "include accounts/nats-accounts.conf"
 	manifestKind       = "Deployment"
 	claimKind          = "PersistentVolumeClaim"
 	killSlack          = 2 * time.Second
@@ -40,7 +41,8 @@ const (
 var errUnpricedPreStop = errors.New("preStop is neither a sleep action nor an exec of sleep")
 
 type manifest struct {
-	Kind     string `yaml:"kind"`
+	Kind     string            `yaml:"kind"`
+	Data     map[string]string `yaml:"data"`
 	Metadata struct {
 		Name string `yaml:"name"`
 	} `yaml:"metadata"`
@@ -58,12 +60,10 @@ type manifest struct {
 
 type manifestPod struct {
 	TerminationGracePeriodSeconds int `yaml:"terminationGracePeriodSeconds"`
+	configMaps                    manifesttest.ConfigMaps
 	Containers                    []struct {
-		Env []struct {
-			Name  string `yaml:"name"`
-			Value string `yaml:"value"`
-		} `yaml:"env"`
-		Lifecycle struct {
+		manifesttest.EnvSources `yaml:",inline"`
+		Lifecycle               struct {
 			PreStop *manifestHandler `yaml:"preStop"`
 		} `yaml:"lifecycle"`
 		VolumeMounts []struct {
@@ -108,19 +108,7 @@ func skeletonFile(t *testing.T, name string) []byte {
 
 func skeletonDocuments(t *testing.T, name string) []manifest {
 	t.Helper()
-	decoder := yaml.NewDecoder(bytes.NewReader(skeletonFile(t, name)))
-	var documents []manifest
-	for {
-		var doc manifest
-		err := decoder.Decode(&doc)
-		if errors.Is(err, io.EOF) {
-			return documents
-		}
-		if err != nil {
-			t.Fatalf("decode %s: %v", name, err)
-		}
-		documents = append(documents, doc)
-	}
+	return manifesttest.Decode[manifest](t, name, skeletonFile(t, name))
 }
 
 func skeletonPod(t *testing.T, name string) manifestPod {
@@ -132,7 +120,9 @@ func skeletonPod(t *testing.T, name string) manifestPod {
 		if containers := len(doc.Spec.Template.Spec.Containers); containers != 1 {
 			t.Fatalf("%s: %s containers = %d, want 1", name, manifestKind, containers)
 		}
-		return doc.Spec.Template.Spec
+		pod := doc.Spec.Template.Spec
+		pod.configMaps = skeletonConfigMaps(t)
+		return pod
 	}
 	t.Fatalf("no %s in %s", manifestKind, name)
 	return manifestPod{}
@@ -158,12 +148,19 @@ func (p *manifestPod) requiredEnv(t *testing.T, name string) string {
 	return value
 }
 
-func (p *manifestPod) env() map[string]string {
-	values := map[string]string{}
-	for _, variable := range p.Containers[0].Env {
-		values[variable.Name] = variable.Value
+func skeletonConfigMaps(t *testing.T) manifesttest.ConfigMaps {
+	t.Helper()
+	configMaps := manifesttest.ConfigMaps{}
+	for _, doc := range skeletonDocuments(t, topologyManifest) {
+		if doc.Kind == configMapKind {
+			configMaps[doc.Metadata.Name] = doc.Data
+		}
 	}
-	return values
+	return configMaps
+}
+
+func (p *manifestPod) env() manifesttest.Env {
+	return p.Containers[0].Resolve(p.configMaps)
 }
 
 func (p *manifestPod) volumeLimit(t *testing.T, name string) int64 {
@@ -262,9 +259,16 @@ func natsSetting[T any](t *testing.T, settings map[string]any, path ...string) T
 	return value
 }
 
-func manifestAll(t *testing.T, pod *manifestPod, overrides map[string]string) allSetup {
+func manifestAll(t *testing.T, pod *manifestPod, overrides manifesttest.Env) allSetup {
 	t.Helper()
 	values := pod.env()
+	if _, set := values[envNATSCredsFile]; set {
+		credsPath := filepath.Join(t.TempDir(), "creds")
+		if err := os.WriteFile(credsPath, nil, credsFileMode); err != nil {
+			t.Fatalf("write the creds stand-in: %v", err)
+		}
+		values[envNATSCredsFile] = credsPath
+	}
 	for name, value := range overrides {
 		values[name] = value
 	}
@@ -294,7 +298,7 @@ func TestStopBudgetOfEveryRoleFitsItsGracePeriod(t *testing.T) {
 			manifest: roleManifest,
 			build: func(t *testing.T, pod *manifestPod) *stack {
 				t.Helper()
-				setup := manifestAll(t, pod, map[string]string{
+				setup := manifestAll(t, pod, manifesttest.Env{
 					envCheckpointDir:  t.TempDir(),
 					envPublishTimeout: maxPublishTimeout.String(),
 				})
@@ -325,10 +329,10 @@ func TestTheSkeletonNATSHoldsWhatTheAllRoleWrites(t *testing.T) {
 	pod.requiredEnv(t, envNATSURL)
 	spoolDir := pod.requiredEnv(t, envCheckpointDir)
 	spoolLimit := pod.volumeLimit(t, pod.mountedAt(t, spoolDir))
-	setup := manifestAll(t, &pod, map[string]string{
+	setup := manifestAll(t, &pod, manifesttest.Env{
 		envCheckpointDir: t.TempDir(),
 	})
-	settings, err := conf.Parse(string(skeletonFile(t, natsConfigFile)))
+	settings, err := conf.Parse(strings.ReplaceAll(string(skeletonFile(t, natsConfigFile)), natsIncludeLine, ""))
 	if err != nil {
 		t.Fatalf("parse %s: %v", natsConfigFile, err)
 	}

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/nats-io/nats.go"
 )
 
@@ -14,6 +15,7 @@ const (
 	probedSubject  = "kv.guarded"
 	foreignSubject = "kv.foreign"
 	probedAccount  = "TEAM"
+	ownInboxPrefix = "_INBOX.me"
 )
 
 func violation(direction, subject string) error {
@@ -35,7 +37,7 @@ func TestALateAnswerDoesNotOverturnADenial(t *testing.T) {
 
 	consumed := violations.consume(violation("Publish", probedSubject))
 	run.delivered(&nats.Msg{
-		Subject: run.inbox + ".0",
+		Subject: run.plan.inbox + ".0",
 	})
 
 	if !consumed {
@@ -113,26 +115,7 @@ func TestASecondProbeOnALinkWaitsForTheFirst(t *testing.T) {
 	}
 }
 
-func TestAnUnknownKindIsUnresolvedNotSent(t *testing.T) {
-	target := PublishGuard(probedSubject, nil, nil)
-	target.Kind = "unknown"
-	_, run := begun(t, target)
-
-	if err := run.fire(0); err != nil {
-		t.Fatalf("fire: %v", err)
-	}
-
-	want := WriteProbe{
-		Unresolved: []string{
-			probedSubject,
-		},
-	}
-	if diff := cmp.Diff(want, run.end()); diff != "" {
-		t.Errorf("outcomes (-want +got):\n%s", diff)
-	}
-}
-
-func TestTheVerdictNamesAnOpenWriteFirst(t *testing.T) {
+func TestTheVerdictNamesADeniedInboxThenAnOpenWrite(t *testing.T) {
 	failed := errors.New("flush failed")
 	tests := []struct {
 		name    string
@@ -149,6 +132,16 @@ func TestTheVerdictNamesAnOpenWriteFirst(t *testing.T) {
 			},
 			err:     failed,
 			wantErr: ErrWriteNotDenied,
+		},
+		{
+			name: "open and the inbox denied",
+			probe: WriteProbe{
+				Open: []string{
+					probedSubject,
+				},
+			},
+			err:     ErrInboxPrefixDenied,
+			wantErr: ErrInboxPrefixDenied,
 		},
 		{
 			name:    "failed",
@@ -278,7 +271,7 @@ func TestAnAnswerOnAnIndexOutsideTheRunSettlesNothing(t *testing.T) {
 			_, run := begun(t, PublishGuard(probedSubject, nil, nil))
 
 			run.delivered(&nats.Msg{
-				Subject: run.inbox + tt.suffix,
+				Subject: run.plan.inbox + tt.suffix,
 			})
 
 			want := WriteProbe{
@@ -290,6 +283,101 @@ func TestAnAnswerOnAnIndexOutsideTheRunSettlesNothing(t *testing.T) {
 				t.Errorf("outcomes (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+func TestOnlyADeniedSubscriptionOnTheOwnInboxDeniesIt(t *testing.T) {
+	tests := []struct {
+		name   string
+		prefix string
+		err    error
+		want   error
+	}{
+		{
+			name:   "a subscription on the own inbox",
+			prefix: ownInboxPrefix,
+			err:    violation("Subscription", ownInboxPrefix+".abc.*"),
+			want:   ErrInboxPrefixDenied,
+		},
+		{
+			name:   "a publish into the own inbox",
+			prefix: ownInboxPrefix,
+			err:    violation("Publish", ownInboxPrefix+".abc.1"),
+		},
+		{
+			name:   "a subscription on another inbox",
+			prefix: ownInboxPrefix,
+			err:    violation("Subscription", ownInboxPrefix+"x.abc.*"),
+		},
+		{
+			name:   "a subscription on the own inbox under the default prefix",
+			prefix: "_INBOX",
+			err:    violation("Subscription", "_INBOX.abc.*"),
+			want:   ErrInboxPrefixDenied,
+		},
+		{
+			name:   "a late denial of the guard on every inbox under the default prefix",
+			prefix: "_INBOX",
+			err:    violation("Subscription", "_INBOX.>"),
+		},
+		{
+			name:   "a late denial of a probe inbox guard under the default prefix",
+			prefix: "_INBOX",
+			err:    violation("Subscription", "_INBOX.zz-probe.3"),
+		},
+		{
+			name:   "a late denial of the probe inbox guard below a probe inbox under the default prefix",
+			prefix: "_INBOX",
+			err:    violation("Subscription", "_INBOX.zz-probe.4.t"),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			violations := &Violations{
+				inboxPrefix: tt.prefix,
+			}
+
+			violations.consume(tt.err)
+
+			if diff := cmp.Diff(tt.want, violations.inboxDenial(), cmpopts.EquateErrors()); diff != "" {
+				t.Errorf("inbox denied (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestAnInboxDenialHoldsUntilItIsForgotten(t *testing.T) {
+	violations := &Violations{
+		inboxPrefix: ownInboxPrefix,
+	}
+	violations.consume(violation("Subscription", ownInboxPrefix+".abc.*"))
+
+	got := []error{
+		violations.inboxDenial(),
+		violations.inboxDenial(),
+	}
+	violations.forgetInboxDenial()
+	got = append(got, violations.inboxDenial())
+
+	if diff := cmp.Diff([]error{ErrInboxPrefixDenied, ErrInboxPrefixDenied, nil}, got, cmpopts.EquateErrors()); diff != "" {
+		t.Errorf("inbox denied per probe (-want +got):\n%s", diff)
+	}
+}
+
+func TestAnAnswerForASubscribeTargetSettlesNothing(t *testing.T) {
+	_, run := begun(t, SubscribeGuard(probedSubject, probedSubject, "", probedSubject, nil))
+
+	run.delivered(&nats.Msg{
+		Subject: run.plan.inbox + ".0",
+	})
+
+	want := WriteProbe{
+		Unresolved: []string{
+			probedSubject,
+		},
+	}
+	if diff := cmp.Diff(want, run.end()); diff != "" {
+		t.Errorf("outcomes (-want +got):\n%s", diff)
 	}
 }
 
@@ -352,5 +440,45 @@ func TestTheAccountComesFromUserInfo(t *testing.T) {
 func TestAnUnreadableUserInfoIsAnError(t *testing.T) {
 	if _, err := accountOf([]byte("{")); err == nil {
 		t.Errorf("accountOf on broken JSON = nil, want an error")
+	}
+}
+
+func TestEveryWatchThatCannotUnsubscribeIsNamed(t *testing.T) {
+	tests := []struct {
+		name    string
+		watches []*nats.Subscription
+		want    string
+	}{
+		{
+			name: "no watches",
+		},
+		{
+			name: "two watches on a closed connection",
+			watches: []*nats.Subscription{
+				{
+					Subject: probedSubject,
+				},
+				{
+					Subject: foreignSubject,
+				},
+			},
+			want: "unsubscribe kv.guarded: nats: connection closed\nunsubscribe kv.foreign: nats: connection closed",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := unsubscribeAll(tt.watches)
+
+			got := ""
+			if err != nil {
+				got = err.Error()
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("unsubscribe errors (-want +got):\n%s", diff)
+			}
+			if tt.want != "" && !errors.Is(err, nats.ErrConnectionClosed) {
+				t.Errorf("unsubscribe errors = %v, want nats.ErrConnectionClosed", err)
+			}
+		})
 	}
 }

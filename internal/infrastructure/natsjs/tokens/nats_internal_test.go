@@ -28,6 +28,9 @@ import (
 )
 
 const (
+	localMsgGet    = "$JS.API.STREAM.MSG.GET."
+	localInfo      = "$JS.API.STREAM.INFO."
+	localPurge     = "$JS.API.STREAM.PURGE."
 	connectTimeout = 2 * time.Second
 	drainTimeout   = time.Second
 	closeTimeout   = 5 * time.Second
@@ -107,7 +110,7 @@ func (b *bed) createWith(t *testing.T, replicas int, change func(c *jetstream.St
 
 func (b *bed) config(t *testing.T) jetstream.StreamConfig {
 	t.Helper()
-	stream, err := b.js.Stream(t.Context(), streamName)
+	stream, err := b.js.Stream(t.Context(), StreamName)
 	if err != nil {
 		t.Fatalf("Stream: %v", err)
 	}
@@ -170,7 +173,7 @@ func TestAFreshBucketMatchesTheDesiredConfig(t *testing.T) {
 func TestTheServerReportsNoUnknownConfigField(t *testing.T) {
 	b := startBed(t, singleNode)
 	mustCreate(t, b.conn, singleNode)
-	reply, err := b.raw.RequestWithContext(t.Context(), infoSubject+streamName, nil)
+	reply, err := b.raw.RequestWithContext(t.Context(), localInfo+StreamName, nil)
 	if err != nil {
 		t.Fatalf("STREAM.INFO: %v", err)
 	}
@@ -199,7 +202,11 @@ func TestTheServerReportsNoUnknownConfigField(t *testing.T) {
 func TestReadStateOnASingleServerHasALeader(t *testing.T) {
 	b := startBed(t, singleNode)
 	mustCreate(t, b.conn, singleNode)
-	reader := bucketReader{nc: b.conn.Control.NATS, stream: streamName}
+	reader := bucketReader{
+		nc:     b.conn.Control.NATS,
+		api:    natsjs.LocalAPIPrefix,
+		stream: StreamName,
+	}
 	state, verdict, err := reader.readState(t.Context())
 	if err != nil || state.Created.IsZero() || len(verdict.notes()) > 0 {
 		t.Errorf("readState = %+v, %v, %v", state, verdict.notes(), err)
@@ -266,14 +273,15 @@ func TestLeaderGetTable(t *testing.T) {
 		t.Fatalf("Register: %v", err)
 	}
 	nc := b.conn.Control.NATS
-	entry, found, err := leaderGet(t.Context(), nc, streamName, keyOf(grant.ID))
+	entry, found, err := leaderGet(t.Context(), nc, natsjs.LocalAPIPrefix, StreamName, keyOf(grant.ID))
 	if err != nil || !found || entry.Sequence != 1 || entry.Header.Get(nats.MsgIdHdr) != string(grant.ID) {
 		t.Errorf("present key: %+v, %v, %v", entry, found, err)
 	}
-	if _, found, err := leaderGet(t.Context(), nc, streamName, keyOf("aaaaaaaaaaaa")); found || err != nil {
+	_, found, err = leaderGet(t.Context(), nc, natsjs.LocalAPIPrefix, StreamName, keyOf("aaaaaaaaaaaa"))
+	if found || err != nil {
 		t.Errorf("missing key: found %v, err %v", found, err)
 	}
-	_, _, err = leaderGet(t.Context(), nc, "KV_missing", keyOf(grant.ID))
+	_, _, err = leaderGet(t.Context(), nc, natsjs.LocalAPIPrefix, "KV_missing", keyOf(grant.ID))
 	apiErr, isAPI := errors.AsType[*jetstream.APIError](err)
 	if !isAPI || apiErr.ErrorCode != jetstream.JSErrCodeStreamNotFound {
 		t.Errorf("missing stream: err = %v, want an API error 10059", err)
@@ -289,7 +297,7 @@ func TestPurgeSubjectReportsTheCount(t *testing.T) {
 	}
 	var got []uint64
 	for range 2 {
-		purged, err := purge(t.Context(), b.conn.Control.NATS, streamName, keyOf(grant.ID))
+		purged, err := purge(t.Context(), b.conn.Control.NATS, StreamName, keyOf(grant.ID))
 		if err != nil {
 			t.Fatalf("purge: %v", err)
 		}
@@ -383,7 +391,7 @@ func TestReconcileCreatesAMissingBucket(t *testing.T) {
 	if err := ReconcileBucket(t.Context(), b.conn, singleNode); err != nil {
 		t.Fatalf("ReconcileBucket: %v", err)
 	}
-	if actual := b.config(t); actual.Name != streamName {
+	if actual := b.config(t); actual.Name != StreamName {
 		t.Errorf("stream %q", actual.Name)
 	}
 }
@@ -534,7 +542,11 @@ func TestMoreKeysThanTheLimitAreRefused(t *testing.T) {
 			t.Fatalf("Publish: %v", err)
 		}
 	}
-	reader := bucketReader{nc: b.conn.Control.NATS, stream: streamName}
+	reader := bucketReader{
+		nc:     b.conn.Control.NATS,
+		api:    natsjs.LocalAPIPrefix,
+		stream: StreamName,
+	}
 	if _, _, err := reader.readEntries(t.Context()); !errors.Is(err, ErrTooManyKeys) {
 		t.Errorf("readEntries = %v, want ErrTooManyKeys", err)
 	}
@@ -608,13 +620,13 @@ func TestRegisterSettlesAnInProcessReply(t *testing.T) {
 func TestADuplicateWithoutTheKeyIsUnknown(t *testing.T) {
 	l := startLossy(t)
 	store := openStore(t, l.conn)
-	duplicate := []byte(`{"stream":"` + streamName + `","seq":1,"duplicate":true}`)
+	duplicate := []byte(`{"stream":"` + StreamName + `","seq":1,"duplicate":true}`)
 	noMessage := []byte(`{"error":{"code":404,"err_code":10037,"description":"no message found"}}`)
 	l.proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
 		switch {
 		case strings.HasPrefix(f.Subject, subjectPrefix):
 			return natsjstest.Answer(duplicate)
-		case strings.HasPrefix(f.Subject, msgGetSubject):
+		case strings.HasPrefix(f.Subject, localMsgGet):
 			return natsjstest.Answer(noMessage)
 		default:
 			return natsjstest.Forward()
@@ -632,7 +644,7 @@ func TestRegisterWithLostRepliesEndsUnknownWithinTheBudget(t *testing.T) {
 	l := startLossy(t)
 	store := openStore(t, l.conn)
 	l.proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
-		if strings.HasPrefix(f.Subject, subjectPrefix) || strings.HasPrefix(f.Subject, msgGetSubject) {
+		if strings.HasPrefix(f.Subject, subjectPrefix) || strings.HasPrefix(f.Subject, localMsgGet) {
 			return natsjstest.LoseReply()
 		}
 		return natsjstest.Forward()
@@ -652,12 +664,12 @@ func TestRevokeSettlesALostReply(t *testing.T) {
 		t.Fatalf("Register: %v", err)
 	}
 	store := openStore(t, l.conn)
-	l.proxy.Intercept(once(purgeSubject, natsjstest.LoseReply))
+	l.proxy.Intercept(once(localPurge, natsjstest.LoseReply))
 	revocation, err := store.Revoke(settleContext(t, settleBudget), grant.ID)
 	if err != nil || revocation != tokenadmin.Absent {
 		t.Errorf("Revoke after a lost reply = %v, %v; want Absent", revocation, err)
 	}
-	if _, found, err := leaderGet(t.Context(), l.raw, streamName, keyOf(grant.ID)); found || err != nil {
+	if _, found, err := leaderGet(t.Context(), l.raw, natsjs.LocalAPIPrefix, StreamName, keyOf(grant.ID)); found || err != nil {
 		t.Errorf("the key survived the revoke: found %v, err %v", found, err)
 	}
 }
@@ -665,7 +677,11 @@ func TestRevokeSettlesALostReply(t *testing.T) {
 func TestLostKVQuorumMakesReadsFail(t *testing.T) {
 	b := startBed(t, threeNodes)
 	mustCreate(t, b.conn, threeNodes)
-	reader := bucketReader{nc: b.conn.Control.NATS, stream: streamName}
+	reader := bucketReader{
+		nc:     b.conn.Control.NATS,
+		api:    natsjs.LocalAPIPrefix,
+		stream: StreamName,
+	}
 	if _, _, err := reader.readState(t.Context()); err != nil {
 		t.Fatalf("readState with a quorum: %v", err)
 	}
@@ -722,12 +738,16 @@ func TestAFailedKeyReadFailsTheRereadInsteadOfDroppingTheGrant(t *testing.T) {
 	}
 	unavailable := []byte(`{"error":{"code":503,"err_code":10008,"description":"jetstream cluster not available"}}`)
 	l.proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
-		if strings.HasPrefix(f.Subject, msgGetSubject) {
+		if strings.HasPrefix(f.Subject, localMsgGet) {
 			return natsjstest.Answer(unavailable)
 		}
 		return natsjstest.Forward()
 	})
-	reader := bucketReader{nc: l.conn.Control.NATS, stream: streamName}
+	reader := bucketReader{
+		nc:     l.conn.Control.NATS,
+		api:    natsjs.LocalAPIPrefix,
+		stream: StreamName,
+	}
 	entries, _, err := reader.readEntries(t.Context())
 	if err == nil || errors.Is(err, errInvalidEntry) {
 		t.Errorf("readEntries = %+v, %v; a failed key read must fail the whole reread", entries, err)
@@ -744,14 +764,18 @@ func TestAKeyPurgedDuringARereadIsAbsent(t *testing.T) {
 	}
 	raw := l.raw
 	l.proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
-		if strings.HasPrefix(f.Subject, msgGetSubject) && strings.Contains(string(f.Payload), string(purged.ID)) {
-			if _, err := purge(t.Context(), raw, streamName, keyOf(purged.ID)); err != nil {
+		if strings.HasPrefix(f.Subject, localMsgGet) && strings.Contains(string(f.Payload), string(purged.ID)) {
+			if _, err := purge(t.Context(), raw, StreamName, keyOf(purged.ID)); err != nil {
 				t.Errorf("purge during the reread: %v", err)
 			}
 		}
 		return natsjstest.Forward()
 	})
-	reader := bucketReader{nc: l.conn.Control.NATS, stream: streamName}
+	reader := bucketReader{
+		nc:     l.conn.Control.NATS,
+		api:    natsjs.LocalAPIPrefix,
+		stream: StreamName,
+	}
 	entries, _, err := reader.readEntries(t.Context())
 	if err != nil {
 		t.Fatalf("readEntries: %v", err)
@@ -795,7 +819,7 @@ func TestAnInvalidRecordAtTheIDIsWithdrawn(t *testing.T) {
 	if !errors.Is(err, ErrUnacceptedGrant) || !errors.Is(err, tokenadmin.ErrStoreUnavailable) {
 		t.Errorf("Register = %v; a record the directory refuses is not a taken id", err)
 	}
-	if _, found, err := leaderGet(t.Context(), b.raw, streamName, keyOf(grant.ID)); found || err != nil {
+	if _, found, err := leaderGet(t.Context(), b.raw, natsjs.LocalAPIPrefix, StreamName, keyOf(grant.ID)); found || err != nil {
 		t.Errorf("the refused record stayed: found %v, err %v", found, err)
 	}
 }
@@ -803,7 +827,7 @@ func TestAnInvalidRecordAtTheIDIsWithdrawn(t *testing.T) {
 func TestAReadFailureAfterAFreshPublishIsASuccess(t *testing.T) {
 	l := startLossy(t)
 	store := openStore(t, l.conn)
-	l.proxy.Intercept(once(msgGetSubject, natsjstest.LoseReply))
+	l.proxy.Intercept(once(localMsgGet, natsjstest.LoseReply))
 	grant := testGrant(t, 25)
 	if err := store.Register(settleContext(t, settleBudget), &grant); err != nil {
 		t.Errorf("Register = %v; an acknowledged publish stays a success when the read-back is lost", err)
@@ -869,7 +893,7 @@ func TestListWithoutACallerDeadlineEnds(t *testing.T) {
 	l := startLossy(t)
 	store := openStore(t, l.conn)
 	l.proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
-		if strings.HasPrefix(f.Subject, infoSubject) {
+		if strings.HasPrefix(f.Subject, localInfo) {
 			return natsjstest.LoseReply()
 		}
 		return natsjstest.Forward()
@@ -902,7 +926,7 @@ func TestOnlyABucketPublishIsAGrant(t *testing.T) {
 	expected := func(id credential.ID) nats.Header {
 		return nats.Header{
 			jetstream.MsgIDHeader:               []string{string(id)},
-			jetstream.ExpectedStreamHeader:      []string{streamName},
+			jetstream.ExpectedStreamHeader:      []string{StreamName},
 			jetstream.ExpectedLastSubjSeqHeader: []string{"0"},
 		}
 	}
@@ -920,7 +944,7 @@ func TestOnlyABucketPublishIsAGrant(t *testing.T) {
 		},
 		"a doubled expected stream": func(id credential.ID) nats.Header {
 			header := expected(id)
-			header[jetstream.ExpectedStreamHeader] = []string{streamName, streamName}
+			header[jetstream.ExpectedStreamHeader] = []string{StreamName, StreamName}
 			return header
 		},
 		"a lower case key": func(id credential.ID) nats.Header {
@@ -943,7 +967,11 @@ func TestOnlyABucketPublishIsAGrant(t *testing.T) {
 			t.Fatalf("%s: publish: %v", name, err)
 		}
 	}
-	reader := bucketReader{nc: b.conn.Control.NATS, stream: streamName}
+	reader := bucketReader{
+		nc:     b.conn.Control.NATS,
+		api:    natsjs.LocalAPIPrefix,
+		stream: StreamName,
+	}
 	entries, _, err := reader.readEntries(t.Context())
 	if err != nil {
 		t.Fatalf("readEntries: %v", err)
@@ -962,7 +990,7 @@ func TestARegisterWritesExactlyItsThreeHeaders(t *testing.T) {
 	if err := b.store(t).Register(settleContext(t, settleBudget), &grant); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
-	entry, found, err := leaderGet(t.Context(), b.raw, streamName, keyOf(grant.ID))
+	entry, found, err := leaderGet(t.Context(), b.raw, natsjs.LocalAPIPrefix, StreamName, keyOf(grant.ID))
 	if err != nil || !found {
 		t.Fatalf("leaderGet = %v, %v", found, err)
 	}
@@ -995,7 +1023,11 @@ func TestARepublishIntoTheBucketIsNoGrant(t *testing.T) {
 	if _, err := b.js.PublishMsg(t.Context(), msg); err != nil {
 		t.Fatalf("PublishMsg: %v", err)
 	}
-	reader := bucketReader{nc: b.conn.Control.NATS, stream: streamName}
+	reader := bucketReader{
+		nc:     b.conn.Control.NATS,
+		api:    natsjs.LocalAPIPrefix,
+		stream: StreamName,
+	}
 	deadline := time.Now().Add(quorumWithin)
 	for time.Now().Before(deadline) {
 		entries, _, err := reader.readEntries(t.Context())
@@ -1057,7 +1089,7 @@ func TestAnUndecodableHeaderDisablesOnlyItsKey(t *testing.T) {
 
 func lineFeedHeader(id credential.ID, tail string) string {
 	return "NATS/1.0\r\nNats-Msg-Id: " + string(id) +
-		"\nNats-Expected-Stream: " + streamName +
+		"\nNats-Expected-Stream: " + StreamName +
 		"\nNats-Expected-Last-Subject-Sequence: 0" + tail
 }
 
@@ -1088,7 +1120,11 @@ func TestHeadersSplitByABareLineFeedAreNoGrant(t *testing.T) {
 		}
 		rawPublish(t, b.cluster.URLs()[0], forged.subject, lineFeedHeader(forged.grant.ID, forged.tail), string(value))
 	}
-	reader := bucketReader{nc: b.conn.Control.NATS, stream: streamName}
+	reader := bucketReader{
+		nc:     b.conn.Control.NATS,
+		api:    natsjs.LocalAPIPrefix,
+		stream: StreamName,
+	}
 	deadline := time.Now().Add(quorumWithin)
 	for time.Now().Before(deadline) {
 		entries, _, err := reader.readEntries(t.Context())
@@ -1116,7 +1152,11 @@ func TestARevokeAnsweredByANonLeaderIsUnknownNotUnavailable(t *testing.T) {
 	if err := store.Register(settleContext(t, settleBudget), &grant); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
-	reader := bucketReader{nc: conn.Control.NATS, stream: streamName}
+	reader := bucketReader{
+		nc:     conn.Control.NATS,
+		api:    natsjs.LocalAPIPrefix,
+		stream: StreamName,
+	}
 	info, err := reader.info(t.Context(), "")
 	if err != nil {
 		t.Fatalf("info: %v", err)
@@ -1144,7 +1184,14 @@ func TestARevokeAnsweredByANonLeaderIsUnknownNotUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("jetstream: %v", err)
 	}
-	nonLeader := &Store{reader: bucketReader{nc: client, stream: streamName}, js: js}
+	nonLeader := &Store{
+		reader: bucketReader{
+			nc:     client,
+			api:    natsjs.LocalAPIPrefix,
+			stream: StreamName,
+		},
+		js: js,
+	}
 	_, revokeErr := nonLeader.Revoke(settleContext(t, settleBudget), grant.ID)
 	if errors.Is(revokeErr, tokenadmin.ErrStoreUnavailable) {
 		t.Errorf("Revoke = %v; a non-leader answer may follow an applied purge, so it is never unavailable", revokeErr)
@@ -1156,7 +1203,7 @@ func awaitMetaLeaderless(t *testing.T, client *nats.Conn) {
 	deadline := time.Now().Add(metaLeaderless)
 	for time.Now().Before(deadline) {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-		_, err := purge(ctx, client, streamName, keyOf("aaaaaaaaaaaa"))
+		_, err := purge(ctx, client, StreamName, keyOf("aaaaaaaaaaaa"))
 		cancel()
 		if natsjs.HasCode(err, codeClusterUnavailable) {
 			return
@@ -1179,12 +1226,12 @@ func TestARegisterTheDirectoryWouldRefuseIsAnError(t *testing.T) {
 		base64.StdEncoding.EncodeToString([]byte("NATS/1.0\r\nNats-Msg-Id: "+string(grant.ID)+"\r\n\r\n")),
 		base64.StdEncoding.EncodeToString(value),
 	)
-	l.proxy.Intercept(once(msgGetSubject, func() natsjstest.Verdict { return natsjstest.Answer([]byte(stripped)) }))
+	l.proxy.Intercept(once(localMsgGet, func() natsjstest.Verdict { return natsjstest.Answer([]byte(stripped)) }))
 	err = store.Register(settleContext(t, settleBudget), &grant)
 	if !errors.Is(err, ErrUnacceptedGrant) || !errors.Is(err, tokenadmin.ErrStoreUnavailable) {
 		t.Errorf("Register = %v; a grant stored without its publish headers is dead and must not be reported as issued", err)
 	}
-	if _, found, err := leaderGet(t.Context(), l.raw, streamName, keyOf(grant.ID)); found || err != nil {
+	if _, found, err := leaderGet(t.Context(), l.raw, natsjs.LocalAPIPrefix, StreamName, keyOf(grant.ID)); found || err != nil {
 		t.Errorf("the refused record stayed in the bucket: found %v, err %v", found, err)
 	}
 }
@@ -1204,9 +1251,9 @@ func TestARefusedRecordThatCannotBeWithdrawnIsUnknown(t *testing.T) {
 	)
 	l.proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
 		switch {
-		case strings.HasPrefix(f.Subject, msgGetSubject):
+		case strings.HasPrefix(f.Subject, localMsgGet):
 			return natsjstest.Answer([]byte(stripped))
-		case strings.HasPrefix(f.Subject, purgeSubject):
+		case strings.HasPrefix(f.Subject, localPurge):
 			return natsjstest.Drop()
 		default:
 			return natsjstest.Forward()
@@ -1248,7 +1295,7 @@ func TestADuplicateOfARefusedRecordIsUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encodeEntry: %v", err)
 	}
-	duplicate := []byte(`{"stream":"` + streamName + `","seq":1,"duplicate":true}`)
+	duplicate := []byte(`{"stream":"` + StreamName + `","seq":1,"duplicate":true}`)
 	stripped := fmt.Sprintf(`{"message":{"subject":%q,"seq":1,"hdrs":%q,"data":%q,"time":"2026-11-22T00:00:00Z"}}`,
 		keyOf(grant.ID),
 		base64.StdEncoding.EncodeToString([]byte("NATS/1.0\r\nNats-Msg-Id: "+string(grant.ID)+"\r\n\r\n")),
@@ -1258,7 +1305,7 @@ func TestADuplicateOfARefusedRecordIsUnknown(t *testing.T) {
 		switch {
 		case strings.HasPrefix(f.Subject, subjectPrefix):
 			return natsjstest.Answer(duplicate)
-		case strings.HasPrefix(f.Subject, msgGetSubject):
+		case strings.HasPrefix(f.Subject, localMsgGet):
 			return natsjstest.Answer([]byte(stripped))
 		default:
 			return natsjstest.Forward()
@@ -1281,14 +1328,14 @@ func TestAForeignGrantSeenAfterAFreshPublishIsTaken(t *testing.T) {
 		t.Fatalf("encodeEntry: %v", err)
 	}
 	header := "NATS/1.0\r\nNats-Msg-Id: " + string(grant.ID) +
-		"\r\nNats-Expected-Stream: " + streamName +
+		"\r\nNats-Expected-Stream: " + StreamName +
 		"\r\nNats-Expected-Last-Subject-Sequence: 0\r\n\r\n"
 	foreign := fmt.Sprintf(`{"message":{"subject":%q,"seq":1,"hdrs":%q,"data":%q,"time":"2026-11-22T00:00:00Z"}}`,
 		keyOf(grant.ID),
 		base64.StdEncoding.EncodeToString([]byte(header)),
 		base64.StdEncoding.EncodeToString(value),
 	)
-	l.proxy.Intercept(once(msgGetSubject, func() natsjstest.Verdict { return natsjstest.Answer([]byte(foreign)) }))
+	l.proxy.Intercept(once(localMsgGet, func() natsjstest.Verdict { return natsjstest.Answer([]byte(foreign)) }))
 	if err := store.Register(settleContext(t, settleBudget), &grant); !errors.Is(err, tokenadmin.ErrIDTaken) {
 		t.Errorf("Register = %v; a grant of another tenant under the key is not our success", err)
 	}

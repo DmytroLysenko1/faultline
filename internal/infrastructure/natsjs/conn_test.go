@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -167,6 +168,36 @@ func TestALostServerIsCountedAsADisconnectAndItsReturnAsAReconnect(t *testing.T)
 		return conn.Publish.Reconnects.Load() > 0 && conn.Connected()
 	})
 }
+
+func TestAReconnectAsksForAReprobeOfItsLink(t *testing.T) {
+	cluster := natsjstest.Start(t, singleNode)
+	reprobe := make(chan *natsjs.Link, reprobeRoom)
+	options := optionsFor(cluster.URLs())
+	options.Reprobe = reprobe
+	conn := dialURLsWith(t, options)
+
+	cluster.Stop(0)
+	cluster.Restart(0)
+	eventually(t, "every link reconnects", func() bool {
+		return len(reprobe) == reprobeRoom
+	})
+
+	names := map[*natsjs.Link]string{
+		conn.Publish: "publish",
+		conn.Feed:    "feed",
+		conn.Control: "control",
+	}
+	var asked []string
+	for range reprobeRoom {
+		asked = append(asked, names[<-reprobe])
+	}
+	slices.Sort(asked)
+	if diff := cmp.Diff([]string{"control", "feed", "publish"}, asked); diff != "" {
+		t.Errorf("links asking for a reprobe (-want +got):\n%s", diff)
+	}
+}
+
+const reprobeRoom = 3
 
 func silentServer(t *testing.T) string {
 	t.Helper()

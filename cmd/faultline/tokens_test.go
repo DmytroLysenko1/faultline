@@ -1131,3 +1131,34 @@ func TestIssueRegistersWithinTheSettleBudgetNotTheSetupOne(t *testing.T) {
 		grantIDs(bucketGrants(t, cluster.URLs()[0])),
 	})
 }
+
+func TestTheTokensPodNeedsOnlyTheURLAndTheCreds(t *testing.T) {
+	cluster := startRoleAuth(t)
+	url := cluster.URLs()[0]
+	values := map[string]string{
+		envNATSURL:       url,
+		envNATSCredsFile: writeCreds(t),
+	}
+
+	created := tokensWith(t, values, capturedStdout(t), actionInit)
+	issued := tokensWith(t, values, capturedStdout(t), actionIssue, "--tenant", "default", "--stdout")
+	listed := tokensWith(t, values, capturedStdout(t), actionList)
+	config, _ := bucketConfig(t, url)
+	grants := bucketGrants(t, url)
+
+	assertDiff(t, "codes, init, replicas and the tenant", []any{
+		exitOK,
+		"token bucket ready, grants: 0\n",
+		exitOK,
+		exitOK,
+		1,
+		[]string{"default"},
+	}, []any{
+		created.Code,
+		created.Stderr,
+		issued.Code,
+		listed.Code,
+		config.Replicas,
+		[]string{grants[0].Tenant},
+	})
+}

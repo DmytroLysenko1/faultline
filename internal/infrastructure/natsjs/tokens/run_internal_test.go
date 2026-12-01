@@ -20,6 +20,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 )
 
 const (
@@ -189,6 +190,7 @@ func testOptions() *DirectoryOptions {
 		RetryEvery:     retryEvery,
 		CheckTime:      checkTime,
 		RereadTime:     rereadTime,
+		APIPrefix:      natsjs.LocalAPIPrefix,
 	}
 }
 
@@ -620,7 +622,7 @@ func TestLeaderWithQuorum(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			config := jetstream.StreamConfig{
-				Name:     streamName,
+				Name:     StreamName,
 				Replicas: tt.replicas,
 			}
 			info := &jetstream.StreamInfo{
@@ -929,6 +931,11 @@ func TestRetryMayNotExceedReload(t *testing.T) {
 			name:    "no clock",
 			change:  func(o *DirectoryOptions) { o.Clock = nil },
 			wantErr: ErrInvalidOptions,
+		},
+		{
+			name:    "an api prefix no account imports",
+			change:  func(o *DirectoryOptions) { o.APIPrefix = "$JS.OTHER." },
+			wantErr: ErrUnknownAPIPrefix,
 		},
 		{
 			name:    "reads as long as the reload",

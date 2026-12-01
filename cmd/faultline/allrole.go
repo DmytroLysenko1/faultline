@@ -69,7 +69,7 @@ func allStack(setup *allSetup, life *lifecycle, logger *slog.Logger) *stack {
 	conn, conns := connLayer(&setup.NATS, life, logger)
 	conn.contributions = connContributions(record.MaxRecordBytes)
 	publishing, journals := journalLayer(conns, &setup.Journal, life, logger)
-	guard, taps := directoryLayer(conns, setup.Journal.Tenant, life, logger)
+	guard, taps := directoryLayer(conns, setup.Journal.Tenant, setup.NATS.APIPrefix, life, logger)
 	ready := readiness{
 		life:   life,
 		layers: role.hooks,

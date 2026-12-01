@@ -8,6 +8,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 )
 
@@ -17,7 +18,7 @@ func TestTheDirectoryContributesTheSnapshotPin(t *testing.T) {
 
 func TestTheDirectoryReportsNoAuthGroupBeforeItStarts(t *testing.T) {
 	logger := testLogger(&logBuffer{})
-	current, _ := directoryLayer(nil, defaultTenant, newLifecycle(logger), logger)
+	current, _ := directoryLayer(nil, defaultTenant, natsjs.LocalAPIPrefix, newLifecycle(logger), logger)
 
 	sample := selfalert.Sample{}
 	current.sample(t.Context(), &sample)

@@ -1,9 +1,6 @@
 package demo_test
 
 import (
-	"bytes"
-	"errors"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +13,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/internal/manifesttest"
 )
 
 const (
@@ -33,20 +31,27 @@ const (
 	natsConfigPath  = "nats.conf"
 	natsReadiness   = "/healthz?js-enabled-only=true"
 	natsStoreVolume = "store"
-	matchLabelsKey  = "matchLabels"
 	natsMonitorPort = 8222
 	natsImagePin    = "NATS_IMAGE="
+	configMapKind   = "ConfigMap"
+	topologyName    = "faultline-topology"
+	credsMount      = "/creds"
+	accountsMount   = "/etc/nats/accounts"
+	includeLine     = "include accounts/nats-accounts.conf"
+	provisionJob    = "deploy/dev/provision-job.yaml"
+	ownerReadOnly   = 0o400
 )
 
 type document struct {
-	Kind     string `yaml:"kind"`
+	Kind     string            `yaml:"kind"`
+	Data     map[string]string `yaml:"data"`
 	Metadata struct {
 		Name string `yaml:"name"`
 	} `yaml:"metadata"`
 	Spec struct {
-		Selector    map[string]any `yaml:"selector"`
-		Replicas    int            `yaml:"replicas"`
-		AccessModes []string       `yaml:"accessModes"`
+		Selector    selector `yaml:"selector"`
+		Replicas    int      `yaml:"replicas"`
+		AccessModes []string `yaml:"accessModes"`
 		Resources   struct {
 			Requests struct {
 				Storage string `yaml:"storage"`
@@ -57,7 +62,7 @@ type document struct {
 		} `yaml:"strategy"`
 		Template struct {
 			Metadata struct {
-				Labels map[string]any `yaml:"labels"`
+				Labels labelSet `yaml:"labels"`
 			} `yaml:"metadata"`
 			Spec podSpec `yaml:"spec"`
 		} `yaml:"template"`
@@ -69,15 +74,13 @@ type podSpec struct {
 	TerminationGracePeriodSeconds int        `yaml:"terminationGracePeriodSeconds"`
 	SecurityContext               podContext `yaml:"securityContext"`
 	Containers                    []struct {
-		Image           string `yaml:"image"`
-		ImagePullPolicy string `yaml:"imagePullPolicy"`
-		Env             []struct {
-			Name  string `yaml:"name"`
-			Value string `yaml:"value"`
-		} `yaml:"env"`
-		ReadinessProbe probe `yaml:"readinessProbe"`
-		LivenessProbe  probe `yaml:"livenessProbe"`
-		Ports          []struct {
+		manifesttest.EnvSources `yaml:",inline"`
+		Image                   string   `yaml:"image"`
+		ImagePullPolicy         string   `yaml:"imagePullPolicy"`
+		Command                 []string `yaml:"command"`
+		ReadinessProbe          probe    `yaml:"readinessProbe"`
+		LivenessProbe           probe    `yaml:"livenessProbe"`
+		Ports                   []struct {
 			Name          string `yaml:"name"`
 			ContainerPort int    `yaml:"containerPort"`
 		} `yaml:"ports"`
@@ -102,6 +105,10 @@ type podSpec struct {
 		PersistentVolumeClaim *struct {
 			ClaimName string `yaml:"claimName"`
 		} `yaml:"persistentVolumeClaim"`
+		Secret *struct {
+			SecretName  string `yaml:"secretName"`
+			DefaultMode int    `yaml:"defaultMode"`
+		} `yaml:"secret"`
 	} `yaml:"volumes"`
 }
 
@@ -122,6 +129,7 @@ type podContext struct {
 	RunAsNonRoot   bool `yaml:"runAsNonRoot"`
 	RunAsUser      int  `yaml:"runAsUser"`
 	RunAsGroup     int  `yaml:"runAsGroup"`
+	FSGroup        int  `yaml:"fsGroup"`
 	SeccompProfile struct {
 		Type string `yaml:"type"`
 	} `yaml:"seccompProfile"`
@@ -143,7 +151,7 @@ type hardening struct {
 	Pod                   podContext
 	Container             containerContext
 	MemoryLimit           string
-	Env                   map[string]string
+	Env                   manifesttest.Env
 	Spool                 disk
 }
 
@@ -157,9 +165,19 @@ type claim struct {
 	Storage     string
 }
 
+type labelSet map[string]any
+
+type selector struct {
+	MatchLabels labelSet `yaml:"matchLabels"`
+	Labels      labelSet `yaml:",inline"`
+}
+
+type podsByService map[string][]string
+
 type skeleton struct {
+	ConfigMaps  manifesttest.ConfigMaps
 	Deployments map[string]document
-	Selectors   map[string]map[string]any
+	Selectors   map[string]labelSet
 	Claims      map[string]claim
 }
 
@@ -174,30 +192,26 @@ func renderSkeleton(t *testing.T) skeleton {
 		t.Fatalf("kubectl kustomize %s: %v", path, err)
 	}
 	found := skeleton{
+		ConfigMaps:  manifesttest.ConfigMaps{},
 		Deployments: map[string]document{},
-		Selectors:   map[string]map[string]any{},
+		Selectors:   map[string]labelSet{},
 		Claims:      map[string]claim{},
 	}
-	decoder := yaml.NewDecoder(bytes.NewReader(rendered))
-	for {
-		var doc document
-		err := decoder.Decode(&doc)
-		if errors.Is(err, io.EOF) {
-			return found
-		}
-		if err != nil {
-			t.Fatalf("decode rendered skeleton: %v", err)
-		}
-		found.add(&doc)
+	documents := manifesttest.Decode[document](t, path, rendered)
+	for i := range documents {
+		found.add(&documents[i])
 	}
+	return found
 }
 
 func (s *skeleton) add(doc *document) {
 	switch doc.Kind {
+	case configMapKind:
+		s.ConfigMaps[doc.Metadata.Name] = doc.Data
 	case deploymentKind:
 		s.Deployments[doc.Metadata.Name] = *doc
 	case serviceKind:
-		s.Selectors[doc.Metadata.Name] = doc.Spec.Selector
+		s.Selectors[doc.Metadata.Name] = doc.Spec.Selector.Labels
 	case claimKind:
 		s.Claims[doc.Metadata.Name] = claim{
 			AccessModes: doc.Spec.AccessModes,
@@ -241,15 +255,15 @@ func (p *podSpec) volumeAt(path string) string {
 	return ""
 }
 
-func (s *skeleton) matchLabels() map[string]any {
-	found := map[string]any{}
+func (s *skeleton) matchLabels() map[string]labelSet {
+	found := map[string]labelSet{}
 	for name := range s.Deployments {
-		found[name] = s.Deployments[name].Spec.Selector[matchLabelsKey]
+		found[name] = s.Deployments[name].Spec.Selector.MatchLabels
 	}
 	return found
 }
 
-func (s *skeleton) podsSelectedBy(selector map[string]any) []string {
+func (s *skeleton) podsSelectedBy(selector labelSet) []string {
 	selected := []string{}
 	for name := range s.Deployments {
 		if selects(selector, s.Deployments[name].Spec.Template.Metadata.Labels) {
@@ -260,7 +274,7 @@ func (s *skeleton) podsSelectedBy(selector map[string]any) []string {
 	return selected
 }
 
-func selects(selector, labels map[string]any) bool {
+func selects(selector, labels labelSet) bool {
 	if len(selector) == 0 {
 		return false
 	}
@@ -295,12 +309,12 @@ func (p *podSpec) diskNamed(name string) disk {
 	return disk{}
 }
 
-func hardeningOf(spec *podSpec) hardening {
+func (s *skeleton) envOf(spec *podSpec) manifesttest.Env {
+	return spec.Containers[0].Resolve(s.ConfigMaps)
+}
+
+func hardeningOf(spec *podSpec, env manifesttest.Env) hardening {
 	container := spec.Containers[0]
-	env := map[string]string{}
-	for _, variable := range container.Env {
-		env[variable.Name] = variable.Value
-	}
 	return hardening{
 		NoServiceAccountToken: spec.AutomountServiceAccountToken != nil && !*spec.AutomountServiceAccountToken,
 		PullsLocalImageOnly:   container.ImagePullPolicy == "Never",
@@ -327,6 +341,7 @@ func TestSkeletonDeploymentIsHardenedAndFitsTheMemoryBudget(t *testing.T) {
 			RunAsNonRoot: true,
 			RunAsUser:    65532,
 			RunAsGroup:   65532,
+			FSGroup:      65532,
 			SeccompProfile: struct {
 				Type string `yaml:"type"`
 			}{
@@ -343,15 +358,20 @@ func TestSkeletonDeploymentIsHardenedAndFitsTheMemoryBudget(t *testing.T) {
 			},
 		},
 		MemoryLimit: "2Gi",
-		Env: map[string]string{
-			"OTLP_GRPC_ADDR":   "0.0.0.0:4317",
-			"API_ADDR":         "0.0.0.0:8080",
-			memoryLimitEnv:     "1632MiB",
-			"NATS_URL":         "nats://nats:4222",
-			"CHECKPOINT_DIR":   "/spool",
-			"PARTITIONS":       "1",
-			"STREAM_MAX_BYTES": "2GiB",
-			"NATS_WRITE_PROBE": "warn",
+		Env: manifesttest.Env{
+			"OTLP_GRPC_ADDR":      "0.0.0.0:4317",
+			"API_ADDR":            "0.0.0.0:8080",
+			memoryLimitEnv:        "1632MiB",
+			"NATS_URL":            "nats://nats:4222",
+			"NATS_CREDS_FILE":     "/creds/all.creds",
+			"NATS_INBOX_PREFIX":   "_INBOX.all",
+			"TOKENS_API_PREFIX":   "$JS.TOKENS.",
+			"CHECKPOINT_DIR":      "/spool",
+			"PARTITIONS":          "1",
+			"STREAM_MAX_BYTES":    "2GiB",
+			"SKETCH_MAX_ENTRIES":  "2097152",
+			"TOMBSTONE_TTL":       "15s",
+			"PAIRING_MAX_PENDING": "100000",
 		},
 		Spool: disk{
 			Mounted:   true,
@@ -359,7 +379,7 @@ func TestSkeletonDeploymentIsHardenedAndFitsTheMemoryBudget(t *testing.T) {
 			SizeLimit: true,
 		},
 	}
-	got := hardeningOf(&spec)
+	got := hardeningOf(&spec, rendered.envOf(&spec))
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("skeleton deployment (-want +got):\n%s", diff)
 	}
@@ -405,12 +425,12 @@ func TestSkeletonRollsOutOnePodAtATime(t *testing.T) {
 
 func TestSkeletonDeploymentsKeepTheirImmutableSelectors(t *testing.T) {
 	rendered := renderSkeleton(t)
-	want := map[string]any{
-		roleName: map[string]any{
+	want := map[string]labelSet{
+		roleName: {
 			nameLabel:   roleName,
 			partOfLabel: roleName,
 		},
-		natsName: map[string]any{
+		natsName: {
 			nameLabel:   natsName,
 			partOfLabel: roleName,
 		},
@@ -422,11 +442,11 @@ func TestSkeletonDeploymentsKeepTheirImmutableSelectors(t *testing.T) {
 
 func TestSkeletonServicesSelectOnlyTheirOwnPods(t *testing.T) {
 	rendered := renderSkeleton(t)
-	want := map[string][]string{
+	want := podsByService{
 		roleName: {roleName},
 		natsName: {natsName},
 	}
-	got := map[string][]string{}
+	got := podsByService{}
 	for service, selector := range rendered.Selectors {
 		got[service] = rendered.podsSelectedBy(selector)
 	}
@@ -455,7 +475,7 @@ func TestSkeletonNATSServesJetStreamFromItsClaim(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}
-	settings, err := conf.Parse(string(raw))
+	settings, err := conf.Parse(strings.ReplaceAll(string(raw), includeLine, ""))
 	if err != nil {
 		t.Fatalf("parse %s: %v", path, err)
 	}
@@ -511,4 +531,189 @@ func pinnedVersion(t *testing.T, pin string) string {
 	}
 	t.Fatalf("%s has no %s", path, pin)
 	return ""
+}
+
+func provisionPod(t *testing.T) podSpec {
+	t.Helper()
+	path := filepath.Join(otlptest.ModuleRoot(t), provisionJob)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	var job document
+	if err := yaml.Unmarshal(raw, &job); err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	spec := job.Spec.Template.Spec
+	if len(spec.Containers) != 1 {
+		t.Fatalf("%s containers = %d, want 1", provisionJob, len(spec.Containers))
+	}
+	return spec
+}
+
+func (p *podSpec) secretAt(path string) string {
+	name := p.volumeAt(path)
+	for _, volume := range p.Volumes {
+		if volume.Name == name && volume.Secret != nil {
+			return volume.Secret.SecretName
+		}
+	}
+	return ""
+}
+
+func (p *podSpec) secretModeAt(path string) int {
+	name := p.volumeAt(path)
+	for _, volume := range p.Volumes {
+		if volume.Name == name && volume.Secret != nil {
+			return volume.Secret.DefaultMode
+		}
+	}
+	return 0
+}
+
+type credsWiring struct {
+	Secret        string
+	SecretMode    int
+	ReadOnly      bool
+	CredsFile     string
+	InboxPrefix   string
+	APIPrefix     string
+	ConfigMaps    []string
+	Spool         disk
+	WriteProbeSet bool
+}
+
+func credsWiringOf(spec *podSpec, env manifesttest.Env) credsWiring {
+	return credsWiring{
+		Secret:        spec.secretAt(credsMount),
+		SecretMode:    spec.secretModeAt(credsMount),
+		ReadOnly:      !spec.writableAt(credsMount),
+		CredsFile:     env["NATS_CREDS_FILE"],
+		InboxPrefix:   env["NATS_INBOX_PREFIX"],
+		APIPrefix:     env["TOKENS_API_PREFIX"],
+		ConfigMaps:    spec.Containers[0].ConfigMapNames(),
+		Spool:         spec.diskAt(env["CHECKPOINT_DIR"]),
+		WriteProbeSet: env["NATS_WRITE_PROBE"] != "",
+	}
+}
+
+func TestSkeletonRolesAndTheProvisionJobEachReadTheirOwnCredsAndOneTopology(t *testing.T) {
+	rendered := renderSkeleton(t)
+	role := rendered.pod(t, roleName)
+	job := provisionPod(t)
+	topology := []string{topologyName}
+	tests := []struct {
+		name string
+		spec *podSpec
+		want credsWiring
+	}{
+		{
+			name: "the all role reads the all creds",
+			spec: &role,
+			want: credsWiring{
+				Secret:      "faultline-creds",
+				SecretMode:  ownerReadOnly,
+				ReadOnly:    true,
+				CredsFile:   "/creds/all.creds",
+				InboxPrefix: "_INBOX.all",
+				APIPrefix:   "$JS.TOKENS.",
+				ConfigMaps:  topology,
+				Spool: disk{
+					Mounted:   true,
+					OnDisk:    true,
+					SizeLimit: true,
+				},
+			},
+		},
+		{
+			name: "the provision Job reads the provisioner creds and the topology of the roles",
+			spec: &job,
+			want: credsWiring{
+				Secret:      "faultline-provisioner-creds",
+				SecretMode:  ownerReadOnly,
+				ReadOnly:    true,
+				CredsFile:   "/creds/provisioner.creds",
+				InboxPrefix: "_INBOX.provisioner",
+				APIPrefix:   "$JS.TOKENS.",
+				ConfigMaps:  topology,
+				Spool: disk{
+					Mounted:   true,
+					OnDisk:    true,
+					SizeLimit: true,
+				},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := rendered.envOf(tt.spec)
+			if diff := cmp.Diff(tt.want, credsWiringOf(tt.spec, env)); diff != "" {
+				t.Errorf("wiring of the pod (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestSkeletonTopologyConfigMapHoldsEveryVariableTheProvisionSizesFrom(t *testing.T) {
+	rendered := renderSkeleton(t)
+	want := manifesttest.ConfigMap{
+		"PARTITIONS":          "1",
+		"STREAM_MAX_BYTES":    "2GiB",
+		"CHECKPOINT_DIR":      "/spool",
+		"SKETCH_MAX_ENTRIES":  "2097152",
+		"TOMBSTONE_TTL":       "15s",
+		"PAIRING_MAX_PENDING": "100000",
+	}
+	if diff := cmp.Diff(want, rendered.ConfigMaps[topologyName]); diff != "" {
+		t.Errorf("%s (-want +got):\n%s", topologyName, diff)
+	}
+	pods := map[string]podSpec{
+		roleName:     rendered.pod(t, roleName),
+		provisionJob: provisionPod(t),
+	}
+	for name, spec := range pods {
+		for key := range want {
+			for _, variable := range spec.Containers[0].Env {
+				if variable.Name == key {
+					t.Errorf("%s sets %s itself: the topology must come from %s only", name, key, topologyName)
+				}
+			}
+		}
+	}
+}
+
+func TestSkeletonNATSLoadsTheGeneratedAccountsFromASecret(t *testing.T) {
+	rendered := renderSkeleton(t)
+	spec := rendered.pod(t, natsName)
+	path := filepath.Join(otlptest.ModuleRoot(t), "deploy", "dev", "skeleton", natsConfigPath)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	type accounts struct {
+		Include    string
+		Secret     string
+		SecretMode int
+		FSGroup    int
+		ReadOnly   bool
+	}
+	want := accounts{
+		Include:    includeLine,
+		Secret:     "nats-accounts",
+		SecretMode: ownerReadOnly,
+		FSGroup:    65532,
+		ReadOnly:   true,
+	}
+	got := accounts{
+		Secret:     spec.secretAt(accountsMount),
+		SecretMode: spec.secretModeAt(accountsMount),
+		FSGroup:    spec.SecurityContext.FSGroup,
+		ReadOnly:   !spec.writableAt(accountsMount),
+	}
+	if strings.Contains(string(raw), includeLine+"\n") {
+		got.Include = includeLine
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("nats accounts (-want +got):\n%s", diff)
+	}
 }

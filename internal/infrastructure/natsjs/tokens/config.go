@@ -19,7 +19,7 @@ const (
 )
 
 const (
-	streamName    = "KV_" + Bucket
+	StreamName    = "KV_" + Bucket
 	subjectPrefix = "$KV." + Bucket + "."
 	allSubjects   = subjectPrefix + ">"
 )
@@ -61,7 +61,7 @@ func (v *configVerdict) notes() []string {
 
 func desiredConfig(replicas int) jetstream.StreamConfig {
 	return jetstream.StreamConfig{
-		Name:              streamName,
+		Name:              StreamName,
 		Subjects:          []string{allSubjects},
 		Retention:         jetstream.LimitsPolicy,
 		MaxMsgs:           MaxGrants,

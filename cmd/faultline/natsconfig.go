@@ -14,6 +14,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
@@ -31,6 +32,8 @@ const (
 	envStreamCompression  = "STREAM_COMPRESSION"
 	envPublishTimeout     = "PUBLISH_TIMEOUT"
 	envNATSWriteProbe     = "NATS_WRITE_PROBE"
+	envNATSInboxPrefix    = "NATS_INBOX_PREFIX"
+	envDirectoryAPIPrefix = "TOKENS_API_PREFIX"
 
 	defaultConnectTimeout  = 10 * time.Second
 	minConnectTimeout      = time.Second
@@ -81,6 +84,8 @@ type natsConfig struct {
 	ConnectTimeout time.Duration
 	Instance       string
 	WriteProbe     probeMode
+	InboxPrefix    string
+	APIPrefix      natsjs.APIPrefix
 }
 
 func loadNATS(lookup lookupFunc, hostname func() (string, error)) (natsConfig, error) {
@@ -92,8 +97,23 @@ func loadNATS(lookup lookupFunc, hostname func() (string, error)) (natsConfig, e
 		ConnectTimeout: reader.duration(envNATSConnectTimeout, defaultConnectTimeout, minConnectTimeout, maxConnectTimeout),
 		Instance:       reader.instance(envInstance, hostname),
 		WriteProbe:     reader.probeMode(envNATSWriteProbe),
+		InboxPrefix:    parsedEnv(reader, envNATSInboxPrefix, "", natsjs.ParseInboxPrefix),
+		APIPrefix:      parsedEnv(reader, envDirectoryAPIPrefix, natsjs.LocalAPIPrefix, tokens.ParseAPIPrefix),
 	}
 	return cfg, errors.Join(reader.errs...)
+}
+
+func requireRolePrefixes(lookup lookupFunc, credsFile string) error {
+	if credsFile == "" {
+		return nil
+	}
+	reader := newEnvReader(lookup)
+	for _, name := range []string{envNATSInboxPrefix, envDirectoryAPIPrefix} {
+		if _, set := lookup(name); !set {
+			reader.require(name)
+		}
+	}
+	return errors.Join(reader.errs...)
 }
 
 func loadStreams(lookup lookupFunc) (natsjs.Topology, error) {
@@ -132,6 +152,7 @@ func (c *natsConfig) connOptions(logger *slog.Logger) *natsjs.ConnOptions {
 		Name:           c.Instance,
 		ConnectTimeout: c.ConnectTimeout,
 		DrainTimeout:   natsDrainTimeout,
+		InboxPrefix:    c.InboxPrefix,
 		Logger:         logger,
 		Clock:          clock.System{},
 	}
@@ -248,6 +269,23 @@ func (r *envReader) probeMode(name string) probeMode {
 		return probeEnforce
 	}
 	return chosen
+}
+
+func parsedEnv[T any](
+	r *envReader,
+	name string,
+	fallback T,
+	parse func(string) (T, error),
+) T {
+	raw, set := r.value(name)
+	if !set {
+		return fallback
+	}
+	parsed, err := parse(raw)
+	if err != nil {
+		r.fail(name, err)
+	}
+	return parsed
 }
 
 func probeModes() map[string]probeMode {

@@ -23,6 +23,15 @@ func commands() map[string]command {
 			run:       tokensCommand,
 			arguments: true,
 		},
+		commandIdle: {
+			run: withoutProcess(idleCommand),
+		},
+	}
+}
+
+func withoutProcess(run func() int) func(*process) int {
+	return func(_ *process) int {
+		return run()
 	}
 }
 

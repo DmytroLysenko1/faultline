@@ -1,6 +1,7 @@
 package natsjs
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -48,6 +49,8 @@ type ConnOptions struct {
 	DrainTimeout   time.Duration
 	Logger         *slog.Logger
 	Clock          clock
+	Reprobe        chan<- *Link
+	InboxPrefix    string
 }
 
 type clock interface {
@@ -90,6 +93,7 @@ func (o *ConnOptions) checkTimeouts() error {
 }
 
 type Link struct {
+	Role                 string
 	NATS                 *nats.Conn
 	Closed               <-chan struct{}
 	Violations           *Violations
@@ -222,13 +226,21 @@ func (c *Conn) Close(ctx context.Context) error {
 	}
 	c.Feed.NATS.Close()
 	c.Control.NATS.Close()
-	for _, link := range []*Link{c.Publish, c.Feed, c.Control} {
+	for _, link := range c.Links() {
 		if err := awaitClosed(ctx, link); err != nil {
 			c.Publish.NATS.Close()
 			return err
 		}
 	}
 	return nil
+}
+
+func (c *Conn) Links() []*Link {
+	return []*Link{
+		c.Publish,
+		c.Feed,
+		c.Control,
+	}
 }
 
 func awaitClosed(ctx context.Context, link *Link) error {
@@ -250,18 +262,25 @@ func connect(ctx context.Context, options *ConnOptions, role string) (*Link, err
 	if err != nil {
 		return nil, fmt.Errorf("connect %s: %w", role, err)
 	}
-	closed := make(chan struct{})
-	link := &Link{
-		Closed:     closed,
-		Violations: &Violations{},
-	}
-	settings := append(baseOptions(options, role, timeout), handlers(loggerOf(options), options.Clock, role, link, closed)...)
+	link, closed := newLink(role, options.InboxPrefix)
+	settings := append(baseOptions(options, role, timeout), handlers(options, link, closed)...)
 	nc, err := connectWith(ctx, strings.Join(options.URLs, ","), settings)
 	if err != nil {
 		return nil, fmt.Errorf("connect %s: %w", role, err)
 	}
 	link.NATS = nc
 	return link, nil
+}
+
+func newLink(role, inboxPrefix string) (*Link, chan struct{}) {
+	closed := make(chan struct{})
+	return &Link{
+		Role:   role,
+		Closed: closed,
+		Violations: &Violations{
+			inboxPrefix: cmp.Or(inboxPrefix, defaultInboxPrefix),
+		},
+	}, closed
 }
 
 type dialed struct {
@@ -309,41 +328,77 @@ func serveTimeout(ctx context.Context, options *ConnOptions) (time.Duration, err
 }
 
 func baseOptions(options *ConnOptions, role string, timeout time.Duration) []nats.Option {
-	settings := []nats.Option{
+	required := []nats.Option{
 		nats.Name(options.Name + "-" + role),
 		nats.ReconnectBufSize(noReconnectBuffer),
 		nats.MaxReconnects(reconnectForever),
 		nats.Timeout(timeout),
 		nats.DrainTimeout(options.DrainTimeout),
 	}
+	return slices.Concat(required, optionalSettings(options))
+}
+
+func optionalSettings(options *ConnOptions) []nats.Option {
+	var settings []nats.Option
 	if options.CredsFile != "" {
 		settings = append(settings, nats.UserCredentials(options.CredsFile))
 	}
 	if options.TLSCAFile != "" {
 		settings = append(settings, nats.RootCAs(options.TLSCAFile))
 	}
+	if options.InboxPrefix != "" {
+		settings = append(settings, nats.CustomInboxPrefix(options.InboxPrefix))
+	}
 	return settings
 }
 
-func handlers(logger *slog.Logger, clock clock, role string, link *Link, closed chan<- struct{}) []nats.Option {
-	return []nats.Option{
-		nats.DisconnectErrHandler(func(_ *nats.Conn, err error) {
-			if err == nil {
-				return
-			}
-			link.Disconnects.Add(1)
-			logger.Warn("nats.disconnected", "connection", role, "error", err)
-		}),
-		nats.ReconnectHandler(func(nc *nats.Conn) {
-			link.Reconnects.Add(1)
-			logger.Info("nats.reconnected", "connection", role, "url", nc.ConnectedUrlRedacted())
-		}),
-		nats.ErrorHandler(newAsyncLog(logger, clock, role, link).handle),
-		nats.ClosedHandler(func(*nats.Conn) {
-			logger.Info("nats.closed", "connection", role)
-			close(closed)
-		}),
+type linkEvents struct {
+	link    *Link
+	logger  *slog.Logger
+	reprobe chan<- *Link
+	closed  chan<- struct{}
+}
+
+func handlers(options *ConnOptions, link *Link, closed chan<- struct{}) []nats.Option {
+	events := &linkEvents{
+		link:    link,
+		logger:  loggerOf(options),
+		reprobe: options.Reprobe,
+		closed:  closed,
 	}
+	return []nats.Option{
+		nats.DisconnectErrHandler(events.disconnected),
+		nats.ReconnectHandler(events.reconnected),
+		nats.ErrorHandler(newAsyncLog(events.logger, options.Clock, link.Role, link).handle),
+		nats.ClosedHandler(events.connClosed),
+	}
+}
+
+func (e *linkEvents) disconnected(_ *nats.Conn, err error) {
+	if err == nil {
+		return
+	}
+	e.link.Disconnects.Add(1)
+	e.logger.Warn("nats.disconnected", "connection", e.link.Role, "error", err)
+}
+
+func (e *linkEvents) reconnected(nc *nats.Conn) {
+	e.link.Violations.forgetInboxDenial()
+	e.link.Reconnects.Add(1)
+	e.askReprobe()
+	e.logger.Info("nats.reconnected", "connection", e.link.Role, "url", nc.ConnectedUrlRedacted())
+}
+
+func (e *linkEvents) askReprobe() {
+	select {
+	case e.reprobe <- e.link:
+	default:
+	}
+}
+
+func (e *linkEvents) connClosed(_ *nats.Conn) {
+	e.logger.Info("nats.closed", "connection", e.link.Role)
+	close(e.closed)
 }
 
 type asyncClass struct {

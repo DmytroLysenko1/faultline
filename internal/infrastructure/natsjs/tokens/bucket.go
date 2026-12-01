@@ -69,7 +69,7 @@ func create(ctx context.Context, js jetstream.JetStream, replicas int) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("create stream %s: %w", streamName, err)
+		return fmt.Errorf("create stream %s: %w", StreamName, err)
 	}
 	return nil
 }
@@ -87,7 +87,7 @@ func reconcile(ctx context.Context, js jetstream.JetStream, actual *jetstream.St
 		return err
 	})
 	if err != nil {
-		return fmt.Errorf("update stream %s: %w", streamName, errors.Join(ErrNeedsRecreate, err))
+		return fmt.Errorf("update stream %s: %w", StreamName, errors.Join(ErrNeedsRecreate, err))
 	}
 	return readBack(ctx, js)
 }
@@ -124,7 +124,7 @@ func copyFields(target, source reflect.Value, names []string) {
 func readConfig(ctx context.Context, js jetstream.JetStream) (*jetstream.StreamConfig, error) {
 	var config *jetstream.StreamConfig
 	err := retrying(ctx, func(attempt context.Context) error {
-		stream, err := js.Stream(attempt, streamName)
+		stream, err := js.Stream(attempt, StreamName)
 		if err != nil {
 			return err
 		}
@@ -132,10 +132,10 @@ func readConfig(ctx context.Context, js jetstream.JetStream) (*jetstream.StreamC
 		return nil
 	})
 	if natsjs.HasCode(err, jetstream.JSErrCodeStreamNotFound) {
-		return nil, fmt.Errorf("stream %s: %w", streamName, ErrBucketMissing)
+		return nil, fmt.Errorf("stream %s: %w", StreamName, ErrBucketMissing)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read stream %s: %w", streamName, err)
+		return nil, fmt.Errorf("read stream %s: %w", StreamName, err)
 	}
 	return config, nil
 }

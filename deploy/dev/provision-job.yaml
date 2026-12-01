@@ -1,0 +1,68 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: faultline-provision
+  namespace: faultline
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: faultline-provision
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: provision
+          image: faultline:dev
+          imagePullPolicy: Never
+          command:
+            - /faultline
+            - provision
+          env:
+            - name: NATS_URL
+              value: nats://nats:4222
+            - name: NATS_CREDS_FILE
+              value: /creds/provisioner.creds
+            - name: NATS_INBOX_PREFIX
+              value: _INBOX.provisioner
+            - name: TOKENS_API_PREFIX
+              value: "$JS.TOKENS."
+          envFrom:
+            - configMapRef:
+                name: faultline-topology
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: spool
+              mountPath: /spool
+            - name: creds
+              mountPath: /creds
+              readOnly: true
+      volumes:
+        - name: creds
+          secret:
+            secretName: faultline-provisioner-creds
+            defaultMode: 0400
+        - name: spool
+          emptyDir:
+            sizeLimit: 64Mi

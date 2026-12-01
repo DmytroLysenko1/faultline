@@ -23,6 +23,8 @@ type Sample struct {
 	BucketDrift        bool
 	EpochChanges       uint64
 	MassRevokes        uint64
+	WriteNotDenied     bool
+	WriteProbeStale    bool
 }
 
 type Thresholds struct {

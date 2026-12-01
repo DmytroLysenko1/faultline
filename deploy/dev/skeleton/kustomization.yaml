@@ -7,6 +7,7 @@ labels:
     includeSelectors: true
 resources:
   - namespace.yaml
+  - topology.yaml
   - nats.yaml
   - deployment.yaml
   - service.yaml

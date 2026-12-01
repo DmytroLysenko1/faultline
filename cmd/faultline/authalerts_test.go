@@ -32,6 +32,8 @@ const (
 	driftAlertEvent     = "auth.token_bucket_drift"
 	epochAlertEvent     = "auth.token_epoch_changed"
 	massAlertEvent      = "auth.token_mass_revoke"
+	writeNotDeniedAlert = "nats.write_not_denied"
+	writeStaleAlert     = "nats.write_probe_stale"
 )
 
 type shiftedClock struct {
@@ -197,4 +199,26 @@ func purgeTokenBucket(t *testing.T, js jetstream.JetStream) {
 	if err := stream.Purge(t.Context()); err != nil {
 		t.Fatalf("Purge: %v", err)
 	}
+}
+
+func TestAnOpenWriteRaisesTheWriteAlert(t *testing.T) {
+	cluster := natsjstest.Start(t, singleNATSNode)
+	ensureStreams(t, cluster.URLs()...)
+	grantTestToken(t, defaultTenant, cluster.URLs()...)
+	logs := &logBuffer{}
+	setup, _, _ := ingesterOn(t, cluster.URLs())
+	notify, done, life := tunedIngester(t, setup, logs, quickDirectory)
+	eventually(t, "serving", life.Served)
+	eventually(t, "a stats report", func() bool {
+		return len(logs.all(t, eventPipelineStats)) > 0
+	})
+
+	notify.send()
+	assertCode(t, <-done, exitOK, logs)
+	final := logs.all(t, eventPipelineStats)
+	alerts, _ := final[len(final)-1]["alerts"].(map[string]any)
+	assertDiff(t, "write alerts of the final report", map[string]any{
+		writeNotDeniedAlert: true,
+		writeStaleAlert:     false,
+	}, lo.PickByKeys(alerts, []string{writeNotDeniedAlert, writeStaleAlert}))
 }

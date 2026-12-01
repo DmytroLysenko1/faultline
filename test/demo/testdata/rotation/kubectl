@@ -24,6 +24,10 @@ create() {
 		echo "namespace $2"
 		return
 	fi
+	if [[ "$1 $2" == "-f -" ]]; then
+		create_pod
+		return
+	fi
 	[[ "$1 $2" == "secret generic" && "$4" == --from-file=*=/dev/stdin ]] || {
 		echo "stub: unexpected create $*" >&2
 		exit 3
@@ -138,11 +142,6 @@ revoke() {
 }
 
 tokens() {
-	[[ "$1 $2 $3 $4" == "deploy/faultline -- /faultline tokens" ]] || {
-		echo "stub: unexpected exec $*" >&2
-		exit 3
-	}
-	shift 4
 	local action="$1"
 	shift
 	case "$action" in
@@ -152,6 +151,50 @@ tokens() {
 	revoke) revoke "$@" ;;
 	*) echo "stub: unexpected tokens $action" >&2 && exit 3 ;;
 	esac
+}
+
+create_pod() {
+	local manifest name command_line
+	manifest="$(cat)"
+	injected pod_create
+	name="$(jq -r '.metadata.name' <<<"$manifest")"
+	command_line="$(jq -r '.spec.containers[0].command | join(" ")' <<<"$manifest")"
+	[[ "$command_line" == "/faultline idle" ]] || {
+		echo "stub: unexpected pod command $command_line" >&2
+		exit 3
+	}
+	printf '%s\n' "$manifest" >"$state/pod-manifest.json"
+	echo "$name" >>"$state/pods-created"
+	echo "pod/$name created"
+}
+
+exec_tokens() {
+	local pod="$1"
+	[[ "$2 $3 $4 $5 $6" == "-c tokens -- /faultline tokens" ]] || {
+		echo "stub: unexpected exec ${*:2}" >&2
+		exit 3
+	}
+	grep -qx "$pod" "$state/pods-created" || {
+		echo "Error from server (NotFound): pods \"$pod\" not found" >&2
+		exit 1
+	}
+	tokens "${@:7}"
+}
+
+delete_pod() {
+	[[ "$1" == pod ]] || {
+		echo "stub: unexpected delete $*" >&2
+		exit 3
+	}
+	echo "$2" >>"$state/pods-deleted"
+}
+
+wait_for() {
+	if [[ "$*" == *" pod/"* ]]; then
+		injected pod_ready
+		return
+	fi
+	injected demo_wait
 }
 
 rollout() {
@@ -183,8 +226,9 @@ create) create "$@" ;;
 annotate) annotate "$@" ;;
 apply) apply "$@" ;;
 get) get_annotation "$@" ;;
-exec) tokens "$@" ;;
+exec) exec_tokens "$@" ;;
+delete) delete_pod "$@" ;;
 rollout) rollout "$@" ;;
-wait) injected demo_wait ;;
+wait) wait_for "$@" ;;
 *) echo "stub: unexpected kubectl $command $*" >&2 && exit 3 ;;
 esac

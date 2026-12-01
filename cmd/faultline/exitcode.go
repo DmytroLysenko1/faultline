@@ -25,6 +25,10 @@ const (
 	hintTopologyDrift  = "run faultline provision; immutable fields — runbook streams: changing partitions or replicas"
 )
 
+type leaseSource interface {
+	sourceName() string
+}
+
 type observed struct {
 	err    error
 	stage  string
@@ -48,7 +52,7 @@ type exitRule struct {
 }
 
 func exitRules() []exitRule {
-	return []exitRule{
+	return slices.Concat([]exitRule{
 		{
 			applies: leaseLost,
 			outcome: leaseOutcome,
@@ -61,14 +65,7 @@ func exitRules() []exitRule {
 			applies: unitExited,
 			outcome: unitOutcome,
 		},
-		{
-			applies: writeNotDenied,
-			outcome: writeNotDeniedOutcome,
-		},
-		{
-			applies: writeProbeUnresolved,
-			outcome: writeProbeUnresolvedOutcome,
-		},
+	}, probeExitRules(), []exitRule{
 		{
 			applies: startFailed,
 			outcome: startFailureOutcome,
@@ -77,7 +74,7 @@ func exitRules() []exitRule {
 			applies: stoppedBySignal,
 			outcome: signalOutcome,
 		},
-	}
+	})
 }
 
 func outcomeOf(seen *observed) exitOutcome {
@@ -309,10 +306,6 @@ func leaseAttrs(stage, partition string, loss error) []slog.Attr {
 		slog.String("partition", partition),
 		slog.Any("error", loss),
 	}
-}
-
-type leaseSource interface {
-	sourceName() string
 }
 
 func (e *stageError) sourceName() string {

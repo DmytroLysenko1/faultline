@@ -12,14 +12,16 @@ import (
 
 	"github.com/samber/lo"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
-	layerConn     = "conn"
-	componentConn = "conn"
-	stageConnDial = "conn/dial"
+	layerConn           = "conn"
+	componentConn       = "conn"
+	componentWriteProbe = "write_probe"
+	stageConnDial       = "conn/dial"
 
 	eventNATSUnreachable = "nats.unreachable"
 	eventStillWaiting    = "lifecycle.still_waiting"
@@ -29,6 +31,7 @@ const (
 	waitReportPeriod   = 30 * time.Second
 	connectionsPerDial = 3
 	connectionsHeap    = mib
+	reprobeQueue       = 3
 )
 
 var errConnectionClosed = errors.New("nats connection closed outside its stop")
@@ -38,31 +41,53 @@ type phaseLog interface {
 }
 
 type connUnit struct {
-	options   *natsjs.ConnOptions
-	probeMode probeMode
-	phases    phaseLog
-	logger    *slog.Logger
-	clock     wallClock
-	conn      *natsjs.Conn
-	stopping  chan struct{}
-	claimed   atomic.Bool
+	options     *natsjs.ConnOptions
+	probeMode   probeMode
+	apiPrefix   natsjs.APIPrefix
+	phases      phaseLog
+	logger      *slog.Logger
+	clock       wallClock
+	conn        *natsjs.Conn
+	stopping    chan struct{}
+	claimed     atomic.Bool
+	reprobe     chan *natsjs.Link
+	cancelProbe context.CancelFunc
+	sup         unitSupervisor
 }
 
 func connLayer(cfg *natsConfig, phases phaseLog, logger *slog.Logger) (layer, *connUnit) {
-	connector := &connUnit{
-		options:   cfg.connOptions(logger),
+	connector := newConnUnit(cfg, phases, logger)
+	unitLayer := connector.asLayer()
+	return unitLayer, connector
+}
+
+func newConnUnit(cfg *natsConfig, phases phaseLog, logger *slog.Logger) *connUnit {
+	reprobe := make(chan *natsjs.Link, reprobeQueue)
+	options := cfg.connOptions(logger)
+	options.Reprobe = reprobe
+	return &connUnit{
+		options:   options,
 		probeMode: cfg.WriteProbe,
+		apiPrefix: cfg.APIPrefix,
 		phases:    phases,
 		logger:    logger,
 		clock:     clock.System{},
+		reprobe:   reprobe,
 	}
+}
+
+func (u *connUnit) asLayer() layer {
 	return layer{
-		name:          layerConn,
-		unit:          connector,
-		components:    []string{componentConn},
+		name: layerConn,
+		unit: u,
+		components: []string{
+			componentConn,
+			componentWriteProbe,
+		},
 		stopBudget:    connCloseBudget,
+		sample:        u.sample,
 		contributions: connContributions(),
-	}, connector
+	}
 }
 
 func connContributions(heldWriteBuffers ...int64) []contribution {
@@ -83,13 +108,44 @@ func (u *connUnit) start(ctx context.Context, sup unitSupervisor) error {
 			err:   err,
 		}
 	}
-	u.conn = conn
-	u.stopping = make(chan struct{})
+	probeCtx := u.attach(ctx, conn, sup)
 	if err := u.probeAll(ctx); err != nil {
 		return err
 	}
 	sup.spawn(componentConn, u.watch)
+	sup.spawn(componentWriteProbe, u.guardWrites(probeCtx))
 	return nil
+}
+
+func (u *connUnit) attach(ctx context.Context, conn *natsjs.Conn, sup unitSupervisor) context.Context {
+	u.conn = conn
+	u.stopping = make(chan struct{})
+	probeCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	u.cancelProbe = cancel
+	u.sup = sup
+	return probeCtx
+}
+
+func (u *connUnit) guardWrites(probeCtx context.Context) func() error {
+	guard := &natsjs.WriteGuard{
+		Period:  natsjs.ProbePeriod,
+		Reprobe: u.reprobe,
+		Probe:   u.guardLink,
+	}
+	return func() error {
+		guard.Run(probeCtx, u.conn.Links())
+		return nil
+	}
+}
+
+func (u *connUnit) sample(_ context.Context, sample *selfalert.Sample) {
+	links := u.conn.Links()
+	sample.WriteNotDenied = lo.SomeBy(links, func(link *natsjs.Link) bool {
+		return link.WriteNotDenied.Load() > 0
+	})
+	sample.WriteProbeStale = lo.SomeBy(links, func(link *natsjs.Link) bool {
+		return link.UnresolvedStreak.Load() >= natsjs.StaleStreak
+	})
 }
 
 func (u *connUnit) watch() error {
@@ -143,9 +199,11 @@ func (u *connUnit) stop(ctx context.Context) error {
 	if u.conn == nil {
 		return nil
 	}
+	u.cancelProbe()
+	_, probeErr := u.sup.wait(ctx, componentWriteProbe)
 	closed := u.claimClosedBefore()
 	close(u.stopping)
-	err := u.conn.Close(ctx)
+	err := errors.Join(probeErr, u.conn.Close(ctx))
 	if closed == nil {
 		return err
 	}

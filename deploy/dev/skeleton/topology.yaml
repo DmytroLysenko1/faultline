@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: faultline-topology
+data:
+  PARTITIONS: "1"
+  STREAM_MAX_BYTES: 2GiB
+  CHECKPOINT_DIR: /spool
+  SKETCH_MAX_ENTRIES: "2097152"
+  TOMBSTONE_TTL: 15s
+  PAIRING_MAX_PENDING: "100000"

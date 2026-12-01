@@ -126,6 +126,8 @@ func credsValues(t *testing.T, url, instance string, extra map[string]string) ma
 	values[envNATSURL] = url
 	values[envInstance] = instance
 	values[envNATSCredsFile] = writeCreds(t)
+	values[envNATSInboxPrefix] = natsjs.RoleInboxPrefix(commandProcessor)
+	values[envDirectoryAPIPrefix] = string(natsjs.LocalAPIPrefix)
 	return values
 }
 
@@ -261,6 +263,30 @@ func TestProvisionWithRoleCredsExitsWithTwo(t *testing.T) {
 		created = append(created, name)
 	}
 	assertDiff(t, "streams created", []string(nil), created)
+}
+
+func TestProvisionWithAnInboxPrefixTheCredsDoNotAllowExitsWithTwo(t *testing.T) {
+	url := startDenying(t, nil).URLs()[0]
+	logs := &logBuffer{}
+
+	code := provisionWithin(&process{
+		Args:     []string{provisionArg},
+		Lookup:   environment(credsValues(t, url, testInstance, nil)),
+		Stderr:   logs,
+		Hostname: podHostname,
+	}, provisionBudget)
+
+	if code != exitConfig {
+		t.Errorf("exit = %d, want %d:\n%s", code, exitConfig, logs.String())
+	}
+	assertDiff(t, "denials", []map[string]any{
+		{
+			"level":  "ERROR",
+			"prefix": "_INBOX.processor",
+			"hint": "NATS_INBOX_PREFIX is outside the sub.allow of the creds or under their sub.deny; " +
+				"take the value from the generator output",
+		},
+	}, picked(logs.all(t, "nats.inbox_prefix_denied"), "level", "prefix", "hint"))
 }
 
 func TestProvisionLeavesNothingForAStrictVerify(t *testing.T) {
@@ -928,7 +954,7 @@ func TestProvisionExitsTwoOnADriftAndReportsATimeoutOnlyForACallItsBudgetCut(t *
 			logs := &logBuffer{}
 			var stderr bytes.Buffer
 
-			code := provisionFailure(ctx, &stderr, testLogger(logs), timedOut(ctx, tt.args.err))
+			code := provisionFailure(ctx, &stderr, testLogger(logs), timedOut(ctx, tt.args.err), "")
 
 			got := want{
 				code:  code,
@@ -1036,7 +1062,7 @@ func TestProvisionExitsWithOneWhenTheProbeCannotAnswer(t *testing.T) {
 	var stderr bytes.Buffer
 
 	err = checkProvisioner(t.Context(), conn)
-	code := provisionFailure(t.Context(), &stderr, testLogger(logs), err)
+	code := provisionFailure(t.Context(), &stderr, testLogger(logs), err, "")
 
 	if code != unknownExit {
 		t.Errorf("exit = %d, want %d for a probe that got no answer: %v", code, unknownExit, err)

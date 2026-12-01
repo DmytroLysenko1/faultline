@@ -66,12 +66,19 @@ spec:
             - name: config
               mountPath: /etc/nats
               readOnly: true
+            - name: accounts
+              mountPath: /etc/nats/accounts
+              readOnly: true
             - name: store
               mountPath: /data
       volumes:
         - name: config
           configMap:
             name: nats-config
+        - name: accounts
+          secret:
+            secretName: nats-accounts
+            defaultMode: 0400
         - name: store
           persistentVolumeClaim:
             claimName: nats-store

@@ -18,6 +18,8 @@ const (
 	AuthBucketDrift         = "auth.token_bucket_drift"
 	AuthEpochChanged        = "auth.token_epoch_changed"
 	AuthMassRevoke          = "auth.token_mass_revoke"
+	NATSWriteNotDenied      = "nats.write_not_denied"
+	NATSWriteProbeStale     = "nats.write_probe_stale"
 
 	minOffered      = 1_000
 	raiseRatio      = 0.01
@@ -57,7 +59,7 @@ type rule struct {
 }
 
 func rules() []rule {
-	return slices.Concat(ratioRules(), stateRules(), authRules())
+	return slices.Concat(ratioRules(), stateRules(), authRules(), natsRules())
 }
 
 func ratioRules() []rule {

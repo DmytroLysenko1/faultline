@@ -24,6 +24,11 @@ poll_rounds=30
 stats_wait_seconds=35
 work=tmp/demo
 graph="$work/graph.json"
+accounts="$work/accounts"
+provision_job=faultline-provision
+provision_poll_seconds=2
+provision_polls=60
+accounts_regenerated=""
 faultctl=tmp/bin/faultctl
 democheck=tmp/bin/democheck
 token_secret=ingest-token
@@ -53,18 +58,76 @@ build_tools() {
 	go build -o "$democheck" ./hack/democheck
 }
 
+generate_accounts() {
+	if [[ -f "$accounts/nats-accounts.conf" ]]; then
+		log "reusing the NATS accounts in $accounts"
+		return
+	fi
+	log "generating the NATS accounts and creds into $accounts"
+	go run ./hack/natsaccounts -out "$accounts" >"$work/accounts.env"
+	accounts_regenerated=yes
+}
+
+apply_secret() {
+	local name="$1" file="$2"
+	kubectl --context "$context" -n faultline create secret generic "$name" \
+		--from-file="$(basename "$file")=$file" --dry-run=client -o yaml |
+		kubectl --context "$context" apply -f - >/dev/null
+}
+
+apply_secrets() {
+	kubectl --context "$context" create namespace faultline --dry-run=client -o yaml |
+		kubectl --context "$context" apply -f - >/dev/null
+	apply_secret nats-accounts "$accounts/nats-accounts.conf"
+	apply_secret faultline-creds "$accounts/all.creds"
+	apply_secret faultline-provisioner-creds "$accounts/provisioner.creds"
+	apply_secret faultline-tokens-creds "$accounts/tokens.creds"
+}
+
+provision_streams() {
+	log "provisioning the streams and buckets under the provisioner creds"
+	kubectl --context "$context" -n faultline delete job "$provision_job" --ignore-not-found >/dev/null
+	kubectl --context "$context" apply -f deploy/dev/provision-job.yaml >/dev/null
+	for _ in $(seq "$provision_polls"); do
+		case " $(provision_outcome) " in
+		*" Complete "*) return ;;
+		*" Failed "*) break ;;
+		esac
+		sleep "$provision_poll_seconds"
+	done
+	kubectl --context "$context" -n faultline logs "job/$provision_job" >&2 || true
+	fail "faultline provision did not complete"
+}
+
+provision_outcome() {
+	kubectl --context "$context" -n faultline get "job/$provision_job" \
+		-o 'jsonpath={.status.conditions[?(@.status=="True")].type}'
+}
+
+reload_accounts() {
+	if [[ -z "$accounts_regenerated" ]]; then
+		return
+	fi
+	log "restarting NATS to load the regenerated accounts"
+	kubectl --context "$context" -n faultline rollout restart deployment/nats
+}
+
 deploy_faultline() {
 	log "building image faultline:dev and loading it into $cluster"
 	make --no-print-directory image kind-load
+	generate_accounts
+	apply_secrets
 	kubectl --context "$context" apply -k deploy/dev/skeleton
+	reload_accounts
 	kubectl --context "$context" -n faultline rollout status deployment/nats --timeout=2m
+	provision_streams
 	kubectl --context "$context" -n faultline rollout restart deployment/faultline
 	init_tokens
 	kubectl --context "$context" -n faultline rollout status deployment/faultline --timeout=3m
 }
 
 faultline_tokens() {
-	kubectl --context "$context" -n faultline exec deploy/faultline -- /faultline tokens "$@"
+	hack/faultline-tokens.sh "$@"
 }
 
 init_failed_for_good() {
