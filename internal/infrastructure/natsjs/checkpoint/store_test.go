@@ -91,6 +91,7 @@ func startLive(t *testing.T, nodes int) *live {
 
 func liveOptions(replicas int) *checkpoint.Options {
 	return &checkpoint.Options{
+		Clock: clock.System{},
 		Topology: natsjs.Topology{
 			Partitions:           1,
 			Replicas:             replicas,
@@ -254,6 +255,17 @@ func TestOpenCreatesBucketsOnlyTheLeaderAnswersFor(t *testing.T) {
 		if diff := cmp.Diff(want, got); diff != "" {
 			t.Errorf("%s config (-want +got):\n%s", name, diff)
 		}
+	}
+}
+
+func TestAStoreWithoutAClockIsRefused(t *testing.T) {
+	l := startLive(t, singleNode)
+	l.options.Clock = nil
+
+	store, _, err := checkpoint.Open(t.Context(), l.conn, natsjstest.Held{}, l.options)
+
+	if !errors.Is(err, checkpoint.ErrInvalidOptions) || store != nil {
+		t.Fatalf("Open = %v, %v; want ErrInvalidOptions and no store", store, err)
 	}
 }
 

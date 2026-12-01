@@ -10,14 +10,14 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/samber/lo"
-
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -297,8 +297,8 @@ func TestPartitionOptionsFollowTheConfig(t *testing.T) {
 	assertDiff(t, "bucket of ten bytes", int64(44), bucketBytes(10))
 	assertDiff(t, "bucket rounds up", int64(5), bucketBytes(1))
 	assertDiff(t, "checkpoint epoch", uint64(9), stored.Epoch)
-	assertDiff(t, "feed epoch", uint64(9), feedOptions(cfg, 9).Epoch)
-	assertDiff(t, "feed idle", testIdleAfter, feedOptions(cfg, 9).IdleAfter)
+	assertDiff(t, "feed epoch", uint64(9), feedOptions(cfg, 9, clock.System{}).Epoch)
+	assertDiff(t, "feed idle", testIdleAfter, feedOptions(cfg, 9, clock.System{}).IdleAfter)
 	if err := stored.Validate(); err != nil {
 		t.Errorf("checkpoint options: %v", err)
 	}

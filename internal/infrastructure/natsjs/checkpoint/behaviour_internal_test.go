@@ -16,6 +16,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 )
 
 const failedLatestWithin = 3 * time.Second
@@ -299,7 +300,9 @@ func TestStakingSweepsOnlyWhatNoHolderCanStillNeed(t *testing.T) {
 				t.Fatalf("publish orphan: %v", err)
 			}
 			published := w.lastTime(t, orphan)
-			w.store.now = func() time.Time { return published.Add(w.options.orphanAge() + tt.later) }
+			w.store.clock = clocktest.Fixed{
+				At: published.Add(w.options.orphanAge() + tt.later),
+			}
 
 			if _, err := w.store.Stake(t.Context()); err != nil {
 				t.Fatalf("Stake: %v", err)

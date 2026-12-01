@@ -21,6 +21,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const natsResetPendingAcks = "github.com/nats-io/nats.go/jetstream.(*jetStream).resetPendingAcksOnReconnect"
@@ -83,6 +84,7 @@ func headersOf(object *storedObject) nats.Header {
 
 func testOptions() *Options {
 	return &Options{
+		Clock: wallclock.System{},
 		Topology: natsjs.Topology{
 			Partitions:           testPartitions,
 			Replicas:             testReplicas,
@@ -200,7 +202,7 @@ func startWorldWith(t *testing.T, options *Options, window time.Duration) *world
 	if err != nil {
 		t.Fatalf("operator objects: %v", err)
 	}
-	w.store = newStore(options, w.lease, &bound, time.Now)
+	w.store = newStore(options, w.lease, &bound)
 	return w
 }
 

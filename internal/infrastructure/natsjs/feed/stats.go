@@ -119,6 +119,7 @@ func (s *Stats) CaughtUp() bool {
 }
 
 type counters struct {
+	clock            clock
 	reads            atomic.Uint64
 	delivered        atomic.Uint64
 	heartbeats       atomic.Uint64
@@ -153,7 +154,7 @@ func (c *counters) deadLettered() {
 
 func (c *counters) stalled(class DeadLetterClass) {
 	c.noteDeadLetterError(class)
-	c.stalledSince.CompareAndSwap(0, time.Now().UnixNano())
+	c.stalledSince.CompareAndSwap(0, c.clock.Now().UnixNano())
 }
 
 func (c *counters) unstalled() {
@@ -229,5 +230,5 @@ func (c *counters) lag() time.Duration {
 	if stamped == 0 || c.pending.Load() == 0 && c.held.Load() == 0 {
 		return 0
 	}
-	return max(time.Since(time.Unix(0, stamped)), 0)
+	return max(c.clock.Now().Sub(time.Unix(0, stamped)), 0)
 }

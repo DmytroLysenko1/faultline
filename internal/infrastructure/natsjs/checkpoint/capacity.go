@@ -94,7 +94,7 @@ func (u *uploader) roomFor(used uint64, size int64) error {
 }
 
 func (u *uploader) sweepWanted(used uint64, size int64) bool {
-	return !u.stopRequested() && u.schedule.wanted(u.store.now(), u.overflows(used, size))
+	return !u.stopRequested() && u.schedule.wanted(u.store.clock.Now(), u.overflows(used, size))
 }
 
 func (u *uploader) spaceSweep(control context.Context) (bool, error) {
@@ -142,7 +142,7 @@ func (u *uploader) sweepGoesOn() error {
 func (u *uploader) sweepFinished(ctx context.Context, outcome *sweepOutcome, err error) error {
 	err = stopMarked(ctx, err)
 	u.store.stats.sweepEnded(err)
-	u.schedule.swept(outcome, u.store.now(), u.store.options.orphanAge())
+	u.schedule.swept(outcome, u.store.clock.Now(), u.store.options.orphanAge())
 	return sweepCut(err)
 }
 

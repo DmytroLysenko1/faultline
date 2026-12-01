@@ -39,6 +39,10 @@ type keyValue interface {
 	Get(ctx context.Context, key string) (jetstream.KeyValueEntry, error)
 }
 
+type clock interface {
+	Now() time.Time
+}
+
 type deleteAt func(ctx context.Context, key string, revision uint64) error
 
 type Options struct {
@@ -52,7 +56,15 @@ type Options struct {
 	LostAfter      time.Duration
 	Logger         *slog.Logger
 	Mode           natsjs.VerifyMode
+	Clock          clock
 	electionBudget time.Duration
+}
+
+func (o *Options) validateClock() error {
+	if o == nil || o.Clock != nil {
+		return nil
+	}
+	return fmt.Errorf("%w: a clock is required", ErrInvalidOptions)
 }
 
 func (o *Options) validate() error {
@@ -155,7 +167,7 @@ func newLease(store keyValue, deleteKey deleteAt, maxAge time.Duration, options 
 		token:     []byte(options.Instance + tokenSeparator + nonce),
 		options:   *options,
 		maxAge:    maxAge,
-		origin:    time.Now(),
+		origin:    options.Clock.Now(),
 		lost:      lost,
 		markLost: sync.OnceFunc(func() {
 			close(lost)
@@ -176,7 +188,7 @@ func (l *Lease) Stats() Stats {
 }
 
 func (l *Lease) now() time.Duration {
-	return time.Since(l.origin)
+	return l.options.Clock.Now().Sub(l.origin)
 }
 
 func (l *Lease) sinceRenewal() time.Duration {

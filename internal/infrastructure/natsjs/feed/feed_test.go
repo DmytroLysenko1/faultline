@@ -58,6 +58,12 @@ func TestOpenRefusesOptionsItCannotKeep(t *testing.T) {
 		{name: "a pull window below two records", edit: func(o *feed.Options, _ *feed.Start) { o.PullMaxBytes = 8 << 20 }},
 		{name: "a start of another partition", edit: func(_ *feed.Options, s *feed.Start) { s.After.Partition = 1 }},
 		{name: "no idle period", edit: func(o *feed.Options, _ *feed.Start) { o.IdleAfter = 0 }},
+		{
+			name: "no clock",
+			edit: func(o *feed.Options, _ *feed.Start) {
+				o.Clock = nil
+			},
+		},
 		{name: "a checkpoint without its ReceivedAt",
 			edit: func(_ *feed.Options, s *feed.Start) { s.After.Sequence = 5 }},
 	}

@@ -122,7 +122,7 @@ func TestCheckpointsAreUploadedVerifiedCommittedAndRotated(t *testing.T) {
 
 func (w *world) assertLatest(t *testing.T, image []byte, created time.Time) {
 	t.Helper()
-	next := newStore(w.options, w.lease, &w.store.buckets, time.Now)
+	next := newStore(w.options, w.lease, &w.store.buckets)
 	meta, reader, err := next.Latest(t.Context(), testPartition)
 	if err != nil {
 		t.Fatalf("Latest: %v", err)
@@ -637,6 +637,24 @@ func TestAnUploadIsPacedToItsRate(t *testing.T) {
 	atLeast := transfer(int64(len(image)-burstChunks*uploadChunk), pacedRate)
 	if stats.LastUpload < atLeast {
 		t.Errorf("upload took %s, want at least %s at %d bytes/s", stats.LastUpload, atLeast, pacedRate)
+	}
+	w.assertInvariants(t, retention, 0)
+}
+
+func TestAVerifyReportsHowLongItTook(t *testing.T) {
+	w := startWorld(t)
+	w.store.options.VerifyRate = pacedRate
+	sink, retention := w.started(t)
+	image := checkpointImage(t)
+
+	if err := spoolCheckpoint(t, sink, firstPosition, image); err != nil {
+		t.Fatalf("spool: %v", err)
+	}
+
+	stats := w.settled(t, committedThrough(firstPosition))
+	atLeast := transfer(int64(len(image))/2, pacedRate)
+	if stats.LastVerify < atLeast {
+		t.Errorf("verify took %s, want at least %s at %d bytes/s", stats.LastVerify, atLeast, pacedRate)
 	}
 	w.assertInvariants(t, retention, 0)
 }

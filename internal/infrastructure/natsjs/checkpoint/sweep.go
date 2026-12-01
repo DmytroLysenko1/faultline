@@ -261,7 +261,7 @@ func (w *sweeper) sweepOrphan(ctx context.Context, subject string) error {
 		return fmt.Errorf("read orphan %s: %w", subject, err)
 	}
 	mature := last.Time.Add(w.store.options.orphanAge())
-	if !w.store.now().After(mature) {
+	if !w.store.clock.Now().After(mature) {
 		w.outcome.matures(mature)
 		return nil
 	}

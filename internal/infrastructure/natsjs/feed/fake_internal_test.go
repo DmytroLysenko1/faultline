@@ -19,6 +19,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/retry"
 )
 
@@ -51,6 +52,7 @@ func recreated() time.Time {
 
 func testOptions() *Options {
 	return &Options{
+		Clock: wallclock.System{},
 		Topology: natsjs.Topology{
 			Partitions:           1,
 			Replicas:             1,

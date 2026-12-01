@@ -27,6 +27,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -212,12 +213,14 @@ func strictlyVerified(t *testing.T, values map[string]string) strictView {
 	}
 	stores := checkpointOptions(&setup.Partition, 1)
 	stores.Mode = natsjs.VerifyProvisioned
+	stores.Clock = clock.System{}
 	store, checkpointNotes, err := checkpoint.Open(t.Context(), conn, natsjstest.Held{}, stores)
 	if err != nil || store == nil {
 		t.Errorf("provisioned checkpoint.Open: %v", err)
 	}
 	leases := leaseOptions(&setup.Partition, testLogger(&logBuffer{}))
 	leases.Mode = natsjs.VerifyProvisioned
+	leases.Clock = clock.System{}
 	held, leaseNotes, err := lease.Acquire(t.Context(), conn, leases)
 	if err != nil || held == nil {
 		t.Errorf("provisioned lease.Acquire: %v", err)
@@ -740,6 +743,7 @@ func TestProvisionCoversEveryPartition(t *testing.T) {
 		setup.Partition.Partition = partition
 		options := checkpointOptions(&setup.Partition, 1)
 		options.Mode = natsjs.VerifyProvisioned
+		options.Clock = clock.System{}
 		_, notes, err := checkpoint.Open(t.Context(), conn, natsjstest.Held{}, options)
 		if err != nil {
 			t.Errorf("partition %d: provisioned checkpoint.Open after provision: %v", partition, err)

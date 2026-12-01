@@ -15,6 +15,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -43,6 +44,7 @@ func spoolStore(t *testing.T) *Store {
 		t.Fatal(err)
 	}
 	return &Store{
+		clock: wallclock.System{},
 		options: Options{
 			SpoolDir: dir,
 		},
@@ -153,6 +155,7 @@ func TestOnlyOneStopCandidateHoldsASlotAndTheFinalWins(t *testing.T) {
 			dir := t.TempDir()
 			up := &uploader{
 				store: &Store{
+					clock: wallclock.System{},
 					options: Options{
 						SpoolDir: dir,
 					},
@@ -216,7 +219,9 @@ func TestAFinalThePlanSkipsFreesItsSlotAndSpool(t *testing.T) {
 
 func TestOnlyAMetaThisUploadMaySendIsPurged(t *testing.T) {
 	up := &uploader{
-		store: &Store{},
+		store: &Store{
+			clock: wallclock.System{},
+		},
 	}
 	ref := objectRef{
 		Name: leftName,

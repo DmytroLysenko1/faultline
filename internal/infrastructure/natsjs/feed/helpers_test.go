@@ -70,6 +70,7 @@ func topologyOf(replicas int) natsjs.Topology {
 
 func optionsOf(topology natsjs.Topology) *feed.Options {
 	return &feed.Options{
+		Clock:        clock.System{},
 		Topology:     topology,
 		Epoch:        testEpoch,
 		MaxBytes:     feedMaxBytes,

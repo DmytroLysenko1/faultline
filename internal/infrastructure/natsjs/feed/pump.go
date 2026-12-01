@@ -45,6 +45,7 @@ type pump struct {
 	window       window
 	seeded       bool
 	idle         idle
+	clock        clock
 }
 
 func newPump(source *source, start *Start, options *Options, feed *Feed) *pump {
@@ -64,7 +65,8 @@ func newPump(source *source, start *Start, options *Options, feed *Feed) *pump {
 		checked:      source.reader.Consumer(),
 		last:         start.After.Sequence,
 		receivedAt:   start.ReceivedAt,
-		idle:         newIdle(start, options.IdleAfter),
+		idle:         newIdle(start, options.IdleAfter, options.Clock),
+		clock:        options.Clock,
 	}
 }
 
@@ -130,7 +132,7 @@ func (p *pump) confirm(ctx context.Context) error {
 }
 
 func (p *pump) verify(ctx context.Context) error {
-	giveUp := time.Now().Add(identityBudget)
+	giveUp := p.clock.Now().Add(identityBudget)
 	for {
 		again, err := p.verifyOnce(ctx, giveUp)
 		if !again {
@@ -145,7 +147,7 @@ func (p *pump) verifyOnce(ctx context.Context, giveUp time.Time) (bool, error) {
 		return false, settled(ctx, err)
 	}
 	p.counters.identityFailures.Add(1)
-	if time.Now().Add(identityRetryGap).After(giveUp) {
+	if p.clock.Now().Add(identityRetryGap).After(giveUp) {
 		return false, fmt.Errorf("%w: the stream did not answer for %s: %w", ErrConsumerLost, identityBudget, err)
 	}
 	if err := retry.Sleep(ctx, identityRetryGap); err != nil {

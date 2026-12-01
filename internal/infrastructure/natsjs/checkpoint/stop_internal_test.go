@@ -11,6 +11,8 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 )
 
 const (
@@ -59,7 +61,11 @@ func TestAStopCauseIsJoinedOnlyToTheErrorOfItsOwnContext(t *testing.T) {
 }
 
 func TestAFailureIsAStopOnlyWhenTheStopCausedIt(t *testing.T) {
-	up := &uploader{store: &Store{}}
+	up := &uploader{
+		store: &Store{
+			clock: wallclock.System{},
+		},
+	}
 	tests := []struct {
 		name string
 		args error
@@ -91,8 +97,51 @@ func TestAFailureIsAStopOnlyWhenTheStopCausedIt(t *testing.T) {
 
 func stoppingAt(stopAt time.Time) *uploader {
 	return &uploader{
-		store:  &Store{},
+		store: &Store{
+			clock: wallclock.System{},
+		},
 		stopAt: stopAt,
+	}
+}
+
+func TestAStopCallIsRefusedWhenLessThanTheMinimumBudgetIsLeft(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    time.Duration
+		wantErr error
+	}{
+		{
+			name:    "exactly the minimum budget before the edge is enough",
+			args:    minCallBudget,
+			wantErr: nil,
+		},
+		{
+			name:    "a nanosecond less than the minimum budget is refused",
+			args:    minCallBudget - time.Nanosecond,
+			wantErr: errNoTimeLeft,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			now := time.Now()
+			up := &uploader{
+				store: &Store{
+					clock: clocktest.Fixed{
+						At: now,
+					},
+				},
+				stopAt: now.Add(stopMargin + tt.args),
+			}
+
+			_, cancel, err := up.bounded(t.Context(), time.Minute, edgeControl)
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("bounded = %v, want %v", err, tt.wantErr)
+			}
+			if cancel != nil {
+				cancel()
+			}
+		})
 	}
 }
 
@@ -160,7 +209,9 @@ func edgedUploader() (*uploader, context.Context, context.Context, context.Conte
 	upload, cancelUpload := context.WithCancelCause(root)
 	control, cancelControl := context.WithCancelCause(root)
 	return &uploader{
-		store:     &Store{},
+		store: &Store{
+			clock: wallclock.System{},
+		},
 		stopping:  make(chan struct{}),
 		accepting: true,
 		cancels: [edges]func(){
@@ -215,6 +266,7 @@ func TestAStopAfterTheGoroutineLeftArmsNoTimer(t *testing.T) {
 func slotUploader() *uploader {
 	return &uploader{
 		store: &Store{
+			clock: wallclock.System{},
 			lease: &fakeLease{valid: true},
 		},
 		accepting: true,
@@ -291,7 +343,14 @@ func boolCount(value bool) int {
 }
 
 func TestAFeedCommitCutByTheStopIsNoFailure(t *testing.T) {
-	up := &uploader{store: &Store{lease: &fakeLease{valid: true}}}
+	up := &uploader{
+		store: &Store{
+			clock: wallclock.System{},
+			lease: &fakeLease{
+				valid: true,
+			},
+		},
+	}
 	up.retainFailed(fmt.Errorf("commit: %w", errors.Join(context.Canceled, errStopControl)))
 	if stats := up.store.stats.snapshot(testEpoch, testMaxBytes); stats.Failed["commit"] != 0 ||
 		stats.LastFailure != nil {
@@ -327,7 +386,12 @@ func TestOnlyTheRemnantOfOneAttemptAtTheStopSkipsTheList(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			up := &uploader{store: &Store{}, stopping: make(chan struct{})}
+			up := &uploader{
+				store: &Store{
+					clock: wallclock.System{},
+				},
+				stopping: make(chan struct{}),
+			}
 			if tt.stopping {
 				up.stopping = stopping
 			}
@@ -339,7 +403,14 @@ func TestOnlyTheRemnantOfOneAttemptAtTheStopSkipsTheList(t *testing.T) {
 }
 
 func TestTheSpeedsAreTheSlowestKnown(t *testing.T) {
-	up := &uploader{store: &Store{options: Options{UploadRate: 8 * mebibyte}}}
+	up := &uploader{
+		store: &Store{
+			clock: wallclock.System{},
+			options: Options{
+				UploadRate: 8 * mebibyte,
+			},
+		},
+	}
 	before := rates{upload: 8 * mebibyte, verify: verifyFloorRate}
 	if diff := cmp.Diff(before, up.speed(), cmp.AllowUnexported(rates{})); diff != "" {
 		t.Errorf("before any measure (-want +got):\n%s", diff)
@@ -378,7 +449,11 @@ func TestAPreviousNotTakenBackAtTheStopIsCountedNotListed(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			up := &uploader{store: &Store{}}
+			up := &uploader{
+				store: &Store{
+					clock: wallclock.System{},
+				},
+			}
 			up.leftBehind(objectRef{Name: "1-10"}, tt.args)
 			got := want{Pending: len(up.pending), PreviousLeft: up.store.stats.previousLeft.Load()}
 			if diff := cmp.Diff(tt.want, got); diff != "" {

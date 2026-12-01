@@ -449,10 +449,6 @@ linters:
         linters:
           - forbidigo
         text: inject a clock
-      - path: ^internal/(infrastructure/natsjs/(checkpoint/(reconcile|stop|store|upload)\.go|feed/(idle|pump|stats)\.go|lease/lease\.go))$
-        linters:
-          - forbidigo
-        text: inject a clock
       - path-except: cmd/faultline/
         linters:
           - forbidigo

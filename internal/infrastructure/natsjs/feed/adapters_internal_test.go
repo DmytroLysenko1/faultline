@@ -12,7 +12,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
-	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -42,7 +42,7 @@ func ensured(t *testing.T) (*natsjstest.Cluster, *Options) {
 		Name:           t.Name(),
 		ConnectTimeout: time.Second,
 		DrainTimeout:   time.Second,
-		Clock:          clock.System{},
+		Clock:          wallclock.System{},
 	})
 	if err != nil {
 		t.Fatalf("Dial: %v", err)

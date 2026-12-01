@@ -11,6 +11,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 )
 
 const (
@@ -43,7 +44,9 @@ func TestAnUnreadableMetaKeepsEveryChunkWithoutAMeta(t *testing.T) {
 		t.Fatalf("publish orphan: %v", err)
 	}
 	published := w.lastTime(t, orphan)
-	w.store.now = func() time.Time { return published.Add(time.Hour + w.options.orphanAge()) }
+	w.store.clock = clocktest.Fixed{
+		At: published.Add(time.Hour + w.options.orphanAge()),
+	}
 
 	if _, err := w.store.Stake(t.Context()); err != nil {
 		t.Fatalf("Stake: %v", err)

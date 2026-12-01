@@ -97,9 +97,9 @@ func (u *uploader) cycle(upload, control context.Context, next *spool) error {
 }
 
 func (u *uploader) send(control, budgeted context.Context, next *spool) (*object, error) {
-	started := time.Now()
+	started := u.store.clock.Now()
 	written := newObject(next, u.store.chunkBytes)
-	written.at = u.store.now()
+	written.at = u.store.clock.Now()
 	u.progress.started = started
 	err := u.sendChunks(budgeted, next, written)
 	if err == nil {
@@ -108,7 +108,7 @@ func (u *uploader) send(control, budgeted context.Context, next *spool) (*object
 	if err != nil {
 		return nil, u.dropped(control, written, err)
 	}
-	written.took = time.Since(started)
+	written.took = u.store.clock.Now().Sub(started)
 	return written, nil
 }
 
@@ -125,7 +125,7 @@ func (u *uploader) sendChunks(ctx context.Context, next *spool, written *object)
 		up:     u,
 		object: written,
 		digest: sha256.New(),
-		pace:   newPace(u.store.options.UploadRate, burstChunks*int64(u.store.chunkBytes), time.Now()),
+		pace:   newPace(u.store.options.UploadRate, burstChunks*int64(u.store.chunkBytes), u.store.clock.Now()),
 	}
 	return errors.Join(sending.from(ctx, file), file.Close())
 }
@@ -169,7 +169,7 @@ func (c *chunkSender) chunk(ctx context.Context, data []byte) error {
 		return skipped(skipLeaseSuspended, errLeaseLost)
 	}
 	left := c.up.size - c.object.size
-	if err := retry.Sleep(ctx, c.pace.reserve(time.Now(), int64(len(data)))); err != nil {
+	if err := retry.Sleep(ctx, c.pace.reserve(c.up.store.clock.Now(), int64(len(data)))); err != nil {
 		return stopMarked(ctx, err)
 	}
 	c.digest.Write(data)
@@ -200,7 +200,7 @@ func (u *uploader) publish(
 	msg *nats.Msg, options ...jetstream.PublishOpt,
 ) (*jetstream.PubAck, error) {
 	options = append(options, jetstream.WithExpectStream(u.store.buckets.object), jetstream.WithRetryAttempts(0))
-	bounded, cancel := context.WithDeadline(ctx, u.retryBound(time.Now()))
+	bounded, cancel := context.WithTimeout(ctx, retryWithin(u.store.buckets.window, &u.store.options))
 	defer cancel()
 	var ack *jetstream.PubAck
 	err := retry.Do(bounded, chunkPolicy(), func(attempt context.Context) error {
@@ -215,10 +215,6 @@ func (u *uploader) publish(
 		})
 	})
 	return ack, stopMarked(bounded, err)
-}
-
-func (u *uploader) retryBound(first time.Time) time.Time {
-	return first.Add(retryWithin(u.store.buckets.window, &u.store.options))
 }
 
 func retryWithin(window time.Duration, options *Options) time.Duration {

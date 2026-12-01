@@ -49,7 +49,7 @@ func (u *uploader) reconcile(budgeted context.Context, written *object) error {
 }
 
 func (u *uploader) verify(ctx context.Context, written *object) error {
-	started := time.Now()
+	started := u.store.clock.Now()
 	ctx, cancel, err := u.bounded(ctx, transfer(written.size, u.store.options.verifyRate())+verifySlack, edgeUpload)
 	if err != nil {
 		return err
@@ -63,7 +63,7 @@ func (u *uploader) verify(ctx context.Context, written *object) error {
 	if err = stopMarked(ctx, errors.Join(err, reader.Close())); err != nil {
 		return failed(failVerify, fmt.Errorf("read back %s: %w", written.name, err))
 	}
-	written.verified = time.Since(started)
+	written.verified = u.store.clock.Now().Sub(started)
 	return nil
 }
 
@@ -80,8 +80,9 @@ func (u *uploader) paced(ctx context.Context, from io.Reader) io.Reader {
 		ended: func() error {
 			return stopMarked(ctx, errors.Join(errVerifyEnded, ctx.Err()))
 		},
-		from: from,
-		pace: newPace(u.store.options.VerifyRate, burstChunks*int64(u.store.chunkBytes), time.Now()),
+		from:  from,
+		clock: u.store.clock,
+		pace:  newPace(u.store.options.VerifyRate, burstChunks*int64(u.store.chunkBytes), u.store.clock.Now()),
 	}
 }
 
@@ -90,6 +91,7 @@ type pacedReader struct {
 	ended func() error
 	from  io.Reader
 	pace  *pace
+	clock clock
 }
 
 func (p *pacedReader) Read(out []byte) (int, error) {
@@ -97,7 +99,7 @@ func (p *pacedReader) Read(out []byte) (int, error) {
 	if read == 0 {
 		return read, err
 	}
-	return read, errors.Join(err, p.wait(p.pace.reserve(time.Now(), int64(read))))
+	return read, errors.Join(err, p.wait(p.pace.reserve(p.clock.Now(), int64(read))))
 }
 
 func (p *pacedReader) wait(gap time.Duration) error {

@@ -75,7 +75,7 @@ func bucketBytes(worstImage int64) int64 {
 	return (worstImage*bucketPerImageTenths + tenths - 1) / tenths
 }
 
-func feedOptions(cfg *partitionConfig, epoch uint64) *feed.Options {
+func feedOptions(cfg *partitionConfig, epoch uint64, clock wallClock) *feed.Options {
 	return &feed.Options{
 		Topology:     cfg.Streams,
 		Partition:    cfg.Partition,
@@ -84,6 +84,7 @@ func feedOptions(cfg *partitionConfig, epoch uint64) *feed.Options {
 		MaxFootprint: otlp.MaxBatchFootprint(),
 		PullMaxBytes: feedPullMaxBytes,
 		IdleAfter:    cfg.IdleAfter,
+		Clock:        clock,
 	}
 }
 

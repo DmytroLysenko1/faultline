@@ -51,7 +51,7 @@ func (u *uploader) stop(deadline time.Time) {
 		return
 	}
 	for each := range edges {
-		wait := time.Until(deadline.Add(-edgeLeads[each]))
+		wait := deadline.Add(-edgeLeads[each]).Sub(u.store.clock.Now())
 		if wait <= 0 {
 			u.cancelThrough(each)
 			continue
@@ -120,11 +120,11 @@ func (u *uploader) bounded(
 		return ctx, cancel, nil
 	}
 	end := stopAt.Add(-edgeLeads[limit])
-	if !time.Now().Add(own).After(end) {
+	if !u.store.clock.Now().Add(own).After(end) {
 		ctx, cancel := context.WithTimeout(parent, own)
 		return ctx, cancel, nil
 	}
-	if time.Until(end) < minCallBudget {
+	if end.Sub(u.store.clock.Now()) < minCallBudget {
 		return nil, nil, errNoTimeLeft
 	}
 	ctx, cancel := context.WithDeadlineCause(parent, end, limitCause(limit))
@@ -153,7 +153,7 @@ func (u *uploader) stopState() stopState {
 		queued:    u.queued != nil,
 		pending:   len(u.pending) > 0,
 		final:     u.queuedSize(),
-		remaining: time.Until(stopAt),
+		remaining: stopAt.Sub(u.store.clock.Now()),
 		speed:     u.speed(),
 	}
 }
@@ -183,7 +183,7 @@ func (u *uploader) observedUpload() int64 {
 	if u.phase != phaseUpload || u.progress.acked < burstChunks {
 		return 0
 	}
-	return rate(u.progress.sent, time.Since(u.progress.started))
+	return rate(u.progress.sent, u.store.clock.Now().Sub(u.progress.started))
 }
 
 func (u *uploader) takeQueued() {

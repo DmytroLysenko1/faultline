@@ -65,6 +65,7 @@ type partitionUnit struct {
 	phases         phaseLog
 	logger         *slog.Logger
 	clock          wallClock
+	runtime        wallClock
 	label          string
 	stopped        chan struct{}
 	closeStopped   func()
@@ -121,6 +122,7 @@ func newPartitionUnit(
 		phases:  phases,
 		logger:  logger,
 		clock:   clock.System{},
+		runtime: clock.System{},
 		label:   partitionLabel(cfg.Partition),
 		stopped: stopped,
 		closeStopped: sync.OnceFunc(func() {
@@ -203,6 +205,7 @@ func (u *partitionUnit) provisioned() bool {
 func (u *partitionUnit) claim(ctx context.Context) (*lease.Lease, error) {
 	options := leaseOptions(u.config, u.logger)
 	options.Mode = u.source.verifyMode()
+	options.Clock = u.runtime
 	held, notes, err := lease.Acquire(ctx, u.source.conns(), options)
 	warnDrifts(ctx, u.logger, eventStreamNotes, notes)
 	return held, err
@@ -223,7 +226,7 @@ func (u *partitionUnit) verifyProvisioned(ctx context.Context) (natsjs.Verificat
 	}
 	openCtx, cancel := context.WithTimeout(ctx, verifyBudget)
 	defer cancel()
-	options := checkpointOptions(u.config, u.lease.Epoch)
+	options := u.storeOptions()
 	options.Mode = natsjs.VerifyProvisioned
 	store, notes, err := checkpoint.Open(openCtx, u.source.conns(), u.lease, options)
 	u.store = store
@@ -347,9 +350,15 @@ func (u *partitionUnit) ensureTopology(ctx context.Context) error {
 }
 
 func (u *partitionUnit) openStore(ctx context.Context) error {
-	store, _, err := checkpoint.Open(ctx, u.source.conns(), u.lease, checkpointOptions(u.config, u.lease.Epoch))
+	store, _, err := checkpoint.Open(ctx, u.source.conns(), u.lease, u.storeOptions())
 	u.store = store
 	return err
+}
+
+func (u *partitionUnit) storeOptions() *checkpoint.Options {
+	options := checkpointOptions(u.config, u.lease.Epoch)
+	options.Clock = u.runtime
+	return options
 }
 
 func (u *partitionUnit) resume(ctx context.Context) error {
@@ -370,6 +379,10 @@ func (u *partitionUnit) publishGraph(ctx context.Context) error {
 	return u.graph.Publish(ctx, u.resumed.Builder.Snapshot())
 }
 
+func (u *partitionUnit) readOptions() *feed.Options {
+	return feedOptions(u.config, u.lease.Epoch, u.runtime)
+}
+
 func (u *partitionUnit) openFeed(ctx context.Context) error {
 	staked := u.resumed.Staked
 	start := feed.Start{
@@ -377,7 +390,7 @@ func (u *partitionUnit) openFeed(ctx context.Context) error {
 		ReceivedAt: staked.ReceivedAt,
 		Created:    staked.Created,
 	}
-	opened, err := feed.Open(ctx, u.source.conns(), u.lease, start, feedOptions(u.config, u.lease.Epoch))
+	opened, err := feed.Open(ctx, u.source.conns(), u.lease, start, u.readOptions())
 	u.feed = opened
 	return err
 }

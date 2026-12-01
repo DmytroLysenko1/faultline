@@ -15,6 +15,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 )
 
 const (
@@ -35,23 +36,6 @@ const (
 	staleLeft           = 1
 	shortfall           = staleBytes
 )
-
-type stepClock struct {
-	mu sync.Mutex
-	at time.Time
-}
-
-func (c *stepClock) now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.at
-}
-
-func (c *stepClock) set(at time.Time) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.at = at
-}
 
 func (w *world) used(t *testing.T) uint64 {
 	t.Helper()
@@ -87,8 +71,8 @@ func (w *world) tightFor(t *testing.T, image []byte) func() {
 	}
 }
 
-func (w *world) clocked(clock *stepClock) {
-	w.store.now = clock.now
+func (w *world) clocked(manual *clocktest.Manual) {
+	w.store.clock = manual
 }
 
 func cycled(count uint64) func(stats *Stats) bool {
@@ -111,7 +95,7 @@ func TestASpaceSweepTakesOnlyWhatNoHolderCanStillNeed(t *testing.T) {
 		t.Fatalf("the young orphan at %s is not later than the old one at %s", youngAt, oldAt)
 	}
 	held := w.putObject(t, olderEpoch, heldPosition, imageOf(staleBytes))
-	w.clocked(&stepClock{at: oldAt.Add(w.options.orphanAge() + time.Nanosecond)})
+	w.clocked(clocktest.NewManual(oldAt.Add(w.options.orphanAge() + time.Nanosecond)))
 	image := checkpointImage(t)
 	tight := w.tightFor(t, image)
 	sink, retention := w.startedAfter(t, func() {
@@ -174,7 +158,7 @@ func TestABucketThatStaysFullPausesTheSweepUntilTheOldestOrphanMatures(t *testin
 	if !youngerAt.After(olderAt.Add(time.Nanosecond)) {
 		t.Fatalf("the younger orphan at %s is not later than the older one at %s", youngerAt, olderAt)
 	}
-	clock := &stepClock{at: youngerAt}
+	clock := clocktest.NewManual(youngerAt)
 	w.clocked(clock)
 	image := checkpointImage(t)
 	sink, retention := w.startedAfter(t, w.tightFor(t, image))
@@ -185,10 +169,10 @@ func TestABucketThatStaysFullPausesTheSweepUntilTheOldestOrphanMatures(t *testin
 	if diff := cmp.Diff([]string{"OLDER", "YOUNGER"}, w.ownObjects(t)); diff != "" {
 		t.Errorf("chunks after a skipped upload (-want +got):\n%s", diff)
 	}
-	clock.set(mature)
+	clock.Set(mature)
 	w.spoolAndCycle(t, sink, secondPosition, image, 2)
 	w.assertSwept(t, &sweptCounts{Sweeps: 1, Full: 2})
-	clock.set(mature.Add(time.Nanosecond))
+	clock.Set(mature.Add(time.Nanosecond))
 	w.spoolAndSettleImage(t, sink, thirdPosition, image)
 
 	w.assertSwept(t, &sweptCounts{Sweeps: 2, Orphans: 1, Full: 2})
@@ -534,7 +518,7 @@ func TestAnUnreadableMetaStillEndsTheDueSweepAndPausesTheNext(t *testing.T) {
 func TestAnUnreadableMetaInAFullBucketPausesTheSweepUntilTheOrphanAge(t *testing.T) {
 	w := startWorld(t)
 	w.publishRaw(t, w.metaSubject(unreadableMetaName), []byte("{not json"))
-	clock := &stepClock{at: testStart}
+	clock := clocktest.NewManual(testStart)
 	w.clocked(clock)
 	image := checkpointImage(t)
 	sink, _ := w.startedAfter(t, w.tightFor(t, image))
@@ -542,7 +526,7 @@ func TestAnUnreadableMetaInAFullBucketPausesTheSweepUntilTheOrphanAge(t *testing
 	w.spoolAndCycle(t, sink, firstPosition, image, 1)
 	w.spoolAndCycle(t, sink, secondPosition, image, 2)
 	w.assertSwept(t, &sweptCounts{Sweeps: 1, Failures: 1, Full: 2})
-	clock.set(testStart.Add(w.options.orphanAge() + time.Nanosecond))
+	clock.Set(testStart.Add(w.options.orphanAge() + time.Nanosecond))
 	w.spoolAndCycle(t, sink, thirdPosition, image, 3)
 
 	w.assertSwept(t, &sweptCounts{Sweeps: 2, Failures: 2, Full: 3})

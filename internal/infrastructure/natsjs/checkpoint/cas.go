@@ -212,7 +212,7 @@ func (u *uploader) land(written *object) {
 	measured := written.measurement()
 	u.landed = append(u.landed, &commitRecord{
 		through:  written.meta.Position.Sequence,
-		at:       u.store.now(),
+		at:       u.store.clock.Now(),
 		measured: measured,
 		final:    written.final,
 	})

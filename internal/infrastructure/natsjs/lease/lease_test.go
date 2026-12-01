@@ -53,6 +53,7 @@ func TestMain(m *testing.M) {
 
 func fastOptions(instance string, replicas int) *lease.Options {
 	return lease.WithElectionBudget(&lease.Options{
+		Clock: clock.System{},
 		Topology: natsjs.Topology{
 			Partitions:           onePartition,
 			Replicas:             replicas,
@@ -354,11 +355,36 @@ func shapeOf(t *testing.T, js jetstream.JetStream) bucketShape {
 }
 
 func TestAcquireRefusesInvalidOptionsBeforeTouchingNATS(t *testing.T) {
-	options := fastOptions("", oneReplica)
+	tests := []struct {
+		name    string
+		args    func(o *lease.Options)
+		wantErr error
+	}{
+		{
+			name: "no instance",
+			args: func(o *lease.Options) {
+				o.Instance = ""
+			},
+			wantErr: lease.ErrInvalidOptions,
+		},
+		{
+			name: "no clock",
+			args: func(o *lease.Options) {
+				o.Clock = nil
+			},
+			wantErr: lease.ErrInvalidOptions,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			options := fastOptions(first, oneReplica)
+			tt.args(options)
 
-	_, _, err := lease.Acquire(t.Context(), nil, options)
+			held, _, err := lease.Acquire(t.Context(), nil, options)
 
-	if !errors.Is(err, lease.ErrInvalidOptions) {
-		t.Errorf("Acquire = %v, want ErrInvalidOptions", err)
+			if !errors.Is(err, tt.wantErr) || held != nil {
+				t.Errorf("Acquire = %v, %v; want %v and no lease", held, err, tt.wantErr)
+			}
+		})
 	}
 }

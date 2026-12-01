@@ -102,7 +102,7 @@ func (u *uploader) fencePending(ctx context.Context, item *pendingObject, found 
 func (u *uploader) accepted(ctx context.Context, item *pendingObject, found *pointer) {
 	u.landed = append(u.landed, &commitRecord{
 		through: item.ref.Position,
-		at:      u.store.now(),
+		at:      u.store.clock.Now(),
 		final:   item.final,
 	})
 	if u.retains(item.final) {

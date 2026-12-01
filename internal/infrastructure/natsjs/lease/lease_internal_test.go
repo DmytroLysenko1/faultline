@@ -16,6 +16,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -44,6 +45,7 @@ const (
 
 func productionOptions() *Options {
 	return &Options{
+		Clock: wallclock.System{},
 		Topology: natsjs.Topology{
 			Partitions:           onePartition,
 			Replicas:             oneReplica,

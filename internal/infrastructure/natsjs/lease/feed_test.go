@@ -12,6 +12,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -77,6 +78,7 @@ func runUntilTheTestEnds(t *testing.T, held *lease.Lease) <-chan error {
 func openFeed(t *testing.T, conn *natsjs.Conn, held *lease.Lease) *feed.Feed {
 	t.Helper()
 	opened, err := feed.Open(t.Context(), conn, held, feed.Start{}, &feed.Options{
+		Clock:        clock.System{},
 		Topology:     fastOptions(first, oneReplica).Topology,
 		Epoch:        held.Epoch,
 		MaxBytes:     feedMaxBytes,

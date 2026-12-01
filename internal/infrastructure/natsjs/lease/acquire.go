@@ -22,6 +22,9 @@ type opening struct {
 type opener func(ctx context.Context, js jetstream.JetStream, options *Options) (opening, error)
 
 func Acquire(ctx context.Context, conn *natsjs.Conn, options *Options) (*Lease, []natsjs.Drift, error) {
+	if err := options.validateClock(); err != nil {
+		return nil, nil, err
+	}
 	opened, err := openWith(ctx, conn, options, openByMode)
 	if err != nil {
 		return nil, nil, err

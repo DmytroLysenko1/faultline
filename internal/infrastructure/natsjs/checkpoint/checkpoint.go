@@ -42,6 +42,10 @@ const (
 	tenths             = 10
 )
 
+type clock interface {
+	Now() time.Time
+}
+
 type Options struct {
 	Topology   natsjs.Topology
 	Partition  uint16
@@ -55,6 +59,7 @@ type Options struct {
 	LimitsHash uint64
 	RulesHash  uint32
 	Mode       natsjs.VerifyMode
+	Clock      clock
 }
 
 func (o *Options) Validate() error {

@@ -42,6 +42,10 @@ type partitionLease interface {
 	Lost() <-chan struct{}
 }
 
+type clock interface {
+	Now() time.Time
+}
+
 type Options struct {
 	Topology     natsjs.Topology
 	Partition    uint16
@@ -50,18 +54,26 @@ type Options struct {
 	MaxFootprint int64
 	PullMaxBytes int
 	IdleAfter    time.Duration
+	Clock        clock
 }
 
 func (o *Options) validate(start *Start) error {
 	if o == nil {
 		return fmt.Errorf("%w: no options", ErrInvalidOptions)
 	}
-	for _, check := range []func() error{o.validatePartition, o.validateCredit, o.validateIdle} {
+	for _, check := range []func() error{o.validatePartition, o.validateCredit, o.validateIdle, o.validateClock} {
 		if err := check(); err != nil {
 			return err
 		}
 	}
 	return o.validateStart(start)
+}
+
+func (o *Options) validateClock() error {
+	if o.Clock == nil {
+		return fmt.Errorf("%w: a clock is required", ErrInvalidOptions)
+	}
+	return nil
 }
 
 func (o *Options) validateStart(start *Start) error {
@@ -175,8 +187,10 @@ func newFeed(
 		pumped:     make(chan struct{}),
 		watched:    make(chan struct{}),
 		done:       make(chan struct{}),
-		counters:   &counters{},
-		timer:      stoppedTimer(),
+		counters: &counters{
+			clock: options.Clock,
+		},
+		timer: stoppedTimer(),
 	}
 	feed.counters.purged.Store(purgedBefore(source.identity.First))
 	run := newPump(source, start, options, feed)

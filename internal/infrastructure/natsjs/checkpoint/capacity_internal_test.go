@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+
+	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -288,7 +290,11 @@ func TestOnlyACompletedSweepClearsTheDueSweep(t *testing.T) {
 
 func TestOnlyAFullBucketMakesTheNextCycleSweep(t *testing.T) {
 	for class := classOther; class < uploadClasses; class++ {
-		up := &uploader{store: &Store{}}
+		up := &uploader{
+			store: &Store{
+				clock: wallclock.System{},
+			},
+		}
 
 		up.uploadFailed(class)
 
@@ -312,7 +318,12 @@ func TestASweepAfterTheStopIsCutAtOnceAndNotCounted(t *testing.T) {
 }
 
 func TestTheStopCutsARegisteredSweep(t *testing.T) {
-	up := &uploader{store: &Store{}, stopping: make(chan struct{})}
+	up := &uploader{
+		store: &Store{
+			clock: wallclock.System{},
+		},
+		stopping: make(chan struct{}),
+	}
 	ctx, cancel := up.stoppableSweep(t.Context())
 	defer cancel()
 
@@ -342,7 +353,12 @@ func TestOnlyTheErrorOfItsOwnContextMakesACutSweepAStop(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			up := &uploader{store: &Store{now: time.Now}, stopping: closedStopping()}
+			up := &uploader{
+				store: &Store{
+					clock: wallclock.System{},
+				},
+				stopping: closedStopping(),
+			}
 			ctx, cancel := context.WithCancelCause(t.Context())
 			cancel(errStopSweep)
 
@@ -388,7 +404,14 @@ func TestAnImageThatFillsTheBucketExactlyStillFits(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			up := &uploader{store: &Store{options: Options{MaxBytes: bucketLimit}}}
+			up := &uploader{
+				store: &Store{
+					clock: wallclock.System{},
+					options: Options{
+						MaxBytes: bucketLimit,
+					},
+				},
+			}
 			if err := up.roomFor(tt.args.used, tt.args.size); !errors.Is(err, tt.wantErr) {
 				t.Errorf("roomFor = %v, want %v", err, tt.wantErr)
 			}

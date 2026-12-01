@@ -348,7 +348,10 @@ func (w *world) laterHolder(t *testing.T) *Store {
 	t.Helper()
 	options := *w.options
 	options.Epoch = testEpoch + 1
-	next := newStore(&options, &fakeLease{valid: true}, &w.store.buckets, time.Now)
+	held := &fakeLease{
+		valid: true,
+	}
+	next := newStore(&options, held, &w.store.buckets)
 	_, reader, err := next.Latest(t.Context(), testPartition)
 	if err != nil {
 		t.Fatalf("Latest of the next holder: %v", err)

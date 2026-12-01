@@ -28,13 +28,15 @@ type idle struct {
 	conflicts int
 	reads     uint64
 	readSince bool
+	clock     clock
 }
 
-func newIdle(start *Start, after time.Duration) idle {
+func newIdle(start *Start, after time.Duration, clock clock) idle {
 	return idle{
 		rule:    idleRuleOf(start, after),
 		stamped: start.ReceivedAt,
-		since:   time.Now(),
+		since:   clock.Now(),
+		clock:   clock,
 	}
 }
 
@@ -48,13 +50,13 @@ func idleRuleOf(start *Start, after time.Duration) batch.IdleRule {
 }
 
 func (i *idle) now() time.Time {
-	return i.stamped.Add(time.Since(i.since))
+	return i.stamped.Add(i.clock.Now().Sub(i.since))
 }
 
 func (i *idle) delivered(made batch.Batch) {
 	i.rule.Record(made)
 	i.stamped = made.ReceivedAt
-	i.since = time.Now()
+	i.since = i.clock.Now()
 }
 
 func (i *idle) observed(found bool, pending uint64) {
@@ -66,7 +68,7 @@ func (i *idle) due() bool {
 		i.conflicts = 0
 		return false
 	}
-	return i.caughtUp && (i.pulsed.IsZero() || time.Since(i.pulsed) >= i.rule.After)
+	return i.caughtUp && (i.pulsed.IsZero() || i.clock.Now().Sub(i.pulsed) >= i.rule.After)
 }
 
 func (i *idle) attempted(reads uint64) {
@@ -75,7 +77,7 @@ func (i *idle) attempted(reads uint64) {
 }
 
 func (i *idle) written() {
-	i.pulsed = time.Now()
+	i.pulsed = i.clock.Now()
 	i.conflicts = 0
 }
 

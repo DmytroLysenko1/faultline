@@ -56,7 +56,7 @@ type Store struct {
 	options    Options
 	lease      partitionLease
 	buckets    buckets
-	now        func() time.Time
+	clock      clock
 	reading    chan struct{}
 	mu         sync.Mutex
 	state      lifecycle
@@ -96,12 +96,15 @@ func open(ctx context.Context, conn *natsjs.Conn, lease partitionLease, options 
 	if err != nil {
 		return nil, nil, err
 	}
-	return newStore(options, lease, &bound, time.Now), notes, nil
+	return newStore(options, lease, &bound), notes, nil
 }
 
 func ready(options *Options) error {
 	if err := options.validate(dedupWindow); err != nil {
 		return err
+	}
+	if options.Clock == nil {
+		return fmt.Errorf("%w: no clock", ErrInvalidOptions)
 	}
 	return removeSpools(options.SpoolDir)
 }
@@ -126,12 +129,12 @@ func jetStreams(conn *natsjs.Conn) (jetstream.JetStream, jetstream.JetStream, er
 	return control, data, nil
 }
 
-func newStore(options *Options, lease partitionLease, bound *buckets, now func() time.Time) *Store {
+func newStore(options *Options, lease partitionLease, bound *buckets) *Store {
 	return &Store{
 		options:    *options,
 		lease:      lease,
 		buckets:    *bound,
-		now:        now,
+		clock:      options.Clock,
 		reading:    make(chan struct{}, 1),
 		done:       make(chan struct{}),
 		chunkBytes: chunkSize,
@@ -165,7 +168,7 @@ func (s *Store) Close(ctx context.Context) {
 		s.staking.cancel(errStopStake)
 	}
 	if s.up != nil {
-		s.up.stop(stopDeadline(ctx, time.Now()))
+		s.up.stop(stopDeadline(ctx, s.clock.Now()))
 	}
 }
 
