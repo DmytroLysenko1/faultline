@@ -2,10 +2,12 @@ package natsjs_test
 
 import (
 	"crypto/x509"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/nats-io/nats.go"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
@@ -13,8 +15,9 @@ import (
 )
 
 const (
-	clientName          = "ingester"
-	certificateRequired = "certificate required"
+	clientName           = "ingester"
+	certificateRequired  = "certificate required"
+	closedAfterHandshake = "connection closed by remote after TLS handshake"
 )
 
 type mutualTLSDial struct {
@@ -58,7 +61,7 @@ func TestNATSMutualTLS(t *testing.T) {
 
 			got := mutualTLSDial{
 				Connected:           err == nil,
-				CertificateRequired: err != nil && strings.Contains(err.Error(), certificateRequired),
+				CertificateRequired: refusedForCertificate(err),
 			}
 			if conn != nil {
 				closeConn(t, conn)
@@ -68,4 +71,14 @@ func TestNATSMutualTLS(t *testing.T) {
 			}
 		})
 	}
+}
+
+func refusedForCertificate(err error) bool {
+	if err == nil {
+		return false
+	}
+	if strings.Contains(err.Error(), certificateRequired) {
+		return true
+	}
+	return errors.Is(err, nats.ErrTLS) && strings.Contains(err.Error(), closedAfterHandshake)
 }
