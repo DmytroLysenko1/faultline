@@ -514,7 +514,7 @@ func alterField(payload []byte, field string) bool {
 
 func JetStream(tb testing.TB, url string) jetstream.JetStream {
 	tb.Helper()
-	conn, err := nats.Connect(url)
+	conn, err := nats.Connect(url, InspectorIdentity(tb)...)
 	if err != nil {
 		tb.Fatalf("connect: %v", err)
 	}

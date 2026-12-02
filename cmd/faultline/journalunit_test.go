@@ -17,6 +17,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
@@ -29,11 +30,11 @@ const (
 )
 
 func TestTheIngesterWaitsForTheProcessorToCreateTheStreams(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	logs, notify := &logBuffer{}, newFakeNotify()
 	life := newLifecycle(testLogger(logs))
 	role := &stack{
-		layers: publishingLayers(natsSetup(cluster.URLs()...), life, logs),
+		layers: publishingLayers(natsSetup(t, rights.IngesterName, cluster.URLs()...), life, logs),
 	}
 	done := launchRoleWith(t, role, notify.notify, life)
 	eventually(t, "waiting for the streams", lineWith(t, logs, eventState, "state", string(stateWaitingStreams)))
@@ -53,7 +54,7 @@ func TestTheIngesterWaitsForTheProcessorToCreateTheStreams(t *testing.T) {
 }
 
 func TestABadTopologyConfigExitsTwoNotWaits(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	js := natsjstest.JetStream(t, cluster.URLs()[0])
 	_, err := js.CreateStream(t.Context(), jetstream.StreamConfig{
 		Name:     testTopology().Stream(0),
@@ -65,7 +66,7 @@ func TestABadTopologyConfigExitsTwoNotWaits(t *testing.T) {
 	logs, notify := &logBuffer{}, newFakeNotify()
 	life := newLifecycle(testLogger(logs))
 	role := &stack{
-		layers: publishingLayers(natsSetup(cluster.URLs()...), life, logs),
+		layers: publishingLayers(natsSetup(t, rights.IngesterName, cluster.URLs()...), life, logs),
 	}
 
 	assertCode(t, <-launchRoleWith(t, role, notify.notify, life), exitConfig, logs)
@@ -80,13 +81,13 @@ func TestABadTopologyConfigExitsTwoNotWaits(t *testing.T) {
 }
 
 func TestAStreamNoteIsAWarningNotAWait(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	logs := &logBuffer{}
 	life := newLifecycle(testLogger(logs))
 	options := testJournalOptions()
 	options.Topology.MaxBytesPerPartition = 2 * testStreamBytes
-	conn, conns := connLayer(natsSetup(cluster.URLs()...), life, testLogger(logs))
+	conn, conns := connLayer(natsSetup(t, rights.IngesterName, cluster.URLs()...), life, testLogger(logs))
 	published, _ := journalLayer(conns, natsjs.VerifyShared, options, life, testLogger(logs))
 	notify := newFakeNotify()
 	done := launchRoleWith(t, &stack{
@@ -109,10 +110,10 @@ func TestAStreamNoteIsAWarningNotAWait(t *testing.T) {
 }
 
 func TestTheJournalLayerKeepsASignalDuringItsWait(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	logs := &logBuffer{}
 	life := newLifecycle(testLogger(logs))
-	layers := publishingLayers(natsSetup(cluster.URLs()...), life, logs)
+	layers := publishingLayers(natsSetup(t, rights.IngesterName, cluster.URLs()...), life, logs)
 	connView := newLayerSupervisor(t, logs, &layers[0])
 	if err := layers[0].unit.start(t.Context(), connView); err != nil {
 		t.Fatalf("conn start: %v", err)
@@ -160,12 +161,12 @@ func holdFirstPublish(proxy *natsjstest.Proxy) (*natsjstest.HeldFrame, <-chan st
 }
 
 func TestAJournalStopOnAClosedConnectionFailsFast(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
 	logs := &logBuffer{}
 	life := newLifecycle(testLogger(logs))
-	layers := publishingLayers(natsSetup(proxy.URL()), life, logs)
+	layers := publishingLayers(natsSetup(t, rights.IngesterName, proxy.URL()), life, logs)
 	views := []layerSupervisor{newLayerSupervisor(t, logs, &layers[0]), newLayerSupervisor(t, logs, &layers[1])}
 	for index := range layers {
 		if err := layers[index].unit.start(t.Context(), views[index]); err != nil {
@@ -200,7 +201,7 @@ func TestAJournalStopOnAClosedConnectionFailsFast(t *testing.T) {
 }
 
 func TestTheIngesterReadinessFollowsThePublishConnection(t *testing.T) {
-	cluster := startMonitorDenied(t)
+	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	logs, notify := &logBuffer{}, newFakeNotify()
 	logger := testLogger(logs)
@@ -220,7 +221,7 @@ func TestTheIngesterReadinessFollowsThePublishConnection(t *testing.T) {
 		[]layer{httpLayer(&Config{
 			APIAddr: address,
 		}, noopTracer{}, routes, "", logger)},
-		append(publishingLayers(natsSetup(cluster.URLs()...), life, logs), held.layer(&eventLog{}))...,
+		append(publishingLayers(natsSetup(t, rights.IngesterName, cluster.URLs()...), life, logs), held.layer(&eventLog{}))...,
 	)
 	done := launchRoleWith(t, role, notify.notify, life)
 	eventually(t, "ready", func() bool { return statusOf(t, address, readyPath) == http.StatusOK })
@@ -246,12 +247,12 @@ func TestTheIngesterReadinessFollowsThePublishConnection(t *testing.T) {
 }
 
 func TestTheJournalStopWaitsForAnInFlightAppendAndRefusesNewOnes(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
 	logs := &logBuffer{}
 	life := newLifecycle(testLogger(logs))
-	layers := publishingLayers(natsSetup(proxy.URL()), life, logs)
+	layers := publishingLayers(natsSetup(t, rights.IngesterName, proxy.URL()), life, logs)
 	views := []layerSupervisor{newLayerSupervisor(t, logs, &layers[0]), newLayerSupervisor(t, logs, &layers[1])}
 	for index := range layers {
 		if err := layers[index].unit.start(t.Context(), views[index]); err != nil {
@@ -288,7 +289,7 @@ func TestTheJournalStopWaitsForAnInFlightAppendAndRefusesNewOnes(t *testing.T) {
 }
 
 func TestAServerWithoutJetStreamIsAVisibleWait(t *testing.T) {
-	proxy := natsjstest.StartProxy(t, natsjstest.StartWithoutJetStream(t))
+	proxy := natsjstest.StartProxy(t, natsjstest.StartWithoutJetStream(t, namedAuth()))
 	var asked atomic.Int32
 	proxy.Intercept(func(frame *natsjstest.Frame) natsjstest.Verdict {
 		if strings.HasPrefix(frame.Subject, streamInfoPrefix) {
@@ -299,7 +300,7 @@ func TestAServerWithoutJetStreamIsAVisibleWait(t *testing.T) {
 	logs, notify := &logBuffer{}, newFakeNotify()
 	life := newLifecycle(testLogger(logs))
 	role := &stack{
-		layers: publishingLayers(natsSetup(proxy.URL()), life, logs),
+		layers: publishingLayers(natsSetup(t, rights.IngesterName, proxy.URL()), life, logs),
 	}
 	done := launchRoleWith(t, role, notify.notify, life)
 	eventually(t, "waiting for JetStream", lineWith(t, logs, eventState, "reason", reasonJetStreamUnavailable))

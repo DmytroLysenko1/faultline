@@ -12,8 +12,6 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
-
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 )
 
 var (
@@ -70,7 +68,7 @@ func TestTheRealLayersStopWithoutALateExit(t *testing.T) {
 		{
 			name: "the ingester on NATS",
 			args: func(t *testing.T, life *lifecycle, logs *logBuffer) *stack {
-				cluster := natsjstest.Start(t, singleNATSNode)
+				cluster := startNATS(t, singleNATSNode)
 				ensureStreams(t, cluster.URLs()...)
 				grantTestToken(t, defaultTenant, cluster.URLs()...)
 				setup, _, _ := ingesterOn(t, cluster.URLs())

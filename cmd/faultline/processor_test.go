@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,7 +25,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 )
 
 const (
@@ -90,13 +91,16 @@ func readOnlyDir(t *testing.T, dir string) string {
 
 func processorEnvironment(t *testing.T, extra map[string]string) map[string]string {
 	t.Helper()
+	return withIdentity(t, anonymousEnvironment(t, extra), rights.ProcessorName)
+}
+
+func anonymousEnvironment(t *testing.T, extra map[string]string) map[string]string {
+	t.Helper()
 	values := map[string]string{
 		envNATSURL:       testNATSURL,
 		envCheckpointDir: t.TempDir(),
 	}
-	for name, value := range extra {
-		values[name] = value
-	}
+	maps.Copy(values, extra)
 	return values
 }
 
@@ -393,7 +397,7 @@ func TestThePartitionStatsReadTheRoleClock(t *testing.T) {
 }
 
 func TestProcessorStopOrderAndReadiness(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := provisionedNATS(t)
 	values := processorEnvironment(t, map[string]string{
 		envNATSURL: strings.Join(cluster.URLs(), ","),
 		envAPIAddr: localAddress(t),
@@ -431,7 +435,7 @@ func TestProcessorStopOrderAndReadiness(t *testing.T) {
 }
 
 func TestAStandbyProcessorStoppedWhileWaitingForTheLeaseWritesNoFinalStats(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := provisionedNATS(t)
 	first := startProcessor(t, cluster.URLs())
 	eventually(t, "first serving", first.life.Served)
 	standby := startProcessor(t, cluster.URLs())

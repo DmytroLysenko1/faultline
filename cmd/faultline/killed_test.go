@@ -40,6 +40,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 )
 
 const (
@@ -55,7 +56,6 @@ const (
 	killHeartbeatID     = "kill-final-heartbeat"
 	killIdleAfter       = "5m"
 	killCheckpointEvery = time.Second
-	killInstance        = "processor-a"
 	killReachDeadline   = leaseTTL + 30*time.Second
 	killCatchUpDeadline = 60 * time.Second
 	killGraphPoll       = 100 * time.Millisecond
@@ -68,7 +68,6 @@ const (
 	killExporters       = 8
 	killAckedBeforeKill = 200
 	killIntruder        = "intruder/1"
-	killIngesterName    = "ingester-a"
 	killStressVariable  = "TEST_KILL_STRESS"
 	jsAckPrefix         = "$JS.ACK."
 	objectSubjectFormat = "$O.%s."
@@ -165,7 +164,7 @@ type killWorld struct {
 func newKillWorld(t *testing.T, proxied bool) *killWorld {
 	t.Helper()
 	world := &killWorld{
-		cluster: natsjstest.Start(t, singleNATSNode),
+		cluster: startNATS(t, singleNATSNode),
 	}
 	url := world.cluster.URLs()[0]
 	if proxied {
@@ -173,26 +172,22 @@ func newKillWorld(t *testing.T, proxied bool) *killWorld {
 		url = world.proxy.URL()
 	}
 	apiAddress := localAddress(t)
-	world.values = map[string]string{
+	world.values = withIdentity(t, map[string]string{
 		envNATSURL:            url,
-		envInstance:           killInstance,
 		envAPIAddr:            apiAddress,
 		envCheckpointDir:      t.TempDir(),
 		envCheckpointInterval: killCheckpointEvery.String(),
 		envIdleAdvanceAfter:   killIdleAfter,
 		envWindowSize:         killWindowSize.String(),
 		envEarlyFirePeriod:    killWindowSize.String(),
-	}
+	}, rights.ProcessorName)
+	provisioned(t, world.values)
 	setup, err := loadProcessor(processOf(world.values))
 	if err != nil {
 		t.Fatalf("loadProcessor: %v", err)
 	}
 	world.stream = setup.Partition.Streams.Stream(0)
 	world.graphs = faultlinev1connect.NewGraphServiceClient(h2cClient(t), "http://"+apiAddress, connect.WithGRPC())
-	conn := dialTest(t, world.cluster.URLs()...)
-	if err := conn.EnsureTopology(t.Context(), setup.Partition.Streams, natsjstest.Held{}); err != nil {
-		t.Fatalf("EnsureTopology: %v", err)
-	}
 	return world
 }
 
@@ -384,7 +379,7 @@ func startRole(t *testing.T, role string, values map[string]string) *processorLi
 		grantTestToken(t, tenantOf(values), strings.Split(values[envNATSURL], ",")...)
 	}
 	command := exec.CommandContext(t.Context(), os.Args[0], role)
-	command.Env = append(os.Environ(), reexecFlag+"=1", probeWarned)
+	command.Env = append(os.Environ(), reexecFlag+"=1")
 	for name, value := range values {
 		command.Env = append(command.Env, name+"="+value)
 	}
@@ -960,12 +955,11 @@ func stressOnly(t *testing.T) {
 
 func (w *killWorld) ingesterValues(t *testing.T) map[string]string {
 	t.Helper()
-	return map[string]string{
+	return withIdentity(t, map[string]string{
 		envNATSURL:  w.values[envNATSURL],
-		envInstance: killIngesterName,
 		envAPIAddr:  localAddress(t),
 		envOTLPAddr: localAddress(t),
-	}
+	}, rights.IngesterName)
 }
 
 func (w *killWorld) holdPublishes(t *testing.T) *atomic.Int32 {

@@ -28,6 +28,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 )
 
 const (
@@ -188,19 +189,15 @@ func TestTheIngesterDoesNotReadTheProcessorVariables(t *testing.T) {
 }
 
 func TestAnIngesterWithAOneMillisecondPairingTTLReachesServing(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
-	setup, err := loadIngester(processOf(map[string]string{
+	cluster := provisionedNATS(t)
+	setup, err := loadIngester(processOf(withIdentity(t, map[string]string{
 		envNATSURL:    strings.Join(cluster.URLs(), ","),
 		envAPIAddr:    localAddress(t),
 		envOTLPAddr:   localAddress(t),
 		envPairingTTL: tinyPairingTTL,
-	}))
+	}, rights.IngesterName)))
 	if err != nil {
 		t.Fatalf("loadIngester: %v", err)
-	}
-	conn := dialTest(t, cluster.URLs()...)
-	if err := conn.EnsureTopology(t.Context(), setup.Journal.Topology, natsjstest.Held{}); err != nil {
-		t.Fatalf("ensure streams: %v", err)
 	}
 	logs := &logBuffer{}
 	notify, done, life := serveIngester(t, &setup, logs)
@@ -213,7 +210,7 @@ func TestAnIngesterWithAOneMillisecondPairingTTLReachesServing(t *testing.T) {
 }
 
 func TestAllRoleServesAnExportedCallAndStopsCleanly(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := provisionedNATS(t)
 	run := startAll(t, allEnvironment(t, cluster.URLs()))
 	if _, err := run.exporter(t).Export(t.Context(), callRequest(1)); err != nil {
 		t.Fatalf("Export: %v", err)
@@ -236,7 +233,7 @@ func TestAllRoleServesAnExportedCallAndStopsCleanly(t *testing.T) {
 }
 
 func TestEverythingAllAcceptedBeforeSigtermIsInTheGraphAfterARestart(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := provisionedNATS(t)
 	values := allEnvironment(t, cluster.URLs())
 	first := startAll(t, values)
 	exporter := first.exporter(t)
@@ -259,7 +256,7 @@ func TestEverythingAllAcceptedBeforeSigtermIsInTheGraphAfterARestart(t *testing.
 }
 
 func TestAllIsReadyOnlyWhileServingAndEveryLayerIsReady(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := provisionedNATS(t)
 	run := buildAll(t, allEnvironment(t, cluster.URLs()))
 	var partitionDown, journalDown atomic.Bool
 	gateReady(run.layer(t, partitionLabel(0)), &partitionDown)
@@ -306,7 +303,7 @@ func (refusedOTLP) start(context.Context, unitSupervisor) error {
 func (refusedOTLP) stop(context.Context) error { return nil }
 
 func TestAllIngestStartFailureStopsTheProcessorThroughItsLayers(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := provisionedNATS(t)
 	run := buildAll(t, allEnvironment(t, cluster.URLs()))
 	run.layer(t, layerOTLP).unit = refusedOTLP{}
 	run.launch(t)
@@ -332,7 +329,7 @@ func TestALostLeaseWhileAllWaitsForStreamsStopsWithCodeOne(t *testing.T) {
 	if testing.Short() {
 		t.Skip("waits for the lease TTL")
 	}
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := provisionedNATS(t)
 	run := buildAll(t, allEnvironment(t, cluster.URLs()))
 	run.setup.Journal.Topology.DuplicateWindow = 2 * run.setup.Partition.Streams.DuplicateWindow
 	run.role = allStack(run.setup, run.life, testLogger(run.logs))

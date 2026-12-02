@@ -3,14 +3,14 @@ package main
 import (
 	"testing"
 
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 )
 
 func TestTheConnLayerHandsItsLiveConnectionToTheLayersAbove(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	logs, notify := &logBuffer{}, newFakeNotify()
 	life := newLifecycle(testLogger(logs))
-	conn, source := connLayer(natsSetup(cluster.URLs()...), life, testLogger(logs))
+	conn, source := connLayer(natsSetup(t, rights.IngesterName, cluster.URLs()...), life, testLogger(logs))
 	done := launchRoleWith(t, &stack{layers: []layer{conn}}, notify.notify, life)
 
 	eventually(t, "serving", life.Served)

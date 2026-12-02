@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats-server/v2/conf"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
@@ -25,6 +26,9 @@ const (
 	natsIncludeLine    = "include accounts/nats-accounts.conf"
 	manifestKind       = "Deployment"
 	claimKind          = "PersistentVolumeClaim"
+	serviceKind        = "Service"
+	natsServiceName    = "nats"
+	headlessClusterIP  = "None"
 	killSlack          = 2 * time.Second
 	spoolSlack         = 64 * mib
 	spoolImages        = 2
@@ -55,6 +59,16 @@ type manifest struct {
 				Storage string `yaml:"storage"`
 			} `yaml:"requests"`
 		} `yaml:"resources"`
+	} `yaml:"spec"`
+}
+
+type manifestService struct {
+	Kind     string `yaml:"kind"`
+	Metadata struct {
+		Name string `yaml:"name"`
+	} `yaml:"metadata"`
+	Spec struct {
+		ClusterIP string `yaml:"clusterIP"`
 	} `yaml:"spec"`
 }
 
@@ -265,6 +279,7 @@ func manifestAll(t *testing.T, pod *manifestPod, overrides manifesttest.Env) all
 	_, pair := issuedOTLPPair(t)
 	standIns := map[string]string{
 		envNATSCredsFile:   standInFile(t, envNATSCredsFile),
+		envNATSTLSCAFile:   standInFile(t, envNATSTLSCAFile),
 		envOTLPTLSCertFile: pair.CertFile,
 		envOTLPTLSKeyFile:  pair.KeyFile,
 	}
@@ -386,6 +401,21 @@ func TestTheSkeletonNATSHoldsWhatTheAllRoleWrites(t *testing.T) {
 					tt.need, float64(tt.need)/mib, tt.have, float64(tt.have)/mib)
 			}
 		})
+	}
+}
+
+func TestTheSkeletonNATSServiceIsHeadless(t *testing.T) {
+	clusterIPs := map[string]string{}
+	for _, doc := range manifesttest.Decode[manifestService](t, natsManifest, skeletonFile(t, natsManifest)) {
+		if doc.Kind == serviceKind {
+			clusterIPs[doc.Metadata.Name] = doc.Spec.ClusterIP
+		}
+	}
+	want := map[string]string{
+		natsServiceName: headlessClusterIP,
+	}
+	if diff := cmp.Diff(want, clusterIPs); diff != "" {
+		t.Errorf("%s services by clusterIP (-want +got):\n%s", natsManifest, diff)
 	}
 }
 

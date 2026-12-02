@@ -42,11 +42,13 @@ spec:
             httpGet:
               path: /healthz?js-enabled-only=true
               port: monitor
+              scheme: HTTPS
             periodSeconds: 5
           livenessProbe:
             httpGet:
               path: /healthz?js-enabled-only=true
               port: monitor
+              scheme: HTTPS
             periodSeconds: 10
             failureThreshold: 6
           resources:
@@ -69,6 +71,9 @@ spec:
             - name: accounts
               mountPath: /etc/nats/accounts
               readOnly: true
+            - name: tls
+              mountPath: /etc/nats/tls
+              readOnly: true
             - name: store
               mountPath: /data
       volumes:
@@ -78,6 +83,10 @@ spec:
         - name: accounts
           secret:
             secretName: nats-accounts
+            defaultMode: 0400
+        - name: tls
+          secret:
+            secretName: nats-tls
             defaultMode: 0400
         - name: store
           persistentVolumeClaim:
@@ -89,15 +98,13 @@ metadata:
   name: nats
 spec:
   type: ClusterIP
+  clusterIP: None
   selector:
     app.kubernetes.io/name: nats
   ports:
     - name: client
       port: 4222
       targetPort: client
-    - name: monitor
-      port: 8222
-      targetPort: monitor
 
 ---
 apiVersion: v1

@@ -3,7 +3,6 @@ package main
 import (
 	"testing"
 
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 )
 
@@ -15,7 +14,7 @@ func TestTheOTLPHandshakeTimeoutFitsTheStopGrace(t *testing.T) {
 }
 
 func TestASilentOTLPConnectionDoesNotFailTheIngesterStop(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	logs := &logBuffer{}
 	setup, _, otlpAddress := ingesterOn(t, cluster.URLs())

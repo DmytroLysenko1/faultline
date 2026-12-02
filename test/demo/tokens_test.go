@@ -187,8 +187,9 @@ func TestTheTokensPodIsHardenedIdleAndShortLived(t *testing.T) {
 				},
 			},
 			Env: map[string]string{
-				"NATS_URL":        "nats://nats:4222",
-				"NATS_CREDS_FILE": "/creds/tokens.creds",
+				"NATS_URL":         "tls://nats:4222",
+				"NATS_TLS_CA_FILE": "/nats-ca/ca.crt",
+				"NATS_CREDS_FILE":  "/creds/tokens.creds",
 			},
 		},
 		Secret:     "faultline-tokens-creds",

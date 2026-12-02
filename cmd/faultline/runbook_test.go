@@ -102,7 +102,7 @@ func replicasRunbook(t *testing.T) string {
 
 func provisionedStreams(t *testing.T) []string {
 	t.Helper()
-	url := natsjstest.Start(t, singleNATSNode).URLs()[0]
+	url := startNATS(t, singleNATSNode).URLs()[0]
 	provisioned(t, provisionerValues(t, url, nil))
 	lister := natsjstest.JetStream(t, url).StreamNames(t.Context())
 	var names []string

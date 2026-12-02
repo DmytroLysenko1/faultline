@@ -28,7 +28,7 @@ const (
 )
 
 func TestIngesterWaitsForTheTokenBucket(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	logs := &logBuffer{}
 	setup, api, _ := ingesterOn(t, cluster.URLs())
@@ -56,7 +56,7 @@ func TestIngesterWaitsForTheTokenBucket(t *testing.T) {
 }
 
 func TestASignalWhileWaitingForTheTokenBucketExitsZero(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	logs := &logBuffer{}
 	setup, _, _ := ingesterOn(t, cluster.URLs())
@@ -71,7 +71,7 @@ func TestASignalWhileWaitingForTheTokenBucketExitsZero(t *testing.T) {
 }
 
 func TestIngesterExitsOnABucketThatInjectsGrants(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	createTokenBucket(t, cluster.URLs()...)
 	driftTokenBucket(t, cluster.URLs()[0])
@@ -104,7 +104,7 @@ func driftTokenBucket(t *testing.T, url string) {
 }
 
 func TestOnlyAGrantedTokenIsAcceptedByTheIngester(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	logs := &logBuffer{}
 	setup, _, otlpAddress := ingesterOn(t, cluster.URLs())

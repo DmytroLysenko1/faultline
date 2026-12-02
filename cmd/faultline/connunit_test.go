@@ -17,12 +17,11 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 )
 
 const (
-	testInboxPrefix    = "_INBOX." + commandIngester
 	testConnectTimeout = time.Second
-	testInstance       = "faultline-test"
 	natsUser           = "faultline"
 	natsPassword       = "secret"
 	missingNATSHost    = "nats://faultline-missing.invalid:4222"
@@ -34,18 +33,6 @@ const (
 	connectingStage    = "conn/dial"
 	stopRaceRounds     = 200
 )
-
-func natsSetup(urls ...string) *natsConfig {
-	return &natsConfig{
-		URLs:           urls,
-		ConnectTimeout: testConnectTimeout,
-		Instance:       testInstance,
-		WriteProbe:     probeWarn,
-		APIPrefix:      natsjs.LocalAPIPrefix,
-		InboxPrefix:    testInboxPrefix,
-		Mode:           natsjs.VerifyShared,
-	}
-}
 
 func hostPort(t *testing.T, raw string) string {
 	t.Helper()
@@ -86,11 +73,11 @@ func TestNATSComingUpLateIsJoinedWithoutRestart(t *testing.T) {
 	life := newLifecycle(testLogger(logs))
 	port := freePort(t)
 	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-	role := connOnly(natsSetup("nats://"+address), life, logs)
+	role := connOnly(natsSetup(t, rights.IngesterName, "nats://"+address), life, logs)
 	done := launchRoleWith(t, role, notify.notify, life)
 	eventually(t, "the first unreachable class", lineWith(t, logs, eventNATSUnreachable, "reason", "no_servers"))
 
-	natsjstest.Start(t, singleNATSNode, func(options *server.Options) {
+	startNATS(t, singleNATSNode, func(options *server.Options) {
 		options.Port = port
 	})
 
@@ -113,7 +100,7 @@ func TestASilentPortIsReportedWhileWaiting(t *testing.T) {
 	logs, notify := &logBuffer{}, newFakeNotify()
 	life := newLifecycle(testLogger(logs))
 	silent := natsjstest.SilentEndpoint(t)
-	done := launchRoleWith(t, connOnly(natsSetup(silent.URL), life, logs), notify.notify, life)
+	done := launchRoleWith(t, connOnly(natsSetup(t, rights.IngesterName, silent.URL), life, logs), notify.notify, life)
 
 	eventually(t, "the silent port reported", lineWith(t, logs, eventNATSUnreachable, "reason", "no_nats_greeting"))
 	notify.send()
@@ -133,7 +120,7 @@ func TestAlternatingDialClassesWarnOncePerClass(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := &logBuffer{}
 		life := newLifecycle(testLogger(logs))
-		current, _ := connLayer(natsSetup(flapping.URL), life, testLogger(logs))
+		current, _ := connLayer(natsSetup(t, rights.IngesterName, flapping.URL), life, testLogger(logs))
 		view := newLayerSupervisor(t, logs, &current)
 		ctx, cancel := context.WithCancelCause(t.Context())
 		started := make(chan error, 1)
@@ -209,13 +196,13 @@ func TestBadCredentialsBehindAnotherFailingServerExitOne(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			urls := append([]string{authCluster(t, singleNATSNode, "").URLs()[0]}, tt.args(t)...)
 			for range tt.runs {
-				assertBadCredentialsExitOne(t, natsSetup(urls...))
+				assertBadCredentialsExitOne(t, natsSetup(t, rights.IngesterName, urls...))
 			}
 		})
 	}
 	t.Run("one url whose neighbour advertises an unreachable address", func(t *testing.T) {
 		cluster := authCluster(t, threeNATSNodes, refusedAdvertised)
-		assertBadCredentialsExitOne(t, natsSetup(cluster.URLs()[0]))
+		assertBadCredentialsExitOne(t, natsSetup(t, rights.IngesterName, cluster.URLs()[0]))
 	})
 }
 
@@ -237,7 +224,8 @@ func TestASignalInterruptsTheURLPass(t *testing.T) {
 	logs, notify := &logBuffer{}, newFakeNotify()
 	life := newLifecycle(testLogger(logs))
 	first, second := natsjstest.SilentEndpoint(t), natsjstest.SilentEndpoint(t)
-	done := launchRoleWith(t, connOnly(natsSetup(first.URL, second.URL), life, logs), notify.notify, life)
+	setup := natsSetup(t, rights.IngesterName, first.URL, second.URL)
+	done := launchRoleWith(t, connOnly(setup, life, logs), notify.notify, life)
 	eventually(t, "the url pass begins", func() bool {
 		return first.Accepted()+second.Accepted() > 2
 	})
@@ -257,7 +245,7 @@ func TestTheConnLayerKeepsASignalDuringItsWait(t *testing.T) {
 	refused := natsjstest.RefusedURL(t)
 	synctest.Test(t, func(t *testing.T) {
 		logs := &logBuffer{}
-		current, _ := connLayer(natsSetup(refused), newLifecycle(testLogger(logs)), testLogger(logs))
+		current, _ := connLayer(natsSetup(t, rights.IngesterName, refused), newLifecycle(testLogger(logs)), testLogger(logs))
 		view := newLayerSupervisor(t, logs, &current)
 		ctx, cancel := context.WithCancelCause(t.Context())
 		started := make(chan error, 1)
@@ -296,22 +284,20 @@ func valuesOfAny(entries []any, key string) []any {
 
 func TestAConnectionClosedAfterServingIsCodeOne(t *testing.T) {
 	port := freePort(t)
-	withPassword := func(password string) func(options *server.Options) {
-		return func(options *server.Options) {
-			options.Port = port
-			options.Username = natsUser
-			options.Password = password
-		}
+	onPort := func(options *server.Options) {
+		options.Port = port
 	}
-	cluster := natsjstest.Start(t, singleNATSNode, withPassword(natsPassword))
+	cluster := startNATS(t, singleNATSNode, onPort)
 	logs, notify := &logBuffer{}, newFakeNotify()
 	life := newLifecycle(testLogger(logs))
-	authed := "nats://" + natsUser + ":" + natsPassword + "@" + net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-	done := launchRoleWith(t, connOnly(natsSetup(authed), life, logs), notify.notify, life)
+	address := "nats://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	done := launchRoleWith(t, connOnly(natsSetup(t, rights.IngesterName, address), life, logs), notify.notify, life)
 	eventually(t, "serving", life.Served)
 
 	cluster.Stop(0)
-	natsjstest.Start(t, singleNATSNode, withPassword("rotated"))
+	natsjstest.Start(t, singleNATSNode, onPort, natsjstest.WithAuth(natsjstest.NamedAuth{
+		RightsOf: revokedRights,
+	}))
 
 	assertCode(t, <-done, exitFailure, logs)
 	exit := logs.event(t, eventComponentExit)
@@ -327,6 +313,10 @@ func TestAConnectionClosedAfterServingIsCodeOne(t *testing.T) {
 	if lineWith(t, logs, "nats.error", "connection", "publish")() == false {
 		t.Errorf("no nats.error names the cause:\n%s", logs.String())
 	}
+}
+
+func revokedRights(string) (natsjstest.Rights, bool) {
+	return natsjstest.Rights{}, false
 }
 
 func closedLinks(closedRole int) *natsjs.Conn {
@@ -380,7 +370,7 @@ func TestALinkClosedByItsStopIsNoExit(t *testing.T) {
 }
 
 func TestTheStopSeesALinkThatClosedBeforeIt(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	conn := dialTest(t, cluster.URLs()...)
 	stopped := &connUnit{
 		conn: conn,
@@ -408,7 +398,7 @@ func TestOnlyOneSideReportsAClosedConnection(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cluster := natsjstest.Start(t, singleNATSNode)
+			cluster := startNATS(t, singleNATSNode)
 			watched := &connUnit{
 				conn:     dialTest(t, cluster.URLs()...),
 				stopping: make(chan struct{}),
@@ -439,7 +429,7 @@ func closedOrNil(link *natsjs.Link) error {
 }
 
 func TestTheStopReportsTheCauseOfALinkClosedBeforeIt(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	stopped := &connUnit{
 		conn:        dialTest(t, cluster.URLs()...),
 		stopping:    make(chan struct{}),
@@ -450,7 +440,7 @@ func TestTheStopReportsTheCauseOfALinkClosedBeforeIt(t *testing.T) {
 
 	err := stopped.stop(t.Context())
 
-	if !errors.Is(err, errConnectionClosed) || !strings.Contains(err.Error(), testInstance+"-feed") {
+	if !errors.Is(err, errConnectionClosed) || !strings.Contains(err.Error(), instanceOf(rights.ProvisionerName)+"-feed") {
 		t.Errorf("stop = %v, want the closed feed link named", err)
 	}
 }

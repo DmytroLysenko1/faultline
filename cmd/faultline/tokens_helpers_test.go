@@ -8,6 +8,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
@@ -43,7 +44,7 @@ func createTokenBucket(t *testing.T, urls ...string) {
 
 func dialOnce(t *testing.T, urls ...string) *natsjs.Conn {
 	t.Helper()
-	conn, err := natsjs.Dial(t.Context(), natsSetup(urls...).connOptions(nil))
+	conn, err := natsjs.Dial(t.Context(), natsSetup(t, rights.TokensName, urls...).connOptions(nil))
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}

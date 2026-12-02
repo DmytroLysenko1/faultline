@@ -72,6 +72,16 @@ func fastOptions(instance string, replicas int) *lease.Options {
 	}, fastElection)
 }
 
+func provisionedFast(t *testing.T, conn *natsjs.Conn, instance string, replicas int) *lease.Options {
+	t.Helper()
+	options := fastOptions(instance, replicas)
+	if err := lease.Provision(t.Context(), conn, options); err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+	options.Mode = natsjs.VerifyProvisioned
+	return options
+}
+
 func dial(t *testing.T, cluster *natsjstest.Cluster) *natsjs.Conn {
 	t.Helper()
 	conn, err := natsjs.Dial(t.Context(), &natsjs.ConnOptions{
@@ -118,7 +128,7 @@ func acquire(t *testing.T, conn *natsjs.Conn, instance string) *lease.Lease {
 
 func acquireReplicated(t *testing.T, conn *natsjs.Conn, instance string, replicas int) *lease.Lease {
 	t.Helper()
-	held, _, err := lease.Acquire(t.Context(), conn, fastOptions(instance, replicas))
+	held, _, err := lease.Acquire(t.Context(), conn, provisionedFast(t, conn, instance, replicas))
 	if err != nil {
 		t.Fatalf("Acquire %s: %v", instance, err)
 	}
@@ -133,8 +143,9 @@ type acquired struct {
 func acquiringReplicated(t *testing.T, conn *natsjs.Conn, instance string, replicas int) <-chan acquired {
 	t.Helper()
 	done := make(chan acquired, 1)
+	options := provisionedFast(t, conn, instance, replicas)
 	go func() {
-		held, _, err := lease.Acquire(t.Context(), conn, fastOptions(instance, replicas))
+		held, _, err := lease.Acquire(t.Context(), conn, options)
 		done <- acquired{lease: held, err: err}
 	}()
 	return done

@@ -35,7 +35,9 @@ spec:
             - name: GOMEMLIMIT
               value: 1632MiB
             - name: NATS_URL
-              value: nats://nats:4222
+              value: tls://nats:4222
+            - name: NATS_TLS_CA_FILE
+              value: /nats-ca/ca.crt
             - name: NATS_CREDS_FILE
               value: /creds/all.creds
             - name: NATS_INBOX_PREFIX
@@ -84,10 +86,17 @@ spec:
             - name: creds
               mountPath: /creds
               readOnly: true
+            - name: nats-ca
+              mountPath: /nats-ca
+              readOnly: true
             - name: otlp-tls
               mountPath: /otlp-tls
               readOnly: true
       volumes:
+        - name: nats-ca
+          secret:
+            secretName: nats-ca
+            defaultMode: 0400
         - name: creds
           secret:
             secretName: faultline-creds

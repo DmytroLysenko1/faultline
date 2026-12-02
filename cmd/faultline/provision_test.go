@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,9 +14,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
-	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go/jetstream"
-	"github.com/nats-io/nkeys"
 	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
@@ -26,16 +22,13 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
-	provisionArg        = "provision"
-	provisionerInstance = "provisioner"
-	fakeUserJWT         = "a.b.c"
-	credsTemplate       = "-----BEGIN NATS USER JWT-----\n%s\n------END NATS USER JWT------\n\n" +
-		"-----BEGIN USER NKEY SEED-----\n%s\n------END USER NKEY SEED------\n"
+	provisionArg          = "provision"
+	provisionerInstance   = "provisioner"
 	cannotCreateStreams   = "these creds cannot create streams — use the provisioner creds"
 	roleCredsDeadline     = time.Second
 	provisionRounds       = 10
@@ -69,68 +62,6 @@ const (
 	probeOutlivedBudget   = natsjs.ProbeBudget / 2
 )
 
-func streamWriteDeny() []string {
-	return []string{
-		"$JS.API.STREAM.CREATE.>",
-		"$JS.API.STREAM.UPDATE.>",
-		"$JS.API.STREAM.DELETE.>",
-	}
-}
-
-type roleCredsAuth struct{}
-
-func (roleCredsAuth) Check(client server.ClientAuthentication) bool {
-	name := client.GetOpts().Name
-	var deny []string
-	if strings.HasPrefix(name, testInstance+"-") {
-		deny = append(tokens.RoleDeny(), streamWriteDeny()...)
-	}
-	client.RegisterUser(&server.User{
-		Username: name,
-		Permissions: &server.Permissions{
-			Publish: &server.SubjectPermission{
-				Deny: deny,
-			},
-		},
-	})
-	return true
-}
-
-func startRoleAuth(t *testing.T) *natsjstest.Cluster {
-	t.Helper()
-	return natsjstest.Start(t, singleNATSNode, func(options *server.Options) {
-		options.CustomClientAuthentication = roleCredsAuth{}
-	})
-}
-
-func writeCreds(t *testing.T) string {
-	t.Helper()
-	user, err := nkeys.CreateUser()
-	if err != nil {
-		t.Fatalf("create a user key: %v", err)
-	}
-	seed, err := user.Seed()
-	if err != nil {
-		t.Fatalf("user seed: %v", err)
-	}
-	path := filepath.Join(t.TempDir(), credsFileName)
-	if err := os.WriteFile(path, fmt.Appendf(nil, credsTemplate, fakeUserJWT, seed), credsFileMode); err != nil {
-		t.Fatalf("write creds: %v", err)
-	}
-	return path
-}
-
-func credsValues(t *testing.T, url, instance string, extra map[string]string) map[string]string {
-	t.Helper()
-	values := processorEnvironment(t, extra)
-	values[envNATSURL] = url
-	values[envInstance] = instance
-	values[envNATSCredsFile] = writeCreds(t)
-	values[envNATSInboxPrefix] = natsjs.RoleInboxPrefix(commandProcessor)
-	values[envDirectoryAPIPrefix] = string(natsjs.LocalAPIPrefix)
-	return values
-}
-
 type provisionRun struct {
 	Code    int
 	Stderr  string
@@ -150,13 +81,6 @@ func provisionWithValues(values map[string]string) provisionRun {
 		Code:    code,
 		Stderr:  stderr.String(),
 		Elapsed: time.Since(began),
-	}
-}
-
-func provisioned(t *testing.T, values map[string]string) {
-	t.Helper()
-	if got := provisionWithValues(values); got.Code != exitOK {
-		t.Fatalf("provision = %d, want %d:\n%s", got.Code, exitOK, got.Stderr)
 	}
 }
 
@@ -236,12 +160,12 @@ func strictlyVerified(t *testing.T, values map[string]string) strictView {
 }
 
 func TestProvisionWithRoleCredsExitsWithTwo(t *testing.T) {
-	cluster := startRoleAuth(t)
+	cluster := startNATS(t, singleNATSNode)
 	url := cluster.URLs()[0]
 
 	finished := make(chan provisionRun, 1)
 	go func() {
-		finished <- provisionWithValues(credsValues(t, url, testInstance, nil))
+		finished <- provisionWithValues(credsValues(t, url, rights.ProcessorName, nil))
 	}()
 	var got provisionRun
 	select {
@@ -268,10 +192,12 @@ func TestProvisionWithRoleCredsExitsWithTwo(t *testing.T) {
 func TestProvisionWithAnInboxPrefixTheCredsDoNotAllowExitsWithTwo(t *testing.T) {
 	url := startDenying(t, nil).URLs()[0]
 	logs := &logBuffer{}
+	values := credsValues(t, url, rights.ProvisionerName, nil)
+	values[envNATSInboxPrefix] = natsjs.RoleInboxPrefix(rights.ProcessorName)
 
 	code := provisionWithin(&process{
 		Args:     []string{provisionArg},
-		Lookup:   environment(credsValues(t, url, testInstance, nil)),
+		Lookup:   environment(values),
 		Stderr:   logs,
 		Hostname: podHostname,
 	}, provisionBudget)
@@ -374,7 +300,7 @@ func TestProvisionLeavesNothingForAStrictVerify(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			url := natsjstest.Start(t, singleNATSNode).URLs()[0]
+			url := startNATS(t, singleNATSNode).URLs()[0]
 			values := provisionerValues(t, url, tt.args)
 			if tt.drift != nil {
 				provisioned(t, values)
@@ -392,7 +318,7 @@ func TestProvisionLeavesNothingForAStrictVerify(t *testing.T) {
 
 func TestTwoConcurrentProvisionsConverge(t *testing.T) {
 	for round := range provisionRounds {
-		url := natsjstest.Start(t, singleNATSNode).URLs()[0]
+		url := startNATS(t, singleNATSNode).URLs()[0]
 		values := provisionerValues(t, url, nil)
 		runs := make([]provisionRun, provisionsPerRound)
 		var started sync.WaitGroup
@@ -415,7 +341,7 @@ func TestTwoConcurrentProvisionsConverge(t *testing.T) {
 }
 
 func TestProvisionWithImmutableDriftExitsWithTwo(t *testing.T) {
-	url := natsjstest.Start(t, singleNATSNode).URLs()[0]
+	url := startNATS(t, singleNATSNode).URLs()[0]
 	values := provisionerValues(t, url, nil)
 	provisioned(t, values)
 	stream := spansStreamP0
@@ -457,7 +383,7 @@ func (c *steppingWallClock) Now() time.Time {
 
 func roleValues(t *testing.T, url string) map[string]string {
 	t.Helper()
-	return credsValues(t, url, testInstance, nil)
+	return credsValues(t, url, rights.ProcessorName, nil)
 }
 
 func startCredsRole(t *testing.T, values map[string]string) *partitionRun {
@@ -578,7 +504,7 @@ func TestARoleWithCredsWaitsUntilProvisionRepairs(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			url := startRoleAuth(t).URLs()[0]
+			url := startNATS(t, singleNATSNode).URLs()[0]
 			provisioner := provisionerValues(t, url, nil)
 			if tt.drift != nil {
 				provisioned(t, provisioner)
@@ -643,7 +569,7 @@ func TestARoleWithCredsExitsWithTwo(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			url := startRoleAuth(t).URLs()[0]
+			url := startNATS(t, singleNATSNode).URLs()[0]
 			provisioned(t, provisionerValues(t, url, nil))
 			tt.drift(t, url)
 			run := startCredsRole(t, roleValues(t, url))
@@ -732,7 +658,7 @@ func TestARoleWithCredsServesOnCapacityDrift(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			url := startRoleAuth(t).URLs()[0]
+			url := startNATS(t, singleNATSNode).URLs()[0]
 			provisioned(t, provisionerValues(t, url, nil))
 			tt.drift(t, url)
 			run := startCredsRole(t, roleValues(t, url))
@@ -752,7 +678,7 @@ func TestARoleWithCredsServesOnCapacityDrift(t *testing.T) {
 }
 
 func TestProvisionCoversEveryPartition(t *testing.T) {
-	url := natsjstest.Start(t, singleNATSNode).URLs()[0]
+	url := startNATS(t, singleNATSNode).URLs()[0]
 	setup, err := loadProcessor(processOf(provisionerValues(t, url, nil)))
 	if err != nil {
 		t.Fatalf("loadProcessor: %v", err)
@@ -779,7 +705,7 @@ func TestProvisionCoversEveryPartition(t *testing.T) {
 }
 
 func TestProvisionWarnsWhenAStreamShrinksBelowWhatItHolds(t *testing.T) {
-	url := natsjstest.Start(t, singleNATSNode).URLs()[0]
+	url := startNATS(t, singleNATSNode).URLs()[0]
 	values := provisionerValues(t, url, nil)
 	provisioned(t, values)
 	publishHeld(t, url, spansSubjectP0, heldRecords)
@@ -806,7 +732,7 @@ func TestProvisionWarnsWhenAStreamShrinksBelowWhatItHolds(t *testing.T) {
 }
 
 func TestProvisionWarnsWhenACheckpointBucketHoldsMoreThanItWants(t *testing.T) {
-	url := natsjstest.Start(t, singleNATSNode).URLs()[0]
+	url := startNATS(t, singleNATSNode).URLs()[0]
 	values := provisionerValues(t, url, nil)
 	provisioned(t, values)
 	setup, err := loadProcessor(processOf(values))
@@ -861,7 +787,7 @@ func TestProvisionStopsWithOneWhenItRunsOutOfItsBudget(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			url := tt.args.url(t, natsjstest.Start(t, singleNATSNode).URLs()[0])
+			url := tt.args.url(t, startNATS(t, singleNATSNode).URLs()[0])
 			logs := &logBuffer{}
 
 			code := provisionWithin(&process{
@@ -1025,7 +951,7 @@ func assertUsageWarn(t *testing.T, logs *logBuffer, event, bucket, want string) 
 }
 
 func TestAnIngesterWithCredsWaitsWithTheProvisionHint(t *testing.T) {
-	url := startRoleAuth(t).URLs()[0]
+	url := startNATS(t, singleNATSNode).URLs()[0]
 	setup, err := loadProcessor(processOf(roleValues(t, url)))
 	if err != nil {
 		t.Fatalf("loadProcessor: %v", err)
@@ -1050,8 +976,8 @@ func TestAnIngesterWithCredsWaitsWithTheProvisionHint(t *testing.T) {
 }
 
 func TestProvisionExitsWithOneWhenTheProbeCannotAnswer(t *testing.T) {
-	url := natsjstest.Start(t, singleNATSNode).URLs()[0]
-	conn, err := natsjs.Dial(t.Context(), natsSetup(url).connOptions(nil))
+	url := startNATS(t, singleNATSNode).URLs()[0]
+	conn, err := natsjs.Dial(t.Context(), natsSetup(t, rights.ProvisionerName, url).connOptions(nil))
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}

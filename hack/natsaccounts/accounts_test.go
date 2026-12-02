@@ -14,6 +14,7 @@ import (
 	"github.com/nats-io/jwt/v2"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 )
 
@@ -52,11 +53,11 @@ func generated(t *testing.T) generatedSet {
 
 func userNames() []string {
 	return []string{
-		ingesterRole,
-		processorRole,
-		allRole,
-		provisionerUser,
-		tokensUser,
+		rights.IngesterName,
+		rights.ProcessorName,
+		rights.AllName,
+		rights.ProvisionerName,
+		rights.TokensName,
 	}
 }
 
@@ -246,7 +247,7 @@ func TestEveryUserGetsItsEnv(t *testing.T) {
 	var want strings.Builder
 	for _, name := range userNames() {
 		prefix := string(tokens.IsolatedAPIPrefix)
-		if name == tokensUser {
+		if name == rights.TokensName {
 			prefix = string(natsjs.LocalAPIPrefix)
 		}
 		want.WriteString("# " + name + "\nNATS_CREDS_FILE='" + filepath.Join(set.dir, name+credsExtension) +
@@ -272,7 +273,7 @@ func TestEveryRoleNameIsAValidInboxPrefix(t *testing.T) {
 	}
 }
 
-type rights struct {
+type claimedRights struct {
 	Account        string
 	PublishDeny    []string
 	SubscribeAllow []string
@@ -320,11 +321,11 @@ func TestEveryUserClaimCarriesItsRights(t *testing.T) {
 	}
 	tests := []struct {
 		name string
-		want rights
+		want claimedRights
 	}{
 		{
-			name: ingesterRole,
-			want: rights{
+			name: rights.IngesterName,
+			want: claimedRights{
 				Account:        appAccount,
 				PublishDeny:    slices.Concat(roleDeny, []string{"$JS.API.STREAM.PURGE.*", "$JS.API.CONSUMER.DELETE.>"}),
 				SubscribeAllow: []string{"_INBOX.ingester.>"},
@@ -332,8 +333,8 @@ func TestEveryUserClaimCarriesItsRights(t *testing.T) {
 			},
 		},
 		{
-			name: processorRole,
-			want: rights{
+			name: rights.ProcessorName,
+			want: claimedRights{
 				Account:        appAccount,
 				PublishDeny:    roleDeny,
 				SubscribeAllow: []string{"_INBOX.processor.>"},
@@ -341,8 +342,8 @@ func TestEveryUserClaimCarriesItsRights(t *testing.T) {
 			},
 		},
 		{
-			name: allRole,
-			want: rights{
+			name: rights.AllName,
+			want: claimedRights{
 				Account:        appAccount,
 				PublishDeny:    roleDeny,
 				SubscribeAllow: []string{"_INBOX.all.>"},
@@ -350,8 +351,8 @@ func TestEveryUserClaimCarriesItsRights(t *testing.T) {
 			},
 		},
 		{
-			name: provisionerUser,
-			want: rights{
+			name: rights.ProvisionerName,
+			want: claimedRights{
 				Account:        appAccount,
 				PublishDeny:    slices.Concat(tokenDeny, monitorDeny),
 				SubscribeAllow: []string{"_INBOX.provisioner.>"},
@@ -359,8 +360,8 @@ func TestEveryUserClaimCarriesItsRights(t *testing.T) {
 			},
 		},
 		{
-			name: tokensUser,
-			want: rights{
+			name: rights.TokensName,
+			want: claimedRights{
 				Account: tokensAccount,
 				PublishDeny: []string{
 					"$JS.API.STREAM.RESTORE.KV_ingest_tokens",
@@ -378,7 +379,7 @@ func TestEveryUserClaimCarriesItsRights(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			claims := userClaims(t, filepath.Join(set.dir, tt.name+credsExtension))
 
-			got := rights{
+			got := claimedRights{
 				Account:        accountNames[claims.Issuer],
 				PublishDeny:    claims.Pub.Deny,
 				SubscribeAllow: claims.Sub.Allow,

@@ -110,6 +110,10 @@ func liveOptions(replicas int) *checkpoint.Options {
 
 func (l *live) open(t *testing.T) *checkpoint.Store {
 	t.Helper()
+	if _, err := checkpoint.Provision(t.Context(), l.conn, l.options); err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+	l.options.Mode = natsjs.VerifyProvisioned
 	store, _, err := checkpoint.Open(t.Context(), l.conn, natsjstest.Held{}, l.options)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -262,6 +266,10 @@ func TestAStoreWithoutAClockIsRefused(t *testing.T) {
 	l := startLive(t, singleNode)
 	l.options.Clock = nil
 
+	if _, err := checkpoint.Provision(t.Context(), l.conn, l.options); err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+	l.options.Mode = natsjs.VerifyProvisioned
 	store, _, err := checkpoint.Open(t.Context(), l.conn, natsjstest.Held{}, l.options)
 
 	if !errors.Is(err, checkpoint.ErrInvalidOptions) || store != nil {

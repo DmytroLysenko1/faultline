@@ -19,7 +19,6 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 )
 
@@ -154,7 +153,7 @@ func TestTheIngesterNamesOperationsWithItsRouteRules(t *testing.T) {
 }
 
 func TestAPipelineExitWhileServingIsCodeOneAndAborting(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	run := startPartition(t, testPartitionConfig(t), cluster.URLs()...)
 	eventually(t, "serving", run.life.Served)
 
@@ -295,7 +294,7 @@ func startTracedRoles(t *testing.T, urls []string) *tracedRoles {
 }
 
 func TestIngestPathIsNotTracedOnNATS(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := provisionedNATS(t)
 	roles := startTracedRoles(t, cluster.URLs())
 	exporter := ptraceotlp.NewGRPCClient(dialOTLP(t, roles.ingesterOTLP))
 	for exported := range uint32(tracedNATSExports) {

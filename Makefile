@@ -146,6 +146,14 @@ else
 	@echo "test-race: no Go packages yet, skipping"
 endif
 
+TEST_PACKAGES ?= ./cmd/faultline
+TEST_SHARDS ?= 6
+
+.PHONY: test-shards
+test-shards: ## Race tests of TEST_PACKAGES only, each split into TEST_SHARDS parallel processes by recorded test times; for iterating, verify stays the gate
+	@mkdir -p tmp
+	RACE_SHARDS="$(foreach package,$(TEST_PACKAGES),$(package):$(TEST_SHARDS))" RACE_ONLY_SHARDS=yes ./hack/race-shards.sh tmp/test-shards.out
+
 PROBE_PACKAGES := ./internal/interfaces/otlp/decodelimit/...
 BUDGET_PACKAGES := ./internal/domain/topology/... ./internal/infrastructure/journaltest/... \
 	./internal/interfaces/connectapi/... ./internal/infrastructure/selftrace/...
@@ -283,6 +291,10 @@ kind-up: ## Create local kind cluster (profile L)
 .PHONY: kind-down
 kind-down: ## Delete local kind cluster
 	kind delete cluster --name $(KIND_CLUSTER)
+
+.PHONY: dev-nats
+dev-nats: ## Local nats-server on 127.0.0.1 with fresh accounts, provisioned; role env files in tmp/dev (DEV_NATS_PORT=4222)
+	./hack/devnats.sh
 
 .PHONY: image
 image: ## Build the faultline server image faultline:dev

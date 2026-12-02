@@ -26,16 +26,19 @@ work=tmp/demo
 graph="$work/graph.json"
 accounts="$work/accounts"
 otlp_tls="$work/otlp-tls"
+nats_cert="$otlp_tls/nats.crt"
 provision_job=faultline-provision
 provision_poll_seconds=2
 provision_polls=60
 accounts_regenerated=""
+nats_cert_renewed=""
 faultctl=tmp/bin/faultctl
 democheck=tmp/bin/democheck
 token_secret=ingest-token
 token_id_annotation=ingest-token-id
 token_tenant=default
 token_switch_seconds=30
+seconds_resolution=1
 init_attempts=60
 tokens_failure='faultline tokens: '
 nats_not_reached='faultline tokens: connect to NATS: '
@@ -69,9 +72,20 @@ generate_accounts() {
 	accounts_regenerated=yes
 }
 
-generate_otlp_tls() {
-	log "preparing the dev CA and the OTLP server certificate in $otlp_tls"
+cert_fingerprint() {
+	if [[ -s "$nats_cert" ]]; then
+		openssl x509 -noout -fingerprint -sha256 -in "$nats_cert"
+	fi
+}
+
+generate_tls() {
+	local before
+	log "preparing the dev CA and the OTLP and NATS server certificates in $otlp_tls"
+	before="$(cert_fingerprint)"
 	hack/devca.sh "$otlp_tls"
+	if [[ "$(cert_fingerprint)" != "$before" ]]; then
+		nats_cert_renewed=yes
+	fi
 }
 
 apply_secret() {
@@ -91,6 +105,10 @@ apply_secrets() {
 	kubectl --context "$context" -n faultline create secret tls faultline-otlp-tls \
 		--cert="$otlp_tls/tls.crt" --key="$otlp_tls/tls.key" --dry-run=client -o yaml |
 		kubectl --context "$context" apply -f - >/dev/null
+	kubectl --context "$context" -n faultline create secret tls nats-tls \
+		--cert="$nats_cert" --key="$otlp_tls/nats.key" --dry-run=client -o yaml |
+		kubectl --context "$context" apply -f - >/dev/null
+	apply_secret nats-ca "$otlp_tls/ca.crt"
 	kubectl --context "$context" create namespace "$OTEL_DEMO_NAMESPACE" --dry-run=client -o yaml |
 		kubectl --context "$context" apply -f - >/dev/null
 	kubectl --context "$context" -n "$OTEL_DEMO_NAMESPACE" create secret generic faultline-otlp-ca \
@@ -118,11 +136,21 @@ provision_outcome() {
 		-o 'jsonpath={.status.conditions[?(@.status=="True")].type}'
 }
 
-reload_accounts() {
-	if [[ -z "$accounts_regenerated" ]]; then
+drop_virtual_nats_service() {
+	local cluster_ip
+	cluster_ip="$(kubectl --context "$context" -n faultline get svc nats --ignore-not-found -o jsonpath='{.spec.clusterIP}')"
+	if [[ -z "$cluster_ip" || "$cluster_ip" == None ]]; then
 		return
 	fi
-	log "restarting NATS to load the regenerated accounts"
+	log "deleting the nats Service with cluster IP $cluster_ip: apply recreates it headless"
+	kubectl --context "$context" -n faultline delete svc nats --ignore-not-found
+}
+
+reload_nats() {
+	if [[ -z "$accounts_regenerated" && -z "$nats_cert_renewed" ]]; then
+		return
+	fi
+	log "restarting NATS to load the regenerated accounts or certificate"
 	kubectl --context "$context" -n faultline rollout restart deployment/nats
 }
 
@@ -130,10 +158,11 @@ deploy_faultline() {
 	log "building image faultline:dev and loading it into $cluster"
 	make --no-print-directory image kind-load
 	generate_accounts
-	generate_otlp_tls
+	generate_tls
 	apply_secrets
+	drop_virtual_nats_service
 	kubectl --context "$context" apply -k deploy/dev/skeleton
-	reload_accounts
+	reload_nats
 	kubectl --context "$context" -n faultline rollout status deployment/nats --timeout=2m
 	provision_streams
 	kubectl --context "$context" -n faultline rollout restart deployment/faultline
@@ -198,7 +227,7 @@ issue_token() {
 }
 
 wait_token_accepted() {
-	local left=$((token_switch_seconds - (SECONDS - issued_at)))
+	local left=$((token_switch_seconds + seconds_resolution - (SECONDS - issued_at)))
 	if ((left > 0)); then
 		log "waiting ${left} s until every ingester accepts the new token"
 		sleep "$left"

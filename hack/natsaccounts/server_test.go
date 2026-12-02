@@ -15,6 +15,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 )
@@ -85,18 +86,18 @@ func TestTheGeneratedAccountsHoldOnAServer(t *testing.T) {
 		t.Run(nodesName(nodes), func(t *testing.T) {
 			dir := generated(t).dir
 			cluster := startTrusting(t, nodes, filepath.Join(dir, confFile))
-			home := dialAs(t, cluster, dir, tokensUser)
+			home := dialAs(t, cluster, dir, rights.TokensName)
 			if err := tokens.CreateBucket(t.Context(), home, nodes); err != nil {
-				t.Fatalf("CreateBucket as %s: %v", tokensUser, err)
+				t.Fatalf("CreateBucket as %s: %v", rights.TokensName, err)
 			}
 			registerGrant(t, home)
 
-			for _, role := range roles() {
+			for _, role := range rights.Roles() {
 				conn := dialAs(t, cluster, dir, role)
 				assertEveryGuardDenied(t, role, conn)
 				assertTheGrantIsRead(t, role, conn)
 			}
-			assertTheProvisionerCreates(t, dialAs(t, cluster, dir, provisionerUser), nodes)
+			assertTheProvisionerCreates(t, dialAs(t, cluster, dir, rights.ProvisionerName), nodes)
 		})
 	}
 }
@@ -168,7 +169,7 @@ func assertTheProvisionerCreates(t *testing.T, conn *natsjs.Conn, replicas int) 
 		Replicas: replicas,
 	})
 	if err != nil {
-		t.Errorf("CreateStream as %s: %v", provisionerUser, err)
+		t.Errorf("CreateStream as %s: %v", rights.ProvisionerName, err)
 	}
 }
 

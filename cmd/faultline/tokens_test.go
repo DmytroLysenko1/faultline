@@ -23,6 +23,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
@@ -45,11 +46,11 @@ type tokensRun struct {
 	Stderr string
 }
 
-func tokensEnvironment(url string) map[string]string {
-	return map[string]string{
-		envNATSURL:  url,
-		envInstance: testInstance,
-	}
+func tokensEnvironment(t *testing.T, url string) map[string]string {
+	t.Helper()
+	return withIdentity(t, map[string]string{
+		envNATSURL: url,
+	}, rights.TokensName)
 }
 
 func capturedStdout(t *testing.T) *os.File {
@@ -77,13 +78,28 @@ func contentsOf(t *testing.T, path string) string {
 
 func tokensWith(t *testing.T, values map[string]string, stdout *os.File, args ...string) tokensRun {
 	t.Helper()
+	return tokensHosted(t, podHostname, values, stdout, args...)
+}
+
+func tokensPodHostname() (string, error) {
+	return instanceOf(rights.TokensName), nil
+}
+
+func tokensHosted(
+	t *testing.T,
+	hostname func() (string, error),
+	values map[string]string,
+	stdout *os.File,
+	args ...string,
+) tokensRun {
+	t.Helper()
 	var stderr bytes.Buffer
 	code := realMain(&process{
 		Args:     append([]string{commandTokens}, args...),
 		Lookup:   environment(values),
 		Stdout:   stdout,
 		Stderr:   &stderr,
-		Hostname: podHostname,
+		Hostname: hostname,
 	})
 	return tokensRun{
 		Code:   code,
@@ -94,7 +110,7 @@ func tokensWith(t *testing.T, values map[string]string, stdout *os.File, args ..
 
 func tokensOn(t *testing.T, url string, args ...string) tokensRun {
 	t.Helper()
-	return tokensWith(t, tokensEnvironment(url), capturedStdout(t), args...)
+	return tokensWith(t, tokensEnvironment(t, url), capturedStdout(t), args...)
 }
 
 func shownToken(t *testing.T, stdout string) credential.IngestToken {
@@ -150,7 +166,7 @@ func grantIDs(grants []credential.Grant) []credential.ID {
 }
 
 func TestTokensIssuePrintsTheTokenOnce(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 
 	run := tokensOn(t, cluster.URLs()[0], actionIssue, "--stdout", "--tenant", anotherTenant)
 
@@ -196,8 +212,8 @@ func TestIssueTakesItsTenantFromTheEnvironmentUnlessTheFlagNamesOne(t *testing.T
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cluster := natsjstest.Start(t, singleNATSNode)
-			values := tokensEnvironment(cluster.URLs()[0])
+			cluster := startNATS(t, singleNATSNode)
+			values := tokensEnvironment(t, cluster.URLs()[0])
 			values[envTenant] = "orders"
 
 			run := tokensWith(t, values, capturedStdout(t), tt.args...)
@@ -237,7 +253,7 @@ func TestIssueRefusesANonTerminalStdoutWithoutAFlag(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cluster := natsjstest.Start(t, singleNATSNode)
+			cluster := startNATS(t, singleNATSNode)
 
 			run := tokensOn(t, cluster.URLs()[0], tt.args...)
 
@@ -341,7 +357,7 @@ func TestTokensNeedNATSConfig(t *testing.T) {
 }
 
 func TestIssueToAPipeWithStdoutFlagKeepsTheToken(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatalf("Pipe: %v", err)
@@ -359,7 +375,7 @@ func TestIssueToAPipeWithStdoutFlagKeepsTheToken(t *testing.T) {
 			actionIssue,
 			"--stdout",
 		},
-		Lookup:   environment(tokensEnvironment(cluster.URLs()[0])),
+		Lookup:   environment(tokensEnvironment(t, cluster.URLs()[0])),
 		Stdout:   writer,
 		Stderr:   &stderr,
 		Hostname: podHostname,
@@ -380,7 +396,7 @@ func TestIssueToAPipeWithStdoutFlagKeepsTheToken(t *testing.T) {
 }
 
 func TestIssueSurvivesAClosedPipe(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatalf("Pipe: %v", err)
@@ -389,7 +405,8 @@ func TestIssueSurvivesAClosedPipe(t *testing.T) {
 		t.Fatalf("close reader: %v", err)
 	}
 	command := exec.CommandContext(t.Context(), os.Args[0], commandTokens, actionIssue, "--stdout")
-	command.Env = append(os.Environ(), reexecFlag+"=1", envNATSURL+"="+cluster.URLs()[0], envInstance+"="+testInstance)
+	command.Env = append(os.Environ(), reexecFlag+"=1", envNATSURL+"="+cluster.URLs()[0])
+	command.Env = append(command.Env, identityEnv(t, rights.TokensName)...)
 	command.Stdout = writer
 	var stderr bytes.Buffer
 	command.Stderr = &stderr
@@ -411,7 +428,7 @@ func TestIssueSurvivesAClosedPipe(t *testing.T) {
 }
 
 func TestIssueWritesTheTokenOnlyToTheOutputFile(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	path := filepath.Join(t.TempDir(), tokenFileName)
 
 	first := tokensOn(t, cluster.URLs()[0], actionIssue, "--output-file", path)
@@ -579,7 +596,7 @@ func TestAnOutputFileIsOpenedBeforeAnyIOToNATS(t *testing.T) {
 }
 
 func TestAFailedIssueRemovesItsEmptyOutputFile(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	url := cluster.URLs()[0]
 	createTokenBucket(t, url)
 	driftTokenBucket(t, url)
@@ -632,7 +649,7 @@ func TestStdoutTakesTheTokenOnlyIfOthersCannotReadIt(t *testing.T) {
 				t.Fatalf("Chmod: %v", err)
 			}
 
-			run := tokensWith(t, tokensEnvironment(natsjstest.RefusedURL(t)), stdout, actionIssue, "--stdout")
+			run := tokensWith(t, tokensEnvironment(t, natsjstest.RefusedURL(t)), stdout, actionIssue, "--stdout")
 
 			run.Stderr = run.Stderr[:min(len(run.Stderr), len(tt.want.Stderr))]
 			assertDiff(t, "code and stderr", tt.want, run)
@@ -674,7 +691,7 @@ func TestACanceledCommandShowsNothing(t *testing.T) {
 }
 
 func TestRevokeExplainsEachOutcome(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
 	issued := tokensOn(t, cluster.URLs()[0], actionIssue, "--stdout")
 	lost := tokensOn(t, cluster.URLs()[0], actionIssue, "--stdout")
@@ -717,7 +734,7 @@ func once(prefix string, verdict func() natsjstest.Verdict) func(f *natsjstest.F
 }
 
 func TestListPrintsEveryGrant(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	grantToken(t, tokenWith(secondTokenID), anotherTenant, cluster.URLs()...)
 	grantTestToken(t, defaultTenant, cluster.URLs()...)
 	testID := otlptest.Token[len(credential.Prefix) : len(credential.Prefix)+credential.IDLength]
@@ -755,7 +772,7 @@ func TestRevokeAndListAskForInitOnAMissingBucket(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cluster := natsjstest.Start(t, singleNATSNode)
+			cluster := startNATS(t, singleNATSNode)
 
 			run := tokensOn(t, cluster.URLs()[0], tt.args...)
 
@@ -768,7 +785,7 @@ func TestRevokeAndListAskForInitOnAMissingBucket(t *testing.T) {
 }
 
 func TestInitReconcilesTheBucketAndCountsItsGrants(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	url := cluster.URLs()[0]
 
 	created := tokensOn(t, url, actionInit)
@@ -802,7 +819,7 @@ func TestTheBucketSummaryListsEveryFieldKeptAsFound(t *testing.T) {
 }
 
 func TestInitSendsAnIrreversibleBucketToTheRunbook(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	createTokenBucket(t, cluster.URLs()...)
 	changeTokenBucket(t, natsjstest.JetStream(t, cluster.URLs()[0]), func(config *jetstream.StreamConfig) {
 		config.DenyPurge = true
@@ -817,7 +834,7 @@ func TestInitSendsAnIrreversibleBucketToTheRunbook(t *testing.T) {
 }
 
 func TestIssueNeverRepairsADriftedBucket(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	url := cluster.URLs()[0]
 	createTokenBucket(t, url)
 	driftTokenBucket(t, url)
@@ -901,7 +918,7 @@ func TestEveryTokenFailureNamesItsNextStep(t *testing.T) {
 }
 
 func TestIssuedTokenIsAcceptedAndRevokedOneIsNot(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	url := cluster.URLs()[0]
 	ensureStreams(t, url)
 	first := shownToken(t, tokensOn(t, url, actionIssue, "--stdout").Stdout)
@@ -967,7 +984,7 @@ func tamperedSecret(t *testing.T, token credential.IngestToken) string {
 }
 
 func TestTheTokenNeverAppearsInLogsErrorsOrStats(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	url := cluster.URLs()[0]
 	ensureStreams(t, url)
 	issued := tokensOn(t, url, actionIssue, "--stdout")
@@ -1048,7 +1065,7 @@ func closedPipe(t *testing.T) *os.File {
 }
 
 func TestALiveTokenHintNamesTheAnnouncedID(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
 	proxy.Intercept(once(tokenPurgePrefix, natsjstest.LoseReply))
 	stdout := closedPipe(t)
@@ -1060,7 +1077,7 @@ func TestALiveTokenHintNamesTheAnnouncedID(t *testing.T) {
 			actionIssue,
 			"--stdout",
 		},
-		Lookup:   environment(tokensEnvironment(proxy.URL())),
+		Lookup:   environment(tokensEnvironment(t, proxy.URL())),
 		Stdout:   stdout,
 		Stderr:   &stderr,
 		Hostname: podHostname,
@@ -1116,7 +1133,7 @@ func TestAFailedCloseOnlyAddsANote(t *testing.T) {
 }
 
 func TestIssueRegistersWithinTheSettleBudgetNotTheSetupOne(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
 	firstPut := sync.OnceValue(time.Now)
 	proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
@@ -1141,16 +1158,16 @@ func TestIssueRegistersWithinTheSettleBudgetNotTheSetupOne(t *testing.T) {
 }
 
 func TestTheTokensPodNeedsOnlyTheURLAndTheCreds(t *testing.T) {
-	cluster := startRoleAuth(t)
+	cluster := startNATS(t, singleNATSNode)
 	url := cluster.URLs()[0]
 	values := map[string]string{
 		envNATSURL:       url,
 		envNATSCredsFile: writeCreds(t),
 	}
 
-	created := tokensWith(t, values, capturedStdout(t), actionInit)
-	issued := tokensWith(t, values, capturedStdout(t), actionIssue, "--tenant", "default", "--stdout")
-	listed := tokensWith(t, values, capturedStdout(t), actionList)
+	created := tokensHosted(t, tokensPodHostname, values, capturedStdout(t), actionInit)
+	issued := tokensHosted(t, tokensPodHostname, values, capturedStdout(t), actionIssue, "--tenant", "default", "--stdout")
+	listed := tokensHosted(t, tokensPodHostname, values, capturedStdout(t), actionList)
 	config, _ := bucketConfig(t, url)
 	grants := bucketGrants(t, url)
 

@@ -7,6 +7,7 @@ profile="${1:?usage: race-shards.sh <coverage.out>}"
 : "${RACE_GROUPS:=1}"
 : "${TEST_DURATIONS:=hack/test-durations.txt}"
 : "${DEFAULT_SECONDS:=1}"
+: "${RACE_ONLY_SHARDS:=}"
 
 if [[ -n "$RACE_GROUP" ]]; then
 	if ! [[ "$RACE_GROUP" =~ ^[0-9]+$ && "$RACE_GROUPS" =~ ^[0-9]+$ ]] || ((RACE_GROUP < 1 || RACE_GROUP > RACE_GROUPS)); then
@@ -37,6 +38,9 @@ while IFS= read -r package; do
 		rest+=("$package")
 	fi
 done < <(go list ./...)
+if [[ -n "$RACE_ONLY_SHARDS" ]]; then
+	rest=()
+fi
 
 listed() {
 	local package="$1" output="$2"
@@ -92,7 +96,7 @@ shards="$work/shards.tsv"
 : >"$units"
 : >"$shards"
 
-for package in "${rest[@]}"; do
+for package in ${rest[@]+"${rest[@]}"}; do
 	printf 'rest:%s\t%s\t-\n' "${package#"$module/"}" "${package#"$module/"}"
 done | weigh >>"$units"
 

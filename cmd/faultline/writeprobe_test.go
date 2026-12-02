@@ -17,17 +17,15 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 )
 
 const (
 	purgeTokenStream       = "$JS.API.STREAM.PURGE.KV_ingest_tokens"
-	publishClient          = testInstance + "-publish"
-	feedClient             = testInstance + "-feed"
-	controlClient          = testInstance + "-control"
+	publishClient          = ingesterInstance + "-publish"
+	feedClient             = ingesterInstance + "-feed"
+	controlClient          = ingesterInstance + "-control"
 	probingStage           = "conn/write_probe"
 	notDeniedEvent         = "nats.write_not_denied"
 	inboxPrefixDeniedEvent = "nats.inbox_prefix_denied"
@@ -49,70 +47,27 @@ const (
 
 type openByClient map[string][]string
 
-type denyByClient struct {
-	open openByClient
-}
-
-func (d denyByClient) Check(client server.ClientAuthentication) bool {
-	name := client.GetOpts().Name
-	permissions := &server.Permissions{}
-	if strings.HasPrefix(name, testInstance+"-") {
-		permissions = roleRights(d.open[name])
+func openedRights(open openByClient) func(string) (natsjstest.Rights, bool) {
+	return func(clientName string) (natsjstest.Rights, bool) {
+		granted, known := rightsByClientName(clientName)
+		granted.PublishDeny = lo.Reject(granted.PublishDeny, func(deny string, _ int) bool {
+			return coversAny(deny, open[clientName])
+		})
+		return granted, known
 	}
-	client.RegisterUser(&server.User{
-		Username:    name,
-		Permissions: permissions,
-	})
-	return true
 }
 
-type monitorDenied struct{}
-
-func (monitorDenied) Check(client server.ClientAuthentication) bool {
-	client.RegisterUser(&server.User{
-		Username: client.GetOpts().Name,
-		Permissions: &server.Permissions{
-			Publish: &server.SubjectPermission{
-				Deny: natsjs.MonitorDeny(),
-			},
-		},
+func coversAny(deny string, opened []string) bool {
+	return slices.ContainsFunc(opened, func(subject string) bool {
+		return server.SubjectMatchesFilter(subject, deny)
 	})
-	return true
-}
-
-func startMonitorDenied(t *testing.T) *natsjstest.Cluster {
-	t.Helper()
-	return natsjstest.Start(t, singleNATSNode, func(options *server.Options) {
-		options.CustomClientAuthentication = monitorDenied{}
-	})
-}
-
-func roleRights(open []string) *server.Permissions {
-	deny := slices.Concat(
-		tokens.RoleDeny(),
-		[]string{natsjs.InboxDeny},
-		natsjs.StreamWriteDeny(),
-		natsjs.StreamDestroyDeny(lease.Bucket, checkpoint.PointerBucket),
-		natsjs.MonitorDeny(),
-	)
-	return &server.Permissions{
-		Publish: &server.SubjectPermission{
-			Deny: lo.Without(deny, open...),
-		},
-		Subscribe: &server.SubjectPermission{
-			Allow: natsjs.RoleSubAllow(commandIngester),
-			Deny:  natsjs.RoleSubDeny(tokens.IsolatedAPIPrefix),
-		},
-	}
 }
 
 func startDenying(t *testing.T, open openByClient) *natsjstest.Cluster {
 	t.Helper()
-	return natsjstest.Start(t, singleNATSNode, func(options *server.Options) {
-		options.CustomClientAuthentication = denyByClient{
-			open: open,
-		}
-	})
+	return natsjstest.Start(t, singleNATSNode, natsjstest.WithAuth(natsjstest.NamedAuth{
+		RightsOf: openedRights(open),
+	}))
 }
 
 func everyLinkOpens(subject string) openByClient {
@@ -139,8 +94,8 @@ func silenceStreamAPI(proxy *natsjstest.Proxy) {
 	})
 }
 
-func probedSetup(url string, mode probeMode) *natsConfig {
-	cfg := natsSetup(url)
+func probedSetup(t *testing.T, url string, mode probeMode) *natsConfig {
+	cfg := natsSetup(t, rights.IngesterName, url)
 	cfg.WriteProbe = mode
 	return cfg
 }
@@ -183,11 +138,10 @@ func runIngesterChild(t *testing.T, env ...string) childRun {
 	command := exec.CommandContext(ctx, os.Args[0], commandIngester)
 	command.Env = append(os.Environ(),
 		reexecFlag+"=1",
-		envInstance+"="+testInstance,
-		envNATSInboxPrefix+"="+testInboxPrefix,
 		envAPIAddr+"="+localAddress(t),
 		envOTLPAddr+"="+localAddress(t),
 	)
+	command.Env = append(command.Env, identityEnv(t, rights.IngesterName)...)
 	command.Env = append(command.Env, env...)
 	stderr, err := command.StderrPipe()
 	if err != nil {
@@ -273,7 +227,7 @@ func TestEveryLinkIsProbed(t *testing.T) {
 			})
 			logs := &logBuffer{}
 
-			code := startEnded(t, probedSetup(cluster.URLs()[0], probeEnforce), logs)
+			code := startEnded(t, probedSetup(t, cluster.URLs()[0], probeEnforce), logs)
 
 			assertCode(t, code, exitConfig, logs)
 			assertDiff(t, "refusals", []map[string]any{
@@ -293,7 +247,7 @@ func TestAnUnresolvedStartProbeExitsWithOne(t *testing.T) {
 	proxy := silencedProbes(t, cluster.URLs()[0])
 	logs := &logBuffer{}
 
-	code := startEnded(t, probedSetup(proxy.URL(), probeEnforce), logs)
+	code := startEnded(t, probedSetup(t, proxy.URL(), probeEnforce), logs)
 
 	assertCode(t, code, exitFailure, logs)
 	failures := logs.all(t, probeUnresolved)
@@ -316,7 +270,7 @@ func TestAnUnresolvedStartProbeExitsWithOne(t *testing.T) {
 }
 
 func TestAnUnreadableScopeExitsWithOneAndNamesTheAccountRead(t *testing.T) {
-	cluster := natsjstest.Start(t, clusterNodes)
+	cluster := startNATS(t, clusterNodes)
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
 	proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
 		if f.Subject == userInfoRequest {
@@ -326,7 +280,7 @@ func TestAnUnreadableScopeExitsWithOneAndNamesTheAccountRead(t *testing.T) {
 	})
 	logs := &logBuffer{}
 
-	code := startEnded(t, probedSetup(proxy.URL(), probeEnforce), logs)
+	code := startEnded(t, probedSetup(t, proxy.URL(), probeEnforce), logs)
 
 	assertCode(t, code, exitFailure, logs)
 	assertDiff(t, "failures", []map[string]any{
@@ -355,7 +309,7 @@ func TestASignalDuringTheWarnProbeLogsNoUnresolvedLink(t *testing.T) {
 	logs := &logBuffer{}
 	life := newLifecycle(testLogger(logs))
 
-	done := launchRoleWith(t, connOnly(probedSetup(proxy.URL(), probeWarn), life, logs), notify.notify, life)
+	done := launchRoleWith(t, connOnly(probedSetup(t, proxy.URL(), probeWarn), life, logs), notify.notify, life)
 
 	assertCode(t, <-done, exitOK, logs)
 	assertDiff(t, "canceled stage", probingStage, logs.event(t, eventStartCanceled)["stage"])
@@ -366,7 +320,7 @@ func TestTheWarnModeStartsDespiteAnOpenWrite(t *testing.T) {
 	cluster := startDenying(t, everyLinkOpens(purgeTokenStream))
 	logs := &logBuffer{}
 
-	servedThenStopped(t, probedSetup(cluster.URLs()[0], probeWarn), logs)
+	servedThenStopped(t, probedSetup(t, cluster.URLs()[0], probeWarn), logs)
 
 	open := []any{
 		purgeTokenStream,
@@ -395,7 +349,7 @@ func TestTheWarnModeStartsDespiteAnUnresolvedProbe(t *testing.T) {
 	proxy := silencedProbes(t, cluster.URLs()[0])
 	logs := &logBuffer{}
 
-	servedThenStopped(t, probedSetup(proxy.URL(), probeWarn), logs)
+	servedThenStopped(t, probedSetup(t, proxy.URL(), probeWarn), logs)
 
 	assertDiff(t, "warnings", []map[string]any{
 		{
@@ -492,7 +446,7 @@ func TestAnInboxPrefixTheCredsDoNotAllowExitsWithTwo(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cluster := startDenying(t, nil)
-			cfg := probedSetup(cluster.URLs()[0], tt.mode)
+			cfg := probedSetup(t, cluster.URLs()[0], tt.mode)
 			cfg.InboxPrefix = natsjs.RoleInboxPrefix(commandProcessor)
 			logs := &logBuffer{}
 
@@ -516,7 +470,7 @@ func TestAStopDuringAHangingProbeEndsWithinTheProbeBudget(t *testing.T) {
 	logs := &logBuffer{}
 	notify := newFakeNotify()
 	life := newLifecycle(testLogger(logs))
-	done := launchRoleWith(t, connOnly(probedSetup(proxy.URL(), probeWarn), life, logs), notify.notify, life)
+	done := launchRoleWith(t, connOnly(probedSetup(t, proxy.URL(), probeWarn), life, logs), notify.notify, life)
 	eventually(t, "serving", life.Served)
 	silenceStreamAPI(proxy)
 
@@ -572,7 +526,7 @@ func TestALaterProbeNamesTheLinkAndWhatItFound(t *testing.T) {
 			name: "an open write",
 			args: args{
 				open:        everyLinkOpens(purgeTokenStream),
-				inboxPrefix: testInboxPrefix,
+				inboxPrefix: natsjs.RoleInboxPrefix(rights.IngesterName),
 				event:       "nats.write_not_denied",
 				keys: []string{
 					"level",
@@ -582,7 +536,7 @@ func TestALaterProbeNamesTheLinkAndWhatItFound(t *testing.T) {
 			},
 			want: []map[string]any{
 				{
-					"level": "WARN",
+					"level": "ERROR",
 					"link":  "feed",
 					"open": []any{
 						"$JS.API.STREAM.PURGE.KV_ingest_tokens",
@@ -594,7 +548,7 @@ func TestALaterProbeNamesTheLinkAndWhatItFound(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cluster := startDenying(t, tt.args.open)
-			cfg := natsSetup(cluster.URLs()[0])
+			cfg := natsSetup(t, rights.IngesterName, cluster.URLs()[0])
 			cfg.InboxPrefix = tt.args.inboxPrefix
 			logs := &logBuffer{}
 			_, unit := connLayer(cfg, newLifecycle(testLogger(logs)), testLogger(logs))
@@ -641,7 +595,7 @@ func TestEveryGuardedFamilyOpenToARoleExitsWithTwo(t *testing.T) {
 			cluster := startDenying(t, everyLinkOpens(tt.open))
 			logs := &logBuffer{}
 
-			code := startEnded(t, probedSetup(cluster.URLs()[0], probeEnforce), logs)
+			code := startEnded(t, probedSetup(t, cluster.URLs()[0], probeEnforce), logs)
 
 			assertCode(t, code, exitConfig, logs)
 		})

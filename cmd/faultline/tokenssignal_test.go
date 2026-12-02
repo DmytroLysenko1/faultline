@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 )
 
@@ -44,7 +45,8 @@ func startIssue(t *testing.T, url string, stdout *os.File) *issueChild {
 		exited: make(chan error, 1),
 	}
 	child.command = exec.CommandContext(t.Context(), os.Args[0], commandTokens, actionIssue, "--stdout")
-	child.command.Env = append(os.Environ(), reexecFlag+"=1", envNATSURL+"="+url, envInstance+"="+testInstance)
+	child.command.Env = append(os.Environ(), reexecFlag+"=1", envNATSURL+"="+url)
+	child.command.Env = append(child.command.Env, identityEnv(t, rights.TokensName)...)
 	child.command.Stdout = stdout
 	child.command.Stderr = &child.stderr
 	if err := child.command.Start(); err != nil {
@@ -129,7 +131,7 @@ func TestASignalDuringTheCompensationNeverLeavesTheTokenLive(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cluster := natsjstest.Start(t, singleNATSNode)
+			cluster := startNATS(t, singleNATSNode)
 			proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
 			registered, purging, purge := heldCompensation(t, proxy)
 			child := startIssue(t, proxy.URL(), capturedStdout(t))
@@ -248,7 +250,7 @@ func TestASignalEndsAShowIntoAStalledPipe(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cluster := natsjstest.Start(t, singleNATSNode)
+			cluster := startNATS(t, singleNATSNode)
 			url := cluster.URLs()[0]
 			createTokenBucket(t, url)
 			child := startIssue(t, url, stalledOutput(t, tt.args).stdout)

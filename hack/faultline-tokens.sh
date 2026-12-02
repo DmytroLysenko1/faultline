@@ -10,7 +10,9 @@ namespace=faultline
 image=faultline:dev
 creds_secret=faultline-tokens-creds
 creds_file=/creds/tokens.creds
-creds_mode=256
+secret_mode=256
+ca_secret=nats-ca
+ca_file=/nats-ca/ca.crt
 container=tokens
 pod="faultline-tokens-$$"
 pod_deadline_seconds=300
@@ -39,7 +41,8 @@ pod_manifest() {
       "imagePullPolicy": "Never",
       "command": ["/faultline", "idle"],
       "env": [
-        {"name": "NATS_URL", "value": "nats://nats:4222"},
+        {"name": "NATS_URL", "value": "tls://nats:4222"},
+        {"name": "NATS_TLS_CA_FILE", "value": "$ca_file"},
         {"name": "NATS_CREDS_FILE", "value": "$creds_file"}
       ],
       "securityContext": {
@@ -47,9 +50,15 @@ pod_manifest() {
         "readOnlyRootFilesystem": true,
         "capabilities": {"drop": ["ALL"]}
       },
-      "volumeMounts": [{"name": "creds", "mountPath": "/creds", "readOnly": true}]
+      "volumeMounts": [
+        {"name": "creds", "mountPath": "/creds", "readOnly": true},
+        {"name": "nats-ca", "mountPath": "/nats-ca", "readOnly": true}
+      ]
     }],
-    "volumes": [{"name": "creds", "secret": {"secretName": "$creds_secret", "defaultMode": $creds_mode}}]
+    "volumes": [
+      {"name": "creds", "secret": {"secretName": "$creds_secret", "defaultMode": $secret_mode}},
+      {"name": "nats-ca", "secret": {"secretName": "$ca_secret", "defaultMode": $secret_mode}}
+    ]
   }
 }
 JSON

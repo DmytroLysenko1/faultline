@@ -115,8 +115,9 @@ type podSpec struct {
 
 type probe struct {
 	HTTPGet struct {
-		Path string `yaml:"path"`
-		Port string `yaml:"port"`
+		Path   string `yaml:"path"`
+		Port   string `yaml:"port"`
+		Scheme string `yaml:"scheme"`
 	} `yaml:"httpGet"`
 }
 
@@ -365,7 +366,8 @@ func TestSkeletonDeploymentIsHardenedAndFitsTheMemoryBudget(t *testing.T) {
 			"OTLP_TLS_KEY_FILE":   "/otlp-tls/tls.key",
 			"API_ADDR":            "0.0.0.0:8080",
 			memoryLimitEnv:        "1632MiB",
-			"NATS_URL":            "nats://nats:4222",
+			"NATS_URL":            "tls://nats:4222",
+			"NATS_TLS_CA_FILE":    "/nats-ca/ca.crt",
 			"NATS_CREDS_FILE":     "/creds/all.creds",
 			"NATS_INBOX_PREFIX":   "_INBOX.all",
 			"TOKENS_API_PREFIX":   "$JS.TOKENS.",
@@ -462,8 +464,10 @@ type natsShape struct {
 	Image         string
 	ReadyOn       string
 	ReadyPort     string
+	ReadyScheme   string
 	MonitorPort   int
-	HTTPPort      int64
+	HTTPSPort     int64
+	TLSMinVersion string
 	StoreVolume   string
 	StoreWritable bool
 	StoreClaim    string
@@ -484,13 +488,17 @@ func TestSkeletonNATSServesJetStreamFromItsClaim(t *testing.T) {
 	}
 	jetstream, _ := settings["jetstream"].(map[string]any)
 	storeDir, _ := jetstream["store_dir"].(string)
-	httpPort, _ := settings["http_port"].(int64)
+	httpsPort, _ := settings["https_port"].(int64)
+	tls, _ := settings["tls"].(map[string]any)
+	tlsMinVersion, _ := tls["min_version"].(string)
 	container := spec.Containers[0]
 	got := natsShape{
 		Image:         container.Image,
 		ReadyOn:       container.ReadinessProbe.HTTPGet.Path,
 		ReadyPort:     container.ReadinessProbe.HTTPGet.Port,
-		HTTPPort:      httpPort,
+		ReadyScheme:   container.ReadinessProbe.HTTPGet.Scheme,
+		HTTPSPort:     httpsPort,
+		TLSMinVersion: tlsMinVersion,
 		StoreVolume:   spec.volumeAt(storeDir),
 		StoreWritable: spec.writableAt(storeDir),
 		StoreClaim:    spec.claimAt(storeDir),
@@ -505,8 +513,10 @@ func TestSkeletonNATSServesJetStreamFromItsClaim(t *testing.T) {
 		Image:         pinnedVersion(t, natsImagePin),
 		ReadyOn:       natsReadiness,
 		ReadyPort:     "monitor",
+		ReadyScheme:   "HTTPS",
 		MonitorPort:   natsMonitorPort,
-		HTTPPort:      natsMonitorPort,
+		HTTPSPort:     natsMonitorPort,
+		TLSMinVersion: "1.3",
 		StoreVolume:   natsStoreVolume,
 		StoreWritable: true,
 		StoreClaim:    natsStoreClaim,

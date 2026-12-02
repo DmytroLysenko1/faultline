@@ -14,6 +14,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
 )
@@ -38,7 +39,7 @@ func missingHostname() (string, error) {
 }
 
 func TestLoadNATSDefaults(t *testing.T) {
-	got, err := loadNATS(exactEnvironment(map[string]string{
+	got, err := loadNATS(environment(map[string]string{
 		envNATSURL: testNATSURL,
 	}), podHostname)
 	if err != nil {
@@ -519,7 +520,7 @@ func TestLoadPublish(t *testing.T) {
 func TestTheNATSClientCertificateReachesTheConnection(t *testing.T) {
 	authority := tlstest.NewAuthority(t)
 	client := authority.Issue(t, natsClientName, x509.ExtKeyUsageClientAuth)
-	cfg, err := loadNATS(exactEnvironment(map[string]string{
+	cfg, err := loadNATS(environment(map[string]string{
 		envNATSURL:         testNATSURL,
 		envNATSTLSCertFile: client.CertFile,
 		envNATSTLSKeyFile:  client.KeyFile,
@@ -579,7 +580,7 @@ func TestTheVerifyModeFollowsCredentials(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.args[envNATSURL] = testNATSURL
-			cfg, err := loadNATS(exactEnvironment(tt.args), podHostname)
+			cfg, err := loadNATS(environment(tt.args), podHostname)
 			if err != nil {
 				t.Fatalf("loadNATS: %v", err)
 			}
@@ -604,7 +605,7 @@ func TestEveryRoleHandsTheVerifyModeToItsJournalAndPartition(t *testing.T) {
 	}{
 		{
 			name: "no credentials share the topology",
-			args: processorEnvironment(t, nil),
+			args: anonymousEnvironment(t, nil),
 			want: want{
 				IngesterJournal:    natsjs.VerifyShared,
 				AllJournal:         natsjs.VerifyShared,
@@ -614,7 +615,7 @@ func TestEveryRoleHandsTheVerifyModeToItsJournalAndPartition(t *testing.T) {
 		},
 		{
 			name: "creds verify the provisioned topology",
-			args: credsValues(t, testNATSURL, testInstance, nil),
+			args: credsValues(t, testNATSURL, rights.ProcessorName, nil),
 			want: want{
 				IngesterJournal:    natsjs.VerifyProvisioned,
 				AllJournal:         natsjs.VerifyProvisioned,
@@ -624,7 +625,7 @@ func TestEveryRoleHandsTheVerifyModeToItsJournalAndPartition(t *testing.T) {
 		},
 		{
 			name: "a client certificate alone verifies the provisioned topology",
-			args: processorEnvironment(t, map[string]string{
+			args: anonymousEnvironment(t, map[string]string{
 				envNATSTLSCertFile:    client.CertFile,
 				envNATSTLSKeyFile:     client.KeyFile,
 				envNATSInboxPrefix:    natsjs.RoleInboxPrefix(commandProcessor),
@@ -676,7 +677,7 @@ func journalModeOf(t *testing.T, role *stack) natsjs.VerifyMode {
 func TestAClientCertificateWithoutRolePrefixesExitsWithTwo(t *testing.T) {
 	authority := tlstest.NewAuthority(t)
 	client := authority.Issue(t, natsClientName, x509.ExtKeyUsageClientAuth)
-	values := processorEnvironment(t, map[string]string{
+	values := anonymousEnvironment(t, map[string]string{
 		envNATSTLSCertFile: client.CertFile,
 		envNATSTLSKeyFile:  client.KeyFile,
 	})

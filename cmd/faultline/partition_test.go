@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -18,10 +19,12 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
@@ -56,7 +59,7 @@ func testPartitionConfig(t *testing.T) *partitionConfig {
 	t.Helper()
 	limits := topologytest.Limits()
 	return &partitionConfig{
-		Instance:           testInstance,
+		Instance:           processorInstance,
 		Streams:            testTopology(),
 		Limits:             limits,
 		RestoreBudget:      restoreBudget(limits.WorstCheckpointBytes()),
@@ -64,10 +67,35 @@ func testPartitionConfig(t *testing.T) *partitionConfig {
 		IdleAfter:          testIdleAfter,
 		CheckpointInterval: testCheckpointEvery,
 		CheckpointDir:      t.TempDir(),
+		Mode:               natsjs.VerifyProvisioned,
+	}
+}
+
+func provisionPartition(t *testing.T, cfg *partitionConfig, urls ...string) {
+	t.Helper()
+	if err := provisionOver(t.Context(), dialTest(t, urls...), cfg, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatalf("provision: %v", err)
 	}
 }
 
 func startPartition(t *testing.T, cfg *partitionConfig, urls ...string) *partitionRun {
+	t.Helper()
+	provisionPartition(t, cfg, urls...)
+	return launchPartition(t, cfg, urls...)
+}
+
+func startPartitionThrough(
+	t *testing.T,
+	cfg *partitionConfig,
+	cluster *natsjstest.Cluster,
+	proxy *natsjstest.Proxy,
+) *partitionRun {
+	t.Helper()
+	provisionPartition(t, cfg, cluster.URLs()...)
+	return launchPartition(t, cfg, proxy.URL())
+}
+
+func launchPartition(t *testing.T, cfg *partitionConfig, urls ...string) *partitionRun {
 	t.Helper()
 	run := &partitionRun{
 		logs:  &logBuffer{},
@@ -75,7 +103,7 @@ func startPartition(t *testing.T, cfg *partitionConfig, urls ...string) *partiti
 		sig:   newFakeNotify(),
 	}
 	run.life = newLifecycle(testLogger(run.logs))
-	conn, conns := connLayer(natsSetup(urls...), run.life, testLogger(run.logs))
+	conn, conns := connLayer(natsSetup(t, rights.ProcessorName, urls...), run.life, testLogger(run.logs))
 	partition, unit := partitionLayer(cfg, conns, run.graph, run.life, testLogger(run.logs))
 	run.unit = unit
 	run.role = &stack{
@@ -136,7 +164,7 @@ func leaseKeyExists(t *testing.T, url string) bool {
 }
 
 func TestAPartitionServesAndReleasesItsLeaseOnSigterm(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	run := startPartition(t, testPartitionConfig(t), cluster.URLs()...)
 	eventually(t, "serving", run.life.Served)
 	if _, err := run.graph.Latest(t.Context()); err != nil {
@@ -177,7 +205,7 @@ func finalOnlyConfig(t *testing.T) *partitionConfig {
 }
 
 func TestProcessorStopWritesAFinalCheckpointAndTheNextStartResumesFromIt(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	cfg := finalOnlyConfig(t)
 	first := startPartition(t, cfg, cluster.URLs()...)
 	servedWithRecords(t, first, cluster.URLs()...)
@@ -209,7 +237,7 @@ func eventuallyWithin(t *testing.T, what string, within time.Duration, done func
 }
 
 func TestASecondProcessorWaitsForTheLeaseAndTakesOver(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	first := startPartition(t, testPartitionConfig(t), cluster.URLs()...)
 	eventually(t, "first serving", first.life.Served)
 	second := startPartition(t, testPartitionConfig(t), cluster.URLs()...)
@@ -229,7 +257,7 @@ func TestASecondProcessorWaitsForTheLeaseAndTakesOver(t *testing.T) {
 }
 
 func TestASignalWhileWaitingForTheLeaseIsCodeZero(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	first := startPartition(t, testPartitionConfig(t), cluster.URLs()...)
 	eventually(t, "first serving", first.life.Served)
 	second := startPartition(t, testPartitionConfig(t), cluster.URLs()...)
@@ -247,7 +275,7 @@ func TestASignalWhileWaitingForTheLeaseIsCodeZero(t *testing.T) {
 }
 
 func TestAnIncompatibleCheckpointFailsClosedAndItsHintDiscardsIt(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	cfg := testPartitionConfig(t)
 	first := startPartition(t, cfg, cluster.URLs()...)
 	servedWithRecords(t, first, cluster.URLs()...)
@@ -281,7 +309,7 @@ func TestAnIncompatibleCheckpointFailsClosedAndItsHintDiscardsIt(t *testing.T) {
 }
 
 func TestARecoveryTargetLeftAfterItsDiscardOnlyWarns(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	cfg := testPartitionConfig(t)
 	target := processing.DiscardTarget{
 		FirstSeq: 1,
@@ -298,7 +326,7 @@ func TestALeaseLostWhileServingStopsWithCodeOneAndOneError(t *testing.T) {
 	if testing.Short() {
 		t.Skip("waits for the lease TTL")
 	}
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	run := startPartition(t, testPartitionConfig(t), cluster.URLs()...)
 	eventually(t, "serving", run.life.Served)
 	kv, err := natsjstest.JetStream(t, cluster.URLs()[0]).KeyValue(t.Context(), lease.Bucket)
@@ -356,7 +384,7 @@ func holdFirstSubject(proxy *natsjstest.Proxy, part string) (*natsjstest.HeldFra
 	fired := make(chan struct{})
 	var once sync.Once
 	proxy.Intercept(func(frame *natsjstest.Frame) natsjstest.Verdict {
-		if !strings.Contains(frame.Subject, part) {
+		if !touchesBeyondVerify(frame, part) {
 			return natsjstest.Forward()
 		}
 		taken := false
@@ -373,11 +401,11 @@ func holdFirstSubject(proxy *natsjstest.Proxy, part string) (*natsjstest.HeldFra
 }
 
 func TestASignalWhileRestoringReleasesTheLeaseAndExitsZero(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
 	held, fired := holdFirstSubject(proxy, checkpoint.PointerBucket)
 	t.Cleanup(held.Release)
-	run := startPartition(t, testPartitionConfig(t), proxy.URL())
+	run := startPartitionThrough(t, testPartitionConfig(t), cluster, proxy)
 	<-fired
 	eventually(t, "restoring", lineWith(t, run.logs, eventState, "state", string(stateRestoring)))
 
@@ -394,7 +422,7 @@ func TestASignalWhileRestoringReleasesTheLeaseAndExitsZero(t *testing.T) {
 }
 
 func TestAPointerTakenByALaterEpochStopsTheStoreAsALostLease(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	run := startPartition(t, testPartitionConfig(t), cluster.URLs()...)
 	servedWithRecords(t, run, cluster.URLs()...)
 	part := run.unit
@@ -439,7 +467,7 @@ func TestAPointerTakenByALaterEpochStopsTheStoreAsALostLease(t *testing.T) {
 }
 
 func TestASeveredConnectionWaitsForItsStopInsteadOfExiting(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	severed := &connUnit{
 		conn:     dialTest(t, cluster.URLs()...),
 		stopping: make(chan struct{}),
@@ -467,7 +495,7 @@ func TestASeveredConnectionWaitsForItsStopInsteadOfExiting(t *testing.T) {
 }
 
 func TestALinkClosedBeforeTheSeverIsReportedOnceByTheWatch(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	severed := &connUnit{
 		conn:     dialTest(t, cluster.URLs()...),
 		stopping: make(chan struct{}),
@@ -488,7 +516,7 @@ func TestALinkClosedBeforeTheSeverIsReportedOnceByTheWatch(t *testing.T) {
 }
 
 func TestTheLeaseOutlivesAHeldFinalCheckpoint(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
 	run := startPartition(t, finalOnlyConfig(t), proxy.URL())
 	servedWithRecords(t, run, cluster.URLs()...)
@@ -507,7 +535,7 @@ func TestTheLeaseOutlivesAHeldFinalCheckpoint(t *testing.T) {
 }
 
 func TestTheNextStartDoesNotReadWhatTheCheckpointCovers(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	cfg := finalOnlyConfig(t)
 	first := startPartition(t, cfg, cluster.URLs()...)
 	servedWithRecords(t, first, cluster.URLs()...)
@@ -522,8 +550,14 @@ func TestTheNextStartDoesNotReadWhatTheCheckpointCovers(t *testing.T) {
 }
 
 func TestALeaseBucketThatDriftedFailsTheStartInsteadOfWaiting(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
-	_, err := natsjstest.JetStream(t, cluster.URLs()[0]).CreateKeyValue(t.Context(), jetstream.KeyValueConfig{
+	cluster := startNATS(t, singleNATSNode)
+	cfg := testPartitionConfig(t)
+	provisionPartition(t, cfg, cluster.URLs()...)
+	inspector := natsjstest.JetStream(t, cluster.URLs()[0])
+	if err := inspector.DeleteKeyValue(t.Context(), lease.Bucket); err != nil {
+		t.Fatalf("delete the lease bucket: %v", err)
+	}
+	_, err := inspector.CreateKeyValue(t.Context(), jetstream.KeyValueConfig{
 		Bucket:  lease.Bucket,
 		TTL:     leaseTTL,
 		Storage: jetstream.MemoryStorage,
@@ -531,7 +565,7 @@ func TestALeaseBucketThatDriftedFailsTheStartInsteadOfWaiting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create a drifted bucket: %v", err)
 	}
-	run := startPartition(t, testPartitionConfig(t), cluster.URLs()...)
+	run := launchPartition(t, cfg, cluster.URLs()...)
 	select {
 	case code := <-run.done:
 		assertCode(t, code, exitConfig, run.logs)
@@ -552,7 +586,7 @@ func dropEverySubject(proxy *natsjstest.Proxy, part string) <-chan struct{} {
 	fired := make(chan struct{})
 	var once sync.Once
 	proxy.Intercept(func(frame *natsjstest.Frame) natsjstest.Verdict {
-		if !strings.Contains(frame.Subject, part) {
+		if !touchesBeyondVerify(frame, part) {
 			return natsjstest.Forward()
 		}
 		once.Do(func() { close(fired) })
@@ -561,13 +595,17 @@ func dropEverySubject(proxy *natsjstest.Proxy, part string) <-chan struct{} {
 	return fired
 }
 
+func touchesBeyondVerify(frame *natsjstest.Frame, part string) bool {
+	return strings.Contains(frame.Subject, part) && !strings.HasPrefix(frame.Subject, streamInfoPrefix)
+}
+
 func TestARestoreThatOutlivesItsBudgetFailsWithTheBudgetCause(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
 	fired := dropEverySubject(proxy, checkpoint.PointerBucket)
 	cfg := testPartitionConfig(t)
 	cfg.RestoreBudget = shortRestoreBudget
-	run := startPartition(t, cfg, proxy.URL())
+	run := startPartitionThrough(t, cfg, cluster, proxy)
 	<-fired
 
 	select {
@@ -585,7 +623,7 @@ func TestARestoreThatOutlivesItsBudgetFailsWithTheBudgetCause(t *testing.T) {
 }
 
 func TestAStaleRecoveryTargetKeepsTheCauseAndADiscardableHint(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	first := startPartition(t, finalOnlyConfig(t), cluster.URLs()...)
 	servedWithRecords(t, first, cluster.URLs()...)
 	first.stopCleanly(t)
@@ -614,7 +652,7 @@ func TestAWaitingProcessorRemindsAtInfoWithTheHolder(t *testing.T) {
 	if testing.Short() {
 		t.Skip("waits one report period")
 	}
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	first := startPartition(t, testPartitionConfig(t), cluster.URLs()...)
 	eventually(t, "first serving", first.life.Served)
 	second := startPartition(t, testPartitionConfig(t), cluster.URLs()...)
@@ -625,7 +663,7 @@ func TestAWaitingProcessorRemindsAtInfoWithTheHolder(t *testing.T) {
 
 	line := second.logs.event(t, eventStillWaiting)
 	holder, _ := line["holder"].(string)
-	if line["level"] != levelInfo || line["partition"] != "p0" || !strings.HasPrefix(holder, testInstance+"/") {
+	if line["level"] != levelInfo || line["partition"] != "p0" || !strings.HasPrefix(holder, processorInstance+"/") {
 		t.Errorf("still_waiting %v, want INFO with p0 and the holder", line)
 	}
 }
@@ -634,10 +672,10 @@ func TestAnUnreachableLeaseBucketWarnsWithItsLastError(t *testing.T) {
 	if testing.Short() {
 		t.Skip("waits one report period")
 	}
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
 	dropEverySubject(proxy, lease.Bucket)
-	run := startPartition(t, testPartitionConfig(t), proxy.URL())
+	run := startPartitionThrough(t, testPartitionConfig(t), cluster, proxy)
 	eventuallyWithin(t, "still_waiting", waitReportPeriod+takeoverDeadline,
 		lineWith(t, run.logs, eventStillWaiting, "state", string(stateWaitingLease)))
 	run.stopCleanly(t)
@@ -649,7 +687,7 @@ func TestAnUnreachableLeaseBucketWarnsWithItsLastError(t *testing.T) {
 }
 
 func TestALinkClosedJustBeforeTheSeverKeepsItsCause(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	severed := &connUnit{
 		conn:     dialTest(t, cluster.URLs()...),
 		stopping: make(chan struct{}),
@@ -665,12 +703,12 @@ func TestALinkClosedJustBeforeTheSeverKeepsItsCause(t *testing.T) {
 }
 
 func TestAPointerThatCannotBeReadIsNotDiscardable(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
 	dropEverySubject(proxy, "GET.KV_"+checkpoint.PointerBucket)
 	cfg := testPartitionConfig(t)
 	cfg.RestoreBudget = shortRestoreBudget
-	run := startPartition(t, cfg, proxy.URL())
+	run := startPartitionThrough(t, cfg, cluster, proxy)
 
 	assertCode(t, <-run.done, exitFailure, run.logs)
 
@@ -712,7 +750,9 @@ func (r *recordedStop) stop(ctx context.Context) error {
 }
 
 func TestAnAbandonedPartitionStopToleratesTheClosedConnection(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
+	cfg := finalOnlyConfig(t)
+	provisionPartition(t, cfg, cluster.URLs()...)
 	run := &partitionRun{
 		logs:  &logBuffer{},
 		graph: &memgraph.Store{},
@@ -720,12 +760,12 @@ func TestAnAbandonedPartitionStopToleratesTheClosedConnection(t *testing.T) {
 	}
 	events := &eventLog{}
 	run.life = newLifecycle(testLogger(run.logs))
-	conn, conns := connLayer(natsSetup(cluster.URLs()...), run.life, testLogger(run.logs))
+	conn, conns := connLayer(natsSetup(t, rights.ProcessorName, cluster.URLs()...), run.life, testLogger(run.logs))
 	source := recordedSever{
 		severableConns: conns,
 		events:         events,
 	}
-	partition, unit := partitionLayer(finalOnlyConfig(t), source, run.graph, run.life, testLogger(run.logs))
+	partition, unit := partitionLayer(cfg, source, run.graph, run.life, testLogger(run.logs))
 	run.unit = unit
 	closed := &recordedStop{
 		unit:   conn.unit,

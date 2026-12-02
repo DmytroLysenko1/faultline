@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 )
 
@@ -42,7 +42,7 @@ func ingesterOn(t *testing.T, urls []string) (*ingesterSetup, string, string) {
 			RouteRules: rules.Rules,
 		},
 		Ingest:  testIngest(),
-		NATS:    *natsSetup(urls...),
+		NATS:    *natsSetup(t, rights.IngesterName, urls...),
 		Journal: *testJournalOptions(),
 	}
 	return setup, api, otlpAddress
@@ -63,7 +63,7 @@ func launchIngester(t *testing.T, setup *ingesterSetup, logs *logBuffer) (*fakeN
 }
 
 func TestIngesterStopOrder(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	logs := &logBuffer{}
 	setup, _, _ := ingesterOn(t, cluster.URLs())
@@ -84,7 +84,7 @@ func TestIngesterStopOrder(t *testing.T) {
 }
 
 func TestOTLPBeforeServingIsRefusedNotHung(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	logs := &logBuffer{}
 	setup, api, otlpAddress := ingesterOn(t, cluster.URLs())
 	notify, done, _ := serveIngester(t, setup, logs)
@@ -209,7 +209,7 @@ func TestTheIngesterCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 }
 
 func TestASecondSignalReachesTheSystemThroughTheIngesterWiring(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	grantTestToken(t, defaultTenant, cluster.URLs()...)
 	otlpAddress := localAddress(t)
@@ -218,12 +218,11 @@ func TestASecondSignalReachesTheSystemThroughTheIngesterWiring(t *testing.T) {
 	command := exec.CommandContext(ctx, os.Args[0], commandIngester)
 	command.Env = append(os.Environ(),
 		reexecFlag+"=1",
-		probeWarned,
 		envNATSURL+"="+cluster.URLs()[0],
-		envInstance+"="+testInstance,
 		envAPIAddr+"="+localAddress(t),
 		envOTLPAddr+"="+otlpAddress,
 	)
+	command.Env = append(command.Env, identityEnv(t, rights.IngesterName)...)
 	stderr, err := command.StderrPipe()
 	if err != nil {
 		t.Fatalf("stderr pipe: %v", err)

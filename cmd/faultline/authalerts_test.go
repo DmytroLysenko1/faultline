@@ -82,7 +82,7 @@ func quickDirectory(directory *directoryUnit) {
 }
 
 func TestAStaleDirectoryNeverAffectsLivenessOrReadiness(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	grantTestToken(t, defaultTenant, cluster.URLs()...)
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
@@ -125,7 +125,7 @@ func TestAStaleDirectoryNeverAffectsLivenessOrReadiness(t *testing.T) {
 }
 
 func TestIngesterRaisesAuthAlerts(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	grantTestToken(t, defaultTenant, cluster.URLs()...)
 	grantToken(t, tokenWith(secondTokenID), defaultTenant, cluster.URLs()...)
@@ -155,7 +155,7 @@ func TestIngesterRaisesAuthAlerts(t *testing.T) {
 }
 
 func TestIngesterStartsOnAnIrreversibleBucketAndAlerts(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	grantTestToken(t, defaultTenant, cluster.URLs()...)
 	changeTokenBucket(t, natsjstest.JetStream(t, cluster.URLs()[0]), func(config *jetstream.StreamConfig) {
@@ -202,11 +202,12 @@ func purgeTokenBucket(t *testing.T, js jetstream.JetStream) {
 }
 
 func TestAnOpenWriteRaisesTheWriteAlert(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startDenying(t, everyLinkOpens(purgeTokenStream))
 	ensureStreams(t, cluster.URLs()...)
 	grantTestToken(t, defaultTenant, cluster.URLs()...)
 	logs := &logBuffer{}
 	setup, _, _ := ingesterOn(t, cluster.URLs())
+	setup.NATS.WriteProbe = probeWarn
 	notify, done, life := tunedIngester(t, setup, logs, quickDirectory)
 	eventually(t, "serving", life.Served)
 	eventually(t, "a stats report", func() bool {

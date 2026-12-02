@@ -236,7 +236,7 @@ func raisedLagThreshold(alerts *selfalert.Evaluator) float64 {
 }
 
 func TestAllNamesOperationsWithItsRouteRules(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := provisionedNATS(t)
 	values := allEnvironment(t, cluster.URLs())
 	values[envRouteRulesFile] = writeRules(t, catalogRules)
 	run := startAll(t, values)
@@ -287,7 +287,7 @@ func recordOperations(t *testing.T, data []byte, partition uint16) []string {
 }
 
 func TestAllServesOnOneNATSConnection(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := provisionedNATS(t)
 	run := startAll(t, allEnvironment(t, cluster.URLs()))
 
 	connections, err := cluster.Servers[0].Connz(&server.ConnzOptions{})

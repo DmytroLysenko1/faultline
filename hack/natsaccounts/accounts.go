@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/nats-io/jwt/v2"
@@ -11,23 +10,17 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 )
 
 const (
-	systemAccount   = "SYS"
-	appAccount      = "APP"
-	tokensAccount   = "TOKENS"
-	ingesterRole    = "ingester"
-	processorRole   = "processor"
-	allRole         = "all"
-	provisionerUser = "provisioner"
-	tokensUser      = "tokens"
-	unlimited       = -1
-	preloadEntry    = "  %s: %s\n"
-	confTemplate    = "operator: %s\nsystem_account: %s\nresolver: MEMORY\nresolver_preload: {\n%s}\n"
+	systemAccount = "SYS"
+	appAccount    = "APP"
+	tokensAccount = "TOKENS"
+	unlimited     = -1
+	preloadEntry  = "  %s: %s\n"
+	confTemplate  = "operator: %s\nsystem_account: %s\nresolver: MEMORY\nresolver_preload: {\n%s}\n"
 )
 
 type account struct {
@@ -53,14 +46,6 @@ type accounts struct {
 type tokenService struct {
 	subject      string
 	localSubject string
-}
-
-func roles() []string {
-	return []string{
-		ingesterRole,
-		processorRole,
-		allRole,
-	}
 }
 
 func newAccounts() (*accounts, error) {
@@ -192,56 +177,31 @@ func (s tokenService) importFrom(exporter, activation string) *jwt.Import {
 }
 
 func (a *accounts) users() []*user {
-	return append(lo.Map(roles(), a.roleUser), a.appUser(provisionerUser, provisionerRights()), a.tokensOwner())
+	users := rights.Users()
+	return lo.Map(users, func(_ rights.User, index int) *user {
+		return a.userOf(&users[index])
+	})
 }
 
-func (a *accounts) roleUser(role string, _ int) *user {
-	return a.appUser(role, roleRights(role))
-}
-
-func (a *accounts) appUser(name string, rights *jwt.Permissions) *user {
+func (a *accounts) userOf(listed *rights.User) *user {
+	home := a.app
+	if listed.Name == rights.TokensName {
+		home = a.tokens
+	}
 	return &user{
-		name:      name,
-		account:   a.app,
-		rights:    rights,
-		apiPrefix: tokens.IsolatedAPIPrefix,
+		name:      listed.Name,
+		account:   home,
+		rights:    permissions(listed),
+		apiPrefix: listed.APIPrefix,
 	}
 }
 
-func (a *accounts) tokensOwner() *user {
-	return &user{
-		name:      tokensUser,
-		account:   a.tokens,
-		rights:    permissions(tokens.CommandDeny(), nil, nil),
-		apiPrefix: natsjs.LocalAPIPrefix,
-	}
-}
-
-func roleRights(role string) *jwt.Permissions {
-	deny := slices.Concat(
-		tokens.RoleDeny(),
-		[]string{natsjs.InboxDeny},
-		natsjs.StreamWriteDeny(),
-		natsjs.StreamDestroyDeny(lease.Bucket, checkpoint.PointerBucket),
-		natsjs.MonitorDeny(),
-	)
-	if role == ingesterRole {
-		deny = append(deny, natsjs.PublishOnlyDeny()...)
-	}
-	return permissions(deny, natsjs.RoleSubAllow(role), natsjs.RoleSubDeny(tokens.IsolatedAPIPrefix))
-}
-
-func provisionerRights() *jwt.Permissions {
-	deny := slices.Concat(tokens.RoleDeny(), []string{natsjs.InboxDeny}, natsjs.MonitorDeny())
-	return permissions(deny, natsjs.RoleSubAllow(provisionerUser), natsjs.RoleSubDeny(tokens.IsolatedAPIPrefix))
-}
-
-func permissions(publishDeny, subscribeAllow, subscribeDeny []string) *jwt.Permissions {
-	rights := &jwt.Permissions{}
-	rights.Pub.Deny.Add(publishDeny...)
-	rights.Sub.Allow.Add(subscribeAllow...)
-	rights.Sub.Deny.Add(subscribeDeny...)
-	return rights
+func permissions(listed *rights.User) *jwt.Permissions {
+	granted := &jwt.Permissions{}
+	granted.Pub.Deny.Add(listed.PublishDeny...)
+	granted.Sub.Allow.Add(listed.SubscribeAllow...)
+	granted.Sub.Deny.Add(listed.SubscribeDeny...)
+	return granted
 }
 
 func (a *accounts) conf() (string, error) {

@@ -11,6 +11,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
@@ -44,7 +45,7 @@ func testJournalOptions() *journal.Options {
 
 func dialTest(t *testing.T, urls ...string) *natsjs.Conn {
 	t.Helper()
-	conn, err := natsjs.Dial(t.Context(), natsSetup(urls...).connOptions(nil))
+	conn, err := natsjs.Dial(t.Context(), natsSetup(t, rights.ProvisionerName, urls...).connOptions(nil))
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}

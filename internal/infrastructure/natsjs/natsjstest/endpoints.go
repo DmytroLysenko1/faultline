@@ -137,15 +137,15 @@ func closeQuietly(tb testing.TB, conn net.Conn) {
 	}
 }
 
-func StartWithoutJetStream(tb testing.TB) string {
+func StartWithoutJetStream(tb testing.TB, configure ...func(*server.Options)) string {
 	tb.Helper()
-	running, err := server.NewServer(&server.Options{
+	running, err := server.NewServer(configured(&server.Options{
 		Host:       localHost,
 		Port:       anyPort,
 		MaxPayload: MaxPayload,
 		NoSigs:     true,
 		NoLog:      true,
-	})
+	}, configure))
 	if err != nil {
 		tb.Fatalf("nats server without JetStream: %v", err)
 	}

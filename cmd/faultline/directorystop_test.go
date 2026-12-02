@@ -95,7 +95,7 @@ func TestTheDirectoryStopWaitsForItsRunWithinTheGrace(t *testing.T) {
 }
 
 func TestASignalWhileTheTokenDirectoryOpensExitsZero(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	grantTestToken(t, defaultTenant, cluster.URLs()...)
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])

@@ -65,14 +65,7 @@ func (c *Cluster) boot(store string, nodes int, configure []func(*server.Options
 	c.tb.Helper()
 	ports := clusterPorts(c.tb, nodes)
 	for node := range nodes {
-		options := nodeOptions(store, node, ports)
-		for _, change := range configure {
-			change(options)
-		}
-		c.options = append(c.options, options)
-		c.Servers = append(c.Servers, nil)
-		c.logs = append(c.logs, nil)
-		c.run(node)
+		c.launch(node, configured(nodeOptions(store, node, ports), configure))
 	}
 	for node := range nodes {
 		if err := c.ready(node); err != nil {
@@ -80,6 +73,20 @@ func (c *Cluster) boot(store string, nodes int, configure []func(*server.Options
 		}
 	}
 	return nil
+}
+
+func configured(options *server.Options, configure []func(*server.Options)) *server.Options {
+	for _, change := range configure {
+		change(options)
+	}
+	return options
+}
+
+func (c *Cluster) launch(node int, options *server.Options) {
+	c.options = append(c.options, options)
+	c.Servers = append(c.Servers, nil)
+	c.logs = append(c.logs, nil)
+	c.run(node)
 }
 
 func (c *Cluster) reset() {
