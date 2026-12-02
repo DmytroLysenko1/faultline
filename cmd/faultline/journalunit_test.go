@@ -200,7 +200,7 @@ func TestAJournalStopOnAClosedConnectionFailsFast(t *testing.T) {
 }
 
 func TestTheIngesterReadinessFollowsThePublishConnection(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNATSNode)
+	cluster := startMonitorDenied(t)
 	ensureStreams(t, cluster.URLs()...)
 	logs, notify := &logBuffer{}, newFakeNotify()
 	logger := testLogger(logs)

@@ -66,6 +66,27 @@ func (d denyByClient) Check(client server.ClientAuthentication) bool {
 	return true
 }
 
+type monitorDenied struct{}
+
+func (monitorDenied) Check(client server.ClientAuthentication) bool {
+	client.RegisterUser(&server.User{
+		Username: client.GetOpts().Name,
+		Permissions: &server.Permissions{
+			Publish: &server.SubjectPermission{
+				Deny: natsjs.MonitorDeny(),
+			},
+		},
+	})
+	return true
+}
+
+func startMonitorDenied(t *testing.T) *natsjstest.Cluster {
+	t.Helper()
+	return natsjstest.Start(t, singleNATSNode, func(options *server.Options) {
+		options.CustomClientAuthentication = monitorDenied{}
+	})
+}
+
 func roleRights(open []string) *server.Permissions {
 	deny := slices.Concat(
 		tokens.RoleDeny(),
