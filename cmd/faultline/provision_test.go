@@ -1035,7 +1035,7 @@ func TestAnIngesterWithCredsWaitsWithTheProvisionHint(t *testing.T) {
 	options := testJournalOptions()
 	options.Topology = setup.Partition.Streams
 	conn, conns := connLayer(&setup.NATS, life, testLogger(logs))
-	published, _ := journalLayer(conns, options, life, testLogger(logs))
+	published, _ := journalLayer(conns, setup.NATS.verifyMode(), options, life, testLogger(logs))
 	done := launchRoleWith(t, &stack{
 		layers: []layer{conn, published},
 	}, notify.notify, life)

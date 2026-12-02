@@ -5,12 +5,20 @@ opentelemetry-collector:
         secretKeyRef:
           name: ingest-token
           key: token
+  extraVolumes:
+    - name: faultline-otlp-ca
+      secret:
+        secretName: faultline-otlp-ca
+  extraVolumeMounts:
+    - name: faultline-otlp-ca
+      mountPath: /etc/faultline-otlp-ca
+      readOnly: true
   config:
     exporters:
       otlp_grpc/faultline:
         endpoint: faultline.faultline.svc:4317
         tls:
-          insecure: true
+          ca_file: /etc/faultline-otlp-ca/ca.crt
         timeout: 5s
         headers:
           authorization: Bearer ${env:INGEST_TOKEN}

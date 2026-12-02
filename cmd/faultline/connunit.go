@@ -214,13 +214,6 @@ func (u *connUnit) conns() *natsjs.Conn {
 	return u.conn
 }
 
-func (u *connUnit) verifyMode() natsjs.VerifyMode {
-	if u.options.CredsFile == "" {
-		return natsjs.VerifyShared
-	}
-	return natsjs.VerifyProvisioned
-}
-
 func (u *connUnit) sever(ctx context.Context) error {
 	closed := u.claimClosedBefore()
 	u.claimed.Store(true)

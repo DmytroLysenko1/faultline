@@ -1,8 +1,12 @@
 package main
 
 import (
+	"crypto/tls"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net"
+	"net/netip"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
@@ -14,6 +18,8 @@ import (
 )
 
 const (
+	envOTLPTLSCertFile   = "OTLP_TLS_CERT_FILE"
+	envOTLPTLSKeyFile    = "OTLP_TLS_KEY_FILE"
 	envOTLPAddr          = "OTLP_GRPC_ADDR"
 	envAPIAddr           = "API_ADDR"
 	envJournalMaxBytes   = "JOURNAL_MAX_BYTES"
@@ -84,6 +90,8 @@ const (
 	maxSketchEntries        = 256 << 20
 )
 
+var errNotLoopback = errors.New("is not a loopback IP literal and needs TLS")
+
 type Config struct {
 	OTLPAddr            string
 	APIAddr             string
@@ -102,15 +110,35 @@ type graphConfig struct {
 type ingestConfig struct {
 	RequestsPerSecond int
 	MaxConnections    int
+	Certificate       *tls.Certificate
 }
 
-func loadIngest(lookup lookupFunc) (ingestConfig, error) {
+func loadIngest(lookup lookupFunc, address string) (ingestConfig, error) {
 	reader := newEnvReader(lookup)
 	cfg := ingestConfig{
 		RequestsPerSecond: reader.count(envIngestRequestRate, otlp.DefaultRequestsPerSecond, otlp.MaxRequestsPerSecond),
 		MaxConnections:    reader.count(envOTLPConnections, otlp.DefaultMaxConnections, otlp.MaxMaxConnections),
+		Certificate:       reader.keyPair(envOTLPTLSCertFile, envOTLPTLSKeyFile),
 	}
+	reader.listenSecurity(address, cfg.Certificate)
 	return cfg, errors.Join(reader.errs...)
+}
+
+func (r *envReader) listenSecurity(address string, certificate *tls.Certificate) {
+	if r.failed[envOTLPTLSCertFile] || r.failed[envOTLPTLSKeyFile] ||
+		certificate != nil || loopbackLiteral(address) {
+		return
+	}
+	r.fail(envOTLPAddr, fmt.Errorf("%q %w, set %s and %s", address, errNotLoopback, envOTLPTLSCertFile, envOTLPTLSKeyFile))
+}
+
+func loopbackLiteral(address string) bool {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return false
+	}
+	parsed, err := netip.ParseAddr(host)
+	return err == nil && parsed.IsLoopback()
 }
 
 type removedVariable struct {

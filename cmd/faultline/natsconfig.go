@@ -22,6 +22,8 @@ const (
 	envNATSURL            = "NATS_URL"
 	envNATSCredsFile      = "NATS_CREDS_FILE" //nolint:gosec // G101: the name of a variable that holds a file path
 	envNATSTLSCAFile      = "NATS_TLS_CA_FILE"
+	envNATSTLSCertFile    = "NATS_TLS_CERT_FILE"
+	envNATSTLSKeyFile     = "NATS_TLS_KEY_FILE"
 	envNATSConnectTimeout = "NATS_CONNECT_TIMEOUT"
 	envInstance           = "INSTANCE"
 	envTenant             = "TENANT"
@@ -81,6 +83,7 @@ type natsConfig struct {
 	URLs           []string
 	CredsFile      string
 	TLSCAFile      string
+	TLS            tlsPair
 	ConnectTimeout time.Duration
 	Instance       string
 	WriteProbe     probeMode
@@ -94,6 +97,7 @@ func loadNATS(lookup lookupFunc, hostname func() (string, error)) (natsConfig, e
 		URLs:           reader.natsURLs(envNATSURL),
 		CredsFile:      reader.file(envNATSCredsFile),
 		TLSCAFile:      reader.file(envNATSTLSCAFile),
+		TLS:            reader.pair(envNATSTLSCertFile, envNATSTLSKeyFile),
 		ConnectTimeout: reader.duration(envNATSConnectTimeout, defaultConnectTimeout, minConnectTimeout, maxConnectTimeout),
 		Instance:       reader.instance(envInstance, hostname),
 		WriteProbe:     reader.probeMode(envNATSWriteProbe),
@@ -103,8 +107,15 @@ func loadNATS(lookup lookupFunc, hostname func() (string, error)) (natsConfig, e
 	return cfg, errors.Join(reader.errs...)
 }
 
-func requireRolePrefixes(lookup lookupFunc, credsFile string) error {
-	if credsFile == "" {
+func (c *natsConfig) verifyMode() natsjs.VerifyMode {
+	if c.CredsFile == "" && c.TLS.CertFile == "" {
+		return natsjs.VerifyShared
+	}
+	return natsjs.VerifyProvisioned
+}
+
+func requireRolePrefixes(lookup lookupFunc, mode natsjs.VerifyMode) error {
+	if mode == natsjs.VerifyShared {
 		return nil
 	}
 	reader := newEnvReader(lookup)
@@ -149,6 +160,8 @@ func (c *natsConfig) connOptions(logger *slog.Logger) *natsjs.ConnOptions {
 		URLs:           c.URLs,
 		CredsFile:      c.CredsFile,
 		TLSCAFile:      c.TLSCAFile,
+		TLSCertFile:    c.TLS.CertFile,
+		TLSKeyFile:     c.TLS.KeyFile,
 		Name:           c.Instance,
 		ConnectTimeout: c.ConnectTimeout,
 		DrainTimeout:   natsDrainTimeout,

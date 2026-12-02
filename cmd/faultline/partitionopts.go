@@ -39,6 +39,7 @@ type partitionConfig struct {
 	CheckpointDir      string
 	Recovery           *processing.DiscardTarget
 	RestoreBudget      time.Duration
+	Mode               natsjs.VerifyMode
 }
 
 func leaseOptions(cfg *partitionConfig, logger *slog.Logger) *lease.Options {

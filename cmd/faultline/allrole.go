@@ -48,7 +48,7 @@ func loadAll(current *process) (allSetup, error) {
 	base, baseErr := loadBase(current)
 	publish, publishErr := loadPublish(current.Lookup)
 	graph, partition, processingErr := loadProcessing(current.Lookup, allDefaults(current.Lookup), &base)
-	ingest, ingestErr := loadIngest(allDefaults(current.Lookup))
+	ingest, ingestErr := loadIngest(allDefaults(current.Lookup), base.Config.OTLPAddr)
 	if err := errors.Join(baseErr, publishErr, processingErr, ingestErr); err != nil {
 		return allSetup{}, err
 	}
@@ -68,7 +68,7 @@ func allStack(setup *allSetup, life *lifecycle, logger *slog.Logger) *stack {
 	tracing, tracer := tracingLayer(&setup.Config, logger)
 	conn, conns := connLayer(&setup.NATS, life, logger)
 	conn.contributions = connContributions(record.MaxRecordBytes)
-	publishing, journals := journalLayer(conns, &setup.Journal, life, logger)
+	publishing, journals := journalLayer(conns, setup.NATS.verifyMode(), &setup.Journal, life, logger)
 	guard, taps := directoryLayer(conns, setup.Journal.Tenant, setup.NATS.APIPrefix, life, logger)
 	ready := readiness{
 		life:   life,

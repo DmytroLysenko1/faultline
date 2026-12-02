@@ -41,10 +41,6 @@ func (f fakeConns) conns() *natsjs.Conn {
 	return nil
 }
 
-func (f fakeConns) verifyMode() natsjs.VerifyMode {
-	return natsjs.VerifyShared
-}
-
 func (f fakeConns) sever(context.Context) error {
 	f.events.add("sever")
 	return f.err

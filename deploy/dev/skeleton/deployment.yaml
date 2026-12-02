@@ -42,6 +42,10 @@ spec:
               value: _INBOX.all
             - name: TOKENS_API_PREFIX
               value: "$JS.TOKENS."
+            - name: OTLP_TLS_CERT_FILE
+              value: /otlp-tls/tls.crt
+            - name: OTLP_TLS_KEY_FILE
+              value: /otlp-tls/tls.key
           envFrom:
             - configMapRef:
                 name: faultline-topology
@@ -80,10 +84,17 @@ spec:
             - name: creds
               mountPath: /creds
               readOnly: true
+            - name: otlp-tls
+              mountPath: /otlp-tls
+              readOnly: true
       volumes:
         - name: creds
           secret:
             secretName: faultline-creds
+            defaultMode: 0400
+        - name: otlp-tls
+          secret:
+            secretName: faultline-otlp-tls
             defaultMode: 0400
         - name: spool
           emptyDir:

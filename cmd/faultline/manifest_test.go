@@ -262,12 +262,16 @@ func natsSetting[T any](t *testing.T, settings map[string]any, path ...string) T
 func manifestAll(t *testing.T, pod *manifestPod, overrides manifesttest.Env) allSetup {
 	t.Helper()
 	values := pod.env()
-	if _, set := values[envNATSCredsFile]; set {
-		credsPath := filepath.Join(t.TempDir(), "creds")
-		if err := os.WriteFile(credsPath, nil, credsFileMode); err != nil {
-			t.Fatalf("write the creds stand-in: %v", err)
+	_, pair := issuedOTLPPair(t)
+	standIns := map[string]string{
+		envNATSCredsFile:   standInFile(t, envNATSCredsFile),
+		envOTLPTLSCertFile: pair.CertFile,
+		envOTLPTLSKeyFile:  pair.KeyFile,
+	}
+	for name, path := range standIns {
+		if _, declared := values[name]; declared {
+			values[name] = path
 		}
-		values[envNATSCredsFile] = credsPath
 	}
 	for name, value := range overrides {
 		values[name] = value
@@ -277,6 +281,15 @@ func manifestAll(t *testing.T, pod *manifestPod, overrides manifesttest.Env) all
 		t.Fatalf("loadAll on the manifest environment: %v", err)
 	}
 	return setup
+}
+
+func standInFile(t *testing.T, name string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, nil, credsFileMode); err != nil {
+		t.Fatalf("write the %s stand-in: %v", name, err)
+	}
+	return path
 }
 
 func stackStopBudget(role *stack) time.Duration {

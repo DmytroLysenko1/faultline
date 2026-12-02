@@ -80,6 +80,12 @@ func TestDialRefusesOptionsItCannotKeep(t *testing.T) {
 		{name: "no clock — async errors could not be throttled", args: func(o *natsjs.ConnOptions) {
 			o.Clock = nil
 		}},
+		{name: "a client certificate without its key", args: func(o *natsjs.ConnOptions) {
+			o.TLSCertFile = "client.pem"
+		}},
+		{name: "a client key without its certificate", args: func(o *natsjs.ConnOptions) {
+			o.TLSKeyFile = "client-key.pem"
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

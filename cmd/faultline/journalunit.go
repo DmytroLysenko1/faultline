@@ -29,11 +29,11 @@ const (
 
 type connSource interface {
 	conns() *natsjs.Conn
-	verifyMode() natsjs.VerifyMode
 }
 
 type journalUnit struct {
 	source  connSource
+	mode    natsjs.VerifyMode
 	options journal.Options
 	phases  phaseLog
 	logger  *slog.Logger
@@ -43,12 +43,14 @@ type journalUnit struct {
 
 func journalLayer(
 	source connSource,
+	mode natsjs.VerifyMode,
 	options *journal.Options,
 	phases phaseLog,
 	logger *slog.Logger,
 ) (layer, *journalUnit) {
 	writer := &journalUnit{
 		source:  source,
+		mode:    mode,
 		options: *options,
 		phases:  phases,
 		logger:  logger,
@@ -120,10 +122,10 @@ func (u *journalUnit) opened() *journal.Journal {
 }
 
 func (u *journalUnit) awaitStreams(ctx context.Context, conn *natsjs.Conn) error {
-	wait := newStreamWait(hintFor(u.source.verifyMode()))
+	wait := newStreamWait(hintFor(u.mode))
 	waits := streamWaits(u.phases, u.logger, u.options.Clock)
 	return awaitVerified(ctx, waits, wait, func(ctx context.Context) (natsjs.Verification, error) {
-		return verifyWithin(ctx, conn, u.options.Topology, u.source.verifyMode())
+		return verifyWithin(ctx, conn, u.options.Topology, u.mode)
 	})
 }
 

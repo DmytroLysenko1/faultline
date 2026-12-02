@@ -36,6 +36,7 @@ const (
 	configMapKind   = "ConfigMap"
 	topologyName    = "faultline-topology"
 	credsMount      = "/creds"
+	otlpTLSMount    = "/otlp-tls"
 	accountsMount   = "/etc/nats/accounts"
 	includeLine     = "include accounts/nats-accounts.conf"
 	provisionJob    = "deploy/dev/provision-job.yaml"
@@ -360,6 +361,8 @@ func TestSkeletonDeploymentIsHardenedAndFitsTheMemoryBudget(t *testing.T) {
 		MemoryLimit: "2Gi",
 		Env: manifesttest.Env{
 			"OTLP_GRPC_ADDR":      "0.0.0.0:4317",
+			"OTLP_TLS_CERT_FILE":  "/otlp-tls/tls.crt",
+			"OTLP_TLS_KEY_FILE":   "/otlp-tls/tls.key",
 			"API_ADDR":            "0.0.0.0:8080",
 			memoryLimitEnv:        "1632MiB",
 			"NATS_URL":            "nats://nats:4222",
@@ -679,6 +682,39 @@ func TestSkeletonTopologyConfigMapHoldsEveryVariableTheProvisionSizesFrom(t *tes
 				}
 			}
 		}
+	}
+}
+
+func TestSkeletonRoleServesOTLPWithAKeyPairFromAReadOnlySecret(t *testing.T) {
+	rendered := renderSkeleton(t)
+	spec := rendered.pod(t, roleName)
+	env := rendered.envOf(&spec)
+	type keyPair struct {
+		Secret     string
+		SecretMode int
+		FSGroup    int
+		ReadOnly   bool
+		CertFile   string
+		KeyFile    string
+	}
+	want := keyPair{
+		Secret:     "faultline-otlp-tls",
+		SecretMode: ownerReadOnly,
+		FSGroup:    65532,
+		ReadOnly:   true,
+		CertFile:   otlpTLSMount + "/tls.crt",
+		KeyFile:    otlpTLSMount + "/tls.key",
+	}
+	got := keyPair{
+		Secret:     spec.secretAt(otlpTLSMount),
+		SecretMode: spec.secretModeAt(otlpTLSMount),
+		FSGroup:    spec.SecurityContext.FSGroup,
+		ReadOnly:   !spec.writableAt(otlpTLSMount),
+		CertFile:   env["OTLP_TLS_CERT_FILE"],
+		KeyFile:    env["OTLP_TLS_KEY_FILE"],
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("otlp key pair (-want +got):\n%s", diff)
 	}
 }
 

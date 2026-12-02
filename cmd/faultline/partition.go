@@ -49,7 +49,6 @@ var (
 
 type severableConns interface {
 	conns() *natsjs.Conn
-	verifyMode() natsjs.VerifyMode
 	sever(ctx context.Context) error
 }
 
@@ -199,12 +198,12 @@ func (u *partitionUnit) waitedFor(ctx context.Context, leases *leaseWait, stream
 }
 
 func (u *partitionUnit) provisioned() bool {
-	return u.source.verifyMode() == natsjs.VerifyProvisioned
+	return u.config.Mode == natsjs.VerifyProvisioned
 }
 
 func (u *partitionUnit) claim(ctx context.Context) (*lease.Lease, error) {
 	options := leaseOptions(u.config, u.logger)
-	options.Mode = u.source.verifyMode()
+	options.Mode = u.config.Mode
 	options.Clock = u.runtime
 	held, notes, err := lease.Acquire(ctx, u.source.conns(), options)
 	warnDrifts(ctx, u.logger, eventStreamNotes, notes)

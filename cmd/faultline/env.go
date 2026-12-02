@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -37,6 +38,11 @@ var (
 )
 
 type lookupFunc func(name string) (string, bool)
+
+type tlsPair struct {
+	CertFile string
+	KeyFile  string
+}
 
 type envReader struct {
 	lookup lookupFunc
@@ -193,6 +199,36 @@ func (r *envReader) path(name string) string {
 		return ""
 	}
 	return raw
+}
+
+func (r *envReader) pair(certName, keyName string) tlsPair {
+	pair := tlsPair{
+		CertFile: r.file(certName),
+		KeyFile:  r.file(keyName),
+	}
+	r.requiredWith(certName, pair.CertFile, keyName, pair.KeyFile)
+	r.requiredWith(keyName, pair.KeyFile, certName, pair.CertFile)
+	return pair
+}
+
+func (r *envReader) requiredWith(name, value, otherName, other string) {
+	if r.failed[name] || r.failed[otherName] || value != "" || other == "" {
+		return
+	}
+	r.fail(name, fmt.Errorf("%w with %s", errRequired, otherName))
+}
+
+func (r *envReader) keyPair(certName, keyName string) *tls.Certificate {
+	pair := r.pair(certName, keyName)
+	if pair.CertFile == "" || r.failed[keyName] {
+		return nil
+	}
+	certificate, err := tls.LoadX509KeyPair(pair.CertFile, pair.KeyFile)
+	if err != nil {
+		r.fail(certName, fmt.Errorf("%w key pair with %s: %w", errInvalid, keyName, err))
+		return nil
+	}
+	return &certificate
 }
 
 func (r *envReader) refuseRemoved(removed []removedVariable) {

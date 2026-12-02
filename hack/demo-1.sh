@@ -25,6 +25,7 @@ stats_wait_seconds=35
 work=tmp/demo
 graph="$work/graph.json"
 accounts="$work/accounts"
+otlp_tls="$work/otlp-tls"
 provision_job=faultline-provision
 provision_poll_seconds=2
 provision_polls=60
@@ -68,6 +69,11 @@ generate_accounts() {
 	accounts_regenerated=yes
 }
 
+generate_otlp_tls() {
+	log "preparing the dev CA and the OTLP server certificate in $otlp_tls"
+	hack/devca.sh "$otlp_tls"
+}
+
 apply_secret() {
 	local name="$1" file="$2"
 	kubectl --context "$context" -n faultline create secret generic "$name" \
@@ -82,6 +88,14 @@ apply_secrets() {
 	apply_secret faultline-creds "$accounts/all.creds"
 	apply_secret faultline-provisioner-creds "$accounts/provisioner.creds"
 	apply_secret faultline-tokens-creds "$accounts/tokens.creds"
+	kubectl --context "$context" -n faultline create secret tls faultline-otlp-tls \
+		--cert="$otlp_tls/tls.crt" --key="$otlp_tls/tls.key" --dry-run=client -o yaml |
+		kubectl --context "$context" apply -f - >/dev/null
+	kubectl --context "$context" create namespace "$OTEL_DEMO_NAMESPACE" --dry-run=client -o yaml |
+		kubectl --context "$context" apply -f - >/dev/null
+	kubectl --context "$context" -n "$OTEL_DEMO_NAMESPACE" create secret generic faultline-otlp-ca \
+		--from-file=ca.crt="$otlp_tls/ca.crt" --dry-run=client -o yaml |
+		kubectl --context "$context" apply -f - >/dev/null
 }
 
 provision_streams() {
@@ -116,6 +130,7 @@ deploy_faultline() {
 	log "building image faultline:dev and loading it into $cluster"
 	make --no-print-directory image kind-load
 	generate_accounts
+	generate_otlp_tls
 	apply_secrets
 	kubectl --context "$context" apply -k deploy/dev/skeleton
 	reload_accounts

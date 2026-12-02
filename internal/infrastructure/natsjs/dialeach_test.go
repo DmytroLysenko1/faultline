@@ -2,19 +2,10 @@ package natsjs_test
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/tls"
 	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/pem"
 	"errors"
-	"math/big"
 	"net"
 	"net/url"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -24,14 +15,12 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
 )
 
 const (
-	certificateLife = time.Hour
-	passRuns        = 20
-	caFileName      = "ca.pem"
-	pemCertificate  = "CERTIFICATE"
-	caFileMode      = 0o600
+	passRuns   = 20
+	serverName = "nats"
 )
 
 type probed struct {
@@ -199,48 +188,8 @@ func TestDialEachRefusesOptionsItCannotKeep(t *testing.T) {
 
 func tlsServer(t *testing.T) (string, string) {
 	t.Helper()
-	certificate, authority := selfSigned(t)
-	caFile := filepath.Join(t.TempDir(), caFileName)
-	if err := os.WriteFile(caFile, authority, caFileMode); err != nil {
-		t.Fatalf("write the CA: %v", err)
-	}
-	cluster := natsjstest.Start(t, singleNode, func(options *server.Options) {
-		options.TLS = true
-		options.TLSConfig = &tls.Config{
-			Certificates: []tls.Certificate{certificate},
-			MinVersion:   tls.VersionTLS12,
-		}
-	})
-	return hostOf(t, cluster.URLs()[0]), caFile
-}
-
-func selfSigned(t *testing.T) (tls.Certificate, []byte) {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatalf("key: %v", err)
-	}
-	template := &x509.Certificate{
-		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "faultline test"},
-		NotBefore:             time.Now().Add(-time.Minute),
-		NotAfter:              time.Now().Add(certificateLife),
-		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1")},
-		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
-		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		BasicConstraintsValid: true,
-		IsCA:                  true,
-	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
-	if err != nil {
-		t.Fatalf("certificate: %v", err)
-	}
-	certificate := tls.Certificate{
-		Certificate: [][]byte{der},
-		PrivateKey:  key,
-	}
-	return certificate, pem.EncodeToMemory(&pem.Block{
-		Type:  pemCertificate,
-		Bytes: der,
-	})
+	authority := tlstest.NewAuthority(t)
+	issued := authority.Issue(t, serverName, x509.ExtKeyUsageServerAuth)
+	cluster := natsjstest.Start(t, singleNode, natsjstest.ServeTLS(t, authority, issued, false))
+	return hostOf(t, cluster.URLs()[0]), authority.CAFile
 }

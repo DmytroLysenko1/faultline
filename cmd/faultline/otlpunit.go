@@ -121,6 +121,7 @@ func (u *otlpUnit) start(ctx context.Context, sup unitSupervisor) error {
 			Admission: books,
 			Marks:     listener,
 		},
+		Certificate: u.ingest.Certificate,
 	})
 	return nil
 }

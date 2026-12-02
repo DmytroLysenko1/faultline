@@ -44,6 +44,8 @@ type ConnOptions struct {
 	URLs           []string
 	CredsFile      string
 	TLSCAFile      string
+	TLSCertFile    string
+	TLSKeyFile     string
 	Name           string
 	ConnectTimeout time.Duration
 	DrainTimeout   time.Duration
@@ -67,7 +69,17 @@ func (o *ConnOptions) validate() error {
 	if err := o.checkClock(); err != nil {
 		return err
 	}
+	if err := o.checkClientCertificate(); err != nil {
+		return err
+	}
 	return o.checkTimeouts()
+}
+
+func (o *ConnOptions) checkClientCertificate() error {
+	if (o.TLSCertFile == "") != (o.TLSKeyFile == "") {
+		return fmt.Errorf("%w: a client certificate and its key go together", ErrInvalidConnOptions)
+	}
+	return nil
 }
 
 func (o *ConnOptions) checkClock() error {
@@ -345,6 +357,9 @@ func optionalSettings(options *ConnOptions) []nats.Option {
 	}
 	if options.TLSCAFile != "" {
 		settings = append(settings, nats.RootCAs(options.TLSCAFile))
+	}
+	if options.TLSCertFile != "" {
+		settings = append(settings, nats.ClientCert(options.TLSCertFile, options.TLSKeyFile))
 	}
 	if options.InboxPrefix != "" {
 		settings = append(settings, nats.CustomInboxPrefix(options.InboxPrefix))

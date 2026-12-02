@@ -1,9 +1,12 @@
 package otlp
 
 import (
+	"crypto/tls"
 	"errors"
+	"fmt"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 	_ "google.golang.org/grpc/encoding/gzip"
 	"google.golang.org/grpc/keepalive"
 
@@ -16,11 +19,15 @@ var (
 	errNoTap          = errors.New("otlp server needs a token tap")
 	errNoGate         = errors.New("otlp server needs an admission gate")
 	errInvalidOptions = errors.New("invalid otlp server options")
+	errNoHTTP2        = errors.New("the client did not negotiate h2 over ALPN")
 )
 
+const http2Protocol = "h2"
+
 type Guards struct {
-	Tap  *Tap
-	Gate *admission.Gate
+	Tap         *Tap
+	Gate        *admission.Gate
+	Certificate *tls.Certificate
 }
 
 func NewServer(acceptor spanAcceptor, guards Guards, options Options) *grpc.Server {
@@ -34,7 +41,7 @@ func NewServer(acceptor spanAcceptor, guards Guards, options Options) *grpc.Serv
 		panic(err)
 	}
 	shared := newEvents(options)
-	server := grpc.NewServer(serverOptions(shared, guards.Tap, options)...)
+	server := grpc.NewServer(serverOptions(shared, guards, options)...)
 	receiver := &traceReceiver{
 		acceptor: acceptor,
 		events:   shared,
@@ -49,9 +56,9 @@ func NewServer(acceptor spanAcceptor, guards Guards, options Options) *grpc.Serv
 	return server
 }
 
-func serverOptions(shared *events, gate *Tap, options Options) []grpc.ServerOption {
+func serverOptions(shared *events, guards Guards, options Options) []grpc.ServerOption {
 	return []grpc.ServerOption{
-		grpc.InTapHandle(gate.handle),
+		grpc.InTapHandle(guards.Tap.handle),
 		grpc.ForceServerCodecV2(decodeCodec(shared)),
 		grpc.MaxRecvMsgSize(MaxRecvMsgBytes),
 		grpc.MaxHeaderListSize(MaxHeaderListBytes),
@@ -65,7 +72,33 @@ func serverOptions(shared *events, gate *Tap, options Options) []grpc.ServerOpti
 		grpc.KeepaliveParams(serverParameters(options.Keepalive)),
 		grpc.ConnectionTimeout(ConnectionTimeout),
 		grpc.ChainUnaryInterceptor(recovery.UnaryInterceptor(options.Logger)),
+		transportSecurity(guards.Certificate),
 	}
+}
+
+func transportSecurity(certificate *tls.Certificate) grpc.ServerOption {
+	if certificate == nil {
+		return grpc.EmptyServerOption{}
+	}
+	return grpc.Creds(credentials.NewTLS(serverTLS(certificate)))
+}
+
+func serverTLS(certificate *tls.Certificate) *tls.Config {
+	return &tls.Config{
+		Certificates: []tls.Certificate{*certificate},
+		MinVersion:   tls.VersionTLS13,
+		NextProtos:   []string{http2Protocol},
+		VerifyConnection: func(state tls.ConnectionState) error {
+			return requireHTTP2(state.NegotiatedProtocol)
+		},
+	}
+}
+
+func requireHTTP2(negotiated string) error {
+	if negotiated != http2Protocol {
+		return fmt.Errorf("%q: %w", negotiated, errNoHTTP2)
+	}
+	return nil
 }
 
 func decodeCodec(shared *events) *decodelimit.Codec {

@@ -57,7 +57,7 @@ func TestTheConnectionLimitComesFromTheEnvironment(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := loadIngest(environment(tt.args))
+			got, err := loadIngest(environment(tt.args), defaultOTLPAddr)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
