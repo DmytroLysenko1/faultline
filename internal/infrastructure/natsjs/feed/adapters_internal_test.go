@@ -55,7 +55,7 @@ func ensured(t *testing.T) (*natsjstest.Cluster, *Options) {
 		}
 	})
 	options := testOptions()
-	if err := conn.EnsureTopology(t.Context(), options.Topology, natsjstest.Held{}); err != nil {
+	if err := conn.EnsureTopology(t.Context(), options.Topology); err != nil {
 		t.Fatalf("EnsureTopology: %v", err)
 	}
 	return cluster, options

@@ -28,8 +28,6 @@ const (
 	subjectFilterAll  = ".>"
 )
 
-type bucketStep func(ctx context.Context, js jetstream.JetStream, want *bucketWant) ([]natsjs.Drift, error)
-
 type buckets struct {
 	pointers jetstream.KeyValue
 	objects  jetstream.ObjectStore
@@ -182,12 +180,11 @@ func prepareBuckets(
 	js jetstream.JetStream,
 	options *Options,
 	window time.Duration,
-	prepare bucketStep,
 ) ([]natsjs.Drift, error) {
 	var drifts []natsjs.Drift
 	wants := bucketWants(options, window)
 	for i := range wants {
-		found, err := prepare(ctx, js, &wants[i])
+		found, err := checkBucket(ctx, js, &wants[i])
 		if err != nil {
 			return nil, fmt.Errorf("bucket %s: %w", wants[i].config.Name, err)
 		}

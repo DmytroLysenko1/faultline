@@ -32,7 +32,7 @@ func openBuckets(
 	options *Options,
 	window time.Duration,
 ) (buckets, error) {
-	if _, err := prepareBuckets(ctx, control, options, window, ensureStream); err != nil {
+	if _, err := ensureBuckets(ctx, control, options, window); err != nil {
 		return buckets{}, err
 	}
 	return bind(ctx, control, data, options, window)

@@ -86,7 +86,7 @@ func TestTwoProcessorsEnsuringTheSameTopologyAgree(t *testing.T) {
 	var processors sync.WaitGroup
 
 	for index, conn := range conns {
-		processors.Go(func() { errs[index] = conn.EnsureTopology(t.Context(), topology, natsjstest.Held{}) })
+		processors.Go(func() { errs[index] = conn.EnsureTopology(t.Context(), topology) })
 	}
 	processors.Wait()
 
@@ -95,7 +95,7 @@ func TestTwoProcessorsEnsuringTheSameTopologyAgree(t *testing.T) {
 			t.Errorf("processor %d: %v", index, err)
 		}
 	}
-	if _, err := conns[0].VerifyTopology(t.Context(), topology, natsjs.VerifyShared); err != nil {
+	if _, err := conns[0].VerifyTopology(t.Context(), topology); err != nil {
 		t.Errorf("after the race: %v", err)
 	}
 }
@@ -107,7 +107,7 @@ func TestAnOlderReleaseCannotRewriteANewerTopology(t *testing.T) {
 	ensured(t, cluster, newer)
 	older := topologyOf(onePartition, oneReplica)
 
-	err := dial(t, cluster).EnsureTopology(t.Context(), older, natsjstest.Held{})
+	err := dial(t, cluster).EnsureTopology(t.Context(), older)
 
 	assertDrift(t, err, "config_version")
 	if got := shapeOf(t, rawJetStream(t, cluster), older.Stream(firstPartition)).MaxBytes; got != grownMaxBytes {
@@ -122,7 +122,7 @@ func TestANewerReleaseUpdatesTheMutableFields(t *testing.T) {
 	newer.ConfigVersion, newer.MaxBytesPerPartition = secondVersion, grownMaxBytes
 	newer.Compression = natsjs.CompressionS2
 
-	err := dial(t, cluster).EnsureTopology(t.Context(), newer, natsjstest.Held{})
+	err := dial(t, cluster).EnsureTopology(t.Context(), newer)
 
 	if err != nil {
 		t.Fatalf("EnsureTopology: %v", err)
@@ -145,7 +145,7 @@ func TestAChangedImmutableFieldIsDriftNotAnUpdate(t *testing.T) {
 	}
 	topology.ConfigVersion = secondVersion
 
-	err := dial(t, cluster).EnsureTopology(t.Context(), topology, natsjstest.Held{})
+	err := dial(t, cluster).EnsureTopology(t.Context(), topology)
 
 	assertDrift(t, err, "discard")
 	if got := shapeOf(t, js, topology.Stream(firstPartition)).Discard; got != jetstream.DiscardOld {
@@ -158,7 +158,7 @@ func TestVerifyTopologyAcceptsTheStreamsTheProcessorEnsured(t *testing.T) {
 	topology := topologyOf(twoPartitions, threeReplicas)
 	ensured(t, cluster, topology)
 
-	verified, err := dial(t, cluster).VerifyTopology(t.Context(), topology, natsjs.VerifyShared)
+	verified, err := dial(t, cluster).VerifyTopology(t.Context(), topology)
 
 	if err != nil || len(verified.Notes) > 0 {
 		t.Errorf("VerifyTopology = %+v, %v; want no drift at all", verified, err)
@@ -173,7 +173,7 @@ func TestVerifyTopologyIgnoresWhatTheServerAddsAfterARestart(t *testing.T) {
 	cluster.Restart(0)
 	cluster.AwaitLeader()
 
-	verified, err := dial(t, cluster).VerifyTopology(t.Context(), topology, natsjs.VerifyShared)
+	verified, err := dial(t, cluster).VerifyTopology(t.Context(), topology)
 
 	if err != nil || len(verified.Notes) > 0 {
 		t.Errorf("VerifyTopology after a restart = %+v, %v; want no drift at all", verified, err)
@@ -200,8 +200,6 @@ func TestVerifyTopologyStopsOnlyWhatTheIngesterDependsOn(t *testing.T) {
 			wantNote: "max_bytes"},
 		{name: "compression", args: func(t *natsjs.Topology) { t.Compression = natsjs.CompressionS2 },
 			wantNote: "compression"},
-		{name: "config version", args: func(t *natsjs.Topology) { t.ConfigVersion = secondVersion },
-			wantNote: "config_version"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -210,7 +208,7 @@ func TestVerifyTopologyStopsOnlyWhatTheIngesterDependsOn(t *testing.T) {
 			ingester := topologyOf(twoPartitions, oneReplica)
 			tt.args(&ingester)
 
-			verified, err := dial(t, cluster).VerifyTopology(t.Context(), ingester, natsjs.VerifyShared)
+			verified, err := dial(t, cluster).VerifyTopology(t.Context(), ingester)
 
 			assertVerification(t, verified, err, tt.wantBlocking, tt.wantNote)
 		})
@@ -223,7 +221,7 @@ func TestAShortDedupWindowSaysWhatNATSHas(t *testing.T) {
 	ingester := topologyOf(onePartition, oneReplica)
 	ingester.DuplicateWindow = 2 * testWindow
 
-	verified, _ := dial(t, cluster).VerifyTopology(t.Context(), ingester, natsjs.VerifyShared)
+	verified, _ := dial(t, cluster).VerifyTopology(t.Context(), ingester)
 
 	want := []natsjs.Drift{
 		{
@@ -294,7 +292,7 @@ func TestEnsureTopologyWaitsForTheClusterToElectALeader(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), electionWithin)
 	defer cancel()
 
-	go func() { ensuredErr <- conn.EnsureTopology(ctx, topology, natsjstest.Held{}) }()
+	go func() { ensuredErr <- conn.EnsureTopology(ctx, topology) }()
 	for _, node := range stopped {
 		cluster.Restart(node)
 	}
@@ -302,7 +300,7 @@ func TestEnsureTopologyWaitsForTheClusterToElectALeader(t *testing.T) {
 	if err := <-ensuredErr; err != nil {
 		t.Fatalf("EnsureTopology across the election: %v", err)
 	}
-	if _, err := conn.VerifyTopology(t.Context(), topology, natsjs.VerifyShared); err != nil {
+	if _, err := conn.VerifyTopology(t.Context(), topology); err != nil {
 		t.Errorf("VerifyTopology: %v", err)
 	}
 }
@@ -316,7 +314,7 @@ func TestEnsureTopologyGivesUpWhenItsContextEnds(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), publishBudget)
 	defer cancel()
 
-	err := conn.EnsureTopology(ctx, topologyOf(onePartition, threeReplicas), natsjstest.Held{})
+	err := conn.EnsureTopology(ctx, topologyOf(onePartition, threeReplicas))
 
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("err = %v, want the deadline", err)
@@ -355,7 +353,7 @@ func TestEnsureTopologyRidesOutAReconnect(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), natsjstest.SettleWithin)
 	defer cancel()
 
-	err := conn.EnsureTopology(ctx, topologyOf(onePartition, oneReplica), natsjstest.Held{})
+	err := conn.EnsureTopology(ctx, topologyOf(onePartition, oneReplica))
 
 	if err != nil {
 		t.Errorf("EnsureTopology across a reconnect: %v", err)
@@ -379,7 +377,7 @@ func TestADriftOnOneStreamLeavesEveryStreamAsItWas(t *testing.T) {
 	next := current
 	next.ConfigVersion, next.MaxBytesPerPartition = secondVersion, grownMaxBytes
 
-	err = dial(t, cluster).EnsureTopology(t.Context(), next, natsjstest.Held{})
+	err = dial(t, cluster).EnsureTopology(t.Context(), next)
 
 	assertDrift(t, err, "max_age")
 	first := shapeOf(t, js, current.Stream(firstPartition))
@@ -394,68 +392,11 @@ func TestAWrongTopologyCreatesNothing(t *testing.T) {
 	ensured(t, cluster, topologyOf(onePartition, oneReplica))
 	wrong := topologyOf(twoPartitions, oneReplica)
 
-	err := dial(t, cluster).EnsureTopology(t.Context(), wrong, natsjstest.Held{})
+	err := dial(t, cluster).EnsureTopology(t.Context(), wrong)
 
 	assertDrift(t, err, "partitions")
 	_, err = rawJetStream(t, cluster).Stream(t.Context(), wrong.Stream(secondPartition))
 	if !errors.Is(err, jetstream.ErrStreamNotFound) {
 		t.Errorf("stream of partition 1 = %v: created before the drift was found", err)
-	}
-}
-
-type lostLease struct{}
-
-func (lostLease) Valid() bool {
-	return false
-}
-
-func TestEnsureTopologyWritesNothingWithoutTheLease(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNode)
-	topology := topologyOf(onePartition, oneReplica)
-	js := rawJetStream(t, cluster)
-	conn := dial(t, cluster)
-
-	missing := conn.EnsureTopology(t.Context(), topology, lostLease{})
-	_, lookup := js.Stream(t.Context(), topology.Stream(firstPartition))
-	ensured(t, cluster, topology)
-	next := topology
-	next.ConfigVersion = secondVersion
-	stale := conn.EnsureTopology(t.Context(), next, lostLease{})
-	none := conn.EnsureTopology(t.Context(), next, nil)
-
-	for name, err := range map[string]error{"create": missing, "update": stale, "no lease": none} {
-		if !errors.Is(err, natsjs.ErrNotHolder) {
-			t.Errorf("%s = %v, want ErrNotHolder", name, err)
-		}
-	}
-	if !errors.Is(lookup, jetstream.ErrStreamNotFound) {
-		t.Errorf("stream after the refused create: %v, want not found", lookup)
-	}
-	if got := shapeOf(t, js, topology.Stream(firstPartition)).Version; got != "1" {
-		t.Errorf("config version %s after the refused update, want 1", got)
-	}
-}
-
-type expiringLease struct {
-	left int
-}
-
-func (l *expiringLease) Valid() bool {
-	l.left--
-	return l.left >= 0
-}
-
-func TestEnsureTopologyChecksTheLeaseBeforeEveryWrite(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNode)
-	topology := topologyOf(twoPartitions, oneReplica)
-	js := rawJetStream(t, cluster)
-
-	err := dial(t, cluster).EnsureTopology(t.Context(), topology, &expiringLease{left: 1})
-
-	_, first := js.Stream(t.Context(), topology.Stream(firstPartition))
-	_, second := js.Stream(t.Context(), topology.Stream(firstPartition+1))
-	if !errors.Is(err, natsjs.ErrNotHolder) || first != nil || !errors.Is(second, jetstream.ErrStreamNotFound) {
-		t.Errorf("EnsureTopology = %v, first stream %v, second stream %v; want ErrNotHolder after the first",
-			err, first, second)
 	}
 }

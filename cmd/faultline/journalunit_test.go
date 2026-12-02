@@ -15,7 +15,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
@@ -88,7 +87,7 @@ func TestAStreamNoteIsAWarningNotAWait(t *testing.T) {
 	options := testJournalOptions()
 	options.Topology.MaxBytesPerPartition = 2 * testStreamBytes
 	conn, conns := connLayer(natsSetup(t, rights.IngesterName, cluster.URLs()...), life, testLogger(logs))
-	published, _ := journalLayer(conns, natsjs.VerifyShared, options, life, testLogger(logs))
+	published, _ := journalLayer(conns, options, life, testLogger(logs))
 	notify := newFakeNotify()
 	done := launchRoleWith(t, &stack{
 		layers: []layer{conn, published},
@@ -320,7 +319,7 @@ func TestTheJournalBudgetFollowsThePublishTimeout(t *testing.T) {
 	options.PublishTimeout = maxPublishTimeout
 
 	logger := testLogger(&logBuffer{})
-	current, _ := journalLayer(nil, natsjs.VerifyShared, options, newLifecycle(logger), logger)
+	current, _ := journalLayer(nil, options, newLifecycle(logger), logger)
 
 	assertDiff(t, "stop budget", maxPublishTimeout+exitGrace, current.stopBudget)
 }

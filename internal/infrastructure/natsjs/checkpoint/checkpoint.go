@@ -58,7 +58,6 @@ type Options struct {
 	SpoolDir   string
 	LimitsHash uint64
 	RulesHash  uint32
-	Mode       natsjs.VerifyMode
 	Clock      clock
 }
 
@@ -69,9 +68,6 @@ func (o *Options) Validate() error {
 func (o *Options) validate(window time.Duration) error {
 	if err := o.validateBuckets(window); err != nil {
 		return err
-	}
-	if !o.Mode.Known() {
-		return fmt.Errorf("%w: verify mode %q", ErrInvalidOptions, o.Mode)
 	}
 	return o.validateOwner()
 }

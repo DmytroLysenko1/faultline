@@ -78,7 +78,6 @@ func loadProcessing(lookup, graphLookup lookupFunc, base *roleBase) (graphConfig
 	partition, partitionErr := loadPartition(lookup)
 	partition.Instance = base.NATS.Instance
 	partition.Streams = base.Streams
-	partition.Mode = base.NATS.Mode
 	partition.Limits = graph.Topology
 	partition.RulesHash = base.Rules.Hash
 	partition.IdleAfter = graph.IdleAfter

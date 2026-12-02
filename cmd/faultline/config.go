@@ -24,6 +24,7 @@ const (
 	envAPIAddr           = "API_ADDR"
 	envJournalMaxBytes   = "JOURNAL_MAX_BYTES"
 	envJournalMaxBatches = "JOURNAL_MAX_BATCHES"
+	envNATSWriteProbe    = "NATS_WRITE_PROBE"
 	envIdleAdvanceAfter  = "IDLE_ADVANCE_AFTER"
 	envPairingTTL        = "PAIRING_TTL"
 	envPairingMaxPending = "PAIRING_MAX_PENDING"
@@ -162,6 +163,10 @@ func removedVariables() []removedVariable {
 		{
 			name: envJournalMaxBatches,
 			hint: "the feed is bounded by " + envFeedMaxBytes + " alone",
+		},
+		{
+			name: envNATSWriteProbe,
+			hint: "the write probe always enforces",
 		},
 	}
 }

@@ -26,8 +26,6 @@ const (
 
 	stepAcquire        = "acquire"
 	stepVerifyTopology = "verify_topology"
-	stepEnsureTopology = "ensure_topology"
-	stepOpenStore      = "open_store"
 	stepResume         = "resume"
 	stepPublishGraph   = "publish_graph"
 	stepOpenFeed       = "open_feed"
@@ -197,13 +195,8 @@ func (u *partitionUnit) waitedFor(ctx context.Context, leases *leaseWait, stream
 	return true, nil
 }
 
-func (u *partitionUnit) provisioned() bool {
-	return u.config.Mode == natsjs.VerifyProvisioned
-}
-
 func (u *partitionUnit) claim(ctx context.Context) (*lease.Lease, error) {
 	options := leaseOptions(u.config, u.logger)
-	options.Mode = u.config.Mode
 	options.Clock = u.runtime
 	held, notes, err := lease.Acquire(ctx, u.source.conns(), options)
 	warnDrifts(ctx, u.logger, eventStreamNotes, notes)
@@ -211,22 +204,18 @@ func (u *partitionUnit) claim(ctx context.Context) (*lease.Lease, error) {
 }
 
 func (u *partitionUnit) awaitProvisioned(ctx context.Context) error {
-	if !u.provisioned() {
-		return nil
-	}
 	waits := streamWaits(u.phases, u.logger, u.clock)
 	return awaitVerified(ctx, waits, newStreamWait(provisionHint), u.verifyProvisioned)
 }
 
 func (u *partitionUnit) verifyProvisioned(ctx context.Context) (natsjs.Verification, error) {
-	verified, err := verifyWithin(ctx, u.source.conns(), u.config.Streams, natsjs.VerifyProvisioned)
+	verified, err := verifyWithin(ctx, u.source.conns(), u.config.Streams)
 	if err != nil {
 		return verified, err
 	}
 	openCtx, cancel := context.WithTimeout(ctx, verifyBudget)
 	defer cancel()
 	options := u.storeOptions()
-	options.Mode = natsjs.VerifyProvisioned
 	store, notes, err := checkpoint.Open(openCtx, u.source.conns(), u.lease, options)
 	u.store = store
 	warnDrifts(ctx, u.logger, eventStreamNotes, notes)
@@ -291,23 +280,7 @@ func (u *partitionUnit) restore(ctx context.Context) error {
 	return err
 }
 
-func restoreSteps(provisioned bool) []restoreStep {
-	if provisioned {
-		return servingSteps()
-	}
-	return append([]restoreStep{
-		{
-			name: stepEnsureTopology,
-			run:  (*partitionUnit).ensureTopology,
-		},
-		{
-			name: stepOpenStore,
-			run:  (*partitionUnit).openStore,
-		},
-	}, servingSteps()...)
-}
-
-func servingSteps() []restoreStep {
+func restoreSteps() []restoreStep {
 	return []restoreStep{
 		{
 			name: stepResume,
@@ -333,7 +306,7 @@ func servingSteps() []restoreStep {
 }
 
 func (u *partitionUnit) runRestore(ctx context.Context) error {
-	for _, step := range restoreSteps(u.provisioned()) {
+	for _, step := range restoreSteps() {
 		if err := step.run(u, ctx); err != nil {
 			return &stageError{
 				stage: u.component(step.name),
@@ -342,16 +315,6 @@ func (u *partitionUnit) runRestore(ctx context.Context) error {
 		}
 	}
 	return nil
-}
-
-func (u *partitionUnit) ensureTopology(ctx context.Context) error {
-	return u.source.conns().EnsureTopology(ctx, u.config.Streams, u.lease)
-}
-
-func (u *partitionUnit) openStore(ctx context.Context) error {
-	store, _, err := checkpoint.Open(ctx, u.source.conns(), u.lease, u.storeOptions())
-	u.store = store
-	return err
 }
 
 func (u *partitionUnit) storeOptions() *checkpoint.Options {

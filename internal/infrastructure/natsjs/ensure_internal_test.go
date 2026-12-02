@@ -91,12 +91,6 @@ func (s *shownStream) CachedInfo() *jetstream.StreamInfo {
 	return s.info
 }
 
-type heldLease struct{}
-
-func (heldLease) Valid() bool {
-	return true
-}
-
 type lagArgs struct {
 	create   bool
 	ownName  bool
@@ -152,7 +146,9 @@ func TestAJustCreatedStreamIsWaitedForOnlyWhereItCanStillAppear(t *testing.T) {
 				defer cancel()
 				started := time.Now()
 
-				err := writer{js: streams, lease: heldLease{}}.apply(ctx, next)
+				err := writer{
+					js: streams,
+				}.apply(ctx, next)
 
 				if !errors.Is(err, tt.wantErr) || errors.Is(err, tt.notErr) {
 					t.Fatalf("apply = %v, want %v and not %v", err, tt.wantErr, tt.notErr)
@@ -183,7 +179,9 @@ func TestAStreamThatNeverAppearsSaysWhyInOneLine(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				streams, next := lagging(tt.args)
 
-				err := writer{js: streams, lease: heldLease{}}.apply(t.Context(), next)
+				err := writer{
+					js: streams,
+				}.apply(t.Context(), next)
 
 				got := err.Error()
 				if !errors.Is(err, errStreamNotVisible) || strings.Contains(got, "\n") ||

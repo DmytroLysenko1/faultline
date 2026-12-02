@@ -33,7 +33,6 @@ const (
 	envDuplicateWindow    = "STREAM_DUPLICATE_WINDOW"
 	envStreamCompression  = "STREAM_COMPRESSION"
 	envPublishTimeout     = "PUBLISH_TIMEOUT"
-	envNATSWriteProbe     = "NATS_WRITE_PROBE"
 	envNATSInboxPrefix    = "NATS_INBOX_PREFIX"
 	envDirectoryAPIPrefix = "TOKENS_API_PREFIX"
 
@@ -72,13 +71,6 @@ var (
 	errNoHostname    = errors.New("hostname unavailable, set " + envInstance)
 )
 
-type probeMode uint8
-
-const (
-	probeEnforce probeMode = iota
-	probeWarn
-)
-
 type natsConfig struct {
 	URLs           []string
 	CredsFile      string
@@ -86,10 +78,8 @@ type natsConfig struct {
 	TLS            tlsPair
 	ConnectTimeout time.Duration
 	Instance       string
-	WriteProbe     probeMode
 	InboxPrefix    string
 	APIPrefix      natsjs.APIPrefix
-	Mode           natsjs.VerifyMode
 }
 
 func loadNATS(lookup lookupFunc, hostname func() (string, error)) (natsConfig, error) {
@@ -101,23 +91,14 @@ func loadNATS(lookup lookupFunc, hostname func() (string, error)) (natsConfig, e
 		TLS:            reader.verifiedPair(envNATSTLSCertFile, envNATSTLSKeyFile),
 		ConnectTimeout: reader.duration(envNATSConnectTimeout, defaultConnectTimeout, minConnectTimeout, maxConnectTimeout),
 		Instance:       reader.instance(envInstance, hostname),
-		WriteProbe:     reader.probeMode(envNATSWriteProbe),
 		InboxPrefix:    parsedEnv(reader, envNATSInboxPrefix, "", natsjs.ParseInboxPrefix),
 		APIPrefix:      parsedEnv(reader, envDirectoryAPIPrefix, natsjs.LocalAPIPrefix, tokens.ParseAPIPrefix),
 	}
-	cfg.Mode = verifyMode(cfg.CredsFile, cfg.TLS)
 	return cfg, errors.Join(reader.errs...)
 }
 
-func verifyMode(credsFile string, client tlsPair) natsjs.VerifyMode {
-	if credsFile == "" && client.CertFile == "" {
-		return natsjs.VerifyShared
-	}
-	return natsjs.VerifyProvisioned
-}
-
-func requireRolePrefixes(lookup lookupFunc, mode natsjs.VerifyMode) error {
-	if mode == natsjs.VerifyShared {
+func requireRolePrefixes(lookup lookupFunc, nats *natsConfig) error {
+	if nats.CredsFile == "" && nats.TLS.CertFile == "" {
 		return nil
 	}
 	reader := newEnvReader(lookup)
@@ -273,19 +254,6 @@ func (r *envReader) compression(name string) natsjs.Compression {
 	return chosen
 }
 
-func (r *envReader) probeMode(name string) probeMode {
-	raw, set := r.value(name)
-	if !set {
-		return probeEnforce
-	}
-	chosen, known := probeModes()[raw]
-	if !known {
-		r.fail(name, fmt.Errorf("%w %q, want enforce or warn", errUnknownChoice, raw))
-		return probeEnforce
-	}
-	return chosen
-}
-
 func parsedEnv[T any](
 	r *envReader,
 	name string,
@@ -301,13 +269,6 @@ func parsedEnv[T any](
 		r.fail(name, err)
 	}
 	return parsed
-}
-
-func probeModes() map[string]probeMode {
-	return map[string]probeMode{
-		"enforce": probeEnforce,
-		"warn":    probeWarn,
-	}
 }
 
 func compressions() map[string]natsjs.Compression {

@@ -10,7 +10,6 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
@@ -61,14 +60,14 @@ func dialTest(t *testing.T, urls ...string) *natsjs.Conn {
 
 func ensureStreams(t *testing.T, urls ...string) {
 	t.Helper()
-	if err := dialTest(t, urls...).EnsureTopology(t.Context(), testTopology(), natsjstest.Held{}); err != nil {
+	if err := dialTest(t, urls...).EnsureTopology(t.Context(), testTopology()); err != nil {
 		t.Fatalf("EnsureTopology: %v", err)
 	}
 }
 
 func publishingLayers(cfg *natsConfig, life *lifecycle, logs *logBuffer) []layer {
 	conn, conns := connLayer(cfg, life, testLogger(logs))
-	published, _ := journalLayer(conns, cfg.Mode, testJournalOptions(), life, testLogger(logs))
+	published, _ := journalLayer(conns, testJournalOptions(), life, testLogger(logs))
 	return []layer{conn, published}
 }
 

@@ -16,7 +16,6 @@ var (
 	ErrStreamDrift        = errors.New("journal stream configuration drifted")
 	ErrPayloadLimit       = errors.New("nats max_payload is below the journal record limit")
 	ErrUnknownPartition   = errors.New("partition outside the journal topology")
-	ErrNotHolder          = errors.New("not the holder of the topology lease")
 	ErrDeadLetterTopology = errors.New("dead letter stream not ready")
 )
 

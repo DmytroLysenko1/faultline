@@ -19,7 +19,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
@@ -67,7 +66,6 @@ func testPartitionConfig(t *testing.T) *partitionConfig {
 		IdleAfter:          testIdleAfter,
 		CheckpointInterval: testCheckpointEvery,
 		CheckpointDir:      t.TempDir(),
-		Mode:               natsjs.VerifyProvisioned,
 	}
 }
 

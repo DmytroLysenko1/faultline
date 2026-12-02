@@ -201,17 +201,37 @@ func purgeTokenBucket(t *testing.T, js jetstream.JetStream) {
 	}
 }
 
+func startOpenedLater(t *testing.T, open openByClient) (*natsjstest.Cluster, *atomic.Bool) {
+	t.Helper()
+	var opened atomic.Bool
+	cluster := natsjstest.Start(t, singleNATSNode, natsjstest.WithAuth(natsjstest.NamedAuth{
+		RightsOf: func(clientName string) (natsjstest.Rights, bool) {
+			if opened.Load() {
+				return openedRights(open)(clientName)
+			}
+			return openedRights(nil)(clientName)
+		},
+	}))
+	return cluster, &opened
+}
+
 func TestAnOpenWriteRaisesTheWriteAlert(t *testing.T) {
-	cluster := startDenying(t, everyLinkOpens(purgeTokenStream))
+	cluster, opened := startOpenedLater(t, everyLinkOpens(purgeTokenStream))
 	ensureStreams(t, cluster.URLs()...)
 	grantTestToken(t, defaultTenant, cluster.URLs()...)
 	logs := &logBuffer{}
 	setup, _, _ := ingesterOn(t, cluster.URLs())
-	setup.NATS.WriteProbe = probeWarn
 	notify, done, life := tunedIngester(t, setup, logs, quickDirectory)
 	eventually(t, "serving", life.Served)
-	eventually(t, "a stats report", func() bool {
-		return len(logs.all(t, eventPipelineStats)) > 0
+	opened.Store(true)
+	cluster.Stop(0)
+	cluster.Restart(0)
+	eventually(t, "an open write found after the reconnect", func() bool {
+		return len(logs.all(t, notDeniedEvent)) > 0
+	})
+	reports := len(logs.all(t, eventPipelineStats))
+	eventually(t, "a stats report after the open write", func() bool {
+		return len(logs.all(t, eventPipelineStats)) > reports
 	})
 
 	notify.send()

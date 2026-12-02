@@ -132,10 +132,8 @@ func natsSetup(t *testing.T, user string, urls ...string) *natsConfig {
 		CredsFile:      writeCreds(t),
 		ConnectTimeout: testConnectTimeout,
 		Instance:       instanceOf(user),
-		WriteProbe:     probeEnforce,
 		APIPrefix:      natsjs.LocalAPIPrefix,
 		InboxPrefix:    natsjs.RoleInboxPrefix(user),
-		Mode:           natsjs.VerifyProvisioned,
 	}
 }
 

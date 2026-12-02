@@ -85,7 +85,7 @@ func TestAHandShortenedDeadLetterDedupWindowIsPutBack(t *testing.T) {
 		t.Fatalf("hand edit: %v", err)
 	}
 
-	if err := conn.EnsureTopology(t.Context(), topology, natsjstest.Held{}); err != nil {
+	if err := conn.EnsureTopology(t.Context(), topology); err != nil {
 		t.Fatalf("EnsureTopology: %v", err)
 	}
 
@@ -104,7 +104,7 @@ func TestDeadLetterTopologyFailureKeepsPartitions(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 
-	err := dial(t, cluster).EnsureTopology(t.Context(), topology, natsjstest.Held{})
+	err := dial(t, cluster).EnsureTopology(t.Context(), topology)
 
 	if !errors.Is(err, natsjs.ErrDeadLetterTopology) || !errors.Is(err, natsjs.ErrStreamDrift) {
 		t.Fatalf("EnsureTopology = %v, want ErrDeadLetterTopology for the drift", err)

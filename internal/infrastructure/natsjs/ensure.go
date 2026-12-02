@@ -28,17 +28,6 @@ const (
 	fieldMaxBytes        = "max_bytes"
 )
 
-type VerifyMode string
-
-const (
-	VerifyShared      VerifyMode = "shared"
-	VerifyProvisioned VerifyMode = "provisioned"
-)
-
-func (m VerifyMode) Known() bool {
-	return m == "" || m == VerifyShared || m == VerifyProvisioned
-}
-
 type Drift struct {
 	Stream string
 	Field  string
@@ -134,26 +123,17 @@ type plan struct {
 	create bool
 }
 
-type holder interface {
-	Valid() bool
-}
-
 type writer struct {
-	js    jetstream.JetStream
-	lease holder
+	js jetstream.JetStream
 }
 
-func (c *Conn) EnsureTopology(ctx context.Context, topology Topology, lease holder) error {
-	if lease == nil {
-		return fmt.Errorf("%w: no lease", ErrNotHolder)
-	}
+func (c *Conn) EnsureTopology(ctx context.Context, topology Topology) error {
 	js, err := c.control(topology)
 	if err != nil {
 		return err
 	}
 	streams := writer{
-		js:    js,
-		lease: lease,
+		js: js,
 	}
 	if err := streams.ensurePartitions(ctx, topology); err != nil {
 		return err
@@ -189,19 +169,12 @@ func (w writer) applyAll(ctx context.Context, plans []plan) error {
 	return nil
 }
 
-func (w writer) held() error {
-	if !w.lease.Valid() {
-		return ErrNotHolder
-	}
-	return nil
-}
-
 type Verification struct {
 	Blocking []Drift
 	Notes    []Drift
 }
 
-func (v Verification) RepairedByEnsure() bool {
+func (v Verification) RepairedByProvision() bool {
 	return len(v.Blocking) > 0 && lo.EveryBy(v.Blocking, ensureRepairs)
 }
 
@@ -211,7 +184,7 @@ func ensureRepairs(drift Drift) bool {
 		drift.Field == metaVersion
 }
 
-func (c *Conn) VerifyTopology(ctx context.Context, topology Topology, mode VerifyMode) (Verification, error) {
+func (c *Conn) VerifyTopology(ctx context.Context, topology Topology) (Verification, error) {
 	js, err := c.control(topology)
 	if err != nil {
 		return Verification{}, err
@@ -219,7 +192,7 @@ func (c *Conn) VerifyTopology(ctx context.Context, topology Topology, mode Verif
 	var verified Verification
 	configs := topology.configs()
 	for i := range configs {
-		found, err := verifyStream(ctx, js, &configs[i], mode)
+		found, err := verifyStream(ctx, js, &configs[i])
 		if err != nil {
 			return Verification{}, err
 		}
@@ -308,9 +281,6 @@ func (w writer) createOrUpdate(ctx context.Context, next plan, read configReader
 		return w.update(ctx, next.want, read)
 	}
 	err := retrying(ctx, func(attempt context.Context) error {
-		if err := w.held(); err != nil {
-			return err
-		}
 		_, err := w.js.CreateStream(attempt, *next.want)
 		return err
 	})
@@ -329,9 +299,6 @@ func (w writer) update(ctx context.Context, want *jetstream.StreamConfig, read c
 		return driftError(drifts)
 	}
 	return retrying(ctx, func(attempt context.Context) error {
-		if err := w.held(); err != nil {
-			return err
-		}
 		_, err := w.js.UpdateStream(attempt, *want)
 		return err
 	})
@@ -345,12 +312,7 @@ func readBack(ctx context.Context, js jetstream.JetStream, want *jetstream.Strea
 	return driftError(compare(want, &got.Config, fields))
 }
 
-func verifyStream(
-	ctx context.Context,
-	js jetstream.JetStream,
-	want *jetstream.StreamConfig,
-	mode VerifyMode,
-) (Verification, error) {
+func verifyStream(ctx context.Context, js jetstream.JetStream, want *jetstream.StreamConfig) (Verification, error) {
 	info, err := StreamInfo(ctx, js, want.Name)
 	if errors.Is(err, jetstream.ErrStreamNotFound) {
 		return missingVerification(want.Name), nil
@@ -363,10 +325,7 @@ func verifyStream(
 		Blocking: append(compare(want, got, immutableFields), shorterWindow(want, got)...),
 		Notes:    compare(want, got, mutableFields),
 	}
-	if mode == VerifyProvisioned {
-		return verified.strict(want, got), nil
-	}
-	return verified, nil
+	return verified.strict(want, got), nil
 }
 
 func missingVerification(stream string) Verification {

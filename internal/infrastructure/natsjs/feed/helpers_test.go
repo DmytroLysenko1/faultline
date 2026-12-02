@@ -148,7 +148,7 @@ func rawJetStream(t testing.TB, cluster *natsjstest.Cluster) jetstream.JetStream
 
 func (l *live) ensure(t testing.TB) {
 	t.Helper()
-	if err := l.conn.EnsureTopology(t.Context(), l.topology, natsjstest.Held{}); err != nil {
+	if err := l.conn.EnsureTopology(t.Context(), l.topology); err != nil {
 		t.Fatalf("EnsureTopology: %v", err)
 	}
 }

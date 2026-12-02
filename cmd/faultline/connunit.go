@@ -42,7 +42,6 @@ type phaseLog interface {
 
 type connUnit struct {
 	options     *natsjs.ConnOptions
-	probeMode   probeMode
 	apiPrefix   natsjs.APIPrefix
 	phases      phaseLog
 	logger      *slog.Logger
@@ -67,7 +66,6 @@ func newConnUnit(cfg *natsConfig, phases phaseLog, logger *slog.Logger) *connUni
 	options.Reprobe = reprobe
 	return &connUnit{
 		options:   options,
-		probeMode: cfg.WriteProbe,
 		apiPrefix: cfg.APIPrefix,
 		phases:    phases,
 		logger:    logger,

@@ -133,19 +133,17 @@ func strictlyVerified(t *testing.T, values map[string]string) strictView {
 		t.Fatalf("loadProcessor: %v", err)
 	}
 	conn := dialTest(t, values[envNATSURL])
-	verified, err := conn.VerifyTopology(t.Context(), setup.Partition.Streams, natsjs.VerifyProvisioned)
+	verified, err := conn.VerifyTopology(t.Context(), setup.Partition.Streams)
 	if err != nil {
 		t.Errorf("VerifyTopology: %v", err)
 	}
 	stores := checkpointOptions(&setup.Partition, 1)
-	stores.Mode = natsjs.VerifyProvisioned
 	stores.Clock = clock.System{}
 	store, checkpointNotes, err := checkpoint.Open(t.Context(), conn, natsjstest.Held{}, stores)
 	if err != nil || store == nil {
 		t.Errorf("provisioned checkpoint.Open: %v", err)
 	}
 	leases := leaseOptions(&setup.Partition, testLogger(&logBuffer{}))
-	leases.Mode = natsjs.VerifyProvisioned
 	leases.Clock = clock.System{}
 	held, leaseNotes, err := lease.Acquire(t.Context(), conn, leases)
 	if err != nil || held == nil {
@@ -694,7 +692,6 @@ func TestProvisionCoversEveryPartition(t *testing.T) {
 	for partition := range uint16(provisionedPartitions) {
 		setup.Partition.Partition = partition
 		options := checkpointOptions(&setup.Partition, 1)
-		options.Mode = natsjs.VerifyProvisioned
 		options.Clock = clock.System{}
 		_, notes, err := checkpoint.Open(t.Context(), conn, natsjstest.Held{}, options)
 		if err != nil {
@@ -961,7 +958,7 @@ func TestAnIngesterWithCredsWaitsWithTheProvisionHint(t *testing.T) {
 	options := testJournalOptions()
 	options.Topology = setup.Partition.Streams
 	conn, conns := connLayer(&setup.NATS, life, testLogger(logs))
-	published, _ := journalLayer(conns, setup.NATS.Mode, options, life, testLogger(logs))
+	published, _ := journalLayer(conns, options, life, testLogger(logs))
 	done := launchRoleWith(t, &stack{
 		layers: []layer{conn, published},
 	}, notify.notify, life)

@@ -27,12 +27,6 @@ var (
 	errProvisionTimedOut   = errors.New("provision ran out of its budget")
 )
 
-type provisionHolder struct{}
-
-func (provisionHolder) Valid() bool {
-	return true
-}
-
 func provisionCommand(current *process) int {
 	return provisionWithin(current, provisionBudget)
 }
@@ -106,7 +100,7 @@ func checkProvisioner(ctx context.Context, conn *natsjs.Conn) error {
 }
 
 func provisionStreams(ctx context.Context, conn *natsjs.Conn, topology natsjs.Topology, logger *slog.Logger) error {
-	if err := conn.EnsureTopology(ctx, topology, provisionHolder{}); err != nil {
+	if err := conn.EnsureTopology(ctx, topology); err != nil {
 		return err
 	}
 	shrunk, err := conn.OverUsed(ctx, topology)

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"os/exec"
 	"slices"
@@ -94,10 +93,8 @@ func silenceStreamAPI(proxy *natsjstest.Proxy) {
 	})
 }
 
-func probedSetup(t *testing.T, url string, mode probeMode) *natsConfig {
-	cfg := natsSetup(t, rights.IngesterName, url)
-	cfg.WriteProbe = mode
-	return cfg
+func probedSetup(t *testing.T, url string) *natsConfig {
+	return natsSetup(t, rights.IngesterName, url)
 }
 
 func startEnded(t *testing.T, cfg *natsConfig, logs *logBuffer) int {
@@ -113,16 +110,6 @@ func startEnded(t *testing.T, cfg *natsConfig, logs *logBuffer) int {
 		notify.send()
 	}
 	return <-done
-}
-
-func servedThenStopped(t *testing.T, cfg *natsConfig, logs *logBuffer) {
-	t.Helper()
-	notify := newFakeNotify()
-	life := newLifecycle(testLogger(logs))
-	done := launchRoleWith(t, connOnly(cfg, life, logs), notify.notify, life)
-	eventually(t, "serving", life.Served)
-	notify.send()
-	assertCode(t, <-done, exitOK, logs)
 }
 
 type childRun struct {
@@ -227,7 +214,7 @@ func TestEveryLinkIsProbed(t *testing.T) {
 			})
 			logs := &logBuffer{}
 
-			code := startEnded(t, probedSetup(t, cluster.URLs()[0], probeEnforce), logs)
+			code := startEnded(t, probedSetup(t, cluster.URLs()[0]), logs)
 
 			assertCode(t, code, exitConfig, logs)
 			assertDiff(t, "refusals", []map[string]any{
@@ -247,7 +234,7 @@ func TestAnUnresolvedStartProbeExitsWithOne(t *testing.T) {
 	proxy := silencedProbes(t, cluster.URLs()[0])
 	logs := &logBuffer{}
 
-	code := startEnded(t, probedSetup(t, proxy.URL(), probeEnforce), logs)
+	code := startEnded(t, probedSetup(t, proxy.URL()), logs)
 
 	assertCode(t, code, exitFailure, logs)
 	failures := logs.all(t, probeUnresolved)
@@ -280,7 +267,7 @@ func TestAnUnreadableScopeExitsWithOneAndNamesTheAccountRead(t *testing.T) {
 	})
 	logs := &logBuffer{}
 
-	code := startEnded(t, probedSetup(t, proxy.URL(), probeEnforce), logs)
+	code := startEnded(t, probedSetup(t, proxy.URL()), logs)
 
 	assertCode(t, code, exitFailure, logs)
 	assertDiff(t, "failures", []map[string]any{
@@ -295,7 +282,7 @@ func TestAnUnreadableScopeExitsWithOneAndNamesTheAccountRead(t *testing.T) {
 	assertNoLine(t, logs, notDeniedEvent)
 }
 
-func TestASignalDuringTheWarnProbeLogsNoUnresolvedLink(t *testing.T) {
+func TestASignalDuringTheStartProbeLogsNoUnresolvedLink(t *testing.T) {
 	cluster := startDenying(t, nil)
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
 	notify := newFakeNotify()
@@ -309,159 +296,29 @@ func TestASignalDuringTheWarnProbeLogsNoUnresolvedLink(t *testing.T) {
 	logs := &logBuffer{}
 	life := newLifecycle(testLogger(logs))
 
-	done := launchRoleWith(t, connOnly(probedSetup(t, proxy.URL(), probeWarn), life, logs), notify.notify, life)
+	done := launchRoleWith(t, connOnly(probedSetup(t, proxy.URL()), life, logs), notify.notify, life)
 
 	assertCode(t, <-done, exitOK, logs)
 	assertDiff(t, "canceled stage", probingStage, logs.event(t, eventStartCanceled)["stage"])
 	assertNoLine(t, logs, probeUnresolved)
 }
 
-func TestTheWarnModeStartsDespiteAnOpenWrite(t *testing.T) {
-	cluster := startDenying(t, everyLinkOpens(purgeTokenStream))
-	logs := &logBuffer{}
-
-	servedThenStopped(t, probedSetup(t, cluster.URLs()[0], probeWarn), logs)
-
-	open := []any{
-		purgeTokenStream,
-	}
-	assertDiff(t, "warnings", []map[string]any{
-		{
-			"level": levelWarn,
-			"link":  "publish",
-			"open":  open,
-		},
-		{
-			"level": levelWarn,
-			"link":  "feed",
-			"open":  open,
-		},
-		{
-			"level": levelWarn,
-			"link":  "control",
-			"open":  open,
-		},
-	}, picked(logs.all(t, notDeniedEvent), "level", "link", "open"))
-}
-
-func TestTheWarnModeStartsDespiteAnUnresolvedProbe(t *testing.T) {
-	cluster := startDenying(t, nil)
-	proxy := silencedProbes(t, cluster.URLs()[0])
-	logs := &logBuffer{}
-
-	servedThenStopped(t, probedSetup(t, proxy.URL(), probeWarn), logs)
-
-	assertDiff(t, "warnings", []map[string]any{
-		{
-			"level": levelWarn,
-			"link":  "publish",
-		},
-		{
-			"level": levelWarn,
-			"link":  "feed",
-		},
-		{
-			"level": levelWarn,
-			"link":  "control",
-		},
-	}, picked(logs.all(t, probeUnresolved), "level", "link"))
-	for _, line := range logs.all(t, probeUnresolved) {
-		if unresolved, _ := line["unresolved"].([]any); !slices.Contains(unresolved, any(purgeTokenStream)) {
-			t.Errorf("unresolved = %v, want the silenced %s among them", line["unresolved"], purgeTokenStream)
-		}
-	}
-	assertNoLine(t, logs, notDeniedEvent)
-}
-
-func TestAnUnknownWriteProbeModeExitsWithTwo(t *testing.T) {
-	run := runIngesterChild(t, envNATSURL+"="+missingNATSHost, envNATSWriteProbe+"=strict")
-
-	assertDiff(t, "code", exitConfig, run.code)
-	if want := `NATS_WRITE_PROBE: unknown value "strict", want enforce or warn`; !strings.Contains(run.output, want) {
-		t.Errorf("stderr = %q, want it to contain %q", run.output, want)
-	}
-	if strings.Contains(run.output, "panic:") {
-		t.Errorf("stderr carries a panic:\n%s", run.output)
-	}
-}
-
-func TestTheWriteProbeModeIsEnforceOrWarn(t *testing.T) {
-	tests := []struct {
-		name    string
-		raw     string
-		want    probeMode
-		wantErr error
-	}{
-		{
-			name: "enforce",
-			raw:  "enforce",
-			want: probeEnforce,
-		},
-		{
-			name: "warn",
-			raw:  "warn",
-			want: probeWarn,
-		},
-		{
-			name:    "strict",
-			raw:     "strict",
-			want:    probeEnforce,
-			wantErr: errUnknownChoice,
-		},
-		{
-			name:    "an upper-case warn",
-			raw:     "WARN",
-			want:    probeEnforce,
-			wantErr: errUnknownChoice,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := loadNATS(environment(map[string]string{
-				envNATSURL:        testNATSURL,
-				envNATSWriteProbe: tt.raw,
-			}), podHostname)
-			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("loadNATS = %v, want %v", err, tt.wantErr)
-			}
-			assertDiff(t, "mode", tt.want, got.WriteProbe)
-		})
-	}
-}
-
 func TestAnInboxPrefixTheCredsDoNotAllowExitsWithTwo(t *testing.T) {
-	tests := []struct {
-		name string
-		mode probeMode
-	}{
-		{
-			name: "enforce",
-			mode: probeEnforce,
-		},
-		{
-			name: "warn",
-			mode: probeWarn,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cluster := startDenying(t, nil)
-			cfg := probedSetup(t, cluster.URLs()[0], tt.mode)
-			cfg.InboxPrefix = natsjs.RoleInboxPrefix(commandProcessor)
-			logs := &logBuffer{}
+	cluster := startDenying(t, nil)
+	cfg := probedSetup(t, cluster.URLs()[0])
+	cfg.InboxPrefix = natsjs.RoleInboxPrefix(commandProcessor)
+	logs := &logBuffer{}
 
-			code := startEnded(t, cfg, logs)
+	code := startEnded(t, cfg, logs)
 
-			assertCode(t, code, exitConfig, logs)
-			assertDiff(t, "denials", []map[string]any{
-				{
-					"link":   "publish",
-					"prefix": cfg.InboxPrefix,
-					"hint":   inboxPrefixHint,
-				},
-			}, picked(logs.all(t, inboxPrefixDeniedEvent), "link", "prefix", "hint"))
-		})
-	}
+	assertCode(t, code, exitConfig, logs)
+	assertDiff(t, "denials", []map[string]any{
+		{
+			"link":   "publish",
+			"prefix": cfg.InboxPrefix,
+			"hint":   inboxPrefixHint,
+		},
+	}, picked(logs.all(t, inboxPrefixDeniedEvent), "link", "prefix", "hint"))
 }
 
 func TestAStopDuringAHangingProbeEndsWithinTheProbeBudget(t *testing.T) {
@@ -470,7 +327,7 @@ func TestAStopDuringAHangingProbeEndsWithinTheProbeBudget(t *testing.T) {
 	logs := &logBuffer{}
 	notify := newFakeNotify()
 	life := newLifecycle(testLogger(logs))
-	done := launchRoleWith(t, connOnly(probedSetup(t, proxy.URL(), probeWarn), life, logs), notify.notify, life)
+	done := launchRoleWith(t, connOnly(probedSetup(t, proxy.URL()), life, logs), notify.notify, life)
 	eventually(t, "serving", life.Served)
 	silenceStreamAPI(proxy)
 
@@ -595,7 +452,7 @@ func TestEveryGuardedFamilyOpenToARoleExitsWithTwo(t *testing.T) {
 			cluster := startDenying(t, everyLinkOpens(tt.open))
 			logs := &logBuffer{}
 
-			code := startEnded(t, probedSetup(t, cluster.URLs()[0], probeEnforce), logs)
+			code := startEnded(t, probedSetup(t, cluster.URLs()[0]), logs)
 
 			assertCode(t, code, exitConfig, logs)
 		})

@@ -113,7 +113,6 @@ func (l *live) open(t *testing.T) *checkpoint.Store {
 	if _, err := checkpoint.Provision(t.Context(), l.conn, l.options); err != nil {
 		t.Fatalf("Provision: %v", err)
 	}
-	l.options.Mode = natsjs.VerifyProvisioned
 	store, _, err := checkpoint.Open(t.Context(), l.conn, natsjstest.Held{}, l.options)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -123,7 +122,7 @@ func (l *live) open(t *testing.T) *checkpoint.Store {
 
 func (l *live) ensureJournal(t *testing.T) {
 	t.Helper()
-	if err := l.conn.EnsureTopology(t.Context(), l.options.Topology, natsjstest.Held{}); err != nil {
+	if err := l.conn.EnsureTopology(t.Context(), l.options.Topology); err != nil {
 		t.Fatalf("EnsureTopology: %v", err)
 	}
 }
@@ -269,42 +268,10 @@ func TestAStoreWithoutAClockIsRefused(t *testing.T) {
 	if _, err := checkpoint.Provision(t.Context(), l.conn, l.options); err != nil {
 		t.Fatalf("Provision: %v", err)
 	}
-	l.options.Mode = natsjs.VerifyProvisioned
 	store, _, err := checkpoint.Open(t.Context(), l.conn, natsjstest.Held{}, l.options)
 
 	if !errors.Is(err, checkpoint.ErrInvalidOptions) || store != nil {
 		t.Fatalf("Open = %v, %v; want ErrInvalidOptions and no store", store, err)
-	}
-}
-
-func TestTwoProcessorsOpeningAtOnceBothGetTheBuckets(t *testing.T) {
-	l := startLive(t, singleNode)
-	errs := make(chan error, 2)
-	for range 2 {
-		go func() {
-			_, _, err := checkpoint.Open(t.Context(), l.conn, natsjstest.Held{}, l.options)
-			errs <- err
-		}()
-	}
-
-	for range 2 {
-		if err := <-errs; err != nil {
-			t.Fatalf("Open: %v", err)
-		}
-	}
-}
-
-func TestABucketThatServesDirectReadsIsRefused(t *testing.T) {
-	l := startLive(t, singleNode)
-	if _, err := l.js.CreateObjectStore(t.Context(), jetstream.ObjectStoreConfig{Bucket: "checkpoints_p0",
-		MaxBytes: bucketBytes, Storage: jetstream.FileStorage}); err != nil {
-		t.Fatalf("CreateObjectStore: %v", err)
-	}
-
-	_, _, err := checkpoint.Open(t.Context(), l.conn, natsjstest.Held{}, l.options)
-
-	if !errors.Is(err, checkpoint.ErrBucketDrift) {
-		t.Fatalf("Open: err = %v, want %v", err, checkpoint.ErrBucketDrift)
 	}
 }
 

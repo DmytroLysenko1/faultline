@@ -88,7 +88,7 @@ func open(ctx context.Context, conn *natsjs.Conn, lease partitionLease, options 
 	if err != nil {
 		return nil, nil, err
 	}
-	notes, err := prepareBuckets(ctx, control, options, dedupWindow, options.bucketStep())
+	notes, err := prepareBuckets(ctx, control, options, dedupWindow)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -41,7 +41,6 @@ const (
 	testPassword    = "secret"
 	streamUpdateAPI = "$JS.API.STREAM.UPDATE.>"
 	repeatBudget    = 3 * time.Second
-	unknownMode     = natsjs.VerifyMode("bogus")
 )
 
 type bucketShape struct {
@@ -363,7 +362,7 @@ func TestAProvisionedOpenOnlyChecksTheBuckets(t *testing.T) {
 				tt.args(t, l)
 			}
 
-			_, notes, err := checkpoint.Open(t.Context(), l.conn, natsjstest.Held{}, provisionedMode(l.options))
+			_, notes, err := checkpoint.Open(t.Context(), l.conn, natsjstest.Held{}, l.options)
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Open: err = %v, want %v", err, tt.wantErr)
@@ -383,7 +382,7 @@ func TestAProvisionedOpenRemovesTheSpoolsAnEarlierRunLeft(t *testing.T) {
 		t.Fatalf("leave a spool: %v", err)
 	}
 
-	if _, _, err := checkpoint.Open(t.Context(), l.conn, natsjstest.Held{}, provisionedMode(l.options)); err != nil {
+	if _, _, err := checkpoint.Open(t.Context(), l.conn, natsjstest.Held{}, l.options); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 
@@ -393,38 +392,17 @@ func TestAProvisionedOpenRemovesTheSpoolsAnEarlierRunLeft(t *testing.T) {
 }
 
 func TestAnOpenThatMustNotCreateTheBucketsCreatesNothing(t *testing.T) {
-	tests := []struct {
-		name    string
-		args    natsjs.VerifyMode
-		wantErr error
-	}{
-		{
-			name:    "a role with creds",
-			args:    natsjs.VerifyProvisioned,
-			wantErr: checkpoint.ErrNotProvisioned,
-		},
-		{
-			name:    "an unknown mode",
-			args:    unknownMode,
-			wantErr: checkpoint.ErrInvalidOptions,
-		},
+	l := startLive(t, singleNode)
+
+	_, _, err := checkpoint.Open(t.Context(), l.conn, natsjstest.Held{}, l.options)
+
+	if !errors.Is(err, checkpoint.ErrNotProvisioned) {
+		t.Fatalf("Open: err = %v, want %v", err, checkpoint.ErrNotProvisioned)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			l := startLive(t, singleNode)
-			l.options.Mode = tt.args
-
-			_, _, err := checkpoint.Open(t.Context(), l.conn, natsjstest.Held{}, l.options)
-
-			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("Open: err = %v, want %v", err, tt.wantErr)
-			}
-			for _, name := range []string{objectStream, pointerStream} {
-				if _, err := l.js.Stream(t.Context(), name); !errors.Is(err, jetstream.ErrStreamNotFound) {
-					t.Errorf("stream %s: err = %v, want it not created", name, err)
-				}
-			}
-		})
+	for _, name := range []string{objectStream, pointerStream} {
+		if _, err := l.js.Stream(t.Context(), name); !errors.Is(err, jetstream.ErrStreamNotFound) {
+			t.Errorf("stream %s: err = %v, want it not created", name, err)
+		}
 	}
 }
 
@@ -433,16 +411,11 @@ func TestAProvisionedOpenThatCannotReachNATSIsUnavailableForProcessing(t *testin
 	expired, cancel := context.WithTimeout(t.Context(), 0)
 	defer cancel()
 
-	_, _, err := checkpoint.Open(expired, l.conn, natsjstest.Held{}, provisionedMode(l.options))
+	_, _, err := checkpoint.Open(expired, l.conn, natsjstest.Held{}, l.options)
 
 	if !errors.Is(err, processing.ErrCheckpointUnavailable) {
 		t.Fatalf("Open: err = %v, want %v", err, processing.ErrCheckpointUnavailable)
 	}
-}
-
-func provisionedMode(options *checkpoint.Options) *checkpoint.Options {
-	options.Mode = natsjs.VerifyProvisioned
-	return options
 }
 
 func changed(stream string, change func(*jetstream.StreamConfig)) func(*testing.T, *live) {

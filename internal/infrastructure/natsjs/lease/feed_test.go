@@ -32,7 +32,7 @@ func TestAFeedWhoseLeaseKeyIsTakenSuspendsCommitsThenStopsWithTheLeaseLost(t *te
 	cluster := natsjstest.Start(t, singleNode)
 	conn := dial(t, cluster)
 	options := fastOptions(first, oneReplica)
-	if err := conn.EnsureTopology(t.Context(), options.Topology, natsjstest.Held{}); err != nil {
+	if err := conn.EnsureTopology(t.Context(), options.Topology); err != nil {
 		t.Fatalf("EnsureTopology: %v", err)
 	}
 	held := acquire(t, conn, first)

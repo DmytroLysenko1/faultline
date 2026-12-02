@@ -25,7 +25,7 @@ func Acquire(ctx context.Context, conn *natsjs.Conn, options *Options) (*Lease, 
 	if err := options.validateClock(); err != nil {
 		return nil, nil, err
 	}
-	opened, err := openWith(ctx, conn, options, openByMode)
+	opened, err := openWith(ctx, conn, options, provisionedBucket)
 	if err != nil {
 		return nil, nil, err
 	}

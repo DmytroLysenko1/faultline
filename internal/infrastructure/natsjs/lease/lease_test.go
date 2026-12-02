@@ -78,7 +78,6 @@ func provisionedFast(t *testing.T, conn *natsjs.Conn, instance string, replicas 
 	if err := lease.Provision(t.Context(), conn, options); err != nil {
 		t.Fatalf("Provision: %v", err)
 	}
-	options.Mode = natsjs.VerifyProvisioned
 	return options
 }
 
@@ -287,7 +286,7 @@ type bucketShape struct {
 	History int64
 }
 
-func TestTheLeaseBucketIsAFileBucketWhoseMaxAgeIsTheTTL(t *testing.T) {
+func TestAnAcquireRefusesABucketThatIsNotTheProvisionedShape(t *testing.T) {
 	tests := []struct {
 		Name     string
 		Nodes    int
@@ -296,34 +295,6 @@ func TestTheLeaseBucketIsAFileBucketWhoseMaxAgeIsTheTTL(t *testing.T) {
 		Want     bucketShape
 		WantErr  error
 	}{
-		{Name: "created when missing", Nodes: singleNode, Replicas: oneReplica,
-			Want: bucketShape{Storage: jetstream.FileStorage, MaxAge: fastTTL,
-				History: keyHistory}},
-		{Name: "a shorter max age grows to the TTL", Nodes: singleNode, Replicas: oneReplica,
-			Args: &jetstream.KeyValueConfig{Bucket: lease.Bucket,
-				TTL: shortBucket, History: keyHistory, Storage: jetstream.FileStorage},
-			Want: bucketShape{Storage: jetstream.FileStorage, MaxAge: fastTTL, History: keyHistory}},
-		{
-			Name:     "a longer max age shrinks to the TTL",
-			Nodes:    singleNode,
-			Replicas: oneReplica,
-			Args: &jetstream.KeyValueConfig{
-				Bucket:  lease.Bucket,
-				TTL:     longBucket,
-				History: keyHistory,
-				Storage: jetstream.FileStorage,
-			},
-			Want: bucketShape{
-				Storage: jetstream.FileStorage,
-				MaxAge:  fastTTL,
-				History: keyHistory,
-			},
-		},
-		{Name: "a memory bucket is refused", Nodes: singleNode, Replicas: oneReplica,
-			Args: &jetstream.KeyValueConfig{Bucket: lease.Bucket, TTL: fastTTL,
-				History: keyHistory, Storage: jetstream.MemoryStorage},
-			Want:    bucketShape{Storage: jetstream.MemoryStorage, MaxAge: fastTTL, History: keyHistory},
-			WantErr: lease.ErrBucketDrift},
 		{Name: "a bucket with other replicas is refused", Nodes: threeNodes, Replicas: threeReplicas,
 			Args: &jetstream.KeyValueConfig{Bucket: lease.Bucket, TTL: fastTTL, History: keyHistory,
 				Storage: jetstream.FileStorage, Replicas: oneReplica},
@@ -334,10 +305,8 @@ func TestTheLeaseBucketIsAFileBucketWhoseMaxAgeIsTheTTL(t *testing.T) {
 		t.Run(tt.Name, func(t *testing.T) {
 			cluster := natsjstest.Start(t, tt.Nodes)
 			js := rawJetStream(t, cluster)
-			if tt.Args != nil {
-				if _, err := js.CreateKeyValue(t.Context(), *tt.Args); err != nil {
-					t.Fatalf("prepare the bucket: %v", err)
-				}
+			if _, err := js.CreateKeyValue(t.Context(), *tt.Args); err != nil {
+				t.Fatalf("prepare the bucket: %v", err)
 			}
 
 			_, _, err := lease.Acquire(t.Context(), dial(t, cluster), fastOptions(first, tt.Replicas))

@@ -422,6 +422,9 @@ linters:
         - pattern: ^credential\.Reveal$
           pkg: ^github\.com/DmytroLysenko1/faultline/internal/domain/credential$
           msg: only cmd/faultline/tokenoutput.go reveals an ingest token, once, to its operator (A3)
+        - pattern: ^(natsjs\.Conn\.EnsureTopology|checkpoint\.Provision|lease\.Provision)$
+          pkg: ^github\.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs(/checkpoint|/lease)?$
+          msg: only faultline provision creates the topology, the checkpoint buckets and the lease bucket — the roles verify and never create
         - pattern: ^fmt\.Print(|f|ln)$
           msg: no stdout printing — use slog/zap (observability doctrine)
         - pattern: ^log\.(Print|Fatal|Panic)(|f|ln)$
@@ -499,6 +502,10 @@ linters:
         linters:
           - forbidigo
         text: only cmd/faultline/tokenoutput.go reveals an ingest token
+      - path: (_test\.go$|cmd/faultline/provision\.go$)
+        linters:
+          - forbidigo
+        text: only faultline provision creates the topology
       - path: (_test\.go$|/[a-z]+test/|^test/|^hack/)
         linters:
           - wrapcheck

@@ -17,13 +17,6 @@ func Provision(ctx context.Context, conn *natsjs.Conn, options *Options) error {
 	return err
 }
 
-func openByMode(ctx context.Context, js jetstream.JetStream, options *Options) (opening, error) {
-	if options.Mode == natsjs.VerifyProvisioned {
-		return provisionedBucket(ctx, js, options)
-	}
-	return openBucket(ctx, js, options)
-}
-
 func provisionedBucket(ctx context.Context, js jetstream.JetStream, options *Options) (opening, error) {
 	kv, err := openExisting(ctx, js)
 	if errors.Is(err, jetstream.ErrBucketNotFound) {

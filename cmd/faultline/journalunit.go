@@ -33,7 +33,6 @@ type connSource interface {
 
 type journalUnit struct {
 	source  connSource
-	mode    natsjs.VerifyMode
 	options journal.Options
 	phases  phaseLog
 	logger  *slog.Logger
@@ -43,14 +42,12 @@ type journalUnit struct {
 
 func journalLayer(
 	source connSource,
-	mode natsjs.VerifyMode,
 	options *journal.Options,
 	phases phaseLog,
 	logger *slog.Logger,
 ) (layer, *journalUnit) {
 	writer := &journalUnit{
 		source:  source,
-		mode:    mode,
 		options: *options,
 		phases:  phases,
 		logger:  logger,
@@ -122,10 +119,10 @@ func (u *journalUnit) opened() *journal.Journal {
 }
 
 func (u *journalUnit) awaitStreams(ctx context.Context, conn *natsjs.Conn) error {
-	wait := newStreamWait(hintFor(u.mode))
+	wait := newStreamWait(provisionHint)
 	waits := streamWaits(u.phases, u.logger, u.options.Clock)
 	return awaitVerified(ctx, waits, wait, func(ctx context.Context) (natsjs.Verification, error) {
-		return verifyWithin(ctx, conn, u.options.Topology, u.mode)
+		return verifyWithin(ctx, conn, u.options.Topology)
 	})
 }
 
@@ -156,15 +153,10 @@ func waited(ctx context.Context, waits waitLog, wait *streamWait, verified natsj
 	return pause(ctx, verifyPause)
 }
 
-func verifyWithin(
-	ctx context.Context,
-	conn *natsjs.Conn,
-	topology natsjs.Topology,
-	mode natsjs.VerifyMode,
-) (natsjs.Verification, error) {
+func verifyWithin(ctx context.Context, conn *natsjs.Conn, topology natsjs.Topology) (natsjs.Verification, error) {
 	verifyCtx, cancel := context.WithTimeout(ctx, verifyBudget)
 	defer cancel()
-	return conn.VerifyTopology(verifyCtx, topology, mode)
+	return conn.VerifyTopology(verifyCtx, topology)
 }
 
 func streamWaits(phases phaseLog, logger *slog.Logger, clock wallClock) waitLog {
@@ -175,13 +167,6 @@ func streamWaits(phases phaseLog, logger *slog.Logger, clock wallClock) waitLog 
 		logger: logger,
 		clock:  clock,
 	}
-}
-
-func hintFor(mode natsjs.VerifyMode) waitHint {
-	if mode == natsjs.VerifyProvisioned {
-		return provisionHint
-	}
-	return noHint
 }
 
 func warnDrifts(ctx context.Context, logger *slog.Logger, event string, drifts []natsjs.Drift) {
@@ -204,7 +189,7 @@ func driftFields(drift natsjs.Drift) []slog.Attr {
 }
 
 func streamWaitOf(verified natsjs.Verification, err error) (string, bool) {
-	if errors.Is(err, natsjs.ErrStreamDrift) && verified.RepairedByEnsure() {
+	if errors.Is(err, natsjs.ErrStreamDrift) && verified.RepairedByProvision() {
 		return reasonStreamsNotReady, true
 	}
 	if notProvisioned(err) {

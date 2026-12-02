@@ -18,8 +18,7 @@ const (
 	hintInboxPrefixDenied     = "NATS_INBOX_PREFIX is outside the sub.allow of the creds or under their sub.deny; " +
 		"take the value from the generator output"
 	hintWriteNotDenied = "the NATS user of this link may write to the listed subjects of the token bucket; " +
-		"deny them to the role (every stream and account JetStream API call on it), " +
-		"or set NATS_WRITE_PROBE=warn to start with a warning"
+		"deny them to the role (every stream and account JetStream API call on it)"
 	hintSilentProbe = "NATS did not answer the write probe on this link within "
 	hintProbeAccess = "the user needs publish on $SYS.REQ.USER.INFO and a subscription on its own inbox; " +
 		"a pod restart repeats the probe"
@@ -80,15 +79,10 @@ func (u *connUnit) probeOne(ctx context.Context, link *natsjs.Link) error {
 			err:   ctx.Err(),
 		}
 	}
-	failure := u.probeFailure(link, probe, err)
-	if u.stopsStart(failure) {
-		return &stageError{
-			stage: stageConnWriteProbe,
-			err:   failure,
-		}
+	return &stageError{
+		stage: stageConnWriteProbe,
+		err:   u.probeFailure(link, probe, err),
 	}
-	u.warnProbe(ctx, failure)
-	return nil
 }
 
 func (u *connUnit) probeFailure(link *natsjs.Link, probe natsjs.WriteProbe, err error) *writeProbeError {
@@ -99,19 +93,6 @@ func (u *connUnit) probeFailure(link *natsjs.Link, probe natsjs.WriteProbe, err 
 		prefix:     u.options.InboxPrefix,
 		err:        err,
 	}
-}
-
-func (u *connUnit) stopsStart(err error) bool {
-	return u.probeMode == probeEnforce || errors.Is(err, natsjs.ErrInboxPrefixDenied)
-}
-
-func (u *connUnit) warnProbe(ctx context.Context, failure *writeProbeError) {
-	if errors.Is(failure, natsjs.ErrWriteNotDenied) {
-		u.logger.WarnContext(ctx, eventWriteNotDenied, "link", failure.link, "open", failure.open)
-		return
-	}
-	u.logger.WarnContext(ctx, eventWriteProbeUnresolved, "link", failure.link, "unresolved", failure.unresolved,
-		"error", failure.err)
 }
 
 func (u *connUnit) guardLink(ctx context.Context, link *natsjs.Link) {
@@ -136,14 +117,7 @@ func (u *connUnit) reportOpen(ctx context.Context, name string, open []string) {
 	if len(open) == 0 {
 		return
 	}
-	u.logger.Log(ctx, u.openLevel(), eventWriteNotDenied, "link", name, "open", open)
-}
-
-func (u *connUnit) openLevel() slog.Level {
-	if u.probeMode == probeWarn {
-		return slog.LevelWarn
-	}
-	return slog.LevelError
+	u.logger.ErrorContext(ctx, eventWriteNotDenied, "link", name, "open", open)
 }
 
 func probeExitRules() []exitRule {

@@ -30,6 +30,8 @@ const (
 	oldJournalBatches    = "100"
 	removedJournalBytes  = "JOURNAL_MAX_BYTES: removed, use FEED_MAX_BYTES"
 	removedJournalBatchs = "JOURNAL_MAX_BATCHES: removed"
+	oldWriteProbe        = "warn"
+	removedWriteProbe    = "NATS_WRITE_PROBE: removed, the write probe always enforces"
 	sameAsOTLP           = "SELF_TRACING_ENDPOINT: "
 )
 
@@ -78,6 +80,13 @@ func roleConfigRows() []struct {
 				envJournalMaxBatches: oldJournalBatches,
 			},
 			want: removedJournalBatchs,
+		},
+		{
+			name: "the old write probe mode is removed",
+			args: map[string]string{
+				envNATSWriteProbe: oldWriteProbe,
+			},
+			want: removedWriteProbe,
 		},
 	}
 }
@@ -152,6 +161,13 @@ func TestTheIngesterRefusesTheSharedChecksWithCodeTwo(t *testing.T) {
 				envJournalMaxBatches: oldJournalBatches,
 			},
 			want: removedJournalBatchs,
+		},
+		{
+			name: "the old write probe mode is removed",
+			args: map[string]string{
+				envNATSWriteProbe: oldWriteProbe,
+			},
+			want: removedWriteProbe,
 		},
 	}
 	for _, tt := range tests {

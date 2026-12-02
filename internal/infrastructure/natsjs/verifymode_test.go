@@ -33,13 +33,6 @@ const (
 	overusedRatio     = 2.5
 )
 
-func bothModes() []natsjs.VerifyMode {
-	return []natsjs.VerifyMode{
-		natsjs.VerifyShared,
-		natsjs.VerifyProvisioned,
-	}
-}
-
 type driftNames struct {
 	Blocking []string
 	Notes    []string
@@ -57,7 +50,7 @@ func namesOf(verified natsjs.Verification) driftNames {
 	return driftNames{
 		Blocking: fieldsOf(verified.Blocking),
 		Notes:    fieldsOf(verified.Notes),
-		Repaired: verified.RepairedByEnsure(),
+		Repaired: verified.RepairedByProvision(),
 	}
 }
 
@@ -109,21 +102,19 @@ func TestTheDuplicateWindowWaitsOnlyWhenShorter(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
-		for _, mode := range bothModes() {
-			t.Run(tt.name+" "+string(mode), func(t *testing.T) {
-				cluster := natsjstest.Start(t, singleNode)
-				conn := ensured(t, cluster, topologyOf(onePartition, oneReplica))
-				editStream(t, rawJetStream(t, cluster), partition, func(c *jetstream.StreamConfig) {
-					c.Duplicates = tt.window
-				})
-
-				verified, _ := conn.VerifyTopology(t.Context(), topologyOf(onePartition, oneReplica), mode)
-
-				if diff := cmp.Diff(tt.want, namesOf(verified)); diff != "" {
-					t.Errorf("verification (-want +got):\n%s", diff)
-				}
+		t.Run(tt.name, func(t *testing.T) {
+			cluster := natsjstest.Start(t, singleNode)
+			conn := ensured(t, cluster, topologyOf(onePartition, oneReplica))
+			editStream(t, rawJetStream(t, cluster), partition, func(c *jetstream.StreamConfig) {
+				c.Duplicates = tt.window
 			})
-		}
+
+			verified, _ := conn.VerifyTopology(t.Context(), topologyOf(onePartition, oneReplica))
+
+			if diff := cmp.Diff(tt.want, namesOf(verified)); diff != "" {
+				t.Errorf("verification (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 
@@ -171,19 +162,17 @@ func TestVerifyTopologyNamesTheDeadLetterStream(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
-		for _, mode := range bothModes() {
-			t.Run(tt.name+" "+string(mode), func(t *testing.T) {
-				cluster := natsjstest.Start(t, singleNode)
-				conn := ensured(t, cluster, topologyOf(onePartition, oneReplica))
-				tt.args(t, rawJetStream(t, cluster))
+		t.Run(tt.name, func(t *testing.T) {
+			cluster := natsjstest.Start(t, singleNode)
+			conn := ensured(t, cluster, topologyOf(onePartition, oneReplica))
+			tt.args(t, rawJetStream(t, cluster))
 
-				verified, _ := conn.VerifyTopology(t.Context(), topologyOf(onePartition, oneReplica), mode)
+			verified, _ := conn.VerifyTopology(t.Context(), topologyOf(onePartition, oneReplica))
 
-				if diff := cmp.Diff(tt.want, namesOf(verified)); diff != "" {
-					t.Errorf("verification (-want +got):\n%s", diff)
-				}
-			})
-		}
+			if diff := cmp.Diff(tt.want, namesOf(verified)); diff != "" {
+				t.Errorf("verification (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 
@@ -191,7 +180,6 @@ func TestAProvisionedVerifyWaitsOnAnOlderTopologyAndStopsOnANewer(t *testing.T) 
 	partition := topologyOf(onePartition, oneReplica).Stream(firstPartition)
 	tests := []struct {
 		name         string
-		mode         natsjs.VerifyMode
 		streams      int
 		rawVersion   string
 		roleVersion  int
@@ -199,16 +187,7 @@ func TestAProvisionedVerifyWaitsOnAnOlderTopologyAndStopsOnANewer(t *testing.T) 
 		wantDriftErr bool
 	}{
 		{
-			name:        "an older topology in the shared mode",
-			mode:        natsjs.VerifyShared,
-			roleVersion: secondVersion,
-			want: driftNames{
-				Notes: []string{partition + " " + versionDriftField, deadLetterStream + " " + versionDriftField},
-			},
-		},
-		{
 			name:        "an older topology with creds",
-			mode:        natsjs.VerifyProvisioned,
 			roleVersion: secondVersion,
 			want: driftNames{
 				Blocking: []string{partition + " " + versionDriftField, deadLetterStream + " " + versionDriftField},
@@ -218,7 +197,6 @@ func TestAProvisionedVerifyWaitsOnAnOlderTopologyAndStopsOnANewer(t *testing.T) 
 		},
 		{
 			name:        "a newer topology with creds",
-			mode:        natsjs.VerifyProvisioned,
 			streams:     secondVersion,
 			roleVersion: firstVersion,
 			want: driftNames{
@@ -228,7 +206,6 @@ func TestAProvisionedVerifyWaitsOnAnOlderTopologyAndStopsOnANewer(t *testing.T) 
 		},
 		{
 			name:        "a version nats cannot read with creds",
-			mode:        natsjs.VerifyProvisioned,
 			rawVersion:  "v1",
 			roleVersion: firstVersion,
 			want: driftNames{
@@ -238,7 +215,6 @@ func TestAProvisionedVerifyWaitsOnAnOlderTopologyAndStopsOnANewer(t *testing.T) 
 		},
 		{
 			name:        "the same topology with creds",
-			mode:        natsjs.VerifyProvisioned,
 			roleVersion: firstVersion,
 			want:        driftNames{},
 		},
@@ -257,7 +233,7 @@ func TestAProvisionedVerifyWaitsOnAnOlderTopologyAndStopsOnANewer(t *testing.T) 
 			role := topologyOf(onePartition, oneReplica)
 			role.ConfigVersion = tt.roleVersion
 
-			verified, err := conn.VerifyTopology(t.Context(), role, tt.mode)
+			verified, err := conn.VerifyTopology(t.Context(), role)
 
 			if diff := cmp.Diff(tt.want, namesOf(verified)); diff != "" {
 				t.Errorf("verification (-want +got):\n%s", diff)

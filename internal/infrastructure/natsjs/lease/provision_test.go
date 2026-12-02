@@ -14,22 +14,13 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 )
 
-const (
-	longerRatio = 1.5
-	unknownMode = natsjs.VerifyMode("bogus")
-)
+const longerRatio = 1.5
 
 func provisionLease(t *testing.T, conn *natsjs.Conn, options *lease.Options) {
 	t.Helper()
 	if err := lease.Provision(t.Context(), conn, options); err != nil {
 		t.Fatalf("Provision: %v", err)
 	}
-}
-
-func provisionedOptions(instance string) *lease.Options {
-	options := fastOptions(instance, oneReplica)
-	options.Mode = natsjs.VerifyProvisioned
-	return options
 }
 
 func TestProvisionSetsTheLeaseTTL(t *testing.T) {
@@ -99,6 +90,7 @@ func TestProvisionShrinksLeaseTTLUnderLiveHolder(t *testing.T) {
 	js := rawJetStream(t, cluster)
 	longLived := fastOptions(first, oneReplica)
 	longLived.TTL = longBucket
+	provisionLease(t, dial(t, cluster), longLived)
 	held, _, err := lease.Acquire(t.Context(), dial(t, cluster), longLived)
 	if err != nil {
 		t.Fatalf("Acquire: %v", err)
@@ -209,7 +201,7 @@ func TestAProvisionedAcquireOnlyChecksTheBucket(t *testing.T) {
 				t.Fatalf("prepare the bucket: %v", err)
 			}
 
-			held, notes, err := lease.Acquire(t.Context(), dial(t, cluster), provisionedOptions(first))
+			held, notes, err := lease.Acquire(t.Context(), dial(t, cluster), fastOptions(first, oneReplica))
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Acquire = %v, want %v", err, tt.wantErr)
@@ -228,38 +220,16 @@ func TestAProvisionedAcquireOnlyChecksTheBucket(t *testing.T) {
 }
 
 func TestAnAcquireThatMustNotCreateTheBucketCreatesNone(t *testing.T) {
-	tests := []struct {
-		name    string
-		args    natsjs.VerifyMode
-		wantErr error
-	}{
-		{
-			name:    "a role with creds",
-			args:    natsjs.VerifyProvisioned,
-			wantErr: lease.ErrNotProvisioned,
-		},
-		{
-			name:    "an unknown mode",
-			args:    unknownMode,
-			wantErr: lease.ErrInvalidOptions,
-		},
+	cluster := natsjstest.Start(t, singleNode)
+	js := rawJetStream(t, cluster)
+
+	_, _, err := lease.Acquire(t.Context(), dial(t, cluster), fastOptions(first, oneReplica))
+
+	if !errors.Is(err, lease.ErrNotProvisioned) {
+		t.Fatalf("Acquire = %v, want %v", err, lease.ErrNotProvisioned)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cluster := natsjstest.Start(t, singleNode)
-			js := rawJetStream(t, cluster)
-			options := provisionedOptions(first)
-			options.Mode = tt.args
-
-			_, _, err := lease.Acquire(t.Context(), dial(t, cluster), options)
-
-			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("Acquire = %v, want %v", err, tt.wantErr)
-			}
-			if _, err := js.KeyValue(t.Context(), lease.Bucket); !errors.Is(err, jetstream.ErrBucketNotFound) {
-				t.Errorf("lease bucket: err = %v, want it not created", err)
-			}
-		})
+	if _, err := js.KeyValue(t.Context(), lease.Bucket); !errors.Is(err, jetstream.ErrBucketNotFound) {
+		t.Errorf("lease bucket: err = %v, want it not created", err)
 	}
 }
 
@@ -274,7 +244,7 @@ func TestAStandbyWaitingOnALongerBucketReportsNoNotes(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("prepare the bucket: %v", err)
 	}
-	_, holderNotes, err := lease.Acquire(t.Context(), dial(t, cluster), provisionedOptions(first))
+	_, holderNotes, err := lease.Acquire(t.Context(), dial(t, cluster), fastOptions(first, oneReplica))
 	if err != nil {
 		t.Fatalf("holder Acquire: %v", err)
 	}
@@ -284,7 +254,7 @@ func TestAStandbyWaitingOnALongerBucketReportsNoNotes(t *testing.T) {
 	waiting, cancel := context.WithTimeout(t.Context(), heldWindow)
 	defer cancel()
 
-	held, notes, err := lease.Acquire(waiting, dial(t, cluster), provisionedOptions(second))
+	held, notes, err := lease.Acquire(waiting, dial(t, cluster), fastOptions(second, oneReplica))
 
 	if held != nil || err == nil {
 		t.Fatalf("standby took the lease %s holds: %v", first, err)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -23,15 +24,26 @@ func Provision(ctx context.Context, conn *natsjs.Conn, options *Options) ([]nats
 	if err != nil {
 		return nil, translate(err)
 	}
-	overused, err := prepareBuckets(ctx, control, options, dedupWindow, ensureStream)
+	overused, err := ensureBuckets(ctx, control, options, dedupWindow)
 	return overused, translate(err)
 }
 
-func (o *Options) bucketStep() bucketStep {
-	if o.Mode == natsjs.VerifyProvisioned {
-		return checkBucket
+func ensureBuckets(
+	ctx context.Context,
+	js jetstream.JetStream,
+	options *Options,
+	window time.Duration,
+) ([]natsjs.Drift, error) {
+	var overused []natsjs.Drift
+	wants := bucketWants(options, window)
+	for i := range wants {
+		found, err := ensureStream(ctx, js, &wants[i])
+		if err != nil {
+			return nil, fmt.Errorf("bucket %s: %w", wants[i].config.Name, err)
+		}
+		overused = append(overused, found...)
 	}
-	return ensureStream
+	return overused, nil
 }
 
 func checkBucket(ctx context.Context, js jetstream.JetStream, want *bucketWant) ([]natsjs.Drift, error) {
