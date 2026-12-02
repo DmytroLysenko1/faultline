@@ -43,6 +43,7 @@ func natsSetup(urls ...string) *natsConfig {
 		WriteProbe:     probeWarn,
 		APIPrefix:      natsjs.LocalAPIPrefix,
 		InboxPrefix:    testInboxPrefix,
+		Mode:           natsjs.VerifyShared,
 	}
 }
 

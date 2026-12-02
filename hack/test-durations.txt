@@ -169,7 +169,7 @@ cmd/faultline TestIssueSurvivesAClosedPipe 0.09
 cmd/faultline TestIssueTakesItsTenantFromTheEnvironmentUnlessTheFlagNamesOne 0.1
 cmd/faultline TestIssueToAPipeWithStdoutFlagKeepsTheToken 0.06
 cmd/faultline TestIssueWritesTheTokenOnlyToTheOutputFile 0.06
-cmd/faultline TestIssuedTokenIsAcceptedAndRevokedOneIsNot 30.18
+cmd/faultline TestIssuedTokenIsAcceptedAndRevokedOneIsNot 2.8
 cmd/faultline TestLargestAllowedGraphResponseFitsTheSendLimit 0
 cmd/faultline TestLateOutcome 0
 cmd/faultline TestLayersFillOneSampleForTheAlerts 0

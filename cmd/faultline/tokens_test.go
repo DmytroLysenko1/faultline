@@ -901,26 +901,30 @@ func TestEveryTokenFailureNamesItsNextStep(t *testing.T) {
 }
 
 func TestIssuedTokenIsAcceptedAndRevokedOneIsNot(t *testing.T) {
-	if testing.Short() {
-		t.Skip("waits for the token directory to reload twice")
-	}
 	cluster := natsjstest.Start(t, singleNATSNode)
 	url := cluster.URLs()[0]
 	ensureStreams(t, url)
 	first := shownToken(t, tokensOn(t, url, actionIssue, "--stdout").Stdout)
 	logs := &logBuffer{}
 	setup, _, otlpAddress := ingesterOn(t, cluster.URLs())
-	notify, done, life := launchIngester(t, setup, logs)
+	var wired, quick tokens.DirectoryOptions
+	notify, done, life := tunedIngester(t, setup, logs, func(directory *directoryUnit) {
+		wired = directory.options
+		quickDirectory(directory)
+		quick = directory.options
+	})
+	assertDiff(t, "the wired directory shows a token change within visibleOnIngesters", true,
+		visibleAfter(wired) <= visibleOnIngesters)
 	eventually(t, "serving", life.Served)
 	firstCode := exportOnce(t, otlpAddress, otlptest.WithToken(credential.Reveal(first)))
 
 	second := shownToken(t, tokensOn(t, url, actionIssue, "--stdout").Stdout)
 	issuedAt := time.Now()
-	eventuallyWithin(t, "the new token accepted", visibleOnIngesters, accepts(t, otlpAddress, second, codes.OK))
+	eventuallyWithin(t, "the new token accepted", visibleAfter(quick), accepts(t, otlpAddress, second, codes.OK))
 	acceptedAfter := time.Since(issuedAt)
 	revoked := tokensOn(t, url, actionRevoke, string(first.ID))
 	revokedAt := time.Now()
-	eventuallyWithin(t, "the revoked token refused", visibleOnIngesters, accepts(t, otlpAddress, first, codes.Unauthenticated))
+	eventuallyWithin(t, "the revoked token refused", visibleAfter(quick), accepts(t, otlpAddress, first, codes.Unauthenticated))
 	refusedAfter := time.Since(revokedAt)
 	secondCode := exportOnce(t, otlpAddress, otlptest.WithToken(credential.Reveal(second)))
 
@@ -932,6 +936,10 @@ func TestIssuedTokenIsAcceptedAndRevokedOneIsNot(t *testing.T) {
 		secondCode,
 	})
 	t.Logf("accepted after %s, refused after %s", acceptedAfter, refusedAfter)
+}
+
+func visibleAfter(options tokens.DirectoryOptions) time.Duration {
+	return options.ReloadInterval + options.CheckTime + options.RereadTime + time.Second
 }
 
 func accepts(t *testing.T, address string, token credential.IngestToken, want codes.Code) func() bool {

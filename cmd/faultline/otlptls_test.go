@@ -3,17 +3,14 @@ package main
 import (
 	"crypto/tls"
 	"crypto/x509"
-	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
 )
@@ -27,6 +24,7 @@ const (
 	garbageFileName  = "garbage.pem"
 	garbageFileBytes = "not a pem block"
 	unreadablePair   = "OTLP_TLS_CERT_FILE: invalid key pair with OTLP_TLS_KEY_FILE: tls: failed to find any PEM data"
+	unreadableNATS   = "NATS_TLS_CERT_FILE: invalid key pair with NATS_TLS_KEY_FILE: tls: failed to find any PEM data"
 )
 
 func issuedOTLPPair(t *testing.T) (*tlstest.Authority, tlsPair) {
@@ -235,138 +233,6 @@ func TestHalfATLSPairExitsWithTwo(t *testing.T) {
 	}
 }
 
-func TestTheNATSClientCertificateReachesTheConnectionInStrictMode(t *testing.T) {
-	authority := tlstest.NewAuthority(t)
-	client := authority.Issue(t, natsClientName, x509.ExtKeyUsageClientAuth)
-	cfg, err := loadNATS(exactEnvironment(map[string]string{
-		envNATSURL:         testNATSURL,
-		envNATSTLSCertFile: client.CertFile,
-		envNATSTLSKeyFile:  client.KeyFile,
-	}), podHostname)
-	if err != nil {
-		t.Fatalf("loadNATS: %v", err)
-	}
-	connector := newConnUnit(&cfg, newLifecycle(testLogger(&logBuffer{})), testLogger(&logBuffer{}))
-	type want struct {
-		CertFile string
-		KeyFile  string
-		Mode     natsjs.VerifyMode
-	}
-	assertDiff(t, "client certificate", want{
-		CertFile: client.CertFile,
-		KeyFile:  client.KeyFile,
-		Mode:     natsjs.VerifyProvisioned,
-	}, want{
-		CertFile: connector.options.TLSCertFile,
-		KeyFile:  connector.options.TLSKeyFile,
-		Mode:     cfg.verifyMode(),
-	})
-}
-
-func TestTheVerifyModeFollowsCredentials(t *testing.T) {
-	tests := []struct {
-		name string
-		args natsConfig
-		want natsjs.VerifyMode
-	}{
-		{
-			name: "no credentials share the topology",
-			want: natsjs.VerifyShared,
-		},
-		{
-			name: "creds verify the provisioned topology",
-			args: natsConfig{
-				CredsFile: credsFileName,
-			},
-			want: natsjs.VerifyProvisioned,
-		},
-		{
-			name: "a client certificate verifies the provisioned topology",
-			args: natsConfig{
-				TLS: tlsPair{
-					CertFile: credsFileName,
-					KeyFile:  credsFileName,
-				},
-			},
-			want: natsjs.VerifyProvisioned,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assertDiff(t, "verify mode", tt.want, tt.args.verifyMode())
-		})
-	}
-}
-
-func TestEveryPublishingRoleHandsTheVerifyModeToItsJournal(t *testing.T) {
-	type want struct {
-		Ingester natsjs.VerifyMode
-		All      natsjs.VerifyMode
-	}
-	tests := []struct {
-		name string
-		args map[string]string
-		want want
-	}{
-		{
-			name: "no credentials share the topology",
-			args: processorEnvironment(t, nil),
-			want: want{
-				Ingester: natsjs.VerifyShared,
-				All:      natsjs.VerifyShared,
-			},
-		},
-		{
-			name: "creds verify the provisioned topology",
-			args: credsValues(t, testNATSURL, testInstance, nil),
-			want: want{
-				Ingester: natsjs.VerifyProvisioned,
-				All:      natsjs.VerifyProvisioned,
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ingester, ingesterErr := loadIngester(processOf(tt.args))
-			all, allErr := loadAll(processOf(tt.args))
-			if err := errors.Join(ingesterErr, allErr); err != nil {
-				t.Fatalf("load: %v", err)
-			}
-			logger := testLogger(&logBuffer{})
-			life := newLifecycle(logger)
-			assertDiff(t, "journal verify mode", tt.want, want{
-				Ingester: journalModeOf(t, ingesterStack(&ingester, life, logger)),
-				All:      journalModeOf(t, allStack(&all, life, logger)),
-			})
-		})
-	}
-}
-
-func journalModeOf(t *testing.T, role *stack) natsjs.VerifyMode {
-	t.Helper()
-	index := slices.IndexFunc(role.layers, func(entry layer) bool {
-		return entry.name == layerJournal
-	})
-	if index < 0 {
-		t.Fatalf("the stack has no %s layer", layerJournal)
-	}
-	unit, ok := role.layers[index].unit.(*journalUnit)
-	if !ok {
-		t.Fatalf("the %s layer runs %T", layerJournal, role.layers[index].unit)
-	}
-	return unit.mode
-}
-
-func TestAClientCertificateWithoutRolePrefixesExitsWithTwo(t *testing.T) {
-	authority := tlstest.NewAuthority(t)
-	client := authority.Issue(t, natsClientName, x509.ExtKeyUsageClientAuth)
-	values := processorEnvironment(t, map[string]string{
-		envNATSTLSCertFile: client.CertFile,
-		envNATSTLSKeyFile:  client.KeyFile,
-	})
-	assertRefusedBeforeItsStack(t, commandIngester, values, envNATSInboxPrefix+": "+errRequired.Error())
-}
-
 func startTLSLayer(t *testing.T, address string, limits ingestConfig) (*layer, layerSupervisor) {
 	t.Helper()
 	logs := &logBuffer{}
@@ -521,13 +387,33 @@ func TestAnUnreadableTLSPairExitsWithTwo(t *testing.T) {
 	if err := os.WriteFile(garbage, []byte(garbageFileBytes), credsFileMode); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	for _, command := range []string{commandIngester, commandAll} {
-		t.Run(command, func(t *testing.T) {
-			values := processorEnvironment(t, map[string]string{
+	tests := []struct {
+		name string
+		args map[string]string
+		want string
+	}{
+		{
+			name: "otlp",
+			args: map[string]string{
 				envOTLPTLSCertFile: garbage,
 				envOTLPTLSKeyFile:  garbage,
+			},
+			want: unreadablePair,
+		},
+		{
+			name: "nats",
+			args: map[string]string{
+				envNATSTLSCertFile: garbage,
+				envNATSTLSKeyFile:  garbage,
+			},
+			want: unreadableNATS,
+		},
+	}
+	for _, tt := range tests {
+		for _, command := range []string{commandIngester, commandAll} {
+			t.Run(tt.name+"/"+command, func(t *testing.T) {
+				assertRefusedBeforeItsStack(t, command, processorEnvironment(t, tt.args), tt.want)
 			})
-			assertRefusedBeforeItsStack(t, command, values, unreadablePair)
-		})
+		}
 	}
 }

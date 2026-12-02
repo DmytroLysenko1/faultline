@@ -67,7 +67,7 @@ func ensureStreams(t *testing.T, urls ...string) {
 
 func publishingLayers(cfg *natsConfig, life *lifecycle, logs *logBuffer) []layer {
 	conn, conns := connLayer(cfg, life, testLogger(logs))
-	published, _ := journalLayer(conns, cfg.verifyMode(), testJournalOptions(), life, testLogger(logs))
+	published, _ := journalLayer(conns, cfg.Mode, testJournalOptions(), life, testLogger(logs))
 	return []layer{conn, published}
 }
 

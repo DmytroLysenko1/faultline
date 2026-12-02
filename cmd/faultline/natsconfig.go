@@ -89,6 +89,7 @@ type natsConfig struct {
 	WriteProbe     probeMode
 	InboxPrefix    string
 	APIPrefix      natsjs.APIPrefix
+	Mode           natsjs.VerifyMode
 }
 
 func loadNATS(lookup lookupFunc, hostname func() (string, error)) (natsConfig, error) {
@@ -97,18 +98,19 @@ func loadNATS(lookup lookupFunc, hostname func() (string, error)) (natsConfig, e
 		URLs:           reader.natsURLs(envNATSURL),
 		CredsFile:      reader.file(envNATSCredsFile),
 		TLSCAFile:      reader.file(envNATSTLSCAFile),
-		TLS:            reader.pair(envNATSTLSCertFile, envNATSTLSKeyFile),
+		TLS:            reader.verifiedPair(envNATSTLSCertFile, envNATSTLSKeyFile),
 		ConnectTimeout: reader.duration(envNATSConnectTimeout, defaultConnectTimeout, minConnectTimeout, maxConnectTimeout),
 		Instance:       reader.instance(envInstance, hostname),
 		WriteProbe:     reader.probeMode(envNATSWriteProbe),
 		InboxPrefix:    parsedEnv(reader, envNATSInboxPrefix, "", natsjs.ParseInboxPrefix),
 		APIPrefix:      parsedEnv(reader, envDirectoryAPIPrefix, natsjs.LocalAPIPrefix, tokens.ParseAPIPrefix),
 	}
+	cfg.Mode = verifyMode(cfg.CredsFile, cfg.TLS)
 	return cfg, errors.Join(reader.errs...)
 }
 
-func (c *natsConfig) verifyMode() natsjs.VerifyMode {
-	if c.CredsFile == "" && c.TLS.CertFile == "" {
+func verifyMode(credsFile string, client tlsPair) natsjs.VerifyMode {
+	if credsFile == "" && client.CertFile == "" {
 		return natsjs.VerifyShared
 	}
 	return natsjs.VerifyProvisioned

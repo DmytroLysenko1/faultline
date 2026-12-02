@@ -1,9 +1,11 @@
 package main
 
 import (
+	"crypto/x509"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
+	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
 )
 
 const (
@@ -47,6 +50,7 @@ func TestLoadNATSDefaults(t *testing.T) {
 		ConnectTimeout: 10 * time.Second,
 		Instance:       "ingester-7f9c",
 		APIPrefix:      natsjs.LocalAPIPrefix,
+		Mode:           natsjs.VerifyShared,
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("loadNATS (-want +got):\n%s", diff)
@@ -83,6 +87,7 @@ func TestLoadNATSTakesEveryURLAndFile(t *testing.T) {
 		WriteProbe:     probeWarn,
 		InboxPrefix:    "_INBOX.ingester",
 		APIPrefix:      tokens.IsolatedAPIPrefix,
+		Mode:           natsjs.VerifyProvisioned,
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("loadNATS (-want +got):\n%s", diff)
@@ -509,4 +514,171 @@ func TestLoadPublish(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTheNATSClientCertificateReachesTheConnection(t *testing.T) {
+	authority := tlstest.NewAuthority(t)
+	client := authority.Issue(t, natsClientName, x509.ExtKeyUsageClientAuth)
+	cfg, err := loadNATS(exactEnvironment(map[string]string{
+		envNATSURL:         testNATSURL,
+		envNATSTLSCertFile: client.CertFile,
+		envNATSTLSKeyFile:  client.KeyFile,
+	}), podHostname)
+	if err != nil {
+		t.Fatalf("loadNATS: %v", err)
+	}
+	connector := newConnUnit(&cfg, newLifecycle(testLogger(&logBuffer{})), testLogger(&logBuffer{}))
+	assertDiff(t, "client certificate", tlsPair{
+		CertFile: client.CertFile,
+		KeyFile:  client.KeyFile,
+	}, tlsPair{
+		CertFile: connector.options.TLSCertFile,
+		KeyFile:  connector.options.TLSKeyFile,
+	})
+}
+
+func TestTheVerifyModeFollowsCredentials(t *testing.T) {
+	authority := tlstest.NewAuthority(t)
+	client := authority.Issue(t, natsClientName, x509.ExtKeyUsageClientAuth)
+	creds := writeCreds(t)
+	tests := []struct {
+		name string
+		args map[string]string
+		want natsjs.VerifyMode
+	}{
+		{
+			name: "no credentials share the topology",
+			args: map[string]string{},
+			want: natsjs.VerifyShared,
+		},
+		{
+			name: "creds verify the provisioned topology",
+			args: map[string]string{
+				envNATSCredsFile: creds,
+			},
+			want: natsjs.VerifyProvisioned,
+		},
+		{
+			name: "a client certificate alone verifies the provisioned topology",
+			args: map[string]string{
+				envNATSTLSCertFile: client.CertFile,
+				envNATSTLSKeyFile:  client.KeyFile,
+			},
+			want: natsjs.VerifyProvisioned,
+		},
+		{
+			name: "creds and a client certificate verify the provisioned topology",
+			args: map[string]string{
+				envNATSCredsFile:   creds,
+				envNATSTLSCertFile: client.CertFile,
+				envNATSTLSKeyFile:  client.KeyFile,
+			},
+			want: natsjs.VerifyProvisioned,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.args[envNATSURL] = testNATSURL
+			cfg, err := loadNATS(exactEnvironment(tt.args), podHostname)
+			if err != nil {
+				t.Fatalf("loadNATS: %v", err)
+			}
+			assertDiff(t, "verify mode", tt.want, cfg.Mode)
+		})
+	}
+}
+
+func TestEveryRoleHandsTheVerifyModeToItsJournalAndPartition(t *testing.T) {
+	authority := tlstest.NewAuthority(t)
+	client := authority.Issue(t, natsClientName, x509.ExtKeyUsageClientAuth)
+	type want struct {
+		IngesterJournal    natsjs.VerifyMode
+		AllJournal         natsjs.VerifyMode
+		AllPartition       natsjs.VerifyMode
+		ProcessorPartition natsjs.VerifyMode
+	}
+	tests := []struct {
+		name string
+		args map[string]string
+		want want
+	}{
+		{
+			name: "no credentials share the topology",
+			args: processorEnvironment(t, nil),
+			want: want{
+				IngesterJournal:    natsjs.VerifyShared,
+				AllJournal:         natsjs.VerifyShared,
+				AllPartition:       natsjs.VerifyShared,
+				ProcessorPartition: natsjs.VerifyShared,
+			},
+		},
+		{
+			name: "creds verify the provisioned topology",
+			args: credsValues(t, testNATSURL, testInstance, nil),
+			want: want{
+				IngesterJournal:    natsjs.VerifyProvisioned,
+				AllJournal:         natsjs.VerifyProvisioned,
+				AllPartition:       natsjs.VerifyProvisioned,
+				ProcessorPartition: natsjs.VerifyProvisioned,
+			},
+		},
+		{
+			name: "a client certificate alone verifies the provisioned topology",
+			args: processorEnvironment(t, map[string]string{
+				envNATSTLSCertFile:    client.CertFile,
+				envNATSTLSKeyFile:     client.KeyFile,
+				envNATSInboxPrefix:    natsjs.RoleInboxPrefix(commandProcessor),
+				envDirectoryAPIPrefix: string(natsjs.LocalAPIPrefix),
+			}),
+			want: want{
+				IngesterJournal:    natsjs.VerifyProvisioned,
+				AllJournal:         natsjs.VerifyProvisioned,
+				AllPartition:       natsjs.VerifyProvisioned,
+				ProcessorPartition: natsjs.VerifyProvisioned,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ingester, ingesterErr := loadIngester(processOf(tt.args))
+			all, allErr := loadAll(processOf(tt.args))
+			processor, processorErr := loadProcessor(processOf(tt.args))
+			if err := errors.Join(ingesterErr, allErr, processorErr); err != nil {
+				t.Fatalf("load: %v", err)
+			}
+			logger := testLogger(&logBuffer{})
+			life := newLifecycle(logger)
+			assertDiff(t, "verify mode", tt.want, want{
+				IngesterJournal:    journalModeOf(t, ingesterStack(&ingester, life, logger)),
+				AllJournal:         journalModeOf(t, allStack(&all, life, logger)),
+				AllPartition:       all.Partition.Mode,
+				ProcessorPartition: processor.Partition.Mode,
+			})
+		})
+	}
+}
+
+func journalModeOf(t *testing.T, role *stack) natsjs.VerifyMode {
+	t.Helper()
+	index := slices.IndexFunc(role.layers, func(entry layer) bool {
+		return entry.name == layerJournal
+	})
+	if index < 0 {
+		t.Fatalf("the stack has no %s layer", layerJournal)
+	}
+	unit, ok := role.layers[index].unit.(*journalUnit)
+	if !ok {
+		t.Fatalf("the %s layer runs %T", layerJournal, role.layers[index].unit)
+	}
+	return unit.mode
+}
+
+func TestAClientCertificateWithoutRolePrefixesExitsWithTwo(t *testing.T) {
+	authority := tlstest.NewAuthority(t)
+	client := authority.Issue(t, natsClientName, x509.ExtKeyUsageClientAuth)
+	values := processorEnvironment(t, map[string]string{
+		envNATSTLSCertFile: client.CertFile,
+		envNATSTLSKeyFile:  client.KeyFile,
+	})
+	assertRefusedBeforeItsStack(t, commandIngester, values, envNATSInboxPrefix+": "+errRequired.Error())
 }
