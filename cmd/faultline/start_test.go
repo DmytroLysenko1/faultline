@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 )
 
 const (
@@ -59,7 +61,7 @@ func startWith(t *testing.T, values map[string]string) (int, []map[string]any) {
 		Args: []string{
 			commandAll,
 		},
-		Lookup:         environment(values),
+		Lookup:         environment(withIdentity(t, values, rights.AllName)),
 		ReadCgroup:     noCgroup,
 		SetMemoryLimit: limits.setLimit,
 		Stderr:         &stderr,

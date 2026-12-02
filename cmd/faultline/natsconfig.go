@@ -82,6 +82,13 @@ type natsConfig struct {
 	APIPrefix      natsjs.APIPrefix
 }
 
+const (
+	natsScheme string = "nats"
+	tlsScheme  string = "tls"
+)
+
+var errNoNATSIdentity = errors.New("NATS_CREDS_FILE or NATS_TLS_CERT_FILE with NATS_TLS_KEY_FILE: required")
+
 func loadNATS(lookup lookupFunc, hostname func() (string, error)) (natsConfig, error) {
 	reader := newEnvReader(lookup)
 	cfg := natsConfig{
@@ -92,22 +99,31 @@ func loadNATS(lookup lookupFunc, hostname func() (string, error)) (natsConfig, e
 		ConnectTimeout: reader.duration(envNATSConnectTimeout, defaultConnectTimeout, minConnectTimeout, maxConnectTimeout),
 		Instance:       reader.instance(envInstance, hostname),
 		InboxPrefix:    parsedEnv(reader, envNATSInboxPrefix, "", natsjs.ParseInboxPrefix),
-		APIPrefix:      parsedEnv(reader, envDirectoryAPIPrefix, natsjs.LocalAPIPrefix, tokens.ParseAPIPrefix),
+		APIPrefix:      parsedEnv(reader, envDirectoryAPIPrefix, natsjs.APIPrefix(""), tokens.ParseAPIPrefix),
 	}
-	return cfg, errors.Join(reader.errs...)
+	reader.natsTransport(cfg.URLs, cfg.TLSCAFile, cfg.TLS)
+	return cfg, errors.Join(append(reader.errs, requireIdentity(cfg.CredsFile, cfg.TLS))...)
 }
 
-func requireRolePrefixes(lookup lookupFunc, nats *natsConfig) error {
-	if nats.CredsFile == "" && nats.TLS.CertFile == "" {
+func requireIdentity(credsFile string, client tlsPair) error {
+	if credsFile != "" || client.CertFile != "" {
 		return nil
 	}
+	return errNoNATSIdentity
+}
+
+func requirePrefixes(lookup lookupFunc, names ...string) error {
 	reader := newEnvReader(lookup)
-	for _, name := range []string{envNATSInboxPrefix, envDirectoryAPIPrefix} {
+	for _, name := range names {
 		if _, set := lookup(name); !set {
 			reader.require(name)
 		}
 	}
 	return errors.Join(reader.errs...)
+}
+
+func rolePrefixes() []string {
+	return []string{envNATSInboxPrefix, envDirectoryAPIPrefix}
 }
 
 func loadStreams(lookup lookupFunc) (natsjs.Topology, error) {
@@ -323,5 +339,24 @@ func validateNATSShape(raw string, parsed *url.URL) error {
 }
 
 func natsSchemes() []string {
-	return []string{"nats", "tls"}
+	return []string{natsScheme, tlsScheme}
+}
+
+func (r *envReader) natsTransport(urls []string, caFile string, client tlsPair) {
+	if caFile != "" || client.CertFile != "" {
+		return
+	}
+	for index, raw := range urls {
+		if plaintextOffLoopback(raw) {
+			r.fail(envNATSURL, fmt.Errorf("url %d %w, use tls:// or set %s", index+1, errNotLoopback, envNATSTLSCAFile))
+		}
+	}
+}
+
+func plaintextOffLoopback(raw string) bool {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return true
+	}
+	return parsed.Scheme != tlsScheme && !loopbackLiteral(parsed.Host)
 }

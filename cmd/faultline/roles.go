@@ -39,7 +39,7 @@ func ingesterRole() roleRecipe[ingesterSetup] {
 }
 
 func loadIngester(current *process) (ingesterSetup, error) {
-	base, baseErr := loadBase(current)
+	base, baseErr := loadBase(current, rolePrefixes()...)
 	publish, publishErr := loadPublish(current.Lookup)
 	ingest, ingestErr := loadIngest(current.Lookup, base.Config.OTLPAddr)
 	if err := errors.Join(baseErr, publishErr, ingestErr); err != nil {
@@ -53,7 +53,7 @@ func loadIngester(current *process) (ingesterSetup, error) {
 	}, nil
 }
 
-func loadBase(current *process) (roleBase, error) {
+func loadBase(current *process, prefixes ...string) (roleBase, error) {
 	cfg, rules, cfgErr := loadRoleConfig(current.Lookup)
 	nats, natsErr := loadNATS(current.Lookup, current.Hostname)
 	streams, streamsErr := loadStreams(current.Lookup)
@@ -63,7 +63,7 @@ func loadBase(current *process) (roleBase, error) {
 		Rules:   rules,
 		NATS:    nats,
 		Streams: streams,
-	}, errors.Join(cfgErr, natsErr, requireRolePrefixes(current.Lookup, &nats), streamsErr)
+	}, errors.Join(cfgErr, natsErr, requirePrefixes(current.Lookup, prefixes...), streamsErr)
 }
 
 func journalOptions(base *roleBase, publish *publishConfig) journal.Options {

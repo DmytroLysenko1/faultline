@@ -348,7 +348,7 @@ func TestTokensRefusesItsArgumentsWithCodeTwo(t *testing.T) {
 }
 
 func TestTokensNeedNATSConfig(t *testing.T) {
-	run := tokensWith(t, map[string]string{}, capturedStdout(t), actionList)
+	run := tokensWith(t, withIdentity(t, map[string]string{}, rights.TokensName), capturedStdout(t), actionList)
 
 	assertDiff(t, "refusal", tokensRun{
 		Code:   exitConfig,

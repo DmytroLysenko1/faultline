@@ -32,7 +32,7 @@ func provisionCommand(current *process) int {
 }
 
 func provisionWithin(current *process, budget time.Duration) int {
-	setup, err := loadProcessor(current)
+	setup, err := loadProcessorRequiring(current, envNATSInboxPrefix)
 	if err != nil {
 		return fail(current.Stderr, err)
 	}

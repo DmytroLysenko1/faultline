@@ -45,7 +45,7 @@ func allDefaults(lookup lookupFunc) lookupFunc {
 }
 
 func loadAll(current *process) (allSetup, error) {
-	base, baseErr := loadBase(current)
+	base, baseErr := loadBase(current, rolePrefixes()...)
 	publish, publishErr := loadPublish(current.Lookup)
 	graph, partition, processingErr := loadProcessing(current.Lookup, allDefaults(current.Lookup), &base)
 	ingest, ingestErr := loadIngest(allDefaults(current.Lookup), base.Config.OTLPAddr)

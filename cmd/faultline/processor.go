@@ -60,7 +60,11 @@ func processorRole() roleRecipe[processorSetup] {
 }
 
 func loadProcessor(current *process) (processorSetup, error) {
-	base, baseErr := loadBase(current)
+	return loadProcessorRequiring(current, rolePrefixes()...)
+}
+
+func loadProcessorRequiring(current *process, prefixes ...string) (processorSetup, error) {
+	base, baseErr := loadBase(current, prefixes...)
 	graph, partition, processingErr := loadProcessing(current.Lookup, processorDefaults(current.Lookup), &base)
 	if err := errors.Join(baseErr, processingErr); err != nil {
 		return processorSetup{}, err

@@ -17,6 +17,8 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"go.uber.org/goleak"
+
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 )
 
 const (
@@ -102,11 +104,11 @@ func TestRealMain(t *testing.T) {
 				Args: []string{
 					commandAll,
 				},
-				Lookup: environment(map[string]string{
+				Lookup: environment(withIdentity(t, map[string]string{
 					envNATSURL:       testNATSURL,
 					envCheckpointDir: checkpoints,
 					envGraphMaxNodes: "abc",
-				}),
+				}, rights.AllName)),
 			},
 			Want: outcome{
 				Code: exitConfig,
@@ -120,11 +122,11 @@ func TestRealMain(t *testing.T) {
 				Args: []string{
 					commandAll,
 				},
-				Lookup: environment(map[string]string{
+				Lookup: environment(withIdentity(t, map[string]string{
 					envNATSURL:       testNATSURL,
 					envCheckpointDir: checkpoints,
 					envMemoryLimit:   "off",
-				}),
+				}, rights.AllName)),
 			},
 			Want: outcome{
 				Code:   exitConfig,
@@ -137,11 +139,11 @@ func TestRealMain(t *testing.T) {
 				Args: []string{
 					commandAll,
 				},
-				Lookup: environment(map[string]string{
+				Lookup: environment(withIdentity(t, map[string]string{
 					envNATSURL:       testNATSURL,
 					envCheckpointDir: checkpoints,
 					envMemoryLimit:   "1GiB",
-				}),
+				}, rights.AllName)),
 			},
 			Want: outcome{
 				Code: exitConfig,

@@ -120,9 +120,9 @@ func closeQuietly(t *testing.T, conn net.Conn) {
 
 func TestEveryRoleFitsItsMemoryBudgetAtDefaults(t *testing.T) {
 	current := &process{
-		Lookup: environment(map[string]string{
+		Lookup: environment(withIdentity(t, map[string]string{
 			envNATSURL: testNATSURL,
-		}),
+		}, rights.IngesterName)),
 		Hostname: podHostname,
 	}
 	setup, err := loadIngester(current)
@@ -190,7 +190,7 @@ func TestTheIngesterCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 
 			code := realMain(&process{
 				Args:           []string{commandIngester},
-				Lookup:         environment(tt.args),
+				Lookup:         environment(withIdentity(t, tt.args, rights.IngesterName)),
 				ReadCgroup:     func() ([]byte, error) { return nil, os.ErrNotExist },
 				SetMemoryLimit: limits.setLimit,
 				Stderr:         &stderr,
@@ -264,10 +264,10 @@ func TestTheRulesHashIsTheCRC32COfTheFileBytes(t *testing.T) {
 		t.Fatalf("read rules: %v", err)
 	}
 	setup, err := loadIngester(&process{
-		Lookup: environment(map[string]string{
+		Lookup: environment(withIdentity(t, map[string]string{
 			envNATSURL:        testNATSURL,
 			envRouteRulesFile: path,
-		}),
+		}, rights.IngesterName)),
 		Hostname: podHostname,
 	})
 	if err != nil {
@@ -291,9 +291,9 @@ func TestTheIngesterSetsItsMemoryLimitBeforeItsBudget(t *testing.T) {
 	limits := &recordedLimit{}
 
 	_, _, err := prepareRole(&process{
-		Lookup: environment(map[string]string{
+		Lookup: environment(withIdentity(t, map[string]string{
 			envNATSURL: testNATSURL,
-		}),
+		}, rights.IngesterName)),
 		ReadCgroup:     func() ([]byte, error) { return nil, os.ErrNotExist },
 		SetMemoryLimit: limits.setLimit,
 		Stderr:         logs,

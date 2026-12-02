@@ -181,7 +181,7 @@ func TestTheIngesterDoesNotReadTheProcessorVariables(t *testing.T) {
 		envIdleAdvanceAfter:  tinyPairingTTL,
 	}
 
-	_, err := loadIngester(processOf(values))
+	_, err := loadIngester(processOf(withIdentity(t, values, rights.IngesterName)))
 
 	if err != nil {
 		t.Errorf("loadIngester = %v, want the processor variables left unread", err)
