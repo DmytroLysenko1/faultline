@@ -40,6 +40,10 @@ const (
 
 var roles = [...]string{rolePublish, roleFeed, roleControl}
 
+type clock interface {
+	Now() time.Time
+}
+
 type ConnOptions struct {
 	URLs           []string
 	CredsFile      string
@@ -53,10 +57,7 @@ type ConnOptions struct {
 	Clock          clock
 	Reprobe        chan<- *Link
 	InboxPrefix    string
-}
-
-type clock interface {
-	Now() time.Time
+	Identity       Identity
 }
 
 func (o *ConnOptions) validate() error {
@@ -109,6 +110,7 @@ type Link struct {
 	NATS                 *nats.Conn
 	Closed               <-chan struct{}
 	Violations           *Violations
+	Identity             Identity
 	Disconnects          atomic.Uint64
 	Reconnects           atomic.Uint64
 	AsyncErrors          atomic.Uint64
@@ -183,11 +185,14 @@ func probe(ctx context.Context, options *ConnOptions, raw string) (URLFailure, e
 	}, nil
 }
 
-func connectOnce(ctx context.Context, options *ConnOptions, raw string) error {
-	settings := append(
+func connectOnce(ctx context.Context, options *ConnOptions, raw string, extra ...nats.Option) error {
+	settings := slices.Concat(
 		baseOptions(options, roleProbe, options.ConnectTimeout),
-		nats.IgnoreDiscoveredServers(),
-		nats.ErrorHandler(ignoreAsyncError),
+		[]nats.Option{
+			nats.IgnoreDiscoveredServers(),
+			nats.ErrorHandler(ignoreAsyncError),
+		},
+		extra,
 	)
 	nc, err := connectWith(ctx, raw, settings)
 	if err != nil {
@@ -281,6 +286,7 @@ func connect(ctx context.Context, options *ConnOptions, role string) (*Link, err
 		return nil, fmt.Errorf("connect %s: %w", role, err)
 	}
 	link.NATS = nc
+	link.Identity = options.Identity
 	return link, nil
 }
 

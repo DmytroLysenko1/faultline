@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"math/big"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -28,12 +29,22 @@ const (
 	serialBits        = 128
 	loopbackV4        = "127.0.0.1"
 	loopbackV6        = "::1"
+	localHostName     = "localhost"
 )
 
 type Authority struct {
 	Certificate *x509.Certificate
 	Key         *ecdsa.PrivateKey
 	CAFile      string
+}
+
+type Request struct {
+	Subject  pkix.Name
+	Usage    x509.ExtKeyUsage
+	DNSNames []string
+	IPs      []net.IP
+	Emails   []string
+	URIs     []*url.URL
 }
 
 type Issued struct {
@@ -68,11 +79,28 @@ func (a *Authority) Pool() *x509.CertPool {
 
 func (a *Authority) Issue(tb testing.TB, name string, usage x509.ExtKeyUsage) Issued {
 	tb.Helper()
+	return a.IssueFor(tb, Request{
+		Subject: pkix.Name{
+			CommonName: name,
+		},
+		Usage:    usage,
+		DNSNames: []string{localHostName},
+		IPs:      []net.IP{net.ParseIP(loopbackV4), net.ParseIP(loopbackV6)},
+	})
+}
+
+func (a *Authority) IssueFor(tb testing.TB, request Request) Issued {
+	tb.Helper()
+	name := request.Subject.CommonName
 	key := newKey(tb)
 	template := certificateTemplate(tb, name)
+	template.Subject = request.Subject
 	template.KeyUsage = x509.KeyUsageDigitalSignature
-	template.ExtKeyUsage = []x509.ExtKeyUsage{usage}
-	template.IPAddresses = []net.IP{net.ParseIP(loopbackV4), net.ParseIP(loopbackV6)}
+	template.ExtKeyUsage = []x509.ExtKeyUsage{request.Usage}
+	template.DNSNames = request.DNSNames
+	template.IPAddresses = request.IPs
+	template.EmailAddresses = request.Emails
+	template.URIs = request.URIs
 	der := createCertificate(tb, template, a.Certificate, key, a.Key)
 	encodedKey, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {

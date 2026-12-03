@@ -39,14 +39,22 @@ func (m *probeMarks) probe(_ context.Context, link *natsjs.Link) {
 	m.links = append(m.links, m.names[link])
 }
 
+func guardOf(reprobe <-chan *natsjs.Link, probe func(context.Context, *natsjs.Link)) *natsjs.WriteGuard {
+	return &natsjs.WriteGuard{
+		Period:     natsjs.ProbePeriod,
+		RetryFirst: natsjs.RetryFirst,
+		Reprobe:    reprobe,
+		Probe:      probe,
+		Connected:  natsjs.AlwaysConnected,
+		Jitter:     natsjs.NoJitter,
+	}
+}
+
 func TestTheGuardProbesEveryLinkEveryPeriod(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		publish, feed := &natsjs.Link{}, &natsjs.Link{}
 		marks := newProbeMarks(publish, feed)
-		guard := &natsjs.WriteGuard{
-			Period: natsjs.ProbePeriod,
-			Probe:  marks.probe,
-		}
+		guard := guardOf(nil, marks.probe)
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
 		go func() {
@@ -82,11 +90,7 @@ func TestAReprobeRunsWithoutWaitingForTheTick(t *testing.T) {
 		publish, feed := &natsjs.Link{}, &natsjs.Link{}
 		reprobe := make(chan *natsjs.Link, 1)
 		marks := newProbeMarks(publish, feed)
-		guard := &natsjs.WriteGuard{
-			Period:  natsjs.ProbePeriod,
-			Reprobe: reprobe,
-			Probe:   marks.probe,
-		}
+		guard := guardOf(reprobe, marks.probe)
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
 		go func() {
@@ -118,10 +122,7 @@ func TestTheGuardStopsOnCancel(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		publish := &natsjs.Link{}
 		marks := newProbeMarks(publish, nil)
-		guard := &natsjs.WriteGuard{
-			Period: natsjs.ProbePeriod,
-			Probe:  marks.probe,
-		}
+		guard := guardOf(nil, marks.probe)
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
 		go func() {

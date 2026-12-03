@@ -54,7 +54,7 @@ func (s *EnvSources) Resolve(configMaps ConfigMaps) Env {
 func Decode[T any](tb testing.TB, name string, raw []byte) []T {
 	tb.Helper()
 	decoder := yaml.NewDecoder(bytes.NewReader(raw))
-	documents := []T{}
+	var documents []T
 	for {
 		var document T
 		err := decoder.Decode(&document)

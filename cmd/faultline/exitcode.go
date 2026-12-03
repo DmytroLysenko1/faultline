@@ -65,7 +65,7 @@ func exitRules() []exitRule {
 			applies: unitExited,
 			outcome: unitOutcome,
 		},
-	}, probeExitRules(), []exitRule{
+	}, authExitRules(), probeExitRules(), []exitRule{
 		{
 			applies: startFailed,
 			outcome: startFailureOutcome,

@@ -222,12 +222,6 @@ func (r *envReader) keyPair(certName, keyName string) *tls.Certificate {
 	return r.load(certName, keyName, r.pair(certName, keyName))
 }
 
-func (r *envReader) verifiedPair(certName, keyName string) tlsPair {
-	pair := r.pair(certName, keyName)
-	r.load(certName, keyName, pair)
-	return pair
-}
-
 func (r *envReader) load(certName, keyName string, pair tlsPair) *tls.Certificate {
 	if pair.CertFile == "" || r.failed[keyName] {
 		return nil

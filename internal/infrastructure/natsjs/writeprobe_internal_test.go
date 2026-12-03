@@ -482,3 +482,68 @@ func TestEveryWatchThatCannotUnsubscribeIsNamed(t *testing.T) {
 		})
 	}
 }
+
+func TestTheUserComesFromUserInfo(t *testing.T) {
+	type args struct {
+		data string
+	}
+	type want struct {
+		user string
+		text string
+	}
+	tests := []struct {
+		name    string
+		args    args
+		want    want
+		wantErr error
+	}{
+		{
+			name: "a mapped certificate names its subject",
+			args: args{
+				data: `{"data":{"user":"CN=role,OU=ops,O=acme"}}`,
+			},
+			want: want{
+				user: "CN=role,OU=ops,O=acme",
+			},
+		},
+		{
+			name: "an error answer is a failed user info by its code only, not an anonymous client",
+			args: args{
+				data: `{"error":{"code":400,"description":"Bad Request"}}`,
+			},
+			want: want{
+				text: `$SYS.REQ.USER.INFO code 400: user info answered with an error`,
+			},
+			wantErr: errUserInfoFailed,
+		},
+		{
+			name: "a body that does not decode",
+			args: args{
+				data: `{`,
+			},
+			want: want{
+				text: "decode $SYS.REQ.USER.INFO: unexpected end of JSON input",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			user, err := userFrom([]byte(tt.args.data))
+			if tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
+				t.Fatalf("userFrom = %v, want %v", err, tt.wantErr)
+			}
+			if errors.Is(err, ErrAnonymousAdmitted) {
+				t.Errorf("userFrom = %v, an anonymous client", err)
+			}
+			got := want{
+				user: user,
+			}
+			if err != nil {
+				got.text = err.Error()
+			}
+			if diff := cmp.Diff(tt.want, got, cmp.AllowUnexported(want{})); diff != "" {
+				t.Errorf("userFrom (-want +got):\n%s", diff)
+			}
+		})
+	}
+}

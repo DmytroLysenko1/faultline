@@ -1,11 +1,13 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
+	"math/rand/v2"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -32,6 +34,8 @@ const (
 	connectionsPerDial = 3
 	connectionsHeap    = mib
 	reprobeQueue       = 3
+	retryJitter        = 0.2
+	jitterSides        = 2
 )
 
 var errConnectionClosed = errors.New("nats connection closed outside its stop")
@@ -52,6 +56,7 @@ type connUnit struct {
 	reprobe     chan *natsjs.Link
 	cancelProbe context.CancelFunc
 	sup         unitSupervisor
+	retryFirst  time.Duration
 }
 
 func connLayer(cfg *natsConfig, phases phaseLog, logger *slog.Logger) (layer, *connUnit) {
@@ -65,12 +70,13 @@ func newConnUnit(cfg *natsConfig, phases phaseLog, logger *slog.Logger) *connUni
 	options := cfg.connOptions(logger)
 	options.Reprobe = reprobe
 	return &connUnit{
-		options:   options,
-		apiPrefix: cfg.APIPrefix,
-		phases:    phases,
-		logger:    logger,
-		clock:     clock.System{},
-		reprobe:   reprobe,
+		options:    options,
+		apiPrefix:  cfg.APIPrefix,
+		phases:     phases,
+		logger:     logger,
+		clock:      clock.System{},
+		reprobe:    reprobe,
+		retryFirst: natsjs.RetryFirst,
 	}
 }
 
@@ -84,6 +90,7 @@ func (u *connUnit) asLayer() layer {
 		},
 		stopBudget:    connCloseBudget,
 		sample:        u.sample,
+		ready:         u.probesClean,
 		contributions: connContributions(),
 	}
 }
@@ -106,6 +113,12 @@ func (u *connUnit) start(ctx context.Context, sup unitSupervisor) error {
 			err:   err,
 		}
 	}
+	if err := requireAuth(ctx, conn, u.options); err != nil {
+		return &stageError{
+			stage: stageConnDial,
+			err:   cmp.Or(ctx.Err(), err),
+		}
+	}
 	probeCtx := u.attach(ctx, conn, sup)
 	if err := u.probeAll(ctx); err != nil {
 		return err
@@ -126,9 +139,12 @@ func (u *connUnit) attach(ctx context.Context, conn *natsjs.Conn, sup unitSuperv
 
 func (u *connUnit) guardWrites(probeCtx context.Context) func() error {
 	guard := &natsjs.WriteGuard{
-		Period:  natsjs.ProbePeriod,
-		Reprobe: u.reprobe,
-		Probe:   u.guardLink,
+		Period:     natsjs.ProbePeriod,
+		RetryFirst: u.retryFirst,
+		Reprobe:    u.reprobe,
+		Probe:      u.guardLink,
+		Connected:  (*natsjs.Link).Connected,
+		Jitter:     jitter,
 	}
 	return func() error {
 		guard.Run(probeCtx, u.conn.Links())
@@ -136,14 +152,32 @@ func (u *connUnit) guardWrites(probeCtx context.Context) func() error {
 	}
 }
 
+func jitter(delay time.Duration) time.Duration {
+	offset := rand.Float64()*jitterSides - 1 //nolint:gosec // G404: retry jitter is not a secret
+	return delay + time.Duration(offset*retryJitter*float64(delay))
+}
+
 func (u *connUnit) sample(_ context.Context, sample *selfalert.Sample) {
-	links := u.conn.Links()
-	sample.WriteNotDenied = lo.SomeBy(links, func(link *natsjs.Link) bool {
-		return link.WriteNotDenied.Load() > 0
-	})
-	sample.WriteProbeStale = lo.SomeBy(links, func(link *natsjs.Link) bool {
+	sample.WriteNotDenied = u.writesOpen()
+	sample.WriteProbeStale = slices.ContainsFunc(u.conn.Links(), func(link *natsjs.Link) bool {
 		return link.UnresolvedStreak.Load() >= natsjs.StaleStreak
 	})
+}
+
+func (u *connUnit) writesOpen() bool {
+	return slices.ContainsFunc(u.conn.Links(), func(link *natsjs.Link) bool {
+		return link.WriteNotDenied.Load() > 0
+	})
+}
+
+func (u *connUnit) probesAnswered() bool {
+	return !slices.ContainsFunc(u.conn.Links(), func(link *natsjs.Link) bool {
+		return link.UnresolvedStreak.Load() > 0
+	})
+}
+
+func (u *connUnit) probesClean() bool {
+	return !u.writesOpen() && u.probesAnswered()
 }
 
 func (u *connUnit) watch() error {

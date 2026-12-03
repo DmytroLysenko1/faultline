@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -80,6 +81,7 @@ type natsConfig struct {
 	Instance       string
 	InboxPrefix    string
 	APIPrefix      natsjs.APIPrefix
+	Identity       natsjs.Identity
 }
 
 const (
@@ -91,11 +93,17 @@ var errNoNATSIdentity = errors.New("NATS_CREDS_FILE or NATS_TLS_CERT_FILE with N
 
 func loadNATS(lookup lookupFunc, hostname func() (string, error)) (natsConfig, error) {
 	reader := newEnvReader(lookup)
+	urls := reader.natsURLs(envNATSURL)
+	credsFile := reader.file(envNATSCredsFile)
+	caFile := reader.file(envNATSTLSCAFile)
+	client := reader.pair(envNATSTLSCertFile, envNATSTLSKeyFile)
+	certificate := reader.load(envNATSTLSCertFile, envNATSTLSKeyFile, client)
 	cfg := natsConfig{
-		URLs:           reader.natsURLs(envNATSURL),
-		CredsFile:      reader.file(envNATSCredsFile),
-		TLSCAFile:      reader.file(envNATSTLSCAFile),
-		TLS:            reader.verifiedPair(envNATSTLSCertFile, envNATSTLSKeyFile),
+		URLs:           urls,
+		CredsFile:      credsFile,
+		TLSCAFile:      caFile,
+		TLS:            client,
+		Identity:       identityOf(credsFile, certificate),
 		ConnectTimeout: reader.duration(envNATSConnectTimeout, defaultConnectTimeout, minConnectTimeout, maxConnectTimeout),
 		Instance:       reader.instance(envInstance, hostname),
 		InboxPrefix:    parsedEnv(reader, envNATSInboxPrefix, "", natsjs.ParseInboxPrefix),
@@ -103,6 +111,15 @@ func loadNATS(lookup lookupFunc, hostname func() (string, error)) (natsConfig, e
 	}
 	reader.natsTransport(cfg.URLs, cfg.TLSCAFile, cfg.TLS)
 	return cfg, errors.Join(append(reader.errs, requireIdentity(cfg.CredsFile, cfg.TLS))...)
+}
+
+func identityOf(credsFile string, certificate *tls.Certificate) natsjs.Identity {
+	if credsFile != "" || certificate == nil {
+		return natsjs.Identity{}
+	}
+	return natsjs.Identity{
+		CertificateNames: natsjs.CertificateNames(certificate.Leaf),
+	}
 }
 
 func requireIdentity(credsFile string, client tlsPair) error {
@@ -165,6 +182,7 @@ func (c *natsConfig) connOptions(logger *slog.Logger) *natsjs.ConnOptions {
 		ConnectTimeout: c.ConnectTimeout,
 		DrainTimeout:   natsDrainTimeout,
 		InboxPrefix:    c.InboxPrefix,
+		Identity:       c.Identity,
 		Logger:         logger,
 		Clock:          clock.System{},
 	}

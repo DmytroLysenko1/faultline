@@ -160,7 +160,13 @@ var errNoAccount = errors.New("user info names no account")
 type userInfo struct {
 	Data struct {
 		Account string `json:"account"`
+		User    string `json:"user"`
 	} `json:"data"`
+	Error *userInfoError `json:"error"`
+}
+
+type userInfoError struct {
+	Code int `json:"code"`
 }
 
 func ScopeOf(ctx context.Context, link *Link) (ProbeScope, error) {
