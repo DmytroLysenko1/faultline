@@ -82,6 +82,7 @@ const (
 	headersEnd          = "\r\n\r\n"
 	chunkSubjectFormat  = "$O.%s.C."
 	purgeSubjectPrefix  = "$JS.API.STREAM.PURGE."
+	writeProbeConsumer  = ".zz-probe/absent"
 	createSubjectPrefix = "$JS.API.CONSUMER.CREATE."
 	directGetPrefix     = "$JS.API.DIRECT.GET."
 	streamGetPrefix     = "$JS.API.STREAM.MSG.GET."

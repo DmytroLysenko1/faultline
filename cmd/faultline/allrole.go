@@ -9,6 +9,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 )
 
 const (
@@ -66,7 +67,7 @@ func allStack(setup *allSetup, life *lifecycle, logger *slog.Logger) *stack {
 	role := &stack{}
 	graph := &memgraph.Store{}
 	tracing, tracer := tracingLayer(&setup.Config, logger)
-	conn, conns := connLayer(&setup.NATS, life, logger)
+	conn, conns := connLayer(&setup.NATS, rights.AllName, life, logger)
 	conn.contributions = connContributions(record.MaxRecordBytes)
 	publishing, journals := journalLayer(conns, &setup.Journal, life, logger)
 	guard, taps := directoryLayer(conns, setup.Journal.Tenant, setup.NATS.APIPrefix, life, logger)

@@ -23,6 +23,7 @@ const (
 	stageStopping      = "stopping"
 	eventTopologyDrift = "nats.topology_drift"
 	hintTopologyDrift  = "run faultline provision; immutable fields — runbook streams: changing partitions or replicas"
+	hintKey            = "hint"
 )
 
 type leaseSource interface {
@@ -44,6 +45,7 @@ type exitOutcome struct {
 	level  slog.Level
 	event  string
 	attrs  []slog.Attr
+	hint   string
 }
 
 type exitRule struct {
@@ -65,7 +67,7 @@ func exitRules() []exitRule {
 			applies: unitExited,
 			outcome: unitOutcome,
 		},
-	}, authExitRules(), probeExitRules(), []exitRule{
+	}, natsExitRules(), []exitRule{
 		{
 			applies: startFailed,
 			outcome: startFailureOutcome,
@@ -78,12 +80,20 @@ func exitRules() []exitRule {
 }
 
 func outcomeOf(seen *observed) exitOutcome {
-	for _, rule := range exitRules() {
-		if rule.applies(seen) {
-			return rule.outcome(seen)
-		}
+	if outcome, found := ruleOutcome(exitRules(), seen); found {
+		return outcome
 	}
 	return unexplainedOutcome(seen)
+}
+
+func ruleOutcome(rules []exitRule, seen *observed) (exitOutcome, bool) {
+	index := slices.IndexFunc(rules, func(rule exitRule) bool {
+		return rule.applies(seen)
+	})
+	if index < 0 {
+		return exitOutcome{}, false
+	}
+	return rules[index].outcome(seen), true
 }
 
 func unitExited(seen *observed) bool {
@@ -98,21 +108,15 @@ func startFailed(seen *observed) bool {
 		!errors.Is(seen.err, context.Canceled)
 }
 
-func drifted(err error) bool {
-	return errors.Is(err, natsjs.ErrStreamDrift) ||
-		errors.Is(err, checkpoint.ErrBucketDrift) ||
-		errors.Is(err, lease.ErrBucketDrift)
+func drifted(seen *observed) bool {
+	drift := errors.Is(seen.err, natsjs.ErrStreamDrift) ||
+		errors.Is(seen.err, checkpoint.ErrBucketDrift) ||
+		errors.Is(seen.err, lease.ErrBucketDrift)
+	return drift && startFailed(seen)
 }
 
 func topologyDriftOutcome(seen *observed) exitOutcome {
-	return probeOutcome(seen, exitConfig, eventTopologyDrift, driftAttrs(seen.err)...)
-}
-
-func driftAttrs(err error) []slog.Attr {
-	return []slog.Attr{
-		slog.String("diff", driftDiff(err)),
-		slog.String("hint", hintTopologyDrift),
-	}
+	return probeOutcome(seen, exitConfig, eventTopologyDrift, hintTopologyDrift, slog.String("diff", driftDiff(seen.err)))
 }
 
 func driftDiff(err error) string {
@@ -151,9 +155,6 @@ func independentStartFailure(seen *observed) bool {
 }
 
 func startFailureOutcome(seen *observed) exitOutcome {
-	if drifted(seen.err) {
-		return topologyDriftOutcome(seen)
-	}
 	outcome := failureOutcome(seen, reasonStartFailed, seen.err)
 	failure, found := errors.AsType[*restoreError](seen.err)
 	if !found {
@@ -161,16 +162,17 @@ func startFailureOutcome(seen *observed) exitOutcome {
 	}
 	outcome.event = eventRestoreFailed
 	outcome.attrs = restoreAttrs(stageOf(seen), failure, seen.err)
+	outcome.hint = failure.hint
 	return outcome
 }
 
 func restoreAttrs(stage string, failure *restoreError, err error) []slog.Attr {
-	return append([]slog.Attr{
+	return []slog.Attr{
 		slog.String("stage", stage),
 		causeAfterStage(stage, err),
 		slog.Bool("discardable", failure.discardable),
 		slog.Int("attempts", failure.attempts),
-	}, hintAttrs(failure.hint)...)
+	}
 }
 
 func causeAfterStage(stage string, err error) slog.Attr {
@@ -183,7 +185,7 @@ func hintAttrs(hint string) []slog.Attr {
 	if hint == "" {
 		return nil
 	}
-	return []slog.Attr{slog.String("hint", hint)}
+	return []slog.Attr{slog.String(hintKey, hint)}
 }
 
 func unexplainedOutcome(seen *observed) exitOutcome {
@@ -197,7 +199,8 @@ func failureOutcome(seen *observed, reason string, err error) exitOutcome {
 		reason: reason,
 		level:  slog.LevelError,
 		event:  eventStartFailed,
-		attrs:  append(stageAttrs(seen, err), hintAttrs(stageHint(err))...),
+		attrs:  stageAttrs(seen, err),
+		hint:   stageHint(err),
 	}
 }
 
@@ -431,6 +434,6 @@ func logOutcome(ctx context.Context, logger *slog.Logger, outcome *exitOutcome) 
 	}
 	logger.LogAttrs(
 		context.WithoutCancel(ctx),
-		outcome.level, outcome.event, outcome.attrs...,
+		outcome.level, outcome.event, slices.Concat(outcome.attrs, hintAttrs(outcome.hint))...,
 	)
 }

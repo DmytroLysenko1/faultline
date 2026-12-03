@@ -10,7 +10,7 @@ func TestTheConnLayerHandsItsLiveConnectionToTheLayersAbove(t *testing.T) {
 	cluster := startNATS(t, singleNATSNode)
 	logs, notify := &logBuffer{}, newFakeNotify()
 	life := newLifecycle(testLogger(logs))
-	conn, source := connLayer(natsSetup(t, rights.IngesterName, cluster.URLs()...), life, testLogger(logs))
+	conn, source := connLayer(natsSetup(t, rights.IngesterName, cluster.URLs()...), rights.IngesterName, life, testLogger(logs))
 	done := launchRoleWith(t, &stack{layers: []layer{conn}}, notify.notify, life)
 
 	eventually(t, "serving", life.Served)

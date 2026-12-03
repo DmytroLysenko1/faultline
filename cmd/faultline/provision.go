@@ -11,6 +11,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 )
 
 const (
@@ -20,11 +21,12 @@ const (
 	eventProvisionTimeout = "provision.timed_out"
 
 	provisionBudget time.Duration = 2 * time.Minute
+
+	hintUseProvisioner = "use the provisioner creds"
 )
 
 var (
-	errCannotCreateStreams = errors.New("these creds cannot create streams — use the provisioner creds")
-	errProvisionTimedOut   = errors.New("provision ran out of its budget")
+	errProvisionTimedOut = errors.New("provision ran out of its budget")
 )
 
 func provisionCommand(current *process) int {
@@ -45,16 +47,13 @@ func provisionWithin(current *process, budget time.Duration) int {
 	if err == nil {
 		return exitOK
 	}
-	return provisionFailure(ctx, current.Stderr, logger, err, setup.NATS.InboxPrefix)
+	return provisionFailure(ctx, current.Stderr, logger, err)
 }
 
 func provisionAll(ctx context.Context, setup *processorSetup, logger *slog.Logger) error {
-	options := setup.NATS.connOptions(logger)
-	dialCtx, cancel := context.WithTimeout(ctx, dialBudget(options))
-	defer cancel()
-	conn, err := natsjs.Dial(dialCtx, options)
+	conn, err := natsjs.DialChecked(ctx, setup.NATS.connOptions(logger), rights.ProvisionerGuards)
 	if err != nil {
-		return timedOut(ctx, fmt.Errorf("connect to NATS: %w", errors.Join(err, ctx.Err())))
+		return timedOut(ctx, err)
 	}
 	err = timedOut(ctx, provisionOver(ctx, conn, &setup.Partition, logger))
 	return errors.Join(err, closeConn(ctx, conn))
@@ -74,7 +73,7 @@ func closeConn(ctx context.Context, conn connCloser) error {
 }
 
 func provisionOver(ctx context.Context, conn *natsjs.Conn, cfg *partitionConfig, logger *slog.Logger) error {
-	if err := checkProvisioner(ctx, conn); err != nil {
+	if err := natsjs.CheckStreamCreate(ctx, conn.Control); err != nil {
 		return err
 	}
 	if err := provisionStreams(ctx, conn, cfg.Streams, logger); err != nil {
@@ -84,19 +83,6 @@ func provisionOver(ctx context.Context, conn *natsjs.Conn, cfg *partitionConfig,
 		return err
 	}
 	return lease.Provision(ctx, conn, leaseOptions(cfg, logger))
-}
-
-func checkProvisioner(ctx context.Context, conn *natsjs.Conn) error {
-	probeCtx, cancel := context.WithTimeout(ctx, natsjs.ProbeBudget)
-	defer cancel()
-	_, err := natsjs.ProbeLink(probeCtx, conn.Control, natsjs.StreamCreateGuard)
-	if errors.Is(err, natsjs.ErrWriteNotDenied) {
-		return nil
-	}
-	if err == nil {
-		return errCannotCreateStreams
-	}
-	return fmt.Errorf("probe stream creation: %w", errors.Join(err, ctx.Err()))
 }
 
 func provisionStreams(ctx context.Context, conn *natsjs.Conn, topology natsjs.Topology, logger *slog.Logger) error {
@@ -121,17 +107,13 @@ func provisionCheckpoints(ctx context.Context, conn *natsjs.Conn, cfg *partition
 	return nil
 }
 
-func provisionFailure(ctx context.Context, stderr io.Writer, logger *slog.Logger, err error, prefix string) int {
-	if errors.Is(err, natsjs.ErrInboxPrefixDenied) {
-		logger.ErrorContext(ctx, eventInboxPrefixDenied, "prefix", prefix, "hint", hintInboxPrefixDenied, "error", err.Error())
-		return exitConfig
+func provisionFailure(ctx context.Context, stderr io.Writer, logger *slog.Logger, err error) int {
+	if outcome, found := natsOutcome(commandProvision, err); found {
+		logOutcome(ctx, logger, &outcome)
+		return outcome.code
 	}
-	if errors.Is(err, errCannotCreateStreams) {
-		return fail(stderr, err)
-	}
-	if drifted(err) {
-		logger.LogAttrs(ctx, slog.LevelError, eventTopologyDrift, driftAttrs(err)...)
-		return exitConfig
+	if errors.Is(err, natsjs.ErrStreamCreateDenied) {
+		return failWith(stderr, err.Error()+" — "+hintUseProvisioner, exitConfig)
 	}
 	if errors.Is(err, errProvisionTimedOut) {
 		logger.ErrorContext(ctx, eventProvisionTimeout, "error", err.Error())

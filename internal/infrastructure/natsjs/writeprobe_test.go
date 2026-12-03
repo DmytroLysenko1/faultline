@@ -28,6 +28,8 @@ const (
 	silentBudget     = 300 * time.Millisecond
 	accountMove      = "$JS.API.ACCOUNT.STREAM.MOVE.$G." + guardedStream
 	accountCancel    = "$JS.API.ACCOUNT.STREAM.CANCEL_MOVE.$G." + guardedStream
+	unscopedMove     = "$JS.API.ACCOUNT.STREAM.MOVE.zz-probe." + guardedStream
+	unscopedCancel   = "$JS.API.ACCOUNT.STREAM.CANCEL_MOVE.zz-probe." + guardedStream
 	answeredResponse = "fine"
 	userInfoSubject  = "$SYS.REQ.USER.INFO"
 )
@@ -320,7 +322,7 @@ func TestExpectedViolationsAreNotLoggedOrCounted(t *testing.T) {
 	})
 }
 
-func TestAMoveIsProbedOnlyInACluster(t *testing.T) {
+func TestAnOpenMoveNeverPassesTheProbe(t *testing.T) {
 	tests := []struct {
 		name  string
 		nodes int
@@ -329,7 +331,12 @@ func TestAMoveIsProbedOnlyInACluster(t *testing.T) {
 		{
 			name:  "single node",
 			nodes: singleNode,
-			want:  natsjs.WriteProbe{},
+			want: natsjs.WriteProbe{
+				Unresolved: []string{
+					unscopedMove,
+					unscopedCancel,
+				},
+			},
 		},
 		{
 			name:  "three nodes",
@@ -351,12 +358,10 @@ func TestAMoveIsProbedOnlyInACluster(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ScopeOf: %v", err)
 			}
-			targets := []natsjs.ProbeTarget{
-				natsjs.PublishGuard(guardDenied, nil, nil),
-			}
-			if scope.Clustered {
-				targets = append(targets, natsjs.AccountGuards(scope.Account, guardedStream)...)
-			}
+			targets := append(
+				[]natsjs.ProbeTarget{natsjs.PublishGuard(guardDenied, nil, nil)},
+				natsjs.AccountGuards(scope.Account, guardedStream)...,
+			)
 
 			probe, _ := p.probeTargets(t, natsjs.ProbeBudget, targets)
 

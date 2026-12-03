@@ -19,6 +19,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
@@ -147,7 +148,7 @@ func processorStack(setup *processorSetup, life *lifecycle, logger *slog.Logger)
 	role := &stack{}
 	graph := &memgraph.Store{}
 	tracing, tracer := tracingLayer(&setup.Config, logger)
-	conn, conns := connLayer(&setup.NATS, life, logger)
+	conn, conns := connLayer(&setup.NATS, rights.ProcessorName, life, logger)
 	conn.contributions = connContributions(record.MaxRecordBytes, checkpoint.ChunkBytes())
 	ready := readiness{
 		life:   life,

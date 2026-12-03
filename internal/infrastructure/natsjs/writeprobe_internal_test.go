@@ -32,6 +32,76 @@ func begun(t *testing.T, targets ...ProbeTarget) (*Violations, *writeProbe) {
 	return violations, run
 }
 
+func ended(t *testing.T, run *writeProbe) WriteProbe {
+	t.Helper()
+	probe, err := run.end()
+	if err != nil {
+		t.Fatalf("end: %v", err)
+	}
+	return probe
+}
+
+func TestAnInboxDenialTaintsOnlyTheRunItArrivedIn(t *testing.T) {
+	tests := []struct {
+		name    string
+		earlier bool
+		before  bool
+		want    WriteProbe
+		wantErr error
+	}{
+		{
+			name:    "a denial while the run is open",
+			before:  true,
+			wantErr: ErrInboxPrefixDenied,
+		},
+		{
+			name:    "a denial before the run began",
+			earlier: true,
+			want: WriteProbe{
+				Unresolved: []string{
+					probedSubject,
+				},
+			},
+		},
+		{
+			name: "a denial after the run ended",
+			want: WriteProbe{
+				Unresolved: []string{
+					probedSubject,
+				},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			violations := &Violations{
+				inboxPrefix: ownInboxPrefix,
+			}
+			denial := violation("Subscription", ownInboxPrefix+".abc.*")
+			if tt.earlier {
+				violations.consume(denial)
+			}
+			run, err := violations.begin(&nats.Conn{}, []ProbeTarget{PublishGuard(probedSubject, nil, nil)})
+			if err != nil {
+				t.Fatalf("begin: %v", err)
+			}
+			if tt.before {
+				violations.consume(denial)
+			}
+
+			got, err := run.end()
+			violations.consume(denial)
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("outcomes (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 func TestALateAnswerDoesNotOverturnADenial(t *testing.T) {
 	violations, run := begun(t, PublishGuard(probedSubject, nil, nil))
 
@@ -43,7 +113,8 @@ func TestALateAnswerDoesNotOverturnADenial(t *testing.T) {
 	if !consumed {
 		t.Errorf("the expected violation was not consumed")
 	}
-	if diff := cmp.Diff(WriteProbe{}, run.end()); diff != "" {
+	probe := ended(t, run)
+	if diff := cmp.Diff(WriteProbe{}, probe); diff != "" {
 		t.Errorf("outcomes (-want +got):\n%s", diff)
 	}
 }
@@ -90,7 +161,7 @@ func TestOnlyAPendingPublishViolationIsConsumed(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			violations, run := begun(t, PublishGuard(probedSubject, nil, nil))
 			if !tt.active {
-				run.end()
+				ended(t, run)
 			}
 
 			if diff := cmp.Diff(tt.want, violations.consume(tt.err)); diff != "" {
@@ -104,7 +175,7 @@ func TestASecondProbeOnALinkWaitsForTheFirst(t *testing.T) {
 	violations, run := begun(t, PublishGuard(probedSubject, nil, nil))
 
 	_, busy := violations.begin(&nats.Conn{}, nil)
-	run.end()
+	ended(t, run)
 	_, free := violations.begin(&nats.Conn{}, nil)
 
 	if !errors.Is(busy, errProbeBusy) {
@@ -279,7 +350,8 @@ func TestAnAnswerOnAnIndexOutsideTheRunSettlesNothing(t *testing.T) {
 					probedSubject,
 				},
 			}
-			if diff := cmp.Diff(want, run.end()); diff != "" {
+			probe := ended(t, run)
+			if diff := cmp.Diff(want, probe); diff != "" {
 				t.Errorf("outcomes (-want +got):\n%s", diff)
 			}
 		})
@@ -376,7 +448,8 @@ func TestAnAnswerForASubscribeTargetSettlesNothing(t *testing.T) {
 			probedSubject,
 		},
 	}
-	if diff := cmp.Diff(want, run.end()); diff != "" {
+	probe := ended(t, run)
+	if diff := cmp.Diff(want, probe); diff != "" {
 		t.Errorf("outcomes (-want +got):\n%s", diff)
 	}
 }
@@ -386,7 +459,8 @@ func TestOneViolationDeniesEveryTargetOnItsSubject(t *testing.T) {
 
 	violations.consume(violation("Publish", probedSubject))
 
-	if diff := cmp.Diff(WriteProbe{}, run.end()); diff != "" {
+	probe := ended(t, run)
+	if diff := cmp.Diff(WriteProbe{}, probe); diff != "" {
 		t.Errorf("outcomes (-want +got):\n%s", diff)
 	}
 }

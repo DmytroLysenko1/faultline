@@ -417,6 +417,15 @@ linters:
         - pattern: ^natsjs\.(ScopeOf|ProbeWriteDenied)$
           pkg: ^github\.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs$
           msg: only natsjs.ProbeLink scopes, probes and records a write probe run — cmd cannot forget the record (I5, §3.1)
+        - pattern: ^natsjs\.ProbeBudget$
+          pkg: ^github\.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs$
+          msg: natsjs applies ProbeBudget itself (ProveAuth, ProbeLink) — a caller never wraps a natsjs probe in its own timeout
+        - pattern: ^natsjs\.ProbeLink$
+          pkg: ^github\.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs$
+          msg: natsjs classifies a write probe itself — callers use natsjs.CheckDenied or natsjs.CheckStreamCreate
+        - pattern: ^natsjs\.ConnOptions\.ConnectTimeout$
+          pkg: ^github\.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs$
+          msg: natsjs applies the dial budget itself (Dial) — a caller never derives a dial timeout from ConnectTimeout
         - pattern: ^reflect\.DeepEqual$
           msg: digests and secrets compare only through Digest.Equal (constant time, A7)
         - pattern: ^credential\.Reveal$
@@ -498,6 +507,23 @@ linters:
         linters:
           - forbidigo
         text: only natsjs.ProbeLink scopes, probes and records
+      - path: (internal/infrastructure/natsjs/[^/]+\.go$|_test\.go$|/natsjstest/)
+        linters:
+          - forbidigo
+        text: natsjs applies ProbeBudget itself
+      - path: (internal/infrastructure/natsjs/[^/]+\.go$|_test\.go$|/natsjstest/)
+        linters:
+          - forbidigo
+        text: natsjs applies the dial budget itself
+      - path: (internal/infrastructure/natsjs/[^/]+\.go$|_test\.go$|/natsjstest/)
+        linters:
+          - forbidigo
+        text: natsjs classifies a write probe itself
+      - path: cmd/faultline/writeprobe\.go$
+        source: hintSilentProbe \+ natsjs\.ProbeBudget\.String\(\)
+        linters:
+          - forbidigo
+        text: natsjs applies ProbeBudget itself
       - path: (_test\.go$|cmd/faultline/tokenoutput\.go$)
         linters:
           - forbidigo

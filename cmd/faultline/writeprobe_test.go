@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"slices"
@@ -179,9 +180,11 @@ func TestARoleThatCanDeleteTheTokenBucketExitsWithTwo(t *testing.T) {
 			"link":  "publish",
 			"open": []any{
 				purgeTokenStream,
+				"$JS.API.STREAM.PURGE.zz-probe",
 			},
-			"error": "link publish: probe writes: write to a guarded stream is not denied",
-			"hint":  hintWriteNotDenied,
+			"error": "link publish: probe writes, open [" + purgeTokenStream + " $JS.API.STREAM.PURGE.zz-probe]: " +
+				"write to a guarded stream is not denied",
+			"hint": hintWriteNotDenied,
 		},
 	}, picked(refused, "level", "stage", "link", "open", "error", "hint"))
 	if strings.Contains(run.output, "panic:") {
@@ -230,6 +233,27 @@ func TestEveryLinkIsProbed(t *testing.T) {
 }
 
 func TestAnUnresolvedStartProbeExitsWithOne(t *testing.T) {
+	silencedSubjects := []string{
+		"$JS.API.STREAM.DELETE.KV_ingest_tokens",
+		"$JS.API.STREAM.PURGE.KV_ingest_tokens",
+		"$JS.API.STREAM.UPDATE.KV_ingest_tokens",
+		"$JS.API.STREAM.CREATE.KV_ingest_tokens",
+		"$JS.API.STREAM.RESTORE.KV_ingest_tokens",
+		"$JS.API.STREAM.MSG.DELETE.KV_ingest_tokens",
+		"$JS.API.STREAM.PEER.REMOVE.KV_ingest_tokens",
+		"$JS.API.STREAM.PEER.EVACUATE.KV_ingest_tokens",
+		"$JS.API.STREAM.LEADER.STEPDOWN.KV_ingest_tokens",
+		"$JS.API.STREAM.CANCEL_MOVE.KV_ingest_tokens",
+		"$KV.ingest_tokens.zz-probe",
+		"$JS.API.STREAM.CREATE.zz-probe",
+		"$JS.API.STREAM.UPDATE.zz-probe",
+		"$JS.API.STREAM.DELETE.zz-probe",
+		"$JS.API.STREAM.RESTORE.zz-probe",
+		"$JS.API.STREAM.MSG.DELETE.zz-probe",
+		"$JS.API.STREAM.PURGE.DLQ",
+		"$JS.API.STREAM.PURGE.KV_leases",
+		"$JS.API.STREAM.PURGE.KV_checkpoint_pointers",
+	}
 	cluster := startDenying(t, nil)
 	proxy := silencedProbes(t, cluster.URLs()[0])
 	logs := &logBuffer{}
@@ -243,31 +267,21 @@ func TestAnUnresolvedStartProbeExitsWithOne(t *testing.T) {
 			"level": levelError,
 			"stage": probingStage,
 			"link":  "publish",
-			"error": "link publish: probe writes: write probe unresolved",
-			"hint":  "NATS did not answer the write probe on this link within " + natsjs.ProbeBudget.String() + silentProbeHint,
+			"error": "link publish: probe writes, unresolved [" + strings.Join(silencedSubjects, " ") + "]: " +
+				"write probe unresolved",
+			"hint": "NATS did not answer the write probe on this link within " +
+				natsjs.ProbeBudget.String() + silentProbeHint,
+			"unresolved": lo.ToAnySlice(silencedSubjects),
 		},
-	}, picked(failures, "level", "stage", "link", "error", "hint"))
-	for _, line := range failures {
-		if unresolved, _ := line["unresolved"].([]any); !slices.Contains(unresolved, any(purgeTokenStream)) {
-			t.Errorf("unresolved = %v, want the silenced %s among them", line["unresolved"], purgeTokenStream)
-		}
-	}
+	}, picked(failures, "level", "stage", "link", "error", "hint", "unresolved"))
 	assertNoLine(t, logs, notDeniedEvent)
 	assertNoLine(t, logs, eventStartFailed)
 }
 
 func TestAnUnreadableScopeExitsWithOneAndNamesTheAccountRead(t *testing.T) {
-	cluster := startNATS(t, clusterNodes)
-	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
-	proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
-		if f.Subject == userInfoRequest {
-			return natsjstest.Answer([]byte(`{}`))
-		}
-		return natsjstest.Forward()
-	})
 	logs := &logBuffer{}
 
-	code := startEnded(t, probedSetup(t, proxy.URL()), logs)
+	code := startEnded(t, probedSetup(t, unreadScopeURL(t)), logs)
 
 	assertCode(t, code, exitFailure, logs)
 	assertDiff(t, "failures", []map[string]any{
@@ -346,9 +360,27 @@ func TestAStopDuringAHangingProbeEndsWithinTheProbeBudget(t *testing.T) {
 	}
 }
 
+func unreadScopeURL(t *testing.T) string {
+	t.Helper()
+	proxy := natsjstest.StartProxy(t, startNATS(t, clusterNodes).URLs()[0])
+	proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
+		if f.Subject == userInfoRequest {
+			return natsjstest.Answer([]byte(`{}`))
+		}
+		return natsjstest.Forward()
+	})
+	return proxy.URL()
+}
+
+func denyingURL(open openByClient) func(t *testing.T) string {
+	return func(t *testing.T) string {
+		return startDenying(t, open).URLs()[0]
+	}
+}
+
 func TestALaterProbeNamesTheLinkAndWhatItFound(t *testing.T) {
 	type args struct {
-		open        openByClient
+		url         func(t *testing.T) string
 		inboxPrefix string
 		event       string
 		keys        []string
@@ -361,8 +393,9 @@ func TestALaterProbeNamesTheLinkAndWhatItFound(t *testing.T) {
 		{
 			name: "a lost inbox",
 			args: args{
+				url:         denyingURL(nil),
 				inboxPrefix: "_INBOX.processor",
-				event:       "nats.inbox_prefix_denied",
+				event:       inboxPrefixDeniedEvent,
 				keys: []string{
 					"level",
 					"link",
@@ -372,7 +405,7 @@ func TestALaterProbeNamesTheLinkAndWhatItFound(t *testing.T) {
 			},
 			want: []map[string]any{
 				{
-					"level":  "ERROR",
+					"level":  levelError,
 					"link":   "feed",
 					"prefix": "_INBOX.processor",
 					"hint":   inboxPrefixHint,
@@ -382,33 +415,59 @@ func TestALaterProbeNamesTheLinkAndWhatItFound(t *testing.T) {
 		{
 			name: "an open write",
 			args: args{
-				open:        everyLinkOpens(purgeTokenStream),
+				url:         denyingURL(everyLinkOpens(purgeTokenStream)),
 				inboxPrefix: natsjs.RoleInboxPrefix(rights.IngesterName),
-				event:       "nats.write_not_denied",
+				event:       notDeniedEvent,
 				keys: []string{
 					"level",
 					"link",
 					"open",
+					"hint",
 				},
 			},
 			want: []map[string]any{
 				{
-					"level": "ERROR",
+					"level": levelError,
 					"link":  "feed",
 					"open": []any{
-						"$JS.API.STREAM.PURGE.KV_ingest_tokens",
+						purgeTokenStream,
 					},
+					"hint": hintWriteNotDenied,
+				},
+			},
+		},
+		{
+			name: "an unread account",
+			args: args{
+				url:         unreadScopeURL,
+				inboxPrefix: natsjs.RoleInboxPrefix(rights.IngesterName),
+				event:       probeUnresolved,
+				keys: []string{
+					"level",
+					"stage",
+					"link",
+					"error",
+					"hint",
+				},
+			},
+			want: []map[string]any{
+				{
+					"level": levelWarn,
+					"stage": probingStage,
+					"link":  "feed",
+					"error": "link feed: probe writes: probe scope: $SYS.REQ.USER.INFO: user info names no account",
+					"hint":  unreadScopeHint,
 				},
 			},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cluster := startDenying(t, tt.args.open)
-			cfg := natsSetup(t, rights.IngesterName, cluster.URLs()[0])
+			cfg := natsSetup(t, rights.IngesterName, tt.args.url(t))
 			cfg.InboxPrefix = tt.args.inboxPrefix
 			logs := &logBuffer{}
-			_, unit := connLayer(cfg, newLifecycle(testLogger(logs)), testLogger(logs))
+			_, unit := connLayer(cfg, rights.ProcessorName, newLifecycle(testLogger(logs)), testLogger(logs))
+			unit.guards = roleGuardsOf(t, rights.ProcessorName)
 			conn, err := unit.dial(t.Context())
 			if err != nil {
 				t.Fatalf("dial: %v", err)
@@ -457,4 +516,16 @@ func TestEveryGuardedFamilyOpenToARoleExitsWithTwo(t *testing.T) {
 			assertCode(t, code, exitConfig, logs)
 		})
 	}
+}
+
+func TestAScopeReadWithoutASystemAccountNamesTheSystemAccount(t *testing.T) {
+	failure := &natsjs.WriteProbeError{
+		Link: "feed",
+		Err:  fmt.Errorf("%w: %w", natsjs.ErrProbeScope, natsjs.ErrNoSystemAccount),
+	}
+
+	outcome, found := natsOutcome(stageConnWriteProbe, failure)
+
+	want := []any{true, exitConfig, hintSystemAccountMissing}
+	assertDiff(t, "found, code and hint", want, []any{found, outcome.code, outcome.hint})
 }

@@ -24,6 +24,7 @@ import (
 
 const (
 	roleSubject      = "CN=role,OU=ops,O=acme"
+	proveAuthPrefix  = "prove NATS auth: "
 	roleCommonName   = "role"
 	roleUnit         = "ops"
 	roleOrganization = "acme"
@@ -365,7 +366,7 @@ func TestProveAuthOnTLSConfigs(t *testing.T) {
 				},
 			},
 			want: want{
-				text: `publish: user "app", ` + roleNames + natsjs.ErrIdentityNotMapped.Error(),
+				text: proveAuthPrefix + `publish: user "app", ` + roleNames + natsjs.ErrIdentityNotMapped.Error(),
 			},
 			wantErr: natsjs.ErrIdentityNotMapped,
 		},
@@ -377,7 +378,7 @@ func TestProveAuthOnTLSConfigs(t *testing.T) {
 				},
 			},
 			want: want{
-				text: "node nats://<X>: " + natsjs.ErrAnonymousAdmitted.Error(),
+				text: proveAuthPrefix + "node nats://<X>: " + natsjs.ErrAnonymousAdmitted.Error(),
 			},
 			wantErr: natsjs.ErrAnonymousAdmitted,
 		},
@@ -389,7 +390,7 @@ func TestProveAuthOnTLSConfigs(t *testing.T) {
 				},
 			},
 			want: want{
-				text: "node nats://<X>: " + natsjs.ErrAnonymousAdmitted.Error(),
+				text: proveAuthPrefix + "node nats://<X>: " + natsjs.ErrAnonymousAdmitted.Error(),
 			},
 			wantErr: natsjs.ErrAnonymousAdmitted,
 		},
@@ -401,7 +402,7 @@ func TestProveAuthOnTLSConfigs(t *testing.T) {
 				},
 			},
 			want: want{
-				text: "<X>: " + natsjs.ErrAnonymousAdmitted.Error(),
+				text: proveAuthPrefix + "<X>: " + natsjs.ErrAnonymousAdmitted.Error(),
 			},
 			wantErr: natsjs.ErrAnonymousAdmitted,
 		},
@@ -413,7 +414,7 @@ func TestProveAuthOnTLSConfigs(t *testing.T) {
 				},
 			},
 			want: want{
-				text: `publish: user "app", ` + roleNames + natsjs.ErrIdentityNotMapped.Error(),
+				text: proveAuthPrefix + `publish: user "app", ` + roleNames + natsjs.ErrIdentityNotMapped.Error(),
 			},
 			wantErr: natsjs.ErrIdentityNotMapped,
 		},
@@ -433,7 +434,7 @@ func TestProveAuthOnTLSConfigs(t *testing.T) {
 				},
 			},
 			want: want{
-				text: `publish: user "<nkey>", ` + roleNames + natsjs.ErrIdentityNotMapped.Error(),
+				text: proveAuthPrefix + `publish: user "<nkey>", ` + roleNames + natsjs.ErrIdentityNotMapped.Error(),
 			},
 			wantErr: natsjs.ErrIdentityNotMapped,
 		},
@@ -453,7 +454,7 @@ func TestProveAuthOnTLSConfigs(t *testing.T) {
 				},
 			},
 			want: want{
-				text: "publish: " + natsjs.ErrAnonymousAdmitted.Error(),
+				text: proveAuthPrefix + "publish: " + natsjs.ErrAnonymousAdmitted.Error(),
 			},
 			wantErr: natsjs.ErrAnonymousAdmitted,
 		},
@@ -465,7 +466,7 @@ func TestProveAuthOnTLSConfigs(t *testing.T) {
 				},
 			},
 			want: want{
-				text: "publish: " + natsjs.ErrPlaintextAllowed.Error(),
+				text: proveAuthPrefix + "publish: " + natsjs.ErrPlaintextAllowed.Error(),
 			},
 			wantErr: natsjs.ErrPlaintextAllowed,
 		},
@@ -477,7 +478,7 @@ func TestProveAuthOnTLSConfigs(t *testing.T) {
 				},
 			},
 			want: want{
-				text: "publish: " + natsjs.ErrPlaintextAllowed.Error(),
+				text: proveAuthPrefix + "publish: " + natsjs.ErrPlaintextAllowed.Error(),
 			},
 			wantErr: natsjs.ErrPlaintextAllowed,
 		},
@@ -524,7 +525,7 @@ func TestProveAuthOnTLSConfigs(t *testing.T) {
 				},
 			},
 			want: want{
-				text: "publish: the link reconnected before its node was read",
+				text: proveAuthPrefix + "publish: the link reconnected before its node was read",
 			},
 		},
 		{
@@ -535,7 +536,7 @@ func TestProveAuthOnTLSConfigs(t *testing.T) {
 				},
 			},
 			want: want{
-				text: "publish: request $SYS.REQ.USER.INFO: " + natsjs.ErrNoSystemAccount.Error(),
+				text: proveAuthPrefix + "publish: request $SYS.REQ.USER.INFO: " + natsjs.ErrNoSystemAccount.Error(),
 			},
 			wantErr: natsjs.ErrNoSystemAccount,
 		},
@@ -684,4 +685,20 @@ func TestEveryReachedNodeIsDialledWithoutIdentityOnce(t *testing.T) {
 	if diff := cmp.Diff(uint64(2), after.TotalConnections-before.TotalConnections); diff != "" {
 		t.Errorf("stripped dials for one reached node and one URL (-want +got):\n%s", diff)
 	}
+}
+
+func TestARefusedCheckedDialLeavesNoConnectionOpen(t *testing.T) {
+	cluster := natsjstest.Start(t, singleNode)
+
+	_, err := natsjs.DialChecked(t.Context(), optionsFor(cluster.URLs()), func(natsjs.ProbeScope) []natsjs.ProbeTarget {
+		return nil
+	})
+
+	if !errors.Is(err, natsjs.ErrAnonymousAdmitted) {
+		t.Fatalf("DialChecked = %v, want %v", err, natsjs.ErrAnonymousAdmitted)
+	}
+	eventually(t, "no client left on the server", func() bool {
+		connz, err := cluster.Servers[0].Connz(&server.ConnzOptions{})
+		return err == nil && connz.NumConns == 0
+	})
 }

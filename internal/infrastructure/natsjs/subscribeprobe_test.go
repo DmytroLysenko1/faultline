@@ -541,7 +541,7 @@ func TestAWildcardInboxAllowIsCaught(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), natsjs.ProbeBudget)
 			defer cancel()
 
-			probe, err := natsjs.ProbeWriteDenied(ctx, link, natsjs.InboxGuards())
+			probe, err := natsjs.ProbeWriteDenied(ctx, link, natsjs.InboxGuards(natsjs.ProbeScope{}))
 
 			if got := errorKind(err); got != tt.wantErr {
 				t.Errorf("err = %v (%s), want %s", err, got, tt.wantErr)

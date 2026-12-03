@@ -54,25 +54,16 @@ func commandGuardedOps() []natsjs.StreamOp {
 	}
 }
 
-func GuardTargets(scope natsjs.ProbeScope, apiPrefix natsjs.APIPrefix) []natsjs.ProbeTarget {
-	targets := slices.Concat(
+func BucketGuards(apiPrefix natsjs.APIPrefix) []natsjs.ProbeTarget {
+	return slices.Concat(
 		natsjs.StreamGuards(StreamName, roleGuardedOps()),
 		[]natsjs.ProbeTarget{natsjs.SubjectGuard(ProbeSubject, StreamName)},
 		lo.FlatMap(readPrefixes(apiPrefix), readGuards),
 	)
-	if !scope.Clustered {
-		return targets
-	}
-	return append(targets, natsjs.AccountGuards(scope.Account, StreamName)...)
 }
 
-func RoleGuards(scope natsjs.ProbeScope, apiPrefix natsjs.APIPrefix) []natsjs.ProbeTarget {
-	return slices.Concat(
-		GuardTargets(scope, apiPrefix),
-		natsjs.InboxGuards(),
-		natsjs.StreamWriteGuards(),
-		natsjs.MonitorGuards(),
-	)
+func AccountGuards(scope natsjs.ProbeScope) []natsjs.ProbeTarget {
+	return natsjs.AccountGuards(scope.Account, StreamName)
 }
 
 func readPrefixes(apiPrefix natsjs.APIPrefix) []natsjs.APIPrefix {
@@ -89,14 +80,15 @@ func readGuards(prefix natsjs.APIPrefix, _ int) []natsjs.ProbeTarget {
 }
 
 func RoleDeny() []string {
-	return slices.Concat(guardedSubjects(roleGuardedOps()), []string{
-		allSubjects,
-		natsjs.LocalAPIPrefix.AnyAccount(),
-	})
+	return append(guardedSubjects(roleGuardedOps()), allSubjects)
+}
+
+func CommandGuards(_ natsjs.ProbeScope) []natsjs.ProbeTarget {
+	return natsjs.StreamGuards(StreamName, commandGuardedOps())
 }
 
 func CommandDeny() []string {
-	return append(guardedSubjects(commandGuardedOps()), natsjs.LocalAPIPrefix.AnyAccount())
+	return guardedSubjects(commandGuardedOps())
 }
 
 func guardedSubjects(ops []natsjs.StreamOp) []string {

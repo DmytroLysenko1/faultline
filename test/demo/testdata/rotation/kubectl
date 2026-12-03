@@ -84,8 +84,8 @@ init() {
 	attempts=$(($(cat "$state/init-attempts" 2>/dev/null || echo 0) + 1))
 	echo "$attempts" >"$state/init-attempts"
 	if [[ ",${ROTATION_FAIL_AT:-}," == *",init_fatal,"* ]]; then
-		echo "faultline tokens: reconcile the token bucket: stub refuses" >&2
-		exit 1
+		echo "faultline tokens: prove NATS auth: publish: the NATS server admits a client without this identity" >&2
+		exit 2
 	fi
 	if [[ ",${ROTATION_FAIL_AT:-}," == *",init_nats_unreachable,"* ]] && ((attempts <= pod_not_reached_attempts)); then
 		echo "faultline tokens: connect to NATS: nats: no servers available for connection" >&2

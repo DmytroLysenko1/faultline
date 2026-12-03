@@ -371,6 +371,8 @@ func TestEveryUserClaimCarriesItsRights(t *testing.T) {
 					"$JS.API.STREAM.LEADER.STEPDOWN.KV_ingest_tokens",
 					"$JS.API.STREAM.CANCEL_MOVE.KV_ingest_tokens",
 					"$JS.API.ACCOUNT.>",
+					"$SYS.REQ.ACCOUNT.>",
+					"$SYS.REQ.SERVER.>",
 				},
 			},
 		},

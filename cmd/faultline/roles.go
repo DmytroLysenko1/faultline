@@ -9,6 +9,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
@@ -91,7 +92,7 @@ func loadRoleConfig(lookup lookupFunc) (Config, routeRules, error) {
 func ingesterStack(setup *ingesterSetup, life *lifecycle, logger *slog.Logger) *stack {
 	role := &stack{}
 	tracing, tracer := tracingLayer(&setup.Config, logger)
-	conn, conns := connLayer(&setup.NATS, life, logger)
+	conn, conns := connLayer(&setup.NATS, rights.IngesterName, life, logger)
 	publishing, journals := journalLayer(conns, &setup.Journal, life, logger)
 	guard, taps := directoryLayer(conns, setup.Journal.Tenant, setup.NATS.APIPrefix, life, logger)
 	routes := roleRoutes(readiness{

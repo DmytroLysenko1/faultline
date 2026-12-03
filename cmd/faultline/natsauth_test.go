@@ -22,6 +22,7 @@ import (
 )
 
 const (
+	defaultMaxPayload = 1 << 20
 	mappedServerName  = "nats"
 	roleSubjectName   = "CN=processor"
 	provisionerDN     = "CN=provisioner"
@@ -86,7 +87,8 @@ func mappedUsers(options *server.Options) {
 			Permissions: roleRights(rights.ProcessorName),
 		},
 		{
-			Username: provisionerDN,
+			Username:    provisionerDN,
+			Permissions: roleRights(rights.ProvisionerName),
 		},
 	}
 }
@@ -338,7 +340,8 @@ func TestAClosedSecondURLLeavesTheIdentityUnresolved(t *testing.T) {
 					{
 						"level": levelError,
 						"stage": connectingStage,
-						"error": hostPort(t, refused) + ": dial without identity: nats: no servers available for connection",
+						"error": authProofPrefix + hostPort(t, refused) +
+							": dial without identity: nats: no servers available for connection",
 					},
 				},
 			}, got)
@@ -489,7 +492,9 @@ func TestReadinessFollowsTheLastProbe(t *testing.T) {
 				url = silencedProbes(t, url).URL()
 			}
 			logs := &logBuffer{}
-			current, unit := connLayer(probedSetup(t, url), newLifecycle(testLogger(logs)), testLogger(logs))
+			setup := probedSetup(t, url)
+			current, unit := connLayer(setup, rights.ProcessorName, newLifecycle(testLogger(logs)), testLogger(logs))
+			unit.guards = roleGuardsOf(t, rights.ProcessorName)
 			conn, err := unit.dial(t.Context())
 			if err != nil {
 				t.Fatalf("dial: %v", err)
@@ -520,7 +525,7 @@ func TestAnUnansweredReprobeAfterAReconnectIsRetriedToReady(t *testing.T) {
 	})
 	logs, notify := &logBuffer{}, newFakeNotify()
 	life := newLifecycle(testLogger(logs))
-	current, unit := connLayer(probedSetup(t, proxy.URL()), life, testLogger(logs))
+	current, unit := connLayer(probedSetup(t, proxy.URL()), rights.ProcessorName, life, testLogger(logs))
 	unit.retryFirst = reconnectRetry
 	done := launchRoleWith(t, &stack{
 		layers: []layer{current},
@@ -563,7 +568,7 @@ func TestAnUnansweredUserInfoEndsTheStartWithinTheProbeBudget(t *testing.T) {
 			{
 				"level": levelError,
 				"stage": connectingStage,
-				"error": "publish: request " + userInfoRequest + ": " + context.DeadlineExceeded.Error(),
+				"error": authProofPrefix + "publish: request " + userInfoRequest + ": " + context.DeadlineExceeded.Error(),
 			},
 		},
 	}, got)
@@ -587,12 +592,13 @@ func TestAStopDuringTheAuthProbeIsTheStopNotTheProbe(t *testing.T) {
 			args: args{
 				stopped: true,
 			},
-			want:    stageConnDial + ": " + context.Canceled.Error(),
+			want:    stageConnDial + ": " + authProofPrefix + context.Canceled.Error(),
 			wantErr: context.Canceled,
 		},
 		{
-			name:    "a running start reports the probe",
-			want:    stageConnDial + ": publish: request " + userInfoRequest + ": " + context.DeadlineExceeded.Error(),
+			name: "a running start reports the probe",
+			want: stageConnDial + ": " + authProofPrefix + "publish: request " + userInfoRequest + ": " +
+				context.DeadlineExceeded.Error(),
 			wantErr: context.DeadlineExceeded,
 		},
 	}
@@ -605,15 +611,20 @@ func TestAStopDuringTheAuthProbeIsTheStopNotTheProbe(t *testing.T) {
 				defer stop.Stop()
 			}
 			logs := &logBuffer{}
-			current, unit := connLayer(silencedUserInfo(t), newLifecycle(testLogger(logs)), testLogger(logs))
+			setup := silencedUserInfo(t)
+			current, unit := connLayer(setup, rights.ProcessorName, newLifecycle(testLogger(logs)), testLogger(logs))
 
 			err := unit.start(ctx, newLayerSupervisor(t, logs, &current))
+			stopErr := unit.stop(context.WithoutCancel(ctx))
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("start = %v, want %v", err, tt.wantErr)
 			}
 			if diff := cmp.Diff(tt.want, err.Error()); diff != "" {
 				t.Errorf("start (-want +got):\n%s", diff)
+			}
+			if stopErr != nil {
+				t.Errorf("stop = %v, want nil", stopErr)
 			}
 		})
 	}
@@ -756,6 +767,61 @@ func TestOnlyAProvedRefusalExitsAsARefusal(t *testing.T) {
 			if diff := cmp.Diff(tt.want, got, cmp.AllowUnexported(want{})); diff != "" {
 				t.Errorf("classified (-want +got):\n%s", diff)
 			}
+		})
+	}
+}
+
+func TestAServerBelowTheRecordLimitIsAConfigError(t *testing.T) {
+	tests := []struct {
+		name string
+		args func(t *testing.T, url string) []map[string]any
+		want []map[string]any
+	}{
+		{
+			name: "provision",
+			args: func(t *testing.T, url string) []map[string]any {
+				values := credsValues(t, url, rights.ProvisionerName, nil)
+				got := provisionWithBudget(t, values, provisionBudget, eventPayloadLimit, "hint")
+				return []map[string]any{
+					{
+						"code":   got.Code,
+						"report": got.Report,
+					},
+				}
+			},
+			want: []map[string]any{
+				{
+					"code":   exitConfig,
+					"report": levelError + " " + hintMaxPayload + "\n",
+				},
+			},
+		},
+		{
+			name: "a role",
+			args: func(t *testing.T, url string) []map[string]any {
+				got := runConnOnly(t, natsSetup(t, rights.ProcessorName, url), eventPayloadLimit, "level", "hint")
+				return append(got.Lines, map[string]any{
+					"code": got.Code,
+				})
+			},
+			want: []map[string]any{
+				{
+					"level": levelError,
+					"hint":  hintMaxPayload,
+				},
+				{
+					"code": exitConfig,
+				},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			url := startNATS(t, singleNATSNode, func(options *server.Options) {
+				options.MaxPayload = defaultMaxPayload
+			}).URLs()[0]
+
+			assertDiff(t, "outcome", tt.want, tt.args(t, url))
 		})
 	}
 }

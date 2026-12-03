@@ -40,8 +40,7 @@ token_tenant=default
 token_switch_seconds=30
 seconds_resolution=1
 init_attempts=60
-tokens_failure='faultline tokens: '
-nats_not_reached='faultline tokens: connect to NATS: '
+exit_misconfigured=2
 issued_at=0
 forward_pid=""
 
@@ -174,19 +173,17 @@ faultline_tokens() {
 	hack/faultline-tokens.sh "$@"
 }
 
-init_failed_for_good() {
-	grep -qF "$tokens_failure" "$1" && ! grep -qF "$nats_not_reached" "$1"
-}
-
 init_tokens() {
-	local attempt
+	local attempt code
 	log "creating the token bucket (faultline waits in waiting_tokens until it exists)"
 	for attempt in $(seq "$init_attempts"); do
-		if faultline_tokens init >"$work/tokens-init.log" 2>&1; then
+		code=0
+		faultline_tokens init >"$work/tokens-init.log" 2>&1 || code=$?
+		if ((code == 0)); then
 			cat "$work/tokens-init.log" >&2
 			return
 		fi
-		if init_failed_for_good "$work/tokens-init.log"; then
+		if ((code == exit_misconfigured)); then
 			cat "$work/tokens-init.log" >&2
 			fail "faultline tokens init failed"
 		fi

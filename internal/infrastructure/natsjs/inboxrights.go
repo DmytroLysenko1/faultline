@@ -12,6 +12,7 @@ import (
 const (
 	InboxDeny           = "_INBOX.>"
 	probeToken          = "zz-probe"
+	probeAbsentConsumer = probeToken + "/absent"
 	probeSubject        = probeToken + subjectSeparator + PlaceIndex
 	probeInbox          = defaultInboxPrefix + subjectSeparator + probeSubject
 	allSubjects         = ">"
@@ -31,7 +32,7 @@ const (
 
 var ErrInvalidInboxPrefix = errors.New("inbox prefix must be _INBOX. followed by lowercase letters or digits")
 
-func InboxGuards() []ProbeTarget {
+func InboxGuards(_ ProbeScope) []ProbeTarget {
 	return []ProbeTarget{
 		ControlGuard(LocalAPIPrefix.Info(), nil),
 		SubscribeGuard(allSubjects, probeSubject, "", probeSubject, nil),
@@ -42,20 +43,37 @@ func InboxGuards() []ProbeTarget {
 	}
 }
 
-func StreamWriteGuards() []ProbeTarget {
+func StreamWriteGuards(_ ProbeScope) []ProbeTarget {
 	return slices.Concat(
 		StreamCreateGuard(ProbeScope{}),
 		StreamGuards(probeName, []StreamOp{
 			StreamUpdate,
 			StreamDelete,
 			StreamRestore,
-			StreamMsgDelete,
 		}),
-		StreamGuards(deadLetterStream, []StreamOp{StreamPurge}),
 	)
 }
 
-func MonitorGuards() []ProbeTarget {
+func DestroyGuards(kvBuckets ...string) []ProbeTarget {
+	return slices.Concat(
+		StreamGuards(probeName, []StreamOp{StreamMsgDelete}),
+		cleanupGuards(deadLetterStream),
+		lo.FlatMap(kvBuckets, func(bucket string, _ int) []ProbeTarget {
+			return cleanupGuards(kvStreamPrefix + bucket)
+		}),
+	)
+}
+
+func PublishOnlyGuards(_ ProbeScope) []ProbeTarget {
+	return cleanupGuards(probeName)
+}
+
+func cleanupGuards(stream string) []ProbeTarget {
+	consumerDelete := PublishGuard(LocalAPIPrefix.consumerDelete(stream, probeAbsentConsumer), nil, nil)
+	return append(StreamGuards(stream, []StreamOp{StreamPurge}), consumerDelete)
+}
+
+func MonitorGuards(_ ProbeScope) []ProbeTarget {
 	return []ProbeTarget{
 		PublishGuard(accountConnz, []byte(`{}`), nil),
 		PublishGuard(serverConnz, []byte(`{}`), nil),

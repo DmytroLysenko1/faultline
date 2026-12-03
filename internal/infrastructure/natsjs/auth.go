@@ -35,6 +35,14 @@ const (
 	certificateRequired = "tls: certificate required"
 )
 
+type AdmitStep string
+
+const (
+	StepAdmitted    AdmitStep = ""
+	StepProveAuth   AdmitStep = "prove_auth"
+	StepCheckDenied AdmitStep = "check_denied"
+)
+
 type Identity struct {
 	CertificateNames []string
 }
@@ -116,14 +124,22 @@ func userOf(ctx context.Context, link *Link) (string, error) {
 	if !link.Identity.CertOnly() {
 		return "", nil
 	}
+	data, err := requestUserInfo(ctx, link)
+	if err != nil {
+		return "", err
+	}
+	return userFrom(data)
+}
+
+func requestUserInfo(ctx context.Context, link *Link) ([]byte, error) {
 	reply, err := link.NATS.RequestWithContext(ctx, userInfoSubject, nil)
 	if errors.Is(err, nats.ErrNoResponders) {
-		return "", fmt.Errorf("request %s: %w", userInfoSubject, ErrNoSystemAccount)
+		return nil, fmt.Errorf("request %s: %w", userInfoSubject, ErrNoSystemAccount)
 	}
 	if err != nil {
-		return "", fmt.Errorf("request %s: %w", userInfoSubject, cmp.Or(link.Violations.inboxDenial(), err))
+		return nil, fmt.Errorf("request %s: %w", userInfoSubject, errors.Join(err, link.Violations.inboxDenial()))
 	}
-	return userFrom(reply.Data)
+	return reply.Data, nil
 }
 
 func userFrom(data []byte) (string, error) {
@@ -137,7 +153,44 @@ func userFrom(data []byte) (string, error) {
 	return info.Data.User, nil
 }
 
+func DialChecked(ctx context.Context, options *ConnOptions, guards func(ProbeScope) []ProbeTarget) (*Conn, error) {
+	conn, err := Dial(ctx, options)
+	if err != nil {
+		return nil, fmt.Errorf("connect to NATS: %w", cmp.Or(ctx.Err(), err))
+	}
+	if _, err := Admit(ctx, conn, options, guards, []*Link{conn.Control}); err != nil {
+		closeAll(conn.Links())
+		return nil, err
+	}
+	return conn, nil
+}
+
+func Admit(
+	ctx context.Context,
+	conn *Conn,
+	options *ConnOptions,
+	guards func(ProbeScope) []ProbeTarget,
+	links []*Link,
+) (AdmitStep, error) {
+	if err := ProveAuth(ctx, conn, options); err != nil {
+		return StepProveAuth, err
+	}
+	for _, link := range links {
+		if err := CheckDenied(ctx, link, guards); err != nil {
+			return StepCheckDenied, err
+		}
+	}
+	return StepAdmitted, nil
+}
+
 func ProveAuth(ctx context.Context, conn *Conn, options *ConnOptions) error {
+	if err := proveAuth(ctx, conn, options); err != nil {
+		return fmt.Errorf("prove NATS auth: %w", cmp.Or(ctx.Err(), err))
+	}
+	return nil
+}
+
+func proveAuth(ctx context.Context, conn *Conn, options *ConnOptions) error {
 	if err := proveLinks(ctx, conn.Links()); err != nil {
 		return err
 	}

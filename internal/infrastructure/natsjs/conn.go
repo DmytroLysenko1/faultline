@@ -130,9 +130,11 @@ func Dial(ctx context.Context, options *ConnOptions) (*Conn, error) {
 	if err := options.validate(); err != nil {
 		return nil, err
 	}
+	budget, cancel := context.WithTimeout(ctx, options.dialBudget())
+	defer cancel()
 	links := make([]*Link, 0, len(roles))
 	for _, role := range roles {
-		link, err := connect(ctx, options, role)
+		link, err := connect(budget, options, role)
 		if err != nil {
 			closeAll(links)
 			return nil, err
@@ -149,6 +151,10 @@ func Dial(ctx context.Context, options *ConnOptions) (*Conn, error) {
 		return nil, err
 	}
 	return conn, nil
+}
+
+func (o *ConnOptions) dialBudget() time.Duration {
+	return time.Duration(len(roles)) * o.ConnectTimeout * time.Duration(len(o.URLs))
 }
 
 type URLFailure struct {

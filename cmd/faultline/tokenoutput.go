@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,7 +15,6 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/tokenadmin"
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 )
 
@@ -27,7 +27,6 @@ const (
 	hintInitBucket = "run faultline tokens init to create the token bucket"
 	hintRecreate   = "follow the runbook Tokens / recreate the bucket"
 	hintCheckList  = "check faultline tokens list"
-	hintMaxPayload = "raise max_payload on the NATS server: tokens refuses a server that every faultline role refuses"
 	failurePrefix  = "faultline tokens: "
 	hintRemoveFile = "remove %s if it is empty"
 )
@@ -213,11 +212,21 @@ func (o *tokenOutput) note(format string, args ...any) error {
 }
 
 func (o *tokenOutput) failed(err error) int {
+	outcome := tokensOutcome(err)
 	message := failurePrefix + err.Error()
-	if hint := o.hint(err); hint != "" {
+	if hint := cmp.Or(outcome.hint, o.hint(err)); hint != "" {
 		message += "\n" + hint
 	}
-	return failWith(o.stderr, message, exitFailure)
+	return failWith(o.stderr, message, outcome.code)
+}
+
+func tokensOutcome(err error) exitOutcome {
+	if outcome, found := natsOutcome(commandTokens, err); found {
+		return outcome
+	}
+	return exitOutcome{
+		code: exitFailure,
+	}
 }
 
 func (o *tokenOutput) hint(err error) string {
@@ -255,10 +264,6 @@ func (o *tokenOutput) hints() []tokenHint {
 		{
 			target: tokenadmin.ErrUnknownToken,
 			text:   hintCheckList,
-		},
-		{
-			target: natsjs.ErrPayloadLimit,
-			text:   hintMaxPayload,
 		},
 	}
 }

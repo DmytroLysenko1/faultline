@@ -449,7 +449,7 @@ func TestTheNATSClientCertificateReachesTheConnection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadNATS: %v", err)
 	}
-	connector := newConnUnit(&cfg, newLifecycle(testLogger(&logBuffer{})), testLogger(&logBuffer{}))
+	connector := newConnUnit(&cfg, rights.ProcessorName, newLifecycle(testLogger(&logBuffer{})), testLogger(&logBuffer{}))
 	assertDiff(t, "client certificate", tlsPair{
 		CertFile: client.CertFile,
 		KeyFile:  client.KeyFile,

@@ -28,6 +28,7 @@ const (
 	helmUpgradeEvent  = "helm upgrade"
 	sleepEventPrefix  = "sleep "
 	stateFileMode     = 0o600
+	fatalInitCause    = "faultline tokens: prove NATS auth: publish: the NATS server admits a client without this identity"
 )
 
 var rotationStubs = []string{
@@ -280,7 +281,7 @@ func TestInitStopsAtAnErrorOfTheCommandAndRetriesAPodNotReached(t *testing.T) {
 			got := initOutcome{
 				Exit:       exit,
 				Attempts:   strings.TrimSpace(shell.readState(t, "init-attempts")),
-				ShowsCause: strings.Contains(output, "faultline tokens: reconcile the token bucket: stub refuses"),
+				ShowsCause: strings.Contains(output, fatalInitCause),
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("init_tokens (-want +got):\n%s\nlog:\n%s", diff, output)

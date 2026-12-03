@@ -19,15 +19,16 @@ import (
 )
 
 const (
-	roleUser       = "role"
-	rolePassword   = "role"
-	probeRuns      = 10
-	probedGrants   = 3
-	probedAccount  = "TEAM"
-	guardedBucketS = "$JS.API.STREAM."
-	spareNodes     = 4
-	spareNode      = spareNodes - 1
-	nodeName       = "n%d"
+	roleUser        = "role"
+	rolePassword    = "role"
+	probeRuns       = 10
+	probedGrants    = 3
+	probedAccount   = "TEAM"
+	unscopedAccount = "zz-probe"
+	guardedBucketS  = "$JS.API.STREAM."
+	spareNodes      = 4
+	spareNode       = spareNodes - 1
+	nodeName        = "n%d"
 )
 
 var errGuardsUnanswered = errors.New("a guard got no answer yet")
@@ -52,32 +53,8 @@ func roleGuardSubjects() []string {
 }
 
 func TestTheGuardsNameEveryWriteToTheBucket(t *testing.T) {
-	unclustered := append(roleGuardSubjects(),
-		"$KV.ingest_tokens.zz-probe",
-		"$JS.API.STREAM.MSG.GET.KV_ingest_tokens",
-		"$JS.API.>",
-	)
-	isolated := append(append([]string{}, unclustered...), "$JS.TOKENS.STREAM.MSG.GET.KV_ingest_tokens", "$JS.TOKENS.>")
-	clustered := append(append([]string{}, unclustered...),
-		"$JS.API.ACCOUNT.STREAM.MOVE.TEAM.KV_ingest_tokens",
-		"$JS.API.ACCOUNT.STREAM.CANCEL_MOVE.TEAM.KV_ingest_tokens",
-	)
-	roleOnly := []string{
-		"$JS.API.INFO",
-		">",
-		"_INBOX.>",
-		"_INBOX.zz-probe.{i}",
-		"_INBOX.zz-probe.{i}.t",
-		"{inbox}.{i}",
-		"$JS.API.STREAM.CREATE.zz-probe",
-		"$JS.API.STREAM.UPDATE.zz-probe",
-		"$JS.API.STREAM.DELETE.zz-probe",
-		"$JS.API.STREAM.RESTORE.zz-probe",
-		"$JS.API.STREAM.MSG.DELETE.zz-probe",
-		"$JS.API.STREAM.PURGE.DLQ",
-		"$SYS.REQ.ACCOUNT.PING.CONNZ",
-		"$SYS.REQ.SERVER.PING.CONNZ",
-	}
+	local := append(roleGuardSubjects(), "$KV.ingest_tokens.zz-probe", "$JS.API.STREAM.MSG.GET.KV_ingest_tokens", "$JS.API.>")
+	isolated := append(append([]string{}, local...), "$JS.TOKENS.STREAM.MSG.GET.KV_ingest_tokens", "$JS.TOKENS.>")
 	tests := []struct {
 		name string
 		got  []string
@@ -86,43 +63,46 @@ func TestTheGuardsNameEveryWriteToTheBucket(t *testing.T) {
 		{
 			name: "role deny",
 			got:  RoleDeny(),
-			want: append(roleGuardSubjects(), "$KV.ingest_tokens.>", "$JS.API.ACCOUNT.>"),
+			want: append(roleGuardSubjects(), "$KV.ingest_tokens.>"),
 		},
 		{
 			name: "command deny",
 			got:  CommandDeny(),
-			want: append(roleGuardSubjects()[4:], "$JS.API.ACCOUNT.>"),
+			want: roleGuardSubjects()[4:],
 		},
 		{
 			name: "targets on one node",
-			got:  subjectsOf(GuardTargets(natsjs.ProbeScope{}, natsjs.LocalAPIPrefix)),
-			want: unclustered,
+			got:  subjectsOf(guardTargets(natsjs.ProbeScope{}, natsjs.LocalAPIPrefix)),
+			want: slices.Concat(local, accountSubjects(unscopedAccount)),
 		},
 		{
 			name: "targets read through the import",
-			got:  subjectsOf(GuardTargets(natsjs.ProbeScope{}, IsolatedAPIPrefix)),
-			want: isolated,
+			got:  subjectsOf(guardTargets(natsjs.ProbeScope{}, IsolatedAPIPrefix)),
+			want: slices.Concat(isolated, accountSubjects(unscopedAccount)),
 		},
 		{
 			name: "targets in a cluster",
-			got: subjectsOf(GuardTargets(natsjs.ProbeScope{
-				Account:   probedAccount,
-				Clustered: true,
+			got: subjectsOf(guardTargets(natsjs.ProbeScope{
+				Account: probedAccount,
 			}, natsjs.LocalAPIPrefix)),
-			want: clustered,
+			want: slices.Concat(local, accountSubjects(probedAccount)),
 		},
 		{
-			name: "role guards read through the import",
-			got:  subjectsOf(RoleGuards(natsjs.ProbeScope{}, IsolatedAPIPrefix)),
-			want: slices.Concat(isolated, roleOnly),
+			name: "command guards",
+			got:  subjectsOf(CommandGuards(natsjs.ProbeScope{})),
+			want: roleGuardSubjects()[4:],
 		},
 		{
-			name: "role guards in a cluster",
-			got: subjectsOf(RoleGuards(natsjs.ProbeScope{
-				Account:   probedAccount,
-				Clustered: true,
-			}, natsjs.LocalAPIPrefix)),
-			want: slices.Concat(clustered, roleOnly),
+			name: "account guards on one node",
+			got:  subjectsOf(AccountGuards(natsjs.ProbeScope{})),
+			want: accountSubjects(unscopedAccount),
+		},
+		{
+			name: "account guards in a cluster",
+			got: subjectsOf(AccountGuards(natsjs.ProbeScope{
+				Account: probedAccount,
+			})),
+			want: accountSubjects(probedAccount),
 		},
 	}
 	for _, tt := range tests {
@@ -132,6 +112,17 @@ func TestTheGuardsNameEveryWriteToTheBucket(t *testing.T) {
 			}
 		})
 	}
+}
+
+func accountSubjects(account string) []string {
+	return []string{
+		"$JS.API.ACCOUNT.STREAM.MOVE." + account + ".KV_ingest_tokens",
+		"$JS.API.ACCOUNT.STREAM.CANCEL_MOVE." + account + ".KV_ingest_tokens",
+	}
+}
+
+func guardTargets(scope natsjs.ProbeScope, apiPrefix natsjs.APIPrefix) []natsjs.ProbeTarget {
+	return append(BucketGuards(apiPrefix), AccountGuards(scope)...)
 }
 
 func subjectsOf(targets []natsjs.ProbeTarget) []string {
@@ -150,7 +141,7 @@ func probeGuards(t *testing.T, link *natsjs.Link) (natsjs.WriteProbe, error) {
 	if err != nil {
 		t.Fatalf("ScopeOf: %v", err)
 	}
-	return natsjs.ProbeWriteDenied(ctx, link, GuardTargets(scope, natsjs.LocalAPIPrefix))
+	return natsjs.ProbeWriteDenied(ctx, link, guardTargets(scope, natsjs.LocalAPIPrefix))
 }
 
 func TestARoleWithTheRoleDenyPassesTheProbe(t *testing.T) {
@@ -163,7 +154,7 @@ func TestARoleWithTheRoleDenyPassesTheProbe(t *testing.T) {
 						Password: rolePassword,
 						Permissions: &server.Permissions{
 							Publish: &server.SubjectPermission{
-								Deny: RoleDeny(),
+								Deny: append(RoleDeny(), natsjs.LocalAPIPrefix.AnyAccount()),
 							},
 							Subscribe: &server.SubjectPermission{
 								Deny: natsjs.RoleSubDeny(),
@@ -244,24 +235,28 @@ func TestProbingAnAllowingUserLeavesTheStreamIntact(t *testing.T) {
 		nodes    int
 		replicas int
 		create   func(t *testing.T, b *bed, replicas int)
+		targets  func(natsjs.ProbeScope) []natsjs.ProbeTarget
 	}{
 		{
 			name:     "R1 on one node",
 			nodes:    singleNode,
 			replicas: singleNode,
 			create:   createOnEveryNode,
+			targets:  bucketTargets,
 		},
 		{
 			name:     "R1 in a cluster",
 			nodes:    threeNodes,
 			replicas: singleNode,
 			create:   createOnEveryNode,
+			targets:  localTargets,
 		},
 		{
 			name:     "R3 in a cluster with a spare node",
 			nodes:    spareNodes,
 			replicas: threeNodes,
 			create:   createBesideASpare,
+			targets:  localTargets,
 		},
 	}
 	for _, tt := range tests {
@@ -270,13 +265,12 @@ func TestProbingAnAllowingUserLeavesTheStreamIntact(t *testing.T) {
 			tt.create(t, b, tt.replicas)
 			registerGrants(t, b)
 			before := b.snapshot(t)
-			want := slices.Sorted(slices.Values(subjectsOf(GuardTargets(natsjs.ProbeScope{
-				Account:   "$G",
-				Clustered: tt.nodes > singleNode,
-			}, natsjs.LocalAPIPrefix))))
+			want := slices.Sorted(slices.Values(subjectsOf(tt.targets(natsjs.ProbeScope{
+				Account: "$G",
+			}))))
 
 			for run := range probeRuns {
-				if diff := cmp.Diff(want, openOnceAnswered(t, b.conn.Publish)); diff != "" {
+				if diff := cmp.Diff(want, openOnceAnswered(t, b.conn.Publish, tt.targets)); diff != "" {
 					t.Fatalf("run %d: open guards (-want +got):\n%s", run, diff)
 				}
 			}
@@ -315,10 +309,17 @@ func hostsOf(snapshot bucketSnapshot) []string {
 	return slices.Sorted(slices.Values(append([]string{snapshot.Leader}, snapshot.Replicas...)))
 }
 
-func openOnceAnswered(t *testing.T, link *natsjs.Link) []string {
+func bucketTargets(_ natsjs.ProbeScope) []natsjs.ProbeTarget {
+	return BucketGuards(natsjs.LocalAPIPrefix)
+}
+
+func localTargets(scope natsjs.ProbeScope) []natsjs.ProbeTarget {
+	return guardTargets(scope, natsjs.LocalAPIPrefix)
+}
+
+func openOnceAnswered(t *testing.T, link *natsjs.Link, targets func(natsjs.ProbeScope) []natsjs.ProbeTarget) []string {
 	t.Helper()
-	scope := scopeOf(t, link)
-	pending := GuardTargets(scope, natsjs.LocalAPIPrefix)
+	pending := targets(scopeOf(t, link))
 	var open []string
 	natsjstest.Eventually(t, "an answer to every guard", func(ctx context.Context) error {
 		probe, _ := natsjs.ProbeWriteDenied(ctx, link, pending)

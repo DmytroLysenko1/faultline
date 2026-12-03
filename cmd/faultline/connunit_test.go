@@ -28,7 +28,9 @@ const (
 	waitedFakeTime     = 61 * time.Second
 	badCredentialRuns  = 5
 	singleNATSNode     = 1
+	unknownRoleName    = "admin"
 	threeNATSNodes     = 3
+	linksPerConn       = 3
 	refusedAdvertised  = "127.0.0.1:1"
 	connectingStage    = "conn/dial"
 	stopRaceRounds     = 200
@@ -90,7 +92,7 @@ func TestNATSComingUpLateIsJoinedWithoutRestart(t *testing.T) {
 }
 
 func connOnly(cfg *natsConfig, life *lifecycle, logs *logBuffer) *stack {
-	conn, _ := connLayer(cfg, life, testLogger(logs))
+	conn, _ := connLayer(cfg, rights.ProcessorName, life, testLogger(logs))
 	return &stack{
 		layers: []layer{conn},
 	}
@@ -120,7 +122,7 @@ func TestAlternatingDialClassesWarnOncePerClass(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := &logBuffer{}
 		life := newLifecycle(testLogger(logs))
-		current, _ := connLayer(natsSetup(t, rights.IngesterName, flapping.URL), life, testLogger(logs))
+		current, _ := connLayer(natsSetup(t, rights.IngesterName, flapping.URL), rights.IngesterName, life, testLogger(logs))
 		view := newLayerSupervisor(t, logs, &current)
 		ctx, cancel := context.WithCancelCause(t.Context())
 		started := make(chan error, 1)
@@ -245,7 +247,8 @@ func TestTheConnLayerKeepsASignalDuringItsWait(t *testing.T) {
 	refused := natsjstest.RefusedURL(t)
 	synctest.Test(t, func(t *testing.T) {
 		logs := &logBuffer{}
-		current, _ := connLayer(natsSetup(t, rights.IngesterName, refused), newLifecycle(testLogger(logs)), testLogger(logs))
+		setup := natsSetup(t, rights.IngesterName, refused)
+		current, _ := connLayer(setup, rights.IngesterName, newLifecycle(testLogger(logs)), testLogger(logs))
 		view := newLayerSupervisor(t, logs, &current)
 		ctx, cancel := context.WithCancelCause(t.Context())
 		started := make(chan error, 1)
@@ -339,7 +342,7 @@ func closedLinks(closedRole int) *natsjs.Conn {
 }
 
 func TestAnyLinkClosedOutsideItsStopIsAnExit(t *testing.T) {
-	for role := range connectionsPerDial {
+	for role := range linksPerConn {
 		conn := closedLinks(role)
 		watched := &connUnit{
 			conn:     conn,
@@ -443,4 +446,19 @@ func TestTheStopReportsTheCauseOfALinkClosedBeforeIt(t *testing.T) {
 	if !errors.Is(err, errConnectionClosed) || !strings.Contains(err.Error(), instanceOf(rights.ProvisionerName)+"-feed") {
 		t.Errorf("stop = %v, want the closed feed link named", err)
 	}
+}
+
+func TestAConnUnitOfAnUnknownRoleFailsBeforeItDials(t *testing.T) {
+	logs, notify := &logBuffer{}, newFakeNotify()
+	life := newLifecycle(testLogger(logs))
+	silent := natsjstest.SilentEndpoint(t)
+	conn, _ := connLayer(natsSetup(t, rights.IngesterName, silent.URL), unknownRoleName, life, testLogger(logs))
+
+	done := launchRoleWith(t, &stack{
+		layers: []layer{conn},
+	}, notify.notify, life)
+
+	assertCode(t, <-done, exitFailure, logs)
+	assertDiff(t, "error", `unknown role "admin"`, logs.event(t, eventStartFailed)["error"])
+	assertNoLine(t, logs, eventNATSUnreachable)
 }

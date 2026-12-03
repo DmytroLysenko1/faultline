@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
@@ -28,14 +28,13 @@ const (
 	eventNATSUnreachable = "nats.unreachable"
 	eventStillWaiting    = "lifecycle.still_waiting"
 
-	connCloseBudget    = 500 * time.Millisecond
-	dialPause          = 2 * time.Second
-	waitReportPeriod   = 30 * time.Second
-	connectionsPerDial = 3
-	connectionsHeap    = mib
-	reprobeQueue       = 3
-	retryJitter        = 0.2
-	jitterSides        = 2
+	connCloseBudget  = 500 * time.Millisecond
+	dialPause        = 2 * time.Second
+	waitReportPeriod = 30 * time.Second
+	connectionsHeap  = mib
+	reprobeQueue     = 3
+	retryJitter      = 0.2
+	jitterSides      = 2
 )
 
 var errConnectionClosed = errors.New("nats connection closed outside its stop")
@@ -46,7 +45,8 @@ type phaseLog interface {
 
 type connUnit struct {
 	options     *natsjs.ConnOptions
-	apiPrefix   natsjs.APIPrefix
+	role        string
+	guards      func(natsjs.ProbeScope) []natsjs.ProbeTarget
 	phases      phaseLog
 	logger      *slog.Logger
 	clock       wallClock
@@ -59,19 +59,19 @@ type connUnit struct {
 	retryFirst  time.Duration
 }
 
-func connLayer(cfg *natsConfig, phases phaseLog, logger *slog.Logger) (layer, *connUnit) {
-	connector := newConnUnit(cfg, phases, logger)
+func connLayer(cfg *natsConfig, role string, phases phaseLog, logger *slog.Logger) (layer, *connUnit) {
+	connector := newConnUnit(cfg, role, phases, logger)
 	unitLayer := connector.asLayer()
 	return unitLayer, connector
 }
 
-func newConnUnit(cfg *natsConfig, phases phaseLog, logger *slog.Logger) *connUnit {
+func newConnUnit(cfg *natsConfig, role string, phases phaseLog, logger *slog.Logger) *connUnit {
 	reprobe := make(chan *natsjs.Link, reprobeQueue)
 	options := cfg.connOptions(logger)
 	options.Reprobe = reprobe
 	return &connUnit{
 		options:    options,
-		apiPrefix:  cfg.APIPrefix,
+		role:       role,
 		phases:     phases,
 		logger:     logger,
 		clock:      clock.System{},
@@ -106,6 +106,11 @@ func connContributions(heldWriteBuffers ...int64) []contribution {
 
 func (u *connUnit) start(ctx context.Context, sup unitSupervisor) error {
 	u.phases.transition(stateConnecting, reasonDialing)
+	guards, err := rights.RoleGuards(u.role)
+	if err != nil {
+		return err
+	}
+	u.guards = guards
 	conn, err := u.dial(ctx)
 	if err != nil {
 		return &stageError{
@@ -113,15 +118,12 @@ func (u *connUnit) start(ctx context.Context, sup unitSupervisor) error {
 			err:   err,
 		}
 	}
-	if err := requireAuth(ctx, conn, u.options); err != nil {
-		return &stageError{
-			stage: stageConnDial,
-			err:   cmp.Or(ctx.Err(), err),
-		}
-	}
 	probeCtx := u.attach(ctx, conn, sup)
-	if err := u.probeAll(ctx); err != nil {
-		return err
+	if step, err := natsjs.Admit(ctx, conn, u.options, u.guards, conn.Links()); err != nil {
+		return &stageError{
+			stage: admitStages()[step],
+			err:   err,
+		}
 	}
 	sup.spawn(componentConn, u.watch)
 	sup.spawn(componentWriteProbe, u.guardWrites(probeCtx))
@@ -270,13 +272,7 @@ func (u *connUnit) dial(ctx context.Context) (*natsjs.Conn, error) {
 }
 
 func (u *connUnit) attempt(ctx context.Context) (*natsjs.Conn, error) {
-	attemptCtx, cancel := context.WithTimeout(ctx, dialBudget(u.options))
-	defer cancel()
-	return natsjs.Dial(attemptCtx, u.options)
-}
-
-func dialBudget(options *natsjs.ConnOptions) time.Duration {
-	return connectionsPerDial * options.ConnectTimeout * time.Duration(len(options.URLs))
+	return natsjs.Dial(ctx, u.options)
 }
 
 func (u *connUnit) awaitRetry(ctx context.Context, wait *dialWait, err error) error {

@@ -1,18 +1,23 @@
 package rights_test
 
 import (
+	"errors"
 	"slices"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 )
 
 const (
-	isolatedPrefix = "$JS.TOKENS."
-	localPrefix    = "$JS.API."
-	unknownUser    = "admin"
+	isolatedPrefix  = "$JS.TOKENS."
+	localPrefix     = "$JS.API."
+	unknownUser     = "admin"
+	probedAccount   = "TEAM"
+	unscopedAccount = "zz-probe"
 )
 
 func tokenDeny() []string {
@@ -103,6 +108,8 @@ func wantUsers() []rights.User {
 				"$JS.API.STREAM.LEADER.STEPDOWN.KV_ingest_tokens",
 				"$JS.API.STREAM.CANCEL_MOVE.KV_ingest_tokens",
 				"$JS.API.ACCOUNT.>",
+				"$SYS.REQ.ACCOUNT.>",
+				"$SYS.REQ.SERVER.>",
 			},
 			APIPrefix: localPrefix,
 		},
@@ -164,5 +171,181 @@ func TestLookupFindsOnlyKnownUsers(t *testing.T) {
 				t.Errorf("Lookup(%q) (-want +got):\n%s", tt.args, diff)
 			}
 		})
+	}
+}
+
+func tokenGuards() []string {
+	return append(tokenDeny()[:10],
+		"$KV.ingest_tokens.zz-probe",
+		"$JS.API.STREAM.MSG.GET.KV_ingest_tokens",
+		"$JS.API.>",
+		"$JS.TOKENS.STREAM.MSG.GET.KV_ingest_tokens",
+		"$JS.TOKENS.>",
+	)
+}
+
+func inboxGuards() []string {
+	return []string{
+		"$JS.API.INFO",
+		">",
+		"_INBOX.>",
+		"_INBOX.zz-probe.{i}",
+		"_INBOX.zz-probe.{i}.t",
+		"{inbox}.{i}",
+	}
+}
+
+func monitorGuards() []string {
+	return []string{
+		"$SYS.REQ.ACCOUNT.PING.CONNZ",
+		"$SYS.REQ.SERVER.PING.CONNZ",
+	}
+}
+
+func roleGuards() []string {
+	return slices.Concat(tokenGuards(), accountGuards(unscopedAccount), inboxGuards(), []string{
+		"$JS.API.STREAM.CREATE.zz-probe",
+		"$JS.API.STREAM.UPDATE.zz-probe",
+		"$JS.API.STREAM.DELETE.zz-probe",
+		"$JS.API.STREAM.RESTORE.zz-probe",
+		"$JS.API.STREAM.MSG.DELETE.zz-probe",
+		"$JS.API.STREAM.PURGE.DLQ",
+		"$JS.API.CONSUMER.DELETE.DLQ.zz-probe/absent",
+		"$JS.API.STREAM.PURGE.KV_leases",
+		"$JS.API.CONSUMER.DELETE.KV_leases.zz-probe/absent",
+		"$JS.API.STREAM.PURGE.KV_checkpoint_pointers",
+		"$JS.API.CONSUMER.DELETE.KV_checkpoint_pointers.zz-probe/absent",
+	}, monitorGuards())
+}
+
+func subjectsOf(targets []natsjs.ProbeTarget) []string {
+	return lo.Map(targets, func(target natsjs.ProbeTarget, _ int) string {
+		return target.Subject
+	})
+}
+
+func TestEveryUsersGuardsProbeItsDenies(t *testing.T) {
+	tests := []struct {
+		name string
+		args func(natsjs.ProbeScope) []natsjs.ProbeTarget
+		want []string
+	}{
+		{
+			name: "the ingester",
+			args: roleGuardsOf(t, rights.IngesterName),
+			want: append(roleGuards(), "$JS.API.STREAM.PURGE.zz-probe", "$JS.API.CONSUMER.DELETE.zz-probe.zz-probe/absent"),
+		},
+		{
+			name: "the processor",
+			args: roleGuardsOf(t, rights.ProcessorName),
+			want: roleGuards(),
+		},
+		{
+			name: "the all role",
+			args: roleGuardsOf(t, rights.AllName),
+			want: roleGuards(),
+		},
+		{
+			name: "the provisioner",
+			args: rights.ProvisionerGuards,
+			want: slices.Concat(tokenGuards(), accountGuards(unscopedAccount), inboxGuards(), monitorGuards()),
+		},
+		{
+			name: "the tokens owner",
+			args: rights.TokensGuards,
+			want: slices.Concat(tokenDeny()[4:10], accountGuards(unscopedAccount), monitorGuards()),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if diff := cmp.Diff(tt.want, subjectsOf(tt.args(natsjs.ProbeScope{}))); diff != "" {
+				t.Errorf("guards (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestEveryUserProbesTheAccountAPIInACluster(t *testing.T) {
+	clustered := natsjs.ProbeScope{
+		Account: probedAccount,
+	}
+	tests := []struct {
+		name string
+		args func(natsjs.ProbeScope) []natsjs.ProbeTarget
+		want []string
+	}{
+		{
+			name: "the ingester",
+			args: roleGuardsOf(t, rights.IngesterName),
+		},
+		{
+			name: "the provisioner",
+			args: rights.ProvisionerGuards,
+		},
+		{
+			name: "the tokens owner",
+			args: rights.TokensGuards,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := lo.Without(subjectsOf(tt.args(clustered)), subjectsOf(tt.args(natsjs.ProbeScope{}))...)
+
+			if diff := cmp.Diff(accountGuards(probedAccount), got); diff != "" {
+				t.Errorf("guards added in a cluster (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestAnUnknownRoleHasNoGuards(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    string
+		wantErr error
+	}{
+		{
+			name:    "a provisioner is not a role",
+			args:    rights.ProvisionerName,
+			wantErr: rights.ErrUnknownRole,
+		},
+		{
+			name:    "an unknown name",
+			args:    unknownUser,
+			wantErr: rights.ErrUnknownRole,
+		},
+		{
+			name:    "an empty name",
+			args:    "",
+			wantErr: rights.ErrUnknownRole,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			guards, err := rights.RoleGuards(tt.args)
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if guards != nil {
+				t.Errorf("guards = %p, want none", guards)
+			}
+		})
+	}
+}
+
+func roleGuardsOf(t *testing.T, name string) func(natsjs.ProbeScope) []natsjs.ProbeTarget {
+	t.Helper()
+	guards, err := rights.RoleGuards(name)
+	if err != nil {
+		t.Fatalf("RoleGuards(%q): %v", name, err)
+	}
+	return guards
+}
+
+func accountGuards(account string) []string {
+	return []string{
+		"$JS.API.ACCOUNT.STREAM.MOVE." + account + ".KV_ingest_tokens",
+		"$JS.API.ACCOUNT.STREAM.CANCEL_MOVE." + account + ".KV_ingest_tokens",
 	}
 }

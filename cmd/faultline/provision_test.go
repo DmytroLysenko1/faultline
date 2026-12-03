@@ -206,11 +206,12 @@ func TestProvisionWithAnInboxPrefixTheCredsDoNotAllowExitsWithTwo(t *testing.T) 
 	assertDiff(t, "denials", []map[string]any{
 		{
 			"level":  "ERROR",
+			"link":   "control",
 			"prefix": "_INBOX.processor",
 			"hint": "NATS_INBOX_PREFIX is outside the sub.allow of the creds or under their sub.deny; " +
 				"take the value from the generator output",
 		},
-	}, picked(logs.all(t, "nats.inbox_prefix_denied"), "level", "prefix", "hint"))
+	}, picked(logs.all(t, "nats.inbox_prefix_denied"), "level", "link", "prefix", "hint"))
 }
 
 func TestProvisionLeavesNothingForAStrictVerify(t *testing.T) {
@@ -396,7 +397,7 @@ func startCredsRole(t *testing.T, values map[string]string) *partitionRun {
 		sig:   newFakeNotify(),
 	}
 	run.life = newLifecycle(testLogger(run.logs))
-	conn, conns := connLayer(&setup.NATS, run.life, testLogger(run.logs))
+	conn, conns := connLayer(&setup.NATS, rights.ProcessorName, run.life, testLogger(run.logs))
 	partition, unit := partitionLayer(&setup.Partition, conns, run.graph, run.life, testLogger(run.logs))
 	unit.clock = &steppingWallClock{}
 	run.unit = unit
@@ -877,7 +878,7 @@ func TestProvisionExitsTwoOnADriftAndReportsATimeoutOnlyForACallItsBudgetCut(t *
 			logs := &logBuffer{}
 			var stderr bytes.Buffer
 
-			code := provisionFailure(ctx, &stderr, testLogger(logs), timedOut(ctx, tt.args.err), "")
+			code := provisionFailure(ctx, &stderr, testLogger(logs), timedOut(ctx, tt.args.err))
 
 			got := want{
 				code:  code,
@@ -957,7 +958,7 @@ func TestAnIngesterWithCredsWaitsWithTheProvisionHint(t *testing.T) {
 	life := newLifecycle(testLogger(logs))
 	options := testJournalOptions()
 	options.Topology = setup.Partition.Streams
-	conn, conns := connLayer(&setup.NATS, life, testLogger(logs))
+	conn, conns := connLayer(&setup.NATS, rights.ProcessorName, life, testLogger(logs))
 	published, _ := journalLayer(conns, options, life, testLogger(logs))
 	done := launchRoleWith(t, &stack{
 		layers: []layer{conn, published},
@@ -984,8 +985,8 @@ func TestProvisionExitsWithOneWhenTheProbeCannotAnswer(t *testing.T) {
 	logs := &logBuffer{}
 	var stderr bytes.Buffer
 
-	err = checkProvisioner(t.Context(), conn)
-	code := provisionFailure(t.Context(), &stderr, testLogger(logs), err, "")
+	err = natsjs.CheckStreamCreate(t.Context(), conn.Control)
+	code := provisionFailure(t.Context(), &stderr, testLogger(logs), err)
 
 	if code != unknownExit {
 		t.Errorf("exit = %d, want %d for a probe that got no answer: %v", code, unknownExit, err)

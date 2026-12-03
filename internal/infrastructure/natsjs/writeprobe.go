@@ -50,21 +50,24 @@ const (
 const ProbeBudget = 2 * time.Second
 
 const (
-	userInfoSubject    = "$SYS.REQ.USER.INFO"
-	probeName          = "zz-probe"
-	publishViolation   = `for Publish to "`
-	subscribeViolation = `for Subscription to "`
-	defaultInboxPrefix = "_INBOX"
-	violationSubjectAt = `"`
-	subjectSeparator   = "."
+	userInfoSubject     = "$SYS.REQ.USER.INFO"
+	probeName           = "zz-probe"
+	publishViolation    = `for Publish to "`
+	subscribeViolation  = `for Subscription to "`
+	defaultInboxPrefix  = "_INBOX"
+	violationSubjectAt  = `"`
+	subjectSeparator    = "."
+	probeWrites         = "probe writes"
+	probeStreamCreation = "probe stream creation"
 )
 
 var (
-	ErrWriteNotDenied    = errors.New("write to a guarded stream is not denied")
-	ErrInboxPrefixDenied = errors.New("the user may not subscribe to its own inbox prefix")
-	ErrProbeScope        = errors.New("probe scope")
-	errProbeUnresolved   = errors.New("write probe unresolved")
-	errProbeBusy         = errors.New("a write probe is already running on this link")
+	ErrWriteNotDenied     = errors.New("write to a guarded stream is not denied")
+	ErrInboxPrefixDenied  = errors.New("the user may not subscribe to its own inbox prefix")
+	ErrProbeScope         = errors.New("probe scope")
+	ErrStreamCreateDenied = errors.New("these creds cannot create streams")
+	errProbeUnresolved    = errors.New("write probe unresolved")
+	errProbeBusy          = errors.New("a write probe is already running on this link")
 )
 
 type ProbeTarget struct {
@@ -127,8 +130,7 @@ func streamGuardBodies() map[StreamOp][]byte {
 }
 
 type ProbeScope struct {
-	Account   string
-	Clustered bool
+	Account string
 }
 
 func StreamGuards(stream string, ops []StreamOp) []ProbeTarget {
@@ -143,6 +145,7 @@ func StreamCreateGuard(_ ProbeScope) []ProbeTarget {
 }
 
 func AccountGuards(account, stream string) []ProbeTarget {
+	account = cmp.Or(account, probeName)
 	return []ProbeTarget{
 		PublishGuard(LocalAPIPrefix.accountMove(account, stream), []byte(`{"server":"zz-probe-absent"}`), nil),
 		PublishGuard(LocalAPIPrefix.accountCancelMove(account, stream), []byte(`{}`), nil),
@@ -173,17 +176,16 @@ func ScopeOf(ctx context.Context, link *Link) (ProbeScope, error) {
 	if link.NATS.ConnectedClusterName() == "" {
 		return ProbeScope{}, nil
 	}
-	reply, err := link.NATS.RequestWithContext(ctx, userInfoSubject, nil)
+	data, err := requestUserInfo(ctx, link)
 	if err != nil {
-		return ProbeScope{}, fmt.Errorf("request %s: %w", userInfoSubject, cmp.Or(link.Violations.inboxDenial(), err))
+		return ProbeScope{}, err
 	}
-	account, err := accountOf(reply.Data)
+	account, err := accountOf(data)
 	if err != nil {
 		return ProbeScope{}, err
 	}
 	return ProbeScope{
-		Account:   account,
-		Clustered: true,
+		Account: account,
 	}, nil
 }
 
@@ -204,12 +206,75 @@ type WriteProbe struct {
 }
 
 func ProbeLink(ctx context.Context, link *Link, guards func(ProbeScope) []ProbeTarget) (WriteProbe, error) {
-	scope, err := ScopeOf(ctx, link)
+	budget, cancel := context.WithTimeout(ctx, ProbeBudget)
+	defer cancel()
+	scope, err := ScopeOf(budget, link)
 	if err != nil {
 		link.record(WriteProbe{}, err)
 		return WriteProbe{}, fmt.Errorf("%w: %w", ErrProbeScope, err)
 	}
-	return ProbeWriteDenied(ctx, link, guards(scope))
+	return ProbeWriteDenied(budget, link, guards(scope))
+}
+
+type WriteProbeError struct {
+	Link       string
+	Probe      string
+	Prefix     string
+	Open       []string
+	Unresolved []string
+	Err        error
+}
+
+func (e *WriteProbeError) Error() string {
+	return "link " + e.Link + ": " + e.Probe + e.findings() + ": " + e.Err.Error()
+}
+
+func (e *WriteProbeError) Unwrap() error {
+	return e.Err
+}
+
+func (e *WriteProbeError) findings() string {
+	findings := ""
+	if len(e.Open) > 0 {
+		findings += fmt.Sprintf(", open %v", e.Open)
+	}
+	if len(e.Unresolved) > 0 {
+		findings += fmt.Sprintf(", unresolved %v", e.Unresolved)
+	}
+	return findings
+}
+
+func CheckDenied(ctx context.Context, link *Link, guards func(ProbeScope) []ProbeTarget) error {
+	probe, err := ProbeLink(ctx, link, guards)
+	if err == nil {
+		return nil
+	}
+	return probeFailure(ctx, link, probeWrites, probe, err)
+}
+
+func CheckStreamCreate(ctx context.Context, link *Link) error {
+	probe, err := ProbeLink(ctx, link, StreamCreateGuard)
+	if errors.Is(err, ErrWriteNotDenied) {
+		return nil
+	}
+	if err == nil {
+		return ErrStreamCreateDenied
+	}
+	return probeFailure(ctx, link, probeStreamCreation, probe, err)
+}
+
+func probeFailure(ctx context.Context, link *Link, name string, probe WriteProbe, err error) error {
+	if ctx.Err() != nil {
+		return fmt.Errorf("%s: %w", name, ctx.Err())
+	}
+	return &WriteProbeError{
+		Link:       link.Role,
+		Probe:      name,
+		Prefix:     link.NATS.Opts.InboxPrefix,
+		Open:       probe.Open,
+		Unresolved: probe.Unresolved,
+		Err:        err,
+	}
 }
 
 func ProbeWriteDenied(ctx context.Context, link *Link, targets []ProbeTarget) (WriteProbe, error) {
@@ -274,10 +339,11 @@ type probeProgress struct {
 }
 
 type writeProbe struct {
-	plan       probePlan
-	progress   probeProgress
-	conn       *nats.Conn
-	violations *Violations
+	plan        probePlan
+	progress    probeProgress
+	conn        *nats.Conn
+	violations  *Violations
+	inboxDenied error
 }
 
 func (run *writeProbe) fire(i int) error {
@@ -475,6 +541,7 @@ func (v *Violations) deny(key probeKey) bool {
 	}
 	v.inboxDenied = ErrInboxPrefixDenied
 	if v.run != nil {
+		v.run.inboxDenied = ErrInboxPrefixDenied
 		v.run.progress.stop()
 	}
 	return true
@@ -536,12 +603,12 @@ func (run *writeProbe) delivered(msg *nats.Msg) {
 func (run *writeProbe) await(ctx context.Context) (WriteProbe, error) {
 	subscription, err := run.conn.Subscribe(run.plan.replies(), run.delivered)
 	if err != nil {
-		return run.end(), fmt.Errorf("subscribe %s: %w", run.plan.inbox, err)
+		probe, denied := run.end()
+		return probe, errors.Join(fmt.Errorf("subscribe %s: %w", run.plan.inbox, err), denied)
 	}
 	sent := run.send(ctx)
-	probe := run.end()
-	sent = errors.Join(sent, run.violations.inboxDenial())
-	return probe, errors.Join(sent, unsubscribeAll(append(run.progress.watches, subscription)))
+	probe, denied := run.end()
+	return probe, errors.Join(sent, denied, unsubscribeAll(append(run.progress.watches, subscription)))
 }
 
 func unsubscribeAll(watches []*nats.Subscription) error {
@@ -578,16 +645,19 @@ func (run *writeProbe) wait(ctx context.Context) error {
 	return fmt.Errorf("wait for the probe: %w", ctx.Err())
 }
 
-func (run *writeProbe) end() WriteProbe {
+func (run *writeProbe) end() (WriteProbe, error) {
 	run.violations.lock.Lock()
 	defer run.violations.lock.Unlock()
 	if run.violations.run == run {
 		run.violations.run = nil
 	}
+	if run.inboxDenied != nil {
+		return WriteProbe{}, run.inboxDenied
+	}
 	return WriteProbe{
 		Open:       run.subjectsWhere(run.violating),
 		Unresolved: run.subjectsWhere(run.undecided),
-	}
+	}, nil
 }
 
 func (run *writeProbe) violating(i int) bool {

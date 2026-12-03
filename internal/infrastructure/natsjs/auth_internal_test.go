@@ -389,11 +389,11 @@ func TestAFailedUserInfoRequestNamesADeniedInbox(t *testing.T) {
 		wantErr error
 	}{
 		{
-			name: "a denied inbox is the reason",
+			name: "a denied inbox stays next to the request error",
 			args: args{
 				denied: true,
 			},
-			want:    "request $SYS.REQ.USER.INFO: " + ErrInboxPrefixDenied.Error(),
+			want:    "request $SYS.REQ.USER.INFO: " + context.Canceled.Error() + "\n" + ErrInboxPrefixDenied.Error(),
 			wantErr: ErrInboxPrefixDenied,
 		},
 		{
@@ -421,8 +421,8 @@ func TestAFailedUserInfoRequestNamesADeniedInbox(t *testing.T) {
 				Violations: violations,
 			})
 
-			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("userOf = %v, want %v", err, tt.wantErr)
+			if !errors.Is(err, tt.wantErr) || !errors.Is(err, context.Canceled) {
+				t.Fatalf("userOf = %v, want %v and %v", err, tt.wantErr, context.Canceled)
 			}
 			if diff := cmp.Diff(tt.want, err.Error()); diff != "" {
 				t.Errorf("userOf (-want +got):\n%s", diff)

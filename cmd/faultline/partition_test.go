@@ -101,7 +101,7 @@ func launchPartition(t *testing.T, cfg *partitionConfig, urls ...string) *partit
 		sig:   newFakeNotify(),
 	}
 	run.life = newLifecycle(testLogger(run.logs))
-	conn, conns := connLayer(natsSetup(t, rights.ProcessorName, urls...), run.life, testLogger(run.logs))
+	conn, conns := connLayer(natsSetup(t, rights.ProcessorName, urls...), rights.ProcessorName, run.life, testLogger(run.logs))
 	partition, unit := partitionLayer(cfg, conns, run.graph, run.life, testLogger(run.logs))
 	run.unit = unit
 	run.role = &stack{
@@ -594,7 +594,12 @@ func dropEverySubject(proxy *natsjstest.Proxy, part string) <-chan struct{} {
 }
 
 func touchesBeyondVerify(frame *natsjstest.Frame, part string) bool {
-	return strings.Contains(frame.Subject, part) && !strings.HasPrefix(frame.Subject, streamInfoPrefix)
+	verifies := strings.HasPrefix(frame.Subject, streamInfoPrefix)
+	return strings.Contains(frame.Subject, part) && !verifies && !writeProbeFrame(frame)
+}
+
+func writeProbeFrame(frame *natsjstest.Frame) bool {
+	return strings.HasPrefix(frame.Subject, purgeSubjectPrefix) || strings.HasSuffix(frame.Subject, writeProbeConsumer)
 }
 
 func TestARestoreThatOutlivesItsBudgetFailsWithTheBudgetCause(t *testing.T) {
@@ -758,7 +763,8 @@ func TestAnAbandonedPartitionStopToleratesTheClosedConnection(t *testing.T) {
 	}
 	events := &eventLog{}
 	run.life = newLifecycle(testLogger(run.logs))
-	conn, conns := connLayer(natsSetup(t, rights.ProcessorName, cluster.URLs()...), run.life, testLogger(run.logs))
+	setup := natsSetup(t, rights.ProcessorName, cluster.URLs()...)
+	conn, conns := connLayer(setup, rights.ProcessorName, run.life, testLogger(run.logs))
 	source := recordedSever{
 		severableConns: conns,
 		events:         events,

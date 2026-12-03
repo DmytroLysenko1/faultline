@@ -21,7 +21,6 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/tokenadmin"
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
@@ -889,12 +888,6 @@ func TestEveryTokenFailureNamesItsNextStep(t *testing.T) {
 			name: "an unknown id",
 			args: tokenadmin.ErrUnknownToken,
 			want: "faultline tokens: unknown or already revoked ingest token id\ncheck faultline tokens list\n",
-		},
-		{
-			name: "a server whose max_payload no role accepts",
-			args: natsjs.ErrPayloadLimit,
-			want: "faultline tokens: nats max_payload is below the journal record limit\n" +
-				"raise max_payload on the NATS server: tokens refuses a server that every faultline role refuses\n",
 		},
 		{
 			name: "anything else",

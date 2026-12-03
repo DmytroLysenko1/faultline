@@ -20,6 +20,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
@@ -206,12 +207,9 @@ func issueTenant(lookup lookupFunc, request *tokensRequest, flagged bool) error 
 }
 
 func runTokens(ctx context.Context, request *tokensRequest, action tokensAction, out *tokenOutput) error {
-	options := request.nats.connOptions(roleLogger(out.stderr, slog.LevelWarn))
-	dialCtx, cancel := context.WithTimeout(ctx, dialBudget(options))
-	defer cancel()
-	conn, err := natsjs.Dial(dialCtx, options)
+	conn, err := natsjs.DialChecked(ctx, request.nats.connOptions(roleLogger(out.stderr, slog.LevelWarn)), rights.TokensGuards)
 	if err != nil {
-		return fmt.Errorf("connect to NATS: %w", err)
+		return err
 	}
 	actionErr := action.run(ctx, conn, request, out)
 	return errors.Join(actionErr, closeTokens(ctx, conn, out))

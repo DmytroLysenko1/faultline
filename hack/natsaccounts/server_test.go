@@ -94,10 +94,13 @@ func TestTheGeneratedAccountsHoldOnAServer(t *testing.T) {
 
 			for _, role := range rights.Roles() {
 				conn := dialAs(t, cluster, dir, role)
-				assertEveryGuardDenied(t, role, conn)
+				assertEveryGuardDenied(t, role, allLinks(conn), roleGuards(t, role))
 				assertTheGrantIsRead(t, role, conn)
 			}
-			assertTheProvisionerCreates(t, dialAs(t, cluster, dir, rights.ProvisionerName), nodes)
+			provisioner := dialAs(t, cluster, dir, rights.ProvisionerName)
+			assertEveryGuardDenied(t, rights.ProvisionerName, []*natsjs.Link{provisioner.Control}, rights.ProvisionerGuards)
+			assertEveryGuardDenied(t, rights.TokensName, []*natsjs.Link{home.Control}, rights.TokensGuards)
+			assertTheProvisionerCreates(t, provisioner, nodes)
 		})
 	}
 }
@@ -117,15 +120,29 @@ func registerGrant(t *testing.T, home *natsjs.Conn) {
 	}
 }
 
-func guards(scope natsjs.ProbeScope) []natsjs.ProbeTarget {
-	return tokens.RoleGuards(scope, tokens.IsolatedAPIPrefix)
+func roleGuards(t *testing.T, role string) func(natsjs.ProbeScope) []natsjs.ProbeTarget {
+	t.Helper()
+	guards, err := rights.RoleGuards(role)
+	if err != nil {
+		t.Fatalf("RoleGuards(%q): %v", role, err)
+	}
+	return guards
 }
 
-func assertEveryGuardDenied(t *testing.T, role string, conn *natsjs.Conn) {
+func allLinks(conn *natsjs.Conn) []*natsjs.Link {
+	return []*natsjs.Link{conn.Publish, conn.Feed, conn.Control}
+}
+
+func assertEveryGuardDenied(
+	t *testing.T,
+	user string,
+	links []*natsjs.Link,
+	guards func(natsjs.ProbeScope) []natsjs.ProbeTarget,
+) {
 	t.Helper()
-	for _, link := range []*natsjs.Link{conn.Publish, conn.Feed, conn.Control} {
+	for _, link := range links {
 		var last natsjs.WriteProbe
-		natsjstest.Eventually(t, role+" denied every guard", func(ctx context.Context) error {
+		natsjstest.Eventually(t, user+" denied every guard", func(ctx context.Context) error {
 			probe, err := natsjs.ProbeLink(ctx, link, guards)
 			last = probe
 			if err != nil || len(probe.Open)+len(probe.Unresolved) > 0 {
@@ -134,7 +151,7 @@ func assertEveryGuardDenied(t *testing.T, role string, conn *natsjs.Conn) {
 			return nil
 		})
 		if diff := cmp.Diff(natsjs.WriteProbe{}, last); diff != "" {
-			t.Errorf("%s probe (-want +got):\n%s", role, diff)
+			t.Errorf("%s probe (-want +got):\n%s", user, diff)
 		}
 	}
 }

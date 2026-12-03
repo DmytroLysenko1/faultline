@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -227,7 +228,7 @@ func TestARestoreFailureNamesItsHint(t *testing.T) {
 				stage: "p0",
 			})
 			got := map[string]any{}
-			for _, attr := range outcome.attrs {
+			for _, attr := range slices.Concat(outcome.attrs, hintAttrs(outcome.hint)) {
 				got[attr.Key] = attr.Value.String()
 			}
 			assertDiff(t, "event", eventRestoreFailed, outcome.event)

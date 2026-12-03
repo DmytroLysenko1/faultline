@@ -86,7 +86,7 @@ func TestAStreamNoteIsAWarningNotAWait(t *testing.T) {
 	life := newLifecycle(testLogger(logs))
 	options := testJournalOptions()
 	options.Topology.MaxBytesPerPartition = 2 * testStreamBytes
-	conn, conns := connLayer(natsSetup(t, rights.IngesterName, cluster.URLs()...), life, testLogger(logs))
+	conn, conns := connLayer(natsSetup(t, rights.IngesterName, cluster.URLs()...), rights.IngesterName, life, testLogger(logs))
 	published, _ := journalLayer(conns, options, life, testLogger(logs))
 	notify := newFakeNotify()
 	done := launchRoleWith(t, &stack{

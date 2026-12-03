@@ -1,6 +1,8 @@
 package rights
 
 import (
+	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/samber/lo"
@@ -17,7 +19,11 @@ const (
 	AllName         = "all"
 	ProvisionerName = "provisioner"
 	TokensName      = "tokens"
+
+	appAPIPrefix = tokens.IsolatedAPIPrefix
 )
+
+var ErrUnknownRole = errors.New("unknown role")
 
 type User struct {
 	Name           string
@@ -25,6 +31,11 @@ type User struct {
 	SubscribeAllow []string
 	SubscribeDeny  []string
 	APIPrefix      natsjs.APIPrefix
+}
+
+type denial struct {
+	subjects []string
+	guards   func(natsjs.ProbeScope) []natsjs.ProbeTarget
 }
 
 func Roles() []string {
@@ -36,8 +47,9 @@ func Roles() []string {
 }
 
 func Users() []User {
+	denials := roleDenials()
 	return append(lo.Map(Roles(), func(name string, _ int) User {
-		return Role(name)
+		return appUser(name, denials[name])
 	}), Provisioner(), TokensOwner())
 }
 
@@ -52,40 +64,119 @@ func Lookup(name string) (User, bool) {
 	return users[at], true
 }
 
-func Role(name string) User {
-	deny := slices.Concat(
-		tokens.RoleDeny(),
-		[]string{natsjs.InboxDeny},
-		natsjs.StreamWriteDeny(),
-		natsjs.StreamDestroyDeny(lease.Bucket, checkpoint.PointerBucket),
-		natsjs.MonitorDeny(),
-	)
-	if name == IngesterName {
-		deny = append(deny, natsjs.PublishOnlyDeny()...)
-	}
+func appUser(name string, denials []denial) User {
 	return User{
 		Name:           name,
-		PublishDeny:    deny,
+		PublishDeny:    subjectsOf(denials),
 		SubscribeAllow: natsjs.RoleSubAllow(name),
-		SubscribeDeny:  natsjs.RoleSubDeny(tokens.IsolatedAPIPrefix),
-		APIPrefix:      tokens.IsolatedAPIPrefix,
+		SubscribeDeny:  natsjs.RoleSubDeny(appAPIPrefix),
+		APIPrefix:      appAPIPrefix,
 	}
 }
 
-func Provisioner() User {
-	return User{
-		Name:           ProvisionerName,
-		PublishDeny:    slices.Concat(tokens.RoleDeny(), []string{natsjs.InboxDeny}, natsjs.MonitorDeny()),
-		SubscribeAllow: natsjs.RoleSubAllow(ProvisionerName),
-		SubscribeDeny:  natsjs.RoleSubDeny(tokens.IsolatedAPIPrefix),
-		APIPrefix:      tokens.IsolatedAPIPrefix,
+func RoleGuards(name string) (func(natsjs.ProbeScope) []natsjs.ProbeTarget, error) {
+	denials, found := roleDenials()[name]
+	if !found {
+		return nil, fmt.Errorf("%w %q", ErrUnknownRole, name)
 	}
+	return guardsOf(denials), nil
+}
+
+func Provisioner() User {
+	return appUser(ProvisionerName, provisionerDenials())
+}
+
+func ProvisionerGuards(scope natsjs.ProbeScope) []natsjs.ProbeTarget {
+	return guardsOf(provisionerDenials())(scope)
 }
 
 func TokensOwner() User {
 	return User{
 		Name:        TokensName,
-		PublishDeny: tokens.CommandDeny(),
+		PublishDeny: subjectsOf(tokensDenials()),
 		APIPrefix:   natsjs.LocalAPIPrefix,
+	}
+}
+
+func TokensGuards(scope natsjs.ProbeScope) []natsjs.ProbeTarget {
+	return guardsOf(tokensDenials())(scope)
+}
+
+func roleDenials() map[string][]denial {
+	shared := []denial{
+		tokenRoleDenial(),
+		accountDenial(),
+		inboxDenial(),
+		paired(natsjs.StreamWriteDeny(), natsjs.StreamWriteGuards),
+		destroyDenial(),
+		monitorDenial(),
+	}
+	return map[string][]denial{
+		IngesterName:  slices.Concat(shared, []denial{paired(natsjs.PublishOnlyDeny(), natsjs.PublishOnlyGuards)}),
+		ProcessorName: shared,
+		AllName:       shared,
+	}
+}
+
+func provisionerDenials() []denial {
+	return []denial{
+		tokenRoleDenial(),
+		accountDenial(),
+		inboxDenial(),
+		monitorDenial(),
+	}
+}
+
+func tokensDenials() []denial {
+	return []denial{
+		paired(tokens.CommandDeny(), tokens.CommandGuards),
+		accountDenial(),
+		monitorDenial(),
+	}
+}
+
+func tokenRoleDenial() denial {
+	return paired(tokens.RoleDeny(), func(natsjs.ProbeScope) []natsjs.ProbeTarget {
+		return tokens.BucketGuards(appAPIPrefix)
+	})
+}
+
+func accountDenial() denial {
+	return paired([]string{natsjs.LocalAPIPrefix.AnyAccount()}, tokens.AccountGuards)
+}
+
+func inboxDenial() denial {
+	return paired([]string{natsjs.InboxDeny}, natsjs.InboxGuards)
+}
+
+func monitorDenial() denial {
+	return paired(natsjs.MonitorDeny(), natsjs.MonitorGuards)
+}
+
+func destroyDenial() denial {
+	buckets := []string{lease.Bucket, checkpoint.PointerBucket}
+	return paired(natsjs.StreamDestroyDeny(buckets...), func(natsjs.ProbeScope) []natsjs.ProbeTarget {
+		return natsjs.DestroyGuards(buckets...)
+	})
+}
+
+func paired(subjects []string, guards func(natsjs.ProbeScope) []natsjs.ProbeTarget) denial {
+	return denial{
+		subjects: subjects,
+		guards:   guards,
+	}
+}
+
+func subjectsOf(denials []denial) []string {
+	return lo.FlatMap(denials, func(row denial, _ int) []string {
+		return row.subjects
+	})
+}
+
+func guardsOf(denials []denial) func(natsjs.ProbeScope) []natsjs.ProbeTarget {
+	return func(scope natsjs.ProbeScope) []natsjs.ProbeTarget {
+		return lo.FlatMap(denials, func(row denial, _ int) []natsjs.ProbeTarget {
+			return row.guards(scope)
+		})
 	}
 }
