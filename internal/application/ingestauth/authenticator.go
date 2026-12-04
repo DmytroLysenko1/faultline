@@ -67,8 +67,8 @@ type Stats struct {
 }
 
 type Authenticator struct {
-	directory       tokenDirectory
 	clock           clock
+	directory       tokenDirectory
 	policy          Policy
 	accepted        atomic.Uint64
 	rejected        [reasonCount]atomic.Uint64
@@ -83,8 +83,8 @@ func NewAuthenticator(directory tokenDirectory, clock clock, policy Policy) (*Au
 		return nil, err
 	}
 	return &Authenticator{
-		directory: directory,
 		clock:     clock,
+		directory: directory,
 		policy:    policy,
 	}, nil
 }

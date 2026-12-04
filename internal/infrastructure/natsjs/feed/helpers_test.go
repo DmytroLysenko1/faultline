@@ -21,8 +21,10 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
@@ -33,8 +35,6 @@ const (
 	streamBytes     = 1 << 30
 	duplicateWindow = 2 * time.Minute
 	connectTimeout  = 2 * time.Second
-	drainTimeout    = 500 * time.Millisecond
-	closeTimeout    = 5 * time.Second
 	stopTimeout     = 30 * time.Second
 	publishAttempt  = 2 * time.Second
 	publishAttempts = 30
@@ -107,29 +107,15 @@ type live struct {
 func startLive(t testing.TB, nodes, replicas int) *live {
 	t.Helper()
 	cluster := natsjstest.Start(t, nodes)
-	conn, err := natsjs.Dial(t.Context(), &natsjs.ConnOptions{
+	conn := natsunittest.Dial(t, &natsjs.ConnOptions{
 		URLs:           cluster.URLs(),
 		Name:           t.Name(),
 		ConnectTimeout: connectTimeout,
-		DrainTimeout:   drainTimeout,
 		Clock:          clock.System{},
 	})
-	if err != nil {
-		t.Fatalf("Dial: %v", err)
-	}
-	t.Cleanup(func() { closeConn(t, conn) })
 	l := &live{cluster: cluster, conn: conn, raw: rawJetStream(t, cluster), topology: topologyOf(replicas)}
 	l.ensure(t)
 	return l
-}
-
-func closeConn(t testing.TB, conn *natsjs.Conn) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), closeTimeout)
-	defer cancel()
-	if err := conn.Close(ctx); err != nil {
-		t.Errorf("Close: %v", err)
-	}
 }
 
 func rawJetStream(t testing.TB, cluster *natsjstest.Cluster) jetstream.JetStream {
@@ -406,32 +392,17 @@ func (l *live) editDeadLetters(t testing.TB, edit func(config *jetstream.StreamC
 
 func settled(t testing.TB, what string, condition func() bool) {
 	t.Helper()
-	ticker := time.NewTicker(settleEvery)
-	defer ticker.Stop()
-	timeout := time.NewTimer(settleWithin)
-	defer timeout.Stop()
-	for !condition() {
-		select {
-		case <-ticker.C:
-		case <-timeout.C:
-			t.Fatalf("%s not within %s", what, settleWithin)
-		}
-	}
+	waittest.EventuallyEvery(t, what, settleWithin, settleEvery, condition)
 }
 
 func (l *live) redial(t testing.TB) *natsjs.Conn {
 	t.Helper()
-	conn, err := natsjs.Dial(t.Context(), &natsjs.ConnOptions{
+	conn := natsunittest.Dial(t, &natsjs.ConnOptions{
 		URLs:           l.cluster.URLs(),
 		Name:           t.Name(),
 		ConnectTimeout: connectTimeout,
-		DrainTimeout:   drainTimeout,
 		Clock:          clock.System{},
 	})
-	if err != nil {
-		t.Fatalf("Dial: %v", err)
-	}
-	t.Cleanup(func() { closeConn(t, conn) })
 	l.raw = rawJetStream(t, l.cluster)
 	return conn
 }

@@ -3,6 +3,7 @@ package clocktest_test
 import (
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -79,5 +80,40 @@ func TestAManualClockIsSafeToMoveWhileItIsRead(t *testing.T) {
 	readers.Wait()
 	if diff := cmp.Diff(epoch.Add(100*step), manual.Now()); diff != "" {
 		t.Errorf("final reading mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestAShiftedClockReadsTheWallClockPlusItsShiftAndSteps(t *testing.T) {
+	tests := []struct {
+		name string
+		args time.Duration
+		want []time.Duration
+	}{
+		{
+			name: "no step",
+			args: 0,
+			want: []time.Duration{0, 0, time.Hour, time.Hour},
+		},
+		{
+			name: "one step per reading",
+			args: step,
+			want: []time.Duration{step, 2 * step, time.Hour + step, time.Hour + 2*step},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				wall := time.Now()
+				shifted := &clocktest.Shifted{
+					Step: tt.args,
+				}
+				got := []time.Duration{shifted.Now().Sub(wall), shifted.Now().Sub(wall)}
+				shifted.Shift(time.Hour)
+				got = append(got, shifted.Now().Sub(wall), shifted.Now().Sub(wall))
+				if diff := cmp.Diff(tt.want, got); diff != "" {
+					t.Errorf("readings past the wall clock mismatch (-want +got):\n%s", diff)
+				}
+			})
+		})
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 )
@@ -404,7 +405,11 @@ func TestASpaceSweepEndsAtAForeignOrLaterPointerAndRemovesNothing(t *testing.T) 
 		args    uint64
 		wantErr error
 	}{
-		{name: "a later epoch holds the pointer", args: testEpoch + 1, wantErr: processing.ErrLeaseLost},
+		{
+			name:    "a later epoch holds the pointer",
+			args:    testEpoch + 1,
+			wantErr: ownership.ErrLeaseLost,
+		},
 		{name: "an earlier epoch wrote the pointer", args: testEpoch - 1, wantErr: processing.ErrCheckpointRefused},
 	}
 	for _, tt := range tests {
@@ -456,11 +461,11 @@ func TestACloseDuringTheStakeSweepIsNoSweepFailure(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), stopWithin)
 	defer cancel()
-	w.store.Close(ctx)
+	w.store.shut(ctx)
 	if err := <-staked; err != nil {
 		t.Errorf("Stake = %v, want the stake standing: only its sweep was cut", err)
 	}
-	if err := w.store.Wait(ctx); err != nil {
+	if err := w.store.awaitStop(ctx); err != nil {
 		t.Fatalf("Wait: %v", err)
 	}
 

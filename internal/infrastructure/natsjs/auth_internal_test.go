@@ -160,7 +160,6 @@ func TestAStrippedDialIsARefusalOnlyAfterTheServerIsReached(t *testing.T) {
 	options := &ConnOptions{
 		Name:           "stripped-dial-test",
 		ConnectTimeout: dialWithin,
-		DrainTimeout:   dialWithin,
 		TLSCAFile:      authority.CAFile,
 		TLSCertFile:    role.CertFile,
 		TLSKeyFile:     role.KeyFile,
@@ -582,7 +581,6 @@ func TestALostVerdictIsReadByACertlessProbe(t *testing.T) {
 	options := &ConnOptions{
 		Name:           "lost-verdict-test",
 		ConnectTimeout: dialWithin,
-		DrainTimeout:   dialWithin,
 		TLSCAFile:      authority.CAFile,
 		Identity: Identity{
 			CertificateNames: []string{certSubject},

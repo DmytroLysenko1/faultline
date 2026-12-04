@@ -11,21 +11,19 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
 	connectTimeout   = 2 * time.Second
-	drainTimeout     = 500 * time.Millisecond
-	closeTimeout     = 5 * time.Second
+	dialDeadline     = 500 * time.Millisecond
 	publishBudget    = 2 * time.Second
 	singleNode       = 1
 	threeNodes       = 3
 	secondVersion    = 2
 	onePartition     = 1
 	smallRecordBytes = 64
-	eventuallyWithin = 5 * time.Second
-	eventuallyPoll   = 10 * time.Millisecond
 )
 
 func TestMain(m *testing.M) {
@@ -39,7 +37,6 @@ func optionsFor(urls []string) *natsjs.ConnOptions {
 		URLs:           urls,
 		Name:           connName,
 		ConnectTimeout: connectTimeout,
-		DrainTimeout:   drainTimeout,
 		Clock:          clock.System{},
 	}
 }
@@ -51,21 +48,7 @@ func dial(t *testing.T, cluster *natsjstest.Cluster) *natsjs.Conn {
 
 func dialURLs(t *testing.T, urls []string) *natsjs.Conn {
 	t.Helper()
-	conn, err := natsjs.Dial(t.Context(), optionsFor(urls))
-	if err != nil {
-		t.Fatalf("Dial: %v", err)
-	}
-	t.Cleanup(func() { closeConn(t, conn) })
-	return conn
-}
-
-func closeConn(t *testing.T, conn *natsjs.Conn) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), closeTimeout)
-	defer cancel()
-	if err := conn.Close(ctx); err != nil {
-		t.Errorf("Close: %v", err)
-	}
+	return natsunittest.Dial(t, optionsFor(urls))
 }
 
 func rawConn(t *testing.T, cluster *natsjstest.Cluster) *nats.Conn {
@@ -115,19 +98,4 @@ func publishOnce(t *testing.T, publisher *natsjs.Publisher, partition uint16, da
 	ctx, cancel := context.WithTimeout(t.Context(), publishBudget)
 	defer cancel()
 	return publisher.Publish(ctx, partition, data, msgID)
-}
-
-func eventually(t *testing.T, what string, condition func() bool) {
-	t.Helper()
-	ticker := time.NewTicker(eventuallyPoll)
-	defer ticker.Stop()
-	deadline := time.NewTimer(eventuallyWithin)
-	defer deadline.Stop()
-	for !condition() {
-		select {
-		case <-ticker.C:
-		case <-deadline.C:
-			t.Fatalf("%s: not within %s", what, eventuallyWithin)
-		}
-	}
 }

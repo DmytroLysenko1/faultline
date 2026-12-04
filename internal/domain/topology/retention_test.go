@@ -14,12 +14,12 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
 	retainedPairs    = 2_000
 	retainedNameSize = 256
-	retainedPolls    = 50
 	retainedPause    = 10 * time.Millisecond
 )
 
@@ -40,15 +40,9 @@ func TestApplyDoesNotKeepAReleasedBatchAlive(t *testing.T) {
 	builder.Apply(receivedAt(t, start.Add(time.Second), spans...))
 	builder.Apply(receivedAt(t, start.Add(2*time.Second), timedPair(t, 0, "frontend", "cart", start, false)...))
 	builder.Apply(batch.Heartbeat(start.Add(redFlushAhead)))
-	for range retainedPolls {
+	waittest.EventuallyEvery(t, "every operation name freed", waittest.Within, retainedPause, func() bool {
 		runtime.GC()
-		if freed.Load() == retainedPairs {
-			break
-		}
-		time.Sleep(retainedPause)
-	}
+		return freed.Load() == retainedPairs
+	})
 	runtime.KeepAlive(builder)
-	if got := freed.Load(); got != retainedPairs {
-		t.Errorf("%d of %d operation names were freed after their windows closed", got, retainedPairs)
-	}
 }

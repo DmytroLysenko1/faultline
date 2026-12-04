@@ -63,7 +63,7 @@ func TestRestoreContinuesFromTheCommittedCheckpoint(t *testing.T) {
 	if !bytes.Equal(rewritten.Bytes(), store.LatestBytes(partition)) {
 		t.Error("the restored builder is not the state that was checkpointed")
 	}
-	if got := processingtest.TotalCalls(restored.Builder.Snapshot()); got != tenBatches*callsPerBatch {
+	if got := restored.Builder.Snapshot().CallsTotal(); got != tenBatches*callsPerBatch {
 		t.Errorf("restored %d calls, want %d", got, tenBatches*callsPerBatch)
 	}
 	if got := store.OpenReaders(); got != 0 {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 )
 
 type partitionLease interface {
@@ -157,7 +158,15 @@ func (s *Store) release() {
 	<-s.reading
 }
 
-func (s *Store) Close(ctx context.Context) {
+func (s *Store) Close(ctx context.Context) error {
+	s.shut(ctx)
+	if err := s.awaitStop(ctx); err != nil {
+		return err
+	}
+	return s.terminal()
+}
+
+func (s *Store) shut(ctx context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.state == stateClosed {
@@ -172,7 +181,7 @@ func (s *Store) Close(ctx context.Context) {
 	}
 }
 
-func (s *Store) Wait(ctx context.Context) error {
+func (s *Store) awaitStop(ctx context.Context) error {
 	done := s.running()
 	if done == nil {
 		return nil
@@ -181,7 +190,8 @@ func (s *Store) Wait(ctx context.Context) error {
 	case <-done:
 		return nil
 	case <-ctx.Done():
-		return translate(fmt.Errorf("wait for the checkpoint store to stop: %w", ctx.Err()))
+		stopped := translate(fmt.Errorf("wait for the checkpoint store to stop: %w", ctx.Err()))
+		return fmt.Errorf("%w: %w", ctxtime.ErrStepAbandoned, stopped)
 	}
 }
 
@@ -202,6 +212,15 @@ func (s *Store) Done() <-chan struct{} {
 	return s.done
 }
 
+func (s *Store) terminal() error {
+	select {
+	case <-s.done:
+		return s.Err()
+	default:
+		return nil
+	}
+}
+
 func (s *Store) Err() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -215,7 +234,7 @@ func (s *Store) Stats() Stats {
 func stopDeadline(ctx context.Context, now time.Time) time.Time {
 	deadline, bounded := ctx.Deadline()
 	if !bounded {
-		deadline = now.Add(defaultStop)
+		deadline = now.Add(StopBudget)
 	}
 	return deadline.Add(-stopMargin)
 }

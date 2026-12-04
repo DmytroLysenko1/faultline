@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 
 	"github.com/google/go-cmp/cmp"
 	"go.opentelemetry.io/collector/pdata/ptrace"
@@ -143,7 +144,7 @@ func startDelayed(t *testing.T, acceptor acceptorFunc, delay time.Duration) *grp
 		delay:    delay,
 		pumps:    &pumps,
 	}
-	settings := options(&logBuffer{}, clocktest.NewManual(time.Time{}))
+	settings := options(&logtest.Buffer{}, clocktest.NewManual(time.Time{}))
 	serveTapped(t, listener, acceptor, otlp.NewTap(otlptest.Admitting(), settings), settings)
 	conn, err := grpc.NewClient("passthrough:///"+inner.Addr().String(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),

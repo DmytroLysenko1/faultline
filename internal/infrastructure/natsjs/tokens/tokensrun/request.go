@@ -1,0 +1,154 @@
+package tokensrun
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+
+	"golang.org/x/term"
+
+	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+)
+
+type actionName string
+
+const (
+	actionInit   actionName = "init"
+	actionIssue  actionName = "issue"
+	actionRevoke actionName = "revoke"
+	actionList   actionName = "list"
+
+	flagTenant     = "tenant"
+	flagOutputFile = "output-file"
+	flagStdout     = "stdout"
+
+	usage = "usage: faultline tokens init | issue [--tenant <tenant>] (--output-file <path> | --stdout) | " +
+		"revoke <id> | list"
+)
+
+var (
+	errUsage      = errors.New(usage)
+	errTwoOutputs = errors.New("pass only one of --output-file and --stdout")
+	errNoOutput   = errors.New("stdout is not a terminal: pass --output-file <path> or --stdout")
+)
+
+type Env struct {
+	Replicas func() (int, error)
+	Tenant   func() (string, error)
+	NATS     func() (*natsjs.ConnOptions, error)
+	Terminal *os.File
+}
+
+type Request struct {
+	action   command
+	NATS     *natsjs.ConnOptions
+	Replicas int
+	Tenant   string
+	File     string
+	ID       credential.ID
+}
+
+func Parse(args []string, env *Env) (Request, error) {
+	if len(args) == 0 {
+		return Request{}, errUsage
+	}
+	command, known := actions()[actionName(args[0])]
+	if !known {
+		return Request{}, errUsage
+	}
+	request, err := command.parse(env, args[1:])
+	request.action = command
+	nats, natsErr := env.NATS()
+	request.NATS = nats
+	return request, errors.Join(err, natsErr)
+}
+
+func parsePlain(_ *Env, args []string) (Request, error) {
+	if len(args) > 0 {
+		return Request{}, errUsage
+	}
+	return Request{}, nil
+}
+
+func parseBucketAction(env *Env, args []string) (Request, error) {
+	request, err := parsePlain(env, args)
+	replicas, replicasErr := env.Replicas()
+	request.Replicas = replicas
+	return request, errors.Join(err, replicasErr)
+}
+
+func parseRevoke(_ *Env, args []string) (Request, error) {
+	if len(args) != 1 {
+		return Request{}, errUsage
+	}
+	id, err := credential.ParseID(args[0])
+	if err != nil {
+		return Request{}, fmt.Errorf("revoke %q: %w", args[0], err)
+	}
+	return Request{
+		ID: id,
+	}, nil
+}
+
+func parseIssue(env *Env, args []string) (Request, error) {
+	flags := flag.NewFlagSet(string(actionIssue), flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	tenant := flags.String(flagTenant, "", "")
+	file := flags.String(flagOutputFile, "", "")
+	stdout := flags.Bool(flagStdout, false, "")
+	if err := flags.Parse(args); err != nil || flags.NArg() > 0 {
+		return Request{}, errors.Join(errUsage, err)
+	}
+	replicas, replicasErr := env.Replicas()
+	request := Request{
+		Replicas: replicas,
+		Tenant:   *tenant,
+		File:     *file,
+	}
+	outputErr := outputChoice(env.Terminal, *file, *stdout)
+	tenantErr := issueTenant(env, &request, isSet(flags, flagTenant))
+	return request, errors.Join(outputErr, tenantErr, replicasErr)
+}
+
+func isSet(flags *flag.FlagSet, name string) bool {
+	set := false
+	flags.Visit(func(visited *flag.Flag) {
+		set = set || visited.Name == name
+	})
+	return set
+}
+
+func outputChoice(stdout *os.File, file string, toStdout bool) error {
+	switch {
+	case file != "" && toStdout:
+		return errTwoOutputs
+	case file != "":
+		return nil
+	case toStdout:
+		return privateStdout(stdout)
+	}
+	return terminalOutput(stdout)
+}
+
+func terminalOutput(stdout *os.File) error {
+	if !term.IsTerminal(int(stdout.Fd())) { //nolint:gosec // G115: a file descriptor fits an int
+		return errNoOutput
+	}
+	return nil
+}
+
+func issueTenant(env *Env, request *Request, flagged bool) error {
+	if !flagged {
+		tenant, err := env.Tenant()
+		request.Tenant = tenant
+		return err
+	}
+	if err := record.ValidateTenant(request.Tenant); err != nil {
+		return fmt.Errorf("--%s: %w", flagTenant, err)
+	}
+	return nil
+}

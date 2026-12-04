@@ -14,7 +14,6 @@ const (
 	writeAttempt  = 2 * time.Second
 	settleRead    = time.Second
 	deliveryPause = time.Second
-	defaultBudget = 7 * time.Second
 )
 
 const (

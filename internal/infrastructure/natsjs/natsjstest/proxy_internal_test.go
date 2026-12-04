@@ -15,6 +15,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats.go"
 	"go.uber.org/goleak"
+
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
@@ -29,7 +32,6 @@ const (
 	oneNode        = 1
 	heldBody       = "held"
 	nextBody       = "next"
-	closeWithin    = 2 * time.Second
 )
 
 func TestMain(m *testing.M) {
@@ -240,9 +242,7 @@ func TestAProxyClosedWithAHeldFrameNeverWritesIt(t *testing.T) {
 	})
 	client := connect(t, proxy.URL())
 	publish(t, client, nats.NewInbox(), heldBody)
-	for !heldSeen.Load() {
-		time.Sleep(time.Millisecond)
-	}
+	waittest.Eventually(t, "the held frame", heldSeen.Load)
 
 	closed := make(chan struct{})
 	go func() {
@@ -251,8 +251,8 @@ func TestAProxyClosedWithAHeldFrameNeverWritesIt(t *testing.T) {
 	}()
 	select {
 	case <-closed:
-	case <-time.After(closeWithin):
-		t.Fatalf("the proxy did not close within %s with a held frame", closeWithin)
+	case <-time.After(natsunittest.CloseWithin):
+		t.Fatalf("the proxy did not close within %s with a held frame", natsunittest.CloseWithin)
 	}
 	held.Release()
 

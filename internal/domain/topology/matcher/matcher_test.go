@@ -718,7 +718,7 @@ func TestNewCallMatcherRejectsInvalidLimits(t *testing.T) {
 			Args: func(l *matcher.Limits) {
 				l.TTL = 0
 			},
-			Want:    "invalid matcher limits: pairing ttl 0s must be positive",
+			Want:    "invalid matcher limits: matcher.TTL: 0s must be positive",
 			WantErr: matcher.ErrInvalidLimits,
 		},
 		{
@@ -726,7 +726,7 @@ func TestNewCallMatcherRejectsInvalidLimits(t *testing.T) {
 			Args: func(l *matcher.Limits) {
 				l.MaxPending = 0
 			},
-			Want:    "invalid matcher limits: max pending 0 must be positive",
+			Want:    "invalid matcher limits: matcher.MaxPending: 0 must be positive",
 			WantErr: matcher.ErrInvalidLimits,
 		},
 		{
@@ -734,7 +734,7 @@ func TestNewCallMatcherRejectsInvalidLimits(t *testing.T) {
 			Args: func(l *matcher.Limits) {
 				l.TombstoneTTL = 5 * time.Second
 			},
-			Want:    "invalid matcher limits: tombstone ttl 5s is below pairing ttl 10s",
+			Want:    "invalid matcher limits: matcher.TombstoneTTL: 5s must not be below matcher.TTL (10s)",
 			WantErr: matcher.ErrInvalidLimits,
 		},
 		{
@@ -742,7 +742,7 @@ func TestNewCallMatcherRejectsInvalidLimits(t *testing.T) {
 			Args: func(l *matcher.Limits) {
 				l.MaxTombstones = 0
 			},
-			Want:    "invalid matcher limits: invalid tombstone limit: max tombstones 0 must be positive",
+			Want:    "invalid matcher limits: tombstone.MaxTombstones: 0 must be positive",
 			WantErr: matcher.ErrInvalidLimits,
 		},
 	}

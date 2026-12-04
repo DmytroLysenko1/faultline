@@ -17,10 +17,12 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	framed "github.com/DmytroLysenko1/faultline/pkg/checkpoint"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
@@ -128,13 +130,7 @@ func (g *gate) awaitAnswer() {
 
 func (g *gate) waitHeld(t *testing.T) {
 	t.Helper()
-	deadline := time.Now().Add(settleWithin)
-	for !g.held.Load() {
-		if time.Now().After(deadline) {
-			t.Fatalf("no frame was held within %s", settleWithin)
-		}
-		time.Sleep(settlePoll)
-	}
+	waittest.EventuallyWithin(t, "a held frame", settleWithin, g.held.Load)
 }
 
 func TestCheckpointsAreUploadedVerifiedCommittedAndRotated(t *testing.T) {
@@ -405,7 +401,9 @@ func TestAPointerOfAnotherHolderEndsTheStoreAndKeepsTheObject(t *testing.T) {
 		wantErr error
 	}{
 		{name: "an earlier epoch", args: terminalArgs{pointerEpoch: olderEpoch}, wantErr: processing.ErrCheckpointRefused},
-		{name: "a later epoch", args: terminalArgs{pointerEpoch: testEpoch + 1}, wantErr: processing.ErrLeaseLost},
+		{name: "a later epoch", args: terminalArgs{
+			pointerEpoch: testEpoch + 1,
+		}, wantErr: ownership.ErrLeaseLost},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -604,9 +602,9 @@ func (w *world) closeWithin(t *testing.T, held *gate, within time.Duration) {
 	ctx, cancel := context.WithTimeout(t.Context(), within)
 	defer cancel()
 	closedAt := time.Now()
-	w.store.Close(ctx)
+	w.store.shut(ctx)
 	held.release()
-	if err := w.store.Wait(ctx); err != nil {
+	if err := w.store.awaitStop(ctx); err != nil {
 		t.Fatalf("Wait: %v", err)
 	}
 	w.assertQuietAfterCalls(t, closedAt.Add(within-stopMargin-stopMargin))
@@ -896,7 +894,7 @@ func TestACheckpointBetweenCloseAndTheEndOfTheUploadIsRefused(t *testing.T) {
 	held.waitHeld(t)
 	ctx, cancel := context.WithTimeout(t.Context(), stopWithin)
 	defer cancel()
-	w.store.Close(ctx)
+	w.store.shut(ctx)
 
 	err := spoolCheckpoint(t, sink, secondPosition, checkpointImage(t))
 	held.release()
@@ -904,7 +902,7 @@ func TestACheckpointBetweenCloseAndTheEndOfTheUploadIsRefused(t *testing.T) {
 	if !errors.Is(err, processing.ErrCheckpointRefused) {
 		t.Errorf("a checkpoint after Close = %v, want ErrCheckpointRefused", err)
 	}
-	if err := w.store.Wait(ctx); err != nil {
+	if err := w.store.awaitStop(ctx); err != nil {
 		t.Fatalf("Wait: %v", err)
 	}
 	if left := spooled(t, w.options.SpoolDir); len(left) != 0 {
@@ -925,12 +923,12 @@ func TestACloseWithoutTimeLeftIsAStopNotAnEnd(t *testing.T) {
 	expired, cancel := context.WithDeadline(t.Context(), time.Now())
 	defer cancel()
 
-	w.store.Close(expired)
+	w.store.shut(expired)
 	held.release()
 
 	waiting, stop := context.WithTimeout(t.Context(), stopWithin)
 	defer stop()
-	if err := w.store.Wait(waiting); err != nil {
+	if err := w.store.awaitStop(waiting); err != nil {
 		t.Fatalf("Wait: %v", err)
 	}
 	select {
@@ -1001,23 +999,17 @@ func TestACloseWithoutTimeLeftLeavesTheRestToTheNextHolder(t *testing.T) {
 
 func waitFor(t *testing.T, seen *atomic.Bool) {
 	t.Helper()
-	deadline := time.Now().Add(settleWithin)
-	for !seen.Load() {
-		if time.Now().After(deadline) {
-			t.Fatalf("the frame did not come within %s", settleWithin)
-		}
-		time.Sleep(settlePoll)
-	}
+	waittest.EventuallyWithin(t, "the frame", settleWithin, seen.Load)
 }
 
 func (w *world) closeExpired(t *testing.T) {
 	t.Helper()
 	expired, cancel := context.WithDeadline(t.Context(), time.Now())
 	defer cancel()
-	w.store.Close(expired)
+	w.store.shut(expired)
 	waiting, stop := context.WithTimeout(t.Context(), stopPromptly)
 	defer stop()
-	if err := w.store.Wait(waiting); err != nil {
+	if err := w.store.awaitStop(waiting); err != nil {
 		t.Fatalf("Wait: %v", err)
 	}
 	select {

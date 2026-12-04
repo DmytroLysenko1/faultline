@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 )
 
 func TestOnlyAnUnusableCheckpointMayBeDiscarded(t *testing.T) {
@@ -22,7 +23,7 @@ func TestOnlyAnUnusableCheckpointMayBeDiscarded(t *testing.T) {
 		{name: "unusable and refused", err: errors.Join(processing.ErrCheckpointUnusable,
 			processing.ErrCheckpointRefused)},
 		{name: "unusable after the lease was lost", err: errors.Join(processing.ErrCheckpointUnusable,
-			processing.ErrLeaseLost)},
+			ownership.ErrLeaseLost)},
 		{name: "unusable but canceled", err: errors.Join(processing.ErrCheckpointUnusable, context.Canceled)},
 		{name: "unusable but out of time", err: errors.Join(processing.ErrCheckpointUnusable, context.DeadlineExceeded)},
 		{name: "moved", err: processing.ErrCheckpointMoved},

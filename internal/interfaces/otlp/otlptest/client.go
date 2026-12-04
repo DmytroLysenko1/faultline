@@ -1,0 +1,82 @@
+package otlptest
+
+import (
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/porttest"
+)
+
+const (
+	AnswerWithin = 2 * time.Second
+	prefaceBytes = 1
+)
+
+func Dial(tb testing.TB, address string) *grpc.ClientConn {
+	tb.Helper()
+	conn, err := grpc.NewClient("passthrough:///"+address,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		WithTestToken(),
+	)
+	if err != nil {
+		tb.Fatalf("NewClient: %v", err)
+	}
+	tb.Cleanup(func() {
+		if err := conn.Close(); err != nil {
+			tb.Errorf("close client: %v", err)
+		}
+	})
+	return conn
+}
+
+func DialRaw(tb testing.TB, address string) net.Conn {
+	tb.Helper()
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(tb.Context(), porttest.Network, address)
+	if err != nil {
+		tb.Fatalf("dial: %v", err)
+	}
+	tb.Cleanup(func() {
+		if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			tb.Errorf("close: %v", err)
+		}
+	})
+	return conn
+}
+
+func Answers(tb testing.TB, conn net.Conn) bool {
+	tb.Helper()
+	if err := conn.SetReadDeadline(time.Now().Add(AnswerWithin)); err != nil {
+		tb.Fatalf("deadline: %v", err)
+	}
+	read, err := io.ReadAtLeast(conn, make([]byte, prefaceBytes), prefaceBytes)
+	return err == nil && read >= prefaceBytes
+}
+
+func ClosedByThePeer(tb testing.TB, conn net.Conn) bool {
+	tb.Helper()
+	if err := conn.SetReadDeadline(time.Now().Add(AnswerWithin)); err != nil {
+		tb.Fatalf("deadline: %v", err)
+	}
+	_, err := io.Copy(io.Discard, conn)
+	return err == nil
+}
+
+func Group(tb testing.TB, groups []slog.Attr, name string) map[string]any {
+	tb.Helper()
+	for _, group := range groups {
+		if group.Key == name {
+			return logtest.AttrValues(group.Value.Group())
+		}
+	}
+	tb.Fatalf("no %s group in %v", name, groups)
+	return nil
+}

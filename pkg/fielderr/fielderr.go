@@ -1,0 +1,152 @@
+package fielderr
+
+import (
+	"errors"
+	"strings"
+)
+
+var (
+	ErrBelow        = errors.New("must not be below")
+	ErrAbove        = errors.New("must not be above")
+	ErrNotPositive  = errors.New("must be positive")
+	ErrRequiredWith = errors.New("required with")
+)
+
+const (
+	fieldSeparator = ": "
+	partSeparator  = " "
+	setPrefix      = "set "
+	nameSeparator  = " and "
+	boundOpen      = " ("
+	boundClose     = ")"
+	noReason       = "invalid"
+)
+
+type Name string
+
+type Bound struct {
+	Field Name
+	Value string
+}
+
+type Error struct {
+	Field      Name
+	Err        error
+	Bound      Bound
+	SetInstead []Name
+}
+
+func (e *Error) Error() string {
+	return e.Render(keepName)
+}
+
+func (e *Error) Unwrap() error {
+	return e.Err
+}
+
+func (e *Error) Render(rename func(name Name) Name) string {
+	parts := []string{e.message(rename)}
+	if e.Bound.Field != "" {
+		parts = append(parts, e.Bound.render(rename))
+	}
+	if len(e.SetInstead) > 0 {
+		parts = append(parts, setPrefix+joinNames(e.SetInstead, rename))
+	}
+	return strings.Join(parts, partSeparator)
+}
+
+func RequiredTogether(first Name, firstValue string, second Name, secondValue string) error {
+	if firstValue != "" && secondValue == "" {
+		return requiredWith(second, first)
+	}
+	if secondValue != "" && firstValue == "" {
+		return requiredWith(first, second)
+	}
+	return nil
+}
+
+func requiredWith(missing, given Name) error {
+	return &Error{
+		Field: missing,
+		Err:   ErrRequiredWith,
+		Bound: Bound{
+			Field: given,
+		},
+	}
+}
+
+func (b Bound) render(rename func(name Name) Name) string {
+	if b.Value == "" {
+		return string(rename(b.Field))
+	}
+	return string(rename(b.Field)) + boundOpen + b.Value + boundClose
+}
+
+func (e *Error) message(rename func(name Name) Name) string {
+	if e.Field == "" {
+		return e.reason()
+	}
+	return string(rename(e.Field)) + fieldSeparator + e.reason()
+}
+
+func (e *Error) reason() string {
+	if e.Err == nil {
+		return noReason
+	}
+	return e.Err.Error()
+}
+
+func Leaves(err error) []*Error {
+	if err == nil {
+		return nil
+	}
+	if branches := branchesBelow(err); branches != nil {
+		return joinedLeaves(branches)
+	}
+	if field, ok := errors.AsType[*Error](err); ok {
+		return []*Error{field}
+	}
+	return []*Error{
+		{
+			Err: err,
+		},
+	}
+}
+
+func branchesBelow(err error) []error {
+	for node := err; node != nil && !isField(node); node = errors.Unwrap(node) {
+		if joined, ok := node.(interface{ Unwrap() []error }); ok {
+			return joined.Unwrap()
+		}
+	}
+	return nil
+}
+
+type fieldNode interface {
+	message(rename func(name Name) Name) string
+}
+
+func isField(err error) bool {
+	_, ok := err.(fieldNode)
+	return ok
+}
+
+func joinedLeaves(children []error) []*Error {
+	leaves := make([]*Error, 0, len(children))
+	for _, child := range children {
+		leaves = append(leaves, Leaves(child)...)
+	}
+	return leaves
+}
+
+func keepName(name Name) Name {
+	return name
+}
+
+func joinNames(names []Name, rename func(name Name) Name) string {
+	text := make([]string, 0, len(names))
+	for _, name := range names {
+		text = append(text, string(rename(name)))
+	}
+	return strings.Join(text, nameSeparator)
+}

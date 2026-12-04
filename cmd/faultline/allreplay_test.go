@@ -10,6 +10,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -27,7 +28,7 @@ type replayOutcome struct {
 }
 
 func TestTheAllDefaultsKeepEverySampleOfAHundredThousandSeries(t *testing.T) {
-	setup, err := loadAll(processOf(processorEnvironment(t, map[string]string{})))
+	setup, err := loadAll(processOf(processorEnvironment(t, map[string]string{})), clock.System{})
 	if err != nil {
 		t.Fatalf("loadAll: %v", err)
 	}

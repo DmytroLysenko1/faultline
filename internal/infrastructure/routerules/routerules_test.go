@@ -63,6 +63,11 @@ func TestParseRejectsInvalidFiles(t *testing.T) {
 			wantErr: operation.ErrInvalidRules},
 		{name: "unsupported version", args: "services: []\nversion: 2\n", want: want{Line: 2},
 			wantErr: operation.ErrInvalidRules},
+		{
+			name:    "no version",
+			args:    "services: []\n",
+			wantErr: operation.ErrInvalidRules,
+		},
 		{name: "two documents", args: "version: 1\n---\nversion: 1\n", wantErr: operation.ErrInvalidRules},
 		{name: "empty file", args: "", wantErr: operation.ErrInvalidRules},
 		{name: "file over 1 MiB", args: "version: 1\n#" + strings.Repeat("x", routerules.MaxFileBytes),

@@ -408,7 +408,7 @@ OK на `Export` отдаётся **только** после того, как `
 - `Acquire(ctx, conn, *Options)` ждёт до ctx процесса (readiness 503 — забота `cmd`): `Create` с токеном `instance/nonce` (nonce — `crypto/rand.Text`, один на вызов) не чаще раза в `RetryEvery`; `ErrKeyExists` → `Get`: свой токен (ответ прошлой попытки потерян) → `Update(R)`, эпоха — ревизия своей записи. Захват, прерванный ctx, удаляет ключ, который успел записать (оптимизация: запись, ещё летящая, доживёт до TTL).
 - Бакет — стандартный `CreateKeyValue` (File, история 1); сверка Storage и R (`ErrBucketDrift`); `MaxAge` только растёт до своего TTL (`UpdateKeyValue` из `Status().Config()`, перечитывание); после захвата `MaxAge` перечитывается ещё раз — упал (процессор другой версии) → ключ отдаётся, `ErrBucketDrift`. Уменьшать TTL — только по runbook при процессорах в 0: новый `MaxAge` действует на живые ключи задним числом.
 - `Valid() = !released ∧ since(отправка последнего успешного CAS) < LostAfter`; потеря (`Lost()`, `ErrLeaseLost` из `Run`) — когда прошёл фактический `MaxAge` бакета. Чтение ничего не продлевает: `Get` даёт лишь ревизию для следующего `Update`. Тайминги по умолчанию: TTL 25 s, `LostAfter` 20 s, продление раз в 2,5 s, попытка 1 s, повтор через 1 s от начала попытки; `validate` требует `TTL − LostAfter ≥ 5 s` и `LostAfter − RenewEvery − RetryEvery − AttemptTime ≥ MeasuredElection` (15 s; сократить можно только из тестов пакета).
-- `Run(ctx)` запускается один раз (`ErrAlreadyRunning`); отмена ctx → `released`, затем `Delete(LastRevision)` (несовпадение → свой токен → повтор), `Run` → nil, неудача — `Stats.ReleaseFailures` и TTL; отмена всегда побеждает одновременно наступивший срок. Warn `lease.suspended` / Info `lease.resumed` на переходах `Valid()`; Error `lease.lost` — у `cmd`, финального обработчика `ErrLeaseLost`.
+- `Run(ctx)` запускается один раз (`ErrAlreadyRunning`); отмена ctx → `released`, затем `Delete(LastRevision)` (несовпадение → свой токен → повтор), `Run` → nil, неудача — `Stats.ReleaseFailures` и TTL; отмена всегда побеждает одновременно наступивший срок. Warn `lease.suspended` / Info `lease.resumed` на переходах `Valid()`; Error `lease.lost` — у `cmd`, финального обработчика `ownership.ErrLeaseLost` (`internal/domain/ownership`).
 - `EnsureTopology(ctx, topology, holder)` проверяет `Valid()` перед каждым `CreateStream`/`UpdateStream`; без аренды — `ErrNotHolder` без повтора, чтения выполняются. Что аренда — именно `p0`, обеспечивает wiring `cmd` (срез 4).
 - Отличия от текста ред. 5: в `Options` нет `Clock` — время монотонное (`time.Since`), тесты на `testing/synctest`; `Options` берёт `natsjs.Topology` (R и границы партиции из одного источника); `natsjs.Temporary` экспортирован для повторов бакета.
 - Тесты: fake KV с настоящими ревизиями, истечением и сбоями (ответ потерян, нет ответа, медленный ответ, нет бакета, устаревшее чтение) на synctest; встроенный NATS R1/R3 — два держателя, SIGKILL без освобождения, поздний `Delete` зомби, обрыв продлений, удалённый бакет, форма и рост бакета, R бакета. Мутации: 25/25 убиты. Не покрыты (LOW): провал `UpdateKeyValue` при росте и падение `MaxAge` после захвата — на встроенном NATS их не вызвать.
@@ -1063,7 +1063,7 @@ FSM ингестера — как в ред. 2 (приложение А) с за
   по `MaxAge` — по часам каждой реплики, `filestore.go:7406`; метка — `time.Now()` лидера, `stream.go:7924`; шаг
   `ats` 100 ms сдвигает истечение только позже). Проба pstack: метка сервера − отправка успешного CAS = 0 ms,
   ключ исчез через 3310 ms при TTL 3000 — `Valid()` не переживает ключ.
-- **Потеря** — тоже по времени: `clock.Since(renewedAt) ≥ TTL` → `Lost()` закрыт, `Run` → `ErrLeaseLost`. К этому
+- **Потеря** — тоже по времени: `clock.Since(renewedAt) ≥ TTL` → `Lost()` закрыт, `Run` → `ownership.ErrLeaseLost`. К этому
   моменту истекла последняя запись, о которой процесс знает (продление, легшее после таймаута, может прожить дольше —
   на безопасность не влияет: `Valid()` уже ложно, а новый захват того же процесса после рестарта подождёт). Покрывает
   и захват другим, и
@@ -2193,7 +2193,7 @@ type Grants map[ID]Grant
 func Parse(raw string) (IngestToken, error)
 func ParseID(raw string) (ID, error)
 func Generate(random io.Reader, tenant string, issuedAt time.Time) (IngestToken, Grant, error)
-func Reveal(token IngestToken) string // forbidigo: только cmd/faultline/tokenoutput.go
+func Reveal(token IngestToken) string // forbidigo: только internal/infrastructure/natsjs/tokens/tokensrun/output.go
 func (g Grants) Admit(token IngestToken, tenant string) (Grant, error) // фиктивное сравнение при промахе (A7)
 ```
 

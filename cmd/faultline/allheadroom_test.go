@@ -4,18 +4,24 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/membudget"
+	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
 const (
-	allHeadroomFloor      = 36 * mib
-	pinnedAllHeadroom     = 49_360_271
-	pinnedProcessorArena  = -1_757_809
+	allHeadroomFloor      = 36 * size.MiB
+	pinnedAllHeadroom     = 48_209_295
+	pinnedProcessorArena  = -2_908_785
 	processorArenaEntries = 8 << 20
+	percent               = 100
 )
 
 func allHeadroom(t *testing.T, values map[string]string) int64 {
 	t.Helper()
-	return defaultMemoryLimit/percent*budgetSharePercent - total(allContributions(t, values))
+	return defaultMemoryLimit/percent*membudget.SharePercent - membudget.Total(allContributions(t, values))
 }
 
 func TestTheAllHeadroomIsPinned(t *testing.T) {
@@ -39,11 +45,15 @@ func TestTheAllHeadroomIsPinned(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assertDiff(t, "headroom", tt.want, allHeadroom(t, tt.args))
+			difftest.Assert(t, "headroom", tt.want, allHeadroom(t, tt.args))
 		})
 	}
 	if headroom := allHeadroom(t, map[string]string{}); headroom < allHeadroomFloor {
-		t.Errorf("all headroom %s at the defaults, want at least %s", inMiB(headroom), inMiB(allHeadroomFloor))
+		t.Errorf(
+			"all headroom %s at the defaults, want at least %s",
+			membudget.InMiB(headroom),
+			membudget.InMiB(allHeadroomFloor),
+		)
 	}
 }
 
@@ -82,7 +92,7 @@ func TestTheAllDefaultsYieldToTheEnvironment(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			setup, err := loadAll(processOf(processorEnvironment(t, tt.args)))
+			setup, err := loadAll(processOf(processorEnvironment(t, tt.args)), clock.System{})
 			if err != nil {
 				t.Fatalf("loadAll: %v", err)
 			}
@@ -92,7 +102,7 @@ func TestTheAllDefaultsYieldToTheEnvironment(t *testing.T) {
 				Tombstone: limits.TombstoneTTL,
 				Pending:   limits.MaxPending,
 			}
-			assertDiff(t, "all limits", tt.want, got)
+			difftest.Assert(t, "all limits", tt.want, got)
 		})
 	}
 }

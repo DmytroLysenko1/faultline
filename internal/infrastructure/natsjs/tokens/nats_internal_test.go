@@ -15,6 +15,7 @@ import (
 	"time"
 
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats.go"
@@ -25,6 +26,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 )
 
 const (
@@ -32,8 +34,6 @@ const (
 	localInfo      = "$JS.API.STREAM.INFO."
 	localPurge     = "$JS.API.STREAM.PURGE."
 	connectTimeout = 2 * time.Second
-	drainTimeout   = time.Second
-	closeTimeout   = 5 * time.Second
 	singleNode     = 1
 	threeNodes     = 3
 	clusterName    = "test"
@@ -79,22 +79,11 @@ func startBed(t *testing.T, nodes int) *bed {
 
 func dial(t *testing.T, urls []string) *natsjs.Conn {
 	t.Helper()
-	conn, err := natsjs.Dial(t.Context(), &natsjs.ConnOptions{
+	conn := natsunittest.Dial(t, &natsjs.ConnOptions{
 		URLs:           urls,
 		Name:           t.Name(),
 		ConnectTimeout: connectTimeout,
-		DrainTimeout:   drainTimeout,
 		Clock:          wallclock.System{},
-	})
-	if err != nil {
-		t.Fatalf("Dial: %v", err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), closeTimeout)
-		defer cancel()
-		if err := conn.Close(ctx); err != nil {
-			t.Errorf("Close: %v", err)
-		}
 	})
 	return conn
 }
@@ -363,8 +352,8 @@ func TestReconcileNeedsRecreateForAnIrreversibleBucket(t *testing.T) {
 			if _, err := b.js.UpdateStream(t.Context(), config); err != nil {
 				t.Fatalf("UpdateStream: %v", err)
 			}
-			if err := ReconcileBucket(t.Context(), b.conn, singleNode); !errors.Is(err, ErrNeedsRecreate) {
-				t.Errorf("ReconcileBucket = %v, want ErrNeedsRecreate", err)
+			if err := reconcileBucket(t.Context(), b.conn, singleNode); !errors.Is(err, ErrNeedsRecreate) {
+				t.Errorf("reconcileBucket = %v, want ErrNeedsRecreate", err)
 			}
 		})
 	}
@@ -377,8 +366,8 @@ func TestReconcileFixesDriftAndReadsItBack(t *testing.T) {
 		c.NoAck = true
 		c.Duplicates = time.Second
 	})
-	if err := ReconcileBucket(t.Context(), b.conn, singleNode); err != nil {
-		t.Fatalf("ReconcileBucket: %v", err)
+	if err := reconcileBucket(t.Context(), b.conn, singleNode); err != nil {
+		t.Fatalf("reconcileBucket: %v", err)
 	}
 	actual := b.config(t)
 	if verdict := verdictOf(&actual); verdict.drifted() {
@@ -388,8 +377,8 @@ func TestReconcileFixesDriftAndReadsItBack(t *testing.T) {
 
 func TestReconcileCreatesAMissingBucket(t *testing.T) {
 	b := startBed(t, singleNode)
-	if err := ReconcileBucket(t.Context(), b.conn, singleNode); err != nil {
-		t.Fatalf("ReconcileBucket: %v", err)
+	if err := reconcileBucket(t.Context(), b.conn, singleNode); err != nil {
+		t.Fatalf("reconcileBucket: %v", err)
 	}
 	if actual := b.config(t); actual.Name != StreamName {
 		t.Errorf("stream %q", actual.Name)
@@ -415,8 +404,8 @@ func TestInitNeverLowersReplicasOrDropsPlacement(t *testing.T) {
 		c.Placement = placement
 		c.NoAck = true
 	})
-	if err := ReconcileBucket(t.Context(), b.conn, singleNode); err != nil {
-		t.Fatalf("ReconcileBucket: %v", err)
+	if err := reconcileBucket(t.Context(), b.conn, singleNode); err != nil {
+		t.Fatalf("reconcileBucket: %v", err)
 	}
 	actual := b.config(t)
 	if actual.Replicas != threeNodes || actual.Placement == nil || actual.Placement.Cluster != clusterName || actual.NoAck {
@@ -427,8 +416,8 @@ func TestInitNeverLowersReplicasOrDropsPlacement(t *testing.T) {
 func TestInitRaisesReplicas(t *testing.T) {
 	b := startBed(t, threeNodes)
 	mustCreate(t, b.conn, singleNode)
-	if err := ReconcileBucket(t.Context(), b.conn, threeNodes); err != nil {
-		t.Fatalf("ReconcileBucket: %v", err)
+	if err := reconcileBucket(t.Context(), b.conn, threeNodes); err != nil {
+		t.Fatalf("reconcileBucket: %v", err)
 	}
 	if actual := b.config(t); actual.Replicas != threeNodes {
 		t.Errorf("replicas %d, want %d", actual.Replicas, threeNodes)
@@ -687,20 +676,16 @@ func TestLostKVQuorumMakesReadsFail(t *testing.T) {
 	}
 	b.cluster.Stop(1)
 	b.cluster.Stop(2)
-	deadline := time.Now().Add(quorumWithin)
-	for time.Now().Before(deadline) {
+	var lost error
+	waittest.EventuallyEvery(t, "a failed read after two of three nodes stopped", quorumWithin, pollEvery, func() bool {
 		ctx, cancel := context.WithTimeout(t.Context(), checkTime)
-		_, _, err := reader.readState(ctx)
-		cancel()
-		if err != nil {
-			if !WaitsFor(err) {
-				t.Errorf("a lost quorum gives %v, which does not wait", err)
-			}
-			return
-		}
-		time.Sleep(pollEvery)
+		defer cancel()
+		_, _, lost = reader.readState(ctx)
+		return lost != nil
+	})
+	if !WaitsFor(lost) {
+		t.Errorf("a lost quorum gives %v, which does not wait", lost)
 	}
-	t.Errorf("reads still succeed %s after two of three nodes stopped", quorumWithin)
 }
 
 func TestWritesDuringAReconnectEndUnavailable(t *testing.T) {
@@ -900,20 +885,14 @@ func TestListWithoutACallerDeadlineEnds(t *testing.T) {
 	})
 	started := time.Now()
 	_, err := store.List(t.Context())
-	if !errors.Is(err, tokenadmin.ErrStoreUnavailable) || time.Since(started) > defaultBudget+deadlineSlack {
-		t.Errorf("List = %v after %s; want unavailable within %s", err, time.Since(started), defaultBudget)
+	if !errors.Is(err, tokenadmin.ErrStoreUnavailable) || time.Since(started) > settleTime+deadlineSlack {
+		t.Errorf("List = %v after %s; want unavailable within %s", err, time.Since(started), settleTime)
 	}
 }
 
 func awaitReconnecting(t *testing.T, nc *nats.Conn) {
 	t.Helper()
-	deadline := time.Now().Add(quorumWithin)
-	for !nc.IsReconnecting() {
-		if time.Now().After(deadline) {
-			t.Fatalf("the client did not notice the stopped server within %s", quorumWithin)
-		}
-		time.Sleep(pollEvery / 10)
-	}
+	waittest.EventuallyWithin(t, "the client noticing the stopped server", quorumWithin, nc.IsReconnecting)
 }
 
 func TestOnlyABucketPublishIsAGrant(t *testing.T) {
@@ -1028,21 +1007,24 @@ func TestARepublishIntoTheBucketIsNoGrant(t *testing.T) {
 		api:    natsjs.LocalAPIPrefix,
 		stream: StreamName,
 	}
-	deadline := time.Now().Add(quorumWithin)
-	for time.Now().Before(deadline) {
-		entries, _, err := reader.readEntries(t.Context())
+	entries := awaitInvalidEntries(t, reader, 1)
+	if len(entries.Grants) != 0 {
+		t.Errorf("a republished value became a grant")
+	}
+}
+
+func awaitInvalidEntries(t *testing.T, reader bucketReader, invalid uint64) bucketEntries {
+	t.Helper()
+	var entries bucketEntries
+	waittest.EventuallyEvery(t, "the invalid values in the bucket", quorumWithin, pollEvery, func() bool {
+		read, _, err := reader.readEntries(t.Context())
 		if err != nil {
 			t.Fatalf("readEntries: %v", err)
 		}
-		if entries.Invalid == 1 {
-			if len(entries.Grants) != 0 {
-				t.Errorf("a republished value became a grant")
-			}
-			return
-		}
-		time.Sleep(pollEvery)
-	}
-	t.Errorf("the republished value never reached the bucket")
+		entries = read
+		return read.Invalid == invalid
+	})
+	return entries
 }
 
 func rawPublish(t *testing.T, url, subject, header, payload string) {
@@ -1125,21 +1107,10 @@ func TestHeadersSplitByABareLineFeedAreNoGrant(t *testing.T) {
 		api:    natsjs.LocalAPIPrefix,
 		stream: StreamName,
 	}
-	deadline := time.Now().Add(quorumWithin)
-	for time.Now().Before(deadline) {
-		entries, _, err := reader.readEntries(t.Context())
-		if err != nil {
-			t.Fatalf("readEntries: %v", err)
-		}
-		if entries.Invalid == 2 {
-			if len(entries.Grants) != 0 {
-				t.Errorf("headers the server never parsed became a grant")
-			}
-			return
-		}
-		time.Sleep(pollEvery)
+	entries := awaitInvalidEntries(t, reader, 2)
+	if len(entries.Grants) != 0 {
+		t.Errorf("headers the server never parsed became a grant")
 	}
-	t.Errorf("the forged values never reached the bucket")
 }
 
 func TestARevokeAnsweredByANonLeaderIsUnknownNotUnavailable(t *testing.T) {
@@ -1200,17 +1171,12 @@ func TestARevokeAnsweredByANonLeaderIsUnknownNotUnavailable(t *testing.T) {
 
 func awaitMetaLeaderless(t *testing.T, client *nats.Conn) {
 	t.Helper()
-	deadline := time.Now().Add(metaLeaderless)
-	for time.Now().Before(deadline) {
+	waittest.EventuallyEvery(t, "a leaderless meta group", metaLeaderless, pollEvery, func() bool {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
 		_, err := purge(ctx, client, StreamName, keyOf("aaaaaaaaaaaa"))
-		cancel()
-		if natsjs.HasCode(err, codeClusterUnavailable) {
-			return
-		}
-		time.Sleep(pollEvery)
-	}
-	t.Fatalf("the meta group kept a leader for %s", metaLeaderless)
+		return natsjs.HasCode(err, codeClusterUnavailable)
+	})
 }
 
 func TestARegisterTheDirectoryWouldRefuseIsAnError(t *testing.T) {

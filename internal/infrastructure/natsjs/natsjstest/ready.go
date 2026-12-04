@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
@@ -17,8 +19,8 @@ const (
 
 const (
 	SettleWithin = 30 * time.Second
-	settlePoll   = 50 * time.Millisecond
 	askWithin    = 2 * time.Second
+	askEvery     = 50 * time.Millisecond
 )
 
 var (
@@ -28,17 +30,9 @@ var (
 
 func Eventually(tb testing.TB, what string, ready func(ctx context.Context) error) {
 	tb.Helper()
-	deadline := time.Now().Add(SettleWithin)
-	for {
-		err := ask(tb, ready)
-		if err == nil {
-			return
-		}
-		if time.Now().After(deadline) {
-			tb.Fatalf("%s not ready after %s: %v", what, SettleWithin, err)
-		}
-		time.Sleep(settlePoll)
-	}
+	waittest.SettleEvery(tb, what, SettleWithin, askEvery, func() error {
+		return ask(tb, ready)
+	})
 }
 
 func ask(tb testing.TB, ready func(ctx context.Context) error) error {
@@ -88,7 +82,7 @@ func WhileSubjectInProcess(ctx context.Context, write func() error) error {
 		select {
 		case <-ctx.Done():
 			return errors.Join(err, ctx.Err())
-		case <-time.After(settlePoll):
+		case <-time.After(askEvery):
 		}
 	}
 }

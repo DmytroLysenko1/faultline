@@ -11,6 +11,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest"
+	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 )
 
@@ -68,7 +69,7 @@ func TestResumeStakesWhatLatestFound(t *testing.T) {
 	if !resumed.Found || resumed.Attempts != 1 || resumed.DiscardCause != nil {
 		t.Errorf("resumed = %+v, want found on the first attempt without a discard", resumed)
 	}
-	if got := processingtest.TotalCalls(resumed.Builder.Snapshot()); got != tenBatches*callsPerBatch {
+	if got := resumed.Builder.Snapshot().CallsTotal(); got != tenBatches*callsPerBatch {
 		t.Errorf("the staked builder holds %d calls, want the %d of the checkpoint", got, tenBatches*callsPerBatch)
 	}
 }
@@ -219,9 +220,9 @@ func TestResumeDiscardsOnlyWhatTheOperatorMayLose(t *testing.T) {
 		{
 			name: "a lost lease keeps the checkpoint",
 			args: args{
-				latest: errors.Join(processing.ErrCheckpointUnusable, processing.ErrLeaseLost),
+				latest: errors.Join(processing.ErrCheckpointUnusable, ownership.ErrLeaseLost),
 			},
-			wantErr: processing.ErrLeaseLost,
+			wantErr: ownership.ErrLeaseLost,
 		},
 	}
 	for _, tt := range tests {
@@ -340,8 +341,8 @@ func TestResumeKeepsTheClassOfAStakeFailure(t *testing.T) {
 	}{
 		{
 			name:    "a lost lease",
-			args:    processing.ErrLeaseLost,
-			wantErr: processing.ErrLeaseLost,
+			args:    ownership.ErrLeaseLost,
+			wantErr: ownership.ErrLeaseLost,
 		},
 		{
 			name:    "an unavailable store",

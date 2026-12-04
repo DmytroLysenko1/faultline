@@ -6,7 +6,6 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -15,82 +14,53 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats-server/v2/server"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsexit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/conntest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/porttest"
+	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
 	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
 	defaultMaxPayload = 1 << 20
-	mappedServerName  = "nats"
-	roleSubjectName   = "CN=processor"
-	provisionerDN     = "CN=provisioner"
 	noAuthAppUser     = "app"
 	noAuthAppPassword = "pw"
 	systemAccountName = "SYS"
-	reconnectRetry    = 200 * time.Millisecond
-	readyWithin       = reconnectRetry + natsjs.ProbeBudget
+	readyWithin       = natsjs.RetryFirst*6/5 + natsjs.ProbeBudget
 	clientVerified    = true
 	clientUnverified  = false
-	jitterSamples     = 1000
 	probeBudgetMargin = time.Second
-	jitteredDelay     = 10 * time.Second
 )
 
 type mappedNATS struct {
-	authority   *tlstest.Authority
-	server      tlstest.Issued
+	*natsjstest.Mapped
 	role        tlstest.Issued
 	provisioner tlstest.Issued
 }
 
 func newMappedNATS(t *testing.T) *mappedNATS {
 	t.Helper()
-	authority := tlstest.NewAuthority(t)
+	mapped := natsjstest.NewMapped(t)
 	return &mappedNATS{
-		authority:   authority,
-		server:      authority.Issue(t, mappedServerName, x509.ExtKeyUsageServerAuth),
-		role:        issueClient(t, authority, rights.ProcessorName),
-		provisioner: issueClient(t, authority, rights.ProvisionerName),
-	}
-}
-
-func issueClient(t *testing.T, authority *tlstest.Authority, commonName string) tlstest.Issued {
-	t.Helper()
-	return authority.IssueFor(t, tlstest.Request{
-		Subject: pkix.Name{
-			CommonName: commonName,
-		},
-		Usage: x509.ExtKeyUsageClientAuth,
-	})
-}
-
-func roleRights(user string) *server.Permissions {
-	listed, _ := rights.Lookup(user)
-	return &server.Permissions{
-		Publish: &server.SubjectPermission{
-			Deny: listed.PublishDeny,
-		},
-		Subscribe: &server.SubjectPermission{
-			Allow: listed.SubscribeAllow,
-			Deny:  listed.SubscribeDeny,
-		},
+		Mapped:      mapped,
+		role:        mapped.Client(t, rights.ProcessorName),
+		provisioner: mapped.Client(t, rights.ProvisionerName),
 	}
 }
 
 func mappedUsers(options *server.Options) {
-	options.TLSMap = true
-	options.Users = []*server.User{
-		{
-			Username:    roleSubjectName,
-			Permissions: roleRights(rights.ProcessorName),
-		},
-		{
-			Username:    provisionerDN,
-			Permissions: roleRights(rights.ProvisionerName),
-		},
-	}
+	natsjstest.MappedUsers(rightstest.MappedUser(rights.ProcessorName), rightstest.MappedUser(rights.ProvisionerName))(options)
 }
 
 func appAsNoAuth(options *server.Options) {
@@ -98,7 +68,7 @@ func appAsNoAuth(options *server.Options) {
 		{
 			Username:    noAuthAppUser,
 			Password:    noAuthAppPassword,
-			Permissions: roleRights(rights.ProcessorName),
+			Permissions: rightstest.Permissions(rights.ProcessorName),
 		},
 	}
 	options.NoAuthUser = noAuthAppUser
@@ -119,74 +89,54 @@ func plaintextAllowed(options *server.Options) {
 	options.AllowNonTLS = true
 }
 
-func (m *mappedNATS) start(t *testing.T, verify bool, configure ...func(*server.Options)) string {
-	t.Helper()
-	serve := append([]func(*server.Options){natsjstest.ServeTLS(t, m.authority, m.server, verify)}, configure...)
-	return natsjstest.Start(t, singleNATSNode, serve...).URLs()[0]
-}
-
-func (m *mappedNATS) startWithoutJetStream(t *testing.T, configure ...func(*server.Options)) string {
-	t.Helper()
-	serve := append([]func(*server.Options){natsjstest.ServeTLS(t, m.authority, m.server, clientVerified)}, configure...)
-	return natsjstest.StartWithoutJetStream(t, serve...)
-}
-
 func (m *mappedNATS) setup(t *testing.T, urls ...string) *natsConfig {
 	t.Helper()
 	cfg := natsSetup(t, rights.ProcessorName, urls...)
 	cfg.CredsFile = ""
-	cfg.TLSCAFile = m.authority.CAFile
+	cfg.TLSCAFile = m.Authority.CAFile
 	cfg.TLS = tlsPair{
 		CertFile: m.role.CertFile,
 		KeyFile:  m.role.KeyFile,
 	}
 	cfg.Identity = natsjs.Identity{
-		CertificateNames: natsjs.CertificateNames(leafCertificate(t, m.role)),
+		CertificateNames: natsjs.CertificateNames(natsjstest.Leaf(t, m.role)),
 	}
 	return cfg
-}
-
-func leafCertificate(t *testing.T, issued tlstest.Issued) *x509.Certificate {
-	t.Helper()
-	pair, err := tls.LoadX509KeyPair(issued.CertFile, issued.KeyFile)
-	if err != nil {
-		t.Fatalf("load %s: %v", issued.CertFile, err)
-	}
-	return pair.Leaf
 }
 
 func (m *mappedNATS) values(t *testing.T, base map[string]string, user string, issued tlstest.Issued) map[string]string {
 	t.Helper()
 	values := withIdentity(t, base, user)
 	delete(values, envNATSCredsFile)
-	values[envNATSTLSCAFile] = m.authority.CAFile
+	values[envNATSTLSCAFile] = m.Authority.CAFile
 	values[envNATSTLSCertFile] = issued.CertFile
 	values[envNATSTLSKeyFile] = issued.KeyFile
 	return values
 }
 
 type connOutcome struct {
-	Code   int
+	Code   rolestack.ExitCode
 	Served bool
 	Lines  []map[string]any
 }
 
 func runConnOnly(t *testing.T, cfg *natsConfig, event string, keys ...string) connOutcome {
 	t.Helper()
-	logs, notify := &logBuffer{}, newFakeNotify()
-	life := newLifecycle(testLogger(logs))
-	done := launchRoleWith(t, connOnly(cfg, life, logs), notify.notify, life)
-	eventually(t, "the start ended or served", func() bool {
+	logs, notify := &logtest.Buffer{}, signaltest.NewNotify()
+	life := rolestack.NewLifecycle(logtest.Logger(logs))
+	role := conntest.ConnOnly(t, cfg.connOptions(clock.System{}, nil), life, logtest.Logger(logs))
+	done := rolestacktest.Start(t, rolestacktest.With(role, life, logtest.Logger(logs)), notify.Context)
+	waittest.Eventually(t, "the start ended or served", func() bool {
 		return len(done) > 0 || life.Served()
 	})
 	served := life.Served()
 	if served {
-		notify.send()
+		notify.Send()
 	}
 	return connOutcome{
 		Code:   <-done,
 		Served: served,
-		Lines:  picked(logs.all(t, event), keys...),
+		Lines:  logtest.Picked(logs.All(t, event), keys...),
 	}
 }
 
@@ -205,15 +155,15 @@ func TestACertificateRoleProvesTheServerMapsIt(t *testing.T) {
 			name: "A: no verify and a password user as no_auth_user exits 2, identity not mapped",
 			args: args{
 				setup: func(t *testing.T, mapped *mappedNATS) *natsConfig {
-					return mapped.setup(t, mapped.start(t, clientUnverified, appAsNoAuth))
+					return mapped.setup(t, mapped.Start(t, clientUnverified, appAsNoAuth))
 				},
 				event: eventAuthNotRequired,
 			},
 			want: connOutcome{
-				Code: exitConfig,
+				Code: rolestack.ExitConfig,
 				Lines: []map[string]any{
 					{
-						"level":  levelError,
+						"level":  logtest.LevelError,
 						"stage":  connectingStage,
 						"at":     "publish",
 						"reason": reasonIdentityNotMapped,
@@ -226,15 +176,15 @@ func TestACertificateRoleProvesTheServerMapsIt(t *testing.T) {
 			name: "D': verify without users exits 2, anonymous admitted",
 			args: args{
 				setup: func(t *testing.T, mapped *mappedNATS) *natsConfig {
-					return mapped.setup(t, mapped.start(t, clientVerified))
+					return mapped.setup(t, mapped.Start(t, clientVerified))
 				},
 				event: eventAuthNotRequired,
 			},
 			want: connOutcome{
-				Code: exitConfig,
+				Code: rolestack.ExitConfig,
 				Lines: []map[string]any{
 					{
-						"level":  levelError,
+						"level":  logtest.LevelError,
 						"stage":  connectingStage,
 						"at":     "publish",
 						"reason": reasonAnonymousAdmitted,
@@ -247,41 +197,19 @@ func TestACertificateRoleProvesTheServerMapsIt(t *testing.T) {
 			name: "F: no system account exits 2, system account missing",
 			args: args{
 				setup: func(t *testing.T, mapped *mappedNATS) *natsConfig {
-					return mapped.setup(t, mapped.startWithoutJetStream(t, mappedUsers, withoutSystemAccount))
+					return mapped.setup(t, mapped.StartWithoutJetStream(t, mappedUsers, withoutSystemAccount))
 				},
 				event: eventAuthNotRequired,
 			},
 			want: connOutcome{
-				Code: exitConfig,
+				Code: rolestack.ExitConfig,
 				Lines: []map[string]any{
 					{
-						"level":  levelError,
+						"level":  logtest.LevelError,
 						"stage":  connectingStage,
 						"at":     "publish",
 						"reason": reasonSystemAccountMissing,
 						"hint":   hintSystemAccountMissing,
-					},
-				},
-			},
-		},
-		{
-			name: "a mapped certificate with an inbox prefix outside its rights exits 2, inbox prefix denied",
-			args: args{
-				setup: func(t *testing.T, mapped *mappedNATS) *natsConfig {
-					cfg := mapped.setup(t, mapped.start(t, clientVerified, mappedUsers))
-					cfg.InboxPrefix = natsjs.RoleInboxPrefix(rights.IngesterName)
-					return cfg
-				},
-				event: eventInboxPrefixDenied,
-			},
-			want: connOutcome{
-				Code: exitConfig,
-				Lines: []map[string]any{
-					{
-						"level": levelError,
-						"stage": connectingStage,
-						"at":    "publish",
-						"hint":  hintInboxPrefixDenied,
 					},
 				},
 			},
@@ -323,7 +251,7 @@ func TestAClosedSecondURLLeavesTheIdentityUnresolved(t *testing.T) {
 			args: args{
 				setup: func(t *testing.T, refused string) *natsConfig {
 					mapped := newMappedNATS(t)
-					return mapped.setup(t, mapped.start(t, clientVerified, mappedUsers), refused)
+					return mapped.setup(t, mapped.Start(t, clientVerified, mappedUsers), refused)
 				},
 			},
 		},
@@ -334,11 +262,11 @@ func TestAClosedSecondURLLeavesTheIdentityUnresolved(t *testing.T) {
 
 			got := runConnOnly(t, tt.args.setup(t, refused), eventAuthProbeUnresolved, "level", "stage", "error")
 
-			assertDiff(t, "outcome", connOutcome{
-				Code: exitFailure,
+			difftest.Assert(t, "outcome", connOutcome{
+				Code: rolestack.ExitFailure,
 				Lines: []map[string]any{
 					{
-						"level": levelError,
+						"level": logtest.LevelError,
 						"stage": connectingStage,
 						"error": authProofPrefix + hostPort(t, refused) +
 							": dial without identity: nats: no servers available for connection",
@@ -351,27 +279,28 @@ func TestAClosedSecondURLLeavesTheIdentityUnresolved(t *testing.T) {
 
 func TestAMappedCertificateWithRoleRightsServesAndIsReady(t *testing.T) {
 	mapped := newMappedNATS(t)
-	url := mapped.start(t, clientVerified, mappedUsers)
+	url := mapped.Start(t, clientVerified, mappedUsers)
 	base := processorEnvironment(t, map[string]string{
 		envNATSURL: url,
-		envAPIAddr: localAddress(t),
+		envAPIAddr: porttest.Free(t),
 	})
 	provisioning := mapped.values(t, base, rights.ProvisionerName, mapped.provisioner)
 	if got := provisionWithValues(provisioning); got.Code != exitOK {
 		t.Fatalf("provision = %d, want %d:\n%s", got.Code, exitOK, got.Stderr)
 	}
-	setup, err := loadProcessor(processOf(mapped.values(t, base, rights.ProcessorName, mapped.role)))
+	setup, err := loadProcessor(processOf(mapped.values(t, base, rights.ProcessorName, mapped.role)), clock.System{})
 	if err != nil {
 		t.Fatalf("loadProcessor: %v", err)
 	}
-	logs, notify := &logBuffer{}, newFakeNotify()
-	life := newLifecycle(testLogger(logs))
-	done := launchRoleWith(t, processorStack(&setup, life, testLogger(logs)), notify.notify, life)
-	eventually(t, "serving", life.Served)
+	logs, notify := &logtest.Buffer{}, signaltest.NewNotify()
+	life := rolestack.NewLifecycle(logtest.Logger(logs))
+	stack := rolestacktest.With(stackOf(t)(processorStack(&setup, life, logtest.Logger(logs))), life, logtest.Logger(logs))
+	done := rolestacktest.Start(t, stack, notify.Context)
+	waittest.Eventually(t, "serving", life.Served)
 
-	assertDiff(t, "readyz", 200, statusOf(t, setup.Config.APIAddr, readyPath))
-	notify.send()
-	assertCode(t, <-done, exitOK, logs)
+	difftest.Assert(t, "readyz", 200, statusOf(t, setup.Config.APIAddr, readyPath))
+	notify.Send()
+	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
 }
 
 func TestEveryRoleRefusesAServerThatAdmitsAnonymous(t *testing.T) {
@@ -426,8 +355,8 @@ func anonymousRoleValues(t *testing.T, url string) map[string]string {
 	t.Helper()
 	return processorEnvironment(t, map[string]string{
 		envNATSURL:  url,
-		envAPIAddr:  localAddress(t),
-		envOTLPAddr: localAddress(t),
+		envAPIAddr:  porttest.Free(t),
+		envOTLPAddr: porttest.Free(t),
 	})
 }
 
@@ -436,7 +365,7 @@ func TestEveryRoleRefusesAServerThatAllowsPlaintext(t *testing.T) {
 		t.Run(role.name, func(t *testing.T) {
 			mapped := newMappedNATS(t)
 			cluster := natsjstest.Start(t, singleNATSNode,
-				natsjstest.ServeTLS(t, mapped.authority, mapped.server, clientVerified), appAsNoAuth, plaintextAllowed)
+				natsjstest.ServeTLS(t, mapped.Authority, mapped.Server, clientVerified), appAsNoAuth, plaintextAllowed)
 			base := anonymousRoleValues(t, localhostURLOf(t, cluster.URLs()[0]))
 			values := mapped.values(t, base, rights.ProcessorName, mapped.role)
 
@@ -455,64 +384,6 @@ func localhostURLOf(t *testing.T, raw string) string {
 	return tlsScheme + "://localhost:" + port
 }
 
-type readinessCase struct {
-	open     openByClient
-	silenced bool
-}
-
-func TestReadinessFollowsTheLastProbe(t *testing.T) {
-	tests := []struct {
-		name string
-		args readinessCase
-		want bool
-	}{
-		{
-			name: "an open write on a re-probe is not ready",
-			args: readinessCase{
-				open: everyLinkOpens(purgeTokenStream),
-			},
-			want: false,
-		},
-		{
-			name: "an unresolved re-probe is not ready",
-			args: readinessCase{
-				silenced: true,
-			},
-			want: false,
-		},
-		{
-			name: "a clean re-probe is ready",
-			want: true,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			url := startDenying(t, tt.args.open).URLs()[0]
-			if tt.args.silenced {
-				url = silencedProbes(t, url).URL()
-			}
-			logs := &logBuffer{}
-			setup := probedSetup(t, url)
-			current, unit := connLayer(setup, rights.ProcessorName, newLifecycle(testLogger(logs)), testLogger(logs))
-			unit.guards = roleGuardsOf(t, rights.ProcessorName)
-			conn, err := unit.dial(t.Context())
-			if err != nil {
-				t.Fatalf("dial: %v", err)
-			}
-			unit.conn = conn
-			t.Cleanup(func() {
-				if err := closeConn(t.Context(), conn); err != nil {
-					t.Errorf("close: %v", err)
-				}
-			})
-
-			unit.guardLink(t.Context(), conn.Feed)
-
-			assertDiff(t, "ready", tt.want, current.ready())
-		})
-	}
-}
-
 func TestAnUnansweredReprobeAfterAReconnectIsRetriedToReady(t *testing.T) {
 	cluster := startDenying(t, nil)
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
@@ -523,37 +394,38 @@ func TestAnUnansweredReprobeAfterAReconnectIsRetriedToReady(t *testing.T) {
 		}
 		return natsjstest.Drop()
 	})
-	logs, notify := &logBuffer{}, newFakeNotify()
-	life := newLifecycle(testLogger(logs))
-	current, unit := connLayer(probedSetup(t, proxy.URL()), rights.ProcessorName, life, testLogger(logs))
-	unit.retryFirst = reconnectRetry
-	done := launchRoleWith(t, &stack{
-		layers: []layer{current},
-	}, notify.notify, life)
-	eventually(t, "serving", life.Served)
-	assertDiff(t, "ready before the reconnect", true, current.ready())
+	logs, notify := &logtest.Buffer{}, signaltest.NewNotify()
+	life := rolestack.NewLifecycle(logtest.Logger(logs))
+	current, _ := connsOf(t)(connLayer(
+		probedSetup(t, proxy.URL()),
+		rights.ProcessorName,
+		natsunit.PartitionWrites(),
+		clock.System{},
+		life,
+		logtest.Logger(logs),
+	))
+	done := rolestacktest.Start(t, rolestacktest.With(&rolestack.Stack{
+		Layers: []rolestack.Layer{current},
+	}, life, logtest.Logger(logs)), notify.Context)
+	waittest.Eventually(t, "serving", life.Served)
+	difftest.Assert(t, "ready before the reconnect", true, current.Ready())
 
 	dropNext.Store(true)
 	cluster.Stop(0)
 	cluster.Restart(0)
-	eventually(t, "the unanswered re-probe", func() bool {
-		return !current.ready()
+	waittest.Eventually(t, "the unanswered re-probe", func() bool {
+		return !current.Ready()
 	})
-	eventuallyWithin(t, "ready again", readyWithin, current.ready)
+	waittest.EventuallyWithin(t, "ready again", readyWithin, current.Ready)
 
-	notify.send()
-	assertCode(t, <-done, exitOK, logs)
-}
-
-func userInfoDenied(options *server.Options) {
-	role := options.Users[0].Permissions.Publish
-	role.Deny = slices.Concat(role.Deny, []string{userInfoRequest})
+	notify.Send()
+	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
 }
 
 func silencedUserInfo(t *testing.T) *natsConfig {
 	t.Helper()
 	mapped := newMappedNATS(t)
-	return mapped.setup(t, mapped.start(t, clientVerified, mappedUsers, userInfoDenied))
+	return mapped.setup(t, mapped.Start(t, clientVerified, mappedUsers, natsjstest.UserInfoDeniedFor(rights.ProcessorName)))
 }
 
 func TestAnUnansweredUserInfoEndsTheStartWithinTheProbeBudget(t *testing.T) {
@@ -562,11 +434,11 @@ func TestAnUnansweredUserInfoEndsTheStartWithinTheProbeBudget(t *testing.T) {
 
 	got := runConnOnly(t, cfg, eventAuthProbeUnresolved, "level", "stage", "error")
 
-	assertDiff(t, "outcome", connOutcome{
-		Code: exitFailure,
+	difftest.Assert(t, "outcome", connOutcome{
+		Code: rolestack.ExitFailure,
 		Lines: []map[string]any{
 			{
-				"level": levelError,
+				"level": logtest.LevelError,
 				"stage": connectingStage,
 				"error": authProofPrefix + "publish: request " + userInfoRequest + ": " + context.DeadlineExceeded.Error(),
 			},
@@ -592,12 +464,12 @@ func TestAStopDuringTheAuthProbeIsTheStopNotTheProbe(t *testing.T) {
 			args: args{
 				stopped: true,
 			},
-			want:    stageConnDial + ": " + authProofPrefix + context.Canceled.Error(),
+			want:    natsexit.StageDial + ": " + authProofPrefix + context.Canceled.Error(),
 			wantErr: context.Canceled,
 		},
 		{
 			name: "a running start reports the probe",
-			want: stageConnDial + ": " + authProofPrefix + "publish: request " + userInfoRequest + ": " +
+			want: natsexit.StageDial + ": " + authProofPrefix + "publish: request " + userInfoRequest + ": " +
 				context.DeadlineExceeded.Error(),
 			wantErr: context.DeadlineExceeded,
 		},
@@ -610,12 +482,19 @@ func TestAStopDuringTheAuthProbeIsTheStopNotTheProbe(t *testing.T) {
 				stop := time.AfterFunc(natsjs.ProbeBudget/2, cancel)
 				defer stop.Stop()
 			}
-			logs := &logBuffer{}
+			logs := &logtest.Buffer{}
 			setup := silencedUserInfo(t)
-			current, unit := connLayer(setup, rights.ProcessorName, newLifecycle(testLogger(logs)), testLogger(logs))
+			_, unit := connsOf(t)(connLayer(
+				setup,
+				rights.ProcessorName,
+				natsunit.PartitionWrites(),
+				clock.System{},
+				rolestack.NewLifecycle(logtest.Logger(logs)),
+				logtest.Logger(logs),
+			))
 
-			err := unit.start(ctx, newLayerSupervisor(t, logs, &current))
-			stopErr := unit.stop(context.WithoutCancel(ctx))
+			err := unit.Start(ctx, rolestacktest.Idle())
+			stopErr := unit.Stop(context.WithoutCancel(ctx))
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("start = %v, want %v", err, tt.wantErr)
@@ -627,28 +506,6 @@ func TestAStopDuringTheAuthProbeIsTheStopNotTheProbe(t *testing.T) {
 				t.Errorf("stop = %v, want nil", stopErr)
 			}
 		})
-	}
-}
-
-func TestTheRetryJitterSpreadsBothWaysWithinAFifth(t *testing.T) {
-	lowest := jitteredDelay
-	highest := jitteredDelay
-
-	for range jitterSamples {
-		delay := jitter(jitteredDelay)
-		lowest = min(lowest, delay)
-		highest = max(highest, delay)
-	}
-
-	got := []bool{
-		lowest < jitteredDelay,
-		lowest >= jitteredDelay*4/5,
-		highest > jitteredDelay,
-		highest <= jitteredDelay*6/5,
-	}
-	if diff := cmp.Diff([]bool{true, true, true, true}, got); diff != "" {
-		t.Errorf("below, within the low bound, above, within the high bound (-want +got):\n%s; lowest %v, highest %v",
-			diff, lowest, highest)
 	}
 }
 
@@ -692,7 +549,7 @@ func TestTheIdentityIsTheCertificateOnlyWithoutCreds(t *testing.T) {
 				certificate: &pair,
 			},
 			want: natsjs.Identity{
-				CertificateNames: []string{roleSubjectName},
+				CertificateNames: []string{natsjstest.SubjectName(rights.ProcessorName)},
 			},
 		},
 	}
@@ -702,70 +559,6 @@ func TestTheIdentityIsTheCertificateOnlyWithoutCreds(t *testing.T) {
 
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("identity (-want +got):\n%s", diff)
-			}
-		})
-	}
-}
-
-func TestOnlyAProvedRefusalExitsAsARefusal(t *testing.T) {
-	type args struct {
-		err error
-	}
-	type want struct {
-		refused    bool
-		unresolved bool
-	}
-	tests := []struct {
-		name    string
-		args    args
-		want    want
-		wantErr error
-	}{
-		{
-			name: "a refusal sentinel outside the auth proof",
-			args: args{
-				err: natsjs.ErrAnonymousAdmitted,
-			},
-		},
-		{
-			name: "a refusal the auth proof named",
-			args: args{
-				err: &natsjs.AuthError{
-					At:  "publish",
-					Err: natsjs.ErrAnonymousAdmitted,
-				},
-			},
-			want: want{
-				refused:    true,
-				unresolved: true,
-			},
-		},
-		{
-			name: "an auth proof that could not decide",
-			args: args{
-				err: &natsjs.AuthError{
-					At:  "publish",
-					Err: context.DeadlineExceeded,
-				},
-			},
-			want: want{
-				unresolved: true,
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			seen := &observed{
-				err: tt.args.err,
-			}
-
-			got := want{
-				refused:    authRefused(seen),
-				unresolved: authUnresolved(seen),
-			}
-
-			if diff := cmp.Diff(tt.want, got, cmp.AllowUnexported(want{})); diff != "" {
-				t.Errorf("classified (-want +got):\n%s", diff)
 			}
 		})
 	}
@@ -781,7 +574,7 @@ func TestAServerBelowTheRecordLimitIsAConfigError(t *testing.T) {
 			name: "provision",
 			args: func(t *testing.T, url string) []map[string]any {
 				values := credsValues(t, url, rights.ProvisionerName, nil)
-				got := provisionWithBudget(t, values, provisionBudget, eventPayloadLimit, "hint")
+				got := provisionReport(t, values, eventPayloadLimit, "hint")
 				return []map[string]any{
 					{
 						"code":   got.Code,
@@ -792,7 +585,7 @@ func TestAServerBelowTheRecordLimitIsAConfigError(t *testing.T) {
 			want: []map[string]any{
 				{
 					"code":   exitConfig,
-					"report": levelError + " " + hintMaxPayload + "\n",
+					"report": logtest.LevelError + " " + hintMaxPayload + "\n",
 				},
 			},
 		},
@@ -801,12 +594,12 @@ func TestAServerBelowTheRecordLimitIsAConfigError(t *testing.T) {
 			args: func(t *testing.T, url string) []map[string]any {
 				got := runConnOnly(t, natsSetup(t, rights.ProcessorName, url), eventPayloadLimit, "level", "hint")
 				return append(got.Lines, map[string]any{
-					"code": got.Code,
+					"code": int(got.Code),
 				})
 			},
 			want: []map[string]any{
 				{
-					"level": levelError,
+					"level": logtest.LevelError,
 					"hint":  hintMaxPayload,
 				},
 				{
@@ -821,7 +614,7 @@ func TestAServerBelowTheRecordLimitIsAConfigError(t *testing.T) {
 				options.MaxPayload = defaultMaxPayload
 			}).URLs()[0]
 
-			assertDiff(t, "outcome", tt.want, tt.args(t, url))
+			difftest.Assert(t, "outcome", tt.want, tt.args(t, url))
 		})
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 )
 
 const (
@@ -468,8 +469,8 @@ func TestALostLeaseAnswersAtOnceEvenWithDeliveriesQueued(t *testing.T) {
 
 				got, err := h.feed.Receive(t.Context(), receiveLimit, tt.maxWait)
 
-				if !errors.Is(err, processing.ErrLeaseLost) || len(got) != 0 {
-					t.Fatalf("Receive = %d deliveries, %v; want none and processing.ErrLeaseLost", len(got), err)
+				if !errors.Is(err, ownership.ErrLeaseLost) || len(got) != 0 {
+					t.Fatalf("Receive = %d deliveries, %v; want none and ownership.ErrLeaseLost", len(got), err)
 				}
 				if stop := h.feed.Stats().Stop; stop != StopLeaseLost && !tt.closed {
 					t.Errorf("stop reason %s, want lease_lost", stop)
@@ -692,8 +693,8 @@ func TestALeaseLostWhileReceiveReadsWinsOverWhatItRead(t *testing.T) {
 
 		got, err := h.feed.Receive(t.Context(), receiveLimit, 0)
 
-		if !errors.Is(err, processing.ErrLeaseLost) || len(got) != 0 {
-			t.Fatalf("Receive = %d deliveries, %v; want none and processing.ErrLeaseLost", len(got), err)
+		if !errors.Is(err, ownership.ErrLeaseLost) || len(got) != 0 {
+			t.Fatalf("Receive = %d deliveries, %v; want none and ownership.ErrLeaseLost", len(got), err)
 		}
 		if released := h.feed.Stats().Released; released != 1 {
 			t.Errorf("%d deliveries released, want the one read and dropped", released)

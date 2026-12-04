@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
+
+	"github.com/DmytroLysenko1/faultline/pkg/porttest"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
@@ -118,14 +121,7 @@ func clusterPorts(tb testing.TB, nodes int) []int {
 	tb.Helper()
 	ports := make([]int, nodes)
 	for node := range nodes {
-		listener, err := new(net.ListenConfig).Listen(tb.Context(), "tcp", net.JoinHostPort(localHost, "0"))
-		if err != nil {
-			tb.Fatalf("reserve a route port: %v", err)
-		}
-		ports[node] = listener.Addr().(*net.TCPAddr).Port
-		if err := listener.Close(); err != nil {
-			tb.Fatalf("release the route port: %v", err)
-		}
+		ports[node] = porttest.FreePort(tb)
 	}
 	return ports
 }
@@ -169,13 +165,7 @@ func (c *Cluster) AwaitLeader() {
 
 func (c *Cluster) await(what string, condition func() bool) {
 	c.tb.Helper()
-	deadline := time.Now().Add(readyTimeout)
-	for !condition() {
-		if time.Now().After(deadline) {
-			c.tb.Fatalf("no %s after %s", what, readyTimeout)
-		}
-		time.Sleep(leaderPoll)
-	}
+	waittest.EventuallyEvery(c.tb, what, readyTimeout, leaderPoll, condition)
 }
 
 func (c *Cluster) awaitReady(node int) {

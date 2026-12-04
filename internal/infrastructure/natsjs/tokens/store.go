@@ -317,5 +317,5 @@ func bounded(ctx context.Context) (context.Context, context.CancelFunc) {
 	if _, limited := ctx.Deadline(); limited {
 		return context.WithCancel(ctx)
 	}
-	return context.WithTimeout(ctx, defaultBudget)
+	return context.WithTimeout(ctx, settleTime)
 }

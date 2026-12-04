@@ -14,6 +14,7 @@ import (
 	"time"
 
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 
 	gocmp "github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats.go"
@@ -233,19 +234,14 @@ func (r *running) has(id credential.ID) bool {
 }
 
 func (r *running) age() time.Duration {
-	return time.Since(r.directory.current.Load().checkedAt)
+	return r.directory.clock.Now().Sub(r.directory.current.Load().checkedAt)
 }
 
-func waitUntil(t *testing.T, limit time.Duration, done func() bool) time.Duration {
+func (r *running) waitUntil(t *testing.T, limit time.Duration, done func() bool) time.Duration {
 	t.Helper()
-	started := time.Now()
-	for !done() {
-		if time.Since(started) > limit {
-			t.Fatalf("condition not met within %s", limit)
-		}
-		time.Sleep(phaseStep / 5)
-	}
-	return time.Since(started)
+	started := r.directory.clock.Now()
+	waittest.EventuallyWithin(t, "the condition", limit, done)
+	return r.directory.clock.Now().Sub(started)
 }
 
 func seeded(t *testing.T, count int) (*world, []credential.Grant) {
@@ -269,7 +265,7 @@ func TestARevokedGrantIsGoneFromTheSnapshotWithin22s(t *testing.T) {
 				r := start(t, w)
 				time.Sleep(offset)
 				w.revoke(grants[0].ID)
-				took := waitUntil(t, time.Minute, func() bool { return !r.has(grants[0].ID) })
+				took := r.waitUntil(t, time.Minute, func() bool { return !r.has(grants[0].ID) })
 				if took > visibleBy || !r.has(grants[1].ID) {
 					t.Errorf("revocation took %s (limit %s); other grant kept: %v", took, visibleBy, r.has(grants[1].ID))
 				}
@@ -288,7 +284,7 @@ func TestANewGrantAppearsInTheSnapshotWithin22s(t *testing.T) {
 				time.Sleep(offset)
 				grant := testGrant(t, 9)
 				w.issue(&grant)
-				if took := waitUntil(t, time.Minute, func() bool { return r.has(grant.ID) }); took > visibleBy {
+				if took := r.waitUntil(t, time.Minute, func() bool { return r.has(grant.ID) }); took > visibleBy {
 					t.Errorf("issue took %s, limit %s", took, visibleBy)
 				}
 			})
@@ -731,7 +727,7 @@ func TestChecksKeepAFixedPhase(t *testing.T) {
 		var checked []time.Duration
 		for range 4 {
 			before := r.directory.Stats().Checks
-			waitUntil(t, reload+checkTime, func() bool { return r.directory.Stats().Checks > before })
+			r.waitUntil(t, reload+checkTime, func() bool { return r.directory.Stats().Checks > before })
 			checked = append(checked, time.Since(started).Round(time.Second))
 		}
 		want := []time.Duration{reload, 2 * reload, 3 * reload, 4 * reload}

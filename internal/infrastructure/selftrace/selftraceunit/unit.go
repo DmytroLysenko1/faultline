@@ -1,0 +1,104 @@
+package selftraceunit
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"go.opentelemetry.io/otel/trace"
+
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace"
+	"github.com/DmytroLysenko1/faultline/pkg/membudget"
+)
+
+const (
+	LayerName  = "tracing"
+	stageStart = "tracing/start"
+	traceFlush = 200 * time.Millisecond
+)
+
+type Config struct {
+	Endpoint string
+	Logger   *slog.Logger
+}
+
+type Tracing interface {
+	TracerProvider() trace.TracerProvider
+	Shutdown(ctx context.Context) error
+}
+
+type Opener func(ctx context.Context, endpoint string, logger *slog.Logger) (Tracing, error)
+
+type Unit struct {
+	Endpoint string
+	Logger   *slog.Logger
+	Open     Opener
+	tracing  Tracing
+}
+
+func Layer(config Config) (rolestack.Layer, *Unit) {
+	traced := &Unit{
+		Endpoint: config.Endpoint,
+		Logger:   config.Logger,
+		Open:     provideTracing,
+	}
+	return rolestack.Layer{
+		Name:       LayerName,
+		Unit:       traced,
+		StopBudget: traceFlush,
+		Contributions: func() []membudget.Contribution {
+			return contribution(config.Endpoint)
+		},
+	}, traced
+}
+
+func contribution(endpoint string) []membudget.Contribution {
+	if endpoint == "" {
+		return nil
+	}
+	return []membudget.Contribution{
+		{
+			Name:  "self-tracing",
+			Bytes: selftrace.WorstHeapBytes(),
+		},
+	}
+}
+
+func (u *Unit) Start(ctx context.Context, _ rolestack.Supervisor) error {
+	tracing, err := u.Open(ctx, u.Endpoint, u.Logger)
+	if err != nil {
+		return &rolestack.StageError{
+			Stage: stageStart,
+			Err:   err,
+		}
+	}
+	u.tracing = tracing
+	return nil
+}
+
+func provideTracing(ctx context.Context, endpoint string, logger *slog.Logger) (Tracing, error) {
+	if endpoint == "" {
+		return selftrace.Disabled(), nil
+	}
+	tracing, err := selftrace.New(ctx, endpoint, logger)
+	if err != nil {
+		return nil, fmt.Errorf("build self-tracing: %w", err)
+	}
+	return tracing, nil
+}
+
+func (u *Unit) Stop(ctx context.Context) error {
+	if u.tracing == nil {
+		return nil
+	}
+	if err := u.tracing.Shutdown(ctx); err != nil {
+		u.Logger.WarnContext(ctx, rolestack.EventForcedStop, "layer", LayerName, "error", err)
+	}
+	return nil
+}
+
+func (u *Unit) TracerProvider() trace.TracerProvider {
+	return u.tracing.TracerProvider()
+}

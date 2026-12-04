@@ -11,6 +11,8 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
 
+const topologyApplyProbeSpans = 148_470
+
 func emptySpans(count int) ptrace.Traces {
 	traces := ptrace.NewTraces()
 	spans := traces.ResourceSpans().AppendEmpty().ScopeSpans().AppendEmpty().Spans()
@@ -28,6 +30,12 @@ func TestNoAcceptedRequestCarriesMoreThanMaxSpansPerRequest(t *testing.T) {
 	wire := otlptest.Encode(t, emptySpans(otlp.MaxSpansPerRequest+1))
 	if _, err := weigher.Weigh(wire); !errors.Is(err, decodelimit.ErrTooHeavy) {
 		t.Errorf("request of MaxSpansPerRequest+1 empty spans weighed with %v, want ErrTooHeavy", err)
+	}
+}
+
+func TestTheTopologyApplyProbeUsesTheLargestRequest(t *testing.T) {
+	if otlp.MaxSpansPerRequest != topologyApplyProbeSpans {
+		t.Errorf("MaxSpansPerRequest = %d, the topology Apply probe uses %d", otlp.MaxSpansPerRequest, topologyApplyProbeSpans)
 	}
 }
 

@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
@@ -81,13 +83,9 @@ func TestAPurgeKeepsTheDedupWindowOfAMessageID(t *testing.T) {
 func (d *dedupWorld) storedAfterTheWindow(t *testing.T) {
 	t.Helper()
 	time.Sleep(time.Until(d.start.Add(dedupWindow)))
-	deadline := time.Now().Add(dedupPatience)
-	for d.publish(t).Duplicate {
-		if time.Now().After(deadline) {
-			t.Fatalf("the message id was still a duplicate %s after its window", dedupPatience)
-		}
-		time.Sleep(dedupPoll)
-	}
+	waittest.EventuallyEvery(t, "the message id stored after its window", dedupPatience, dedupPoll, func() bool {
+		return !d.publish(t).Duplicate
+	})
 	if got := d.held(t); got != 1 {
 		t.Errorf("%d messages held after the window, want the repeat stored", got)
 	}

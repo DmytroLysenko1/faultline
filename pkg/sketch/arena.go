@@ -5,9 +5,16 @@ import (
 	"fmt"
 	"math/bits"
 	"slices"
+
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
 
-var ErrInvalidBudget = errors.New("invalid sketch entry budget")
+var (
+	ErrInvalidBudget = errors.New("invalid sketch entry budget")
+	ErrNotPowerOfTwo = errors.New("must be a power of two")
+)
+
+const FieldMaxEntries fielderr.Name = "sketch.MaxEntries"
 
 const (
 	mappingBytes     = 16 << 10
@@ -37,8 +44,8 @@ type Arena struct {
 }
 
 func NewArena(maxEntries int) (*Arena, error) {
-	if err := validateBudget(maxEntries); err != nil {
-		return nil, err
+	if err := ValidateBudget(maxEntries); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidBudget, err)
 	}
 	return &Arena{
 		mapping:     newMapping(),
@@ -50,16 +57,34 @@ func NewArena(maxEntries int) (*Arena, error) {
 	}, nil
 }
 
-func validateBudget(maxEntries int) error {
-	switch {
-	case maxEntries < MaxEntriesPerSketch:
-		return fmt.Errorf("%w: %d entries is below one full sketch of %d", ErrInvalidBudget, maxEntries, MaxEntriesPerSketch)
-	case maxEntries > maxBudgetEntries:
-		return fmt.Errorf("%w: %d entries is above %d", ErrInvalidBudget, maxEntries, maxBudgetEntries)
-	case bits.OnesCount(uint(maxEntries)) != 1:
-		return fmt.Errorf("%w: %d entries is not a power of two", ErrInvalidBudget, maxEntries)
+func ValidateBudget(maxEntries int) error {
+	return errors.Join(checkBudgetRange(maxEntries), checkBudgetPowerOfTwo(maxEntries))
+}
+
+func checkBudgetRange(maxEntries int) error {
+	if maxEntries < MaxEntriesPerSketch {
+		return &fielderr.Error{
+			Field: FieldMaxEntries,
+			Err:   fmt.Errorf("%d %w one full sketch of %d", maxEntries, fielderr.ErrBelow, MaxEntriesPerSketch),
+		}
+	}
+	if maxEntries > maxBudgetEntries {
+		return &fielderr.Error{
+			Field: FieldMaxEntries,
+			Err:   fmt.Errorf("%d %w %d", maxEntries, fielderr.ErrAbove, maxBudgetEntries),
+		}
 	}
 	return nil
+}
+
+func checkBudgetPowerOfTwo(maxEntries int) error {
+	if bits.OnesCount(uint(maxEntries)) == 1 {
+		return nil
+	}
+	return &fielderr.Error{
+		Field: FieldMaxEntries,
+		Err:   fmt.Errorf("%d %w", maxEntries, ErrNotPowerOfTwo),
+	}
 }
 
 func WorstCaseHeapBytes(maxEntries int) int64 {

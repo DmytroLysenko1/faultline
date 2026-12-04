@@ -3,13 +3,15 @@ package main
 import (
 	"os"
 	"runtime/debug"
+
+	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 )
 
 func main() {
 	os.Exit(realMain(&process{
 		Args:           os.Args[1:],
 		Lookup:         os.LookupEnv,
-		ReadCgroup:     readCgroupMemoryMax,
+		ReadCgroup:     membudget.ReadCgroupMemoryMax,
 		SetMemoryLimit: debug.SetMemoryLimit,
 		Stdout:         os.Stdout,
 		Stderr:         os.Stderr,

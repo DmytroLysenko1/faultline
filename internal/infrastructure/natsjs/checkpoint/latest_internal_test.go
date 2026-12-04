@@ -132,7 +132,7 @@ func TestLatestRefusesWhatItCannotTrust(t *testing.T) {
 			}
 		}, wantErr: processing.ErrCheckpointUnusable},
 		{name: "a pointer read that keeps timing out is a timeout, not corruption", arrange: func(_ *testing.T, w *world) {
-			w.dropAll(isPointerRead)
+			w.proxy.SilenceMatching(isPointerRead)
 		}, wantErr: context.DeadlineExceeded, notErr: processing.ErrCheckpointUnusable},
 	}
 	for _, tt := range tests {
@@ -172,7 +172,7 @@ func TestLatestOfAnotherPartitionIsRefusedWithoutAskingNATS(t *testing.T) {
 
 func TestLatestOfAClosedStoreIsRefused(t *testing.T) {
 	w := startWorld(t)
-	w.store.Close(t.Context())
+	w.store.shut(t.Context())
 
 	err := latestErr(w.store.Latest(t.Context(), testPartition))
 
@@ -278,12 +278,8 @@ func TestClosingTheReaderStopsAReadWaitingOnAnElection(t *testing.T) {
 	}
 	waiting := make(chan struct{})
 	var signal sync.Once
-	w.proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
-		if !isChunkRead(f) {
-			return natsjstest.Forward()
-		}
+	w.proxy.SilenceWhere(isChunkRead, func() {
 		signal.Do(func() { close(waiting) })
-		return natsjstest.Drop()
 	})
 	done := make(chan error, 1)
 	go func() {

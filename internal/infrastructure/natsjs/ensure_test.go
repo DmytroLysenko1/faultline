@@ -13,6 +13,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
@@ -39,7 +40,7 @@ type streamShape struct {
 func shapeOf(t *testing.T, js jetstream.JetStream, name string) streamShape {
 	t.Helper()
 	var stream jetstream.Stream
-	eventually(t, "stream "+name+" answers", func() bool {
+	waittest.Eventually(t, "stream "+name+" answers", func() bool {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		found, err := js.Stream(ctx, name)

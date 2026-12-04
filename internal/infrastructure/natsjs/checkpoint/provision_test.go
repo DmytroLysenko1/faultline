@@ -19,6 +19,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
@@ -494,22 +495,11 @@ func dialAs(t *testing.T, cluster *natsjstest.Cluster, user string) *natsjs.Conn
 		t.Fatalf("parse url: %v", err)
 	}
 	address.User = url.UserPassword(user, testPassword)
-	conn, err := natsjs.Dial(t.Context(), &natsjs.ConnOptions{
+	conn := natsunittest.Dial(t, &natsjs.ConnOptions{
 		URLs:           []string{address.String()},
 		Name:           user,
 		ConnectTimeout: connectTimeout,
-		DrainTimeout:   drainTimeout,
 		Clock:          clock.System{},
-	})
-	if err != nil {
-		t.Fatalf("Dial as %s: %v", user, err)
-	}
-	t.Cleanup(func() {
-		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), closeTimeout)
-		defer cancel()
-		if err := conn.Close(closeCtx); err != nil {
-			t.Errorf("Close: %v", err)
-		}
 	})
 	return conn
 }

@@ -180,7 +180,7 @@ There is no ticket rule for Warn `lifecycle.component_exit{followup=true}`: it i
 
 ### Stop: grace 25 s and no preStop
 
-SIGTERM stops the layers in reverse: OTLP, journal, the partition (drain, final checkpoint, lease release), stats, NATS connection, HTTP, tracing. Their budgets add up to 21.5 s at `PUBLISH_TIMEOUT=3s` (20.5 s at the default 2 s); with 2 s for the kubelet that is 23.5 s within `terminationGracePeriodSeconds: 25`. `TestStopBudgetOfEveryRoleFitsItsGracePeriod` reads the grace from `deployment.yaml` and fails if they stop fitting. There is no `preStop`: with `Recreate` and one replica nothing routes traffic to a terminating pod, and every second of `preStop` comes out of the same 25 s, so a `sleep 5` would need 28.5 s. When the ingester and the processor get their own Deployments, each gets grace 20.
+SIGTERM stops the layers in reverse: OTLP, journal, the partition (drain, final checkpoint, lease release), stats, token directory, NATS connection, HTTP, tracing. Their budgets add up to 22.4 s at `PUBLISH_TIMEOUT=3s` (21.4 s at the default 2 s); with 2 s for the kubelet that is 24.4 s within `terminationGracePeriodSeconds: 25`. `TestStopBudgetOfEveryRoleFitsItsGracePeriod` reads the grace from `deployment.yaml` and fails if they stop fitting. There is no `preStop`: with `Recreate` and one replica nothing routes traffic to a terminating pod, and every second of `preStop` comes out of the same 25 s, so a `sleep 5` would need 28.5 s. When the ingester and the processor get their own Deployments, each gets grace 20.
 
 ### Full stream, restarts and what is lost
 

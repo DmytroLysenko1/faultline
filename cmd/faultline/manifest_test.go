@@ -12,9 +12,15 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats-server/v2/conf"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/internal/manifesttest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/membudget"
+	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
+	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
 const (
@@ -30,7 +36,7 @@ const (
 	natsServiceName    = "nats"
 	headlessClusterIP  = "None"
 	killSlack          = 2 * time.Second
-	spoolSlack         = 64 * mib
+	spoolSlack         = 64 * size.MiB
 	spoolImages        = 2
 	sleepCommand       = "sleep"
 	quantityGi         = "Gi"
@@ -213,8 +219,8 @@ func (p *manifestPod) mountedAt(t *testing.T, path string) string {
 func quantityBytes(t *testing.T, quantity string) int64 {
 	t.Helper()
 	units := map[string]int64{
-		quantityGi: gib,
-		quantityMi: mib,
+		quantityGi: size.GiB,
+		quantityMi: size.MiB,
 	}
 	for suffix, unit := range units {
 		number, found := strings.CutSuffix(quantity, suffix)
@@ -291,7 +297,7 @@ func manifestAll(t *testing.T, pod *manifestPod, overrides manifesttest.Env) all
 	for name, value := range overrides {
 		values[name] = value
 	}
-	setup, err := loadAll(processOf(values))
+	setup, err := loadAll(processOf(values), clock.System{})
 	if err != nil {
 		t.Fatalf("loadAll on the manifest environment: %v", err)
 	}
@@ -307,30 +313,26 @@ func standInFile(t *testing.T, name string) string {
 	return path
 }
 
-func stackStopBudget(role *stack) time.Duration {
-	var total time.Duration
-	for _, step := range role.layers {
-		total += step.stopBudget + exitGrace
-	}
-	return total
-}
-
 func TestStopBudgetOfEveryRoleFitsItsGracePeriod(t *testing.T) {
 	tests := []struct {
 		name     string
 		manifest string
-		build    func(t *testing.T, pod *manifestPod) *stack
+		build    func(t *testing.T, pod *manifestPod) *rolestack.Stack
 	}{
 		{
 			name:     commandAll,
 			manifest: roleManifest,
-			build: func(t *testing.T, pod *manifestPod) *stack {
+			build: func(t *testing.T, pod *manifestPod) *rolestack.Stack {
 				t.Helper()
 				setup := manifestAll(t, pod, manifesttest.Env{
 					envCheckpointDir:  t.TempDir(),
 					envPublishTimeout: maxPublishTimeout.String(),
 				})
-				return allStack(&setup, newLifecycle(testLogger(&logBuffer{})), testLogger(&logBuffer{}))
+				return stackOf(t)(allStack(
+					&setup,
+					rolestack.NewLifecycle(logtest.Logger(&logtest.Buffer{})),
+					logtest.Logger(&logtest.Buffer{}),
+				))
 			},
 		},
 	}
@@ -341,7 +343,7 @@ func TestStopBudgetOfEveryRoleFitsItsGracePeriod(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: %v", tt.manifest, err)
 			}
-			stop := stackStopBudget(tt.build(t, &pod))
+			stop := tt.build(t, &pod).WorstStop()
 			grace := time.Duration(pod.TerminationGracePeriodSeconds) * time.Second
 			if need := stop + killSlack + preStop; need > grace {
 				t.Errorf("%s: stop %v + slack %v + preStop %v = %v > terminationGracePeriodSeconds %v",
@@ -368,6 +370,7 @@ func TestTheSkeletonNATSHoldsWhatTheAllRoleWrites(t *testing.T) {
 	storeDir := natsSetting[string](t, settings, natsJetStreamKey, natsStoreDirKey)
 	streams := setup.Partition.Streams
 	worst := setup.Partition.Limits.WorstCheckpointBytes()
+	bucket := setup.Partition.Checkpoint(0).MaxBytes
 	tests := []struct {
 		name string
 		need int64
@@ -375,7 +378,7 @@ func TestTheSkeletonNATSHoldsWhatTheAllRoleWrites(t *testing.T) {
 	}{
 		{
 			name: "partition streams, checkpoint buckets and the dead letter stream fit max_file_store",
-			need: int64(streams.Partitions)*(streams.MaxBytesPerPartition+bucketBytes(worst)) + natsjs.DeadLetterMaxBytes,
+			need: int64(streams.Partitions)*(streams.MaxBytesPerPartition+bucket) + natsjs.DeadLetterMaxBytes,
 			have: fileStore,
 		},
 		{
@@ -398,7 +401,7 @@ func TestTheSkeletonNATSHoldsWhatTheAllRoleWrites(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if tt.need > tt.have {
 				t.Errorf("need %d B (%.1f MiB) > have %d B (%.1f MiB)",
-					tt.need, float64(tt.need)/mib, tt.have, float64(tt.have)/mib)
+					tt.need, float64(tt.need)/size.MiB, tt.have, float64(tt.have)/size.MiB)
 			}
 		})
 	}
@@ -425,12 +428,18 @@ func TestTheSkeletonNATSGoHeapLimitStaysBelowItsContainerLimit(t *testing.T) {
 	if !set {
 		t.Fatalf("%s: %s", envMemoryLimit, manifestEnvMissing)
 	}
-	heap, err := parseMemoryLimit(raw)
+	heap, err := membudget.Enforce(membudget.Process{
+		Requested:  requestedMemoryLimit(environment(nats.env())),
+		ReadCgroup: membudgettest.NoCgroup,
+		SetMemoryLimit: func(limit int64) int64 {
+			return limit
+		},
+	}, memoryPolicy(), nil)
 	if err != nil {
 		t.Fatalf("%s=%q: %v", envMemoryLimit, raw, err)
 	}
 	container := quantityBytes(t, nats.Containers[0].Resources.Limits.Memory)
-	if heap >= container {
+	if heap.Bytes >= container {
 		t.Errorf("%s %s >= limits.memory %s: the nats-server heap leaves no room for its stacks and buffers",
 			envMemoryLimit, raw, nats.Containers[0].Resources.Limits.Memory)
 	}

@@ -14,7 +14,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 )
@@ -157,8 +157,8 @@ func TestALeaseThatCannotRenewIsInvalidAfterLostAfterAndLostAfterTheTTL(t *testi
 				if diff := cmp.Diff([]bool{true, false, false, true}, got); diff != "" {
 					t.Errorf("valid before, valid at LostAfter, lost before, lost at the TTL (-want +got):\n%s", diff)
 				}
-				if err := <-returned; !errors.Is(err, processing.ErrLeaseLost) {
-					t.Errorf("Run = %v, want processing.ErrLeaseLost", err)
+				if err := <-returned; !errors.Is(err, ownership.ErrLeaseLost) {
+					t.Errorf("Run = %v, want ownership.ErrLeaseLost", err)
 				}
 				if renewals := lease.Stats().Renewals; renewals != 1 {
 					t.Errorf("renewals = %d, want only the claim", renewals)
@@ -532,7 +532,7 @@ func TestALongerBucketMaxAgeIsTheThresholdOfLoss(t *testing.T) {
 		lostBefore := lost(lease)
 		err := <-returned
 
-		if lostBefore || !errors.Is(err, processing.ErrLeaseLost) {
+		if lostBefore || !errors.Is(err, ownership.ErrLeaseLost) {
 			t.Errorf("lost before the bucket's max age %t, Run = %v; want lost only at %s", lostBefore, err,
 				longerMaxAge)
 		}

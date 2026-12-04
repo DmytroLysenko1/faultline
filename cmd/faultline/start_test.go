@@ -4,51 +4,26 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
-	"errors"
 	"io"
-	"net"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/membudget"
+	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
+	"github.com/DmytroLysenko1/faultline/pkg/porttest"
 )
 
 const (
 	tinyLimit      = "2GiB"
 	tinyLimitBytes = 2 << 30
 )
-
-func occupy(t *testing.T) string {
-	t.Helper()
-	var config net.ListenConfig
-	busy, err := config.Listen(t.Context(), network, loopback)
-	if err != nil {
-		t.Fatalf("Listen: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := busy.Close(); err != nil {
-			t.Errorf("close busy listener: %v", err)
-		}
-	})
-	return busy.Addr().String()
-}
-
-func freeAddress(t *testing.T) string {
-	t.Helper()
-	var config net.ListenConfig
-	probe, err := config.Listen(t.Context(), network, loopback)
-	if err != nil {
-		t.Fatalf("Listen: %v", err)
-	}
-	address := probe.Addr().String()
-	if err := probe.Close(); err != nil {
-		t.Fatalf("close probe: %v", err)
-	}
-	return address
-}
 
 func startWith(t *testing.T, values map[string]string) (int, []map[string]any) {
 	t.Helper()
@@ -62,7 +37,7 @@ func startWith(t *testing.T, values map[string]string) (int, []map[string]any) {
 			commandAll,
 		},
 		Lookup:         environment(withIdentity(t, values, rights.AllName)),
-		ReadCgroup:     noCgroup,
+		ReadCgroup:     membudgettest.NoCgroup,
 		SetMemoryLimit: limits.setLimit,
 		Stderr:         &stderr,
 		Hostname:       podHostname,
@@ -79,16 +54,16 @@ func assertTheHTTPLayerRefusesTheBusyPort(t *testing.T, current process) {
 	t.Helper()
 	current.SetMemoryLimit = (&recordedLimit{}).setLimit
 	current.Stderr = io.Discard
-	role, _, err := prepareRole(&current, allRole())
+	role, err := prepareRole(&current, allRole())
 	if err != nil {
 		t.Fatalf("prepareRole: %v", err)
 	}
-	api := role.layers[slices.IndexFunc(role.layers, func(candidate layer) bool { return candidate.name == layerHTTP })]
-	listener, err := api.unit.(*apiUnit).listen(t.Context())
-	if err == nil {
-		if closeErr := listener.Close(); closeErr != nil {
-			t.Errorf("close listener: %v", closeErr)
-		}
+	api := role.Layers[slices.IndexFunc(role.Layers, func(candidate rolestack.Layer) bool {
+		return candidate.Name == layerHTTP
+	})]
+	logs := &logtest.Buffer{}
+	rolestacktest.Run(t, logs, api).Stop()
+	if len(logs.All(t, rolestack.EventStartFailed)) == 0 {
 		t.Fatalf("the http layer of all takes both ports, realMain would go on to dial NATS")
 	}
 }
@@ -135,7 +110,7 @@ func TestBusyPortFailsWithItsAddress(t *testing.T) {
 	want := startFailure{
 		Code:         exitFailure,
 		MemoryEvent:  "config.memory_limit",
-		MemorySource: string(sourceEnv),
+		MemorySource: string(membudget.SourceEnv),
 		FailureEvent: "lifecycle.start_failed",
 		NamesAddress: true,
 	}
@@ -147,10 +122,10 @@ func TestBusyPortFailsWithItsAddress(t *testing.T) {
 		{
 			Name: "busy otlp port",
 			Args: func(t *testing.T) (map[string]string, string) {
-				busy := occupy(t)
+				busy := porttest.Occupy(t)
 				return map[string]string{
 					envOTLPAddr: busy,
-					envAPIAddr:  freeAddress(t),
+					envAPIAddr:  porttest.Free(t),
 				}, busy
 			},
 			Want: want,
@@ -158,11 +133,11 @@ func TestBusyPortFailsWithItsAddress(t *testing.T) {
 		{
 			Name: "busy port with self-tracing leaves no exporter behind",
 			Args: func(t *testing.T) (map[string]string, string) {
-				busy := occupy(t)
+				busy := porttest.Occupy(t)
 				return map[string]string{
 					envOTLPAddr:    busy,
-					envAPIAddr:     freeAddress(t),
-					envSelfTracing: freeAddress(t),
+					envAPIAddr:     porttest.Free(t),
+					envSelfTracing: porttest.Free(t),
 				}, busy
 			},
 			Want: want,
@@ -170,9 +145,9 @@ func TestBusyPortFailsWithItsAddress(t *testing.T) {
 		{
 			Name: "busy api port closes the otlp listener",
 			Args: func(t *testing.T) (map[string]string, string) {
-				busy := occupy(t)
+				busy := porttest.Occupy(t)
 				return map[string]string{
-					envOTLPAddr: freeAddress(t),
+					envOTLPAddr: porttest.Free(t),
 					envAPIAddr:  busy,
 				}, busy
 			},
@@ -188,22 +163,7 @@ func TestBusyPortFailsWithItsAddress(t *testing.T) {
 			if diff := cmp.Diff(tt.Want, got); diff != "" {
 				t.Errorf("start (-want +got):\n%s", diff)
 			}
-			assertFree(t, values[envOTLPAddr], busy)
+			porttest.AssertFree(t, values[envOTLPAddr], busy)
 		})
-	}
-}
-
-func assertFree(t *testing.T, address, busy string) {
-	t.Helper()
-	if address == busy {
-		return
-	}
-	var config net.ListenConfig
-	reopened, err := config.Listen(t.Context(), network, address)
-	if err != nil {
-		t.Fatalf("otlp address %s still held after a failed start: %v", address, err)
-	}
-	if err := reopened.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-		t.Errorf("close reopened: %v", err)
 	}
 }

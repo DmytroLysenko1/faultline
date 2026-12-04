@@ -41,6 +41,10 @@ type Resumed struct {
 	Refused      *DiscardTarget
 }
 
+func (r *Resumed) Discardable(err error) bool {
+	return Discardable(err) || r.Refused != nil
+}
+
 func Resume(ctx context.Context, store checkpointResumer, request ResumeRequest) (Resumed, error) {
 	for attempt := firstAttempt; ; attempt++ {
 		resumed, again, err := request.attempt(ctx, store, attempt)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
 )
 
@@ -64,7 +65,7 @@ func TestNATSMutualTLS(t *testing.T) {
 				CertificateRequired: refusedForCertificate(err),
 			}
 			if conn != nil {
-				closeConn(t, conn)
+				natsunittest.Close(t, conn)
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("dial (-want +got):\n%s; err = %v", diff, err)

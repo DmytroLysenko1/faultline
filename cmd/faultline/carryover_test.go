@@ -17,9 +17,22 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules/routerulestest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit/selftraceunittest"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/porttest"
+	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
@@ -31,7 +44,6 @@ const (
 	routedSpanSeconds = 1_700_000_000
 	recordFootprint   = int64(1) << 40
 	tracedNATSExports = 20
-	pipelineExitWait  = 15 * time.Second
 	ingesterStopLimit = 10 * time.Second
 	getGraphSpan      = "faultline.v1.GraphService/GetGraph"
 	attrNamespace     = "k8s.namespace.name"
@@ -109,7 +121,7 @@ func TestTheIngesterNamesOperationsWithItsRouteRules(t *testing.T) {
 		},
 		{
 			name: "the catalog rules name the route",
-			args: catalogRules,
+			args: routerulestest.Catalog,
 			want: []string{routedTemplate},
 		},
 	}
@@ -117,9 +129,9 @@ func TestTheIngesterNamesOperationsWithItsRouteRules(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			path := ""
 			if tt.args != "" {
-				path = writeRules(t, tt.args)
+				path = routerulestest.Write(t, tt.args)
 			}
-			rules, err := loadRules(path)
+			rules, err := routerules.LoadFile(path)
 			if err != nil {
 				t.Fatalf("rules: %v", err)
 			}
@@ -128,54 +140,23 @@ func TestTheIngesterNamesOperationsWithItsRouteRules(t *testing.T) {
 			if err != nil {
 				t.Fatalf("journal: %v", err)
 			}
-			logs, address := &logBuffer{}, localAddress(t)
+			logs, address := &logtest.Buffer{}, porttest.Free(t)
 			current := otlpLayer(&Config{
 				OTLPAddr:   address,
 				RouteRules: rules.Rules,
 			}, testIngest(), openedJournal{
 				journal: opened,
-			}, admittingTaps(), testLogger(logs))
-			view := newLayerSupervisor(t, logs, &current)
-			if err := current.unit.start(t.Context(), view); err != nil {
-				t.Fatalf("start: %v", err)
-			}
-			response, err := ptraceotlp.NewGRPCClient(dialOTLP(t, address)).Export(t.Context(), routedRequest())
+			}, otlptest.AdmittingSource(t), clock.System{}, logtest.Logger(logs))
+			running := rolestacktest.Run(t, logs, current)
+			response, err := ptraceotlp.NewGRPCClient(otlptest.Dial(t, address)).Export(t.Context(), routedRequest())
 			if err != nil {
 				t.Fatalf("Export: %v", err)
 			}
-			assertDiff(t, "rejected spans", int64(0), response.PartialSuccess().RejectedSpans())
-			assertDiff(t, "journaled operations", tt.want, publisher.operations(t))
-			if err := stopLayer(t, &current, view); err != nil {
-				t.Errorf("stop = %v, want nil", err)
-			}
+			difftest.Assert(t, "rejected spans", int64(0), response.PartialSuccess().RejectedSpans())
+			difftest.Assert(t, "journaled operations", tt.want, publisher.operations(t))
+			rolestacktest.AssertCode(t, running.Stop(), rolestack.ExitOK, logs)
 		})
 	}
-}
-
-func TestAPipelineExitWhileServingIsCodeOneAndAborting(t *testing.T) {
-	cluster := startNATS(t, singleNATSNode)
-	run := startPartition(t, testPartitionConfig(t), cluster.URLs()...)
-	eventually(t, "serving", run.life.Served)
-
-	run.unit.cancelPipeline()
-
-	select {
-	case code := <-run.done:
-		assertCode(t, code, exitFailure, run.logs)
-	case <-time.After(pipelineExitWait):
-		t.Fatalf("the partition kept running %v after its pipeline exited", pipelineExitWait)
-	}
-	if !lo.Contains(run.logs.timeline(t), "aborting") {
-		t.Errorf("timeline %v has no aborting", run.logs.timeline(t))
-	}
-	exits := picked(run.logs.all(t, eventComponentExit), "level", "component")
-	want := []map[string]any{
-		{
-			"level":     levelError,
-			"component": "p0/pipeline",
-		},
-	}
-	assertDiff(t, "component exits", want, exits)
 }
 
 type recorderTracing struct {
@@ -190,33 +171,16 @@ func (r recorderTracing) Shutdown(ctx context.Context) error {
 	return r.provider.Shutdown(ctx)
 }
 
-type recordingTracingUnit struct {
-	traced    *tracingUnit
-	recording recorderTracing
-}
-
-func (u recordingTracingUnit) start(context.Context, unitSupervisor) error {
-	u.traced.tracing = u.recording
-	return nil
-}
-
-func (u recordingTracingUnit) stop(ctx context.Context) error {
-	return u.traced.stop(ctx)
-}
-
-func recordTracing(t *testing.T, role *stack) *tracetest.SpanRecorder {
+func recordTracing(t *testing.T, role *rolestack.Stack) *tracetest.SpanRecorder {
 	t.Helper()
-	traced, found := role.layers[0].unit.(*tracingUnit)
+	traced, found := role.Layers[0].Unit.(*selftraceunit.Unit)
 	if !found {
-		t.Fatalf("the first layer is %T, want the tracing unit", role.layers[0].unit)
+		t.Fatalf("the first layer is %T, want the tracing unit", role.Layers[0].Unit)
 	}
 	recorder := tracetest.NewSpanRecorder()
-	role.layers[0].unit = recordingTracingUnit{
-		traced: traced,
-		recording: recorderTracing{
-			provider: sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)),
-		},
-	}
+	traced.Open = selftraceunittest.Opened(recorderTracing{
+		provider: sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)),
+	})
 	return recorder
 }
 
@@ -249,9 +213,9 @@ type tracedRoles struct {
 	processor     *partitionRun
 	processorAPI  string
 	processorSpan *tracetest.SpanRecorder
-	ingester      *fakeNotify
-	ingesterDone  <-chan int
-	ingesterLogs  *logBuffer
+	ingester      *signaltest.Notify
+	ingesterDone  <-chan rolestack.ExitCode
+	ingesterLogs  *logtest.Buffer
 	ingesterAPI   string
 	ingesterOTLP  string
 	ingesterSpan  *tracetest.SpanRecorder
@@ -260,43 +224,51 @@ type tracedRoles struct {
 func startTracedRoles(t *testing.T, urls []string) *tracedRoles {
 	t.Helper()
 	traced := &tracedRoles{
-		processorAPI: localAddress(t),
-		ingesterLogs: &logBuffer{},
-		ingester:     newFakeNotify(),
+		processorAPI: porttest.Free(t),
+		ingesterLogs: &logtest.Buffer{},
+		ingester:     signaltest.NewNotify(),
 	}
 	values := processorEnvironment(t, map[string]string{
 		envNATSURL: strings.Join(urls, ","),
 		envAPIAddr: traced.processorAPI,
 	})
-	setup, err := loadProcessor(processOf(values))
+	setup, err := loadProcessor(processOf(values), clock.System{})
 	if err != nil {
 		t.Fatalf("loadProcessor: %v", err)
 	}
 	traced.processor = &partitionRun{
-		logs: &logBuffer{},
-		sig:  newFakeNotify(),
+		logs: &logtest.Buffer{},
+		sig:  signaltest.NewNotify(),
 	}
-	traced.processor.life = newLifecycle(testLogger(traced.processor.logs))
-	traced.processor.role = processorStack(&setup, traced.processor.life, testLogger(traced.processor.logs))
+	traced.processor.life = rolestack.NewLifecycle(logtest.Logger(traced.processor.logs))
+	traced.processor.role = stackOf(t)(processorStack(&setup, traced.processor.life, logtest.Logger(traced.processor.logs)))
 	traced.processorSpan = recordTracing(t, traced.processor.role)
-	traced.processor.done = launchRoleWith(t, traced.processor.role, traced.processor.sig.notify, traced.processor.life)
-	eventually(t, "processor serving", traced.processor.life.Served)
+	traced.processor.done = rolestacktest.Start(
+		t,
+		rolestacktest.With(traced.processor.role, traced.processor.life, logtest.Logger(traced.processor.logs)),
+		traced.processor.sig.Context,
+	)
+	waittest.Eventually(t, "processor serving", traced.processor.life.Served)
 	ingester, api, otlpAddress := ingesterOn(t, urls)
 	ingester.Journal.Topology = setup.Partition.Streams
 	traced.ingesterAPI, traced.ingesterOTLP = api, otlpAddress
 	grantTestToken(t, ingester.Journal.Tenant, urls...)
-	life := newLifecycle(testLogger(traced.ingesterLogs))
-	role := ingesterStack(ingester, life, testLogger(traced.ingesterLogs))
+	life := rolestack.NewLifecycle(logtest.Logger(traced.ingesterLogs))
+	role := stackOf(t)(ingesterStack(ingester, life, logtest.Logger(traced.ingesterLogs)))
 	traced.ingesterSpan = recordTracing(t, role)
-	traced.ingesterDone = launchRoleWith(t, role, traced.ingester.notify, life)
-	eventually(t, "ingester serving", life.Served)
+	traced.ingesterDone = rolestacktest.Start(
+		t,
+		rolestacktest.With(role, life, logtest.Logger(traced.ingesterLogs)),
+		traced.ingester.Context,
+	)
+	waittest.Eventually(t, "ingester serving", life.Served)
 	return traced
 }
 
 func TestIngestPathIsNotTracedOnNATS(t *testing.T) {
 	cluster := provisionedNATS(t)
 	roles := startTracedRoles(t, cluster.URLs())
-	exporter := ptraceotlp.NewGRPCClient(dialOTLP(t, roles.ingesterOTLP))
+	exporter := ptraceotlp.NewGRPCClient(otlptest.Dial(t, roles.ingesterOTLP))
 	for exported := range uint32(tracedNATSExports) {
 		if _, err := exporter.Export(t.Context(), callRequest(exported)); err != nil {
 			t.Fatalf("Export %d: %v", exported, err)
@@ -304,28 +276,32 @@ func TestIngestPathIsNotTracedOnNATS(t *testing.T) {
 	}
 	graphs := faultlinev1connect.NewGraphServiceClient(h2cClient(t), "http://"+roles.processorAPI, connect.WithGRPC())
 	polls := 0
-	eventually(t, "every export in the graph", func() bool {
+	waittest.Eventually(t, "every export in the graph", func() bool {
 		polls++
 		return calls(t, graphs) == tracedNATSExports
 	})
-	assertDiff(t, "ingester healthz", http.StatusOK, statusOf(t, roles.ingesterAPI, healthPath))
-	assertDiff(t, "ingester spans after the exports", []endedSpan(nil), endedSpans(roles.ingesterSpan))
-	assertDiff(t, "processor spans after processing", getGraphSpans(polls), endedSpans(roles.processorSpan))
+	difftest.Assert(t, "ingester healthz", http.StatusOK, statusOf(t, roles.ingesterAPI, healthPath))
+	difftest.Assert(t, "ingester spans after the exports", []endedSpan(nil), endedSpans(roles.ingesterSpan))
+	difftest.Assert(t, "processor spans after processing", getGraphSpans(polls), endedSpans(roles.processorSpan))
 
 	calls(t, graphs)
-	assertDiff(t, "processor healthz", http.StatusOK, statusOf(t, roles.processorAPI, healthPath))
+	difftest.Assert(t, "processor healthz", http.StatusOK, statusOf(t, roles.processorAPI, healthPath))
 
-	assertDiff(t, "processor spans after one GetGraph and one /healthz", getGraphSpans(polls+1),
+	difftest.Assert(t, "processor spans after one GetGraph and one /healthz", getGraphSpans(polls+1),
 		endedSpans(roles.processorSpan))
-	roles.ingester.send()
-	assertCode(t, <-roles.ingesterDone, exitOK, roles.ingesterLogs)
+	roles.ingester.Send()
+	rolestacktest.AssertCode(t, <-roles.ingesterDone, rolestack.ExitOK, roles.ingesterLogs)
 	roles.processor.stopCleanly(t)
 }
 
 func TestTheIngesterStopFitsTenSeconds(t *testing.T) {
 	setup, _, _ := ingesterOn(t, []string{testNATSURL})
-	role := ingesterStack(setup, newLifecycle(testLogger(&logBuffer{})), testLogger(&logBuffer{}))
-	worst := lo.SumBy(role.layers, func(current layer) time.Duration { return current.stopBudget })
+	role := stackOf(t)(ingesterStack(
+		setup,
+		rolestack.NewLifecycle(logtest.Logger(&logtest.Buffer{})),
+		logtest.Logger(&logtest.Buffer{}),
+	))
+	worst := lo.SumBy(role.Layers, func(current rolestack.Layer) time.Duration { return current.StopBudget })
 	if worst > ingesterStopLimit {
 		t.Errorf("worst-case ingester stop = %v, want at most %v", worst, ingesterStopLimit)
 	}
