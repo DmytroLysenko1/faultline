@@ -14,7 +14,10 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 )
 
-const kvStreamPrefix = "KV_"
+const (
+	kvStreamPrefix  = "KV_"
+	kvSubjectPrefix = "$KV."
+)
 
 const (
 	embeddedTTL      = 6 * time.Second
@@ -44,13 +47,16 @@ func embeddedOptions(replicas int) *Options {
 	return options
 }
 
-func embeddedBucket(t *testing.T, ctx context.Context, url string, replicas int) jetstream.KeyValue {
+func embeddedBucket(t *testing.T, url string, replicas int) jetstream.KeyValue {
 	t.Helper()
-	opened, err := openBucket(ctx, natsjstest.JetStream(t, url), embeddedOptions(replicas))
-	if err != nil {
-		t.Fatalf("open bucket: %v", err)
-	}
-	return opened.kv
+	js := natsjstest.JetStream(t, url)
+	var kv jetstream.KeyValue
+	natsjstest.Eventually(t, "the lease bucket", func(ctx context.Context) error {
+		opened, err := openBucket(ctx, js, embeddedOptions(replicas))
+		kv = opened.kv
+		return err
+	})
+	return kv
 }
 
 func TestAMaxAgeThatFallsWhileAcquiringGivesTheKeyBack(t *testing.T) {
@@ -76,7 +82,7 @@ func TestAMaxAgeThatFallsWhileAcquiringGivesTheKeyBack(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), embeddedBound)
 			defer cancel()
 			js := natsjstest.JetStream(t, cluster.URLs()[0])
-			embeddedBucket(t, ctx, cluster.URLs()[0], singleNode)
+			embeddedBucket(t, cluster.URLs()[0], singleNode)
 			opened, err := tt.args(ctx, js, embeddedOptions(singleNode))
 			if err != nil {
 				t.Fatalf("open bucket: %v", err)
@@ -197,11 +203,11 @@ func TestNATSAnswersWhatTheFakeAnswers(t *testing.T) {
 	}
 	for _, nodes := range []int{singleNode, threeNodes} {
 		t.Run(strconv.Itoa(nodes)+" nodes", func(t *testing.T) {
-			opening, cancel := context.WithTimeout(t.Context(), embeddedBound)
-			defer cancel()
 			url := natsjstest.Start(t, nodes).URLs()[0]
-			kv := embeddedBucket(t, opening, url, nodes)
-			natsjstest.AwaitStreamLeader(t, natsjstest.JetStream(t, url), kvStreamPrefix+kv.Bucket())
+			kv := embeddedBucket(t, url, nodes)
+			js := natsjstest.JetStream(t, url)
+			natsjstest.AwaitStreamLeader(t, js, kvStreamPrefix+kv.Bucket())
+			natsjstest.AwaitStreamServes(t, js, kvSubjectPrefix+kv.Bucket()+"."+keyPrefix+"probe")
 			for i, tt := range tests {
 				t.Run(tt.name, func(t *testing.T) {
 					ctx, cancel := context.WithTimeout(t.Context(), embeddedBound)
@@ -209,7 +215,9 @@ func TestNATSAnswersWhatTheFakeAnswers(t *testing.T) {
 					key := keyPrefix + strconv.Itoa(i)
 					at := movedOn(t, ctx, kv, key)
 
-					err := tt.args.write(ctx, kv, key, at)
+					err := natsjstest.WhileSubjectInProcess(ctx, func() error {
+						return tt.args.write(ctx, kv, key, at)
+					})
 
 					if !errors.Is(err, tt.wantErr) {
 						t.Fatalf("err = %v, want %v", err, tt.wantErr)
@@ -225,15 +233,24 @@ func TestNATSAnswersWhatTheFakeAnswers(t *testing.T) {
 
 func movedOn(t *testing.T, ctx context.Context, kv jetstream.KeyValue, key string) revisions {
 	t.Helper()
-	created, err := kv.Create(ctx, key, []byte(heldValue))
+	var at revisions
+	err := natsjstest.WhileSubjectInProcess(ctx, func() error {
+		created, err := kv.Create(ctx, key, []byte(heldValue))
+		at.movedPast = created
+		return err
+	})
 	if err != nil {
 		t.Fatalf("create %s: %v", key, err)
 	}
-	updated, err := kv.Update(ctx, key, []byte(movedOnValue), created)
+	err = natsjstest.WhileSubjectInProcess(ctx, func() error {
+		updated, err := kv.Update(ctx, key, []byte(movedOnValue), at.movedPast)
+		at.current = updated
+		return err
+	})
 	if err != nil {
 		t.Fatalf("update %s: %v", key, err)
 	}
-	return revisions{movedPast: created, current: updated}
+	return at
 }
 
 func valueOf(t *testing.T, ctx context.Context, kv jetstream.KeyValue, key string) string {
