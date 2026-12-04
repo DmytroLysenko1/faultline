@@ -83,3 +83,4 @@ pkg/porttest/porttest.go thincmd:moved
 pkg/signaltest/signaltest.go thincmd:moved
 pkg/size/size.go thincmd:moved
 pkg/sketch/arena.go thincmd:edited
+pkg/waittest/waittest.go thincmd:waittest

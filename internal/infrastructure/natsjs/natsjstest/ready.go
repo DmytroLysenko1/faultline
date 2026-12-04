@@ -82,7 +82,7 @@ func WhileSubjectInProcess(ctx context.Context, write func() error) error {
 		select {
 		case <-ctx.Done():
 			return errors.Join(err, ctx.Err())
-		case <-time.After(settlePoll):
+		case <-time.After(askEvery):
 		}
 	}
 }

@@ -581,7 +581,6 @@ func TestALostVerdictIsReadByACertlessProbe(t *testing.T) {
 	options := &ConnOptions{
 		Name:           "lost-verdict-test",
 		ConnectTimeout: dialWithin,
-		DrainTimeout:   dialWithin,
 		TLSCAFile:      authority.CAFile,
 		Identity: Identity{
 			CertificateNames: []string{certSubject},
