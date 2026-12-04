@@ -172,7 +172,7 @@ func TestLatestOfAnotherPartitionIsRefusedWithoutAskingNATS(t *testing.T) {
 
 func TestLatestOfAClosedStoreIsRefused(t *testing.T) {
 	w := startWorld(t)
-	w.store.Close(t.Context())
+	w.store.shut(t.Context())
 
 	err := latestErr(w.store.Latest(t.Context(), testPartition))
 

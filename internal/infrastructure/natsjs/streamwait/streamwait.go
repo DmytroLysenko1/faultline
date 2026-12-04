@@ -47,6 +47,18 @@ func Await(
 	}
 }
 
+type ProvisionWait struct {
+	Waits rolestack.WaitLog
+	Wait  *rolestack.StreamWait
+}
+
+func NewProvisionWait(waits rolestack.WaitLog) *ProvisionWait {
+	return &ProvisionWait{
+		Waits: waits,
+		Wait:  rolestack.NewStreamWait(Hint),
+	}
+}
+
 func AwaitProvisioned(
 	ctx context.Context,
 	waits rolestack.WaitLog,
@@ -54,9 +66,25 @@ func AwaitProvisioned(
 	topology natsjs.Topology,
 	opens ...func(ctx context.Context) error,
 ) error {
-	return Await(ctx, waits, rolestack.NewStreamWait(Hint), func(ctx context.Context) (natsjs.Verification, error) {
+	return NewProvisionWait(waits).Await(ctx, conn, topology, opens...)
+}
+
+func (p *ProvisionWait) Await(
+	ctx context.Context,
+	conn *natsjs.Conn,
+	topology natsjs.Topology,
+	opens ...func(ctx context.Context) error,
+) error {
+	return Await(ctx, p.Waits, p.Wait, func(ctx context.Context) (natsjs.Verification, error) {
 		return verifyThenOpen(ctx, conn, topology, opens)
 	})
+}
+
+func (p *ProvisionWait) Waited(ctx context.Context, err error) (bool, error) {
+	if !NotProvisioned(err) {
+		return false, err
+	}
+	return true, Waited(ctx, p.Waits, p.Wait, natsjs.Verification{}, err)
 }
 
 func verifyThenOpen(

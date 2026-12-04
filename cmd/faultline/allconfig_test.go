@@ -18,7 +18,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules/routerulestest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
@@ -234,7 +233,7 @@ func TestTheAllLagThresholdFollowsTheIdleAdvance(t *testing.T) {
 				values[envIdleAdvanceAfter] = tt.idle
 			}
 			run := buildAll(t, values)
-			evaluator := selfalert.NewEvaluator(run.layer(t, partition.Label(0)).Thresholds)
+			evaluator := selfalert.NewEvaluator(run.layer(t, partitionLayer).Thresholds)
 			difftest.Assert(t, "lag threshold seconds", tt.want.Seconds(), raisedLagThreshold(evaluator))
 		})
 	}

@@ -35,7 +35,6 @@ const (
 	partitionP0         = "p0"
 	leaseKeyP0          = "processor.p0"
 	holderSeparator     = "/"
-	provisionEpoch      = 0
 	takeoverDeadline    = 15 * time.Second
 	checkpointDeadline  = 15 * time.Second
 	finalOnlyInterval   = time.Minute
@@ -82,6 +81,7 @@ func remindingEveryAttempt(u *unit) {
 	u.clock = &clocktest.Shifted{
 		Step: rolestack.WaitReportPeriod,
 	}
+	u.provision = u.provisionWait()
 	u.leaseAttempt = shortLeaseAttempt
 }
 
@@ -97,7 +97,7 @@ func provisionPartition(t *testing.T, config *Config, urls ...string) {
 	code, err := provision.Run(t.Context(), &provision.Config{
 		NATS:       rightstest.ConnOptions(t, rights.ProvisionerName, urls...),
 		Topology:   config.Options.Streams,
-		Checkpoint: config.Options.Checkpoint(provisionEpoch),
+		Checkpoint: config.Options.ProvisionCheckpoint(),
 		Lease:      config.Options.Lease(logger),
 		Logger:     logger,
 	})

@@ -10,11 +10,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
-const (
-	commandProvision = "provision"
-
-	provisionEpoch uint64 = 0
-)
+const commandProvision = "provision"
 
 func provisionCommand(current *process) int {
 	setup, err := loadProcessorRequiring(current, clock.System{}, envNATSInboxPrefix)
@@ -37,7 +33,7 @@ func provisionConfig(
 	return &provision.Config{
 		NATS:       nats.connOptions(roleClock, logger),
 		Topology:   cfg.Streams,
-		Checkpoint: cfg.Checkpoint(provisionEpoch),
+		Checkpoint: cfg.ProvisionCheckpoint(),
 		Lease:      cfg.Lease(logger),
 		Logger:     logger,
 	}

@@ -100,8 +100,8 @@ func (w *world) stop(t *testing.T) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), stopWithin)
 	defer cancel()
-	w.store.Close(ctx)
-	if err := w.store.Wait(ctx); err != nil {
+	w.store.shut(ctx)
+	if err := w.store.awaitStop(ctx); err != nil {
 		t.Errorf("Wait: %v", err)
 	}
 }

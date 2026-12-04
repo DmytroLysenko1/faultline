@@ -68,10 +68,21 @@ func (s *Supervised) awaitRuns(ctx context.Context, name string) (bool, error) {
 	for _, current := range runs {
 		select {
 		case <-current.done:
-			errs = append(errs, current.err)
 		case <-ctx.Done():
+		}
+		if !current.exited() {
 			return false, nil
 		}
+		errs = append(errs, current.err)
 	}
 	return true, errors.Join(errs...)
+}
+
+func (e *exit) exited() bool {
+	select {
+	case <-e.done:
+		return true
+	default:
+		return false
+	}
 }

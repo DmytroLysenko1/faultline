@@ -32,12 +32,12 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
 
 const (
 	journalLayerName      = "journal"
+	partitionLayer        = "p0"
 	acceptedBeforeSigterm = 200
 	tinyPairingTTL        = "1ms"
 )
@@ -267,7 +267,7 @@ func TestAllIsReadyOnlyWhileServingAndEveryLayerIsReady(t *testing.T) {
 	cluster := provisionedNATS(t)
 	run := buildAll(t, allEnvironment(t, cluster.URLs()))
 	var partitionDown, journalDown atomic.Bool
-	gateReady(run.layer(t, partition.Label(0)), &partitionDown)
+	gateReady(run.layer(t, partitionLayer), &partitionDown)
 	gateReady(run.layer(t, journalLayerName), &journalDown)
 	run.launch(t)
 	waittest.EventuallyLogged(t, "all serving", run.life.Served, run.logs)

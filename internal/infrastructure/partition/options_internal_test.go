@@ -103,11 +103,11 @@ func TestAnIdleAdvanceShorterThanTheEarlyFireIsRefused(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			options := testOptions(t)
-			options.IdleAfter = tt.args.idleAfter
-			err := options.Validate()
+			config := testConfig(t)
+			config.Options.IdleAfter = tt.args.idleAfter
+			_, err := ObservedLayer(config, nil, nil, nil)
 			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("Validate = %v, want %v", err, tt.wantErr)
+				t.Fatalf("ObservedLayer = %v, want %v", err, tt.wantErr)
 			}
 			got, _ := errors.AsType[*fielderr.Error](err)
 			if diff := cmp.Diff(tt.want, got, cmpopts.IgnoreFields(fielderr.Error{}, "Err")); diff != "" {

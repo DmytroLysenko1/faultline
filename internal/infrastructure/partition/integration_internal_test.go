@@ -66,7 +66,7 @@ func TestAPartitionServesAndReleasesItsLeaseOnSigterm(t *testing.T) {
 	difftest.Assert(t, "feed_resumed", map[string]any{
 		"partition": "p0",
 		"found":     false,
-	}, lo.PickByKeys(run.logs.Event(t, EventFeedResumed), []string{"partition", "found"}))
+	}, lo.PickByKeys(run.logs.Event(t, eventFeedResumed), []string{"partition", "found"}))
 	difftest.Assert(t, "feed_unprocessed", map[string]any{
 		"partition": "p0",
 		"batches":   float64(0),
@@ -94,7 +94,7 @@ func TestTheNextStartResumesFromTheFinalCheckpointAndDoesNotRereadWhatItCovers(t
 	second.stopCleanly(t)
 
 	difftest.Assert(t, "records read after the resume", uint64(readAfterResume), read)
-	resumed := second.logs.Event(t, EventFeedResumed)
+	resumed := second.logs.Event(t, eventFeedResumed)
 	if resumed["found"] != true || resumed["after"] == float64(0) {
 		t.Errorf("second feed_resumed %v, want the final checkpoint found", resumed)
 	}

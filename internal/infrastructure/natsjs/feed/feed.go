@@ -13,6 +13,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 )
 
 var (
@@ -257,6 +258,6 @@ func (f *Feed) Wait(ctx context.Context) error {
 	case <-f.done:
 		return nil
 	case <-ctx.Done():
-		return fmt.Errorf("wait for the feed to stop: %w", ctx.Err())
+		return fmt.Errorf("%w: wait for the feed to stop: %w", ctxtime.ErrStepAbandoned, ctx.Err())
 	}
 }

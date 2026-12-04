@@ -15,6 +15,7 @@ const (
 	laterPartition     = 7
 	answeredFirstSeq   = 42
 	smallFirstSeq      = 3
+	secondPartition    = 1
 )
 
 func TestADiscardTargetSurvivesItsOwnHint(t *testing.T) {
@@ -83,7 +84,8 @@ func TestADiscardTargetSurvivesItsOwnHint(t *testing.T) {
 
 func TestARecoveryTheProcessorCannotDiscardIsRefused(t *testing.T) {
 	type args struct {
-		raw string
+		partition uint16
+		raw       string
 	}
 	tests := []struct {
 		name    string
@@ -122,6 +124,25 @@ func TestARecoveryTheProcessorCannotDiscardIsRefused(t *testing.T) {
 			name: "another partition",
 			args: args{
 				raw: "discard:p1:none@1",
+			},
+			wantErr: errRecoveryPartition,
+		},
+		{
+			name: "the partition this processor owns",
+			args: args{
+				partition: secondPartition,
+				raw:       "discard:p1:none@42",
+			},
+			want: &processing.DiscardTarget{
+				Partition: secondPartition,
+				FirstSeq:  answeredFirstSeq,
+			},
+		},
+		{
+			name: "the first partition named to another processor",
+			args: args{
+				partition: secondPartition,
+				raw:       "discard:p0:none@42",
 			},
 			wantErr: errRecoveryPartition,
 		},
@@ -174,7 +195,10 @@ func TestARecoveryTheProcessorCannotDiscardIsRefused(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := ParseRecovery(tt.args.raw)
+			options := Options{
+				Partition: tt.args.partition,
+			}
+			got, err := options.ParseRecovery(tt.args.raw)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("ParseRecovery(%q) err = %v, want %v", tt.args.raw, err, tt.wantErr)
 			}

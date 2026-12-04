@@ -14,9 +14,10 @@ import (
 )
 
 const (
-	releaseTimeout = 500 * time.Millisecond
-	ReleaseBudget  = releaseTimeout + 100*time.Millisecond
-	SeveredWait    = 100 * time.Millisecond
+	releaseTimeout time.Duration = 500 * time.Millisecond
+	exitSlack      time.Duration = 100 * time.Millisecond
+	ReleaseBudget                = releaseTimeout + exitSlack
+	SeveredWait                  = exitSlack
 )
 
 func (l *Lease) Run(ctx context.Context) error {

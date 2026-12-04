@@ -1,0 +1,152 @@
+package partition
+
+import (
+	"errors"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+)
+
+const (
+	storeFailsAfter  = 1500 * time.Millisecond
+	feedCaughtUpRead = 3
+)
+
+var errStoreFailed = errors.New("checkpoint store failed")
+
+type endingStore struct {
+	done chan struct{}
+	err  error
+}
+
+func newEndingStore(after time.Duration, err error, stopped func()) *endingStore {
+	store := &endingStore{
+		done: make(chan struct{}),
+		err:  err,
+	}
+	time.AfterFunc(after, func() {
+		close(store.done)
+		stopped()
+	})
+	return store
+}
+
+func (s *endingStore) Done() <-chan struct{} {
+	return s.done
+}
+
+func (s *endingStore) Err() error {
+	return s.err
+}
+
+type fixedFeed struct {
+	stats feed.Stats
+}
+
+func (f *fixedFeed) Stats() feed.Stats {
+	return f.stats
+}
+
+func TestTheCatchUpWatchEndsWithTheStore(t *testing.T) {
+	type args struct {
+		stats         feed.Stats
+		stopFirst     bool
+		stopWithStore bool
+		storeError    error
+	}
+	type want struct {
+		Elapsed  time.Duration
+		CaughtUp int
+	}
+	tests := []struct {
+		name    string
+		args    args
+		want    want
+		wantErr error
+	}{
+		{
+			name: "a store failing while the feed catches up ends the watch at the failure",
+			args: args{
+				storeError: errStoreFailed,
+			},
+			want: want{
+				Elapsed: storeFailsAfter,
+			},
+			wantErr: errStoreFailed,
+		},
+		{
+			name: "a store failing after the feed caught up ends the watch at the failure",
+			args: args{
+				stats: feed.Stats{
+					Read: feedCaughtUpRead,
+				},
+				storeError: errStoreFailed,
+			},
+			want: want{
+				Elapsed:  storeFailsAfter,
+				CaughtUp: 1,
+			},
+			wantErr: errStoreFailed,
+		},
+		{
+			name: "a store ending after the stop is not a failure",
+			args: args{
+				stopFirst:  true,
+				storeError: errStoreFailed,
+			},
+		},
+		{
+			name: "a store ending with the stop is not a failure",
+			args: args{
+				stopWithStore: true,
+				storeError:    errStoreFailed,
+			},
+			want: want{
+				Elapsed: storeFailsAfter,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				logs := &logtest.Buffer{}
+				stop := make(chan struct{})
+				stopped := func() {
+					if tt.args.stopWithStore {
+						close(stop)
+					}
+				}
+				if tt.args.stopFirst {
+					close(stop)
+				}
+				watch := &catchUpWatch{
+					Store: newEndingStore(storeFailsAfter, tt.args.storeError, stopped),
+					Feed: &fixedFeed{
+						stats: tt.args.stats,
+					},
+					Clock:  clock.System{},
+					Logger: logtest.Logger(logs),
+					Label:  partitionP0,
+				}
+				began := time.Now()
+				err := watch.Run(t.Context(), stop)
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("Run = %v, want %v", err, tt.wantErr)
+				}
+				got := want{
+					Elapsed:  time.Since(began),
+					CaughtUp: len(logs.All(t, eventFeedCaughtUp)),
+				}
+				if diff := cmp.Diff(tt.want, got); diff != "" {
+					t.Errorf("watch (-want +got):\n%s", diff)
+				}
+			})
+		})
+	}
+}

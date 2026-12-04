@@ -11,11 +11,11 @@ import (
 )
 
 const (
-	StopStepFeed     = "close_feed"
-	StopStepPipeline = "drain_pipeline"
-	StopStepStore    = "close_store"
-	StopStepFeedWait = "await_feed"
-	StopStepLease    = "release_lease"
+	stepCloseFeed     stepName = "close_feed"
+	stepDrainPipeline stepName = "drain_pipeline"
+	stepCloseStore    stepName = "close_store"
+	stepAwaitFeed     stepName = "await_feed"
+	stepReleaseLease  stepName = "release_lease"
 
 	pipelineDrainBudget  = 3500 * time.Millisecond
 	pipelineCancelBudget = 500 * time.Millisecond
@@ -36,9 +36,7 @@ type feedCloser interface {
 }
 
 type storeCloser interface {
-	Close(ctx context.Context)
-	Wait(ctx context.Context) error
-	Terminal() error
+	Close(ctx context.Context) error
 }
 
 type Components struct {
@@ -71,6 +69,7 @@ type PartitionConfig struct {
 	Steps      Steps
 	Components Components
 	Budgets    Budgets
+	Clock      clock
 }
 
 type Running struct {
@@ -137,8 +136,10 @@ func (r *Running) serve(ctx context.Context) {
 	})
 }
 
+type stepName string
+
 type stopStep struct {
-	name   string
+	name   stepName
 	run    func(ctx context.Context) error
 	budget time.Duration
 	severs bool
@@ -150,36 +151,55 @@ func StopBudget(budgets Budgets) time.Duration {
 
 func (r *Running) Stop(ctx context.Context) error {
 	r.closeStopped()
+	deadline := r.stopDeadline(ctx)
+	bounded, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	failures, abandoned := r.drain(bounded, deadline)
+	releaseCtx, cancelRelease := ctxtime.Detached(bounded, r.config.Budgets.LeaseRelease)
+	defer cancelRelease()
+	return errors.Join(append(failures, runStopStep(releaseCtx, r.releaseStep(abandoned)))...)
+}
+
+func (r *Running) stopDeadline(ctx context.Context) time.Time {
+	if deadline, bounded := ctx.Deadline(); bounded {
+		return deadline
+	}
+	return r.config.Clock.Now().Add(StopBudget(r.config.Budgets))
+}
+
+func (r *Running) drain(ctx context.Context, deadline time.Time) ([]error, bool) {
+	drainCtx, cancel := context.WithDeadline(ctx, deadline.Add(-r.config.Budgets.LeaseRelease))
+	defer cancel()
 	steps := r.drainSteps()
 	failures := make([]error, 0, len(steps)+1)
 	abandoned := false
 	for _, step := range steps {
-		failure := runStopStep(ctx, step)
+		failure := runStopStep(drainCtx, step)
 		abandoned = abandoned || step.severs && errors.Is(failure, ctxtime.ErrStepAbandoned)
 		failures = append(failures, failure)
 	}
-	return errors.Join(append(failures, runStopStep(ctx, r.releaseStep(abandoned)))...)
+	return failures, abandoned
 }
 
 func (r *Running) drainSteps() []stopStep {
 	return []stopStep{
 		{
-			name: StopStepFeed,
+			name: stepCloseFeed,
 			run:  r.closeFeed,
 		},
 		{
-			name:   StopStepPipeline,
+			name:   stepDrainPipeline,
 			run:    r.drainPipeline,
 			budget: pipelineDrainBudget + pipelineCancelBudget,
 		},
 		{
-			name:   StopStepStore,
+			name:   stepCloseStore,
 			run:    r.closeStore,
 			budget: r.config.Budgets.StoreClose,
 			severs: true,
 		},
 		{
-			name:   StopStepFeedWait,
+			name:   stepAwaitFeed,
 			run:    r.awaitFeed,
 			budget: r.config.Budgets.FeedWait,
 			severs: true,
@@ -193,9 +213,8 @@ func (r *Running) releaseStep(abandoned bool) stopStep {
 		release = r.severLease
 	}
 	return stopStep{
-		name:   StopStepLease,
-		run:    release,
-		budget: r.config.Budgets.LeaseRelease,
+		name: stepReleaseLease,
+		run:  release,
 	}
 }
 
@@ -208,7 +227,7 @@ func runStopStep(ctx context.Context, step stopStep) error {
 	return stepFailure(step.name, step.run(stepCtx))
 }
 
-func stepFailure(name string, err error) error {
+func stepFailure(name stepName, err error) error {
 	if err == nil {
 		return nil
 	}
@@ -239,25 +258,18 @@ func (r *Running) closeStore(ctx context.Context) error {
 	if r.opened.Store == nil {
 		return nil
 	}
-	r.opened.Store.Close(ctx)
-	if err := r.opened.Store.Wait(ctx); err != nil {
-		return fmt.Errorf("%w: %w", ctxtime.ErrStepAbandoned, err)
+	closed := r.opened.Store.Close(ctx)
+	if !r.served || errors.Is(closed, ctxtime.ErrStepAbandoned) {
+		return closed
 	}
-	terminal := r.opened.Store.Terminal()
-	if !r.served {
-		return terminal
-	}
-	return errors.Join(terminal, r.await(ctx, r.config.Components.Watch))
+	return errors.Join(closed, r.await(ctx, r.config.Components.Watch))
 }
 
 func (r *Running) awaitFeed(ctx context.Context) error {
 	if r.opened.Feed == nil {
 		return nil
 	}
-	if err := r.opened.Feed.Wait(ctx); err != nil {
-		return fmt.Errorf("%w: %w", ctxtime.ErrStepAbandoned, err)
-	}
-	return nil
+	return r.opened.Feed.Wait(ctx)
 }
 
 func (r *Running) releaseLease(ctx context.Context) error {

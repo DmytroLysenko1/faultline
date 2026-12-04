@@ -221,13 +221,13 @@ func TestTheLeaseLineNamesTheLayerOfItsPartition(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			layer := ObservedLayer(&Config{
+			layer := newUnit(&Config{
 				Options: Options{
 					Partition: tt.args.partition,
 					Limits:    topologytest.Limits(),
 				},
 				Clock: clock.System{},
-			}, nil, nil, nil)
+			}, nil, nil, nil).layer()
 			exit := &rolestack.UnitExitError{
 				Component: layer.Components[0],
 				Err:       fmt.Errorf("renew: %w", ownership.ErrLeaseLost),

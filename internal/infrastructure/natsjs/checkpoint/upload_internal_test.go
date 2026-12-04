@@ -602,9 +602,9 @@ func (w *world) closeWithin(t *testing.T, held *gate, within time.Duration) {
 	ctx, cancel := context.WithTimeout(t.Context(), within)
 	defer cancel()
 	closedAt := time.Now()
-	w.store.Close(ctx)
+	w.store.shut(ctx)
 	held.release()
-	if err := w.store.Wait(ctx); err != nil {
+	if err := w.store.awaitStop(ctx); err != nil {
 		t.Fatalf("Wait: %v", err)
 	}
 	w.assertQuietAfterCalls(t, closedAt.Add(within-stopMargin-stopMargin))
@@ -894,7 +894,7 @@ func TestACheckpointBetweenCloseAndTheEndOfTheUploadIsRefused(t *testing.T) {
 	held.waitHeld(t)
 	ctx, cancel := context.WithTimeout(t.Context(), stopWithin)
 	defer cancel()
-	w.store.Close(ctx)
+	w.store.shut(ctx)
 
 	err := spoolCheckpoint(t, sink, secondPosition, checkpointImage(t))
 	held.release()
@@ -902,7 +902,7 @@ func TestACheckpointBetweenCloseAndTheEndOfTheUploadIsRefused(t *testing.T) {
 	if !errors.Is(err, processing.ErrCheckpointRefused) {
 		t.Errorf("a checkpoint after Close = %v, want ErrCheckpointRefused", err)
 	}
-	if err := w.store.Wait(ctx); err != nil {
+	if err := w.store.awaitStop(ctx); err != nil {
 		t.Fatalf("Wait: %v", err)
 	}
 	if left := spooled(t, w.options.SpoolDir); len(left) != 0 {
@@ -923,12 +923,12 @@ func TestACloseWithoutTimeLeftIsAStopNotAnEnd(t *testing.T) {
 	expired, cancel := context.WithDeadline(t.Context(), time.Now())
 	defer cancel()
 
-	w.store.Close(expired)
+	w.store.shut(expired)
 	held.release()
 
 	waiting, stop := context.WithTimeout(t.Context(), stopWithin)
 	defer stop()
-	if err := w.store.Wait(waiting); err != nil {
+	if err := w.store.awaitStop(waiting); err != nil {
 		t.Fatalf("Wait: %v", err)
 	}
 	select {
@@ -1006,10 +1006,10 @@ func (w *world) closeExpired(t *testing.T) {
 	t.Helper()
 	expired, cancel := context.WithDeadline(t.Context(), time.Now())
 	defer cancel()
-	w.store.Close(expired)
+	w.store.shut(expired)
 	waiting, stop := context.WithTimeout(t.Context(), stopPromptly)
 	defer stop()
-	if err := w.store.Wait(waiting); err != nil {
+	if err := w.store.awaitStop(waiting); err != nil {
 		t.Fatalf("Wait: %v", err)
 	}
 	select {

@@ -84,6 +84,7 @@ const (
 	killPointsVariable  = "TEST_KILL_RANDOM_POINTS"
 	killTTLVariable     = "TEST_KILL_REAL_TTL"
 	killPointerKey      = "p0"
+	eventFeedResumed    = "lifecycle.feed_resumed"
 	headersEnd          = "\r\n\r\n"
 	chunkSubjectFormat  = "$O.%s.C."
 	purgeSubjectPrefix  = "$JS.API.STREAM.PURGE."
@@ -498,8 +499,8 @@ func (l *processorLife) stop(t *testing.T) {
 
 func (l *processorLife) resumedOnce(t *testing.T, life string) {
 	t.Helper()
-	if resumed := len(l.logs.All(t, partition.EventFeedResumed)); resumed != 1 {
-		t.Errorf("the %s logged %s %d times, want once per start:\n%s", life, partition.EventFeedResumed, resumed, l.tail())
+	if resumed := len(l.logs.All(t, eventFeedResumed)); resumed != 1 {
+		t.Errorf("the %s logged %s %d times, want once per start:\n%s", life, eventFeedResumed, resumed, l.tail())
 	}
 }
 

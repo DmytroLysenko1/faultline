@@ -132,9 +132,3 @@ func TestASampleReadsTheSubjectsEngineAndListsAtMostSixteenOwnersOverTheLimit(t 
 		})
 	}
 }
-
-func TestTheListedOwnersCapIsSixteen(t *testing.T) {
-	if diff := cmp.Diff(listedOwners, selfalert.ListedOwners); diff != "" {
-		t.Errorf("ListedOwners (-want +got):\n%s", diff)
-	}
-}

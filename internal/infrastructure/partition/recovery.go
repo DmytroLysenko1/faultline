@@ -13,14 +13,13 @@ import (
 const (
 	EnvRecovery = "CHECKPOINT_RECOVERY"
 
-	recoveryDiscard    = "discard"
-	recoveryNone       = "none"
-	recoverySeparator  = ":"
-	firstSeqSeparator  = "@"
-	recoveryParts      = 3
-	decimalBase        = 10
-	sequenceBits       = 64
-	recoveredPartition = 0
+	recoveryDiscard   = "discard"
+	recoveryNone      = "none"
+	recoverySeparator = ":"
+	firstSeqSeparator = "@"
+	recoveryParts     = 3
+	decimalBase       = 10
+	sequenceBits      = 64
 )
 
 var (
@@ -29,8 +28,8 @@ var (
 	errRecoveryCheckpoint = errors.New("checkpoint must be the 26 base32 characters of its object")
 )
 
-func ParseRecovery(raw string) (*processing.DiscardTarget, error) {
-	return parseRecovery(raw, recoveredPartition)
+func (cfg *Options) ParseRecovery(raw string) (*processing.DiscardTarget, error) {
+	return parseRecovery(raw, cfg.Partition)
 }
 
 func parseRecovery(raw string, partition uint16) (*processing.DiscardTarget, error) {
@@ -41,7 +40,7 @@ func parseRecovery(raw string, partition uint16) (*processing.DiscardTarget, err
 	if len(parts) != recoveryParts || parts[0] != recoveryDiscard {
 		return nil, errRecoveryShape
 	}
-	if parts[1] != Label(partition) {
+	if parts[1] != partitionLabel(partition) {
 		return nil, fmt.Errorf("%s %w", parts[1], errRecoveryPartition)
 	}
 	return recoveredTarget(partition, parts[2])
@@ -69,7 +68,7 @@ func recoveredTarget(partition uint16, name string) (*processing.DiscardTarget, 
 }
 
 func formatRecovery(target processing.DiscardTarget) string {
-	return recoveryDiscard + recoverySeparator + Label(target.Partition) + recoverySeparator +
+	return recoveryDiscard + recoverySeparator + partitionLabel(target.Partition) + recoverySeparator +
 		recoveredCheckpoint(target)
 }
 

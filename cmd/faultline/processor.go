@@ -106,8 +106,8 @@ func loadPartition(lookup lookupFunc) (partition.Options, error) {
 			maxCheckpointInterval,
 		),
 		CheckpointDir: reader.path(envCheckpointDir),
-		Recovery:      reader.recovery(partition.EnvRecovery),
 	}
+	cfg.Recovery = reader.recovery(partition.EnvRecovery, cfg.ParseRecovery)
 	reader.writableDir(envCheckpointDir, cfg.CheckpointDir)
 	return cfg, errors.Join(reader.errs...)
 }
@@ -122,12 +122,12 @@ func (r *envReader) writableDir(name, dir string) {
 	}
 }
 
-func (r *envReader) recovery(name string) *processing.DiscardTarget {
+func (r *envReader) recovery(name string, parse func(raw string) (*processing.DiscardTarget, error)) *processing.DiscardTarget {
 	raw, set := r.value(name)
 	if !set {
 		return nil
 	}
-	target, err := partition.ParseRecovery(raw)
+	target, err := parse(raw)
 	if err != nil {
 		r.fail(name, err)
 		return nil
@@ -143,13 +143,17 @@ func processorStack(setup *processorSetup, life *rolestack.Lifecycle, logger *sl
 	if err != nil {
 		return nil, err
 	}
+	processor, err := partition.ObservedLayer(partitionConfig(&setup.Partition, setup.Clock, logger), conns, graph, life)
+	if err != nil {
+		return nil, err
+	}
 	ready := role.Readiness()
 	role.Layers = []rolestack.Layer{
 		tracing,
 		graphAPILayer(&setup.Config, setup.Graph.APIResponseBudget, tracer, graph, ready, "", setup.Clock, logger),
 		conn,
 		role.StatsLayer(),
-		partition.ObservedLayer(partitionConfig(&setup.Partition, setup.Clock, logger), conns, graph, life),
+		processor,
 	}
 	return role, nil
 }

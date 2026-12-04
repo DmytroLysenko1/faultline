@@ -75,6 +75,10 @@ func allStack(setup *allSetup, life *rolestack.Lifecycle, logger *slog.Logger) (
 	if err != nil {
 		return nil, err
 	}
+	processor, err := partition.ObservedLayer(partitionConfig(&setup.Partition, setup.Clock, logger), conns, graph, life)
+	if err != nil {
+		return nil, err
+	}
 	ready := role.Readiness()
 	api := graphAPILayer(
 		&setup.Config,
@@ -91,7 +95,7 @@ func allStack(setup *allSetup, life *rolestack.Lifecycle, logger *slog.Logger) (
 		api,
 		conn,
 		role.StatsLayer(),
-		partition.ObservedLayer(partitionConfig(&setup.Partition, setup.Clock, logger), conns, graph, life),
+		processor,
 	}, ingestLayers(setup.ingester(), conns, life, logger)...)
 	return role, nil
 }

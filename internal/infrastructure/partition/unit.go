@@ -33,15 +33,13 @@ const (
 	stepStartStore     = "start_store"
 	stepBuildPipeline  = "build_pipeline"
 
-	EventFeedResumed         = "lifecycle.feed_resumed"
-	eventFeedCaughtUp        = "lifecycle.feed_caught_up"
+	eventFeedResumed         = "lifecycle.feed_resumed"
 	eventCheckpointDiscarded = "checkpoint.discarded"
 	eventRecoveryUnused      = "checkpoint.recovery_unused"
 	eventFeedUnprocessed     = "lifecycle.feed_unprocessed"
 	eventCheckpointStopped   = "checkpoint.stopped"
 	eventStatsFailed         = "pipeline.stats_failed"
 
-	catchUpPoll        = time.Second
 	leaseAttemptBudget = 30 * time.Second
 )
 
@@ -68,6 +66,7 @@ type unit struct {
 	logger        *slog.Logger
 	clock         rolestack.Clock
 	runtime       rolestack.Clock
+	provision     *streamwait.ProvisionWait
 	label         string
 	restoreBudget time.Duration
 	leaseAttempt  time.Duration
@@ -80,16 +79,24 @@ type unit struct {
 	pipeline      *processing.Pipeline
 }
 
-func Label(partition uint16) string {
+func partitionLabel(partition uint16) string {
 	return labelPrefix + strconv.FormatUint(uint64(partition), decimalBase)
 }
 
-func ObservedLayer(config *Config, source connSource, graph *memgraph.Store, phases rolestack.PhaseLog) rolestack.Layer {
-	return newUnit(config, source, graph, phases).layer()
+func ObservedLayer(
+	config *Config,
+	source connSource,
+	graph *memgraph.Store,
+	phases rolestack.PhaseLog,
+) (rolestack.Layer, error) {
+	if err := config.Options.Validate(); err != nil {
+		return rolestack.Layer{}, err
+	}
+	return newUnit(config, source, graph, phases).layer(), nil
 }
 
 func newUnit(config *Config, source connSource, graph *memgraph.Store, phases rolestack.PhaseLog) *unit {
-	return &unit{
+	created := &unit{
 		config:        config,
 		source:        source,
 		graph:         graph,
@@ -97,10 +104,16 @@ func newUnit(config *Config, source connSource, graph *memgraph.Store, phases ro
 		logger:        config.Logger,
 		clock:         config.Clock,
 		runtime:       config.Clock,
-		label:         Label(config.Options.Partition),
+		label:         partitionLabel(config.Options.Partition),
 		restoreBudget: restoreBudget(config.Options.Limits.WorstCheckpointBytes()),
 		leaseAttempt:  leaseAttemptBudget,
 	}
+	created.provision = created.provisionWait()
+	return created
+}
+
+func (u *unit) provisionWait() *streamwait.ProvisionWait {
+	return streamwait.NewProvisionWait(streamwait.Waits(u.phases, u.logger, u.clock))
 }
 
 func (u *unit) layer() rolestack.Layer {
@@ -141,6 +154,7 @@ func (u *unit) Start(ctx context.Context, sup rolestack.Supervisor) error {
 			Watch:    u.component(componentCheckpoint),
 		},
 		Budgets: stopBudgets(),
+		Clock:   u.runtime,
 	})
 	u.running = running
 	return err
@@ -170,19 +184,18 @@ func (u *unit) acquire(ctx context.Context) (func(ctx context.Context) error, er
 
 func (u *unit) awaitLease(ctx context.Context) (*lease.Lease, error) {
 	wait := newLeaseWait(u.clock.Now(), u.label)
-	streams := rolestack.NewStreamWait(streamwait.Hint)
 	for {
 		held, err := u.acquireOnce(ctx)
-		waiting, err := u.waitedFor(ctx, wait, streams, err)
+		waiting, err := u.waitedFor(ctx, wait, err)
 		if !waiting || err != nil {
 			return held, err
 		}
 	}
 }
 
-func (u *unit) waitedFor(ctx context.Context, leases *leaseWait, streams *rolestack.StreamWait, err error) (bool, error) {
+func (u *unit) waitedFor(ctx context.Context, leases *leaseWait, err error) (bool, error) {
 	if streamwait.NotProvisioned(err) {
-		return true, streamwait.Waited(ctx, streamwait.Waits(u.phases, u.logger, u.clock), streams, natsjs.Verification{}, err)
+		return u.provision.Waited(ctx, err)
 	}
 	if !errors.Is(err, errLeaseWaiting) {
 		return false, err
@@ -232,8 +245,7 @@ func (u *unit) restore(ctx context.Context) (processing.Opened, error) {
 }
 
 func (u *unit) awaitProvisioned(ctx context.Context) error {
-	waits := streamwait.Waits(u.phases, u.logger, u.clock)
-	return streamwait.AwaitProvisioned(ctx, waits, u.source.Conn(), u.config.Options.Streams, u.openStore)
+	return u.provision.Await(ctx, u.source.Conn(), u.config.Options.Streams, u.openStore)
 }
 
 func (u *unit) openStore(ctx context.Context) error {
@@ -344,7 +356,7 @@ func (u *unit) runPipeline(ctx context.Context) error {
 
 func (u *unit) logResumed(ctx context.Context) {
 	resumed := &u.resumed
-	u.logger.InfoContext(ctx, EventFeedResumed,
+	u.logger.InfoContext(ctx, eventFeedResumed,
 		"partition", u.label,
 		slog.Uint64("after", resumed.Staked.After.Sequence),
 		slog.Uint64("epoch", u.lease.Epoch),
@@ -362,42 +374,14 @@ func (u *unit) logResumed(ctx context.Context) {
 }
 
 func (u *unit) watch(ctx context.Context, stop <-chan struct{}) error {
-	ticker := time.NewTicker(catchUpPoll)
-	defer ticker.Stop()
-	catchUp := ticker.C
-	began := u.clock.Now()
-	for {
-		select {
-		case <-u.store.Done():
-			return u.storeEnded(stop)
-		case <-stop:
-			return nil
-		case <-catchUp:
-			catchUp = u.awaitCatchUp(ctx, ticker, began)
-		}
+	watch := &catchUpWatch{
+		Store:  u.store,
+		Feed:   u.feed,
+		Clock:  u.clock,
+		Logger: u.logger,
+		Label:  u.label,
 	}
-}
-
-func (u *unit) storeEnded(stop <-chan struct{}) error {
-	select {
-	case <-stop:
-		return nil
-	default:
-		return u.store.Err()
-	}
-}
-
-func (u *unit) awaitCatchUp(ctx context.Context, ticker *time.Ticker, began time.Time) <-chan time.Time {
-	stats := u.feed.Stats()
-	if !stats.CaughtUp() {
-		return ticker.C
-	}
-	ticker.Stop()
-	u.logger.InfoContext(ctx, eventFeedCaughtUp,
-		"partition", u.label,
-		slog.Float64("elapsed_seconds", u.clock.Now().Sub(began).Seconds()),
-	)
-	return nil
+	return watch.Run(ctx, stop)
 }
 
 func (u *unit) ready() bool {

@@ -7,7 +7,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 )
 
-const ListedOwners = 16
+const listedOwners = 16
 
 type Sample struct {
 	Now                time.Time
@@ -55,7 +55,7 @@ func (s *Sample) Observe(snapshot *topology.Snapshot) {
 	s.Reassigned = stats.Subjects.Reassigned
 	s.LateDropped = stats.Subjects.LateDropped
 	s.OwnersOverLimit = stats.Cardinality.OwnersOverLimit
-	s.Owners = stats.OwnersOverLimit[:min(len(stats.OwnersOverLimit), ListedOwners)]
+	s.Owners = stats.OwnersOverLimit[:min(len(stats.OwnersOverLimit), listedOwners)]
 	s.SeriesLimitReached = stats.SeriesLimitReached
 	s.DroppedSamples = stats.Sketch.DroppedSamples
 }

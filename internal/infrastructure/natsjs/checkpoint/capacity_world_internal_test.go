@@ -461,11 +461,11 @@ func TestACloseDuringTheStakeSweepIsNoSweepFailure(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), stopWithin)
 	defer cancel()
-	w.store.Close(ctx)
+	w.store.shut(ctx)
 	if err := <-staked; err != nil {
 		t.Errorf("Stake = %v, want the stake standing: only its sweep was cut", err)
 	}
-	if err := w.store.Wait(ctx); err != nil {
+	if err := w.store.awaitStop(ctx); err != nil {
 		t.Fatalf("Wait: %v", err)
 	}
 

@@ -218,11 +218,11 @@ func TestACloseAlreadyPastItsDeadlineIsAStopEveryTime(t *testing.T) {
 		w := startWorld(t)
 		retention, held := w.finalBehindAnUpload(t, isChunk)
 		expired, cancel := context.WithDeadline(t.Context(), time.Now())
-		w.store.Close(expired)
+		w.store.shut(expired)
 		cancel()
 		held.release()
 		waiting, stop := context.WithTimeout(t.Context(), stopPromptly)
-		if err := w.store.Wait(waiting); err != nil {
+		if err := w.store.awaitStop(waiting); err != nil {
 			t.Fatalf("Wait: %v", err)
 		}
 		stop()
@@ -282,9 +282,9 @@ func TestCloseDuringTheStakeCancelsItAndWaitWaitsForIt(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), stopWithin)
 	defer cancel()
-	w.store.Close(ctx)
+	w.store.shut(ctx)
 	err := <-staked
-	waitErr := w.store.Wait(ctx)
+	waitErr := w.store.awaitStop(ctx)
 	held.release()
 
 	if !errors.Is(err, processing.ErrCheckpointRefused) || waitErr != nil {
@@ -310,9 +310,9 @@ func TestCloseCancelsADiscardThatWaitsBehindALatest(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), stopWithin)
 	defer cancel()
-	w.store.Close(ctx)
+	w.store.shut(ctx)
 	err := <-discarded
-	waitErr := w.store.Wait(ctx)
+	waitErr := w.store.awaitStop(ctx)
 	held.release()
 
 	if !errors.Is(err, processing.ErrCheckpointRefused) || waitErr != nil {
@@ -367,8 +367,8 @@ func TestTheStoreKeepsTheSinkContract(t *testing.T) {
 			Stop: func(ctx context.Context) error {
 				stopping, cancel := context.WithTimeout(ctx, stopWithin)
 				defer cancel()
-				w.store.Close(stopping)
-				return w.store.Wait(stopping)
+				w.store.shut(stopping)
+				return w.store.awaitStop(stopping)
 			},
 			Latest: func(ctx context.Context) (processing.CheckpointMeta, io.ReadCloser, error) {
 				return w.store.Latest(ctx, testPartition)

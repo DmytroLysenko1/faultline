@@ -28,6 +28,8 @@ const (
 	feedPullMaxBytes     = 16 * size.MiB
 	restoreFixedBudget   = 30 * time.Second
 
+	provisionEpoch uint64 = 0
+
 	FieldIdleAfter fielderr.Name = "partition.IdleAfter"
 )
 
@@ -86,6 +88,10 @@ func (cfg *Options) Checkpoint(epoch uint64) *checkpoint.Options {
 		LimitsHash: cfg.Limits.Hash(),
 		RulesHash:  cfg.RulesHash,
 	}
+}
+
+func (cfg *Options) ProvisionCheckpoint() *checkpoint.Options {
+	return cfg.Checkpoint(provisionEpoch)
 }
 
 func bucketBytes(worstImage int64) int64 {

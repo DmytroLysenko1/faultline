@@ -28,6 +28,9 @@ const (
 	feedWaitBudget     = time.Second
 	leaseReleaseBudget = 3 * time.Second
 	severedLeaseWait   = 500 * time.Millisecond
+	lateRelease        = leaseReleaseBudget - 100*time.Millisecond
+	shortStopDeadline  = 5 * time.Second
+	overrunFeedClose   = 8 * time.Second
 
 	eventCloseFeed        = "close feed"
 	eventCloseStore       = "close store"
@@ -58,6 +61,7 @@ const (
 	prompt behaviour = iota
 	onCancel
 	stuck
+	late
 )
 
 type stopArgs struct {
@@ -74,6 +78,8 @@ type stopArgs struct {
 	leaseErr    error
 	restoreErr  error
 	opensNone   bool
+	feedClose   time.Duration
+	deadline    time.Duration
 }
 
 type stopWant struct {
@@ -121,6 +127,7 @@ func (r *stopRig) config() *processing.PartitionConfig {
 			Watch:    watchComponent,
 		},
 		Budgets: testBudgets(),
+		Clock:   clock.System{},
 	}
 }
 
@@ -145,7 +152,7 @@ func (r *stopRig) renew(ctx context.Context) error {
 		<-r.hold
 		return r.args.renewErr
 	}
-	<-ctx.Done()
+	endAfterCancel(ctx, r.args.renew)
 	r.events.Add(eventRenewCanceled)
 	return r.args.renewErr
 }
@@ -170,8 +177,8 @@ func (r *stopRig) pipeline(ctx context.Context) error {
 	case prompt:
 		<-r.feedClosed
 		r.events.Add(eventPipelineDrained)
-	case onCancel:
-		<-ctx.Done()
+	case onCancel, late:
+		endAfterCancel(ctx, r.args.pipeline)
 		r.events.Add(eventPipelineCanceled)
 	case stuck:
 		<-r.hold
@@ -188,12 +195,19 @@ func (r *stopRig) watch(_ context.Context, stop <-chan struct{}) error {
 	return r.args.watchErr
 }
 
+func endAfterCancel(ctx context.Context, current behaviour) {
+	<-ctx.Done()
+	if current == late {
+		time.Sleep(lateRelease)
+	}
+}
+
 func waitFor(ctx context.Context, current behaviour) error {
 	if current != stuck {
 		return nil
 	}
 	<-ctx.Done()
-	return ctx.Err()
+	return fmt.Errorf("%w: %w", ctxtime.ErrStepAbandoned, ctx.Err())
 }
 
 type rigConn struct {
@@ -210,6 +224,7 @@ type rigFeed struct {
 }
 
 func (f rigFeed) Close() {
+	time.Sleep(f.rig.args.feedClose)
 	f.rig.events.Add(eventCloseFeed)
 	f.rig.closeFeed()
 }
@@ -222,15 +237,11 @@ type rigStore struct {
 	rig *stopRig
 }
 
-func (s rigStore) Close(context.Context) {
+func (s rigStore) Close(ctx context.Context) error {
 	s.rig.events.Add(eventCloseStore)
-}
-
-func (s rigStore) Wait(ctx context.Context) error {
-	return waitFor(ctx, s.rig.args.store)
-}
-
-func (s rigStore) Terminal() error {
+	if err := waitFor(ctx, s.rig.args.store); err != nil {
+		return err
+	}
 	return s.rig.args.terminal
 }
 
@@ -249,7 +260,9 @@ func startAndStop(t *testing.T, args stopArgs) stopRun {
 	}, rig.config())
 	wall := clock.System{}
 	began := wall.Now()
-	stopErr := running.Stop(t.Context())
+	stopCtx, cancel := stopContext(t, args.deadline)
+	defer cancel()
+	stopErr := running.Stop(stopCtx)
 	elapsed := wall.Now().Sub(began)
 	close(rig.hold)
 	return stopRun{
@@ -262,6 +275,14 @@ func startAndStop(t *testing.T, args stopArgs) stopRun {
 			Elapsed: elapsed,
 		},
 	}
+}
+
+func stopContext(t *testing.T, deadline time.Duration) (context.Context, context.CancelFunc) {
+	t.Helper()
+	if deadline == 0 {
+		return context.WithCancel(t.Context())
+	}
+	return context.WithTimeout(t.Context(), deadline)
 }
 
 func errorText(err error) string {
@@ -435,6 +456,62 @@ func TestAStopClosesTheFeedDrainsThePipelineClosesTheStoreAndReleasesTheLeaseInO
 				Elapsed: 2500 * time.Millisecond,
 			},
 			wantErr: errSeverFailed,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				got := startAndStop(t, tt.args)
+				if got.startErr != nil {
+					t.Fatalf("Start = %v, want it served", got.startErr)
+				}
+				if !errors.Is(got.stopErr, tt.wantErr) {
+					t.Errorf("Stop = %v, want %v", got.stopErr, tt.wantErr)
+				}
+				if diff := cmp.Diff(tt.want, got.want); diff != "" {
+					t.Errorf("stop (-want +got):\n%s", diff)
+				}
+			})
+		})
+	}
+}
+
+func TestTheLeaseReleaseIsReservedOutOfTheStopDeadline(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    stopArgs
+		want    stopWant
+		wantErr error
+	}{
+		{
+			name: "a drain that overruns the parent deadline still leaves the release its full budget",
+			args: stopArgs{
+				pipeline: stuck,
+				renew:    late,
+				deadline: shortStopDeadline,
+			},
+			want: stopWant{
+				Events:  []string{eventRestore, eventCloseFeed, eventCloseStore, eventRenewCanceled},
+				Waits:   []string{waitPipeline, waitPipeline, waitWatch, waitLease},
+				Err:     "drain_pipeline: stop step abandoned at its budget",
+				Elapsed: shortStopDeadline - leaseReleaseBudget + lateRelease,
+			},
+			wantErr: ctxtime.ErrStepAbandoned,
+		},
+		{
+			name: "without a parent deadline the release ends by the stop budget",
+			args: stopArgs{
+				pipeline:  stuck,
+				renew:     stuck,
+				feedClose: overrunFeedClose,
+			},
+			want: stopWant{
+				Events:  []string{eventRestore, eventCloseFeed, eventCloseStore},
+				Waits:   []string{waitPipeline, waitPipeline, waitWatch, waitLease},
+				Err:     "drain_pipeline: stop step abandoned at its budget\nrelease_lease: stop step abandoned at its budget",
+				Elapsed: processing.StopBudget(testBudgets()),
+			},
+			wantErr: ctxtime.ErrStepAbandoned,
 		},
 	}
 	for _, tt := range tests {

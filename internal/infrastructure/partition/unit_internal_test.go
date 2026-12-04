@@ -202,7 +202,7 @@ func TestAWaitForTheLeaseRetriesOnlyWhatProvisionOrTheHolderCanEnd(t *testing.T)
 				}
 				began := time.Now()
 				leases := newLeaseWait(began, partition.label)
-				waiting, err := partition.waitedFor(ctx, leases, rolestack.NewStreamWait(streamwait.Hint), tt.args.err)
+				waiting, err := partition.waitedFor(ctx, leases, tt.args.err)
 				if !errors.Is(err, tt.wantErr) {
 					t.Fatalf("waitedFor err = %v, want %v", err, tt.wantErr)
 				}
@@ -322,9 +322,6 @@ func TestAPartitionThatNeverStartedStopsWithNothingToDo(t *testing.T) {
 
 func TestAPartitionTimesItsLeaseStoreAndFeedOnAMonotonicClock(t *testing.T) {
 	partition := newUnit(testConfig(t), nil, nil, nil)
-	partition.clock = clocktest.Fixed{
-		At: startedAt,
-	}
 	type args struct {
 		clock func() rolestack.Clock
 	}
@@ -338,7 +335,7 @@ func TestAPartitionTimesItsLeaseStoreAndFeedOnAMonotonicClock(t *testing.T) {
 			name: "lease and checkpoint store",
 			args: args{
 				clock: func() rolestack.Clock {
-					return partition.runtime
+					return partition.clock
 				},
 			},
 			want: true,
@@ -347,19 +344,10 @@ func TestAPartitionTimesItsLeaseStoreAndFeedOnAMonotonicClock(t *testing.T) {
 			name: "feed",
 			args: args{
 				clock: func() rolestack.Clock {
-					return partition.config.feed(resumedEpoch, partition.runtime).Clock
+					return partition.config.feed(resumedEpoch, partition.clock).Clock
 				},
 			},
 			want: true,
-		},
-		{
-			name: "the injected wall clock",
-			args: args{
-				clock: func() rolestack.Clock {
-					return partition.clock
-				},
-			},
-			want: false,
 		},
 	}
 	for _, tt := range tests {
@@ -368,7 +356,7 @@ func TestAPartitionTimesItsLeaseStoreAndFeedOnAMonotonicClock(t *testing.T) {
 			difftest.Assert(t, "monotonic reading", tt.want, now != now.Round(0))
 		})
 	}
-	difftest.Assert(t, "system clock", clock.System{}, partition.runtime)
+	difftest.Assert(t, "system clock", clock.System{}, partition.clock)
 }
 
 func TestAWaitForTheLeaseRemindsAtInfoAndAWaitForStreamsAtWarn(t *testing.T) {
