@@ -2,7 +2,10 @@ package clocktest
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 type Fixed struct {
@@ -63,4 +66,17 @@ func (c *Manual) Advance(by time.Duration) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 	c.at = c.at.Add(by)
+}
+
+type Shifted struct {
+	Step   time.Duration
+	offset atomic.Int64
+}
+
+func (c *Shifted) Now() time.Time {
+	return clock.System{}.Now().Add(time.Duration(c.offset.Add(int64(c.Step))))
+}
+
+func (c *Shifted) Shift(by time.Duration) {
+	c.offset.Store(int64(by))
 }

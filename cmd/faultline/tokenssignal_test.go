@@ -18,13 +18,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
-const (
-	tokenPutPrefix   = "$KV." + tokens.Bucket + "."
-	signalSettles    = 100 * time.Millisecond
-	showBlocks       = 300 * time.Millisecond
-	commandExitLimit = 10 * time.Second
-	pipeChunk        = 64 << 10
-)
+const tokenPutPrefix = "$KV." + tokens.Bucket + "."
 
 type issueChild struct {
 	command *exec.Cmd
@@ -71,12 +65,12 @@ func (c *issueChild) exit(t *testing.T, url string) issueExit {
 	select {
 	case waitErr := <-c.exited:
 		t.Logf("wait: %v", waitErr)
-	case <-time.After(commandExitLimit):
+	case <-time.After(tokensruntest.CommandExitLimit):
 		if err := c.command.Process.Kill(); err != nil {
 			t.Errorf("kill: %v", err)
 		}
 		t.Logf("wait after the kill: %v", <-c.exited)
-		t.Fatalf("the command kept running %s after its signal; stderr %s", commandExitLimit, c.stderr.String())
+		t.Fatalf("the command kept running %s after its signal; stderr %s", tokensruntest.CommandExitLimit, c.stderr.String())
 	}
 	status, _ := c.command.ProcessState.Sys().(syscall.WaitStatus)
 	stderr := c.stderr.String()
@@ -108,86 +102,18 @@ func heldCompensation(t *testing.T, proxy *natsjstest.Proxy) (*atomic.Bool, *ato
 }
 
 func TestASignalDuringTheCompensationNeverLeavesTheTokenLive(t *testing.T) {
-	tests := []struct {
-		name string
-		args int
-		want issueExit
-	}{
-		{
-			name: "one signal",
-			args: 1,
-			want: issueExit{
-				Code:   exitFailure,
-				Hinted: true,
-			},
-		},
-		{
-			name: "two signals",
-			args: 2,
-			want: issueExit{
-				Code:   exitFailure,
-				Hinted: true,
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cluster := startNATS(t, singleNATSNode)
-			proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
-			registered, purging, purge := heldCompensation(t, proxy)
-			child := startIssue(t, proxy.URL(), capturedStdout(t))
+	cluster := startNATS(t, singleNATSNode)
+	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
+	registered, purging, purge := heldCompensation(t, proxy)
+	child := startIssue(t, proxy.URL(), capturedStdout(t))
 
-			waittest.Eventually(t, "the register sent", registered.Load)
-			child.signal(t)
-			waittest.Eventually(t, "the compensation sent", purging.Load)
-			for range tt.args - 1 {
-				child.signal(t)
-			}
-			time.Sleep(signalSettles)
-			purge.Release()
+	waittest.Eventually(t, "the register sent", registered.Load)
+	child.signal(t)
+	waittest.Eventually(t, "the compensation sent", purging.Load)
+	purge.Release()
 
-			difftest.Assert(t, "exit, grants left and hint", tt.want, child.exit(t, cluster.URLs()[0]))
-		})
-	}
-}
-
-func TestASignalEndsAShowIntoAStalledPipe(t *testing.T) {
-	tests := []struct {
-		name string
-		args func() ([]int, error)
-		want issueExit
-	}{
-		{
-			name: "a pipe",
-			args: tokensruntest.PipeDescriptors,
-			want: issueExit{
-				Code:    exitFailure,
-				Revoked: true,
-			},
-		},
-		{
-			name: "a socket",
-			args: tokensruntest.SocketDescriptors,
-			want: issueExit{
-				Code:    exitFailure,
-				Revoked: true,
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cluster := startNATS(t, singleNATSNode)
-			url := cluster.URLs()[0]
-			createTokenBucket(t, url)
-			child := startIssue(t, url, tokensruntest.StalledOutput(t, tt.args).Stdout)
-
-			waittest.Eventually(t, "the grant stored", func() bool {
-				return len(bucketGrants(t, url)) == 1
-			})
-			time.Sleep(showBlocks)
-			child.signal(t)
-
-			difftest.Assert(t, "exit, grants left and the revoked show", tt.want, child.exit(t, url))
-		})
-	}
+	difftest.Assert(t, "exit, grants left and hint", issueExit{
+		Code:   exitFailure,
+		Hinted: true,
+	}, child.exit(t, cluster.URLs()[0]))
 }

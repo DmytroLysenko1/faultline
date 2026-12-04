@@ -13,6 +13,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/tombstone"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
@@ -202,12 +203,12 @@ func idleAfter(reader *envReader) time.Duration {
 
 func graphRules(cfg *graphConfig) error {
 	limits := &cfg.Topology
-	partition := partitionConfig{
+	options := partition.Options{
 		Limits:    cfg.Topology,
 		IdleAfter: cfg.IdleAfter,
 	}
 	budget := graphservice.ValidateResponseBudget(cfg.APIResponseBudget, limits.MaxNodes, limits.MaxEdges)
-	return errors.Join(limits.Validate(), budget, partition.validate())
+	return errors.Join(limits.Validate(), budget, options.Validate())
 }
 
 func fieldEnv() fieldNames {
@@ -224,7 +225,7 @@ func fieldEnv() fieldNames {
 		cardinality.FieldMaxPerService:   envOperationsEach,
 		sketch.FieldMaxEntries:           envSketchEntries,
 		graphservice.FieldResponseBudget: envAPIResponseBudget,
-		fieldIdleAfter:                   envIdleAdvanceAfter,
+		partition.FieldIdleAfter:         envIdleAdvanceAfter,
 		natsjs.FieldURLs:                 envNATSURL,
 		natsjs.FieldName:                 envInstance,
 		natsjs.FieldTLSCAFile:            envNATSTLSCAFile,

@@ -1,0 +1,80 @@
+package partition
+
+import (
+	"log/slog"
+
+	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
+	"github.com/DmytroLysenko1/faultline/pkg/membudget"
+)
+
+type Config struct {
+	Options            Options
+	MaxFootprint       int64
+	MaxSpansPerRequest int
+	Clock              rolestack.Clock
+	Logger             *slog.Logger
+}
+
+func (c *Config) Contributions() []membudget.Contribution {
+	options := &c.Options
+	view := options.Limits.ViewHeapBytes()
+	return []membudget.Contribution{
+		{
+			Name:  "feed credit and pull",
+			Bytes: options.FeedMaxBytes + feedPullMaxBytes + natsjs.MaxMessageBytes,
+		},
+		{
+			Name:  "pairing, graph and traffic",
+			Bytes: options.Limits.WorstCaseHeapBytes(),
+		},
+		{
+			Name:  "snapshots",
+			Bytes: (memgraph.HeldSnapshots + processing.HeldSnapshots) * view,
+		},
+		{
+			Name:  "batch apply",
+			Bytes: topology.ApplyHeapBytes(c.MaxSpansPerRequest),
+		},
+		{
+			Name:  "checkpoint",
+			Bytes: checkpoint.WorstHeapBytes() + options.Limits.CheckpointIndexBytes(),
+		},
+	}
+}
+
+func (c *Config) feed(epoch uint64, clock rolestack.Clock) *feed.Options {
+	return &feed.Options{
+		Topology:     c.Options.Streams,
+		Partition:    c.Options.Partition,
+		Epoch:        epoch,
+		MaxBytes:     c.Options.FeedMaxBytes,
+		MaxFootprint: c.MaxFootprint,
+		PullMaxBytes: feedPullMaxBytes,
+		IdleAfter:    c.Options.IdleAfter,
+		Clock:        clock,
+	}
+}
+
+func (c *Config) cadence() processing.Cadence {
+	return processing.Cadence{
+		FirePeriod:         c.Options.Limits.EarlyFirePeriod,
+		MaxHeldBytes:       c.Options.FeedMaxBytes - c.MaxFootprint,
+		CheckpointInterval: c.Options.CheckpointInterval,
+	}
+}
+
+func stopBudgets() processing.Budgets {
+	return processing.Budgets{
+		StoreClose:       checkpoint.StopBudget,
+		FeedWait:         feed.StopBudget,
+		LeaseRelease:     lease.ReleaseBudget,
+		SeveredLeaseWait: lease.SeveredWait,
+	}
+}

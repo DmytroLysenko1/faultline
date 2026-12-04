@@ -84,7 +84,7 @@ func TestRejectedCallsWithAFarDeadlineLeaveNothingOnTheHeap(t *testing.T) {
 			}
 			got := outcome{
 				Answers:       answers,
-				DecodeEvents:  len(h.Logs.Events(t, "otlp.export.decode_rejected")),
+				DecodeEvents:  len(h.Logs.All(t, "otlp.export.decode_rejected")),
 				AcceptorCalls: acceptor.calls.Load(),
 			}
 			if diff := cmp.Diff(want, got); diff != "" {

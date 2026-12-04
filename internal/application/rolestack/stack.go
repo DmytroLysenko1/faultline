@@ -262,10 +262,7 @@ func Await(ctx context.Context, sup Supervisor, component string) error {
 
 func AwaitExited(ctx context.Context, sup Supervisor, component string) (bool, error) {
 	exited, err := sup.Wait(ctx, component)
-	if !exited {
-		return false, ctxtime.ErrStepAbandoned
-	}
-	return true, err
+	return exited, ctxtime.Exited(exited, err)
 }
 
 func WithoutSentinel(err, normal error) error {

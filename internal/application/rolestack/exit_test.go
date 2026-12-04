@@ -492,6 +492,18 @@ func TestTheNearestNamedNodeIsTheLeaseSource(t *testing.T) {
 			name: "an unnamed error has no source",
 			args: ErrLeaseGone,
 		},
+		{
+			name: "a named node beside an unnamed loss is not its source",
+			args: errors.Join(&StageError{
+				Stage: "p2/serve",
+				Err:   ErrA,
+			}, ErrLeaseGone),
+		},
+		{
+			name: "a wrapper names the stage it wraps",
+			args: fmt.Errorf("stopping: %w", stake),
+			want: "p0/stake",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

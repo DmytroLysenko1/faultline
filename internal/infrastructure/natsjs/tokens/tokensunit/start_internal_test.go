@@ -6,9 +6,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go/jetstream"
+
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
@@ -133,6 +136,27 @@ func TestTheDirectoryStartFailsItsAwaitStage(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestADriftedBucketFailsTheAwaitStageWithTheReconcileHint(t *testing.T) {
+	url := rightstest.StartNATS(t, singleNode).URLs()[0]
+	initBucket(t, url)
+	natsjstest.EditStream(t, url, "KV_"+tokens.Bucket, func(config *jetstream.StreamConfig) {
+		config.MaxAge = time.Hour
+	})
+	_, guard := ingesterGuard(t, url, &logtest.Buffer{})
+
+	err := guard.Start(t.Context(), rolestacktest.Idle())
+
+	stage, staged := errors.AsType[*rolestack.StageError](err)
+	if !staged || !errors.Is(err, tokens.ErrBucketDrift) {
+		t.Fatalf("Start = %v, want a staged %v", err, tokens.ErrBucketDrift)
+	}
+	difftest.Assert(t, "stage and hint", []string{
+		StageAwaitTokens,
+		"run faultline tokens init to reconcile the token bucket; " +
+			"if it reports that the bucket needs recreating, follow the runbook Tokens / recreate the bucket",
+	}, []string{stage.Stage, stage.Hint})
 }
 
 func ingesterGuard(t *testing.T, url string, logs *logtest.Buffer) (rolestack.Layer, *Guard) {

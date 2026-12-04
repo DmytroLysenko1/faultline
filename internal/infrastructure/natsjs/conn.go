@@ -304,7 +304,7 @@ func (l *Link) Connected() bool {
 }
 
 func (c *Conn) Close(ctx context.Context) error {
-	bounded, cancel := closeContext(ctx)
+	bounded, cancel := ctxtime.Detached(ctx, CloseBudget)
 	defer cancel()
 	if err := c.Publish.NATS.Drain(); err != nil {
 		c.Publish.NATS.Close()
@@ -318,19 +318,6 @@ func (c *Conn) Close(ctx context.Context) error {
 		}
 	}
 	return nil
-}
-
-func closeContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	budget, cancelBudget := context.WithTimeout(context.WithoutCancel(ctx), CloseBudget)
-	parent, bounded := ctx.Deadline()
-	if !bounded {
-		return budget, cancelBudget
-	}
-	atParent, cancelAtParent := context.WithDeadline(budget, parent)
-	return atParent, func() {
-		cancelAtParent()
-		cancelBudget()
-	}
 }
 
 func (c *Conn) Links() []*Link {

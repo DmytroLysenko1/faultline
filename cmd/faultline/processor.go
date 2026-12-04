@@ -13,17 +13,15 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/application/query"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
-	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
@@ -47,7 +45,7 @@ type processorSetup struct {
 	Config    Config
 	NATS      natsConfig
 	Graph     graphConfig
-	Partition partitionConfig
+	Partition partition.Options
 	Clock     rolestack.Clock
 }
 
@@ -80,16 +78,15 @@ func loadProcessorRequiring(current *process, roleClock rolestack.Clock, prefixe
 	}, nil
 }
 
-func loadProcessing(lookup, graphLookup lookupFunc, base *roleBase) (graphConfig, partitionConfig, error) {
+func loadProcessing(lookup, graphLookup lookupFunc, base *roleBase) (graphConfig, partition.Options, error) {
 	graph, graphErr := loadGraph(graphLookup)
-	partition, partitionErr := loadPartition(lookup)
-	partition.Instance = base.NATS.Instance
-	partition.Streams = base.Streams
-	partition.Limits = graph.Topology
-	partition.RulesHash = base.Rules.Hash
-	partition.IdleAfter = graph.IdleAfter
-	partition.RestoreBudget = restoreBudget(graph.Topology.WorstCheckpointBytes())
-	return graph, partition, errors.Join(graphErr, partitionErr)
+	options, partitionErr := loadPartition(lookup)
+	options.Instance = base.NATS.Instance
+	options.Streams = base.Streams
+	options.Limits = graph.Topology
+	options.RulesHash = base.Rules.Hash
+	options.IdleAfter = graph.IdleAfter
+	return graph, options, errors.Join(graphErr, partitionErr)
 }
 
 func processorDefaults(lookup lookupFunc) lookupFunc {
@@ -98,9 +95,9 @@ func processorDefaults(lookup lookupFunc) lookupFunc {
 	})
 }
 
-func loadPartition(lookup lookupFunc) (partitionConfig, error) {
+func loadPartition(lookup lookupFunc) (partition.Options, error) {
 	reader := newEnvReader(lookup)
-	cfg := partitionConfig{
+	cfg := partition.Options{
 		FeedMaxBytes: reader.size(envFeedMaxBytes, defaultFeedMaxBytes, minFeedMaxBytes, maxFeedMaxBytes),
 		CheckpointInterval: reader.duration(
 			envCheckpointInterval,
@@ -109,7 +106,7 @@ func loadPartition(lookup lookupFunc) (partitionConfig, error) {
 			maxCheckpointInterval,
 		),
 		CheckpointDir: reader.path(envCheckpointDir),
-		Recovery:      reader.recovery(envCheckpointRecovery),
+		Recovery:      reader.recovery(partition.EnvRecovery),
 	}
 	reader.writableDir(envCheckpointDir, cfg.CheckpointDir)
 	return cfg, errors.Join(reader.errs...)
@@ -130,7 +127,7 @@ func (r *envReader) recovery(name string) *processing.DiscardTarget {
 	if !set {
 		return nil
 	}
-	target, err := parseRecovery(raw, 0)
+	target, err := partition.ParseRecovery(raw)
 	if err != nil {
 		r.fail(name, err)
 		return nil
@@ -152,7 +149,7 @@ func processorStack(setup *processorSetup, life *rolestack.Lifecycle, logger *sl
 		graphAPILayer(&setup.Config, setup.Graph.APIResponseBudget, tracer, graph, ready, "", setup.Clock, logger),
 		conn,
 		role.StatsLayer(),
-		observedPartition(&setup.Partition, conns, graph, setup.Clock, life, logger),
+		partition.ObservedLayer(partitionConfig(&setup.Partition, setup.Clock, logger), conns, graph, life),
 	}
 	return role, nil
 }
@@ -176,20 +173,14 @@ func graphAPILayer(
 	}, apiunit.WithProbes(ready, graphRoutes(graph, responseBudget, clock, logger)))
 }
 
-func observedPartition(
-	cfg *partitionConfig,
-	source *natsunit.Conns,
-	graph *memgraph.Store,
-	clock rolestack.Clock,
-	phases rolestack.PhaseLog,
-	logger *slog.Logger,
-) rolestack.Layer {
-	observed, part := partitionLayer(cfg, source, graph, clock, phases, logger)
-	observed.Contributions = constant(partitionContributions(cfg))
-	observed.Thresholds = processing.Thresholds(&cfg.Limits, cfg.IdleAfter)
-	observed.StatsGroups = part.statsGroups
-	observed.Sample = part.sample
-	return observed
+func partitionConfig(options *partition.Options, clock rolestack.Clock, logger *slog.Logger) *partition.Config {
+	return &partition.Config{
+		Options:            *options,
+		MaxFootprint:       otlp.MaxBatchFootprint(),
+		MaxSpansPerRequest: otlp.MaxSpansPerRequest,
+		Clock:              clock,
+		Logger:             logger,
+	}
 }
 
 func graphRoutes(graph *memgraph.Store, responseBudget int64, clock rolestack.Clock, logger *slog.Logger) apiunit.MuxRoutes {
@@ -202,31 +193,5 @@ func graphRoutes(graph *memgraph.Store, responseBudget int64, clock rolestack.Cl
 			return nil, fmt.Errorf("build api: %w", err)
 		}
 		return mux, nil
-	}
-}
-
-func partitionContributions(cfg *partitionConfig) []membudget.Contribution {
-	view := cfg.Limits.ViewHeapBytes()
-	return []membudget.Contribution{
-		{
-			Name:  "feed credit and pull",
-			Bytes: cfg.FeedMaxBytes + feedPullMaxBytes + natsjs.MaxMessageBytes,
-		},
-		{
-			Name:  "pairing, graph and traffic",
-			Bytes: cfg.Limits.WorstCaseHeapBytes(),
-		},
-		{
-			Name:  "snapshots",
-			Bytes: (memgraph.HeldSnapshots + processing.HeldSnapshots) * view,
-		},
-		{
-			Name:  "batch apply",
-			Bytes: topology.ApplyHeapBytes(otlp.MaxSpansPerRequest),
-		},
-		{
-			Name:  "checkpoint",
-			Bytes: checkpoint.WorstHeapBytes() + cfg.Limits.CheckpointIndexBytes(),
-		},
 	}
 }

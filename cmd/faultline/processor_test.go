@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -12,7 +11,6 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
-	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
@@ -28,14 +26,8 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
-	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules/routerulestest"
 )
@@ -127,17 +119,17 @@ func TestLoadPartitionDefaultsAndRecovery(t *testing.T) {
 	dir := t.TempDir()
 	cfg, err := loadPartition(environment(map[string]string{
 		envCheckpointDir:      dir,
-		envCheckpointRecovery: "discard:p0:none@7",
+		partition.EnvRecovery: "discard:p0:none@7",
 	}))
 	if err != nil {
 		t.Fatalf("loadPartition: %v", err)
 	}
-	want := partitionConfig{
+	want := partition.Options{
 		FeedMaxBytes:       defaultFeedMaxBytes,
 		CheckpointInterval: defaultCheckpointInterval,
 		CheckpointDir:      dir,
 	}
-	if diff := cmp.Diff(want, cfg, cmpopts.IgnoreFields(partitionConfig{}, "Recovery")); diff != "" {
+	if diff := cmp.Diff(want, cfg, cmpopts.IgnoreFields(partition.Options{}, "Recovery")); diff != "" {
 		t.Errorf("config (-want +got):\n%s", diff)
 	}
 	if cfg.Recovery == nil || cfg.Recovery.FirstSeq != 7 {
@@ -212,14 +204,14 @@ func TestTheProcessorCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 		{
 			"a recovery of another partition",
 			map[string]string{
-				envCheckpointRecovery: "discard:p1:none@0",
+				partition.EnvRecovery: "discard:p1:none@0",
 			},
 			"another partition",
 		},
 		{
 			"a recovery in the wrong form",
 			map[string]string{
-				envCheckpointRecovery: "discard",
+				partition.EnvRecovery: "discard",
 			},
 			"CHECKPOINT_RECOVERY: must be",
 		},
@@ -285,7 +277,7 @@ func TestTheProcessorFitsItsMemoryBudgetAtDefaults(t *testing.T) {
 	difftest.Assert(t, "pending", processorMaxPending, setup.Partition.Limits.MaxPending)
 }
 
-func TestTheProcessorCarriesItsRulesHashAndRestoreBudget(t *testing.T) {
+func TestTheProcessorCarriesItsRulesHash(t *testing.T) {
 	path := routerulestest.Write(t, routerulestest.Catalog)
 	values := processorEnvironment(t, map[string]string{
 		envRouteRulesFile: path,
@@ -302,12 +294,6 @@ func TestTheProcessorCarriesItsRulesHashAndRestoreBudget(t *testing.T) {
 		t.Fatalf("the rules file has no hash")
 	}
 	difftest.Assert(t, "rules hash", rules.Hash, setup.Partition.RulesHash)
-	difftest.Assert(
-		t,
-		"restore budget",
-		restoreBudget(setup.Partition.Limits.WorstCheckpointBytes()),
-		setup.Partition.RestoreBudget,
-	)
 }
 
 func TestTheProcessorPendingDefaultYieldsToTheEnvironment(t *testing.T) {
@@ -340,89 +326,10 @@ func TestProcessorLagThreshold(t *testing.T) {
 			if err != nil {
 				t.Fatalf("loadProcessor: %v", err)
 			}
-			observed := observedPartition(&setup.Partition, unstartedConns(t), nil, clock.System{}, nil, nil)
-			difftest.Assert(t, "lag", tt.want, observed.Thresholds.WatermarkLag)
+			thresholds := processing.Thresholds(&setup.Partition.Limits, setup.Partition.IdleAfter)
+			difftest.Assert(t, "lag", tt.want, thresholds.WatermarkLag)
 		})
 	}
-}
-
-func TestThePartitionFillsTheSample(t *testing.T) {
-	limits := topologytest.Limits()
-	builder, err := topology.NewBuilder(&limits, time.Unix(0, 0))
-	if err != nil {
-		t.Fatalf("builder: %v", err)
-	}
-	snapshot := builder.Snapshot()
-	graph, err := memgraph.New(snapshot)
-	if err != nil {
-		t.Fatalf("graph: %v", err)
-	}
-	cfg := partitionConfig{
-		Limits: limits,
-	}
-	observed := observedPartition(&cfg, unstartedConns(t), graph, clock.System{}, nil, nil)
-	now := time.Unix(100, 0)
-	got := selfalert.Sample{
-		Now: now,
-	}
-	observed.Sample(t.Context(), &got)
-	want := selfalert.Sample{
-		Now: now,
-	}
-	fillSample(snapshot, &want)
-	difftest.Assert(t, "sample", want, got)
-	if observed.StatsGroups == nil || observed.Contributions == nil {
-		t.Errorf("the role's partition layer has no stats groups or memory contributions")
-	}
-
-	empty := newPartitionUnit(
-		&partitionConfig{},
-		nil,
-		&memgraph.Store{},
-		clock.System{},
-		nil,
-		logtest.Logger(&logtest.Buffer{}),
-	)
-	untouched := selfalert.Sample{
-		Now: now,
-	}
-	empty.sample(t.Context(), &untouched)
-	want = selfalert.Sample{
-		Now: now,
-	}
-	difftest.Assert(t, "sample without a graph", want, untouched)
-	if groups := empty.statsGroups(t.Context()); groups != nil {
-		t.Errorf("stats groups without a graph = %v, want none", groups)
-	}
-}
-
-func TestThePartitionStatsReadTheRoleClock(t *testing.T) {
-	limits := topologytest.Limits()
-	builder, err := topology.NewBuilder(&limits, time.Unix(0, 0))
-	if err != nil {
-		t.Fatalf("builder: %v", err)
-	}
-	snapshot := builder.Snapshot()
-	snapshot.Watermark = telemetrytest.Epoch()
-	snapshot.WatermarkKnown = true
-	graph, err := memgraph.New(snapshot)
-	if err != nil {
-		t.Fatalf("graph: %v", err)
-	}
-	cfg := partitionConfig{
-		Limits: limits,
-	}
-	part := newPartitionUnit(&cfg, nil, graph, clock.System{}, nil, nil)
-	part.pipeline = &processing.Pipeline{}
-	now := telemetrytest.Epoch().Add(watermarkBehind)
-	part.clock = clocktest.Fixed{
-		At: now,
-	}
-	windows, found := lo.Find(part.statsGroups(t.Context()), func(attr slog.Attr) bool { return attr.Key == "windows" })
-	if !found {
-		t.Fatalf("the partition stats have no windows group")
-	}
-	difftest.Assert(t, "windows", windowsGroup(snapshot, now).String(), windows.String())
 }
 
 func TestProcessorStopOrderAndReadiness(t *testing.T) {
@@ -439,9 +346,11 @@ func TestProcessorStopOrderAndReadiness(t *testing.T) {
 	life := rolestack.NewLifecycle(logtest.Logger(logs))
 	role := stackOf(t)(processorStack(&setup, life, logtest.Logger(logs)))
 	var down atomic.Bool
-	partition := &role.Layers[len(role.Layers)-1]
-	partitionReady := partition.Ready
-	partition.Ready = func() bool { return !down.Load() && partitionReady() }
+	p0Layer := &role.Layers[len(role.Layers)-1]
+	partitionReady := p0Layer.Ready
+	p0Layer.Ready = func() bool {
+		return !down.Load() && partitionReady()
+	}
 	done := rolestacktest.Start(t, rolestacktest.With(role, life, logtest.Logger(logs)), notify.Context)
 	waittest.Eventually(t, "serving", life.Served)
 	difftest.Assert(t, "readyz", 200, statusOf(t, setup.Config.APIAddr, readyPath))
@@ -457,7 +366,9 @@ func TestProcessorStopOrderAndReadiness(t *testing.T) {
 	difftest.Assert(t, "stop order", []any{"p0", "stats", "conn", "http", "tracing"}, stopped)
 	final := logs.All(t, rolestack.EventPipelineStats)
 	last := final[len(final)-1]
-	missing := lo.Reject(finalStatsKeys, func(key string, _ int) bool { return lo.HasKey(last, key) })
+	missing := lo.Reject(finalStatsKeys, func(key string, _ int) bool {
+		return lo.HasKey(last, key)
+	})
 	difftest.Assert(t, "keys missing from the final pipeline.stats", []string{}, missing)
 	difftest.Assert(t, "final", true, last["final"])
 	logtest.AssertErrors(t, logs)
@@ -500,15 +411,4 @@ func startProcessor(t *testing.T, urls []string) *partitionRun {
 	run.role = stackOf(t)(processorStack(&setup, run.life, logtest.Logger(run.logs)))
 	run.done = rolestacktest.Start(t, rolestacktest.With(run.role, run.life, logtest.Logger(run.logs)), run.sig.Context)
 	return run
-}
-
-const unstartedNATSURL = "nats://127.0.0.1:4222"
-
-func unstartedConns(t *testing.T) *natsunit.Conns {
-	t.Helper()
-	_, conns := connsOf(t)(natsunit.ConnLayer(&natsunit.ConnConfig{
-		NATS:   *rightstest.ConnOptions(t, rights.ProcessorName, unstartedNATSURL),
-		Writes: natsunit.PartitionWrites(),
-	}, nil))
-	return conns
 }

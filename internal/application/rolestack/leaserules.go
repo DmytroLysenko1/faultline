@@ -76,14 +76,31 @@ func nearestSourceOf(err error) string {
 	return sourceOfNode(err)
 }
 
+type sourcedError interface {
+	error
+	source() string
+}
+
+func (e *StageError) source() string {
+	return e.Stage
+}
+
+func (e *UnitExitError) source() string {
+	return e.Component
+}
+
 func sourceOfNode(err error) string {
-	switch node := err.(type) { //nolint:errorlint
-	case *StageError:
-		return node.Stage
-	case *UnitExitError:
-		return node.Component
+	node, found := errors.AsType[sourcedError](err)
+	if !found || liesBelow(err, node) {
+		return ""
 	}
-	return ""
+	return node.source()
+}
+
+func liesBelow(err, node error) bool {
+	return slices.ContainsFunc(unwrapped(err), func(child error) bool {
+		return errors.Is(child, node)
+	})
 }
 
 func nearestSourceIn(wrapped []error) string {
@@ -94,8 +111,12 @@ func nearestSourceIn(wrapped []error) string {
 	return nearestSourceOf(wrapped[index])
 }
 
+type joinedErrors interface {
+	Unwrap() []error
+}
+
 func unwrapped(err error) []error {
-	if joined, found := err.(interface{ Unwrap() []error }); found {
+	if joined, found := err.(joinedErrors); found {
 		return joined.Unwrap()
 	}
 	if inner := errors.Unwrap(err); inner != nil {

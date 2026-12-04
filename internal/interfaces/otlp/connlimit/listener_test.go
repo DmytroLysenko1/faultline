@@ -161,7 +161,7 @@ type refusal struct {
 func refusalsOf(t *testing.T, f *fixture) []refusal {
 	t.Helper()
 	var refusals []refusal
-	for _, record := range f.logs.events(t, eventRefused) {
+	for _, record := range f.logs.All(t, eventRefused) {
 		refusals = append(refusals, refusal{
 			Level:      fmt.Sprint(record["level"]),
 			Peer:       fmt.Sprint(record["peer"]),
@@ -265,7 +265,7 @@ func TestAFailedCloseIsLoggedAtDebug(t *testing.T) {
 			f := newFixture(t, 1)
 			tt.args(f)
 			var got []string
-			for _, record := range f.logs.events(t, eventCloseFailed) {
+			for _, record := range f.logs.All(t, eventCloseFailed) {
 				got = append(got, fmt.Sprint(record["peer"], " ", record["error"]))
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {

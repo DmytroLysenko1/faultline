@@ -122,7 +122,7 @@ func (s *recordingStore) Publish(ctx context.Context, snapshot *topology.Snapsho
 		return fmt.Errorf("publish: %w", err)
 	}
 	s.published = append(s.published, published{
-		Calls:         processingtest.TotalCalls(snapshot),
+		Calls:         snapshot.CallsTotal(),
 		Released:      releasedCount(s.watched),
 		Revision:      snapshot.Revision,
 		Observed:      snapshot.PairingStats.Observed,

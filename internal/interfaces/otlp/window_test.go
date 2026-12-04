@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 
 	"google.golang.org/grpc"
@@ -57,7 +58,7 @@ func TestAStreamBeforeItsSlotCostsAtMostTheWindow(t *testing.T) {
 		release: make(chan struct{}),
 	}
 	gate := gateWith(t, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond), marks)
-	settings := options(&logBuffer{}, clocktest.NewManual(time.Time{}))
+	settings := options(&logtest.Buffer{}, clocktest.NewManual(time.Time{}))
 	serveGuarded(t, listener, returning(ingest.AcceptResult{}, nil), otlp.Guards{
 		Tap:  otlp.NewTap(otlptest.Admitting(), settings),
 		Gate: gate,

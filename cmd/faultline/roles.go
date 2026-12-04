@@ -104,8 +104,6 @@ func ingesterStack(setup *ingesterSetup, life *rolestack.Lifecycle, logger *slog
 	if err != nil {
 		return nil, err
 	}
-	publishing, journals := journalLayer(conns, &setup.Journal, life, logger)
-	guard, taps := directoryLayer(conns, setup.Journal.Tenant, setup.NATS.APIPrefix, setup.Clock, life, logger)
 	routes := apiunit.WithProbes(role.Readiness(), apiunit.NoRoutes)
 	api := apiunit.Layer(&apiunit.Config{
 		Address:   setup.Config.APIAddr,
@@ -113,16 +111,28 @@ func ingesterStack(setup *ingesterSetup, life *rolestack.Lifecycle, logger *slog
 		Tracer:    tracer,
 		Logger:    logger,
 	}, routes)
-	role.Layers = []rolestack.Layer{
+	role.Layers = append([]rolestack.Layer{
 		tracing,
 		api,
 		conn,
 		role.StatsLayer(),
+	}, ingestLayers(setup, conns, life, logger)...)
+	return role, nil
+}
+
+func ingestLayers(
+	setup *ingesterSetup,
+	conns *natsunit.Conns,
+	life *rolestack.Lifecycle,
+	logger *slog.Logger,
+) []rolestack.Layer {
+	publishing, journals := journalLayer(conns, &setup.Journal, life, logger)
+	guard, taps := directoryLayer(conns, setup.Journal.Tenant, setup.NATS.APIPrefix, setup.Clock, life, logger)
+	return []rolestack.Layer{
 		guard,
 		publishing,
 		otlpLayer(&setup.Config, setup.Ingest, journals, taps, setup.Clock, logger),
 	}
-	return role, nil
 }
 
 type roleRecipe[S any] struct {

@@ -15,6 +15,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
@@ -39,7 +40,7 @@ const (
 type prober struct {
 	cluster *natsjstest.Cluster
 	link    *natsjs.Link
-	logs    *lockedBuffer
+	logs    *logtest.Buffer
 	admin   *nats.Conn
 }
 
@@ -62,7 +63,7 @@ func startProber(t *testing.T, nodes int, denied ...string) *prober {
 			},
 		}
 	})
-	logs := &lockedBuffer{}
+	logs := &logtest.Buffer{}
 	options := optionsFor(userURLs(cluster, proberUser, proberPassword))
 	options.Logger = slog.New(slog.NewJSONHandler(logs, nil))
 	admin, err := nats.Connect(strings.Join(userURLs(cluster, permittedUser, permittedPassword), ","))
@@ -311,7 +312,7 @@ func TestExpectedViolationsAreNotLoggedOrCounted(t *testing.T) {
 		t.Fatalf("ProbeWriteDenied: %v", err)
 	}
 	assertDiff(t, "async errors after the probe", uint64(0), p.link.AsyncErrors.Load())
-	assertDiff(t, "nats.error lines after the probe", 0, p.logs.count(t, "nats.error"))
+	assertDiff(t, "nats.error lines after the probe", 0, len(p.logs.All(t, "nats.error")))
 
 	if err := p.link.NATS.Publish(foreignDenied, nil); err != nil {
 		t.Fatalf("publish: %v", err)
@@ -320,7 +321,7 @@ func TestExpectedViolationsAreNotLoggedOrCounted(t *testing.T) {
 		t.Fatalf("flush: %v", err)
 	}
 	waittest.Eventually(t, "a foreign violation counted and logged", func() bool {
-		return p.link.AsyncErrors.Load() == 1 && p.logs.count(t, "nats.error") == 1
+		return p.link.AsyncErrors.Load() == 1 && len(p.logs.All(t, "nats.error")) == 1
 	})
 }
 

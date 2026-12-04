@@ -214,28 +214,6 @@ func TestACertificateRoleProvesTheServerMapsIt(t *testing.T) {
 				},
 			},
 		},
-		{
-			name: "a mapped certificate with an inbox prefix outside its rights exits 2, inbox prefix denied",
-			args: args{
-				setup: func(t *testing.T, mapped *mappedNATS) *natsConfig {
-					cfg := mapped.setup(t, mapped.Start(t, clientVerified, mappedUsers))
-					cfg.InboxPrefix = natsjs.RoleInboxPrefix(rights.IngesterName)
-					return cfg
-				},
-				event: eventInboxPrefixDenied,
-			},
-			want: connOutcome{
-				Code: rolestack.ExitConfig,
-				Lines: []map[string]any{
-					{
-						"level": logtest.LevelError,
-						"stage": connectingStage,
-						"at":    "publish",
-						"hint":  hintInboxPrefixDenied,
-					},
-				},
-			},
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

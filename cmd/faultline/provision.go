@@ -6,10 +6,15 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/provision"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
-const commandProvision = "provision"
+const (
+	commandProvision = "provision"
+
+	provisionEpoch uint64 = 0
+)
 
 func provisionCommand(current *process) int {
 	setup, err := loadProcessorRequiring(current, clock.System{}, envNATSInboxPrefix)
@@ -25,15 +30,15 @@ func provisionCommand(current *process) int {
 
 func provisionConfig(
 	nats *natsConfig,
-	cfg *partitionConfig,
+	cfg *partition.Options,
 	roleClock rolestack.Clock,
 	logger *slog.Logger,
 ) *provision.Config {
 	return &provision.Config{
 		NATS:       nats.connOptions(roleClock, logger),
 		Topology:   cfg.Streams,
-		Checkpoint: checkpointOptions(cfg, 0),
-		Lease:      leaseOptions(cfg, logger),
+		Checkpoint: cfg.Checkpoint(provisionEpoch),
+		Lease:      cfg.Lease(logger),
 		Logger:     logger,
 	}
 }

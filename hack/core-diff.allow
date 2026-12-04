@@ -83,4 +83,10 @@ pkg/porttest/porttest.go thincmd:moved
 pkg/signaltest/signaltest.go thincmd:moved
 pkg/size/size.go thincmd:moved
 pkg/sketch/arena.go thincmd:edited
-pkg/waittest/waittest.go thincmd:waittest
+internal/application/processing/partition.go thincmd:moved
+internal/application/processing/statsgroups.go thincmd:moved
+internal/domain/topology/matcher/statslog.go thincmd:moved
+internal/domain/topology/statslog.go thincmd:moved
+internal/domain/topology/traffic/statslog.go thincmd:moved
+pkg/stream/statslog.go thincmd:moved
+pkg/waittest/waittest.go thincmd:moved

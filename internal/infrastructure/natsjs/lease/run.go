@@ -13,7 +13,11 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/retry"
 )
 
-const releaseTimeout = 500 * time.Millisecond
+const (
+	releaseTimeout = 500 * time.Millisecond
+	ReleaseBudget  = releaseTimeout + 100*time.Millisecond
+	SeveredWait    = 100 * time.Millisecond
+)
 
 func (l *Lease) Run(ctx context.Context) error {
 	if !l.running.CompareAndSwap(false, true) {

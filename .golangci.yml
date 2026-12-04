@@ -577,7 +577,7 @@ linters:
         linters:
           - forbidigo
         text: only the journals \(journaltest, natsjs/feed\) stamp ReceivedAt
-      - path: (^pkg/clock/clock\.go$|pkg/ctxtime/|/(natsjstest|journaltest|otlptest|rolestacktest)/)
+      - path: (^pkg/clock/clock\.go$|^pkg/clock/clocktest/clocktest\.go$|pkg/ctxtime/|/(natsjstest|journaltest|otlptest|rolestacktest)/)
         linters:
           - forbidigo
         text: inject a clock
@@ -663,6 +663,11 @@ linters:
           - forbidigo
         source: '^\s*(default|min|max)[A-Z]\w*\s+='
         text: "thin cmd:"
+      - path: ^cmd/faultline/[^/]+\.go$
+        linters:
+          - forbidigo
+        source: '^\s*[A-Z]\w*(Budget|Bytes): (reader\.\w+\([\w, ]*\)|[a-z]\w*),$'
+        text: "thin cmd: sizing and thresholds"
       - path: ^cmd/faultline/config\.go$
         linters:
           - forbidigo
@@ -675,16 +680,6 @@ linters:
         linters:
           - forbidigo
         text: "thin cmd:"
-      - path: ^cmd/faultline/(partition|partitionstop|partitionstats|partitionopts|exitcode|stats_groups)\.go$
-        linters:
-          - forbidigo
-          - depguard
-        text: "thin cmd:"
-      - path: ^cmd/faultline/processor\.go$
-        linters:
-          - forbidigo
-        source: '^\s*(ResponseBudget: responseBudget,|observed\.Thresholds = processing\.Thresholds\(&cfg\.Limits, cfg\.IdleAfter\)|Bytes: (cfg\.FeedMaxBytes \+ feedPullMaxBytes \+ natsjs\.MaxMessageBytes|cfg\.Limits\.WorstCaseHeapBytes\(\)|\(memgraph\.HeldSnapshots \+ processing\.HeldSnapshots\) \* view|topology\.ApplyHeapBytes\(otlp\.MaxSpansPerRequest\)|checkpoint\.WorstHeapBytes\(\) \+ cfg\.Limits\.CheckpointIndexBytes\(\)),)$'
-        text: "thin cmd: sizing and thresholds"
       - path-except: (_test\.go$|/[a-z]+test/)
         linters:
           - forbidigo
@@ -693,7 +688,7 @@ linters:
         linters:
           - forbidigo
         text: "tests wait through pkg/waittest"
-      - path: ^(cmd/faultline/killed_test|cmd/faultline/partition_test|cmd/faultline/tokenssignal_test|internal/application/rolestack/leasestress_test|internal/infrastructure/natsjs/checkpoint/stop_more_internal_test|internal/infrastructure/natsjs/checkpoint/stop_world_internal_test|internal/infrastructure/natsjs/feed/fake_internal_test|internal/infrastructure/natsjs/lease/fake_internal_test|internal/infrastructure/natsjs/lease/lease_test|internal/infrastructure/natsjs/natsjstest/dedup_internal_test|internal/infrastructure/natsjs/tokens/nats_internal_test|internal/infrastructure/natsjs/tokens/tokensrun/output_internal_test|internal/interfaces/connectapi/graphservice/slowreader_test|internal/interfaces/connectapi/heap_probe_test|internal/interfaces/otlp/connflood_test|internal/interfaces/otlp/stall_test|internal/interfaces/otlp/window_test)\.go$
+      - path: ^(cmd/faultline/killed_test|cmd/faultline/tokenssignal_test|internal/application/rolestack/leasestress_test|internal/infrastructure/natsjs/checkpoint/stop_more_internal_test|internal/infrastructure/natsjs/checkpoint/stop_world_internal_test|internal/infrastructure/natsjs/feed/fake_internal_test|internal/infrastructure/natsjs/lease/fake_internal_test|internal/infrastructure/natsjs/lease/lease_test|internal/infrastructure/natsjs/natsjstest/dedup_internal_test|internal/infrastructure/natsjs/tokens/nats_internal_test|internal/infrastructure/natsjs/tokens/tokensrun/output_internal_test|internal/interfaces/connectapi/graphservice/slowreader_test|internal/interfaces/connectapi/heap_probe_test|internal/interfaces/otlp/connflood_test|internal/interfaces/otlp/stall_test|internal/interfaces/otlp/window_test)\.go$
         linters:
           - forbidigo
         text: "tests wait through pkg/waittest"

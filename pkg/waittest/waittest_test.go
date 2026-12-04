@@ -3,6 +3,7 @@ package waittest_test
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -16,6 +17,7 @@ const (
 	giveUpAfter = time.Second
 	askEvery    = 50 * time.Millisecond
 	askedFor    = 120 * time.Millisecond
+	loggedLine  = "level=ERROR msg=start.failed"
 )
 
 var errNotYet = errors.New("the stream has no leader yet")
@@ -76,6 +78,38 @@ func TestSettleFailsAtTheDeadlineNamingTheLastError(t *testing.T) {
 			stopped == recorder,
 		})
 	})
+}
+
+func TestEventuallyLoggedFailsAtTheDeadlineWithTheLogs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		recorder := &fatalTB{
+			TB: t,
+		}
+		stopped := failLogged(recorder)
+
+		difftest.Assert(t, "failure and waited", []any{
+			"all serving not reached within 20s: condition still false, logs:\n" + loggedLine,
+			waittest.Within,
+			true,
+		}, []any{
+			recorder.report,
+			time.Since(start),
+			stopped == recorder,
+		})
+	})
+}
+
+func failLogged(recorder *fatalTB) (stopped any) {
+	defer func() {
+		stopped = recover()
+	}()
+	var logs strings.Builder
+	logs.WriteString(loggedLine)
+	waittest.EventuallyLogged(recorder, "all serving", func() bool {
+		return false
+	}, &logs)
+	return nil
 }
 
 func failWithin(recorder *fatalTB, check func() error) (stopped any) {

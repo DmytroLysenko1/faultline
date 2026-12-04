@@ -32,6 +32,7 @@ const (
 	maxResetAttempts = 7
 	pullWindows      = 2
 	discardTimeout   = 500 * time.Millisecond
+	StopBudget       = 500 * time.Millisecond
 	consumerTimeout  = 10 * time.Second
 	infoTimeout      = 2 * time.Second
 	queuedDeliveries = 64

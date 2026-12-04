@@ -682,7 +682,7 @@ func TestAdmissionRejectionsWriteOneWarnPerReasonPerInterval(t *testing.T) {
 		admissionWarn("slots", string(otherToken(0)), 1, admissionRefusals-1),
 		admissionWarn("rate", "", 0, admissionRefusals-1),
 	}
-	if diff := cmp.Diff(want, withoutTime(h.Logs.Events(t, eventAdmission))); diff != "" {
+	if diff := cmp.Diff(want, withoutTime(h.Logs.All(t, eventAdmission))); diff != "" {
 		t.Errorf("admission warnings (-want +got):\n%s", diff)
 	}
 }

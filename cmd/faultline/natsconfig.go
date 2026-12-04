@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/samber/lo"
-
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
@@ -199,7 +197,7 @@ func (r *envReader) natsURLs(name string) []string {
 		r.require(name)
 		return nil
 	}
-	urls := lo.Map(strings.Split(raw, urlSeparator), trimmed)
+	urls := splitURLs(raw)
 	r.checkNATSURLs(name, urls)
 	return urls
 }
@@ -342,8 +340,12 @@ func validateNATSURL(raw string) error {
 	return validateNATSShape(raw, parsed)
 }
 
-func trimmed(raw string, _ int) string {
-	return strings.TrimSpace(raw)
+func splitURLs(raw string) []string {
+	urls := strings.Split(raw, urlSeparator)
+	for index, candidate := range urls {
+		urls[index] = strings.TrimSpace(candidate)
+	}
+	return urls
 }
 
 func validateNATSShape(raw string, parsed *url.URL) error {

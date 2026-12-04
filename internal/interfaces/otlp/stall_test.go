@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 
 	"github.com/google/go-cmp/cmp"
@@ -214,12 +215,12 @@ func (c *stallClient) await(tb testing.TB, stream uint32) answer {
 type stallServer struct {
 	listener *bufconn.Listener
 	gate     *admission.Gate
-	logs     *logBuffer
+	logs     *logtest.Buffer
 }
 
 func serveStalling(t *testing.T, acceptor acceptorFunc, holdLimit time.Duration) stallServer {
 	t.Helper()
-	logs := &logBuffer{}
+	logs := &logtest.Buffer{}
 	settings := options(logs, clocktest.NewManual(time.Unix(0, 0)))
 	settings.SlotHoldLimit = holdLimit
 	served := stallServer{
@@ -277,7 +278,7 @@ func TestAStalledBodyLosesItsSlotWithinTheHoldLimit(t *testing.T) {
 		InUseAfterStall: afterStall.InUse,
 		Next:            next.status,
 		Stats:           settledStats(t, served.gate),
-		TooSlowEvents:   withoutTime(served.logs.Events(t, eventTooSlow)),
+		TooSlowEvents:   withoutTime(served.logs.All(t, eventTooSlow)),
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("a stalled body, then a prompt one on the same connection, stall answered after %s (-want +got):\n%s",

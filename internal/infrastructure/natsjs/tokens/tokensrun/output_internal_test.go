@@ -17,12 +17,10 @@ import (
 )
 
 const (
-	testTenant       = "default"
-	tokenEntropy     = 64
-	tokenFileName    = "token"
-	ownerOnly        = fs.FileMode(0o600)
-	showBlocks       = 300 * time.Millisecond
-	commandExitLimit = 10 * time.Second
+	testTenant    = "default"
+	tokenEntropy  = 64
+	tokenFileName = "token"
+	ownerOnly     = fs.FileMode(0o600)
 )
 
 func testToken(t *testing.T) credential.IngestToken {
@@ -70,12 +68,16 @@ func TestASignalEndsAStalledShowAndLeavesStdoutBlocking(t *testing.T) {
 			output := tokensruntest.StalledOutput(t, tt.args)
 			ctx, cancel := context.WithCancel(t.Context())
 			token := shownTestToken(t)
+			stdout := &tokensruntest.EnteredWriter{
+				Writer:  output.Stdout,
+				Entered: make(chan struct{}),
+			}
 			shown := make(chan error, 1)
 			go func() {
-				shown <- showOnStdout(ctx, output.Stdout, token)
+				shown <- showOnStdout(ctx, stdout, token)
 			}()
 
-			time.Sleep(showBlocks)
+			<-stdout.Entered
 			during := tokensruntest.Nonblocking(t, output.Writer)
 			cancel()
 
@@ -92,9 +94,10 @@ func awaitShow(t *testing.T, output *tokensruntest.StalledStdout, shown <-chan e
 	select {
 	case err := <-shown:
 		return err
-	case <-time.After(commandExitLimit):
+	case <-time.After(tokensruntest.CommandExitLimit):
 		closeErr := output.CloseReader()
-		t.Fatalf("the show kept writing %s after the signal: %v; close the reader: %v", commandExitLimit, <-shown, closeErr)
+		limit := tokensruntest.CommandExitLimit
+		t.Fatalf("the show kept writing %s after the signal: %v; close the reader: %v", limit, <-shown, closeErr)
 	}
 	return nil
 }

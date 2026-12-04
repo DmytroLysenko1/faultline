@@ -197,12 +197,13 @@ SHUTDOWN_NAMES := TestAServedStackStopsInReverseOnASignal TestRollbackGetsTheFul
 	TestALateUnitFailureIsCountedOnce TestAStuckLayerStopIsAbandonedAndNamed TestASecondSignalIsLeftToTheSystem \
 	TestIngesterStopOrder TestAForcedOTLPStopIsAWarningOnlyWhenItsGoroutineExits \
 	TestASecondSignalReachesTheSystemThroughTheIngesterWiring TestProcessorStopOrderAndReadiness \
-	TestAPartitionServesAndReleasesItsLeaseOnSigterm TestTheDrainWaitsForThePipelineThenCancelsItThenGivesUp \
-	TestTheReleaseStepSeversBeforeItCancelsTheRenewalOnlyWhenAWriterWasAbandoned \
+	TestAPartitionServesAndReleasesItsLeaseOnSigterm \
+	TestAStopClosesTheFeedDrainsThePipelineClosesTheStoreAndReleasesTheLeaseInOrder \
 	TestAnAbandonedPartitionStopToleratesTheClosedConnection TestAPipelineExitWhileServingIsCodeOneAndAborting \
 	TestAllRoleServesAnExportedCallAndStopsCleanly TestAllIngestStartFailureStopsTheProcessorThroughItsLayers
 SHUTDOWN_TESTS := ^($(subst $(space),|,$(strip $(SHUTDOWN_NAMES))))$$
-SHUTDOWN_PACKAGES := ./cmd/faultline/ ./internal/application/rolestack/ ./internal/interfaces/otlp/otlpunit/
+SHUTDOWN_PACKAGES := ./cmd/faultline/ ./internal/application/rolestack/ ./internal/interfaces/otlp/otlpunit/ \
+	./internal/application/processing/ ./internal/infrastructure/partition/
 LEASE_ORDER_NAMES := TestOneErrorAndOneLeaseLineInEveryOrder TestTwoExitsBeforeTheSnapshotLogOneErrorAndOneLeaseLine
 LEASE_ORDER_TESTS := ^($(subst $(space),|,$(strip $(LEASE_ORDER_NAMES))))$$
 LEASE_ORDER_PACKAGES := ./internal/application/rolestack/

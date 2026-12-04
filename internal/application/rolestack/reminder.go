@@ -24,6 +24,16 @@ type Reminder struct {
 	Detail func() []any
 }
 
+func NewReminder(state State, level slog.Level, now time.Time, detail func() []any) Reminder {
+	return Reminder{
+		State:  state,
+		Level:  level,
+		Began:  now,
+		Next:   now.Add(WaitReportPeriod),
+		Detail: detail,
+	}
+}
+
 func (r *Reminder) Remind(ctx context.Context, logger *slog.Logger, now time.Time) {
 	if now.Before(r.Next) {
 		return

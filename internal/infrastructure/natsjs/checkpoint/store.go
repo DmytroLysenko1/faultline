@@ -202,6 +202,15 @@ func (s *Store) Done() <-chan struct{} {
 	return s.done
 }
 
+func (s *Store) Terminal() error {
+	select {
+	case <-s.done:
+		return s.Err()
+	default:
+		return nil
+	}
+}
+
 func (s *Store) Err() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -215,7 +224,7 @@ func (s *Store) Stats() Stats {
 func stopDeadline(ctx context.Context, now time.Time) time.Time {
 	deadline, bounded := ctx.Deadline()
 	if !bounded {
-		deadline = now.Add(defaultStop)
+		deadline = now.Add(StopBudget)
 	}
 	return deadline.Add(-stopMargin)
 }

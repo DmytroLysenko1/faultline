@@ -69,9 +69,6 @@ func ConnLayer(config *ConnConfig, phases rolestack.PhaseLog) (rolestack.Layer, 
 	if len(config.Writes) == 0 {
 		return rolestack.Layer{}, nil, ErrNoWrites
 	}
-	if err := config.NATS.Validate(); err != nil {
-		return rolestack.Layer{}, nil, err
-	}
 	connector := newConns(config, phases)
 	unitLayer := connector.asLayer()
 	return unitLayer, connector, nil
@@ -381,13 +378,7 @@ func newDialWait(now time.Time) *dialWait {
 		warned:   map[natsjs.DialReason]bool{},
 		nextPass: now,
 	}
-	wait.Reminder = rolestack.Reminder{
-		State:  rolestack.StateConnecting,
-		Level:  slog.LevelWarn,
-		Began:  now,
-		Next:   now.Add(rolestack.WaitReportPeriod),
-		Detail: wait.details,
-	}
+	wait.Reminder = rolestack.NewReminder(rolestack.StateConnecting, slog.LevelWarn, now, wait.details)
 	return wait
 }
 

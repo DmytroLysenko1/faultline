@@ -44,7 +44,6 @@ const (
 	routedSpanSeconds = 1_700_000_000
 	recordFootprint   = int64(1) << 40
 	tracedNATSExports = 20
-	pipelineExitWait  = 15 * time.Second
 	ingesterStopLimit = 10 * time.Second
 	getGraphSpan      = "faultline.v1.GraphService/GetGraph"
 	attrNamespace     = "k8s.namespace.name"
@@ -158,32 +157,6 @@ func TestTheIngesterNamesOperationsWithItsRouteRules(t *testing.T) {
 			rolestacktest.AssertCode(t, running.Stop(), rolestack.ExitOK, logs)
 		})
 	}
-}
-
-func TestAPipelineExitWhileServingIsCodeOneAndAborting(t *testing.T) {
-	cluster := startNATS(t, singleNATSNode)
-	run := startPartition(t, testPartitionConfig(t), cluster.URLs()...)
-	waittest.Eventually(t, "serving", run.life.Served)
-
-	run.unit.cancelPipeline()
-
-	select {
-	case code := <-run.done:
-		rolestacktest.AssertCode(t, code, rolestack.ExitFailure, run.logs)
-	case <-time.After(pipelineExitWait):
-		t.Fatalf("the partition kept running %v after its pipeline exited", pipelineExitWait)
-	}
-	if !lo.Contains(rolestacktest.Timeline(t, run.logs), "aborting") {
-		t.Errorf("timeline %v has no aborting", rolestacktest.Timeline(t, run.logs))
-	}
-	exits := logtest.Picked(run.logs.All(t, rolestack.EventComponentExit), "level", "component")
-	want := []map[string]any{
-		{
-			"level":     logtest.LevelError,
-			"component": "p0/pipeline",
-		},
-	}
-	difftest.Assert(t, "component exits", want, exits)
 }
 
 type recorderTracing struct {

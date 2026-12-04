@@ -2,16 +2,34 @@ package tokensruntest
 
 import (
 	"errors"
+	"io"
 	"os"
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 )
 
 const (
+	CommandExitLimit = 10 * time.Second
+
 	pipeChunk = 64 << 10
 	pipeEnds  = 2
 )
+
+type EnteredWriter struct {
+	Writer  io.Writer
+	Entered chan struct{}
+}
+
+func (w *EnteredWriter) Write(p []byte) (int, error) {
+	select {
+	case <-w.Entered:
+	default:
+		close(w.Entered)
+	}
+	return w.Writer.Write(p)
+}
 
 type StalledStdout struct {
 	Writer      int

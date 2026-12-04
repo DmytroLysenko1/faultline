@@ -12,9 +12,9 @@ import (
 )
 
 const (
-	defaultStop = 6 * time.Second
-	stopMargin  = 500 * time.Millisecond
-	spoolSlots  = 2
+	StopBudget = 6 * time.Second
+	stopMargin = 500 * time.Millisecond
+	spoolSlots = 2
 )
 
 type retention interface {

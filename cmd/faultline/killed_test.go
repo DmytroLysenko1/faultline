@@ -44,6 +44,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
 
@@ -60,7 +61,7 @@ const (
 	killHeartbeatID     = "kill-final-heartbeat"
 	killIdleAfter       = "5m"
 	killCheckpointEvery = time.Second
-	killReachDeadline   = leaseTTL + 30*time.Second
+	killReachSlack      = 30 * time.Second
 	killCatchUpDeadline = 60 * time.Second
 	killGraphPoll       = 100 * time.Millisecond
 	killRandomPoints    = 3
@@ -93,6 +94,11 @@ const (
 	pointerSubject      = "$KV." + checkpoint.PointerBucket + "." + killPointerKey
 	objectStreamFormat  = "OBJ_%s"
 	objectBucketP0      = "checkpoints_p0"
+)
+
+var (
+	leaseTTL          = (&partition.Options{}).Lease(nil).TTL
+	killReachDeadline = leaseTTL + killReachSlack
 )
 
 type nodeView struct {
@@ -492,8 +498,8 @@ func (l *processorLife) stop(t *testing.T) {
 
 func (l *processorLife) resumedOnce(t *testing.T, life string) {
 	t.Helper()
-	if resumed := len(l.logs.All(t, eventFeedResumed)); resumed != 1 {
-		t.Errorf("the %s logged %s %d times, want once per start:\n%s", life, eventFeedResumed, resumed, l.tail())
+	if resumed := len(l.logs.All(t, partition.EventFeedResumed)); resumed != 1 {
+		t.Errorf("the %s logged %s %d times, want once per start:\n%s", life, partition.EventFeedResumed, resumed, l.tail())
 	}
 }
 

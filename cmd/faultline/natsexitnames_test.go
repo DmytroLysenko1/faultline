@@ -24,9 +24,6 @@ const (
 		"and server monitoring); take the rights from the generator output (hack/natsaccounts)"
 	hintMaxPayload    = "raise max_payload on the NATS server to the need the error names"
 	hintTopologyDrift = "run faultline provision; immutable fields — runbook streams: changing partitions or replicas"
-
-	stageConnDial          = "conn/dial"
-	eventInboxPrefixDenied = "nats.inbox_prefix_denied"
 )
 
 type authRefusal struct {

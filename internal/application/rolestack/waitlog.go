@@ -64,12 +64,6 @@ func (l WaitLog) Keep(ctx context.Context, wait *StreamWait, reason string, err 
 
 func (l WaitLog) enter(wait *StreamWait, reason string) {
 	now := l.Clock.Now()
-	wait.Reminder = Reminder{
-		State:  l.State,
-		Level:  slog.LevelWarn,
-		Began:  now,
-		Next:   now.Add(WaitReportPeriod),
-		Detail: wait.details,
-	}
+	wait.Reminder = NewReminder(l.State, slog.LevelWarn, now, wait.details)
 	l.Phases.Transition(l.State, reason)
 }

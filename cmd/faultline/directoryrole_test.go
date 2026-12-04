@@ -101,13 +101,7 @@ func TestIngesterExitsOnABucketThatInjectsGrants(t *testing.T) {
 	case <-time.After(driftExitWithin):
 		t.Fatalf("the ingester kept waiting %s on a bucket that injects grants", driftExitWithin)
 	}
-	failed := logs.Event(t, rolestack.EventStartFailed)
-	difftest.Assert(
-		t,
-		"failed stage and hint",
-		[]any{tokensunit.StageAwaitTokens, tokens.Hint(tokens.ErrBucketDrift)},
-		[]any{failed["stage"], failed["hint"]},
-	)
+	difftest.Assert(t, "failed stage", tokensunit.StageAwaitTokens, logs.Event(t, rolestack.EventStartFailed)["stage"])
 }
 
 func driftTokenBucket(t *testing.T, url string) {

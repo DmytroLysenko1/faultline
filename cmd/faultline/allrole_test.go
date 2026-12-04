@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -13,7 +12,6 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
-	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
@@ -27,18 +25,14 @@ import (
 	"github.com/samber/lo"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 
-	"github.com/DmytroLysenko1/faultline/internal/application/processing"
-	"github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
 
@@ -90,11 +84,6 @@ func buildAll(t *testing.T, values map[string]string) *allRun {
 func (r *allRun) launch(t *testing.T) *allRun {
 	t.Helper()
 	grantTestToken(t, r.setup.Journal.Tenant, r.setup.NATS.URLs...)
-	t.Cleanup(func() {
-		if t.Failed() {
-			t.Logf("all role log:\n%s", r.logs)
-		}
-	})
 	r.done = rolestacktest.Start(t, rolestacktest.With(r.role, r.life, logtest.Logger(r.logs)), r.sig.Context)
 	return r
 }
@@ -102,7 +91,7 @@ func (r *allRun) launch(t *testing.T) *allRun {
 func startAll(t *testing.T, values map[string]string) *allRun {
 	t.Helper()
 	run := buildAll(t, values).launch(t)
-	waittest.Eventually(t, "all serving", run.life.Served)
+	waittest.EventuallyLogged(t, "all serving", run.life.Served, run.logs)
 	return run
 }
 
@@ -278,10 +267,10 @@ func TestAllIsReadyOnlyWhileServingAndEveryLayerIsReady(t *testing.T) {
 	cluster := provisionedNATS(t)
 	run := buildAll(t, allEnvironment(t, cluster.URLs()))
 	var partitionDown, journalDown atomic.Bool
-	gateReady(run.layer(t, partitionLabel(0)), &partitionDown)
+	gateReady(run.layer(t, partition.Label(0)), &partitionDown)
 	gateReady(run.layer(t, journalLayerName), &journalDown)
 	run.launch(t)
-	waittest.Eventually(t, "all serving", run.life.Served)
+	waittest.EventuallyLogged(t, "all serving", run.life.Served, run.logs)
 	address := run.setup.Config.APIAddr
 
 	got := []int{statusOf(t, address, readyPath)}
@@ -441,44 +430,5 @@ func TestTheAllRoleFitsTheDefaultMemoryLimit(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, parts); diff != "" {
 		t.Errorf("all contributions at defaults (-want +got):\n%s", diff)
-	}
-}
-
-func TestAPartitionWithoutAGraphWarnsThatItsStatsFailed(t *testing.T) {
-	logs := &logtest.Buffer{}
-	empty := newPartitionUnit(&partitionConfig{}, nil, &memgraph.Store{}, clock.System{}, nil, logtest.Logger(logs))
-
-	groups := empty.statsGroups(t.Context())
-
-	difftest.Assert(t, "groups", []slog.Attr(nil), groups)
-	failed := logs.All(t, eventStatsFailed)
-	difftest.Assert(t, "warnings", 1, len(failed))
-	if len(failed) == 1 && !strings.Contains(failed[0]["error"].(string), "no graph") {
-		t.Errorf("pipeline.stats_failed = %v, want the missing graph as its error", failed[0])
-	}
-}
-
-type droppedSnapshots struct{}
-
-func (droppedSnapshots) Publish(context.Context, *topology.Snapshot) error {
-	return nil
-}
-
-func TestAStatsLineWithoutAGraphKeepsThePipelineTimingsForTheNextLine(t *testing.T) {
-	feed := processingtest.NewIterationFeed([]processing.Delivery{processingtest.NewDelivery(processingtest.Pairs(t, 1, 1))})
-	clock := &clocktest.Ticking{
-		At:   telemetrytest.Epoch(),
-		Step: time.Millisecond,
-	}
-	pipeline := processingtest.NewPipeline(t, feed, processingtest.NewBuilder(t), droppedSnapshots{}, clock)
-	if err := pipeline.Run(t.Context()); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	unit := newPartitionUnit(&partitionConfig{}, nil, &memgraph.Store{}, clock, nil, logtest.Logger(&logtest.Buffer{}))
-	unit.pipeline = pipeline
-
-	difftest.Assert(t, "groups", []slog.Attr(nil), unit.statsGroups(t.Context()))
-	if kept := pipeline.TakeTimings(); kept.Iteration <= 0 {
-		t.Errorf("timings after a stats line without a graph = %+v, want the iteration kept for the next line", kept)
 	}
 }

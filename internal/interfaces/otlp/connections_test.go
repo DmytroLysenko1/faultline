@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 
 	"github.com/google/go-cmp/cmp"
@@ -80,7 +81,7 @@ func startLimited(t *testing.T, chosen limitedSetup) limitedServer {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	settings := options(&logBuffer{}, clocktest.NewManual(time.Time{}))
+	settings := options(&logtest.Buffer{}, clocktest.NewManual(time.Time{}))
 	if chosen.keepalive != nil {
 		settings.Keepalive = *chosen.keepalive
 	}

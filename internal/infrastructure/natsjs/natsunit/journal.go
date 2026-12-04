@@ -107,9 +107,6 @@ func (u *Journals) Opened() *journal.Journal {
 }
 
 func (u *Journals) awaitStreams(ctx context.Context, conn *natsjs.Conn) error {
-	wait := rolestack.NewStreamWait(streamwait.Hint)
 	waits := streamwait.Waits(u.phases, u.logger, u.options.Clock)
-	return streamwait.Await(ctx, waits, wait, func(ctx context.Context) (natsjs.Verification, error) {
-		return streamwait.Verify(ctx, conn, u.options.Topology)
-	})
+	return streamwait.AwaitProvisioned(ctx, waits, conn, u.options.Topology)
 }

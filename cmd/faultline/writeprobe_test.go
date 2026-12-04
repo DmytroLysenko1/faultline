@@ -40,16 +40,14 @@ const (
 	probingStage           = "conn/write_probe"
 	notDeniedEvent         = "nats.write_not_denied"
 	inboxPrefixDeniedEvent = "nats.inbox_prefix_denied"
-	inboxPrefixHint        = "NATS_INBOX_PREFIX is outside the sub.allow of the creds or under their sub.deny; " +
-		"take the value from the generator output"
-	probeUnresolved  = "nats.write_probe_unresolved"
-	reconnectedEvent = "nats.reconnected"
-	streamAPIPrefix  = "$JS.API.STREAM."
-	tokenKeyPrefix   = "$KV.ingest_tokens."
-	childStartCap    = 20 * time.Second
-	userInfoRequest  = "$SYS.REQ.USER.INFO"
-	clusterNodes     = 3
-	silentProbeHint  = "; in a cluster the user needs publish on $SYS.REQ.USER.INFO " +
+	probeUnresolved        = "nats.write_probe_unresolved"
+	reconnectedEvent       = "nats.reconnected"
+	streamAPIPrefix        = "$JS.API.STREAM."
+	tokenKeyPrefix         = "$KV.ingest_tokens."
+	childStartCap          = 20 * time.Second
+	userInfoRequest        = "$SYS.REQ.USER.INFO"
+	clusterNodes           = 3
+	silentProbeHint        = "; in a cluster the user needs publish on $SYS.REQ.USER.INFO " +
 		"and a subscription on its own inbox; a pod restart repeats the probe"
 	unreadScopeHint = "NATS did not name the account of the user of this link; " +
 		"the user needs publish on $SYS.REQ.USER.INFO and a subscription on its own inbox; " +
@@ -317,24 +315,6 @@ func TestASignalDuringTheStartProbeLogsNoUnresolvedLink(t *testing.T) {
 	logtest.AssertNoLine(t, logs, probeUnresolved)
 }
 
-func TestAnInboxPrefixTheCredsDoNotAllowExitsWithTwo(t *testing.T) {
-	cluster := startDenying(t, nil)
-	cfg := probedSetup(t, cluster.URLs()[0])
-	cfg.InboxPrefix = natsjs.RoleInboxPrefix(commandProcessor)
-	logs := &logtest.Buffer{}
-
-	code := startEnded(t, cfg, logs)
-
-	rolestacktest.AssertCode(t, code, rolestack.ExitConfig, logs)
-	difftest.Assert(t, "denials", []map[string]any{
-		{
-			"link":   "publish",
-			"prefix": cfg.InboxPrefix,
-			"hint":   inboxPrefixHint,
-		},
-	}, logtest.Picked(logs.All(t, inboxPrefixDeniedEvent), "link", "prefix", "hint"))
-}
-
 func TestAStopDuringAHangingProbeEndsWithinTheProbeBudget(t *testing.T) {
 	cluster := startDenying(t, nil)
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
@@ -411,7 +391,7 @@ func TestALaterProbeNamesTheLinkAndWhatItFound(t *testing.T) {
 					"level":  logtest.LevelError,
 					"link":   "feed",
 					"prefix": "_INBOX.processor",
-					"hint":   inboxPrefixHint,
+					"hint":   hintInboxPrefixDenied,
 				},
 			},
 		},

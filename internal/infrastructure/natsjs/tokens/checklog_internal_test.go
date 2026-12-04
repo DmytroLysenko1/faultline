@@ -1,22 +1,18 @@
 package tokens
 
 import (
-	"bufio"
-	"bytes"
 	"context"
-	"encoding/json"
 	"log/slog"
 	"slices"
-	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	gocmp "github.com/google/go-cmp/cmp"
 
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
-
-	gocmp "github.com/google/go-cmp/cmp"
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 )
 
 const (
@@ -24,37 +20,16 @@ const (
 	checksOnAFrozenClock = 8
 )
 
-type jsonLogs struct {
-	mu     sync.Mutex
-	buffer bytes.Buffer
-}
-
-func (j *jsonLogs) Write(p []byte) (int, error) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	return j.buffer.Write(p)
-}
-
 type warned struct {
 	Reason     string
 	Suppressed float64
 	At         time.Duration
 }
 
-func (j *jsonLogs) warnings(t *testing.T, event string, began time.Time) []warned {
+func warnings(t *testing.T, logs *logtest.Buffer, event string, began time.Time) []warned {
 	t.Helper()
-	j.mu.Lock()
-	defer j.mu.Unlock()
 	var found []warned
-	scanner := bufio.NewScanner(bytes.NewReader(j.buffer.Bytes()))
-	for scanner.Scan() {
-		record := map[string]any{}
-		if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {
-			t.Fatalf("log line is not JSON: %v", err)
-		}
-		if record["msg"] != event {
-			continue
-		}
+	for _, record := range logs.All(t, event) {
 		logged, err := time.Parse(time.RFC3339Nano, record["time"].(string))
 		if err != nil {
 			t.Fatalf("time: %v", err)
@@ -70,7 +45,7 @@ func (j *jsonLogs) warnings(t *testing.T, event string, began time.Time) []warne
 	return found
 }
 
-func startLogged(t *testing.T, w *world, logs *jsonLogs, clock clock) (*running, time.Time) {
+func startLogged(t *testing.T, w *world, logs *logtest.Buffer, clock clock) (*running, time.Time) {
 	t.Helper()
 	options := testOptions()
 	options.Logger = slog.New(slog.NewJSONHandler(logs, nil))
@@ -154,11 +129,11 @@ func TestFailedChecksWarnOncePerReasonPerInterval(t *testing.T) {
 				w.change(func(w *world) {
 					w.stateFault = slices.Clone(tt.args)
 				})
-				logs := &jsonLogs{}
+				logs := &logtest.Buffer{}
 				_, began := startLogged(t, w, logs, wallclock.System{})
 				time.Sleep(reload + time.Duration(len(tt.args))*retryEvery + reload)
 				synctest.Wait()
-				if diff := gocmp.Diff(tt.want, logs.warnings(t, checkFailedEvent, began)); diff != "" {
+				if diff := gocmp.Diff(tt.want, warnings(t, logs, checkFailedEvent, began)); diff != "" {
 					t.Errorf("check failure warnings (-want +got):\n%s", diff)
 				}
 			})
@@ -171,28 +146,10 @@ type recovery struct {
 	At         time.Duration
 }
 
-func (j *jsonLogs) records(t *testing.T, event string) []map[string]any {
-	t.Helper()
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	var found []map[string]any
-	scanner := bufio.NewScanner(bytes.NewReader(j.buffer.Bytes()))
-	for scanner.Scan() {
-		record := map[string]any{}
-		if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {
-			t.Fatalf("log line is not JSON: %v", err)
-		}
-		if record["msg"] == event {
-			found = append(found, record)
-		}
-	}
-	return found
-}
-
-func (j *jsonLogs) recoveries(t *testing.T, began time.Time) []recovery {
+func recoveries(t *testing.T, logs *logtest.Buffer, began time.Time) []recovery {
 	t.Helper()
 	var found []recovery
-	for _, record := range j.records(t, "tokens.check_recovered") {
+	for _, record := range logs.All(t, "tokens.check_recovered") {
 		logged, err := time.Parse(time.RFC3339Nano, record["time"].(string))
 		if err != nil {
 			t.Fatalf("time: %v", err)
@@ -274,7 +231,7 @@ func TestTheFirstFreshCheckReportsTheSuppressedFailures(t *testing.T) {
 				w.change(func(w *world) {
 					w.stateFault = slices.Clone(tt.args.faults)
 				})
-				logs := &jsonLogs{}
+				logs := &logtest.Buffer{}
 				r, began := startLogged(t, w, logs, wallclock.System{})
 				issued := testGrant(t, 2)
 				if tt.args.issued {
@@ -283,7 +240,7 @@ func TestTheFirstFreshCheckReportsTheSuppressedFailures(t *testing.T) {
 				time.Sleep(reload + time.Duration(len(tt.args.faults))*retryEvery + 2*reload)
 				synctest.Wait()
 				if diff := gocmp.Diff([]any{tt.want, tt.args.issued}, []any{
-					logs.recoveries(t, began),
+					recoveries(t, logs, began),
 					r.has(issued.ID),
 				}); diff != "" {
 					t.Errorf("recoveries and the issued grant (-want +got):\n%s", diff)
@@ -335,7 +292,7 @@ func TestTheDirectoryKeepsTimeByItsOwnClock(t *testing.T) {
 					w.parkAfter = checksOnAFrozenClock
 					w.unpark = make(chan struct{})
 				})
-				logs := &jsonLogs{}
+				logs := &logtest.Buffer{}
 				frozen := time.Now().Add(tt.args)
 				r, _ := startLogged(t, w, logs, clocktest.Fixed{
 					At: frozen,
@@ -346,7 +303,7 @@ func TestTheDirectoryKeepsTimeByItsOwnClock(t *testing.T) {
 				time.Sleep(reload + 6*retryEvery + reload/2)
 				synctest.Wait()
 
-				warned := append(logs.records(t, checkFailedEvent), map[string]any{})
+				warned := append(logs.All(t, checkFailedEvent), map[string]any{})
 				if diff := gocmp.Diff(tt.want, want{
 					Warnings:  len(warned) - 1,
 					Reason:    warned[0]["reason"],
@@ -363,10 +320,10 @@ func TestTheDirectoryKeepsTimeByItsOwnClock(t *testing.T) {
 func TestTheFirstLoadLogsTheBucketEpoch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w, _ := seeded(t, 2)
-		logs := &jsonLogs{}
+		logs := &logtest.Buffer{}
 		startLogged(t, w, logs, wallclock.System{})
 
-		epochs := logs.records(t, "tokens.bucket_epoch")
+		epochs := logs.All(t, "tokens.bucket_epoch")
 		if len(epochs) != 1 {
 			t.Fatalf("bucket epoch logged %d times, want once", len(epochs))
 		}

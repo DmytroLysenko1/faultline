@@ -11,6 +11,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
 )
 
 const (
@@ -25,7 +26,7 @@ type allSetup struct {
 	NATS      natsConfig
 	Graph     graphConfig
 	Journal   journal.Options
-	Partition partitionConfig
+	Partition partition.Options
 	Clock     rolestack.Clock
 }
 
@@ -74,29 +75,35 @@ func allStack(setup *allSetup, life *rolestack.Lifecycle, logger *slog.Logger) (
 	if err != nil {
 		return nil, err
 	}
-	publishing, journals := journalLayer(conns, &setup.Journal, life, logger)
-	guard, taps := directoryLayer(conns, setup.Journal.Tenant, setup.NATS.APIPrefix, setup.Clock, life, logger)
 	ready := role.Readiness()
-	role.Layers = []rolestack.Layer{
+	api := graphAPILayer(
+		&setup.Config,
+		setup.Graph.APIResponseBudget,
+		tracer,
+		graph,
+		ready,
+		setup.Config.OTLPAddr,
+		setup.Clock,
+		logger,
+	)
+	role.Layers = append([]rolestack.Layer{
 		tracing,
-		graphAPILayer(
-			&setup.Config,
-			setup.Graph.APIResponseBudget,
-			tracer,
-			graph,
-			ready,
-			setup.Config.OTLPAddr,
-			setup.Clock,
-			logger,
-		),
+		api,
 		conn,
 		role.StatsLayer(),
-		observedPartition(&setup.Partition, conns, graph, setup.Clock, life, logger),
-		guard,
-		publishing,
-		otlpLayer(&setup.Config, setup.Ingest, journals, taps, setup.Clock, logger),
-	}
+		partition.ObservedLayer(partitionConfig(&setup.Partition, setup.Clock, logger), conns, graph, life),
+	}, ingestLayers(setup.ingester(), conns, life, logger)...)
 	return role, nil
+}
+
+func (s *allSetup) ingester() *ingesterSetup {
+	return &ingesterSetup{
+		Config:  s.Config,
+		Ingest:  s.Ingest,
+		NATS:    s.NATS,
+		Journal: s.Journal,
+		Clock:   s.Clock,
+	}
 }
 
 func allWrites() []natsunit.Write {

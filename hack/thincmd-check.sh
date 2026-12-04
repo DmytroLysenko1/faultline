@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-THINCMD_INTERIM="${THINCMD_INTERIM-^cmd/faultline/(partition|partitionstop|partitionstats|partitionopts|exitcode|stats_groups)\.go$}"
-THINCMD_INTERIM_LINES="${THINCMD_INTERIM_LINES-^cmd/faultline/processor\.go:[0-9]+:[[:space:]]*(ResponseBudget: responseBudget,|observed\.Thresholds = processing\.Thresholds\(&cfg\.Limits, cfg\.IdleAfter\)|Bytes: (cfg\.FeedMaxBytes \+ feedPullMaxBytes \+ natsjs\.MaxMessageBytes|cfg\.Limits\.WorstCaseHeapBytes\(\)|\(memgraph\.HeldSnapshots \+ processing\.HeldSnapshots\) \* view|topology\.ApplyHeapBytes\(otlp\.MaxSpansPerRequest\)|checkpoint\.WorstHeapBytes\(\) \+ cfg\.Limits\.CheckpointIndexBytes\(\)),)$}"
-
 units=(
 	internal/infrastructure/natsjs/natsunit
 	internal/infrastructure/natsjs/streamwait
@@ -41,7 +38,6 @@ status=0
 
 report() {
 	local hits="$2"
-	if [ -n "$THINCMD_INTERIM_LINES" ]; then hits="$(printf '%s\n' "$hits" | grep -Ev "$THINCMD_INTERIM_LINES" || true)"; fi
 	[ -n "$hits" ] || return 0
 	printf 'thincmd-check: %s: %s\n' "$1" "$hits" >&2
 	status=1
@@ -49,8 +45,7 @@ report() {
 
 cmd_files() {
 	git ls-files -co --exclude-standard -- 'cmd/faultline/*.go' |
-		grep -v '_test\.go$' |
-		if [ -n "$THINCMD_INTERIM" ]; then grep -Ev "$THINCMD_INTERIM" || true; else cat; fi
+		grep -v '_test\.go$'
 }
 
 scan() {

@@ -47,6 +47,36 @@ func Await(
 	}
 }
 
+func AwaitProvisioned(
+	ctx context.Context,
+	waits rolestack.WaitLog,
+	conn *natsjs.Conn,
+	topology natsjs.Topology,
+	opens ...func(ctx context.Context) error,
+) error {
+	return Await(ctx, waits, rolestack.NewStreamWait(Hint), func(ctx context.Context) (natsjs.Verification, error) {
+		return verifyThenOpen(ctx, conn, topology, opens)
+	})
+}
+
+func verifyThenOpen(
+	ctx context.Context,
+	conn *natsjs.Conn,
+	topology natsjs.Topology,
+	opens []func(ctx context.Context) error,
+) (natsjs.Verification, error) {
+	verified, err := Verify(ctx, conn, topology)
+	if err != nil {
+		return verified, err
+	}
+	for _, open := range opens {
+		if err := Bounded(ctx, open); err != nil {
+			return verified, err
+		}
+	}
+	return verified, nil
+}
+
 func Waited(
 	ctx context.Context,
 	waits rolestack.WaitLog,

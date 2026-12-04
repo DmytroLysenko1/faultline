@@ -369,3 +369,81 @@ func TestADriftLogsItsStageAndOnlyItsDiff(t *testing.T) {
 		t.Errorf("stage and diff attrs (-want +got):\n%s", diff)
 	}
 }
+
+type renderedLines struct {
+	Code  rolestack.ExitCode
+	Lines []map[string]any
+}
+
+func TestAnInboxPrefixOutsideTheRightsExitsAsAConfigErrorNamingWhere(t *testing.T) {
+	hintInboxPrefixDenied := "NATS_INBOX_PREFIX is outside the sub.allow of the creds or under their sub.deny; " +
+		"take the value from the generator output"
+	tests := []struct {
+		name string
+		args error
+		want renderedLines
+	}{
+		{
+			name: "the write probe of a link",
+			args: &natsjs.WriteProbeError{
+				Link:   "feed",
+				Prefix: "_INBOX.ingester",
+				Err:    natsjs.ErrInboxPrefixDenied,
+			},
+			want: renderedLines{
+				Code: rolestack.ExitConfig,
+				Lines: []map[string]any{
+					{
+						"level":  logtest.LevelError,
+						"msg":    "nats.inbox_prefix_denied",
+						"stage":  stage,
+						"link":   "feed",
+						"prefix": "_INBOX.ingester",
+						"hint":   hintInboxPrefixDenied,
+					},
+				},
+			},
+		},
+		{
+			name: "the auth proof",
+			args: &natsjs.AuthError{
+				At:  "publish",
+				Err: natsjs.ErrInboxPrefixDenied,
+			},
+			want: renderedLines{
+				Code: rolestack.ExitConfig,
+				Lines: []map[string]any{
+					{
+						"level": logtest.LevelError,
+						"msg":   "nats.inbox_prefix_denied",
+						"stage": stage,
+						"at":    "publish",
+						"hint":  hintInboxPrefixDenied,
+					},
+				},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs := &logtest.Buffer{}
+			rendering := &natsexit.Rendering{
+				Stage:  stage,
+				Logger: logtest.Logger(logs),
+			}
+
+			code, refusal := natsexit.Render(t.Context(), tt.args, rendering)
+
+			if refusal != nil {
+				t.Fatalf("refused instead of logged: %v", refusal)
+			}
+			got := renderedLines{
+				Code:  code,
+				Lines: logtest.Picked(logs.Records(t), "level", "msg", "stage", "link", "prefix", "at", "hint"),
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("rendered (-want +got):\n%s", diff)
+			}
+		})
+	}
+}

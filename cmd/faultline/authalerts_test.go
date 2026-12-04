@@ -16,6 +16,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
@@ -44,18 +45,6 @@ const (
 	writeNotDeniedAlert = "nats.write_not_denied"
 	writeStaleAlert     = "nats.write_probe_stale"
 )
-
-type shiftedClock struct {
-	offset atomic.Int64
-}
-
-func (c *shiftedClock) Now() time.Time {
-	return time.Now().Add(time.Duration(c.offset.Load()))
-}
-
-func (c *shiftedClock) shift(by time.Duration) {
-	c.offset.Store(int64(by))
-}
 
 func layerNamed(t *testing.T, role *rolestack.Stack, name string) *rolestack.Layer {
 	t.Helper()
@@ -105,13 +94,13 @@ func TestAStaleDirectoryNeverAffectsLivenessOrReadiness(t *testing.T) {
 	})
 	logs := &logtest.Buffer{}
 	setup, api, otlpAddress := ingesterOn(t, []string{proxy.URL()})
-	clock := &shiftedClock{}
+	clock := &clocktest.Shifted{}
 	setup.Clock = clock
 	notify, done, life := tunedIngester(t, setup, logs, quickDirectory)
 	waittest.Eventually(t, "serving", life.Served)
 
 	checksLost.Store(true)
-	clock.shift(pastMaxStaleness)
+	clock.Shift(pastMaxStaleness)
 	stale := []any{
 		exportOnce(t, otlpAddress, otlptest.WithTestToken()),
 		statusOf(t, api, healthPath),

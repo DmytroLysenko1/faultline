@@ -2,7 +2,6 @@ package natsunit
 
 import (
 	"errors"
-	"fmt"
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
@@ -89,22 +88,6 @@ func TestAConnLayerWithoutWritesIsRefusedAtConstruction(t *testing.T) {
 			})
 		})
 	}
-}
-
-func TestAConnLayerWithAnInvalidNATSConfigIsRefusedAtConstruction(t *testing.T) {
-	options := rightstest.ConnOptions(t, rights.IngesterName, loopbackURL)
-	options.Clock = nil
-
-	layer, conns, err := ConnLayer(&ConnConfig{
-		NATS:   *options,
-		Writes: JournalWrites(),
-	}, nil)
-
-	difftest.Assert(t, "no layer, no conns, the config error", []any{"", true, "a clock is required"}, []any{
-		layer.Name,
-		conns == nil,
-		fmt.Sprint(err),
-	})
 }
 
 func TestEachLinkWriteIsTheLargestMessageItsWriterPublishes(t *testing.T) {

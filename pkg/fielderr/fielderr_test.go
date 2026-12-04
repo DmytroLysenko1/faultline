@@ -273,3 +273,62 @@ func (r *rendering) Unwrap() error {
 func (r *rendering) Render(func(name fielderr.Name) fielderr.Name) string {
 	return r.err.Error()
 }
+
+func messageOf(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func TestOneOfTwoFieldsSetAloneRequiresTheOther(t *testing.T) {
+	type args struct {
+		caFile   string
+		certFile string
+	}
+	tests := []struct {
+		name    string
+		args    args
+		want    string
+		wantErr error
+	}{
+		{
+			name: "neither set",
+			args: args{},
+		},
+		{
+			name: "both set",
+			args: args{
+				caFile:   "ca.pem",
+				certFile: "cert.pem",
+			},
+		},
+		{
+			name: "only the first set",
+			args: args{
+				caFile: "ca.pem",
+			},
+			want:    "owner.CertFile: required with owner.CAFile",
+			wantErr: fielderr.ErrRequiredWith,
+		},
+		{
+			name: "only the second set",
+			args: args{
+				certFile: "cert.pem",
+			},
+			want:    "owner.CAFile: required with owner.CertFile",
+			wantErr: fielderr.ErrRequiredWith,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := fielderr.RequiredTogether(fieldCAFile, tt.args.caFile, fieldCertFile, tt.args.certFile)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if diff := cmp.Diff(tt.want, messageOf(err)); diff != "" {
+				t.Errorf("message mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}

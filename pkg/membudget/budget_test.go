@@ -2,6 +2,8 @@ package membudget_test
 
 import (
 	"errors"
+	"io/fs"
+	"os"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -9,6 +11,9 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
 )
+
+const overBudgetMessage = "worst-case memory exceeds the budget: 90.0 MiB > 85% of GOMEMLIMIT 100.0 MiB " +
+	"(journal 60.0 MiB, graph 30.0 MiB)"
 
 func TestBreakdownListsContributionsLargestFirstInMiB(t *testing.T) {
 	parts := []membudget.Contribution{
@@ -37,15 +42,15 @@ func TestEnforceAllowsEightyFivePercentOfTheLimit(t *testing.T) {
 		Setting membudget.Setting
 	}
 	tests := []struct {
-		Name    string
-		Args    int64
-		Want    want
-		WantErr error
+		name    string
+		args    int64
+		want    want
+		wantErr error
 	}{
 		{
-			Name: "exactly the share of a 100 MiB limit",
-			Args: 85 << 20,
-			Want: want{
+			name: "exactly the share of a 100 MiB limit",
+			args: 85 << 20,
+			want: want{
 				Applied: 100 << 20,
 				Setting: membudget.Setting{
 					Bytes:  100 << 20,
@@ -54,16 +59,16 @@ func TestEnforceAllowsEightyFivePercentOfTheLimit(t *testing.T) {
 			},
 		},
 		{
-			Name: "one byte over the share still applies the limit",
-			Args: 85<<20 + 1,
-			Want: want{
+			name: "one byte over the share still applies the limit",
+			args: 85<<20 + 1,
+			want: want{
 				Applied: 100 << 20,
 			},
-			WantErr: membudget.ErrOverBudget,
+			wantErr: membudget.ErrOverBudget,
 		},
 	}
 	for _, tt := range tests {
-		t.Run(tt.Name, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			var got want
 			setting, err := membudget.Enforce(membudget.Process{
 				Requested: membudget.Requested{
@@ -78,16 +83,101 @@ func TestEnforceAllowsEightyFivePercentOfTheLimit(t *testing.T) {
 			}, testPolicy, []membudget.Contribution{
 				{
 					Name:  "worst",
-					Bytes: tt.Args,
+					Bytes: tt.args,
 				},
 			})
-			if !errors.Is(err, tt.WantErr) {
-				t.Fatalf("Enforce = %v, want %v", err, tt.WantErr)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Enforce = %v, want %v", err, tt.wantErr)
 			}
 			got.Setting = setting
-			if diff := cmp.Diff(tt.Want, got); diff != "" {
+			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("Enforce (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+func TestAnOverBudgetCheckTellsTheOperatorWhatTookTheMemory(t *testing.T) {
+	type args struct {
+		parts []membudget.Contribution
+		limit int64
+	}
+	tests := []struct {
+		name    string
+		args    args
+		want    string
+		wantErr error
+	}{
+		{
+			name: "within the share",
+			args: args{
+				parts: []membudget.Contribution{
+					{
+						Name:  "journal",
+						Bytes: 85 << 20,
+					},
+				},
+				limit: 100 << 20,
+			},
+		},
+		{
+			name: "over the share",
+			args: args{
+				parts: []membudget.Contribution{
+					{
+						Name:  "graph",
+						Bytes: 30 << 20,
+					},
+					{
+						Name:  "journal",
+						Bytes: 60 << 20,
+					},
+				},
+				limit: 100 << 20,
+			},
+			want:    overBudgetMessage,
+			wantErr: membudget.ErrOverBudget,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := membudget.Check(tt.args.parts, tt.args.limit)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Check = %v, want %v", err, tt.wantErr)
+			}
+			if diff := cmp.Diff(tt.want, messageOf(err)); diff != "" {
+				t.Errorf("operator message (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func messageOf(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func TestTheCgroupLimitIsReadFromTheCgroupV2MemoryMaxFile(t *testing.T) {
+	type read struct {
+		Content []byte
+		Missing bool
+		Message string
+	}
+	content, err := os.ReadFile("/sys/fs/cgroup/memory.max")
+	want := read{
+		Content: content,
+		Missing: errors.Is(err, fs.ErrNotExist),
+		Message: messageOf(err),
+	}
+	content, err = membudget.ReadCgroupMemoryMax()
+	got := read{
+		Content: content,
+		Missing: errors.Is(err, fs.ErrNotExist),
+		Message: messageOf(err),
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("cgroup read (-want +got):\n%s", diff)
 	}
 }

@@ -3,7 +3,6 @@ package main
 import (
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
@@ -14,14 +13,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
 	"github.com/DmytroLysenko1/faultline/pkg/waittest"
-)
-
-const (
-	streamSubject    = "spans.p0"
-	streamInfoPrefix = "$JS.API.STREAM.INFO."
-	repeatedAsks     = 12
-	foreignSubject   = "other.p0"
-	fastStop         = 100 * time.Millisecond
 )
 
 func TestTheIngesterReadinessFollowsThePublishConnection(t *testing.T) {

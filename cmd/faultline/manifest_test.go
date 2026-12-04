@@ -370,6 +370,7 @@ func TestTheSkeletonNATSHoldsWhatTheAllRoleWrites(t *testing.T) {
 	storeDir := natsSetting[string](t, settings, natsJetStreamKey, natsStoreDirKey)
 	streams := setup.Partition.Streams
 	worst := setup.Partition.Limits.WorstCheckpointBytes()
+	bucket := setup.Partition.Checkpoint(0).MaxBytes
 	tests := []struct {
 		name string
 		need int64
@@ -377,7 +378,7 @@ func TestTheSkeletonNATSHoldsWhatTheAllRoleWrites(t *testing.T) {
 	}{
 		{
 			name: "partition streams, checkpoint buckets and the dead letter stream fit max_file_store",
-			need: int64(streams.Partitions)*(streams.MaxBytesPerPartition+bucketBytes(worst)) + natsjs.DeadLetterMaxBytes,
+			need: int64(streams.Partitions)*(streams.MaxBytesPerPartition+bucket) + natsjs.DeadLetterMaxBytes,
 			have: fileStore,
 		},
 		{

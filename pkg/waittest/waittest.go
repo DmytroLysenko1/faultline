@@ -2,6 +2,7 @@ package waittest
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -16,6 +17,16 @@ var errNotReached = errors.New("condition still false")
 func Eventually(tb testing.TB, what string, done func() bool) {
 	tb.Helper()
 	EventuallyWithin(tb, what, Within, done)
+}
+
+func EventuallyLogged(tb testing.TB, what string, done func() bool, logs fmt.Stringer) {
+	tb.Helper()
+	Settle(tb, what, Within, func() error {
+		if done() {
+			return nil
+		}
+		return fmt.Errorf("%w, logs:\n%s", errNotReached, logs)
+	})
 }
 
 func EventuallyWithin(tb testing.TB, what string, within time.Duration, done func() bool) {

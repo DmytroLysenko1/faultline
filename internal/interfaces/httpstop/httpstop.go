@@ -82,7 +82,7 @@ func soft(ctx context.Context, server *Server) error {
 }
 
 func hard(ctx context.Context, stop func() error) error {
-	waitCtx, cancel := closeWaitOf(ctx)
+	waitCtx, cancel := ctxtime.Detached(ctx, CloseWait)
 	defer cancel()
 	finished, err := finishedWithin(waitCtx, stop)
 	if !finished {
@@ -101,18 +101,5 @@ func finishedWithin(ctx context.Context, stop func() error) (bool, error) {
 		return true, err
 	case <-ctx.Done():
 		return false, ctx.Err()
-	}
-}
-
-func closeWaitOf(ctx context.Context) (context.Context, context.CancelFunc) {
-	waitCtx, cancelWait := context.WithTimeout(context.WithoutCancel(ctx), CloseWait)
-	deadline, bounded := ctx.Deadline()
-	if !bounded {
-		return waitCtx, cancelWait
-	}
-	cappedCtx, cancelCapped := context.WithDeadline(waitCtx, deadline)
-	return cappedCtx, func() {
-		cancelCapped()
-		cancelWait()
 	}
 }

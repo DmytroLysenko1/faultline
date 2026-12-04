@@ -69,7 +69,7 @@ func TestResumeStakesWhatLatestFound(t *testing.T) {
 	if !resumed.Found || resumed.Attempts != 1 || resumed.DiscardCause != nil {
 		t.Errorf("resumed = %+v, want found on the first attempt without a discard", resumed)
 	}
-	if got := processingtest.TotalCalls(resumed.Builder.Snapshot()); got != tenBatches*callsPerBatch {
+	if got := resumed.Builder.Snapshot().CallsTotal(); got != tenBatches*callsPerBatch {
 		t.Errorf("the staked builder holds %d calls, want the %d of the checkpoint", got, tenBatches*callsPerBatch)
 	}
 }
