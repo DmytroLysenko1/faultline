@@ -37,7 +37,7 @@ const (
 	leaseLossDeadline   = 40 * time.Second
 	changedMaxNodes     = 99
 	laterEpoch          = 1000
-	heldPointerWindow   = 2 * time.Second
+	heldPointerWindow   = time.Second
 	driftDeadline       = 10 * time.Second
 	shortRestoreBudget  = 2 * time.Second
 	finalOnlyInterval   = time.Minute

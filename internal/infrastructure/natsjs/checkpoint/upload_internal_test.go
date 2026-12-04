@@ -60,13 +60,19 @@ func shapeOfPointer(value *pointerValue) pointerShape {
 }
 
 type gate struct {
-	held   atomic.Bool
-	open   chan struct{}
-	opened sync.Once
+	held      atomic.Bool
+	open      chan struct{}
+	opened    sync.Once
+	reply     atomic.Pointer[string]
+	answered  chan struct{}
+	answering sync.Once
 }
 
 func newGate(t *testing.T) *gate {
-	g := &gate{open: make(chan struct{})}
+	g := &gate{
+		open:     make(chan struct{}),
+		answered: make(chan struct{}),
+	}
 	t.Cleanup(g.release)
 	return g
 }
@@ -76,13 +82,48 @@ func (g *gate) release() {
 }
 
 func (w *world) holdFirst(g *gate, match func(f *natsjstest.Frame) bool) {
+	w.proxy.Withhold(g.seeAnswer)
 	w.proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
 		w.request(f)
+		if g.held.Load() {
+			g.awaitAnswer()
+			return natsjstest.Forward()
+		}
 		if match(f) && g.held.CompareAndSwap(false, true) {
-			<-g.open
+			g.hold(f)
 		}
 		return natsjstest.Forward()
 	})
+}
+
+func (g *gate) hold(f *natsjstest.Frame) {
+	g.reply.Store(&f.Reply)
+	if f.Reply == "" {
+		g.markAnswered()
+	}
+	<-g.open
+}
+
+func (g *gate) seeAnswer(f *natsjstest.Frame) bool {
+	reply := g.reply.Load()
+	if reply != nil && *reply != "" && f.Subject == *reply {
+		g.markAnswered()
+	}
+	return false
+}
+
+func (g *gate) markAnswered() {
+	g.answering.Do(func() {
+		close(g.answered)
+	})
+}
+
+func (g *gate) awaitAnswer() {
+	select {
+	case <-g.answered:
+	case <-time.After(answeredWithin):
+		g.markAnswered()
+	}
 }
 
 func (g *gate) waitHeld(t *testing.T) {

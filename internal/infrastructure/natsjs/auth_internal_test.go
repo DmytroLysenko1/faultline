@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -442,5 +443,175 @@ func TestAClosedConnectionHasNoReachedNode(t *testing.T) {
 	}
 	if diff := cmp.Diff("reached node: "+nats.ErrDisconnected.Error(), err.Error()); diff != "" {
 		t.Errorf("nodeOf (-want +got):\n%s", diff)
+	}
+}
+
+type lostVerdicts struct {
+	url    string
+	dialed *atomic.Int32
+}
+
+func serveLostVerdicts(t *testing.T, issued tlstest.Issued, lost int32) lostVerdicts {
+	t.Helper()
+	pair, err := tls.LoadX509KeyPair(issued.CertFile, issued.KeyFile)
+	if err != nil {
+		t.Fatalf("load %s: %v", issued.CertFile, err)
+	}
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	served := make(chan struct{})
+	t.Cleanup(func() {
+		closeListener(t, listener)
+		<-served
+	})
+	dialed := new(atomic.Int32)
+	go func() {
+		defer close(served)
+		answerOrLoseVerdicts(t, listener, pair, lost, dialed)
+	}()
+	return lostVerdicts{
+		url:    "nats://" + listener.Addr().String(),
+		dialed: dialed,
+	}
+}
+
+func answerOrLoseVerdicts(t *testing.T, listener net.Listener, pair tls.Certificate, lost int32, dialed *atomic.Int32) {
+	var held sync.WaitGroup
+	defer held.Wait()
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		loses := dialed.Add(1) <= lost
+		held.Go(func() {
+			defer closeQuietly(t, conn)
+			if _, err := conn.Write([]byte(tlsRequiredInfo)); err != nil {
+				return
+			}
+			if !loses {
+				refuseCertless(t, conn, pair)
+				return
+			}
+			if err := tls.Server(conn, verdictConfig(pair, tls.RequestClientCert)).HandshakeContext(t.Context()); err != nil {
+				return
+			}
+			resetOnClose(t, conn)
+		})
+	}
+}
+
+func refuseCertless(t *testing.T, conn net.Conn, pair tls.Certificate) {
+	if err := tls.Server(conn, verdictConfig(pair, tls.RequireAnyClientCert)).HandshakeContext(t.Context()); err == nil {
+		t.Error("the verdict server admitted a certless client")
+	}
+}
+
+func verdictConfig(pair tls.Certificate, auth tls.ClientAuthType) *tls.Config {
+	return &tls.Config{
+		Certificates: []tls.Certificate{pair},
+		MinVersion:   tls.VersionTLS13,
+		ClientAuth:   auth,
+	}
+}
+
+func resetOnClose(t *testing.T, conn net.Conn) {
+	tcp, ok := conn.(*net.TCPConn)
+	if !ok {
+		t.Errorf("accepted %T, want a TCP connection", conn)
+		return
+	}
+	if err := tcp.SetLinger(0); err != nil {
+		t.Errorf("set linger: %v", err)
+	}
+}
+
+func TestAStrippedDialRedialsWhenTheServerVerdictIsLost(t *testing.T) {
+	authority := tlstest.NewAuthority(t)
+	serverCert := authority.IssueFor(t, tlstest.Request{
+		Subject: pkix.Name{
+			CommonName: "nats",
+		},
+		Usage:    x509.ExtKeyUsageServerAuth,
+		DNSNames: []string{rightServerName},
+	})
+	options := &ConnOptions{
+		Name:           "lost-verdict-test",
+		ConnectTimeout: dialWithin,
+		DrainTimeout:   dialWithin,
+		TLSCAFile:      authority.CAFile,
+		Identity: Identity{
+			CertificateNames: []string{certSubject},
+		},
+	}
+	type args struct {
+		lost int32
+	}
+	type want struct {
+		refused bool
+		dialed  int32
+	}
+	tests := []struct {
+		name    string
+		args    args
+		want    want
+		wantErr error
+	}{
+		{
+			name: "a verdict lost to a reset once is read on the next dial and the certless dial counts as refused",
+			args: args{
+				lost: 1,
+			},
+			want: want{
+				refused: true,
+				dialed:  2,
+			},
+		},
+		{
+			name: "a verdict lost on the last allowed dial is still read",
+			args: args{
+				lost: strippedDialAttempts - 1,
+			},
+			want: want{
+				refused: true,
+				dialed:  strippedDialAttempts,
+			},
+		},
+		{
+			name: "a verdict lost on every allowed dial stays unresolved and the node is not dialled again",
+			args: args{
+				lost: strippedDialAttempts + 1,
+			},
+			want: want{
+				dialed: strippedDialAttempts,
+			},
+			wantErr: errVerdictLost,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := serveLostVerdicts(t, serverCert, tt.args.lost)
+			ctx, cancel := context.WithTimeout(t.Context(), dialWithin)
+			defer cancel()
+
+			err := refusesWithoutIdentity(ctx, options, reachedNode{
+				url:        server.url,
+				serverName: rightServerName,
+				secure:     true,
+			})
+
+			if tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
+				t.Fatalf("refusesWithoutIdentity = %v, want %v", err, tt.wantErr)
+			}
+			got := want{
+				refused: err == nil,
+				dialed:  server.dialed.Load(),
+			}
+			if diff := cmp.Diff(tt.want, got, cmp.AllowUnexported(want{})); diff != "" {
+				t.Errorf("stripped dial (-want +got):\n%s; err = %v", diff, err)
+			}
+		})
 	}
 }

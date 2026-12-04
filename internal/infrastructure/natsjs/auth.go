@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"slices"
 	"sync/atomic"
+	"syscall"
 
 	"github.com/nats-io/nats.go"
 	"github.com/samber/lo"
@@ -27,12 +29,14 @@ var (
 var (
 	errUserInfoFailed  = errors.New("user info answered with an error")
 	errLinkReconnected = errors.New("the link reconnected before its node was read")
+	errVerdictLost     = errors.New("the server closed the connection after the TLS handshake before its verdict was read")
 )
 
 const (
-	plainScheme         = "nats"
-	nodePrefix          = "node "
-	certificateRequired = "tls: certificate required"
+	plainScheme          = "nats"
+	nodePrefix           = "node "
+	certificateRequired  = "tls: certificate required"
+	strippedDialAttempts = 3
 )
 
 type AdmitStep string
@@ -321,15 +325,41 @@ func strippedOnURLs(ctx context.Context, options *ConnOptions) error {
 }
 
 func refusesWithoutIdentity(ctx context.Context, options *ConnOptions, node reachedNode) error {
+	var err error
+	for range strippedDialAttempts {
+		err = strippedDial(ctx, options, node)
+		if !errors.Is(err, errVerdictLost) {
+			return err
+		}
+	}
+	return err
+}
+
+func strippedDial(ctx context.Context, options *ConnOptions, node reachedNode) error {
 	var reached atomic.Bool
 	err := connectOnce(ctx, new(withoutIdentity(options)), node.url, node.settings(&reached)...)
 	if err == nil {
 		return ErrAnonymousAdmitted
 	}
-	if ctx.Err() == nil && refused(options, err, reached.Load()) {
+	if ctx.Err() != nil {
+		return fmt.Errorf("dial without identity: %w", err)
+	}
+	return strippedVerdict(options, err, reached.Load())
+}
+
+func strippedVerdict(options *ConnOptions, err error, reached bool) error {
+	if refused(options, err, reached) {
 		return nil
 	}
+	if reached && verdictLost(err) {
+		return fmt.Errorf("dial without identity: %w", errors.Join(errVerdictLost, err))
+	}
 	return fmt.Errorf("dial without identity: %w", err)
+}
+
+func verdictLost(err error) bool {
+	closed := errors.Is(err, io.EOF) || errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET)
+	return errors.Is(err, nats.ErrTLS) && closed
 }
 
 func withoutIdentity(options *ConnOptions) ConnOptions {

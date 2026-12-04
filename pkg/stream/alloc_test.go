@@ -89,6 +89,7 @@ func firstBatchMallocs(t *testing.T) uint64 {
 }
 
 func mallocsDuring(run func()) uint64 {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)

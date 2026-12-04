@@ -682,8 +682,11 @@ func TestEveryReachedNodeIsDialledWithoutIdentityOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("varz: %v", err)
 	}
-	if diff := cmp.Diff(uint64(2), after.TotalConnections-before.TotalConnections); diff != "" {
-		t.Errorf("stripped dials for one reached node and one URL (-want +got):\n%s", diff)
+	const strippedTargets = 2
+	redialled := uint64(strippedTargets * natsjs.StrippedDialAttempts)
+	dials := after.TotalConnections - before.TotalConnections
+	if dials < strippedTargets || dials > redialled {
+		t.Errorf("stripped dials = %d, want %d, up to %d on lost verdicts", dials, strippedTargets, redialled)
 	}
 }
 

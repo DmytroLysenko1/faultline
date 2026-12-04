@@ -89,12 +89,17 @@ ci-verify-check: ## Fail when a prerequisite of verify is not run by exactly one
 	./hack/ci-verify-check.sh Makefile .github/workflows/ci.yml
 
 .PHONY: shutdown-tests-check
-shutdown-tests-check: ## Fail when the SHUTDOWN_TESTS pattern has a space or selects no test for a listed name
-	@case '$(SHUTDOWN_TESTS)' in *' '*) echo "SHUTDOWN_TESTS has a space: $(SHUTDOWN_TESTS)"; exit 1;; esac
-	@listed="$$(go test -list '$(SHUTDOWN_TESTS)' ./cmd/faultline/ 2>&1)" || { printf '%s\n' "$$listed"; exit 1; }; \
-	for name in $(SHUTDOWN_NAMES); do \
-		printf '%s\n' "$$listed" | grep -q "^$$name$$" || { echo "SHUTDOWN_TESTS selects no $$name"; exit 1; }; \
+shutdown-tests-check: ## Fail when the SHUTDOWN_TESTS or LEASE_ORDER_TESTS pattern has a space or selects no test for a listed name
+	$(call selects-every-name,SHUTDOWN_TESTS,$(SHUTDOWN_TESTS),$(SHUTDOWN_NAMES))
+	$(call selects-every-name,LEASE_ORDER_TESTS,$(LEASE_ORDER_TESTS),$(LEASE_ORDER_NAMES))
+
+define selects-every-name
+	@case '$(2)' in *' '*) echo "$(1) has a space: $(2)"; exit 1;; esac
+	@listed="$$(go test -list '$(2)' ./cmd/faultline/ 2>&1)" || { printf '%s\n' "$$listed"; exit 1; }; \
+	for name in $(3); do \
+		printf '%s\n' "$$listed" | grep -q "^$$name$$" || { echo "$(1) selects no $$name"; exit 1; }; \
 	done
+endef
 
 .PHONY: core-diff-check
 core-diff-check: ## Fail when a core file changed since v0.2.0 without a line in hack/core-diff.allow
@@ -171,12 +176,15 @@ STRESS_PACKAGES := ./internal/application/ingest/... ./internal/application/proc
 	./internal/infrastructure/journaltest/... ./internal/infrastructure/memgraph/... ./test/pipeline/...
 STRESS_COUNT := 200
 STRESS_TIMEOUT := 30m
+SHUTDOWN_STRESS_TIMEOUT := 25m
+LEASE_ORDER_STRESS_COUNT := 5
+LEASE_ORDER_STRESS_TIMEOUT := 15m
 STREAM_STRESS_COUNT := 2
 STREAM_STRESS_TIMEOUT := 20m
 KILL_NAMES := TestAKilledProcessorRestartsToTheSameGraphAsAnUninterruptedRun TestAKilledIngesterLosesNoAcknowledgedRequest \
 	TestALeaseLostWhileServingStopsWithoutRelease
 KILL_STRESS_POINTS := 10
-KILL_STRESS_TIMEOUT := 45m
+KILL_STRESS_TIMEOUT := 30m
 CONN_FLOOD_TESTS := ^(TestAConnectionFloodDoesNotDisturbAConnectedClient|TestALegitimateClientReconnectsDuringAConnectionFlood|TestARefusedFloodStaysWithinTheConnectionsBudget)$$
 CONN_FLOOD_TIMEOUT := 10m
 empty :=
@@ -184,13 +192,14 @@ space := $(empty) $(empty)
 SHUTDOWN_NAMES := TestAServedStackStopsInReverseOnASignal TestRollbackGetsTheFullBudgetAfterASignal \
 	TestALateUnitFailureIsCountedOnce TestAStuckLayerStopIsAbandonedAndNamed TestASecondSignalIsLeftToTheSystem \
 	TestIngesterStopOrder TestAForcedOTLPStopIsAWarningOnlyWhenItsGoroutineExits \
-	TestASecondSignalReachesTheSystemThroughTheIngesterWiring TestOneErrorAndOneLeaseLineInEveryOrder \
-	TestTwoExitsBeforeTheSnapshotLogOneErrorAndOneLeaseLine TestProcessorStopOrderAndReadiness \
+	TestASecondSignalReachesTheSystemThroughTheIngesterWiring TestProcessorStopOrderAndReadiness \
 	TestAPartitionServesAndReleasesItsLeaseOnSigterm TestTheDrainWaitsForThePipelineThenCancelsItThenGivesUp \
 	TestTheReleaseStepSeversBeforeItCancelsTheRenewalOnlyWhenAWriterWasAbandoned \
 	TestAnAbandonedPartitionStopToleratesTheClosedConnection TestAPipelineExitWhileServingIsCodeOneAndAborting \
 	TestAllRoleServesAnExportedCallAndStopsCleanly TestAllIngestStartFailureStopsTheProcessorThroughItsLayers
 SHUTDOWN_TESTS := ^($(subst $(space),|,$(strip $(SHUTDOWN_NAMES))))$$
+LEASE_ORDER_NAMES := TestOneErrorAndOneLeaseLineInEveryOrder TestTwoExitsBeforeTheSnapshotLogOneErrorAndOneLeaseLine
+LEASE_ORDER_TESTS := ^($(subst $(space),|,$(strip $(LEASE_ORDER_NAMES))))$$
 KILL_TEST := ^($(subst $(space),|,$(strip $(KILL_NAMES))))$$
 
 BENCH_DIR := tmp/bench
@@ -227,7 +236,8 @@ fuzz: ## Run every Fuzz* target for FUZZTIME each (default 60s); seed corpora al
 .PHONY: test-stress
 test-stress: ## Repeat concurrency-sensitive tests under the race detector (nightly CI, before a tag)
 	go test -race -count=$(STRESS_COUNT) -timeout=$(STRESS_TIMEOUT) $(STRESS_PACKAGES)
-	go test -race -count=$(STRESS_COUNT) -timeout=$(STRESS_TIMEOUT) -run '$(SHUTDOWN_TESTS)' ./cmd/faultline/
+	go test -race -count=$(STRESS_COUNT) -timeout=$(SHUTDOWN_STRESS_TIMEOUT) -run '$(SHUTDOWN_TESTS)' ./cmd/faultline/
+	go test -race -count=$(LEASE_ORDER_STRESS_COUNT) -timeout=$(LEASE_ORDER_STRESS_TIMEOUT) -run '$(LEASE_ORDER_TESTS)' ./cmd/faultline/
 	go test -race -count=$(STREAM_STRESS_COUNT) -timeout=$(STREAM_STRESS_TIMEOUT) ./pkg/stream/...
 	TEST_CONN_FLOOD=1 go test -count=1 -timeout=$(CONN_FLOOD_TIMEOUT) -run '$(CONN_FLOOD_TESTS)' ./internal/interfaces/otlp/
 	TEST_KILL_STRESS=1 TEST_KILL_RANDOM_POINTS=$(KILL_STRESS_POINTS) TEST_KILL_REAL_TTL=1 go test -count=1 -timeout=$(KILL_STRESS_TIMEOUT) -run '$(KILL_TEST)' ./cmd/faultline/

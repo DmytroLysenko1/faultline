@@ -149,7 +149,7 @@ func TestARequestIsStoredOncePerPartitionAndItsRetryIsADuplicate(t *testing.T) {
 }
 
 func TestAFullPartitionFailsTheRequestAndTheRetryDoesNotDuplicateTheRest(t *testing.T) {
-	live := startJournal(t, liveTopology(twoPartitions))
+	live := startJournal(t, topologyOf(twoPartitions, threeReplicas))
 	live.fill(t, 1)
 	spans := []span.Span{spanOn(0), spanOn(1)}
 
@@ -183,19 +183,10 @@ func outcomesOf(journalOf *journal.Journal) outcomes {
 func (l *liveJournal) fill(t *testing.T, partition uint16) {
 	t.Helper()
 	js := l.rawJetStream(t)
-	stream, err := js.Stream(t.Context(), l.topology.Stream(partition))
-	if err != nil {
-		t.Fatalf("stream: %v", err)
-	}
-	config := stream.CachedInfo().Config
-	config.MaxBytes = natsjs.MaxMessageBytes
-	if _, err := js.UpdateStream(t.Context(), config); err != nil {
-		t.Fatalf("shrink: %v", err)
-	}
 	size := fillRecordBytes
 	for index := 0; size > 0; index++ {
 		if index > maxFillRecords {
-			t.Fatalf("%d records still fit into %d bytes", index, natsjs.MaxMessageBytes)
+			t.Fatalf("%d records still fit into %d bytes", index, l.topology.MaxBytesPerPartition)
 		}
 		_, err := js.Publish(t.Context(), l.topology.Subject(partition), make([]byte, size),
 			jetstream.WithMsgID(fmt.Sprintf("fill-%d", index)))
