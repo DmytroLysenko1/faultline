@@ -447,12 +447,22 @@ func TestAClosedConnectionHasNoReachedNode(t *testing.T) {
 	}
 }
 
-type lostVerdicts struct {
+type verdictServer struct {
 	url    string
 	dialed *atomic.Int32
 }
 
-func serveLostVerdicts(t *testing.T, issued tlstest.Issued, lost int32) lostVerdicts {
+type serverVerdict string
+
+const (
+	serverRefuses serverVerdict = "refused"
+	serverLoses   serverVerdict = "lost"
+	serverAnswers serverVerdict = "answer"
+)
+
+const certlessAnswer = "-ERR 'Authorization Violation'\r\n"
+
+func serveVerdicts(t *testing.T, issued tlstest.Issued, verdicts []serverVerdict) verdictServer {
 	t.Helper()
 	pair, err := tls.LoadX509KeyPair(issued.CertFile, issued.KeyFile)
 	if err != nil {
@@ -470,15 +480,15 @@ func serveLostVerdicts(t *testing.T, issued tlstest.Issued, lost int32) lostVerd
 	dialed := new(atomic.Int32)
 	go func() {
 		defer close(served)
-		answerOrLoseVerdicts(t, listener, pair, lost, dialed)
+		answerVerdicts(t, listener, pair, verdicts, dialed)
 	}()
-	return lostVerdicts{
+	return verdictServer{
 		url:    "nats://" + listener.Addr().String(),
 		dialed: dialed,
 	}
 }
 
-func answerOrLoseVerdicts(t *testing.T, listener net.Listener, pair tls.Certificate, lost int32, dialed *atomic.Int32) {
+func answerVerdicts(t *testing.T, listener net.Listener, pair tls.Certificate, verdicts []serverVerdict, dialed *atomic.Int32) {
 	var held sync.WaitGroup
 	defer held.Wait()
 	for {
@@ -486,22 +496,41 @@ func answerOrLoseVerdicts(t *testing.T, listener net.Listener, pair tls.Certific
 		if err != nil {
 			return
 		}
-		loses := dialed.Add(1) <= lost
+		next := verdictAt(verdicts, int(dialed.Add(1))-1)
 		held.Go(func() {
 			defer closeQuietly(t, conn)
 			if _, err := conn.Write([]byte(tlsRequiredInfo)); err != nil {
 				return
 			}
-			if !loses {
-				refuseCertless(t, conn, pair)
-				return
-			}
-			if err := tls.Server(conn, verdictConfig(pair, tls.RequestClientCert)).HandshakeContext(t.Context()); err != nil {
-				return
-			}
-			resetOnClose(t, conn)
+			give(t, conn, pair, next)
 		})
 	}
+}
+
+func verdictAt(verdicts []serverVerdict, dial int) serverVerdict {
+	if dial < len(verdicts) {
+		return verdicts[dial]
+	}
+	return serverRefuses
+}
+
+func give(t *testing.T, conn net.Conn, pair tls.Certificate, given serverVerdict) {
+	if given == serverRefuses {
+		refuseCertless(t, conn, pair)
+		return
+	}
+	session := tls.Server(conn, verdictConfig(pair, tls.RequestClientCert))
+	if err := session.HandshakeContext(t.Context()); err != nil {
+		return
+	}
+	if given == serverLoses {
+		resetOnClose(t, conn)
+		return
+	}
+	if _, err := session.Write([]byte(certlessAnswer)); err != nil {
+		return
+	}
+	awaitHangUp(t, conn)
 }
 
 func refuseCertless(t *testing.T, conn net.Conn, pair tls.Certificate) {
@@ -541,7 +570,7 @@ func resetOnClose(t *testing.T, conn net.Conn) {
 	}
 }
 
-func TestAStrippedDialRedialsWhenTheServerVerdictIsLost(t *testing.T) {
+func TestALostVerdictIsReadByACertlessProbe(t *testing.T) {
 	authority := tlstest.NewAuthority(t)
 	serverCert := authority.IssueFor(t, tlstest.Request{
 		Subject: pkix.Name{
@@ -560,7 +589,7 @@ func TestAStrippedDialRedialsWhenTheServerVerdictIsLost(t *testing.T) {
 		},
 	}
 	type args struct {
-		lost int32
+		verdicts []serverVerdict
 	}
 	type want struct {
 		refused bool
@@ -573,9 +602,19 @@ func TestAStrippedDialRedialsWhenTheServerVerdictIsLost(t *testing.T) {
 		wantErr error
 	}{
 		{
-			name: "a verdict lost to a reset once is read on the next dial and the certless dial counts as refused",
+			name: "a refusal read on the stripped dial needs no probe",
 			args: args{
-				lost: 1,
+				verdicts: []serverVerdict{serverRefuses},
+			},
+			want: want{
+				refused: true,
+				dialed:  1,
+			},
+		},
+		{
+			name: "a verdict lost to a reset is read by the certless probe and counts as refused",
+			args: args{
+				verdicts: []serverVerdict{serverLoses, serverRefuses},
 			},
 			want: want{
 				refused: true,
@@ -583,29 +622,29 @@ func TestAStrippedDialRedialsWhenTheServerVerdictIsLost(t *testing.T) {
 			},
 		},
 		{
-			name: "a verdict lost on the last allowed dial is still read",
+			name: "a verdict lost on the probe too stays unresolved and the node is not dialled again",
 			args: args{
-				lost: strippedDialAttempts - 1,
+				verdicts: []serverVerdict{serverLoses, serverLoses, serverRefuses},
 			},
 			want: want{
-				refused: true,
-				dialed:  strippedDialAttempts,
-			},
-		},
-		{
-			name: "a verdict lost on every allowed dial stays unresolved and the node is not dialled again",
-			args: args{
-				lost: strippedDialAttempts + 1,
-			},
-			want: want{
-				dialed: strippedDialAttempts,
+				dialed: 2,
 			},
 			wantErr: errVerdictLost,
+		},
+		{
+			name: "a server that answers the certless probe instead of demanding a certificate is not a refusal",
+			args: args{
+				verdicts: []serverVerdict{serverLoses, serverAnswers},
+			},
+			want: want{
+				dialed: 2,
+			},
+			wantErr: errCertlessReply,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			server := serveLostVerdicts(t, serverCert, tt.args.lost)
+			server := serveVerdicts(t, serverCert, tt.args.verdicts)
 			ctx, cancel := context.WithTimeout(t.Context(), dialWithin)
 			defer cancel()
 
@@ -624,6 +663,65 @@ func TestAStrippedDialRedialsWhenTheServerVerdictIsLost(t *testing.T) {
 			}
 			if diff := cmp.Diff(tt.want, got, cmp.AllowUnexported(want{})); diff != "" {
 				t.Errorf("stripped dial (-want +got):\n%s; err = %v", diff, err)
+			}
+		})
+	}
+}
+
+func TestTheCertlessProbeReadsOnlyAnINFOLine(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    string
+		wantErr error
+	}{
+		{
+			name: "an INFO line alone lets the handshake start",
+			args: tlsRequiredInfo,
+		},
+		{
+			name:    "a server that does not open with INFO is not probed",
+			args:    "PING\r\n",
+			wantErr: errNoInfo,
+		},
+		{
+			name:    "bytes after the INFO line would be lost to the handshake",
+			args:    tlsRequiredInfo + "PING\r\n",
+			wantErr: errInfoOverrun,
+		},
+		{
+			name:    "a server that also takes plaintext clients would admit one without a certificate",
+			args:    "INFO {\"tls_available\":true}\r\n",
+			wantErr: ErrPlaintextAllowed,
+		},
+		{
+			name:    "an INFO line that is not JSON is not trusted",
+			args:    "INFO {\"tls_required\":\r\n",
+			wantErr: errInfoUnreadable,
+		},
+		{
+			name:    "a server that closes before its INFO line ends",
+			args:    "INFO {}",
+			wantErr: io.EOF,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client, server := net.Pipe()
+			defer closeQuietly(t, client)
+			written := make(chan struct{})
+			go func() {
+				defer close(written)
+				defer closeQuietly(t, server)
+				if _, err := server.Write([]byte(tt.args)); err != nil {
+					t.Errorf("write INFO: %v", err)
+				}
+			}()
+
+			err := readInfo(client)
+			<-written
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("readInfo = %v, want %v", err, tt.wantErr)
 			}
 		})
 	}

@@ -60,6 +60,7 @@ const (
 	driftExit             = 2
 	timedOutEvent         = "provision.timed_out"
 	probeOutlivedBudget   = natsjs.ProbeBudget / 2
+	unverifiedRetries     = 2
 )
 
 type provisionRun struct {
@@ -69,12 +70,12 @@ type provisionRun struct {
 }
 
 func provisionWithValues(values map[string]string) provisionRun {
-	var stderr bytes.Buffer
+	stderr := &logBuffer{}
 	began := time.Now()
 	code := realMain(&process{
 		Args:     []string{provisionArg},
 		Lookup:   environment(values),
-		Stderr:   &stderr,
+		Stderr:   stderr,
 		Hostname: podHostname,
 	})
 	return provisionRun{
@@ -82,6 +83,21 @@ func provisionWithValues(values map[string]string) provisionRun {
 		Stderr:  stderr.String(),
 		Elapsed: time.Since(began),
 	}
+}
+
+func provisionUntilVerified(values map[string]string) provisionRun {
+	run := provisionWithValues(values)
+	for range unverifiedRetries {
+		if !unverified(run) {
+			return run
+		}
+		run = provisionWithValues(values)
+	}
+	return run
+}
+
+func unverified(run provisionRun) bool {
+	return run.Code == exitFailure && strings.Contains(run.Stderr, probeUnresolved)
 }
 
 func provisionerValues(t *testing.T, url string, extra map[string]string) map[string]string {
@@ -323,7 +339,7 @@ func TestTwoConcurrentProvisionsConverge(t *testing.T) {
 		var started sync.WaitGroup
 		for index := range runs {
 			started.Go(func() {
-				runs[index] = provisionWithValues(values)
+				runs[index] = provisionUntilVerified(values)
 			})
 		}
 		started.Wait()

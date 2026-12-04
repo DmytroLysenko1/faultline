@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -90,6 +91,17 @@ func calls(t *testing.T, graphs faultlinev1connect.GraphServiceClient) uint64 {
 		total += found.GetCalls()
 	}
 	return total
+}
+
+func eventuallyLogged(t *testing.T, what string, done func() bool, logs fmt.Stringer) {
+	t.Helper()
+	deadline := time.Now().Add(visibleDeadline)
+	for !done() {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s not reached within %v:\n%s", what, visibleDeadline, logs)
+		}
+		time.Sleep(pollInterval)
+	}
 }
 
 func eventually(t *testing.T, what string, done func() bool) {

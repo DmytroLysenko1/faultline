@@ -23,6 +23,8 @@ import (
 
 var ErrInvalidConnOptions = errors.New("invalid nats connection options")
 
+var errLinksUnsettled = errors.New("nats links did not report closed within the settle wait")
+
 const (
 	rolePublish = "publish"
 	roleFeed    = "feed"
@@ -36,6 +38,8 @@ const (
 
 	noReconnectBuffer = -1
 	reconnectForever  = -1
+
+	closedCallbackWait = time.Second
 )
 
 var roles = [...]string{rolePublish, roleFeed, roleControl}
@@ -136,8 +140,7 @@ func Dial(ctx context.Context, options *ConnOptions) (*Conn, error) {
 	for _, role := range roles {
 		link, err := connect(budget, options, role)
 		if err != nil {
-			closeAll(links)
-			return nil, err
+			return nil, errors.Join(err, closeAll(ctx, links))
 		}
 		links = append(links, link)
 	}
@@ -147,8 +150,7 @@ func Dial(ctx context.Context, options *ConnOptions) (*Conn, error) {
 		Control: links[2],
 	}
 	if err := payloadsFit(links); err != nil {
-		closeAll(links)
-		return nil, err
+		return nil, errors.Join(err, closeAll(ctx, links))
 	}
 	return conn, nil
 }
@@ -200,7 +202,7 @@ func connectOnce(ctx context.Context, options *ConnOptions, raw string, extra ..
 		},
 		extra,
 	)
-	nc, err := connectWith(ctx, raw, settings)
+	nc, err := connectWith(ctx, raw, settings, nil)
 	if err != nil {
 		return err
 	}
@@ -287,7 +289,7 @@ func connect(ctx context.Context, options *ConnOptions, role string) (*Link, err
 	}
 	link, closed := newLink(role, options.InboxPrefix)
 	settings := append(baseOptions(options, role, timeout), handlers(options, link, closed)...)
-	nc, err := connectWith(ctx, strings.Join(options.URLs, ","), settings)
+	nc, err := connectWith(ctx, strings.Join(options.URLs, ","), settings, closed)
 	if err != nil {
 		return nil, fmt.Errorf("connect %s: %w", role, err)
 	}
@@ -312,7 +314,7 @@ type dialed struct {
 	err error
 }
 
-func connectWith(ctx context.Context, urls string, settings []nats.Option) (*nats.Conn, error) {
+func connectWith(ctx context.Context, urls string, settings []nats.Option, closed <-chan struct{}) (*nats.Conn, error) {
 	result := make(chan dialed, 1)
 	go func() {
 		nc, err := nats.Connect(urls, settings...)
@@ -325,8 +327,37 @@ func connectWith(ctx context.Context, urls string, settings []nats.Option) (*nat
 	case got := <-result:
 		return got.nc, got.err
 	case <-ctx.Done():
-		go closeLate(result)
+		settleLate(ctx, result, closed)
 		return nil, ctx.Err()
+	}
+}
+
+func settleLate(ctx context.Context, result <-chan dialed, closed <-chan struct{}) {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		go closeLate(result)
+		return
+	}
+	settle, cancel := context.WithTimeout(context.WithoutCancel(ctx), closedCallbackWait)
+	defer cancel()
+	select {
+	case late := <-result:
+		awaitLateClose(settle, late.nc, closed)
+	case <-settle.Done():
+		go closeLate(result)
+	}
+}
+
+func awaitLateClose(settle context.Context, nc *nats.Conn, closed <-chan struct{}) {
+	if nc == nil {
+		return
+	}
+	nc.Close()
+	if closed == nil {
+		return
+	}
+	select {
+	case <-closed:
+	case <-settle.Done():
 	}
 }
 
@@ -544,10 +575,18 @@ func asyncErrorClasses() []error {
 
 func ignoreAsyncError(*nats.Conn, *nats.Subscription, error) {}
 
-func closeAll(links []*Link) {
+func closeAll(ctx context.Context, links []*Link) error {
 	for _, link := range links {
 		link.NATS.Close()
 	}
+	settle, cancel := context.WithTimeout(context.WithoutCancel(ctx), closedCallbackWait)
+	defer cancel()
+	for _, link := range links {
+		if err := awaitClosed(settle, link); err != nil {
+			return errLinksUnsettled
+		}
+	}
+	return nil
 }
 
 func loggerOf(options *ConnOptions) *slog.Logger {

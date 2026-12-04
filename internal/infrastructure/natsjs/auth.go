@@ -33,10 +33,9 @@ var (
 )
 
 const (
-	plainScheme          = "nats"
-	nodePrefix           = "node "
-	certificateRequired  = "tls: certificate required"
-	strippedDialAttempts = 3
+	plainScheme         = "nats"
+	nodePrefix          = "node "
+	certificateRequired = "tls: certificate required"
 )
 
 type AdmitStep string
@@ -163,8 +162,7 @@ func DialChecked(ctx context.Context, options *ConnOptions, guards func(ProbeSco
 		return nil, fmt.Errorf("connect to NATS: %w", cmp.Or(ctx.Err(), err))
 	}
 	if _, err := Admit(ctx, conn, options, guards, []*Link{conn.Control}); err != nil {
-		closeAll(conn.Links())
-		return nil, err
+		return nil, errors.Join(err, closeAll(ctx, conn.Links()))
 	}
 	return conn, nil
 }
@@ -325,14 +323,14 @@ func strippedOnURLs(ctx context.Context, options *ConnOptions) error {
 }
 
 func refusesWithoutIdentity(ctx context.Context, options *ConnOptions, node reachedNode) error {
-	var err error
-	for range strippedDialAttempts {
-		err = strippedDial(ctx, options, node)
-		if !errors.Is(err, errVerdictLost) {
-			return err
-		}
+	err := strippedDial(ctx, options, node)
+	if !errors.Is(err, errVerdictLost) {
+		return err
 	}
-	return err
+	if probeErr := certlessVerdict(ctx, options, node); probeErr != nil {
+		return errors.Join(err, probeErr)
+	}
+	return nil
 }
 
 func strippedDial(ctx context.Context, options *ConnOptions, node reachedNode) error {
@@ -351,7 +349,7 @@ func strippedVerdict(options *ConnOptions, err error, reached bool) error {
 	if refused(options, err, reached) {
 		return nil
 	}
-	if reached && verdictLost(err) {
+	if reached && options.CredsFile == "" && verdictLost(err) {
 		return fmt.Errorf("dial without identity: %w", errors.Join(errVerdictLost, err))
 	}
 	return fmt.Errorf("dial without identity: %w", err)

@@ -85,7 +85,7 @@ func (r *allRun) launch(t *testing.T) *allRun {
 func startAll(t *testing.T, values map[string]string) *allRun {
 	t.Helper()
 	run := buildAll(t, values).launch(t)
-	eventually(t, "all serving", run.life.Served)
+	eventuallyLogged(t, "all serving", run.life.Served, run.logs)
 	return run
 }
 
@@ -262,7 +262,7 @@ func TestAllIsReadyOnlyWhileServingAndEveryLayerIsReady(t *testing.T) {
 	gateReady(run.layer(t, partitionLabel(0)), &partitionDown)
 	gateReady(run.layer(t, layerJournal), &journalDown)
 	run.launch(t)
-	eventually(t, "all serving", run.life.Served)
+	eventuallyLogged(t, "all serving", run.life.Served, run.logs)
 	address := run.setup.Config.APIAddr
 
 	got := []int{statusOf(t, address, readyPath)}
