@@ -13,10 +13,11 @@ import (
 
 	"github.com/samber/lo"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
-	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
 const (
@@ -40,14 +41,13 @@ const (
 	defaultConnectTimeout  = 10 * time.Second
 	minConnectTimeout      = time.Second
 	maxConnectTimeout      = time.Minute
-	natsDrainTimeout       = 300 * time.Millisecond
 	defaultTenant          = "default"
 	onlyPartitions         = 1
 	defaultReplicas        = 1
 	maxStreamReplicas      = 5
-	defaultStreamMaxBytes  = 2 * gib
-	minStreamMaxBytes      = gib
-	maxStreamMaxBytes      = 256 * gib
+	defaultStreamMaxBytes  = 2 * size.GiB
+	minStreamMaxBytes      = size.GiB
+	maxStreamMaxBytes      = 256 * size.GiB
 	defaultDuplicateWindow = 5 * time.Minute
 	maxDuplicateWindow     = 15 * time.Minute
 	defaultPublishTimeout  = 2 * time.Second
@@ -70,6 +70,7 @@ var (
 	errDuplicateURL  = errors.New("repeats an earlier url")
 	errUnknownChoice = errors.New("unknown value")
 	errNoHostname    = errors.New("hostname unavailable, set " + envInstance)
+	errNotRegular    = errors.New("not a regular file")
 )
 
 type natsConfig struct {
@@ -91,12 +92,12 @@ const (
 
 var errNoNATSIdentity = errors.New("NATS_CREDS_FILE or NATS_TLS_CERT_FILE with NATS_TLS_KEY_FILE: required")
 
-func loadNATS(lookup lookupFunc, hostname func() (string, error)) (natsConfig, error) {
+func loadNATS(lookup lookupFunc, hostname func() (string, error), roleClock rolestack.Clock) (natsConfig, error) {
 	reader := newEnvReader(lookup)
 	urls := reader.natsURLs(envNATSURL)
 	credsFile := reader.file(envNATSCredsFile)
 	caFile := reader.file(envNATSTLSCAFile)
-	client := reader.pair(envNATSTLSCertFile, envNATSTLSKeyFile)
+	client := reader.tlsFiles(envNATSTLSCertFile, envNATSTLSKeyFile)
 	certificate := reader.load(envNATSTLSCertFile, envNATSTLSKeyFile, client)
 	cfg := natsConfig{
 		URLs:           urls,
@@ -109,7 +110,7 @@ func loadNATS(lookup lookupFunc, hostname func() (string, error)) (natsConfig, e
 		InboxPrefix:    parsedEnv(reader, envNATSInboxPrefix, "", natsjs.ParseInboxPrefix),
 		APIPrefix:      parsedEnv(reader, envDirectoryAPIPrefix, natsjs.APIPrefix(""), tokens.ParseAPIPrefix),
 	}
-	reader.natsTransport(cfg.URLs, cfg.TLSCAFile, cfg.TLS)
+	reader.fields(cfg.connOptions(roleClock, nil).Validate())
 	return cfg, errors.Join(append(reader.errs, requireIdentity(cfg.CredsFile, cfg.TLS))...)
 }
 
@@ -171,7 +172,7 @@ func loadPublish(lookup lookupFunc) (publishConfig, error) {
 	return cfg, errors.Join(reader.errs...)
 }
 
-func (c *natsConfig) connOptions(logger *slog.Logger) *natsjs.ConnOptions {
+func (c *natsConfig) connOptions(roleClock rolestack.Clock, logger *slog.Logger) *natsjs.ConnOptions {
 	return &natsjs.ConnOptions{
 		URLs:           c.URLs,
 		CredsFile:      c.CredsFile,
@@ -180,11 +181,10 @@ func (c *natsConfig) connOptions(logger *slog.Logger) *natsjs.ConnOptions {
 		TLSKeyFile:     c.TLS.KeyFile,
 		Name:           c.Instance,
 		ConnectTimeout: c.ConnectTimeout,
-		DrainTimeout:   natsDrainTimeout,
 		InboxPrefix:    c.InboxPrefix,
 		Identity:       c.Identity,
 		Logger:         logger,
-		Clock:          clock.System{},
+		Clock:          roleClock,
 	}
 }
 
@@ -358,23 +358,4 @@ func validateNATSShape(raw string, parsed *url.URL) error {
 
 func natsSchemes() []string {
 	return []string{natsScheme, tlsScheme}
-}
-
-func (r *envReader) natsTransport(urls []string, caFile string, client tlsPair) {
-	if caFile != "" || client.CertFile != "" {
-		return
-	}
-	for index, raw := range urls {
-		if plaintextOffLoopback(raw) {
-			r.fail(envNATSURL, fmt.Errorf("url %d %w, use tls:// or set %s", index+1, errNotLoopback, envNATSTLSCAFile))
-		}
-	}
-}
-
-func plaintextOffLoopback(raw string) bool {
-	parsed, err := url.Parse(raw)
-	if err != nil {
-		return true
-	}
-	return parsed.Scheme != tlsScheme && !loopbackLiteral(parsed.Host)
 }

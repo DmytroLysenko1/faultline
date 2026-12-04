@@ -7,7 +7,9 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
+	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 )
 
 const (
@@ -37,7 +39,7 @@ type stopStep struct {
 	budget time.Duration
 }
 
-func (u *partitionUnit) stop(ctx context.Context) error {
+func (u *partitionUnit) Stop(ctx context.Context) error {
 	u.closeStopped()
 	failures := u.stopWith(ctx, u.drainSteps())
 	u.logRemainder(ctx)
@@ -74,7 +76,7 @@ func (u *partitionUnit) drainSteps() []stopStep {
 }
 
 func writerAbandoned(failures []error) bool {
-	return errors.Is(errors.Join(failures[firstSeveringStep:]...), errStepAbandoned)
+	return errors.Is(errors.Join(failures[firstSeveringStep:]...), ctxtime.ErrStepAbandoned)
 }
 
 func (u *partitionUnit) releaseStep(abandoned bool) stopStep {
@@ -128,7 +130,7 @@ func (u *partitionUnit) drainPipeline(ctx context.Context) error {
 	}
 	drainCtx, cancel := context.WithTimeout(ctx, pipelineDrainBudget)
 	defer cancel()
-	if exited, err := u.sup.wait(drainCtx, u.component(partitionPipeline)); exited {
+	if exited, err := u.sup.Wait(drainCtx, u.component(partitionPipeline)); exited {
 		return err
 	}
 	u.cancelPipeline()
@@ -141,11 +143,10 @@ func (u *partitionUnit) closeStore(ctx context.Context) error {
 	}
 	u.store.Close(ctx)
 	if err := u.store.Wait(ctx); err != nil {
-		return fmt.Errorf("%w: %w", errStepAbandoned, err)
+		return fmt.Errorf("%w: %w", ctxtime.ErrStepAbandoned, err)
 	}
 	terminal := terminalOf(u.store)
-	_, watched := u.sup.wait(ctx, u.component(partitionCheckpoint))
-	return errors.Join(terminal, watched)
+	return errors.Join(terminal, u.awaitComponent(ctx, partitionCheckpoint))
 }
 
 func terminalOf(store *checkpoint.Store) error {
@@ -162,7 +163,7 @@ func (u *partitionUnit) awaitFeed(ctx context.Context) error {
 		return nil
 	}
 	if err := u.feed.Wait(ctx); err != nil {
-		return fmt.Errorf("%w: %w", errStepAbandoned, err)
+		return fmt.Errorf("%w: %w", ctxtime.ErrStepAbandoned, err)
 	}
 	return nil
 }
@@ -179,7 +180,7 @@ func (u *partitionUnit) severLease(ctx context.Context) error {
 	if u.lease == nil {
 		return nil
 	}
-	severed := u.source.sever(ctx)
+	severed := u.source.Sever(ctx)
 	u.cancelRenew()
 	waitCtx, cancel := context.WithTimeout(ctx, severedLeaseWait)
 	defer cancel()
@@ -187,11 +188,7 @@ func (u *partitionUnit) severLease(ctx context.Context) error {
 }
 
 func (u *partitionUnit) awaitComponent(ctx context.Context, part string) error {
-	exited, err := u.sup.wait(ctx, u.component(part))
-	if !exited {
-		return errStepAbandoned
-	}
-	return err
+	return rolestack.Await(ctx, u.sup, u.component(part))
 }
 
 func (u *partitionUnit) logRemainder(ctx context.Context) {

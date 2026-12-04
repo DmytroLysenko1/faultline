@@ -6,14 +6,21 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/membudget"
+	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
+	"github.com/DmytroLysenko1/faultline/pkg/porttest"
+	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 
 	"connectrpc.com/connect"
 	"github.com/google/go-cmp/cmp"
@@ -22,6 +29,8 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
@@ -29,9 +38,12 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
 
 const (
+	journalLayerName      = "journal"
 	acceptedBeforeSigterm = 200
 	tinyPairingTTL        = "1ms"
 )
@@ -43,49 +55,54 @@ var (
 
 type allRun struct {
 	setup *allSetup
-	logs  *logBuffer
-	life  *lifecycle
-	role  *stack
-	sig   *fakeNotify
-	done  <-chan int
+	logs  *logtest.Buffer
+	life  *rolestack.Lifecycle
+	role  *rolestack.Stack
+	sig   *signaltest.Notify
+	done  <-chan rolestack.ExitCode
 }
 
 func allEnvironment(t *testing.T, urls []string) map[string]string {
 	t.Helper()
 	return processorEnvironment(t, map[string]string{
 		envNATSURL:  strings.Join(urls, ","),
-		envAPIAddr:  localAddress(t),
-		envOTLPAddr: localAddress(t),
+		envAPIAddr:  porttest.Free(t),
+		envOTLPAddr: porttest.Free(t),
 	})
 }
 
 func buildAll(t *testing.T, values map[string]string) *allRun {
 	t.Helper()
-	setup, err := loadAll(processOf(values))
+	setup, err := loadAll(processOf(values), clock.System{})
 	if err != nil {
 		t.Fatalf("loadAll: %v", err)
 	}
 	run := &allRun{
 		setup: &setup,
-		logs:  &logBuffer{},
-		sig:   newFakeNotify(),
+		logs:  &logtest.Buffer{},
+		sig:   signaltest.NewNotify(),
 	}
-	run.life = newLifecycle(testLogger(run.logs))
-	run.role = allStack(run.setup, run.life, testLogger(run.logs))
+	run.life = rolestack.NewLifecycle(logtest.Logger(run.logs))
+	run.role = stackOf(t)(allStack(run.setup, run.life, logtest.Logger(run.logs)))
 	return run
 }
 
 func (r *allRun) launch(t *testing.T) *allRun {
 	t.Helper()
 	grantTestToken(t, r.setup.Journal.Tenant, r.setup.NATS.URLs...)
-	r.done = launchRoleWith(t, r.role, r.sig.notify, r.life)
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("all role log:\n%s", r.logs)
+		}
+	})
+	r.done = rolestacktest.Start(t, rolestacktest.With(r.role, r.life, logtest.Logger(r.logs)), r.sig.Context)
 	return r
 }
 
 func startAll(t *testing.T, values map[string]string) *allRun {
 	t.Helper()
 	run := buildAll(t, values).launch(t)
-	eventuallyLogged(t, "all serving", run.life.Served, run.logs)
+	waittest.Eventually(t, "all serving", run.life.Served)
 	return run
 }
 
@@ -96,20 +113,20 @@ func (r *allRun) graphs(t *testing.T) faultlinev1connect.GraphServiceClient {
 
 func (r *allRun) exporter(t *testing.T) ptraceotlp.GRPCClient {
 	t.Helper()
-	return ptraceotlp.NewGRPCClient(dialOTLP(t, r.setup.Config.OTLPAddr))
+	return ptraceotlp.NewGRPCClient(otlptest.Dial(t, r.setup.Config.OTLPAddr))
 }
 
 func (r *allRun) layersUpTo(name string) int {
-	return slices.IndexFunc(r.role.layers, func(entry layer) bool {
-		return entry.name == name
+	return slices.IndexFunc(r.role.Layers, func(entry rolestack.Layer) bool {
+		return entry.Name == name
 	}) + 1
 }
 
-func (r *allRun) layer(t *testing.T, name string) *layer {
+func (r *allRun) layer(t *testing.T, name string) *rolestack.Layer {
 	t.Helper()
-	for index := range r.role.layers {
-		if r.role.layers[index].name == name {
-			return &r.role.layers[index]
+	for index := range r.role.Layers {
+		if r.role.Layers[index].Name == name {
+			return &r.role.Layers[index]
 		}
 	}
 	t.Fatalf("the all stack has no layer %s", name)
@@ -152,13 +169,13 @@ func TestTheAllCommandRefusesToStartWithoutNATS(t *testing.T) {
 			code := realMain(&process{
 				Args:           []string{commandAll},
 				Lookup:         environment(tt.args),
-				ReadCgroup:     func() ([]byte, error) { return nil, os.ErrNotExist },
+				ReadCgroup:     membudgettest.NoCgroup,
 				SetMemoryLimit: (&recordedLimit{}).setLimit,
 				Stderr:         &stderr,
 				Hostname:       podHostname,
 			})
 
-			assertDiff(t, "code", exitConfig, code)
+			difftest.Assert(t, "code", exitConfig, code)
 			if !strings.Contains(stderr.String(), tt.want) {
 				t.Errorf("stderr = %q, want it to contain %q", stderr.String(), tt.want)
 			}
@@ -181,7 +198,7 @@ func TestTheIngesterDoesNotReadTheProcessorVariables(t *testing.T) {
 		envIdleAdvanceAfter:  tinyPairingTTL,
 	}
 
-	_, err := loadIngester(processOf(withIdentity(t, values, rights.IngesterName)))
+	_, err := loadIngester(processOf(withIdentity(t, values, rights.IngesterName)), clock.System{})
 
 	if err != nil {
 		t.Errorf("loadIngester = %v, want the processor variables left unread", err)
@@ -192,21 +209,21 @@ func TestAnIngesterWithAOneMillisecondPairingTTLReachesServing(t *testing.T) {
 	cluster := provisionedNATS(t)
 	setup, err := loadIngester(processOf(withIdentity(t, map[string]string{
 		envNATSURL:    strings.Join(cluster.URLs(), ","),
-		envAPIAddr:    localAddress(t),
-		envOTLPAddr:   localAddress(t),
+		envAPIAddr:    porttest.Free(t),
+		envOTLPAddr:   porttest.Free(t),
 		envPairingTTL: tinyPairingTTL,
-	}, rights.IngesterName)))
+	}, rights.IngesterName)), clock.System{})
 	if err != nil {
 		t.Fatalf("loadIngester: %v", err)
 	}
-	logs := &logBuffer{}
+	logs := &logtest.Buffer{}
 	notify, done, life := serveIngester(t, &setup, logs)
 
-	eventually(t, "ingester serving", life.Served)
-	assertDiff(t, "readyz", http.StatusOK, statusOf(t, setup.Config.APIAddr, readyPath))
+	waittest.Eventually(t, "ingester serving", life.Served)
+	difftest.Assert(t, "readyz", http.StatusOK, statusOf(t, setup.Config.APIAddr, readyPath))
 
-	notify.send()
-	assertCode(t, <-done, exitOK, logs)
+	notify.Send()
+	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
 }
 
 func TestAllRoleServesAnExportedCallAndStopsCleanly(t *testing.T) {
@@ -216,20 +233,22 @@ func TestAllRoleServesAnExportedCallAndStopsCleanly(t *testing.T) {
 		t.Fatalf("Export: %v", err)
 	}
 	graphs := run.graphs(t)
-	eventually(t, "the call in GetGraph", func() bool { return calls(t, graphs) == 1 })
-	assertDiff(t, "healthz", http.StatusOK, statusOf(t, run.setup.Config.APIAddr, healthPath))
+	waittest.Eventually(t, "the call in GetGraph", func() bool {
+		return calls(t, graphs) == 1
+	})
+	difftest.Assert(t, "healthz", http.StatusOK, statusOf(t, run.setup.Config.APIAddr, healthPath))
 
-	run.sig.send()
+	run.sig.Send()
 
-	assertCode(t, <-run.done, exitOK, run.logs)
-	assertDiff(t, "stop order", allStopOrder, valuesOf(run.logs.all(t, eventLayerStopped), "layer"))
-	final := run.logs.all(t, eventPipelineStats)
+	rolestacktest.AssertCode(t, <-run.done, rolestack.ExitOK, run.logs)
+	difftest.Assert(t, "stop order", allStopOrder, logtest.Values(run.logs.All(t, rolestack.EventLayerStopped), "layer"))
+	final := run.logs.All(t, rolestack.EventPipelineStats)
 	last := final[len(final)-1]
 	missing := lo.Reject(finalStatsKeys, func(key string, _ int) bool { return lo.HasKey(last, key) })
-	assertDiff(t, "keys missing from the final pipeline.stats", []string{}, missing)
-	assertDiff(t, "final", true, last["final"])
-	assertErrors(t, run.logs)
-	assertDiff(t, "lease released", false, leaseKeyExists(t, cluster.URLs()[0]))
+	difftest.Assert(t, "keys missing from the final pipeline.stats", []string{}, missing)
+	difftest.Assert(t, "final", true, last["final"])
+	logtest.AssertErrors(t, run.logs)
+	difftest.Assert(t, "lease released", false, leaseKeyExists(t, cluster.URLs()[0]))
 }
 
 func TestEverythingAllAcceptedBeforeSigtermIsInTheGraphAfterARestart(t *testing.T) {
@@ -243,16 +262,16 @@ func TestEverythingAllAcceptedBeforeSigtermIsInTheGraphAfterARestart(t *testing.
 		}
 	}
 
-	first.sig.send()
-	assertCode(t, <-first.done, exitOK, first.logs)
+	first.sig.Send()
+	rolestacktest.AssertCode(t, <-first.done, rolestack.ExitOK, first.logs)
 	second := startAll(t, values)
 
 	graphs := second.graphs(t)
-	eventually(t, "every accepted export in the graph", func() bool {
+	waittest.Eventually(t, "every accepted export in the graph", func() bool {
 		return calls(t, graphs) == acceptedBeforeSigterm
 	})
-	second.sig.send()
-	assertCode(t, <-second.done, exitOK, second.logs)
+	second.sig.Send()
+	rolestacktest.AssertCode(t, <-second.done, rolestack.ExitOK, second.logs)
 }
 
 func TestAllIsReadyOnlyWhileServingAndEveryLayerIsReady(t *testing.T) {
@@ -260,9 +279,9 @@ func TestAllIsReadyOnlyWhileServingAndEveryLayerIsReady(t *testing.T) {
 	run := buildAll(t, allEnvironment(t, cluster.URLs()))
 	var partitionDown, journalDown atomic.Bool
 	gateReady(run.layer(t, partitionLabel(0)), &partitionDown)
-	gateReady(run.layer(t, layerJournal), &journalDown)
+	gateReady(run.layer(t, journalLayerName), &journalDown)
 	run.launch(t)
-	eventuallyLogged(t, "all serving", run.life.Served, run.logs)
+	waittest.Eventually(t, "all serving", run.life.Served)
 	address := run.setup.Config.APIAddr
 
 	got := []int{statusOf(t, address, readyPath)}
@@ -281,37 +300,37 @@ func TestAllIsReadyOnlyWhileServingAndEveryLayerIsReady(t *testing.T) {
 		http.StatusOK,
 		http.StatusOK,
 	}
-	assertDiff(t, "readyz, p0 down, journal down, healthz, readyz", want, got)
-	run.sig.send()
-	assertCode(t, <-run.done, exitOK, run.logs)
+	difftest.Assert(t, "readyz, p0 down, journal down, healthz, readyz", want, got)
+	run.sig.Send()
+	rolestacktest.AssertCode(t, <-run.done, rolestack.ExitOK, run.logs)
 }
 
-func gateReady(gated *layer, down *atomic.Bool) {
-	ready := gated.ready
-	gated.ready = func() bool { return !down.Load() && ready() }
+func gateReady(gated *rolestack.Layer, down *atomic.Bool) {
+	ready := gated.Ready
+	gated.Ready = func() bool { return !down.Load() && ready() }
 }
 
 type refusedOTLP struct{}
 
-func (refusedOTLP) start(context.Context, unitSupervisor) error {
-	return &stageError{
-		stage: stageOTLPListen,
-		err:   errOTLPRefused,
+func (refusedOTLP) Start(context.Context, rolestack.Supervisor) error {
+	return &rolestack.StageError{
+		Stage: "otlp/listen",
+		Err:   errOTLPRefused,
 	}
 }
 
-func (refusedOTLP) stop(context.Context) error { return nil }
+func (refusedOTLP) Stop(context.Context) error { return nil }
 
 func TestAllIngestStartFailureStopsTheProcessorThroughItsLayers(t *testing.T) {
 	cluster := provisionedNATS(t)
 	run := buildAll(t, allEnvironment(t, cluster.URLs()))
-	run.layer(t, layerOTLP).unit = refusedOTLP{}
+	run.layer(t, "otlp").Unit = refusedOTLP{}
 	run.launch(t)
 
-	assertCode(t, <-run.done, exitFailure, run.logs)
-	assertErrors(t, run.logs, eventStartFailed)
-	assertDiff(t, "stage", stageOTLPListen, run.logs.event(t, eventStartFailed)["stage"])
-	assertDiff(t, "stop lines", []string{
+	rolestacktest.AssertCode(t, <-run.done, rolestack.ExitFailure, run.logs)
+	logtest.AssertErrors(t, run.logs, rolestack.EventStartFailed)
+	difftest.Assert(t, "stage", "otlp/listen", run.logs.Event(t, rolestack.EventStartFailed)["stage"])
+	difftest.Assert(t, "stop lines", []string{
 		"layer_stopped otlp",
 		"layer_stopped journal",
 		"layer_stopped directory",
@@ -320,9 +339,9 @@ func TestAllIngestStartFailureStopsTheProcessorThroughItsLayers(t *testing.T) {
 		"layer_stopped conn",
 		"layer_stopped http",
 		"layer_stopped tracing",
-	}, stopLines(t, run.logs))
-	assertDiff(t, "lease released", false, leaseKeyExists(t, cluster.URLs()[0]))
-	assertNoLine(t, run.logs, eventPipelineStats)
+	}, rolestacktest.StopLines(t, run.logs))
+	difftest.Assert(t, "lease released", false, leaseKeyExists(t, cluster.URLs()[0]))
+	logtest.AssertNoLine(t, run.logs, rolestack.EventPipelineStats)
 }
 
 func TestALostLeaseWhileAllWaitsForStreamsStopsWithCodeOne(t *testing.T) {
@@ -332,10 +351,10 @@ func TestALostLeaseWhileAllWaitsForStreamsStopsWithCodeOne(t *testing.T) {
 	cluster := provisionedNATS(t)
 	run := buildAll(t, allEnvironment(t, cluster.URLs()))
 	run.setup.Journal.Topology.DuplicateWindow = 2 * run.setup.Partition.Streams.DuplicateWindow
-	run.role = allStack(run.setup, run.life, testLogger(run.logs))
+	run.role = stackOf(t)(allStack(run.setup, run.life, logtest.Logger(run.logs)))
 	run.launch(t)
-	eventuallyWithin(t, "journal waiting for the streams", leaseLossDeadline,
-		lineWith(t, run.logs, eventState, "state", string(stateWaitingStreams)))
+	waittest.EventuallyWithin(t, "journal waiting for the streams", leaseLossDeadline,
+		logtest.LineWith(t, run.logs, rolestack.EventState, "state", string(rolestack.StateWaitingStreams)))
 	kv, err := natsjstest.JetStream(t, cluster.URLs()[0]).KeyValue(t.Context(), lease.Bucket)
 	if err != nil {
 		t.Fatalf("lease bucket: %v", err)
@@ -347,96 +366,93 @@ func TestALostLeaseWhileAllWaitsForStreamsStopsWithCodeOne(t *testing.T) {
 
 	select {
 	case code := <-run.done:
-		assertCode(t, code, exitFailure, run.logs)
+		rolestacktest.AssertCode(t, code, rolestack.ExitFailure, run.logs)
 	case <-time.After(leaseLossDeadline):
 		t.Fatalf("all did not stop within %v of losing its lease", leaseLossDeadline)
 	}
-	assertErrors(t, run.logs, eventLeaseLost)
-	lost := run.logs.event(t, eventLeaseLost)
-	assertDiff(t, "lease.lost", []any{"p0", "journal/await_streams"}, []any{lost["partition"], lost["stage"]})
-	assertDiff(t, "served", false, run.life.Served())
-	assertNoLine(t, run.logs, eventPipelineStats)
-	assertDiff(t, "layers entered", run.layersUpTo(layerJournal), run.role.entered)
+	logtest.AssertErrors(t, run.logs, rolestack.EventLeaseLost)
+	lost := run.logs.Event(t, rolestack.EventLeaseLost)
+	difftest.Assert(t, "lease.lost", []any{"p0", "journal/await_streams"}, []any{lost["partition"], lost["stage"]})
+	difftest.Assert(t, "served", false, run.life.Served())
+	logtest.AssertNoLine(t, run.logs, rolestack.EventPipelineStats)
+	difftest.Assert(t, "layers entered", run.layersUpTo(journalLayerName), len(rolestacktest.StopLines(t, run.logs)))
 }
 
 func TestTheAllRoleFitsTheDefaultMemoryLimit(t *testing.T) {
-	setup, err := loadAll(processOf(processorEnvironment(t, map[string]string{})))
+	setup, err := loadAll(processOf(processorEnvironment(t, map[string]string{})), clock.System{})
 	if err != nil {
 		t.Fatalf("loadAll: %v", err)
 	}
-	parts := allStack(&setup, newLifecycle(testLogger(&logBuffer{})), testLogger(&logBuffer{})).contributions()
+	quiet := logtest.Logger(&logtest.Buffer{})
+	parts := stackOf(t)(allStack(&setup, rolestack.NewLifecycle(quiet), quiet)).Contributions()
 
-	if err := checkParts(parts, defaultMemoryLimit); err != nil {
+	if err := membudget.Check(parts, defaultMemoryLimit); err != nil {
 		t.Errorf("all does not fit the default GOMEMLIMIT: %v", err)
 	}
-	want := []contribution{
+	want := []membudget.Contribution{
 		{
-			name:  "api responses",
-			bytes: 268435456,
+			Name:  "api responses",
+			Bytes: 268435456,
 		},
 		{
-			name:  "nats connections",
-			bytes: 7340032,
+			Name:  "nats connections",
+			Bytes: 16879616,
 		},
 		{
-			name:  "feed credit and pull",
-			bytes: 92274688,
+			Name:  "feed credit and pull",
+			Bytes: 92274688,
 		},
 		{
-			name:  "pairing, graph and traffic",
-			bytes: 421652392,
+			Name:  "pairing, graph and traffic",
+			Bytes: 421652392,
 		},
 		{
-			name:  "snapshots",
-			bytes: 24611072,
+			Name:  "snapshots",
+			Bytes: 24611072,
 		},
 		{
-			name:  "batch apply",
-			bytes: 29100120,
+			Name:  "batch apply",
+			Bytes: 29100120,
 		},
 		{
-			name:  "checkpoint",
-			bytes: 6491273,
+			Name:  "checkpoint",
+			Bytes: 6491273,
 		},
 		{
-			name:  "token directory",
-			bytes: directoryHeap,
+			Name:  "token directory",
+			Bytes: tokens.SnapshotHeap,
 		},
 		{
-			name:  "records before pubAck",
-			bytes: 62914560,
+			Name:  "records before pubAck",
+			Bytes: 62914560,
 		},
 		{
-			name:  "publish buffer",
-			bytes: 8388608,
+			Name:  "otlp requests",
+			Bytes: 461373440,
 		},
 		{
-			name:  "otlp requests",
-			bytes: 461373440,
+			Name:  "otlp connections",
+			Bytes: 21299200,
 		},
 		{
-			name:  "otlp connections",
-			bytes: 21299200,
-		},
-		{
-			name:  "admission tokens",
-			bytes: 458752,
+			Name:  "admission tokens",
+			Bytes: 458752,
 		},
 	}
-	if diff := cmp.Diff(want, parts, cmp.AllowUnexported(contribution{})); diff != "" {
+	if diff := cmp.Diff(want, parts); diff != "" {
 		t.Errorf("all contributions at defaults (-want +got):\n%s", diff)
 	}
 }
 
 func TestAPartitionWithoutAGraphWarnsThatItsStatsFailed(t *testing.T) {
-	logs := &logBuffer{}
-	empty := newPartitionUnit(&partitionConfig{}, nil, &memgraph.Store{}, nil, testLogger(logs))
+	logs := &logtest.Buffer{}
+	empty := newPartitionUnit(&partitionConfig{}, nil, &memgraph.Store{}, clock.System{}, nil, logtest.Logger(logs))
 
 	groups := empty.statsGroups(t.Context())
 
-	assertDiff(t, "groups", []slog.Attr(nil), groups)
-	failed := logs.all(t, eventStatsFailed)
-	assertDiff(t, "warnings", 1, len(failed))
+	difftest.Assert(t, "groups", []slog.Attr(nil), groups)
+	failed := logs.All(t, eventStatsFailed)
+	difftest.Assert(t, "warnings", 1, len(failed))
 	if len(failed) == 1 && !strings.Contains(failed[0]["error"].(string), "no graph") {
 		t.Errorf("pipeline.stats_failed = %v, want the missing graph as its error", failed[0])
 	}
@@ -458,10 +474,10 @@ func TestAStatsLineWithoutAGraphKeepsThePipelineTimingsForTheNextLine(t *testing
 	if err := pipeline.Run(t.Context()); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	unit := newPartitionUnit(&partitionConfig{}, nil, &memgraph.Store{}, nil, testLogger(&logBuffer{}))
+	unit := newPartitionUnit(&partitionConfig{}, nil, &memgraph.Store{}, clock, nil, logtest.Logger(&logtest.Buffer{}))
 	unit.pipeline = pipeline
 
-	assertDiff(t, "groups", []slog.Attr(nil), unit.statsGroups(t.Context()))
+	difftest.Assert(t, "groups", []slog.Attr(nil), unit.statsGroups(t.Context()))
 	if kept := pipeline.TakeTimings(); kept.Iteration <= 0 {
 		t.Errorf("timings after a stats line without a graph = %+v, want the iteration kept for the next line", kept)
 	}

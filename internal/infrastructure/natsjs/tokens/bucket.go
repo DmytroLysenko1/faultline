@@ -40,7 +40,7 @@ func CreateBucket(ctx context.Context, conn *natsjs.Conn, replicas int) error {
 	return create(ctx, js, replicas)
 }
 
-func ReconcileBucket(ctx context.Context, conn *natsjs.Conn, replicas int) error {
+func reconcileBucket(ctx context.Context, conn *natsjs.Conn, replicas int) error {
 	if err := validReplicas(replicas); err != nil {
 		return err
 	}

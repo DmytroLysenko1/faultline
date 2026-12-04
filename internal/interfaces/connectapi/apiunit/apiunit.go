@@ -1,0 +1,164 @@
+package apiunit
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"time"
+
+	"go.opentelemetry.io/otel/trace"
+
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop"
+	"github.com/DmytroLysenko1/faultline/pkg/membudget"
+)
+
+const (
+	layerName   = "http"
+	stageListen = "http/listen"
+	stageProbe  = "http/probe_otlp"
+	stageRoutes = "http/routes"
+	component   = "api"
+
+	contributionResponses = "api responses"
+
+	shutdownGrace = 2 * time.Second
+
+	network = "tcp"
+)
+
+type httpServer interface {
+	Serve(listener net.Listener) error
+	Shutdown(ctx context.Context) error
+	Close() error
+}
+
+type Routes func(tracer trace.TracerProvider) (http.Handler, error)
+
+type TracerSource interface {
+	TracerProvider() trace.TracerProvider
+}
+
+type Config struct {
+	Address        string
+	OTLPProbe      string
+	ResponseBudget int64
+	Tracer         TracerSource
+	Logger         *slog.Logger
+}
+
+type unit struct {
+	config Config
+	routes Routes
+	sup    rolestack.Supervisor
+	server httpServer
+}
+
+func Layer(config *Config, routes Routes) rolestack.Layer {
+	return rolestack.Layer{
+		Name: layerName,
+		Unit: &unit{
+			config: *config,
+			routes: routes,
+		},
+		Components:    []string{component},
+		StopBudget:    httpstop.StopBudget(shutdownGrace),
+		Contributions: contributionsOf(config.ResponseBudget),
+	}
+}
+
+func contributionsOf(responseBudget int64) func() []membudget.Contribution {
+	if responseBudget <= 0 {
+		return nil
+	}
+	parts := []membudget.Contribution{
+		{
+			Name:  contributionResponses,
+			Bytes: responseBudget,
+		},
+	}
+	return func() []membudget.Contribution {
+		return parts
+	}
+}
+
+func (u *unit) Start(ctx context.Context, sup rolestack.Supervisor) error {
+	listener, err := u.listen(ctx)
+	if err != nil {
+		return err
+	}
+	handler, err := u.routes(u.config.Tracer.TracerProvider())
+	if err != nil {
+		routesErr := &rolestack.StageError{
+			Stage: stageRoutes,
+			Err:   err,
+		}
+		return errors.Join(routesErr, listener.Close())
+	}
+	u.serve(sup, connectapi.NewServer(handler), listener)
+	return nil
+}
+
+func (u *unit) serve(sup rolestack.Supervisor, server httpServer, listener net.Listener) {
+	u.sup = sup
+	u.server = server
+	sup.Spawn(component, func() error {
+		return rolestack.WithoutSentinel(server.Serve(listener), http.ErrServerClosed)
+	})
+}
+
+func (u *unit) listen(ctx context.Context) (net.Listener, error) {
+	var config net.ListenConfig
+	listener, err := config.Listen(ctx, network, u.config.Address)
+	if err != nil {
+		return nil, &rolestack.StageError{
+			Stage: stageListen,
+			Err:   fmt.Errorf("listen api %s: %w", u.config.Address, err),
+		}
+	}
+	if err := u.probeOTLP(ctx, &config); err != nil {
+		return nil, errors.Join(err, listener.Close())
+	}
+	return listener, nil
+}
+
+func (u *unit) probeOTLP(ctx context.Context, config *net.ListenConfig) error {
+	if u.config.OTLPProbe == "" {
+		return nil
+	}
+	probe, err := config.Listen(ctx, network, u.config.OTLPProbe)
+	if err != nil {
+		return &rolestack.StageError{
+			Stage: stageProbe,
+			Err:   fmt.Errorf("listen otlp %s: %w", u.config.OTLPProbe, err),
+		}
+	}
+	if err := probe.Close(); err != nil {
+		return &rolestack.StageError{
+			Stage: stageProbe,
+			Err:   fmt.Errorf("close the otlp probe %s: %w", u.config.OTLPProbe, err),
+		}
+	}
+	return nil
+}
+
+func (u *unit) Stop(ctx context.Context) error {
+	if u.server == nil {
+		return nil
+	}
+	return httpstop.StopAndAwait(ctx, &httpstop.Running{
+		Server: httpstop.Server{
+			Soft:  u.server.Shutdown,
+			Hard:  u.server.Close,
+			Grace: shutdownGrace,
+		},
+		Supervisor: u.sup,
+		Component:  component,
+		Layer:      layerName,
+		Logger:     u.config.Logger,
+	})
+}

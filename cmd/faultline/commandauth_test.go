@@ -3,9 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"fmt"
 	"maps"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,10 +16,14 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensrun"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 )
 
 const (
-	tokensDN           = "CN=tokens"
 	controlLink        = "control"
 	provisionerClient  = provisionerInstance + instanceSuffix + linkSeparator + controlLink
 	tokensClient       = rights.TokensName + instanceSuffix + linkSeparator + controlLink
@@ -103,35 +107,29 @@ func withoutAt(report string) string {
 func provisionReported(event string, keys ...string) func(*testing.T, map[string]string) commandOutcome {
 	return func(t *testing.T, values map[string]string) commandOutcome {
 		t.Helper()
-		return provisionWithBudget(t, values, provisionBudget, event, keys...)
+		return provisionReport(t, values, event, keys...)
 	}
 }
 
-func provisionWithBudget(
-	t *testing.T,
-	values map[string]string,
-	budget time.Duration,
-	event string,
-	keys ...string,
-) commandOutcome {
+func provisionReport(t *testing.T, values map[string]string, event string, keys ...string) commandOutcome {
 	t.Helper()
-	logs := &logBuffer{}
-	code := provisionWithin(&process{
+	logs := &logtest.Buffer{}
+	code := provisionCommand(&process{
 		Args:     []string{provisionArg},
 		Lookup:   environment(values),
 		Stderr:   logs,
 		Hostname: podHostname,
-	}, budget)
+	})
 	return commandOutcome{
 		Code:   code,
 		Report: eventReport(t, logs, event, keys...),
 	}
 }
 
-func eventReport(t *testing.T, logs *logBuffer, event string, keys ...string) string {
+func eventReport(t *testing.T, logs *logtest.Buffer, event string, keys ...string) string {
 	t.Helper()
 	var report strings.Builder
-	for _, line := range logs.all(t, event) {
+	for _, line := range logs.All(t, event) {
 		fields := []string{fmt.Sprint(line["level"])}
 		for _, key := range keys {
 			fields = append(fields, fmt.Sprint(line[key]))
@@ -167,7 +165,7 @@ func anonymousServer(configure ...func(*server.Options)) func(*testing.T, string
 func noAuthAs(user string) func(*server.Options) {
 	return func(options *server.Options) {
 		appAsNoAuth(options)
-		options.Users[0].Permissions = roleRights(user)
+		options.Users[0].Permissions = rightstest.Permissions(user)
 	}
 }
 
@@ -189,11 +187,11 @@ func plaintextServer(t *testing.T, user string) commandServer {
 	t.Helper()
 	mapped := newMappedNATS(t)
 	cluster := natsjstest.Start(t, singleNATSNode,
-		natsjstest.ServeTLS(t, mapped.authority, mapped.server, clientVerified), noAuthAs(user), plaintextAllowed)
+		natsjstest.ServeTLS(t, mapped.Authority, mapped.Server, clientVerified), noAuthAs(user), plaintextAllowed)
 	url := localhostURLOf(t, cluster.URLs()[0])
 	return commandServer{
 		url:    url,
-		values: mapped.values(t, credsValues(t, url, user, nil), user, issueClient(t, mapped.authority, user)),
+		values: mapped.values(t, credsValues(t, url, user, nil), user, mapped.Client(t, user)),
 	}
 }
 
@@ -266,7 +264,7 @@ func TestEveryNATSCommandRefusesAServerThatAdmitsAnonymous(t *testing.T) {
 				got := command.run(t, started.values)
 				got.Streams = streamNames(t, started.inspect)
 
-				assertDiff(t, "outcome", commandOutcome{
+				difftest.Assert(t, "outcome", commandOutcome{
 					Code:   exitConfig,
 					Report: command.want(tt.want.refusal, tt.want.text),
 				}, got)
@@ -300,7 +298,7 @@ func TestATokensRefusalNamesWhereItWasProved(t *testing.T) {
 				Report: failureLines(run.Stderr),
 			}
 
-			assertDiff(t, "outcome", tt.want, got)
+			difftest.Assert(t, "outcome", tt.want, got)
 		})
 	}
 }
@@ -402,7 +400,7 @@ func TestEveryNATSCommandRefusesWritesItsRightsShouldDeny(t *testing.T) {
 			got := tt.args.command(t, values)
 			got.Streams = streamNames(t, url)
 
-			assertDiff(t, "outcome", tt.want, got)
+			difftest.Assert(t, "outcome", tt.want, got)
 		})
 	}
 }
@@ -430,88 +428,12 @@ func subscribingOnly(clientName, subject string) func(string) (natsjstest.Rights
 	}
 }
 
-func silencedTokenKeys(t *testing.T, url string) string {
-	t.Helper()
-	proxy := natsjstest.StartProxy(t, url)
-	proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
-		if strings.HasPrefix(f.Subject, tokenKeyPrefix) {
-			return natsjstest.Drop()
-		}
-		return natsjstest.Forward()
-	})
-	return proxy.URL()
-}
-
-func userInfoDeniedFor(dn string) func(*server.Options) {
-	return func(options *server.Options) {
-		at := slices.IndexFunc(options.Users, func(user *server.User) bool {
-			return user.Username == dn
-		})
-		publish := options.Users[at].Permissions.Publish
-		publish.Deny = slices.Concat(publish.Deny, []string{userInfoRequest})
-	}
-}
-
-func mappedTokens(options *server.Options) {
-	options.Users = append(options.Users, &server.User{
-		Username:    tokensDN,
-		Permissions: roleRights(rights.TokensName),
-	})
-}
-
-func silencedCertUser(t *testing.T, user, dn string) map[string]string {
+func silencedCertUser(t *testing.T, user string) map[string]string {
 	t.Helper()
 	mapped := newMappedNATS(t)
-	url := mapped.start(t, clientVerified, mappedUsers, mappedTokens, userInfoDeniedFor(dn))
-	return mapped.values(t, credsValues(t, url, user, nil), user, issueClient(t, mapped.authority, user))
-}
-
-func TestAProvisionOverItsBudgetReportsTheTimeoutNotTheProbe(t *testing.T) {
-	tests := []struct {
-		name string
-		args func(t *testing.T) map[string]string
-		want commandOutcome
-	}{
-		{
-			name: "during the auth proof",
-			args: func(t *testing.T) map[string]string {
-				return silencedCertUser(t, rights.ProvisionerName, provisionerDN)
-			},
-			want: commandOutcome{
-				Code: exitFailure,
-				Report: "ERROR " + errProvisionTimedOut.Error() + ": " + authProofPrefix +
-					context.DeadlineExceeded.Error() + "\n",
-			},
-		},
-		{
-			name: "during the deny probe",
-			args: func(t *testing.T) map[string]string {
-				url := silencedTokenKeys(t, startNATS(t, singleNATSNode).URLs()[0])
-				return credsValues(t, url, rights.ProvisionerName, nil)
-			},
-			want: commandOutcome{
-				Code: exitFailure,
-				Report: "ERROR " + errProvisionTimedOut.Error() + ": probe writes: " +
-					context.DeadlineExceeded.Error() + "\n",
-			},
-		},
-		{
-			name: "during the create probe",
-			args: silencedCreateProbe,
-			want: commandOutcome{
-				Code: exitFailure,
-				Report: "ERROR " + errProvisionTimedOut.Error() + ": probe stream creation: " +
-					context.DeadlineExceeded.Error() + "\n",
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := provisionWithBudget(t, tt.args(t), natsjs.ProbeBudget/2, eventTimedOut, "error")
-
-			assertDiff(t, "outcome", tt.want, got)
-		})
-	}
+	tokens := natsjstest.MappedUsers(rightstest.MappedUser(rights.TokensName))
+	url := mapped.Start(t, clientVerified, mappedUsers, tokens, natsjstest.UserInfoDeniedFor(user))
+	return mapped.values(t, credsValues(t, url, user, nil), user, mapped.Client(t, user))
 }
 
 func TestAnUnansweredCreateProbeEndsTheProvisionWithItsHint(t *testing.T) {
@@ -522,21 +444,19 @@ func TestAnUnansweredCreateProbeEndsTheProvisionWithItsHint(t *testing.T) {
 			natsjs.ProbeBudget.String() + silentProbeHint + "\n",
 	}
 
-	got := provisionWithBudget(t, silencedCreateProbe(t), provisionBudget, probeUnresolved, "link", "error", "hint")
-
-	assertDiff(t, "outcome", want, got)
-}
-
-func silencedCreateProbe(t *testing.T) map[string]string {
-	t.Helper()
 	proxy := natsjstest.StartProxy(t, startNATS(t, singleNATSNode).URLs()[0])
-	proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
-		if f.Subject == streamCreateProbe {
-			return natsjstest.Drop()
-		}
-		return natsjstest.Forward()
-	})
-	return credsValues(t, proxy.URL(), rights.ProvisionerName, nil)
+	proxy.Silence(streamCreateProbe)
+
+	got := provisionReport(
+		t,
+		credsValues(t, proxy.URL(), rights.ProvisionerName, nil),
+		probeUnresolved,
+		"link",
+		"error",
+		"hint",
+	)
+
+	difftest.Assert(t, "outcome", want, got)
 }
 
 func TestAStoppedTokensCommandReportsTheStopNotTheProbe(t *testing.T) {
@@ -566,7 +486,7 @@ func TestAStoppedTokensCommandReportsTheStopNotTheProbe(t *testing.T) {
 			name: "during the auth proof",
 			args: args{
 				values: func(t *testing.T, _ context.CancelFunc) map[string]string {
-					return silencedCertUser(t, rights.TokensName, tokensDN)
+					return silencedCertUser(t, rights.TokensName)
 				},
 				stopOn: userInfoRequest,
 			},
@@ -607,7 +527,7 @@ func TestAStoppedTokensCommandReportsTheStopNotTheProbe(t *testing.T) {
 			name: "after the auth proof ran out of its budget",
 			args: args{
 				values: stopAfter(2*natsjs.ProbeBudget, func(t *testing.T) map[string]string {
-					return silencedCertUser(t, rights.TokensName, tokensDN)
+					return silencedCertUser(t, rights.TokensName)
 				}),
 			},
 			want: commandOutcome{
@@ -621,7 +541,7 @@ func TestAStoppedTokensCommandReportsTheStopNotTheProbe(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got := stoppedTokens(t, tt.args.values, tt.args.stopOn)
 
-			assertDiff(t, "outcome", tt.want, got)
+			difftest.Assert(t, "outcome", tt.want, got)
 		})
 	}
 }
@@ -650,13 +570,7 @@ func silencedTokensProbe(t *testing.T) map[string]string {
 func stoppedOnTheFirstSilencedProbe(t *testing.T, stop context.CancelFunc) map[string]string {
 	t.Helper()
 	proxy := natsjstest.StartProxy(t, startNATS(t, singleNATSNode).URLs()[0])
-	proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
-		if strings.HasPrefix(f.Subject, streamAPIPrefix) {
-			stop()
-			return natsjstest.Drop()
-		}
-		return natsjstest.Forward()
-	})
+	proxy.SilenceWhere(natsjstest.Prefixed(streamAPIPrefix), stop)
 	return credsValues(t, proxy.URL(), rights.TokensName, nil)
 }
 
@@ -685,19 +599,21 @@ func stoppedTokens(t *testing.T, values func(*testing.T, context.CancelFunc) map
 		marker:  stopOn,
 		stop:    cancel,
 	}
-	request, action, err := parseTokens(current)
+	request, err := parseTokens(current, clock.System{})
 	if err != nil {
 		t.Fatalf("parseTokens: %v", err)
 	}
-	out, err := openTokenOutput(current, &request)
-	if err != nil {
-		t.Fatalf("openTokenOutput: %v", err)
-	}
 
-	code := out.failed(runTokens(ctx, &request, action, out))
+	code, refusal := tokensrun.Run(ctx, &request, &tokensrun.Config{
+		Stdout: current.Stdout,
+		Stderr: current.Stderr,
+		Clock:  clock.System{},
+		Random: rand.Reader,
+	})
+	exit := exitWith(current.Stderr, code, refusal)
 
 	return commandOutcome{
-		Code:   code,
+		Code:   exit,
 		Report: failureLines(stderr.String()),
 	}
 }

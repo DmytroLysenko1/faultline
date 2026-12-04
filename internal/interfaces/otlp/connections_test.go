@@ -3,6 +3,7 @@ package otlp_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 
 	"github.com/google/go-cmp/cmp"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
@@ -161,13 +163,9 @@ func closedByTheServer(t *testing.T, conn net.Conn) bool {
 
 func waitForOpen(t *testing.T, listener *connlimit.Listener, want int) {
 	t.Helper()
-	deadline := time.Now().Add(openWithin)
-	for listener.Stats().Open != want {
-		if time.Now().After(deadline) {
-			t.Fatalf("%d connections open, want %d", listener.Stats().Open, want)
-		}
-		time.Sleep(openPoll)
-	}
+	waittest.EventuallyEvery(t, fmt.Sprintf("%d connections open", want), openWithin, openPoll, func() bool {
+		return listener.Stats().Open == want
+	})
 }
 
 func TestAcceptNeverReturnsAnErrorForARefusal(t *testing.T) {
@@ -255,7 +253,7 @@ func TestAnEvictedConnectionReleasesItsSlot(t *testing.T) {
 	got := want{
 		InUseInside:   inside,
 		Code:          <-codeOf,
-		InUseAfter:    settledStats(server.gate).InUse,
+		InUseAfter:    settledStats(t, server.gate).InUse,
 		EvictedLapsed: server.listener.Stats().EvictedLapsed,
 	}
 	wanted := want{

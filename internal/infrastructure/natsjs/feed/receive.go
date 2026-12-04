@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 )
 
 func (f *Feed) Receive(ctx context.Context, limit int, maxWait time.Duration) ([]processing.Delivery, error) {
@@ -54,7 +55,7 @@ func (f *Feed) afterHalt() (*delivery, error) {
 func (f *Feed) failure() error {
 	lost := f.leaseLost()
 	if lost {
-		f.halt(processing.ErrLeaseLost)
+		f.halt(ownership.ErrLeaseLost)
 	}
 	if !f.isHalted() {
 		return nil
@@ -63,7 +64,7 @@ func (f *Feed) failure() error {
 		return f.cause
 	}
 	if lost {
-		return processing.ErrLeaseLost
+		return ownership.ErrLeaseLost
 	}
 	return nil
 }

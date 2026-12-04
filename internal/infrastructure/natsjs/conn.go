@@ -19,9 +19,31 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 )
 
-var ErrInvalidConnOptions = errors.New("invalid nats connection options")
+var (
+	ErrInvalidConnOptions = errors.New("invalid nats connection options")
+	errNoOptions          = errors.New("none given")
+	errMissing            = errors.New("must be set")
+	errNoClock            = errors.New("a clock is required")
+)
+
+const (
+	FieldURLs        fielderr.Name = "natsjs.URLs"
+	FieldName        fielderr.Name = "natsjs.Name"
+	FieldTLSCAFile   fielderr.Name = "natsjs.TLSCAFile"
+	FieldTLSCertFile fielderr.Name = "natsjs.TLSCertFile"
+	FieldTLSKeyFile  fielderr.Name = "natsjs.TLSKeyFile"
+	FieldTimeouts    fielderr.Name = "natsjs.Timeouts"
+)
+
+const (
+	CloseBudget  = 500 * time.Millisecond
+	drainTimeout = 300 * time.Millisecond
+	tlsScheme    = "tls"
+)
 
 var errLinksUnsettled = errors.New("nats links did not report closed within the settle wait")
 
@@ -56,7 +78,6 @@ type ConnOptions struct {
 	TLSKeyFile     string
 	Name           string
 	ConnectTimeout time.Duration
-	DrainTimeout   time.Duration
 	Logger         *slog.Logger
 	Clock          clock
 	Reprobe        chan<- *Link
@@ -64,49 +85,86 @@ type ConnOptions struct {
 	Identity       Identity
 }
 
-func (o *ConnOptions) validate() error {
+func (o *ConnOptions) Validate() error {
 	if o == nil {
-		return fmt.Errorf("%w: none given", ErrInvalidConnOptions)
+		return errNoOptions
 	}
-	if err := o.checkTargets(); err != nil {
-		return err
-	}
-	if err := o.checkClock(); err != nil {
-		return err
-	}
-	if err := o.checkClientCertificate(); err != nil {
-		return err
-	}
-	return o.checkTimeouts()
+	return errors.Join(o.checkWiring(), o.checkTransport())
 }
 
-func (o *ConnOptions) checkClientCertificate() error {
-	if (o.TLSCertFile == "") != (o.TLSKeyFile == "") {
-		return fmt.Errorf("%w: a client certificate and its key go together", ErrInvalidConnOptions)
+func (o *ConnOptions) admit() error {
+	if err := o.Validate(); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidConnOptions, err)
 	}
 	return nil
+}
+
+func (o *ConnOptions) checkWiring() error {
+	return errors.Join(o.checkURLs(), o.checkName(), o.checkClock(), o.checkClientCertificate(), o.checkTimeouts())
+}
+
+func (o *ConnOptions) checkURLs() error {
+	if len(o.URLs) > 0 {
+		return nil
+	}
+	return &fielderr.Error{
+		Field: FieldURLs,
+		Err:   errMissing,
+	}
+}
+
+func (o *ConnOptions) checkName() error {
+	if o.Name != "" {
+		return nil
+	}
+	return &fielderr.Error{
+		Field: FieldName,
+		Err:   errMissing,
+	}
 }
 
 func (o *ConnOptions) checkClock() error {
-	if o.Clock == nil {
-		return fmt.Errorf("%w: a clock is required", ErrInvalidConnOptions)
+	if o.Clock != nil {
+		return nil
 	}
-	return nil
+	return errNoClock
 }
 
-func (o *ConnOptions) checkTargets() error {
-	if len(o.URLs) == 0 || o.Name == "" {
-		return fmt.Errorf("%w: urls and a name are required", ErrInvalidConnOptions)
-	}
-	return nil
+func (o *ConnOptions) checkClientCertificate() error {
+	return fielderr.RequiredTogether(FieldTLSCertFile, o.TLSCertFile, FieldTLSKeyFile, o.TLSKeyFile)
 }
 
 func (o *ConnOptions) checkTimeouts() error {
-	if o.ConnectTimeout <= 0 || o.DrainTimeout <= 0 {
-		return fmt.Errorf("%w: connect timeout %s and drain timeout %s must be positive", ErrInvalidConnOptions,
-			o.ConnectTimeout, o.DrainTimeout)
+	if o.ConnectTimeout > 0 {
+		return nil
 	}
-	return nil
+	return &fielderr.Error{
+		Field: FieldTimeouts,
+		Err:   fmt.Errorf("connect timeout %s %w", o.ConnectTimeout, fielderr.ErrNotPositive),
+	}
+}
+
+func (o *ConnOptions) checkTransport() error {
+	if o.TLSCAFile != "" || o.TLSCertFile != "" {
+		return nil
+	}
+	plaintext := make([]error, 0, len(o.URLs))
+	for index, raw := range o.URLs {
+		plaintext = append(plaintext, plaintextOffLoopback(index, raw))
+	}
+	return errors.Join(plaintext...)
+}
+
+func plaintextOffLoopback(index int, raw string) error {
+	parsed, err := url.Parse(raw)
+	if err == nil && (parsed.Scheme == tlsScheme || netaddr.LoopbackLiteral(parsed.Host)) {
+		return nil
+	}
+	return &fielderr.Error{
+		Field:      FieldURLs,
+		Err:        fmt.Errorf("url %d %w, use tls:// or", index+1, netaddr.ErrNotLoopback),
+		SetInstead: []fielderr.Name{FieldTLSCAFile},
+	}
 }
 
 type Link struct {
@@ -131,7 +189,7 @@ type Conn struct {
 }
 
 func Dial(ctx context.Context, options *ConnOptions) (*Conn, error) {
-	if err := options.validate(); err != nil {
+	if err := options.admit(); err != nil {
 		return nil, err
 	}
 	budget, cancel := context.WithTimeout(ctx, options.dialBudget())
@@ -166,7 +224,7 @@ type URLFailure struct {
 }
 
 func DialEach(ctx context.Context, options *ConnOptions) ([]URLFailure, error) {
-	if err := options.validate(); err != nil {
+	if err := options.admit(); err != nil {
 		return nil, err
 	}
 	probed := make([]URLFailure, 0, len(options.URLs))
@@ -246,18 +304,33 @@ func (l *Link) Connected() bool {
 }
 
 func (c *Conn) Close(ctx context.Context) error {
+	bounded, cancel := closeContext(ctx)
+	defer cancel()
 	if err := c.Publish.NATS.Drain(); err != nil {
 		c.Publish.NATS.Close()
 	}
 	c.Feed.NATS.Close()
 	c.Control.NATS.Close()
 	for _, link := range c.Links() {
-		if err := awaitClosed(ctx, link); err != nil {
+		if err := awaitClosed(bounded, link); err != nil {
 			c.Publish.NATS.Close()
 			return err
 		}
 	}
 	return nil
+}
+
+func closeContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	budget, cancelBudget := context.WithTimeout(context.WithoutCancel(ctx), CloseBudget)
+	parent, bounded := ctx.Deadline()
+	if !bounded {
+		return budget, cancelBudget
+	}
+	atParent, cancelAtParent := context.WithDeadline(budget, parent)
+	return atParent, func() {
+		cancelAtParent()
+		cancelBudget()
+	}
 }
 
 func (c *Conn) Links() []*Link {
@@ -388,7 +461,7 @@ func baseOptions(options *ConnOptions, role string, timeout time.Duration) []nat
 		nats.ReconnectBufSize(noReconnectBuffer),
 		nats.MaxReconnects(reconnectForever),
 		nats.Timeout(timeout),
-		nats.DrainTimeout(options.DrainTimeout),
+		nats.DrainTimeout(drainTimeout),
 	}
 	return slices.Concat(required, optionalSettings(options))
 }
@@ -600,6 +673,8 @@ func payloadFits(maxPayload int64) bool {
 	return maxPayload >= PayloadNeed()
 }
 
+const payloadNeedBytes = record.MaxRecordBytes + HeaderBudget
+
 func PayloadNeed() int64 {
-	return record.MaxRecordBytes + HeaderBudget
+	return payloadNeedBytes
 }

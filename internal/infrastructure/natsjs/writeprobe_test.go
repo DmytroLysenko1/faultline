@@ -14,6 +14,8 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
@@ -70,7 +72,7 @@ func startProber(t *testing.T, nodes int, denied ...string) *prober {
 	t.Cleanup(admin.Close)
 	return &prober{
 		cluster: cluster,
-		link:    dialURLsWith(t, options).Publish,
+		link:    natsunittest.Dial(t, options).Publish,
 		logs:    logs,
 		admin:   admin,
 	}
@@ -293,7 +295,7 @@ func (p *prober) linkAnswering(t *testing.T, userInfo []byte) *natsjs.Link {
 		return natsjstest.Forward()
 	})
 	url := strings.Replace(proxy.URL(), "://", "://"+proberUser+":"+proberPassword+"@", 1)
-	return dialURLsWith(t, optionsFor([]string{url})).Publish
+	return natsunittest.Dial(t, optionsFor([]string{url})).Publish
 }
 
 func deniedGuard(_ natsjs.ProbeScope) []natsjs.ProbeTarget {
@@ -317,7 +319,7 @@ func TestExpectedViolationsAreNotLoggedOrCounted(t *testing.T) {
 	if err := p.link.NATS.Flush(); err != nil {
 		t.Fatalf("flush: %v", err)
 	}
-	eventually(t, "a foreign violation counted and logged", func() bool {
+	waittest.Eventually(t, "a foreign violation counted and logged", func() bool {
 		return p.link.AsyncErrors.Load() == 1 && p.logs.count(t, "nats.error") == 1
 	})
 }

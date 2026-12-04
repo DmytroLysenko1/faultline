@@ -32,13 +32,13 @@ func TestNewRejectsNonPositiveLimit(t *testing.T) {
 		{
 			Name:    "zero",
 			Args:    0,
-			Want:    "invalid tombstone limit: max tombstones 0 must be positive",
+			Want:    "invalid tombstone limit: tombstone.MaxTombstones: 0 must be positive",
 			WantErr: tombstone.ErrInvalidLimit,
 		},
 		{
 			Name:    "negative",
 			Args:    -1,
-			Want:    "invalid tombstone limit: max tombstones -1 must be positive",
+			Want:    "invalid tombstone limit: tombstone.MaxTombstones: -1 must be positive",
 			WantErr: tombstone.ErrInvalidLimit,
 		},
 	}

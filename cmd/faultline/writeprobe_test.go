@@ -4,7 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"slices"
@@ -16,9 +16,20 @@ import (
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/samber/lo"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsexit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/conntest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/porttest"
+	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
@@ -81,34 +92,26 @@ func everyLinkOpens(subject string) openByClient {
 func silencedProbes(t *testing.T, url string) *natsjstest.Proxy {
 	t.Helper()
 	proxy := natsjstest.StartProxy(t, url)
-	silenceStreamAPI(proxy)
+	proxy.Silence(streamAPIPrefix, tokenKeyPrefix)
 	return proxy
-}
-
-func silenceStreamAPI(proxy *natsjstest.Proxy) {
-	proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
-		if strings.HasPrefix(f.Subject, streamAPIPrefix) || strings.HasPrefix(f.Subject, tokenKeyPrefix) {
-			return natsjstest.Drop()
-		}
-		return natsjstest.Forward()
-	})
 }
 
 func probedSetup(t *testing.T, url string) *natsConfig {
 	return natsSetup(t, rights.IngesterName, url)
 }
 
-func startEnded(t *testing.T, cfg *natsConfig, logs *logBuffer) int {
+func startEnded(t *testing.T, cfg *natsConfig, logs *logtest.Buffer) rolestack.ExitCode {
 	t.Helper()
-	notify := newFakeNotify()
-	life := newLifecycle(testLogger(logs))
-	done := launchRoleWith(t, connOnly(cfg, life, logs), notify.notify, life)
-	eventually(t, "the start ended or served", func() bool {
+	notify := signaltest.NewNotify()
+	life := rolestack.NewLifecycle(logtest.Logger(logs))
+	role := conntest.ConnOnly(t, cfg.connOptions(clock.System{}, nil), life, logtest.Logger(logs))
+	done := rolestacktest.Start(t, rolestacktest.With(role, life, logtest.Logger(logs)), notify.Context)
+	waittest.Eventually(t, "the start ended or served", func() bool {
 		return len(done) > 0 || life.Served()
 	})
 	if life.Served() {
 		t.Errorf("the role served, want the start to end at the write probe")
-		notify.send()
+		notify.Send()
 	}
 	return <-done
 }
@@ -126,8 +129,8 @@ func runIngesterChild(t *testing.T, env ...string) childRun {
 	command := exec.CommandContext(ctx, os.Args[0], commandIngester)
 	command.Env = append(os.Environ(),
 		reexecFlag+"=1",
-		envAPIAddr+"="+localAddress(t),
-		envOTLPAddr+"="+localAddress(t),
+		envAPIAddr+"="+porttest.Free(t),
+		envOTLPAddr+"="+porttest.Free(t),
 	)
 	command.Env = append(command.Env, identityEnv(t, rights.IngesterName)...)
 	command.Env = append(command.Env, env...)
@@ -156,7 +159,7 @@ func readChild(t *testing.T, command *exec.Cmd, scanner *bufio.Scanner) childRun
 			continue
 		}
 		run.lines = append(run.lines, line)
-		if line["state"] == string(stateServing) {
+		if line["state"] == string(rolestack.StateServing) {
 			t.Errorf("the ingester served, want the start to end at the write probe")
 			signalChild(t, command)
 		}
@@ -169,13 +172,13 @@ func TestARoleThatCanDeleteTheTokenBucketExitsWithTwo(t *testing.T) {
 
 	run := runIngesterChild(t, envNATSURL+"="+cluster.URLs()[0])
 
-	assertDiff(t, "code", exitConfig, run.code)
+	difftest.Assert(t, "code", exitConfig, run.code)
 	refused := lo.Filter(run.lines, func(line map[string]any, _ int) bool {
 		return line["msg"] == notDeniedEvent
 	})
-	assertDiff(t, "refusals", []map[string]any{
+	difftest.Assert(t, "refusals", []map[string]any{
 		{
-			"level": levelError,
+			"level": logtest.LevelError,
 			"stage": probingStage,
 			"link":  "publish",
 			"open": []any{
@@ -186,7 +189,7 @@ func TestARoleThatCanDeleteTheTokenBucketExitsWithTwo(t *testing.T) {
 				"write to a guarded stream is not denied",
 			"hint": hintWriteNotDenied,
 		},
-	}, picked(refused, "level", "stage", "link", "open", "error", "hint"))
+	}, logtest.Picked(refused, "level", "stage", "link", "open", "error", "hint"))
 	if strings.Contains(run.output, "panic:") {
 		t.Errorf("stderr carries a panic:\n%s", run.output)
 	}
@@ -215,19 +218,19 @@ func TestEveryLinkIsProbed(t *testing.T) {
 			cluster := startDenying(t, openByClient{
 				tt.client: {purgeTokenStream},
 			})
-			logs := &logBuffer{}
+			logs := &logtest.Buffer{}
 
 			code := startEnded(t, probedSetup(t, cluster.URLs()[0]), logs)
 
-			assertCode(t, code, exitConfig, logs)
-			assertDiff(t, "refusals", []map[string]any{
+			rolestacktest.AssertCode(t, code, rolestack.ExitConfig, logs)
+			difftest.Assert(t, "refusals", []map[string]any{
 				{
 					"link": tt.name,
 					"open": []any{
 						purgeTokenStream,
 					},
 				},
-			}, picked(logs.all(t, notDeniedEvent), "link", "open"))
+			}, logtest.Picked(logs.All(t, notDeniedEvent), "link", "open"))
 		})
 	}
 }
@@ -256,15 +259,15 @@ func TestAnUnresolvedStartProbeExitsWithOne(t *testing.T) {
 	}
 	cluster := startDenying(t, nil)
 	proxy := silencedProbes(t, cluster.URLs()[0])
-	logs := &logBuffer{}
+	logs := &logtest.Buffer{}
 
 	code := startEnded(t, probedSetup(t, proxy.URL()), logs)
 
-	assertCode(t, code, exitFailure, logs)
-	failures := logs.all(t, probeUnresolved)
-	assertDiff(t, "failures", []map[string]any{
+	rolestacktest.AssertCode(t, code, rolestack.ExitFailure, logs)
+	failures := logs.All(t, probeUnresolved)
+	difftest.Assert(t, "failures", []map[string]any{
 		{
-			"level": levelError,
+			"level": logtest.LevelError,
 			"stage": probingStage,
 			"link":  "publish",
 			"error": "link publish: probe writes, unresolved [" + strings.Join(silencedSubjects, " ") + "]: " +
@@ -273,88 +276,88 @@ func TestAnUnresolvedStartProbeExitsWithOne(t *testing.T) {
 				natsjs.ProbeBudget.String() + silentProbeHint,
 			"unresolved": lo.ToAnySlice(silencedSubjects),
 		},
-	}, picked(failures, "level", "stage", "link", "error", "hint", "unresolved"))
-	assertNoLine(t, logs, notDeniedEvent)
-	assertNoLine(t, logs, eventStartFailed)
+	}, logtest.Picked(failures, "level", "stage", "link", "error", "hint", "unresolved"))
+	logtest.AssertNoLine(t, logs, notDeniedEvent)
+	logtest.AssertNoLine(t, logs, rolestack.EventStartFailed)
 }
 
 func TestAnUnreadableScopeExitsWithOneAndNamesTheAccountRead(t *testing.T) {
-	logs := &logBuffer{}
+	logs := &logtest.Buffer{}
 
 	code := startEnded(t, probedSetup(t, unreadScopeURL(t)), logs)
 
-	assertCode(t, code, exitFailure, logs)
-	assertDiff(t, "failures", []map[string]any{
+	rolestacktest.AssertCode(t, code, rolestack.ExitFailure, logs)
+	difftest.Assert(t, "failures", []map[string]any{
 		{
-			"level": levelError,
+			"level": logtest.LevelError,
 			"stage": probingStage,
 			"link":  "publish",
 			"error": "link publish: probe writes: probe scope: $SYS.REQ.USER.INFO: user info names no account",
 			"hint":  unreadScopeHint,
 		},
-	}, picked(logs.all(t, probeUnresolved), "level", "stage", "link", "error", "hint", "unresolved"))
-	assertNoLine(t, logs, notDeniedEvent)
+	}, logtest.Picked(logs.All(t, probeUnresolved), "level", "stage", "link", "error", "hint", "unresolved"))
+	logtest.AssertNoLine(t, logs, notDeniedEvent)
 }
 
 func TestASignalDuringTheStartProbeLogsNoUnresolvedLink(t *testing.T) {
 	cluster := startDenying(t, nil)
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
-	notify := newFakeNotify()
-	proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
-		if strings.HasPrefix(f.Subject, streamAPIPrefix) {
-			notify.send()
-			return natsjstest.Drop()
-		}
-		return natsjstest.Forward()
-	})
-	logs := &logBuffer{}
-	life := newLifecycle(testLogger(logs))
+	notify := signaltest.NewNotify()
+	proxy.SilenceWhere(natsjstest.Prefixed(streamAPIPrefix), notify.Send)
+	logs := &logtest.Buffer{}
+	life := rolestack.NewLifecycle(logtest.Logger(logs))
 
-	done := launchRoleWith(t, connOnly(probedSetup(t, proxy.URL()), life, logs), notify.notify, life)
+	options := probedSetup(t, proxy.URL()).connOptions(clock.System{}, nil)
+	role := conntest.ConnOnly(t, options, life, logtest.Logger(logs))
+	stack := rolestacktest.With(role, life, logtest.Logger(logs))
+	done := rolestacktest.Start(t, stack, notify.Context)
 
-	assertCode(t, <-done, exitOK, logs)
-	assertDiff(t, "canceled stage", probingStage, logs.event(t, eventStartCanceled)["stage"])
-	assertNoLine(t, logs, probeUnresolved)
+	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
+	difftest.Assert(t, "canceled stage", probingStage, logs.Event(t, rolestack.EventStartCanceled)["stage"])
+	logtest.AssertNoLine(t, logs, probeUnresolved)
 }
 
 func TestAnInboxPrefixTheCredsDoNotAllowExitsWithTwo(t *testing.T) {
 	cluster := startDenying(t, nil)
 	cfg := probedSetup(t, cluster.URLs()[0])
 	cfg.InboxPrefix = natsjs.RoleInboxPrefix(commandProcessor)
-	logs := &logBuffer{}
+	logs := &logtest.Buffer{}
 
 	code := startEnded(t, cfg, logs)
 
-	assertCode(t, code, exitConfig, logs)
-	assertDiff(t, "denials", []map[string]any{
+	rolestacktest.AssertCode(t, code, rolestack.ExitConfig, logs)
+	difftest.Assert(t, "denials", []map[string]any{
 		{
 			"link":   "publish",
 			"prefix": cfg.InboxPrefix,
 			"hint":   inboxPrefixHint,
 		},
-	}, picked(logs.all(t, inboxPrefixDeniedEvent), "link", "prefix", "hint"))
+	}, logtest.Picked(logs.All(t, inboxPrefixDeniedEvent), "link", "prefix", "hint"))
 }
 
 func TestAStopDuringAHangingProbeEndsWithinTheProbeBudget(t *testing.T) {
 	cluster := startDenying(t, nil)
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
-	logs := &logBuffer{}
-	notify := newFakeNotify()
-	life := newLifecycle(testLogger(logs))
-	done := launchRoleWith(t, connOnly(probedSetup(t, proxy.URL()), life, logs), notify.notify, life)
-	eventually(t, "serving", life.Served)
-	silenceStreamAPI(proxy)
+	logs := &logtest.Buffer{}
+	notify := signaltest.NewNotify()
+	life := rolestack.NewLifecycle(logtest.Logger(logs))
+	options := probedSetup(t, proxy.URL()).connOptions(clock.System{}, nil)
+	role := conntest.ConnOnly(t, options, life, logtest.Logger(logs))
+	stack := rolestacktest.With(role, life, logtest.Logger(logs))
+	done := rolestacktest.Start(t, stack, notify.Context)
+	waittest.Eventually(t, "serving", life.Served)
+	proxy.Silence(streamAPIPrefix, tokenKeyPrefix)
 
 	cluster.Stop(0)
 	cluster.Restart(0)
-	eventually(t, "a reconnect", func() bool {
-		return len(logs.all(t, reconnectedEvent)) > 0
+	waittest.Eventually(t, "a reconnect", func() bool {
+		return len(logs.All(t, reconnectedEvent)) > 0
 	})
 	stopAt := time.Now()
-	notify.send()
+	notify.Send()
 	code := <-done
 
-	assertCode(t, code, exitOK, logs)
+	rolestacktest.AssertCode(t, code, rolestack.ExitOK, logs)
 	if elapsed := time.Since(stopAt); elapsed >= natsjs.ProbeBudget {
 		t.Errorf("stop took %v, want the hanging probe cancelled within %v", elapsed, natsjs.ProbeBudget)
 	}
@@ -405,7 +408,7 @@ func TestALaterProbeNamesTheLinkAndWhatItFound(t *testing.T) {
 			},
 			want: []map[string]any{
 				{
-					"level":  levelError,
+					"level":  logtest.LevelError,
 					"link":   "feed",
 					"prefix": "_INBOX.processor",
 					"hint":   inboxPrefixHint,
@@ -427,7 +430,7 @@ func TestALaterProbeNamesTheLinkAndWhatItFound(t *testing.T) {
 			},
 			want: []map[string]any{
 				{
-					"level": levelError,
+					"level": logtest.LevelError,
 					"link":  "feed",
 					"open": []any{
 						purgeTokenStream,
@@ -452,7 +455,7 @@ func TestALaterProbeNamesTheLinkAndWhatItFound(t *testing.T) {
 			},
 			want: []map[string]any{
 				{
-					"level": levelWarn,
+					"level": logtest.LevelWarn,
 					"stage": probingStage,
 					"link":  "feed",
 					"error": "link feed: probe writes: probe scope: $SYS.REQ.USER.INFO: user info names no account",
@@ -465,23 +468,13 @@ func TestALaterProbeNamesTheLinkAndWhatItFound(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := natsSetup(t, rights.IngesterName, tt.args.url(t))
 			cfg.InboxPrefix = tt.args.inboxPrefix
-			logs := &logBuffer{}
-			_, unit := connLayer(cfg, rights.ProcessorName, newLifecycle(testLogger(logs)), testLogger(logs))
-			unit.guards = roleGuardsOf(t, rights.ProcessorName)
-			conn, err := unit.dial(t.Context())
-			if err != nil {
-				t.Fatalf("dial: %v", err)
-			}
-			unit.conn = conn
-			t.Cleanup(func() {
-				if err := conn.Close(context.WithoutCancel(t.Context())); err != nil {
-					t.Errorf("Close: %v", err)
-				}
-			})
+			logs := &logtest.Buffer{}
+			conn := natsunittest.Dial(t, cfg.connOptions(clock.System{}, logtest.Logger(logs)))
 
-			unit.guardLink(t.Context(), conn.Feed)
+			denied := natsjs.CheckDenied(t.Context(), conn.Feed, roleGuardsOf(t, rights.ProcessorName))
+			reportGuard(t, logtest.Logger(logs), denied)
 
-			if diff := cmp.Diff(tt.want, picked(logs.all(t, tt.args.event), tt.args.keys...)); diff != "" {
+			if diff := cmp.Diff(tt.want, logtest.Picked(logs.All(t, tt.args.event), tt.args.keys...)); diff != "" {
 				t.Errorf("%s lines (-want +got):\n%s", tt.args.event, diff)
 			}
 		})
@@ -509,23 +502,20 @@ func TestEveryGuardedFamilyOpenToARoleExitsWithTwo(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cluster := startDenying(t, everyLinkOpens(tt.open))
-			logs := &logBuffer{}
+			logs := &logtest.Buffer{}
 
 			code := startEnded(t, probedSetup(t, cluster.URLs()[0]), logs)
 
-			assertCode(t, code, exitConfig, logs)
+			rolestacktest.AssertCode(t, code, rolestack.ExitConfig, logs)
 		})
 	}
 }
 
-func TestAScopeReadWithoutASystemAccountNamesTheSystemAccount(t *testing.T) {
-	failure := &natsjs.WriteProbeError{
-		Link: "feed",
-		Err:  fmt.Errorf("%w: %w", natsjs.ErrProbeScope, natsjs.ErrNoSystemAccount),
+func reportGuard(t *testing.T, logger *slog.Logger, err error) {
+	t.Helper()
+	outcome, found := natsexit.GuardOutcome(err)
+	if !found {
+		return
 	}
-
-	outcome, found := natsOutcome(stageConnWriteProbe, failure)
-
-	want := []any{true, exitConfig, hintSystemAccountMissing}
-	assertDiff(t, "found, code and hint", want, []any{found, outcome.code, outcome.hint})
+	rolestack.Report(t.Context(), logger, &outcome)
 }

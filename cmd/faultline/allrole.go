@@ -6,16 +6,17 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 )
 
 const (
-	allSketchEntries = 2 << 20
-	allTombstoneTTL  = 15 * time.Second
-	allConnections   = 4
+	defaultAllSketchEntries = 2 << 20
+	defaultAllTombstoneTTL  = 15 * time.Second
+	defaultAllConnections   = 4
 )
 
 type allSetup struct {
@@ -25,6 +26,7 @@ type allSetup struct {
 	Graph     graphConfig
 	Journal   journal.Options
 	Partition partitionConfig
+	Clock     rolestack.Clock
 }
 
 func allRole() roleRecipe[allSetup] {
@@ -39,14 +41,14 @@ func allRole() roleRecipe[allSetup] {
 
 func allDefaults(lookup lookupFunc) lookupFunc {
 	return withDefaults(lookup, map[string]string{
-		envSketchEntries:   strconv.Itoa(allSketchEntries),
-		envTombstoneTTL:    allTombstoneTTL.String(),
-		envOTLPConnections: strconv.Itoa(allConnections),
+		envSketchEntries:   strconv.Itoa(defaultAllSketchEntries),
+		envTombstoneTTL:    defaultAllTombstoneTTL.String(),
+		envOTLPConnections: strconv.Itoa(defaultAllConnections),
 	})
 }
 
-func loadAll(current *process) (allSetup, error) {
-	base, baseErr := loadBase(current, rolePrefixes()...)
+func loadAll(current *process, roleClock rolestack.Clock) (allSetup, error) {
+	base, baseErr := loadBase(current, roleClock, rolePrefixes()...)
 	publish, publishErr := loadPublish(current.Lookup)
 	graph, partition, processingErr := loadProcessing(current.Lookup, allDefaults(current.Lookup), &base)
 	ingest, ingestErr := loadIngest(allDefaults(current.Lookup), base.Config.OTLPAddr)
@@ -58,32 +60,45 @@ func loadAll(current *process) (allSetup, error) {
 		Ingest:    ingest,
 		NATS:      base.NATS,
 		Graph:     graph,
-		Journal:   journalOptions(&base, &publish),
+		Journal:   journalOptions(&base, &publish, roleClock),
 		Partition: partition,
+		Clock:     roleClock,
 	}, nil
 }
 
-func allStack(setup *allSetup, life *lifecycle, logger *slog.Logger) *stack {
-	role := &stack{}
+func allStack(setup *allSetup, life *rolestack.Lifecycle, logger *slog.Logger) (*rolestack.Stack, error) {
+	role := newStack(life, setup.Clock, logger)
 	graph := &memgraph.Store{}
-	tracing, tracer := tracingLayer(&setup.Config, logger)
-	conn, conns := connLayer(&setup.NATS, rights.AllName, life, logger)
-	conn.contributions = connContributions(record.MaxRecordBytes)
-	publishing, journals := journalLayer(conns, &setup.Journal, life, logger)
-	guard, taps := directoryLayer(conns, setup.Journal.Tenant, setup.NATS.APIPrefix, life, logger)
-	ready := readiness{
-		life:   life,
-		layers: role.hooks,
+	tracing, tracer := selfTracing(&setup.Config, logger)
+	conn, conns, err := connLayer(&setup.NATS, rights.AllName, allWrites(), setup.Clock, life, logger)
+	if err != nil {
+		return nil, err
 	}
-	role.layers = []layer{
+	publishing, journals := journalLayer(conns, &setup.Journal, life, logger)
+	guard, taps := directoryLayer(conns, setup.Journal.Tenant, setup.NATS.APIPrefix, setup.Clock, life, logger)
+	ready := role.Readiness()
+	role.Layers = []rolestack.Layer{
 		tracing,
-		graphAPILayer(&setup.Config, setup.Graph.APIResponseBudget, tracer, graph, ready, setup.Config.OTLPAddr, logger),
+		graphAPILayer(
+			&setup.Config,
+			setup.Graph.APIResponseBudget,
+			tracer,
+			graph,
+			ready,
+			setup.Config.OTLPAddr,
+			setup.Clock,
+			logger,
+		),
 		conn,
-		statsLayer(role.hooks, life.Served, processorThresholds(&setup.Partition), logger),
-		observedPartition(&setup.Partition, conns, graph, life, logger),
+		role.StatsLayer(),
+		observedPartition(&setup.Partition, conns, graph, setup.Clock, life, logger),
 		guard,
 		publishing,
-		otlpLayer(&setup.Config, setup.Ingest, journals, taps, logger),
+		otlpLayer(&setup.Config, setup.Ingest, journals, taps, setup.Clock, logger),
 	}
-	return role
+	return role, nil
+}
+
+func allWrites() []natsunit.Write {
+	return append(natsunit.JournalWrites(), natsunit.PartitionWrites()...)
 }

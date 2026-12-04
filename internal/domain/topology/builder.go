@@ -1,6 +1,7 @@
 package topology
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/matcher"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/role"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
+	"github.com/DmytroLysenko1/faultline/pkg/sketch"
 	"github.com/DmytroLysenko1/faultline/pkg/stream"
 )
 
@@ -62,6 +64,10 @@ func NewBuilder(limits *Limits, startedAt time.Time, options ...Option) (*Builde
 		return nil, fmt.Errorf("%w: %w", ErrInvalidLimits, err)
 	}
 	return built, nil
+}
+
+func (l *Limits) Validate() error {
+	return errors.Join(l.matcherLimits().Validate(), l.trafficLimits().Validate(), sketch.ValidateBudget(l.SketchEntries))
 }
 
 func (l *Limits) matcherLimits() matcher.Limits {

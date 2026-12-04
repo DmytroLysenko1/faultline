@@ -367,8 +367,8 @@ func TestBoundedGivesADeadlineOnlyWhenMissing(t *testing.T) {
 		unbounded, cancel := bounded(t.Context())
 		defer cancel()
 		deadline, _ := unbounded.Deadline()
-		if got := time.Until(deadline); got != defaultBudget {
-			t.Errorf("default budget = %s, want %s", got, defaultBudget)
+		if got := time.Until(deadline); got != settleTime {
+			t.Errorf("default budget = %s, want %s", got, settleTime)
 		}
 		limited, cancelLimited := context.WithTimeout(t.Context(), time.Second)
 		defer cancelLimited()

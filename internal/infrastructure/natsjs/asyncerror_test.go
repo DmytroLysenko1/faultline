@@ -11,8 +11,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats-server/v2/server"
 
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
@@ -71,7 +72,7 @@ func TestAnAsyncErrorIsWarnedOncePerClassAndCounted(t *testing.T) {
 	address := strings.TrimPrefix(cluster.URLs()[0], "nats://")
 	options := optionsFor([]string{"nats://" + permittedUser + ":" + permittedPassword + "@" + address})
 	options.Logger = slog.New(slog.NewJSONHandler(logs, nil))
-	conn := dialURLsWith(t, options)
+	conn := natsunittest.Dial(t, options)
 
 	for range deniedPublishes {
 		if err := conn.Publish.NATS.Publish(deniedSubject, nil); err != nil {
@@ -81,21 +82,11 @@ func TestAnAsyncErrorIsWarnedOncePerClassAndCounted(t *testing.T) {
 	if err := conn.Publish.NATS.Flush(); err != nil {
 		t.Fatalf("flush: %v", err)
 	}
-	eventually(t, "every violation counted", func() bool {
+	waittest.Eventually(t, "every violation counted", func() bool {
 		return conn.Publish.AsyncErrors.Load() == deniedPublishes
 	})
 
 	if diff := cmp.Diff(1, logs.count(t, "nats.error")); diff != "" {
 		t.Errorf("nats.error lines (-want +got):\n%s", diff)
 	}
-}
-
-func dialURLsWith(t *testing.T, options *natsjs.ConnOptions) *natsjs.Conn {
-	t.Helper()
-	conn, err := natsjs.Dial(t.Context(), options)
-	if err != nil {
-		t.Fatalf("Dial: %v", err)
-	}
-	t.Cleanup(func() { closeConn(t, conn) })
-	return conn
 }

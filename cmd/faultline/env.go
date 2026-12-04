@@ -10,6 +10,9 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
 const (
@@ -24,20 +27,39 @@ var (
 	errEmpty        = errors.New("empty value, unset the variable to use the default")
 	errInvalid      = errors.New("invalid")
 	errOutOfRange   = errors.New("out of range")
-	errBelow        = errors.New("must not be below")
 	errSameAddress  = errors.New("must differ from")
 	errAddress      = errors.New("invalid address")
 	errUnknownLevel = errors.New("unknown log level")
 	errEmptyHost    = errors.New("host is empty")
 	errPort         = errors.New("port must be 1 … 65535")
 	errWhitespace   = errors.New("contains whitespace")
-	errNotDivisor   = errors.New("must divide")
-	errAbove        = errors.New("must not be above")
-	errPowerOfTwo   = errors.New("must be a power of two")
 	errRemoved      = errors.New("removed")
 )
 
 type lookupFunc func(name string) (string, bool)
+
+type fieldNames map[fielderr.Name]string
+
+func (n fieldNames) rename(name fielderr.Name) fielderr.Name {
+	env, known := n[name]
+	if !known {
+		return name
+	}
+	return fielderr.Name(env)
+}
+
+type fieldEnvError struct {
+	Text  string
+	Field *fielderr.Error
+}
+
+func (f *fieldEnvError) Error() string {
+	return f.Text
+}
+
+func (f *fieldEnvError) Unwrap() error {
+	return f.Field
+}
 
 type tlsPair struct {
 	CertFile string
@@ -76,12 +98,12 @@ func (r *envReader) size(name string, fallback, low, high int64) int64 {
 	if !set {
 		return fallback
 	}
-	parsed, err := parseSize(raw, configUnits())
+	parsed, err := size.Parse(raw, size.ConfigUnits())
 	if err != nil {
-		r.fail(name, fmt.Errorf("%w size %q (%w), want e.g. %s", errInvalid, raw, err, formatSize(fallback)))
+		r.fail(name, fmt.Errorf("%w size %q (%w), want e.g. %s", errInvalid, raw, err, size.Format(fallback)))
 		return fallback
 	}
-	return within(r, name, parsed, fallback, low, high, formatSize)
+	return within(r, name, parsed, fallback, low, high, size.Format)
 }
 
 func (r *envReader) count(name string, fallback, high int64) int {
@@ -93,7 +115,7 @@ func (r *envReader) countWithin(name string, fallback, low, high int64) int {
 	if !set {
 		return int(fallback)
 	}
-	parsed, err := parseUnsigned(raw)
+	parsed, err := size.ParseUnsigned(raw)
 	if err != nil {
 		r.fail(name, fmt.Errorf("%w integer %q (%w), want e.g. %d", errInvalid, raw, err, fallback))
 		return int(fallback)
@@ -151,46 +173,33 @@ func (r *envReader) level(name string, fallback slog.Level) slog.Level {
 	return parsed
 }
 
-func (r *envReader) notBelow(name string, value time.Duration, floorName string, floor time.Duration) {
-	if r.failed[name] || r.failed[floorName] || value >= floor {
-		return
-	}
-	r.fail(name, fmt.Errorf("%s %w %s (%s)", value, errBelow, floorName, floor))
-}
-
-func (r *envReader) atLeast(name string, value int64, need string, floor int64) {
-	if r.failed[name] || value >= floor {
-		return
-	}
-	r.fail(name, fmt.Errorf("%d %w %s (%d)", value, errBelow, need, floor))
-}
-
-func (r *envReader) divides(name string, value, whole time.Duration) {
-	if r.failed[name] || whole%value == 0 {
-		return
-	}
-	r.fail(name, fmt.Errorf("%s %w %s without a remainder", value, errNotDivisor, whole))
-}
-
-func (r *envReader) notAbove(name string, value time.Duration, ceilingName string, ceiling time.Duration) {
-	if r.failed[name] || r.failed[ceilingName] || value <= ceiling {
-		return
-	}
-	r.fail(name, fmt.Errorf("%s %w %s (%s)", value, errAbove, ceilingName, ceiling))
-}
-
-func (r *envReader) powerOfTwo(name string, value int64) {
-	if r.failed[name] || value&(value-1) == 0 {
-		return
-	}
-	r.fail(name, fmt.Errorf("%d %w", value, errPowerOfTwo))
-}
-
 func (r *envReader) valid(name string, err error) {
 	if r.failed[name] || err == nil {
 		return
 	}
 	r.fail(name, err)
+}
+
+func (r *envReader) fields(err error) {
+	names := fieldEnv()
+	for _, invalid := range fielderr.Leaves(err) {
+		r.failField(names, invalid)
+	}
+}
+
+func (r *envReader) failField(names fieldNames, invalid *fielderr.Error) {
+	name := names[invalid.Field]
+	if r.failed[name] || r.failed[names[invalid.Bound.Field]] {
+		return
+	}
+	if name != "" {
+		r.failed[name] = true
+	}
+	failure := &fieldEnvError{
+		Text:  invalid.Render(names.rename),
+		Field: invalid,
+	}
+	r.errs = append(r.errs, failure)
 }
 
 func (r *envReader) path(name string) string {
@@ -201,29 +210,15 @@ func (r *envReader) path(name string) string {
 	return raw
 }
 
-func (r *envReader) pair(certName, keyName string) tlsPair {
-	pair := tlsPair{
+func (r *envReader) tlsFiles(certName, keyName string) tlsPair {
+	return tlsPair{
 		CertFile: r.file(certName),
 		KeyFile:  r.file(keyName),
 	}
-	r.requiredWith(certName, pair.CertFile, keyName, pair.KeyFile)
-	r.requiredWith(keyName, pair.KeyFile, certName, pair.CertFile)
-	return pair
-}
-
-func (r *envReader) requiredWith(name, value, otherName, other string) {
-	if r.failed[name] || r.failed[otherName] || value != "" || other == "" {
-		return
-	}
-	r.fail(name, fmt.Errorf("%w with %s", errRequired, otherName))
-}
-
-func (r *envReader) keyPair(certName, keyName string) *tls.Certificate {
-	return r.load(certName, keyName, r.pair(certName, keyName))
 }
 
 func (r *envReader) load(certName, keyName string, pair tlsPair) *tls.Certificate {
-	if pair.CertFile == "" || r.failed[keyName] {
+	if pair.CertFile == "" || pair.KeyFile == "" {
 		return nil
 	}
 	certificate, err := tls.LoadX509KeyPair(pair.CertFile, pair.KeyFile)
@@ -285,7 +280,7 @@ func validateAddress(raw string) error {
 }
 
 func validatePort(port string) error {
-	number, err := parseUnsigned(port)
+	number, err := size.ParseUnsigned(port)
 	if err != nil || number < minPort || number > maxPort {
 		return errPort
 	}

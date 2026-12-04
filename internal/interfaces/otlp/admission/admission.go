@@ -10,7 +10,14 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 )
 
-const EntryHeapBytes = 224
+const (
+	EntryHeapBytes  = 224
+	entriesPerGrant = 2
+)
+
+func GrantsHeapBytes(grants int) int64 {
+	return EntryHeapBytes * entriesPerGrant * int64(grants)
+}
 
 var (
 	ErrShareExceeded   = errors.New("ingest token holds its share of the request slots")

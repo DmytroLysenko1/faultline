@@ -76,7 +76,7 @@ func RestoreArena(maxEntries int, r *checkpoint.Reader) (*ArenaRestore, error) {
 }
 
 func (x *ArenaRestore) budgetFits(r *checkpoint.Reader) bool {
-	if err := validateBudget(x.budget); err != nil {
+	if err := ValidateBudget(x.budget); err != nil {
 		r.Fail(fmt.Sprintf("saved sketch budget: %v", err))
 		return false
 	}

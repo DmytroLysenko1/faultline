@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,11 +18,10 @@ import (
 	faultlinev1 "github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
+	"github.com/DmytroLysenko1/faultline/pkg/porttest"
 )
 
 const (
-	network         = "tcp"
-	loopback        = "127.0.0.1:0"
 	shortTimeout    = "200ms"
 	callBudget      = 2 * time.Second
 	tinyReadLimit   = 16
@@ -141,20 +139,6 @@ func TestExportPrintsTheServedGraph(t *testing.T) {
 	}
 }
 
-func closedServer(t *testing.T) string {
-	t.Helper()
-	var config net.ListenConfig
-	probe, err := config.Listen(t.Context(), network, loopback)
-	if err != nil {
-		t.Fatalf("Listen: %v", err)
-	}
-	address := probe.Addr().String()
-	if err := probe.Close(); err != nil {
-		t.Fatalf("close probe: %v", err)
-	}
-	return "http://" + address
-}
-
 func TestFailedCallsExitWithOneAndPrintNothing(t *testing.T) {
 	tests := []struct {
 		Name string
@@ -191,7 +175,9 @@ func TestFailedCallsExitWithOneAndPrintNothing(t *testing.T) {
 		},
 		{
 			Name: "nothing listens on the port",
-			Args: closedServer,
+			Args: func(t *testing.T) string {
+				return "http://" + porttest.Free(t)
+			},
 			Want: unavailableCode,
 		},
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest"
+	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 )
 
@@ -219,9 +220,9 @@ func TestResumeDiscardsOnlyWhatTheOperatorMayLose(t *testing.T) {
 		{
 			name: "a lost lease keeps the checkpoint",
 			args: args{
-				latest: errors.Join(processing.ErrCheckpointUnusable, processing.ErrLeaseLost),
+				latest: errors.Join(processing.ErrCheckpointUnusable, ownership.ErrLeaseLost),
 			},
-			wantErr: processing.ErrLeaseLost,
+			wantErr: ownership.ErrLeaseLost,
 		},
 	}
 	for _, tt := range tests {
@@ -340,8 +341,8 @@ func TestResumeKeepsTheClassOfAStakeFailure(t *testing.T) {
 	}{
 		{
 			name:    "a lost lease",
-			args:    processing.ErrLeaseLost,
-			wantErr: processing.ErrLeaseLost,
+			args:    ownership.ErrLeaseLost,
+			wantErr: ownership.ErrLeaseLost,
 		},
 		{
 			name:    "an unavailable store",

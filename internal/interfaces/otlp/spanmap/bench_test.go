@@ -1,21 +1,15 @@
 package spanmap_test
 
 import (
-	"context"
 	"testing"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/spanmap"
 )
 
 const benchSpans = 512
-
-type discardJournal struct{}
-
-func (discardJournal) Append(context.Context, []span.Span) error { return nil }
 
 func demoTraces() ptrace.Traces {
 	traces := ptrace.NewTraces()

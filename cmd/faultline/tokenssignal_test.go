@@ -2,11 +2,9 @@ package main
 
 import (
 	"bytes"
-	"errors"
 	"os"
 	"os/exec"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -15,6 +13,9 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensrun/tokensruntest"
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
@@ -136,93 +137,18 @@ func TestASignalDuringTheCompensationNeverLeavesTheTokenLive(t *testing.T) {
 			registered, purging, purge := heldCompensation(t, proxy)
 			child := startIssue(t, proxy.URL(), capturedStdout(t))
 
-			eventually(t, "the register sent", registered.Load)
+			waittest.Eventually(t, "the register sent", registered.Load)
 			child.signal(t)
-			eventually(t, "the compensation sent", purging.Load)
+			waittest.Eventually(t, "the compensation sent", purging.Load)
 			for range tt.args - 1 {
 				child.signal(t)
 			}
 			time.Sleep(signalSettles)
 			purge.Release()
 
-			assertDiff(t, "exit, grants left and hint", tt.want, child.exit(t, cluster.URLs()[0]))
+			difftest.Assert(t, "exit, grants left and hint", tt.want, child.exit(t, cluster.URLs()[0]))
 		})
 	}
-}
-
-type stalledStdout struct {
-	writer      int
-	stdout      *os.File
-	closeReader func() error
-}
-
-func pipeDescriptors() ([]int, error) {
-	descriptors := make([]int, 2)
-	return descriptors, syscall.Pipe(descriptors)
-}
-
-func socketDescriptors() ([]int, error) {
-	descriptors, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
-	return descriptors[:], err
-}
-
-func stalledOutput(t *testing.T, open func() ([]int, error)) *stalledStdout {
-	t.Helper()
-	descriptors, err := open()
-	if err != nil {
-		t.Fatalf("open the descriptors: %v", err)
-	}
-	reader := descriptorFile(t, descriptors[0], "reader")
-	output := &stalledStdout{
-		writer:      descriptors[1],
-		stdout:      descriptorFile(t, descriptors[1], "stdout"),
-		closeReader: sync.OnceValue(reader.Close),
-	}
-	t.Cleanup(func() {
-		if err := errors.Join(output.closeReader(), output.stdout.Close()); err != nil {
-			t.Errorf("close the descriptors: %v", err)
-		}
-	})
-	fillDescriptor(t, descriptors[1])
-	return output
-}
-
-func descriptorFile(t *testing.T, descriptor int, name string) *os.File {
-	t.Helper()
-	file := os.NewFile(uintptr(descriptor), name)
-	if file == nil {
-		t.Fatalf("descriptor %d is not a valid file for %s", descriptor, name)
-	}
-	return file
-}
-
-func fillDescriptor(t *testing.T, descriptor int) {
-	t.Helper()
-	if err := syscall.SetNonblock(descriptor, true); err != nil {
-		t.Fatalf("SetNonblock: %v", err)
-	}
-	chunk := make([]byte, pipeChunk)
-	for {
-		_, err := syscall.Write(descriptor, chunk)
-		if errors.Is(err, syscall.EAGAIN) {
-			break
-		}
-		if err != nil {
-			t.Fatalf("fill the descriptor: %v", err)
-		}
-	}
-	if err := syscall.SetNonblock(descriptor, false); err != nil {
-		t.Fatalf("SetNonblock: %v", err)
-	}
-}
-
-func nonblocking(t *testing.T, descriptor int) bool {
-	t.Helper()
-	flags, _, errno := syscall.Syscall(syscall.SYS_FCNTL, uintptr(descriptor), syscall.F_GETFL, 0)
-	if errno != 0 {
-		t.Fatalf("F_GETFL: %v", errno)
-	}
-	return flags&syscall.O_NONBLOCK != 0
 }
 
 func TestASignalEndsAShowIntoAStalledPipe(t *testing.T) {
@@ -233,7 +159,7 @@ func TestASignalEndsAShowIntoAStalledPipe(t *testing.T) {
 	}{
 		{
 			name: "a pipe",
-			args: pipeDescriptors,
+			args: tokensruntest.PipeDescriptors,
 			want: issueExit{
 				Code:    exitFailure,
 				Revoked: true,
@@ -241,7 +167,7 @@ func TestASignalEndsAShowIntoAStalledPipe(t *testing.T) {
 		},
 		{
 			name: "a socket",
-			args: socketDescriptors,
+			args: tokensruntest.SocketDescriptors,
 			want: issueExit{
 				Code:    exitFailure,
 				Revoked: true,
@@ -253,15 +179,15 @@ func TestASignalEndsAShowIntoAStalledPipe(t *testing.T) {
 			cluster := startNATS(t, singleNATSNode)
 			url := cluster.URLs()[0]
 			createTokenBucket(t, url)
-			child := startIssue(t, url, stalledOutput(t, tt.args).stdout)
+			child := startIssue(t, url, tokensruntest.StalledOutput(t, tt.args).Stdout)
 
-			eventually(t, "the grant stored", func() bool {
+			waittest.Eventually(t, "the grant stored", func() bool {
 				return len(bucketGrants(t, url)) == 1
 			})
 			time.Sleep(showBlocks)
 			child.signal(t)
 
-			assertDiff(t, "exit, grants left and the revoked show", tt.want, child.exit(t, url))
+			difftest.Assert(t, "exit, grants left and the revoked show", tt.want, child.exit(t, url))
 		})
 	}
 }

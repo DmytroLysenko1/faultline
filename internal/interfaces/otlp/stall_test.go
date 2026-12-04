@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 
 	"github.com/google/go-cmp/cmp"
 	"golang.org/x/net/http2"
@@ -197,18 +198,17 @@ func (c *stallClient) finish(stream uint32, rest []byte) {
 	})
 }
 
-func (c *stallClient) await(stream uint32) (answer, bool) {
-	deadline := time.Now().Add(statusWait)
-	for time.Now().Before(deadline) {
+func (c *stallClient) await(tb testing.TB, stream uint32) answer {
+	tb.Helper()
+	var found answer
+	waittest.EventuallyEvery(tb, "a status on the stream", statusWait, releasePoll, func() bool {
 		c.lock.Lock()
-		found, answered := c.answers[stream]
-		c.lock.Unlock()
-		if answered {
-			return found, true
-		}
-		time.Sleep(releasePoll)
-	}
-	return answer{}, false
+		defer c.lock.Unlock()
+		answered, ok := c.answers[stream]
+		found = answered
+		return ok
+	})
+	return found
 }
 
 type stallServer struct {
@@ -239,14 +239,11 @@ func TestAStalledBodyLosesItsSlotWithinTheHoldLimit(t *testing.T) {
 	client := dialStalling(t, served.listener)
 	opened := time.Now()
 	client.open(t, firstStreamID, stalledBodyBytes, []byte{0})
-	stalled, answered := client.await(firstStreamID)
-	if !answered {
-		t.Fatalf("a stalled body got no status within %s", statusWait)
-	}
-	afterStall := settledStats(served.gate)
+	stalled := client.await(t, firstStreamID)
+	afterStall := settledStats(t, served.gate)
 	client.open(t, secondStreamID, 0, nil)
 	client.finish(secondStreamID, nil)
-	next, _ := client.await(secondStreamID)
+	next := client.await(t, secondStreamID)
 	type outcome struct {
 		Stalled         string
 		WithinBound     bool
@@ -279,7 +276,7 @@ func TestAStalledBodyLosesItsSlotWithinTheHoldLimit(t *testing.T) {
 		WithinBound:     stalled.at.Sub(opened) >= stallHoldLimit && stalled.at.Sub(opened) <= stallHoldLimit+stallAnswerBound,
 		InUseAfterStall: afterStall.InUse,
 		Next:            next.status,
-		Stats:           settledStats(served.gate),
+		Stats:           settledStats(t, served.gate),
 		TooSlowEvents:   withoutTime(served.logs.Events(t, eventTooSlow)),
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
@@ -330,7 +327,7 @@ func TestABodyJustBeforeTheHoldLimitIsAccepted(t *testing.T) {
 	client.open(t, firstStreamID, uint32(len(wire)), wire[:1])
 	time.Sleep(nearBodyDelay)
 	client.finish(firstStreamID, wire[1:])
-	near, _ := client.await(firstStreamID)
+	near := client.await(t, firstStreamID)
 	accepted, doomed := acceptor.counts()
 	type outcome struct {
 		Status   string
@@ -350,7 +347,7 @@ func TestABodyJustBeforeTheHoldLimitIsAccepted(t *testing.T) {
 		Status:   near.status,
 		Accepted: accepted,
 		Doomed:   doomed,
-		Stats:    settledStats(served.gate),
+		Stats:    settledStats(t, served.gate),
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("a body done %s before the hold limit, the acceptor busy %s (-want +got):\n%s",

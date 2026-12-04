@@ -18,7 +18,10 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"go.uber.org/goleak"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
 )
 
 const (
@@ -34,7 +37,7 @@ func TestMain(m *testing.M) {
 		main()
 	}
 	if os.Getenv(stackFlag) == stackSignal {
-		os.Exit(runSignalledStack())
+		os.Exit(int(runSignalledStack()))
 	}
 	goleak.VerifyTestMain(m, goleak.IgnoreAnyFunction("os/signal.loop"))
 }
@@ -150,10 +153,10 @@ func TestRealMain(t *testing.T) {
 				Limits: []int64{
 					1 << 30,
 				},
-				Stderr: "worst-case memory exceeds the budget: 1340.1 MiB > 85% of GOMEMLIMIT 1024.0 MiB " +
+				Stderr: "worst-case memory exceeds the budget: 1341.2 MiB > 85% of GOMEMLIMIT 1024.0 MiB " +
 					"(otlp requests 440.0 MiB, pairing, graph and traffic 402.1 MiB, api responses 256.0 MiB, " +
 					"feed credit and pull 88.0 MiB, records before pubAck 60.0 MiB, batch apply 27.8 MiB, " +
-					"snapshots 23.5 MiB, otlp connections 20.3 MiB, publish buffer 8.0 MiB, nats connections 7.0 MiB, " +
+					"snapshots 23.5 MiB, otlp connections 20.3 MiB, nats connections 16.1 MiB, " +
 					"checkpoint 6.2 MiB, token directory 0.8 MiB, admission tokens 0.4 MiB)\n",
 			},
 		},
@@ -163,7 +166,7 @@ func TestRealMain(t *testing.T) {
 			var stderr bytes.Buffer
 			limits := &recordedLimit{}
 			current := tt.Args
-			current.ReadCgroup = noCgroup
+			current.ReadCgroup = membudgettest.NoCgroup
 			current.SetMemoryLimit = limits.setLimit
 			current.Stderr = &stderr
 			current.Hostname = podHostname
@@ -208,27 +211,30 @@ func TestTheUsageNamesEveryCommand(t *testing.T) {
 
 type heldStop struct{}
 
-func (heldStop) start(context.Context, unitSupervisor) error {
+func (heldStop) Start(context.Context, rolestack.Supervisor) error {
 	return nil
 }
 
-func (heldStop) stop(ctx context.Context) error {
+func (heldStop) Stop(ctx context.Context) error {
 	<-ctx.Done()
 	return nil
 }
 
-func runSignalledStack() int {
-	role := &stack{
-		layers: []layer{
+func runSignalledStack() rolestack.ExitCode {
+	role := &rolestack.Stack{
+		Layers: []rolestack.Layer{
 			{
-				name:       "held",
-				unit:       heldStop{},
-				stopBudget: heldStopBudget,
+				Name:       "held",
+				Unit:       heldStop{},
+				StopBudget: heldStopBudget,
 			},
 		},
 	}
-	life := newLifecycle(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
-	return launchStack(context.Background(), signalNotify, role, life)
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	role.Life = rolestack.NewLifecycle(logger)
+	role.Clock = clock.System{}
+	role.Logger = logger
+	return rolestack.Launch(context.Background(), signalNotify, role)
 }
 
 func TestASecondSignalIsLeftToTheSystem(t *testing.T) {
@@ -244,9 +250,9 @@ func TestASecondSignalIsLeftToTheSystem(t *testing.T) {
 		t.Fatalf("start: %v", err)
 	}
 	lines := bufio.NewScanner(stderr)
-	awaitState(t, lines, stateServing)
+	awaitState(t, lines, rolestack.StateServing)
 	signalChild(t, command)
-	awaitState(t, lines, stateDraining)
+	awaitState(t, lines, rolestack.StateDraining)
 	signalChild(t, command)
 	if _, err := io.Copy(io.Discard, stderr); err != nil {
 		t.Errorf("drain stderr: %v", err)
@@ -258,7 +264,7 @@ func TestASecondSignalIsLeftToTheSystem(t *testing.T) {
 	}
 }
 
-func awaitState(t *testing.T, lines *bufio.Scanner, state lifecycleState) {
+func awaitState(t *testing.T, lines *bufio.Scanner, state rolestack.State) {
 	t.Helper()
 	want := `"state":"` + string(state) + `"`
 	for lines.Scan() {

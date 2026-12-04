@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -10,21 +9,16 @@ import (
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest"
 	faultlinev1 "github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
 
 const (
-	loopback        = "127.0.0.1:0"
 	attrServiceName = "service.name"
 	callerSpan      = 1
 	calleeSpan      = 2
-	pollInterval    = 10 * time.Millisecond
 	visibleDeadline = 20 * time.Second
 	healthPath      = "/healthz"
 )
@@ -40,23 +34,6 @@ func h2cClient(t *testing.T) *http.Client {
 	return &http.Client{
 		Transport: transport,
 	}
-}
-
-func dialOTLP(t *testing.T, address string) *grpc.ClientConn {
-	t.Helper()
-	conn, err := grpc.NewClient("passthrough:///"+address,
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		otlptest.WithTestToken(),
-	)
-	if err != nil {
-		t.Fatalf("NewClient: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := conn.Close(); err != nil {
-			t.Errorf("close client: %v", err)
-		}
-	})
-	return conn
 }
 
 func callRequest(trace uint32) ptraceotlp.ExportRequest {
@@ -91,26 +68,4 @@ func calls(t *testing.T, graphs faultlinev1connect.GraphServiceClient) uint64 {
 		total += found.GetCalls()
 	}
 	return total
-}
-
-func eventuallyLogged(t *testing.T, what string, done func() bool, logs fmt.Stringer) {
-	t.Helper()
-	deadline := time.Now().Add(visibleDeadline)
-	for !done() {
-		if time.Now().After(deadline) {
-			t.Fatalf("%s not reached within %v:\n%s", what, visibleDeadline, logs)
-		}
-		time.Sleep(pollInterval)
-	}
-}
-
-func eventually(t *testing.T, what string, done func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(visibleDeadline)
-	for !done() {
-		if time.Now().After(deadline) {
-			t.Fatalf("%s not reached within %v", what, visibleDeadline)
-		}
-		time.Sleep(pollInterval)
-	}
 }

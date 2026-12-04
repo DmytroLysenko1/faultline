@@ -24,7 +24,6 @@ const (
 	singleNode     = 1
 	threeNodes     = 3
 	connectTimeout = 2 * time.Second
-	drainTimeout   = time.Second
 	closeTimeout   = 5 * time.Second
 	reload         = 15 * time.Second
 	retryEvery     = 2 * time.Second
@@ -64,7 +63,6 @@ func dialAs(t *testing.T, cluster *natsjstest.Cluster, dir, name string) *natsjs
 		CredsFile:      filepath.Join(dir, name+credsExtension),
 		Name:           name,
 		ConnectTimeout: connectTimeout,
-		DrainTimeout:   drainTimeout,
 		Clock:          wallclock.System{},
 		InboxPrefix:    natsjs.RoleInboxPrefix(name),
 	})

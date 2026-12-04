@@ -10,6 +10,10 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/size"
+	"github.com/DmytroLysenko1/faultline/pkg/sketch"
 	"github.com/DmytroLysenko1/faultline/pkg/stream"
 )
 
@@ -330,7 +334,7 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 			},
 			Want: `TOMBSTONE_MAX: invalid integer "99999999999999999999" (value overflows int64: ` +
 				`strconv.ParseInt: parsing "99999999999999999999": value out of range), want e.g. 1000000`,
-			WantErr: errOverflow,
+			WantErr: size.ErrOverflow,
 		},
 		{
 			Name: "size without unit",
@@ -338,7 +342,7 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 				envFeedMaxBytes: "64",
 			},
 			Want:    `FEED_MAX_BYTES: invalid size "64" (unknown size unit), want e.g. 64MiB`,
-			WantErr: errUnknownUnit,
+			WantErr: size.ErrUnknownUnit,
 		},
 		{
 			Name: "size in the wrong case",
@@ -346,7 +350,7 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 				envFeedMaxBytes: "64mib",
 			},
 			Want:    `FEED_MAX_BYTES: invalid size "64mib" (unknown size unit), want e.g. 64MiB`,
-			WantErr: errUnknownUnit,
+			WantErr: size.ErrUnknownUnit,
 		},
 		{
 			Name: "size below range",
@@ -370,7 +374,7 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 				envFeedMaxBytes: "9999999999GiB",
 			},
 			Want:    `FEED_MAX_BYTES: invalid size "9999999999GiB" (value overflows int64), want e.g. 64MiB`,
-			WantErr: errOverflow,
+			WantErr: size.ErrOverflow,
 		},
 		{
 			Name: "empty value is a typo, not the default",
@@ -445,7 +449,7 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 				envTombstoneTTL: "20s",
 			},
 			Want:    "TOMBSTONE_TTL: 20s must not be below PAIRING_TTL (30s)",
-			WantErr: errBelow,
+			WantErr: fielderr.ErrBelow,
 		},
 		{
 			Name: "window that does not divide an hour",
@@ -453,7 +457,7 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 				envWindowSize: "7s",
 			},
 			Want:    "WINDOW_SIZE: 7s must divide 1h0m0s without a remainder",
-			WantErr: errNotDivisor,
+			WantErr: traffic.ErrNotDivisor,
 		},
 		{
 			Name: "window above five minutes",
@@ -504,7 +508,16 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 				envEarlyFirePeriod: "15s",
 			},
 			Want:    "EARLY_FIRE_PERIOD: 15s must not be above WINDOW_SIZE (10s)",
-			WantErr: errAbove,
+			WantErr: fielderr.ErrAbove,
+		},
+		{
+			Name: "a broken early fire period hides the idle rule it bounds",
+			Args: map[string]string{
+				envEarlyFirePeriod:  "15s",
+				envIdleAdvanceAfter: "1s",
+			},
+			Want:    "EARLY_FIRE_PERIOD: 15s must not be above WINDOW_SIZE (10s)",
+			WantErr: fielderr.ErrAbove,
 		},
 		{
 			Name: "idle pulse sooner than the early fire period",
@@ -513,7 +526,7 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 				envIdleAdvanceAfter: "1s",
 			},
 			Want:    "IDLE_ADVANCE_AFTER: 1s must not be below EARLY_FIRE_PERIOD (2s)",
-			WantErr: errBelow,
+			WantErr: fielderr.ErrBelow,
 		},
 		{
 			Name: "operations per service above 999",
@@ -537,7 +550,7 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 				envSketchEntries: "3000000",
 			},
 			Want:    "SKETCH_MAX_ENTRIES: 3000000 must be a power of two",
-			WantErr: errPowerOfTwo,
+			WantErr: sketch.ErrNotPowerOfTwo,
 		},
 		{
 			Name: "sketch arena below one Mi entries",
@@ -562,7 +575,7 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 			},
 			Want: "API_RESPONSE_BUDGET: 134217728 must not be below the worst response at the graph limits " +
 				"(257762560)",
-			WantErr: errBelow,
+			WantErr: fielderr.ErrBelow,
 		},
 		{
 			Name: "response budget above 1 GiB",
@@ -605,12 +618,49 @@ func TestLoadReportsEveryErrorAtOnce(t *testing.T) {
 	}
 }
 
+func TestLoadReportsEveryDomainRuleThatFails(t *testing.T) {
+	_, err := loadVariables(t, map[string]string{
+		envPairingTTL:        "30s",
+		envTombstoneTTL:      "20s",
+		envWindowSize:        "7s",
+		envSketchEntries:     "3000000",
+		envAPIResponseBudget: "128MiB",
+		envIdleAdvanceAfter:  "500ms",
+	})
+	want := []string{
+		"TOMBSTONE_TTL: 20s must not be below PAIRING_TTL (30s)",
+		"WINDOW_SIZE: 7s must divide 1h0m0s without a remainder",
+		"SKETCH_MAX_ENTRIES: 3000000 must be a power of two",
+		"API_RESPONSE_BUDGET: 134217728 must not be below the worst response at the graph limits (257762560)",
+		"IDLE_ADVANCE_AFTER: 500ms must not be below EARLY_FIRE_PERIOD (1s)",
+	}
+	if err == nil {
+		t.Fatal("Load accepted five broken domain rules")
+	}
+	if diff := cmp.Diff(want, strings.Split(err.Error(), "\n")); diff != "" {
+		t.Errorf("messages (-want +got):\n%s", diff)
+	}
+}
+
+func TestLoadAcceptsAnIdlePulseEqualToTheEarlyFirePeriod(t *testing.T) {
+	graph, err := loadGraph(environment(map[string]string{
+		envEarlyFirePeriod:  "2s",
+		envIdleAdvanceAfter: "2s",
+	}))
+	if err != nil {
+		t.Fatalf("loadGraph = %v, want an idle pulse equal to the early fire period accepted", err)
+	}
+	if diff := cmp.Diff(2*time.Second, graph.IdleAfter); diff != "" {
+		t.Errorf("idle after (-want +got):\n%s", diff)
+	}
+}
+
 func TestCrossCheckIsSkippedWhenAnInputFailed(t *testing.T) {
 	_, err := loadGraph(environment(map[string]string{
 		envPairingTTL:   "1h",
 		envTombstoneTTL: "5s",
 	}))
-	if errors.Is(err, errBelow) {
+	if errors.Is(err, fielderr.ErrBelow) {
 		t.Errorf("cross-check reported against an unparsed pairing ttl: %v", err)
 	}
 	if !errors.Is(err, errOutOfRange) {

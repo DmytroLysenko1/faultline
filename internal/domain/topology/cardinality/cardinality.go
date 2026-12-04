@@ -7,9 +7,15 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/handle"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
 
-var ErrInvalidLimits = errors.New("invalid cardinality limits")
+var (
+	ErrInvalidLimits  = errors.New("invalid cardinality limits")
+	ErrOutsideIDSpace = errors.New("must be positive and fit the operation id space")
+)
+
+const FieldMaxPerService fielderr.Name = "cardinality.MaxPerService"
 
 type ID int32
 
@@ -21,6 +27,16 @@ func (l Limits) fit(maxOwners int) bool {
 	return l.MaxPerService >= 1 &&
 		maxOwners >= 1 &&
 		int64(maxOwners)*int64(l.MaxPerService) <= math.MaxInt32
+}
+
+func (l Limits) Validate(maxOwners int) error {
+	if l.fit(maxOwners) {
+		return nil
+	}
+	return &fielderr.Error{
+		Field: FieldMaxPerService,
+		Err:   fmt.Errorf("%d %w of %d owners", l.MaxPerService, ErrOutsideIDSpace, maxOwners),
+	}
 }
 
 type Stats struct {
@@ -47,8 +63,8 @@ type Registry struct {
 }
 
 func NewRegistry(limits Limits, maxOwners int) (*Registry, error) {
-	if !limits.fit(maxOwners) {
-		return nil, fmt.Errorf("%w: %+v for %d owners", ErrInvalidLimits, limits, maxOwners)
+	if err := limits.Validate(maxOwners); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidLimits, err)
 	}
 	return &Registry{
 		index:  make(map[key]ID),

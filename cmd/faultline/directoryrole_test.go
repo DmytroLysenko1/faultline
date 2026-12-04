@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go/jetstream"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/grpc"
@@ -12,10 +13,16 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
@@ -30,44 +37,53 @@ const (
 func TestIngesterWaitsForTheTokenBucket(t *testing.T) {
 	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
-	logs := &logBuffer{}
+	logs := &logtest.Buffer{}
 	setup, api, _ := ingesterOn(t, cluster.URLs())
 	notify, done, life := launchIngester(t, setup, logs)
-	eventually(t, "waiting for the tokens", lineWith(t, logs, eventState, "state", string(stateWaitingTokens)))
-	assertDiff(t, "health and readiness while waiting", []int{http.StatusOK, http.StatusServiceUnavailable}, []int{
+	waittest.Eventually(
+		t,
+		"waiting for the tokens",
+		logtest.LineWith(t, logs, rolestack.EventState, "state", string(rolestack.StateWaitingTokens)),
+	)
+	difftest.Assert(t, "health and readiness while waiting", []int{http.StatusOK, http.StatusServiceUnavailable}, []int{
 		statusOf(t, api, healthPath),
 		statusOf(t, api, readyPath),
 	})
 
 	createTokenBucket(t, cluster.URLs()...)
-	eventually(t, "serving", life.Served)
-	notify.send()
+	waittest.Eventually(t, "serving", life.Served)
+	notify.Send()
 
-	assertCode(t, <-done, exitOK, logs)
+	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
 	want := []string{
-		"starting", "connecting", "waiting_tokens", "serving", "draining", timelineFinalStats, "stopped",
+		"starting", "connecting", "waiting_tokens", "serving", "draining", rolestacktest.TimelineFinalStats, "stopped",
 	}
-	assertDiff(t, "timeline", want, logs.timeline(t))
-	waited, _ := lo.Find(logs.all(t, eventState), func(record map[string]any) bool {
-		return record["state"] == string(stateWaitingTokens)
+	difftest.Assert(t, "timeline", want, rolestacktest.Timeline(t, logs))
+	waited, _ := lo.Find(logs.All(t, rolestack.EventState), func(record map[string]any) bool {
+		return record["state"] == string(rolestack.StateWaitingTokens)
 	})
-	assertDiff(t, "wait reason", reasonBucketMissing, waited["reason"])
-	assertDiff(t, "warned once", 1, len(logs.all(t, eventTokenWaitPrefix+reasonBucketMissing)))
+	difftest.Assert(t, "wait reason", string(tokensunit.ReasonBucketMissing), waited["reason"])
+	warnings := logs.All(t, tokensunit.EventTokenWaitPrefix+string(tokensunit.ReasonBucketMissing))
+	difftest.Assert(t, "warned once", 1, len(warnings))
 }
 
 func TestASignalWhileWaitingForTheTokenBucketExitsZero(t *testing.T) {
 	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
-	logs := &logBuffer{}
+	logs := &logtest.Buffer{}
 	setup, _, _ := ingesterOn(t, cluster.URLs())
 	notify, done, _ := launchIngester(t, setup, logs)
-	eventually(t, "waiting for the tokens", lineWith(t, logs, eventState, "state", string(stateWaitingTokens)))
+	waittest.Eventually(
+		t,
+		"waiting for the tokens",
+		logtest.LineWith(t, logs, rolestack.EventState, "state", string(rolestack.StateWaitingTokens)),
+	)
 
-	notify.send()
+	notify.Send()
 
-	assertCode(t, <-done, exitOK, logs)
-	assertDiff(t, "canceled stage", stageAwaitTokens, logs.event(t, eventStartCanceled)["stage"])
-	assertNoLine(t, logs, eventLayerStopFailed)
+	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
+	difftest.Assert(t, "canceled stage", tokensunit.StageAwaitTokens, logs.Event(t, rolestack.EventStartCanceled)["stage"])
+	logtest.AssertNoLine(t, logs, rolestack.EventLayerStopFailed)
 }
 
 func TestIngesterExitsOnABucketThatInjectsGrants(t *testing.T) {
@@ -75,43 +91,41 @@ func TestIngesterExitsOnABucketThatInjectsGrants(t *testing.T) {
 	ensureStreams(t, cluster.URLs()...)
 	createTokenBucket(t, cluster.URLs()...)
 	driftTokenBucket(t, cluster.URLs()[0])
-	logs := &logBuffer{}
+	logs := &logtest.Buffer{}
 	setup, _, _ := ingesterOn(t, cluster.URLs())
 	_, done, _ := launchIngester(t, setup, logs)
 
 	select {
 	case code := <-done:
-		assertCode(t, code, exitFailure, logs)
+		rolestacktest.AssertCode(t, code, rolestack.ExitFailure, logs)
 	case <-time.After(driftExitWithin):
 		t.Fatalf("the ingester kept waiting %s on a bucket that injects grants", driftExitWithin)
 	}
-	failed := logs.event(t, eventStartFailed)
-	assertDiff(t, "failed stage and hint", []any{stageAwaitTokens, hintBucketDrift}, []any{failed["stage"], failed["hint"]})
+	failed := logs.Event(t, rolestack.EventStartFailed)
+	difftest.Assert(
+		t,
+		"failed stage and hint",
+		[]any{tokensunit.StageAwaitTokens, tokens.Hint(tokens.ErrBucketDrift)},
+		[]any{failed["stage"], failed["hint"]},
+	)
 }
 
 func driftTokenBucket(t *testing.T, url string) {
 	t.Helper()
-	js := natsjstest.JetStream(t, url)
-	stream, err := js.Stream(t.Context(), tokenStream)
-	if err != nil {
-		t.Fatalf("Stream: %v", err)
-	}
-	config := stream.CachedInfo().Config
-	config.MaxAge = driftedMaxAge
-	if _, err := js.UpdateStream(t.Context(), config); err != nil {
-		t.Fatalf("UpdateStream: %v", err)
-	}
+	natsjstest.EditStream(t, url, tokenStream, func(config *jetstream.StreamConfig) {
+		config.MaxAge = driftedMaxAge
+	})
 }
 
 func TestOnlyAGrantedTokenIsAcceptedByTheIngester(t *testing.T) {
 	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
-	logs := &logBuffer{}
+	logs := &logtest.Buffer{}
 	setup, _, otlpAddress := ingesterOn(t, cluster.URLs())
 	setup.Journal.Tenant = shopTenant
 	grantToken(t, tokenWith(defaultTenantTokenID), defaultTenant, cluster.URLs()...)
 	notify, done, life := serveIngester(t, setup, logs)
-	eventually(t, "serving", life.Served)
+	waittest.Eventually(t, "serving", life.Served)
 
 	got := []codes.Code{
 		exportOnce(t, otlpAddress, otlptest.WithTestToken()),
@@ -120,23 +134,23 @@ func TestOnlyAGrantedTokenIsAcceptedByTheIngester(t *testing.T) {
 		exportOnce(t, otlpAddress, otlptest.WithToken(tokenWith(defaultTenantTokenID))),
 	}
 
-	notify.send()
-	assertCode(t, <-done, exitOK, logs)
+	notify.Send()
+	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
 	want := []codes.Code{
 		codes.OK,
 		codes.Unauthenticated,
 		codes.Unauthenticated,
 		codes.Unauthenticated,
 	}
-	assertDiff(t, "granted, missing, unknown, another tenant", want, got)
-	final := logs.all(t, eventPipelineStats)
+	difftest.Assert(t, "granted, missing, unknown, another tenant", want, got)
+	final := logs.All(t, rolestack.EventPipelineStats)
 	auth, found := final[len(final)-1]["auth"].(map[string]any)
 	if !found {
 		t.Fatalf("the final pipeline.stats has no auth group: %v", final[len(final)-1])
 	}
 	rejected, _ := auth["rejected"].(map[string]any)
 	grants, _ := auth["tokens"].(map[string]any)
-	assertDiff(t, "accepted, missing, unknown, tenant and grants", []any{
+	difftest.Assert(t, "accepted, missing, unknown, tenant and grants", []any{
 		float64(1),
 		float64(1),
 		float64(1),

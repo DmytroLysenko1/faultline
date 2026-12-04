@@ -11,7 +11,13 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
 )
 
@@ -56,10 +62,10 @@ func subjectOf(certificate *tls.Certificate) string {
 
 func loadIngestingRole(command string, values map[string]string) error {
 	if command == commandAll {
-		_, err := loadAll(processOf(values))
+		_, err := loadAll(processOf(values), clock.System{})
 		return err
 	}
-	_, err := loadIngester(processOf(values))
+	_, err := loadIngester(processOf(values), clock.System{})
 	return err
 }
 
@@ -174,7 +180,7 @@ func TestALoopbackLiteralOrATLSPairListensWithoutRefusal(t *testing.T) {
 			if err != nil {
 				t.Fatalf("loadIngest(%q) = %v, want no error", tt.args.address, err)
 			}
-			assertDiff(t, "certificate subject", tt.want, subjectOf(got.Certificate))
+			difftest.Assert(t, "certificate subject", tt.want, subjectOf(got.Certificate))
 		})
 	}
 }
@@ -183,7 +189,7 @@ func TestTheProcessorTakesAnyOTLPAddressWithoutTLS(t *testing.T) {
 	values := processorEnvironment(t, map[string]string{
 		envOTLPAddr: anyAddress,
 	})
-	if _, err := loadProcessor(processOf(values)); err != nil {
+	if _, err := loadProcessor(processOf(values), clock.System{}); err != nil {
 		t.Fatalf("loadProcessor = %v, want no error", err)
 	}
 }
@@ -233,17 +239,14 @@ func TestHalfATLSPairExitsWithTwo(t *testing.T) {
 	}
 }
 
-func startTLSLayer(t *testing.T, address string, limits ingestConfig) (*layer, layerSupervisor) {
+func startTLSLayer(t *testing.T, address string, limits ingestConfig) (*rolestack.Layer, *rolestacktest.Running) {
 	t.Helper()
-	logs := &logBuffer{}
+	logs := &logtest.Buffer{}
 	current := otlpLayer(&Config{
 		OTLPAddr: address,
-	}, limits, acceptingJournal(t), admittingTaps(), testLogger(logs))
-	view := newLayerSupervisor(t, logs, &current)
-	if err := current.unit.start(t.Context(), view); err != nil {
-		t.Fatalf("start: %v", err)
-	}
-	return &current, view
+	}, limits, acceptingJournal(t), otlptest.AdmittingSource(t), clock.System{}, logtest.Logger(logs))
+	running := rolestacktest.Run(t, logs, current)
+	return &current, running
 }
 
 func dialTLSOTLP(t *testing.T, address string, pool *x509.CertPool) *grpc.ClientConn {
@@ -274,11 +277,11 @@ func exportedOver(t *testing.T, conn *grpc.ClientConn) bool {
 
 func answersOverRawTLS(t *testing.T, address string, config *tls.Config) bool {
 	t.Helper()
-	conn := tls.Client(dialRawOTLP(t, address), config)
+	conn := tls.Client(otlptest.DialRaw(t, address), config)
 	if err := conn.HandshakeContext(t.Context()); err != nil {
 		return false
 	}
-	return answers(t, conn)
+	return otlptest.Answers(t, conn)
 }
 
 func rawTLSConfig(pool *x509.CertPool, highest uint16, protocols []string) *tls.Config {
@@ -293,10 +296,10 @@ func rawTLSConfig(pool *x509.CertPool, highest uint16, protocols []string) *tls.
 
 func TestTLSRefusesPlaintextAndTLS12AndNoALPN(t *testing.T) {
 	authority, certificate := loadedOTLPCertificate(t)
-	address := localAddress(t)
+	address := porttest.Free(t)
 	limits := testIngest()
 	limits.Certificate = certificate
-	current, view := startTLSLayer(t, address, limits)
+	_, view := startTLSLayer(t, address, limits)
 	pool := authority.Pool()
 	h2 := []string{"h2"}
 	tests := []struct {
@@ -321,7 +324,7 @@ func TestTLSRefusesPlaintextAndTLS12AndNoALPN(t *testing.T) {
 		{
 			name: "a plaintext gRPC client is refused",
 			args: func() bool {
-				return exportedOver(t, dialOTLP(t, address))
+				return exportedOver(t, otlptest.Dial(t, address))
 			},
 			want: false,
 		},
@@ -342,17 +345,15 @@ func TestTLSRefusesPlaintextAndTLS12AndNoALPN(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assertDiff(t, "served", tt.want, tt.args())
+			difftest.Assert(t, "served", tt.want, tt.args())
 		})
 	}
-	if err := stopLayer(t, current, view); err != nil {
-		t.Errorf("stop = %v, want nil", err)
-	}
+	difftest.Assert(t, "stop code", rolestack.ExitOK, view.Stop())
 }
 
 func TestMarksHoldUnderTLS(t *testing.T) {
 	authority, certificate := loadedOTLPCertificate(t)
-	address := localAddress(t)
+	address := porttest.Free(t)
 	limits := testIngest()
 	limits.MaxConnections = 1
 	limits.Certificate = certificate
@@ -366,16 +367,14 @@ func TestMarksHoldUnderTLS(t *testing.T) {
 		Exported       bool
 		Refused        any
 	}
-	newcomerClosed := closedByThePeer(t, dialRawOTLP(t, address))
+	newcomerClosed := otlptest.ClosedByThePeer(t, otlptest.DialRaw(t, address))
 	got := want{
 		NewcomerClosed: newcomerClosed,
 		Exported:       exportedOver(t, client),
-		Refused:        groupNamed(t, current.statsGroups(t.Context()), "connections")["refused"],
+		Refused:        otlptest.Group(t, current.StatsGroups(t.Context()), "connections")["refused"],
 	}
-	if err := stopLayer(t, current, view); err != nil {
-		t.Errorf("stop = %v, want nil", err)
-	}
-	assertDiff(t, "a newcomer next to the only authenticated TLS connection", want{
+	difftest.Assert(t, "stop code", rolestack.ExitOK, view.Stop())
+	difftest.Assert(t, "a newcomer next to the only authenticated TLS connection", want{
 		NewcomerClosed: true,
 		Exported:       true,
 		Refused:        uint64(1),

@@ -13,6 +13,8 @@ import (
 	faultlinev1 "github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 )
 
 const tooSmallResponseBudget = 1
@@ -28,8 +30,8 @@ func TestTheAPIServesWithinTheConfiguredResponseBudget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("memgraph.New: %v", err)
 	}
-	logger := testLogger(&logBuffer{})
-	routes := graphRoutes(store, readiness{}, tooSmallResponseBudget, logger)
+	logger := logtest.Logger(&logtest.Buffer{})
+	routes := graphRoutes(store, tooSmallResponseBudget, clock.System{}, logger)
 	handler, err := routes(noop.NewTracerProvider())
 	if err != nil {
 		t.Fatalf("graphRoutes: %v", err)

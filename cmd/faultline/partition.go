@@ -10,12 +10,13 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
-	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/streamwait"
 )
 
 const (
@@ -46,8 +47,8 @@ var (
 )
 
 type severableConns interface {
-	conns() *natsjs.Conn
-	sever(ctx context.Context) error
+	Conn() *natsjs.Conn
+	Sever(ctx context.Context) error
 }
 
 type restoreStep struct {
@@ -59,14 +60,14 @@ type partitionUnit struct {
 	config         *partitionConfig
 	source         severableConns
 	graph          *memgraph.Store
-	phases         phaseLog
+	phases         rolestack.PhaseLog
 	logger         *slog.Logger
-	clock          wallClock
-	runtime        wallClock
+	clock          rolestack.Clock
+	runtime        rolestack.Clock
 	label          string
 	stopped        chan struct{}
 	closeStopped   func()
-	sup            unitSupervisor
+	sup            rolestack.Supervisor
 	lease          *lease.Lease
 	store          *checkpoint.Store
 	resumed        processing.Resumed
@@ -87,20 +88,22 @@ func partitionLayer(
 	cfg *partitionConfig,
 	source severableConns,
 	graph *memgraph.Store,
-	phases phaseLog,
+	clock rolestack.Clock,
+	phases rolestack.PhaseLog,
 	logger *slog.Logger,
-) (layer, *partitionUnit) {
-	part := newPartitionUnit(cfg, source, graph, phases, logger)
-	return layer{
-		name: part.label,
-		unit: part,
-		components: []string{
+) (rolestack.Layer, *partitionUnit) {
+	part := newPartitionUnit(cfg, source, graph, clock, phases, logger)
+	return rolestack.Layer{
+		Name: part.label,
+		Unit: part,
+		Components: []string{
 			part.component(partitionLease),
 			part.component(partitionPipeline),
 			part.component(partitionCheckpoint),
 		},
-		stopBudget: partitionStopBudget,
-		ready:      part.ready,
+		StopBudget: partitionStopBudget,
+		Ready:      part.ready,
+		Rules:      restoreRules(),
 	}, part
 }
 
@@ -108,7 +111,8 @@ func newPartitionUnit(
 	cfg *partitionConfig,
 	source severableConns,
 	graph *memgraph.Store,
-	phases phaseLog,
+	clock rolestack.Clock,
+	phases rolestack.PhaseLog,
 	logger *slog.Logger,
 ) *partitionUnit {
 	stopped := make(chan struct{})
@@ -118,8 +122,8 @@ func newPartitionUnit(
 		graph:   graph,
 		phases:  phases,
 		logger:  logger,
-		clock:   clock.System{},
-		runtime: clock.System{},
+		clock:   clock,
+		runtime: clock,
 		label:   partitionLabel(cfg.Partition),
 		stopped: stopped,
 		closeStopped: sync.OnceFunc(func() {
@@ -135,15 +139,15 @@ func (u *partitionUnit) component(part string) string {
 	return u.label + "/" + part
 }
 
-func (u *partitionUnit) start(ctx context.Context, sup unitSupervisor) error {
+func (u *partitionUnit) Start(ctx context.Context, sup rolestack.Supervisor) error {
 	u.sup = sup
 	if err := u.acquire(ctx); err != nil {
 		return err
 	}
 	if err := u.awaitProvisioned(ctx); err != nil {
-		return &stageError{
-			stage: u.component(stepVerifyTopology),
-			err:   err,
+		return &rolestack.StageError{
+			Stage: u.component(stepVerifyTopology),
+			Err:   err,
 		}
 	}
 	if err := u.restore(ctx); err != nil {
@@ -154,18 +158,18 @@ func (u *partitionUnit) start(ctx context.Context, sup unitSupervisor) error {
 }
 
 func (u *partitionUnit) acquire(ctx context.Context) error {
-	u.phases.transition(stateWaitingLease, reasonAcquiring)
+	u.phases.Transition(rolestack.StateWaitingLease, rolestack.ReasonAcquiring)
 	held, err := u.awaitLease(ctx)
 	if err != nil {
-		return &stageError{
-			stage: u.component(stepAcquire),
-			err:   err,
+		return &rolestack.StageError{
+			Stage: u.component(stepAcquire),
+			Err:   err,
 		}
 	}
 	renewCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	u.lease = held
 	u.cancelRenew = cancel
-	u.sup.spawn(u.component(partitionLease), func() error {
+	u.sup.Spawn(u.component(partitionLease), func() error {
 		return held.Run(renewCtx)
 	})
 	return nil
@@ -173,7 +177,7 @@ func (u *partitionUnit) acquire(ctx context.Context) error {
 
 func (u *partitionUnit) awaitLease(ctx context.Context) (*lease.Lease, error) {
 	wait := newLeaseWait(u.clock.Now(), u.label)
-	streams := newStreamWait(provisionHint)
+	streams := rolestack.NewStreamWait(streamwait.Hint)
 	for {
 		held, err := u.acquireOnce(ctx)
 		waiting, err := u.waitedFor(ctx, wait, streams, err)
@@ -183,47 +187,53 @@ func (u *partitionUnit) awaitLease(ctx context.Context) (*lease.Lease, error) {
 	}
 }
 
-func (u *partitionUnit) waitedFor(ctx context.Context, leases *leaseWait, streams *streamWait, err error) (bool, error) {
-	if notProvisioned(err) {
-		return true, waited(ctx, streamWaits(u.phases, u.logger, u.clock), streams, natsjs.Verification{}, err)
+func (u *partitionUnit) waitedFor(
+	ctx context.Context,
+	leases *leaseWait,
+	streams *rolestack.StreamWait,
+	err error,
+) (bool, error) {
+	if streamwait.NotProvisioned(err) {
+		return true, streamwait.Waited(ctx, streamwait.Waits(u.phases, u.logger, u.clock), streams, natsjs.Verification{}, err)
 	}
 	if !errors.Is(err, errLeaseWaiting) {
 		return false, err
 	}
 	leases.attempted(err)
-	leases.remind(ctx, u.logger, u.clock.Now())
+	leases.Remind(ctx, u.logger, u.clock.Now())
 	return true, nil
 }
 
 func (u *partitionUnit) claim(ctx context.Context) (*lease.Lease, error) {
 	options := leaseOptions(u.config, u.logger)
 	options.Clock = u.runtime
-	held, notes, err := lease.Acquire(ctx, u.source.conns(), options)
-	warnDrifts(ctx, u.logger, eventStreamNotes, notes)
+	held, notes, err := lease.Acquire(ctx, u.source.Conn(), options)
+	streamwait.LogDrifts(ctx, u.logger, streamwait.EventStreamNotes, notes)
 	return held, err
 }
 
 func (u *partitionUnit) awaitProvisioned(ctx context.Context) error {
-	waits := streamWaits(u.phases, u.logger, u.clock)
-	return awaitVerified(ctx, waits, newStreamWait(provisionHint), u.verifyProvisioned)
+	waits := streamwait.Waits(u.phases, u.logger, u.clock)
+	return streamwait.Await(ctx, waits, rolestack.NewStreamWait(streamwait.Hint), u.verifyProvisioned)
 }
 
 func (u *partitionUnit) verifyProvisioned(ctx context.Context) (natsjs.Verification, error) {
-	verified, err := verifyWithin(ctx, u.source.conns(), u.config.Streams)
+	verified, err := streamwait.Verify(ctx, u.source.Conn(), u.config.Streams)
 	if err != nil {
 		return verified, err
 	}
-	openCtx, cancel := context.WithTimeout(ctx, verifyBudget)
-	defer cancel()
 	options := u.storeOptions()
-	store, notes, err := checkpoint.Open(openCtx, u.source.conns(), u.lease, options)
-	u.store = store
-	warnDrifts(ctx, u.logger, eventStreamNotes, notes)
+	err = streamwait.Bounded(ctx, func(openCtx context.Context) error {
+		store, notes, err := checkpoint.Open(openCtx, u.source.Conn(), u.lease, options)
+		u.store = store
+		streamwait.LogDrifts(ctx, u.logger, streamwait.EventStreamNotes, notes)
+		return err
+	})
 	return verified, err
 }
 
 func (u *partitionUnit) acquireOnce(ctx context.Context) (*lease.Lease, error) {
-	attemptCtx, cancel := context.WithTimeout(ctx, waitReportPeriod)
+	attemptCtx, cancel := context.WithTimeout(ctx, rolestack.WaitReportPeriod)
 	defer cancel()
 	held, err := u.claim(attemptCtx)
 	if err != nil && ctx.Err() == nil && attemptCtx.Err() != nil {
@@ -233,7 +243,7 @@ func (u *partitionUnit) acquireOnce(ctx context.Context) (*lease.Lease, error) {
 }
 
 type leaseWait struct {
-	reminder
+	rolestack.Reminder
 	partition string
 	holder    string
 	lastError error
@@ -243,12 +253,12 @@ func newLeaseWait(now time.Time, partition string) *leaseWait {
 	wait := &leaseWait{
 		partition: partition,
 	}
-	wait.reminder = reminder{
-		state:  stateWaitingLease,
-		level:  slog.LevelInfo,
-		began:  now,
-		next:   now.Add(waitReportPeriod),
-		detail: wait.details,
+	wait.Reminder = rolestack.Reminder{
+		State:  rolestack.StateWaitingLease,
+		Level:  slog.LevelInfo,
+		Began:  now,
+		Next:   now.Add(rolestack.WaitReportPeriod),
+		Detail: wait.details,
 	}
 	return wait
 }
@@ -256,10 +266,10 @@ func newLeaseWait(now time.Time, partition string) *leaseWait {
 func (w *leaseWait) attempted(err error) {
 	held, found := errors.AsType[*lease.HeldError](err)
 	if found {
-		w.level, w.holder, w.lastError = slog.LevelInfo, held.Holder, nil
+		w.Level, w.holder, w.lastError = slog.LevelInfo, held.Holder, nil
 		return
 	}
-	w.level, w.holder, w.lastError = slog.LevelWarn, "", err
+	w.Level, w.holder, w.lastError = slog.LevelWarn, "", err
 }
 
 func (w *leaseWait) details() []any {
@@ -270,7 +280,7 @@ func (w *leaseWait) details() []any {
 }
 
 func (u *partitionUnit) restore(ctx context.Context) error {
-	u.phases.transition(stateRestoring, reasonLeaseAcquired)
+	u.phases.Transition(rolestack.StateRestoring, rolestack.ReasonLeaseAcquired)
 	restoreCtx, cancel := context.WithTimeoutCause(ctx, u.config.RestoreBudget, errRestoreTimeout)
 	defer cancel()
 	err := u.runRestore(restoreCtx)
@@ -308,9 +318,9 @@ func restoreSteps() []restoreStep {
 func (u *partitionUnit) runRestore(ctx context.Context) error {
 	for _, step := range restoreSteps() {
 		if err := step.run(u, ctx); err != nil {
-			return &stageError{
-				stage: u.component(step.name),
-				err:   err,
+			return &rolestack.StageError{
+				Stage: u.component(step.name),
+				Err:   err,
 			}
 		}
 	}
@@ -352,7 +362,7 @@ func (u *partitionUnit) openFeed(ctx context.Context) error {
 		ReceivedAt: staked.ReceivedAt,
 		Created:    staked.Created,
 	}
-	opened, err := feed.Open(ctx, u.source.conns(), u.lease, start, u.readOptions())
+	opened, err := feed.Open(ctx, u.source.Conn(), u.lease, start, u.readOptions())
 	u.feed = opened
 	return err
 }
@@ -378,10 +388,10 @@ func (u *partitionUnit) serve(ctx context.Context) {
 	catchUpCtx, cancelCatchUp := context.WithCancel(context.WithoutCancel(ctx))
 	u.cancelPipeline = cancelPipeline
 	u.cancelCatchUp = cancelCatchUp
-	u.sup.spawn(u.component(partitionPipeline), func() error {
+	u.sup.Spawn(u.component(partitionPipeline), func() error {
 		return u.pipeline.Run(pipelineCtx)
 	})
-	u.sup.spawn(u.component(partitionCheckpoint), u.watch)
+	u.sup.Spawn(u.component(partitionCheckpoint), u.watch)
 	began := u.clock.Now()
 	u.catchUp.Go(func() {
 		u.awaitCatchUp(catchUpCtx, began)

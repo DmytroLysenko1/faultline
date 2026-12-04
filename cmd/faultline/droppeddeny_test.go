@@ -13,7 +13,11 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 )
 
 const (
@@ -61,8 +65,8 @@ func roleGuardsOf(t *testing.T, name string) func(natsjs.ProbeScope) []natsjs.Pr
 	return guards
 }
 
-func denyEntries(user rights.User) []denyEntry {
-	return slices.Concat(publishDenied(user.PublishDeny...), subscribeDenied(user.SubscribeDeny...))
+func denyEntries(granted natsjstest.Rights) []denyEntry {
+	return slices.Concat(publishDenied(granted.PublishDeny...), subscribeDenied(granted.SubscribeDeny...))
 }
 
 func coveredByOther(entries []denyEntry) []denyEntry {
@@ -102,18 +106,7 @@ func dialAs(t *testing.T, cluster *natsjstest.Cluster, user, instance string) *n
 	t.Helper()
 	setup := natsSetup(t, user, cluster.URLs()...)
 	setup.Instance = instance
-	conn, err := natsjs.Dial(t.Context(), setup.connOptions(nil))
-	if err != nil {
-		t.Fatalf("dial %s: %v", instance, err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), closeWithin)
-		defer cancel()
-		if err := conn.Close(ctx); err != nil {
-			t.Errorf("close: %v", err)
-		}
-	})
-	return conn
+	return natsunittest.Dial(t, setup.connOptions(clock.System{}, nil))
 }
 
 func probed(t *testing.T, link *natsjs.Link, guards func(natsjs.ProbeScope) []natsjs.ProbeTarget) natsjs.WriteProbe {
@@ -224,8 +217,8 @@ func TestEveryUsersGuardsCatchEachDroppedDeny(t *testing.T) {
 			cluster := natsjstest.Start(t, clusterNodes, natsjstest.WithAuth(natsjstest.NamedAuth{
 				RightsOf: droppingRights,
 			}))
-			user, _ := rights.Lookup(tt.args.user)
-			entries := denyEntries(user)
+			granted, _ := rightstest.Of(tt.args.user)
+			entries := denyEntries(granted)
 			instance := tt.args.user + instanceSuffix
 			clean := dialAs(t, cluster, tt.args.user, instance).Control
 
@@ -244,7 +237,7 @@ func TestEveryUsersGuardsCatchEachDroppedDeny(t *testing.T) {
 				}
 			}
 
-			assertDiff(t, "pair", droppedDeny{
+			difftest.Assert(t, "pair", droppedDeny{
 				User:    instance + linkSeparator + controlLink,
 				Covered: tt.want.covered,
 				Silent:  tt.want.silent,

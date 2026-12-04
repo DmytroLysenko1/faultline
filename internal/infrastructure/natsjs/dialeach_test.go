@@ -15,6 +15,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
 )
 
@@ -166,7 +167,7 @@ func TestDialEachStopsOnCancel(t *testing.T) {
 	silent := natsjstest.SilentEndpoint(t)
 	options := optionsFor([]string{silent.URL, silent.URL, silent.URL})
 	ctx, cancel := context.WithCancel(t.Context())
-	stop := time.AfterFunc(drainTimeout, cancel)
+	stop := time.AfterFunc(dialDeadline, cancel)
 	defer stop.Stop()
 	started := time.Now()
 
@@ -176,13 +177,17 @@ func TestDialEachStopsOnCancel(t *testing.T) {
 		t.Fatalf("DialEach = %v, %v; want the cancel and no failures", failures, err)
 	}
 	if took := time.Since(started); took > connectTimeout {
-		t.Errorf("DialEach returned %s after a cancel at %s", took, drainTimeout)
+		t.Errorf("DialEach returned %s after a cancel at %s", took, dialDeadline)
 	}
 }
 
 func TestDialEachRefusesOptionsItCannotKeep(t *testing.T) {
 	if _, err := natsjs.DialEach(t.Context(), nil); !errors.Is(err, natsjs.ErrInvalidConnOptions) {
 		t.Errorf("DialEach(nil) = %v, want ErrInvalidConnOptions", err)
+	}
+	_, err := natsjs.DialEach(t.Context(), optionsFor([]string{remoteURL}))
+	if !errors.Is(err, natsjs.ErrInvalidConnOptions) || !errors.Is(err, netaddr.ErrNotLoopback) {
+		t.Errorf("DialEach over plaintext off loopback = %v, want ErrInvalidConnOptions and ErrNotLoopback", err)
 	}
 }
 

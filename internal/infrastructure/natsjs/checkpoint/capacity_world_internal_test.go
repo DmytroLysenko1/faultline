@@ -14,6 +14,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 )
@@ -404,7 +405,11 @@ func TestASpaceSweepEndsAtAForeignOrLaterPointerAndRemovesNothing(t *testing.T) 
 		args    uint64
 		wantErr error
 	}{
-		{name: "a later epoch holds the pointer", args: testEpoch + 1, wantErr: processing.ErrLeaseLost},
+		{
+			name:    "a later epoch holds the pointer",
+			args:    testEpoch + 1,
+			wantErr: ownership.ErrLeaseLost,
+		},
 		{name: "an earlier epoch wrote the pointer", args: testEpoch - 1, wantErr: processing.ErrCheckpointRefused},
 	}
 	for _, tt := range tests {

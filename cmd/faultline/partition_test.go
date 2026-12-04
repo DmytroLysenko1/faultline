@@ -15,6 +15,8 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
@@ -23,8 +25,16 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/provision"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/streamwait"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
@@ -42,16 +52,17 @@ const (
 	shortRestoreBudget  = 2 * time.Second
 	finalOnlyInterval   = time.Minute
 	abandonedStopBudget = time.Second
+	stageServing        = "serving"
 )
 
 type partitionRun struct {
-	logs  *logBuffer
-	life  *lifecycle
+	logs  *logtest.Buffer
+	life  *rolestack.Lifecycle
 	graph *memgraph.Store
-	role  *stack
+	role  *rolestack.Stack
 	unit  *partitionUnit
-	sig   *fakeNotify
-	done  <-chan int
+	sig   *signaltest.Notify
+	done  <-chan rolestack.ExitCode
 }
 
 func testPartitionConfig(t *testing.T) *partitionConfig {
@@ -71,8 +82,9 @@ func testPartitionConfig(t *testing.T) *partitionConfig {
 
 func provisionPartition(t *testing.T, cfg *partitionConfig, urls ...string) {
 	t.Helper()
-	if err := provisionOver(t.Context(), dialTest(t, urls...), cfg, slog.New(slog.DiscardHandler)); err != nil {
-		t.Fatalf("provision: %v", err)
+	config := provisionConfig(natsSetup(t, rights.ProvisionerName, urls...), cfg, clock.System{}, slog.New(slog.DiscardHandler))
+	if code, err := provision.Run(t.Context(), config); code != rolestack.ExitOK || err != nil {
+		t.Fatalf("provision = %d, %v; want %d", code, err, rolestack.ExitOK)
 	}
 }
 
@@ -96,28 +108,35 @@ func startPartitionThrough(
 func launchPartition(t *testing.T, cfg *partitionConfig, urls ...string) *partitionRun {
 	t.Helper()
 	run := &partitionRun{
-		logs:  &logBuffer{},
+		logs:  &logtest.Buffer{},
 		graph: &memgraph.Store{},
-		sig:   newFakeNotify(),
+		sig:   signaltest.NewNotify(),
 	}
-	run.life = newLifecycle(testLogger(run.logs))
-	conn, conns := connLayer(natsSetup(t, rights.ProcessorName, urls...), rights.ProcessorName, run.life, testLogger(run.logs))
-	partition, unit := partitionLayer(cfg, conns, run.graph, run.life, testLogger(run.logs))
+	run.life = rolestack.NewLifecycle(logtest.Logger(run.logs))
+	conn, conns := connsOf(t)(connLayer(
+		natsSetup(t, rights.ProcessorName, urls...),
+		rights.ProcessorName,
+		natsunit.PartitionWrites(),
+		clock.System{},
+		run.life,
+		logtest.Logger(run.logs),
+	))
+	partition, unit := partitionLayer(cfg, conns, run.graph, clock.System{}, run.life, logtest.Logger(run.logs))
 	run.unit = unit
-	run.role = &stack{
-		layers: []layer{
+	run.role = &rolestack.Stack{
+		Layers: []rolestack.Layer{
 			conn,
 			partition,
 		},
 	}
-	run.done = launchRoleWith(t, run.role, run.sig.notify, run.life)
+	run.done = rolestacktest.Start(t, rolestacktest.With(run.role, run.life, logtest.Logger(run.logs)), run.sig.Context)
 	return run
 }
 
 func (r *partitionRun) stopCleanly(t *testing.T) {
 	t.Helper()
-	r.sig.send()
-	assertCode(t, <-r.done, exitOK, r.logs)
+	r.sig.Send()
+	rolestacktest.AssertCode(t, <-r.done, rolestack.ExitOK, r.logs)
 }
 
 func appendSpans(t *testing.T, urls ...string) {
@@ -140,9 +159,14 @@ func appendSpans(t *testing.T, urls ...string) {
 
 func servedWithRecords(t *testing.T, run *partitionRun, urls ...string) {
 	t.Helper()
-	eventually(t, "serving", run.life.Served)
+	waittest.Eventually(t, "serving", run.life.Served)
 	appendSpans(t, urls...)
-	eventuallyWithin(t, "caught up", checkpointDeadline, lineWith(t, run.logs, eventFeedCaughtUp, "partition", "p0"))
+	waittest.EventuallyWithin(
+		t,
+		"caught up",
+		checkpointDeadline,
+		logtest.LineWith(t, run.logs, eventFeedCaughtUp, "partition", "p0"),
+	)
 }
 
 func leaseKeyExists(t *testing.T, url string) bool {
@@ -164,32 +188,32 @@ func leaseKeyExists(t *testing.T, url string) bool {
 func TestAPartitionServesAndReleasesItsLeaseOnSigterm(t *testing.T) {
 	cluster := startNATS(t, singleNATSNode)
 	run := startPartition(t, testPartitionConfig(t), cluster.URLs()...)
-	eventually(t, "serving", run.life.Served)
+	waittest.Eventually(t, "serving", run.life.Served)
 	if _, err := run.graph.Latest(t.Context()); err != nil {
 		t.Errorf("graph after serving: %v, want the restored snapshot", err)
 	}
-	if !layerReady(&run.role.layers[1]) {
+	if !run.role.Layers[1].Ready() {
 		t.Errorf("partition not ready while serving")
 	}
 
 	run.stopCleanly(t)
 
 	want := []string{"starting", "connecting", "waiting_lease", "restoring", "serving", "draining", "stopped"}
-	assertDiff(t, "timeline", want, run.logs.timeline(t))
-	assertDiff(t, "stops", []string{"layer_stopped p0", "layer_stopped conn"}, stopLines(t, run.logs))
-	resumed := run.logs.event(t, eventFeedResumed)
+	difftest.Assert(t, "timeline", want, rolestacktest.Timeline(t, run.logs))
+	difftest.Assert(t, "stops", []string{"layer_stopped p0", "layer_stopped conn"}, rolestacktest.StopLines(t, run.logs))
+	resumed := run.logs.Event(t, eventFeedResumed)
 	got := lo.PickByKeys(resumed, []string{"partition", "found"})
-	assertDiff(t, "feed_resumed", map[string]any{
+	difftest.Assert(t, "feed_resumed", map[string]any{
 		"partition": "p0",
 		"found":     false,
 	}, got)
 	for _, event := range []string{eventFeedUnprocessed, eventCheckpointStopped} {
-		if run.logs.event(t, event)["partition"] != "p0" {
+		if run.logs.Event(t, event)["partition"] != "p0" {
 			t.Errorf("no %s line of p0:\n%s", event, run.logs.String())
 		}
 	}
-	assertDiff(t, "unprocessed batches", float64(0), run.logs.event(t, eventFeedUnprocessed)["batches"])
-	assertErrors(t, run.logs)
+	difftest.Assert(t, "unprocessed batches", float64(0), run.logs.Event(t, eventFeedUnprocessed)["batches"])
+	logtest.AssertErrors(t, run.logs)
 	if leaseKeyExists(t, cluster.URLs()[0]) {
 		t.Errorf("lease key %s still held after a clean stop", leaseKeyP0)
 	}
@@ -208,64 +232,61 @@ func TestProcessorStopWritesAFinalCheckpointAndTheNextStartResumesFromIt(t *test
 	first := startPartition(t, cfg, cluster.URLs()...)
 	servedWithRecords(t, first, cluster.URLs()...)
 	first.stopCleanly(t)
-	stopped := first.logs.event(t, eventCheckpointStopped)
+	stopped := first.logs.Event(t, eventCheckpointStopped)
 	if through, _ := stopped["committed_through"].(float64); through == 0 {
 		t.Fatalf("checkpoint.stopped %v, want a committed position", stopped)
 	}
 
 	second := startPartition(t, cfg, cluster.URLs()...)
-	eventually(t, "serving again", second.life.Served)
+	waittest.Eventually(t, "serving again", second.life.Served)
 	second.stopCleanly(t)
 
-	resumed := second.logs.event(t, eventFeedResumed)
+	resumed := second.logs.Event(t, eventFeedResumed)
 	if resumed["found"] != true || resumed["after"] == float64(0) {
 		t.Errorf("second feed_resumed %v, want the final checkpoint found", resumed)
-	}
-}
-
-func eventuallyWithin(t *testing.T, what string, within time.Duration, done func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(within)
-	for !done() {
-		if time.Now().After(deadline) {
-			t.Fatalf("%s not reached within %v", what, within)
-		}
-		time.Sleep(pollInterval)
 	}
 }
 
 func TestASecondProcessorWaitsForTheLeaseAndTakesOver(t *testing.T) {
 	cluster := startNATS(t, singleNATSNode)
 	first := startPartition(t, testPartitionConfig(t), cluster.URLs()...)
-	eventually(t, "first serving", first.life.Served)
+	waittest.Eventually(t, "first serving", first.life.Served)
 	second := startPartition(t, testPartitionConfig(t), cluster.URLs()...)
-	eventually(t, "second waiting", lineWith(t, second.logs, eventState, "state", string(stateWaitingLease)))
+	waittest.Eventually(
+		t,
+		"second waiting",
+		logtest.LineWith(t, second.logs, rolestack.EventState, "state", string(rolestack.StateWaitingLease)),
+	)
 	time.Sleep(2 * leaseRetryEvery)
 	if second.life.Served() {
 		t.Fatalf("second processor serves while the first holds the lease")
 	}
 
 	first.stopCleanly(t)
-	eventuallyWithin(t, "second serving after the release", takeoverDeadline, second.life.Served)
+	waittest.EventuallyWithin(t, "second serving after the release", takeoverDeadline, second.life.Served)
 	second.stopCleanly(t)
 
 	want := []string{"starting", "connecting", "waiting_lease", "restoring", "serving", "draining", "stopped"}
-	assertDiff(t, "second timeline", want, second.logs.timeline(t))
-	assertErrors(t, second.logs)
+	difftest.Assert(t, "second timeline", want, rolestacktest.Timeline(t, second.logs))
+	logtest.AssertErrors(t, second.logs)
 }
 
 func TestASignalWhileWaitingForTheLeaseIsCodeZero(t *testing.T) {
 	cluster := startNATS(t, singleNATSNode)
 	first := startPartition(t, testPartitionConfig(t), cluster.URLs()...)
-	eventually(t, "first serving", first.life.Served)
+	waittest.Eventually(t, "first serving", first.life.Served)
 	second := startPartition(t, testPartitionConfig(t), cluster.URLs()...)
-	eventually(t, "second waiting", lineWith(t, second.logs, eventState, "state", string(stateWaitingLease)))
+	waittest.Eventually(
+		t,
+		"second waiting",
+		logtest.LineWith(t, second.logs, rolestack.EventState, "state", string(rolestack.StateWaitingLease)),
+	)
 	time.Sleep(2 * leaseRetryEvery)
 
 	second.stopCleanly(t)
 
-	assertDiff(t, "stage", "p0/acquire", second.logs.event(t, eventStartCanceled)["stage"])
-	assertNoLine(t, second.logs, eventLayerStopFailed)
+	difftest.Assert(t, "stage", "p0/acquire", second.logs.Event(t, rolestack.EventStartCanceled)["stage"])
+	logtest.AssertNoLine(t, second.logs, rolestack.EventLayerStopFailed)
 	if !leaseKeyExists(t, cluster.URLs()[0]) {
 		t.Errorf("the waiting processor's stop released the first processor's lease")
 	}
@@ -282,16 +303,16 @@ func TestAnIncompatibleCheckpointFailsClosedAndItsHintDiscardsIt(t *testing.T) {
 	changed := testPartitionConfig(t)
 	changed.Limits.MaxNodes = changedMaxNodes
 	refused := startPartition(t, changed, cluster.URLs()...)
-	assertCode(t, <-refused.done, exitFailure, refused.logs)
-	failed := refused.logs.event(t, eventRestoreFailed)
+	rolestacktest.AssertCode(t, <-refused.done, rolestack.ExitFailure, refused.logs)
+	failed := refused.logs.Event(t, eventRestoreFailed)
 	hint, _ := failed["hint"].(string)
 	if failed["stage"] != "p0/resume" || failed["discardable"] != true ||
 		!strings.HasPrefix(hint, envCheckpointRecovery+"=discard:p0:") {
 		t.Fatalf("restore_failed %v, want a discardable failure with its hint", failed)
 	}
-	assertErrors(t, refused.logs, eventRestoreFailed)
-	assertDiff(t, "timeline", []string{"starting", "connecting", "waiting_lease", "restoring", "aborting", "stopped"},
-		refused.logs.timeline(t))
+	logtest.AssertErrors(t, refused.logs, eventRestoreFailed)
+	difftest.Assert(t, "timeline", []string{"starting", "connecting", "waiting_lease", "restoring", "aborting", "stopped"},
+		rolestacktest.Timeline(t, refused.logs))
 
 	target, err := parseRecovery(strings.TrimPrefix(hint, envCheckpointRecovery+"="), 0)
 	if err != nil {
@@ -299,11 +320,11 @@ func TestAnIncompatibleCheckpointFailsClosedAndItsHintDiscardsIt(t *testing.T) {
 	}
 	changed.Recovery = target
 	discarded := startPartition(t, changed, cluster.URLs()...)
-	eventually(t, "serving after the discard", discarded.life.Served)
+	waittest.Eventually(t, "serving after the discard", discarded.life.Served)
 	discarded.stopCleanly(t)
-	discarded.logs.event(t, eventCheckpointDiscarded)
-	assertNoLine(t, discarded.logs, eventRecoveryUnused)
-	assertErrors(t, discarded.logs)
+	discarded.logs.Event(t, eventCheckpointDiscarded)
+	logtest.AssertNoLine(t, discarded.logs, eventRecoveryUnused)
+	logtest.AssertErrors(t, discarded.logs)
 }
 
 func TestARecoveryTargetLeftAfterItsDiscardOnlyWarns(t *testing.T) {
@@ -314,10 +335,10 @@ func TestARecoveryTargetLeftAfterItsDiscardOnlyWarns(t *testing.T) {
 	}
 	cfg.Recovery = &target
 	run := startPartition(t, cfg, cluster.URLs()...)
-	eventually(t, "serving", run.life.Served)
+	waittest.Eventually(t, "serving", run.life.Served)
 	run.stopCleanly(t)
-	assertDiff(t, "target", formatRecovery(target), run.logs.event(t, eventRecoveryUnused)["target"])
-	assertErrors(t, run.logs)
+	difftest.Assert(t, "target", formatRecovery(target), run.logs.Event(t, eventRecoveryUnused)["target"])
+	logtest.AssertErrors(t, run.logs)
 }
 
 func TestALeaseLostWhileServingStopsWithCodeOneAndOneError(t *testing.T) {
@@ -326,7 +347,7 @@ func TestALeaseLostWhileServingStopsWithCodeOneAndOneError(t *testing.T) {
 	}
 	cluster := startNATS(t, singleNATSNode)
 	run := startPartition(t, testPartitionConfig(t), cluster.URLs()...)
-	eventually(t, "serving", run.life.Served)
+	waittest.Eventually(t, "serving", run.life.Served)
 	kv, err := natsjstest.JetStream(t, cluster.URLs()[0]).KeyValue(t.Context(), lease.Bucket)
 	if err != nil {
 		t.Fatalf("lease bucket: %v", err)
@@ -334,11 +355,13 @@ func TestALeaseLostWhileServingStopsWithCodeOneAndOneError(t *testing.T) {
 	if _, err := kv.Put(t.Context(), leaseKeyP0, []byte("intruder/1")); err != nil {
 		t.Fatalf("take the key: %v", err)
 	}
-	eventuallyWithin(t, "ready drops", leaseLossDeadline, func() bool { return !layerReady(&run.role.layers[1]) })
+	waittest.EventuallyWithin(t, "ready drops", leaseLossDeadline, func() bool {
+		return !run.role.Layers[1].Ready()
+	})
 
-	assertCode(t, <-run.done, exitFailure, run.logs)
-	assertErrors(t, run.logs, eventLeaseLost)
-	lost := run.logs.event(t, eventLeaseLost)
+	rolestacktest.AssertCode(t, <-run.done, rolestack.ExitFailure, run.logs)
+	logtest.AssertErrors(t, run.logs, rolestack.EventLeaseLost)
+	lost := run.logs.Event(t, rolestack.EventLeaseLost)
 	if lost["partition"] != "p0" || lost["stage"] != stageServing ||
 		!strings.Contains(lost["error"].(string), "partition lease lost") {
 		t.Errorf("lease.lost %v, want p0 lost while serving", lost)
@@ -346,35 +369,35 @@ func TestALeaseLostWhileServingStopsWithCodeOneAndOneError(t *testing.T) {
 }
 
 func TestTheWaitRemindersCarryTheirLevel(t *testing.T) {
-	logs := &logBuffer{}
-	began := time.Now().Add(-2 * waitReportPeriod)
-	streams := &streamWait{}
-	streamWaits(newLifecycle(testLogger(&logBuffer{})), nil, clock.System{}).enter(streams, reasonStreamsNotReady)
-	streams.began, streams.next = began, began
-	dials := newDialWait(began)
-	dials.next = began
-	for _, wait := range []*reminder{&newLeaseWait(began, "p0").reminder, &streams.reminder, &dials.reminder} {
-		if wait.next.After(time.Now()) {
-			wait.next = began
+	logs := &logtest.Buffer{}
+	began := time.Now().Add(-2 * rolestack.WaitReportPeriod)
+	streams := rolestack.NewStreamWait(rolestack.NoHint)
+	quiet := logtest.Logger(&logtest.Buffer{})
+	streamwait.Waits(rolestack.NewLifecycle(quiet), quiet, clock.System{}).Keep(
+		t.Context(),
+		streams,
+		streamwait.ReasonStreamsNotReady,
+		errA,
+	)
+	streams.Began, streams.Next = began, began
+	for _, wait := range []*rolestack.Reminder{&newLeaseWait(began, "p0").Reminder, &streams.Reminder} {
+		if wait.Next.After(time.Now()) {
+			wait.Next = began
 		}
-		wait.remind(t.Context(), testLogger(logs), time.Now())
+		wait.Remind(t.Context(), logtest.Logger(logs), time.Now())
 	}
-	got := picked(logs.all(t, eventStillWaiting), "state", "level")
+	got := logtest.Picked(logs.All(t, rolestack.EventStillWaiting), "state", "level")
 	want := []map[string]any{
 		{
-			"state": string(stateWaitingLease),
-			"level": levelInfo,
+			"state": string(rolestack.StateWaitingLease),
+			"level": logtest.LevelInfo,
 		},
 		{
-			"state": string(stateWaitingStreams),
-			"level": levelWarn,
-		},
-		{
-			"state": string(stateConnecting),
-			"level": levelWarn,
+			"state": string(rolestack.StateWaitingStreams),
+			"level": logtest.LevelWarn,
 		},
 	}
-	assertDiff(t, "reminders", want, got)
+	difftest.Assert(t, "reminders", want, got)
 }
 
 func holdFirstSubject(proxy *natsjstest.Proxy, part string) (*natsjstest.HeldFrame, <-chan struct{}) {
@@ -405,15 +428,19 @@ func TestASignalWhileRestoringReleasesTheLeaseAndExitsZero(t *testing.T) {
 	t.Cleanup(held.Release)
 	run := startPartitionThrough(t, testPartitionConfig(t), cluster, proxy)
 	<-fired
-	eventually(t, "restoring", lineWith(t, run.logs, eventState, "state", string(stateRestoring)))
+	waittest.Eventually(
+		t,
+		"restoring",
+		logtest.LineWith(t, run.logs, rolestack.EventState, "state", string(rolestack.StateRestoring)),
+	)
 
 	run.stopCleanly(t)
 
-	stage, _ := run.logs.event(t, eventStartCanceled)["stage"].(string)
+	stage, _ := run.logs.Event(t, rolestack.EventStartCanceled)["stage"].(string)
 	if !strings.HasPrefix(stage, "p0/") {
 		t.Errorf("start_canceled stage %q, want a restore step of p0", stage)
 	}
-	assertNoLine(t, run.logs, eventLayerStopFailed)
+	logtest.AssertNoLine(t, run.logs, rolestack.EventLayerStopFailed)
 	if leaseKeyExists(t, cluster.URLs()[0]) {
 		t.Errorf("lease key %s still held after a signal while restoring", leaseKeyP0)
 	}
@@ -424,7 +451,7 @@ func TestAPointerTakenByALaterEpochStopsTheStoreAsALostLease(t *testing.T) {
 	run := startPartition(t, testPartitionConfig(t), cluster.URLs()...)
 	servedWithRecords(t, run, cluster.URLs()...)
 	part := run.unit
-	eventuallyWithin(t, "a committed checkpoint", checkpointDeadline, func() bool {
+	waittest.EventuallyWithin(t, "a committed checkpoint", checkpointDeadline, func() bool {
 		return part.store.Stats().Committed > 0
 	})
 	pointers, err := natsjstest.JetStream(t, cluster.URLs()[0]).KeyValue(t.Context(), checkpoint.PointerBucket)
@@ -449,68 +476,19 @@ func TestAPointerTakenByALaterEpochStopsTheStoreAsALostLease(t *testing.T) {
 	}
 	appendSpans(t, cluster.URLs()...)
 
-	assertCode(t, <-run.done, exitFailure, run.logs)
-	assertErrors(t, run.logs, eventLeaseLost)
-	assertDiff(t, "lost", map[string]any{
+	rolestacktest.AssertCode(t, <-run.done, rolestack.ExitFailure, run.logs)
+	logtest.AssertErrors(t, run.logs, rolestack.EventLeaseLost)
+	difftest.Assert(t, "lost", map[string]any{
 		"partition": "p0",
 		"stage":     stageServing,
 	},
-		lo.PickByKeys(run.logs.event(t, eventLeaseLost), []string{"partition", "stage"}))
-	exit := run.logs.event(t, eventComponentExit)
-	assertDiff(t, "exit", map[string]any{
+		lo.PickByKeys(run.logs.Event(t, rolestack.EventLeaseLost), []string{"partition", "stage"}))
+	exit := run.logs.Event(t, rolestack.EventComponentExit)
+	difftest.Assert(t, "exit", map[string]any{
 		"component": "p0/checkpoint",
 		"followup":  true,
 	},
 		lo.PickByKeys(exit, []string{"component", "followup"}))
-}
-
-func TestASeveredConnectionWaitsForItsStopInsteadOfExiting(t *testing.T) {
-	cluster := startNATS(t, singleNATSNode)
-	severed := &connUnit{
-		conn:     dialTest(t, cluster.URLs()...),
-		stopping: make(chan struct{}),
-	}
-	watched := make(chan error, 1)
-	go func() {
-		watched <- severed.watch()
-	}()
-
-	if err := severed.sever(t.Context()); err != nil {
-		t.Fatalf("sever: %v", err)
-	}
-	select {
-	case err := <-watched:
-		t.Fatalf("the watch exited with %v before the stop, want it waiting", err)
-	case <-time.After(settleTime * 10):
-	}
-	close(severed.stopping)
-	if err := <-watched; err != nil {
-		t.Errorf("watch after the stop = %v, want nil", err)
-	}
-	if closed := severed.claimClosedBefore(); closed != nil {
-		t.Errorf("the stop claims a close the sever already owns: %s", closed.NATS.Opts.Name)
-	}
-}
-
-func TestALinkClosedBeforeTheSeverIsReportedOnceByTheWatch(t *testing.T) {
-	cluster := startNATS(t, singleNATSNode)
-	severed := &connUnit{
-		conn:     dialTest(t, cluster.URLs()...),
-		stopping: make(chan struct{}),
-	}
-	severed.conn.Feed.NATS.Close()
-	watched := severed.watch()
-
-	if err := severed.sever(t.Context()); err != nil {
-		t.Fatalf("sever: %v", err)
-	}
-	close(severed.stopping)
-	if !errors.Is(watched, errConnectionClosed) {
-		t.Errorf("watch = %v, want the closed link reported", watched)
-	}
-	if closed := severed.claimClosedBefore(); closed != nil {
-		t.Errorf("the stop reports %s a second time", closed.NATS.Opts.Name)
-	}
 }
 
 func TestTheLeaseOutlivesAHeldFinalCheckpoint(t *testing.T) {
@@ -521,7 +499,7 @@ func TestTheLeaseOutlivesAHeldFinalCheckpoint(t *testing.T) {
 	held, fired := holdFirstSubject(proxy, checkpoint.PointerBucket)
 	t.Cleanup(held.Release)
 
-	run.sig.send()
+	run.sig.Send()
 	<-fired
 	time.Sleep(heldPointerWindow)
 
@@ -529,7 +507,7 @@ func TestTheLeaseOutlivesAHeldFinalCheckpoint(t *testing.T) {
 		t.Errorf("the lease key went away while the final checkpoint of the stopping partition was still held (R1)")
 	}
 	held.Release()
-	assertCode(t, <-run.done, exitOK, run.logs)
+	rolestacktest.AssertCode(t, <-run.done, rolestack.ExitOK, run.logs)
 }
 
 func TestTheNextStartDoesNotReadWhatTheCheckpointCovers(t *testing.T) {
@@ -540,11 +518,11 @@ func TestTheNextStartDoesNotReadWhatTheCheckpointCovers(t *testing.T) {
 	first.stopCleanly(t)
 
 	second := startPartition(t, cfg, cluster.URLs()...)
-	eventually(t, "serving again", second.life.Served)
+	waittest.Eventually(t, "serving again", second.life.Served)
 	time.Sleep(3 * catchUpPoll)
 	second.stopCleanly(t)
 
-	assertNoLine(t, second.logs, eventFeedCaughtUp)
+	logtest.AssertNoLine(t, second.logs, eventFeedCaughtUp)
 }
 
 func TestALeaseBucketThatDriftedFailsTheStartInsteadOfWaiting(t *testing.T) {
@@ -566,30 +544,28 @@ func TestALeaseBucketThatDriftedFailsTheStartInsteadOfWaiting(t *testing.T) {
 	run := launchPartition(t, cfg, cluster.URLs()...)
 	select {
 	case code := <-run.done:
-		assertCode(t, code, exitConfig, run.logs)
+		rolestacktest.AssertCode(t, code, rolestack.ExitConfig, run.logs)
 	case <-time.After(driftDeadline):
-		run.sig.send()
+		run.sig.Send()
 		<-run.done
 		t.Fatalf("a drifted lease bucket was read as waiting for the lease")
 	}
-	drift := run.logs.event(t, topologyDriftEvent)
-	assertDiff(t, "stage", "p0/acquire", drift["stage"])
+	drift := run.logs.Event(t, topologyDriftEvent)
+	difftest.Assert(t, "stage", "p0/acquire", drift["stage"])
 	if diff, _ := drift["diff"].(string); !strings.Contains(diff, "storage Memory") {
 		t.Errorf("topology_drift diff = %q, want the memory storage named", diff)
 	}
-	assertErrors(t, run.logs, topologyDriftEvent)
+	logtest.AssertErrors(t, run.logs, topologyDriftEvent)
 }
 
 func dropEverySubject(proxy *natsjstest.Proxy, part string) <-chan struct{} {
 	fired := make(chan struct{})
-	var once sync.Once
-	proxy.Intercept(func(frame *natsjstest.Frame) natsjstest.Verdict {
-		if !touchesBeyondVerify(frame, part) {
-			return natsjstest.Forward()
-		}
-		once.Do(func() { close(fired) })
-		return natsjstest.Drop()
-	})
+	touched := func(frame *natsjstest.Frame) bool {
+		return touchesBeyondVerify(frame, part)
+	}
+	proxy.SilenceWhere(touched, sync.OnceFunc(func() {
+		close(fired)
+	}))
 	return fired
 }
 
@@ -613,13 +589,13 @@ func TestARestoreThatOutlivesItsBudgetFailsWithTheBudgetCause(t *testing.T) {
 
 	select {
 	case code := <-run.done:
-		assertCode(t, code, exitFailure, run.logs)
+		rolestacktest.AssertCode(t, code, rolestack.ExitFailure, run.logs)
 	case <-time.After(shortRestoreBudget + takeoverDeadline):
-		run.sig.send()
+		run.sig.Send()
 		<-run.done
 		t.Fatalf("restore still runs past its budget of %v", shortRestoreBudget)
 	}
-	failed := errorLines(t, run.logs)
+	failed := logtest.ErrorLines(t, run.logs)
 	if len(failed) != 1 || !strings.Contains(fmt.Sprint(failed[0]), errRestoreTimeout.Error()) {
 		t.Errorf("error lines %v, want one naming the restore budget", failed)
 	}
@@ -637,9 +613,9 @@ func TestAStaleRecoveryTargetKeepsTheCauseAndADiscardableHint(t *testing.T) {
 		Checkpoint: testCheckpointName,
 	}
 	refused := startPartition(t, changed, cluster.URLs()...)
-	assertCode(t, <-refused.done, exitFailure, refused.logs)
+	rolestacktest.AssertCode(t, <-refused.done, rolestack.ExitFailure, refused.logs)
 
-	failed := refused.logs.event(t, eventRestoreFailed)
+	failed := refused.logs.Event(t, eventRestoreFailed)
 	hint, _ := failed["hint"].(string)
 	cause, _ := failed["cause"].(string)
 	if failed["discardable"] != true || hint == "" || strings.HasSuffix(hint, testCheckpointName) {
@@ -648,7 +624,7 @@ func TestAStaleRecoveryTargetKeepsTheCauseAndADiscardableHint(t *testing.T) {
 	if !strings.Contains(cause, processing.ErrCheckpointUnusable.Error()) {
 		t.Errorf("cause %q lost why the checkpoint cannot start the partition", cause)
 	}
-	assertErrors(t, refused.logs, eventRestoreFailed)
+	logtest.AssertErrors(t, refused.logs, eventRestoreFailed)
 }
 
 func TestAWaitingProcessorRemindsAtInfoWithTheHolder(t *testing.T) {
@@ -657,16 +633,16 @@ func TestAWaitingProcessorRemindsAtInfoWithTheHolder(t *testing.T) {
 	}
 	cluster := startNATS(t, singleNATSNode)
 	first := startPartition(t, testPartitionConfig(t), cluster.URLs()...)
-	eventually(t, "first serving", first.life.Served)
+	waittest.Eventually(t, "first serving", first.life.Served)
 	second := startPartition(t, testPartitionConfig(t), cluster.URLs()...)
-	eventuallyWithin(t, "still_waiting", waitReportPeriod+takeoverDeadline,
-		lineWith(t, second.logs, eventStillWaiting, "state", string(stateWaitingLease)))
+	waittest.EventuallyWithin(t, "still_waiting", rolestack.WaitReportPeriod+takeoverDeadline,
+		logtest.LineWith(t, second.logs, rolestack.EventStillWaiting, "state", string(rolestack.StateWaitingLease)))
 	second.stopCleanly(t)
 	first.stopCleanly(t)
 
-	line := second.logs.event(t, eventStillWaiting)
+	line := second.logs.Event(t, rolestack.EventStillWaiting)
 	holder, _ := line["holder"].(string)
-	if line["level"] != levelInfo || line["partition"] != "p0" || !strings.HasPrefix(holder, processorInstance+"/") {
+	if line["level"] != logtest.LevelInfo || line["partition"] != "p0" || !strings.HasPrefix(holder, processorInstance+"/") {
 		t.Errorf("still_waiting %v, want INFO with p0 and the holder", line)
 	}
 }
@@ -679,29 +655,13 @@ func TestAnUnreachableLeaseBucketWarnsWithItsLastError(t *testing.T) {
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
 	dropEverySubject(proxy, lease.Bucket)
 	run := startPartitionThrough(t, testPartitionConfig(t), cluster, proxy)
-	eventuallyWithin(t, "still_waiting", waitReportPeriod+takeoverDeadline,
-		lineWith(t, run.logs, eventStillWaiting, "state", string(stateWaitingLease)))
+	waittest.EventuallyWithin(t, "still_waiting", rolestack.WaitReportPeriod+takeoverDeadline,
+		logtest.LineWith(t, run.logs, rolestack.EventStillWaiting, "state", string(rolestack.StateWaitingLease)))
 	run.stopCleanly(t)
 
-	line := run.logs.event(t, eventStillWaiting)
-	if _, named := line["last_error"]; line["level"] != levelWarn || !named {
+	line := run.logs.Event(t, rolestack.EventStillWaiting)
+	if _, named := line["last_error"]; line["level"] != logtest.LevelWarn || !named {
 		t.Errorf("still_waiting %v, want WARN with last_error", line)
-	}
-}
-
-func TestALinkClosedJustBeforeTheSeverKeepsItsCause(t *testing.T) {
-	cluster := startNATS(t, singleNATSNode)
-	severed := &connUnit{
-		conn:     dialTest(t, cluster.URLs()...),
-		stopping: make(chan struct{}),
-	}
-	severed.conn.Feed.NATS.Close()
-	<-severed.conn.Feed.Closed
-
-	err := severed.sever(t.Context())
-
-	if !errors.Is(err, errConnectionClosed) {
-		t.Errorf("sever = %v, want the link closed outside any stop named", err)
 	}
 }
 
@@ -713,41 +673,41 @@ func TestAPointerThatCannotBeReadIsNotDiscardable(t *testing.T) {
 	cfg.RestoreBudget = shortRestoreBudget
 	run := startPartitionThrough(t, cfg, cluster, proxy)
 
-	assertCode(t, <-run.done, exitFailure, run.logs)
+	rolestacktest.AssertCode(t, <-run.done, rolestack.ExitFailure, run.logs)
 
-	failed := run.logs.event(t, eventRestoreFailed)
+	failed := run.logs.Event(t, eventRestoreFailed)
 	if _, hinted := failed["hint"]; failed["stage"] != "p0/resume" || failed["discardable"] != false || hinted {
 		t.Errorf("restore_failed %v, want p0/resume, not discardable and no hint", failed)
 	}
-	assertErrors(t, run.logs, eventRestoreFailed)
+	logtest.AssertErrors(t, run.logs, eventRestoreFailed)
 }
 
 type recordedSever struct {
 	severableConns
-	events *eventLog
+	events *logtest.EventLog
 }
 
-func (r recordedSever) sever(ctx context.Context) error {
-	r.events.add("sever")
-	return r.severableConns.sever(ctx)
+func (r recordedSever) Sever(ctx context.Context) error {
+	r.events.Add("sever")
+	return r.severableConns.Sever(ctx)
 }
 
 type recordedStop struct {
-	unit
-	events *eventLog
+	rolestack.Unit
+	events *logtest.EventLog
 	name   string
 	hold   <-chan struct{}
 	done   chan struct{}
 	err    error
 }
 
-func (r *recordedStop) stop(ctx context.Context) error {
-	r.events.add(r.name + " stop")
+func (r *recordedStop) Stop(ctx context.Context) error {
+	r.events.Add(r.name + " stop")
 	if r.hold != nil {
 		<-r.hold
 	}
-	r.err = r.unit.stop(ctx)
-	r.events.add(r.name + " stopped")
+	r.err = r.Unit.Stop(ctx)
+	r.events.Add(r.name + " stopped")
 	close(r.done)
 	return r.err
 }
@@ -757,57 +717,64 @@ func TestAnAbandonedPartitionStopToleratesTheClosedConnection(t *testing.T) {
 	cfg := finalOnlyConfig(t)
 	provisionPartition(t, cfg, cluster.URLs()...)
 	run := &partitionRun{
-		logs:  &logBuffer{},
+		logs:  &logtest.Buffer{},
 		graph: &memgraph.Store{},
-		sig:   newFakeNotify(),
+		sig:   signaltest.NewNotify(),
 	}
-	events := &eventLog{}
-	run.life = newLifecycle(testLogger(run.logs))
+	events := &logtest.EventLog{}
+	run.life = rolestack.NewLifecycle(logtest.Logger(run.logs))
 	setup := natsSetup(t, rights.ProcessorName, cluster.URLs()...)
-	conn, conns := connLayer(setup, rights.ProcessorName, run.life, testLogger(run.logs))
+	conn, conns := connsOf(t)(connLayer(
+		setup,
+		rights.ProcessorName,
+		natsunit.PartitionWrites(),
+		clock.System{},
+		run.life,
+		logtest.Logger(run.logs),
+	))
 	source := recordedSever{
 		severableConns: conns,
 		events:         events,
 	}
-	partition, unit := partitionLayer(cfg, source, run.graph, run.life, testLogger(run.logs))
+	partition, unit := partitionLayer(cfg, source, run.graph, clock.System{}, run.life, logtest.Logger(run.logs))
 	run.unit = unit
 	closed := &recordedStop{
-		unit:   conn.unit,
+		Unit:   conn.Unit,
 		events: events,
 		name:   "conn",
 		done:   make(chan struct{}),
 	}
-	conn.unit = closed
+	conn.Unit = closed
 	abandoned := &recordedStop{
-		unit:   partition.unit,
+		Unit:   partition.Unit,
 		events: events,
 		name:   "p0",
 		hold:   closed.done,
 		done:   make(chan struct{}),
 	}
-	partition.unit = abandoned
-	partition.stopBudget = abandonedStopBudget
-	run.role = &stack{
-		layers: []layer{
+	partition.Unit = abandoned
+	partition.StopBudget = abandonedStopBudget
+	run.role = &rolestack.Stack{
+		Layers: []rolestack.Layer{
 			conn,
 			partition,
 		},
 	}
-	run.done = launchRoleWith(t, run.role, run.sig.notify, run.life)
+	run.done = rolestacktest.Start(t, rolestacktest.With(run.role, run.life, logtest.Logger(run.logs)), run.sig.Context)
 	servedWithRecords(t, run, cluster.URLs()...)
 
-	run.sig.send()
+	run.sig.Send()
 
-	assertCode(t, <-run.done, exitFailure, run.logs)
+	rolestacktest.AssertCode(t, <-run.done, rolestack.ExitFailure, run.logs)
 	<-abandoned.done
-	if !errors.Is(abandoned.err, errStepAbandoned) {
+	if !errors.Is(abandoned.err, ctxtime.ErrStepAbandoned) {
 		t.Errorf("the abandoned stop = %v, want its store step abandoned", abandoned.err)
 	}
 	want := []string{"p0 stop", "conn stop", "conn stopped", "sever", "p0 stopped"}
-	assertDiff(t, "order", want, events.list())
-	failed := valuesOf(run.logs.all(t, eventLayerStopFailed), "layer")
-	assertDiff(t, "layer_stop_failed", []any{"p0"}, failed)
-	assertErrors(t, run.logs, eventStopFailed)
+	difftest.Assert(t, "order", want, events.List())
+	failed := logtest.Values(run.logs.All(t, rolestack.EventLayerStopFailed), "layer")
+	difftest.Assert(t, "layer_stop_failed", []any{"p0"}, failed)
+	logtest.AssertErrors(t, run.logs, rolestack.EventStopFailed)
 	if !leaseKeyExists(t, cluster.URLs()[0]) {
 		t.Errorf("the lease key went away, want it severed rather than released")
 	}

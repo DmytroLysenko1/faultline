@@ -1,10 +1,14 @@
 package graphservice
 
 import (
+	"fmt"
 	"unsafe"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
+
+const FieldResponseBudget fielderr.Name = "graphservice.ResponseBudget"
 
 const (
 	nodeResponseBytes      = 3_392
@@ -34,4 +38,15 @@ func ResponseWeight(nodes, edges int) int64 {
 	view := int64(nodes)*nodeViewBytes + int64(edges)*edgeViewBytes
 	return view + ResponseTreeBytes(nodes, edges) +
 		ResponseBytes(nodes, edges)*marshalPeakNumerator/marshalPeakDenominator
+}
+
+func ValidateResponseBudget(budget int64, maxNodes, maxEdges int) error {
+	worst := ResponseWeight(maxNodes, maxEdges)
+	if budget >= worst {
+		return nil
+	}
+	return &fielderr.Error{
+		Field: FieldResponseBudget,
+		Err:   fmt.Errorf("%d %w the worst response at the graph limits (%d)", budget, fielderr.ErrBelow, worst),
+	}
 }

@@ -1,16 +1,21 @@
 package main
 
 import (
+	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
 const (
@@ -20,11 +25,13 @@ const (
 	leaseRetryEvery  = time.Second
 	leaseAttemptTime = time.Second
 
-	checkpointUploadRate = 64 * mib
+	checkpointUploadRate = 64 * size.MiB
 	bucketPerImageTenths = 44
 	tenths               = 10
-	feedPullMaxBytes     = 16 * mib
+	feedPullMaxBytes     = 16 * size.MiB
 	restoreFixedBudget   = 30 * time.Second
+
+	fieldIdleAfter fielderr.Name = "partition.IdleAfter"
 )
 
 type partitionConfig struct {
@@ -39,6 +46,20 @@ type partitionConfig struct {
 	CheckpointDir      string
 	Recovery           *processing.DiscardTarget
 	RestoreBudget      time.Duration
+}
+
+func (cfg *partitionConfig) validate() error {
+	if cfg.IdleAfter >= cfg.Limits.EarlyFirePeriod {
+		return nil
+	}
+	return &fielderr.Error{
+		Field: fieldIdleAfter,
+		Err:   fmt.Errorf("%s %w", cfg.IdleAfter, fielderr.ErrBelow),
+		Bound: fielderr.Bound{
+			Field: traffic.FieldEarlyFirePeriod,
+			Value: cfg.Limits.EarlyFirePeriod.String(),
+		},
+	}
 }
 
 func leaseOptions(cfg *partitionConfig, logger *slog.Logger) *lease.Options {
@@ -75,7 +96,7 @@ func bucketBytes(worstImage int64) int64 {
 	return (worstImage*bucketPerImageTenths + tenths - 1) / tenths
 }
 
-func feedOptions(cfg *partitionConfig, epoch uint64, clock wallClock) *feed.Options {
+func feedOptions(cfg *partitionConfig, epoch uint64, clock rolestack.Clock) *feed.Options {
 	return &feed.Options{
 		Topology:     cfg.Streams,
 		Partition:    cfg.Partition,

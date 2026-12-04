@@ -6,13 +6,23 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 )
 
 func TestAPartitionTimesItsLeaseStoreAndFeedOnAMonotonicClock(t *testing.T) {
-	unit := newPartitionUnit(testPartitionConfig(t), nil, &memgraph.Store{}, nil, testLogger(&logBuffer{}))
+	unit := newPartitionUnit(
+		testPartitionConfig(t),
+		nil,
+		&memgraph.Store{},
+		clock.System{},
+		nil,
+		logtest.Logger(&logtest.Buffer{}),
+	)
 	unit.clock = clocktest.Fixed{
 		At: time.Unix(0, 0),
 	}
@@ -21,26 +31,26 @@ func TestAPartitionTimesItsLeaseStoreAndFeedOnAMonotonicClock(t *testing.T) {
 	}
 	tests := []struct {
 		name string
-		args func() wallClock
+		args func() rolestack.Clock
 		want bool
 	}{
 		{
 			name: "lease",
-			args: func() wallClock {
+			args: func() rolestack.Clock {
 				return unit.runtime
 			},
 			want: true,
 		},
 		{
 			name: "checkpoint store",
-			args: func() wallClock {
+			args: func() rolestack.Clock {
 				return unit.storeOptions().Clock
 			},
 			want: true,
 		},
 		{
 			name: "feed",
-			args: func() wallClock {
+			args: func() rolestack.Clock {
 				return unit.readOptions().Clock
 			},
 			want: true,

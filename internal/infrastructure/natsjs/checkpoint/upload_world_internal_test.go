@@ -18,6 +18,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	framed "github.com/DmytroLysenko1/faultline/pkg/checkpoint"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
@@ -140,16 +141,11 @@ func spoolCheckpoint(t *testing.T, sink *Sink, position uint64, image []byte) er
 
 func (w *world) settled(t *testing.T, done func(stats *Stats) bool) Stats {
 	t.Helper()
-	deadline := time.Now().Add(settleWithin)
-	for time.Now().Before(deadline) {
-		stats := w.store.Stats()
-		if done(&stats) {
-			return stats
-		}
-		time.Sleep(settlePoll)
-	}
-	stats := w.store.Stats()
-	t.Fatalf("the upload did not settle within %s: %+v", settleWithin, stats)
+	var stats Stats
+	waittest.EventuallyWithin(t, "the upload settled", settleWithin, func() bool {
+		stats = w.store.Stats()
+		return done(&stats)
+	})
 	return stats
 }
 

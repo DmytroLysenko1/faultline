@@ -11,6 +11,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 )
 
@@ -224,7 +225,7 @@ func (f *Feed) watch() {
 	defer close(f.watched)
 	select {
 	case <-f.lease.Lost():
-		f.halt(processing.ErrLeaseLost)
+		f.halt(ownership.ErrLeaseLost)
 	case <-f.halted:
 	}
 }

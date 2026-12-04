@@ -4,14 +4,20 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
 
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
@@ -38,8 +44,6 @@ const (
 	maxStatsLine    = 4 << 10
 	manyOwners      = 20
 	reportedAt      = time.Minute
-	specLagSlack    = 30 * time.Second
-	specRaiseRatio  = 0.01
 	subjectsBase    = 100
 	operationsBase  = 200
 	overflowBase    = 300
@@ -145,22 +149,27 @@ func partitionStatsLine(t *testing.T, snapshot *topology.Snapshot) (map[string]a
 	if err != nil {
 		t.Fatalf("memgraph.New: %v", err)
 	}
-	logs := &logBuffer{}
-	part := newPartitionUnit(&partitionConfig{}, nil, graph, nil, testLogger(logs))
+	logs := &logtest.Buffer{}
+	part := newPartitionUnit(&partitionConfig{}, nil, graph, clock.System{}, nil, logtest.Logger(logs))
 	part.pipeline = &processing.Pipeline{}
 	part.clock = clocktest.Fixed{
 		At: telemetrytest.Epoch().Add(reportedAt),
 	}
-	hooks := []layer{
-		{
-			name:        partitionLabel(0),
-			statsGroups: part.statsGroups,
-		},
-	}
-	served := func() bool { return true }
-	reporter := statsLayer(func() []layer { return hooks }, served, selfalert.Thresholds{}, testLogger(logs))
-	reporter.unit.(*statsUnit).report(t.Context(), false)
-	return logs.event(t, eventPipelineStats), logs.String()
+	synctest.Test(t, func(t *testing.T) {
+		hook := (&rolestacktest.Layer{
+			Name: partitionLabel(0),
+		}).Build(&logtest.EventLog{})
+		hook.StatsGroups = part.statsGroups
+		life := rolestack.NewLifecycle(logtest.Logger(logs))
+		role := rolestacktest.With(&rolestack.Stack{}, life, logtest.Logger(logs))
+		role.Layers = []rolestack.Layer{hook, role.StatsLayer()}
+		notify := signaltest.NewNotify()
+		done := rolestacktest.Start(t, role, notify.Context)
+		synctest.Wait()
+		notify.Send()
+		rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
+	})
+	return logs.Event(t, rolestack.EventPipelineStats), logs.String()
 }
 
 func nameOperations(spans []span.Span) {
@@ -277,62 +286,6 @@ func TestASampleReadsTheSubjectsEngine(t *testing.T) {
 	fillSample(snapshot, got)
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("sample (-want +got):\n%s", diff)
-	}
-}
-
-func TestAlertLinesCarryTheirStateValuesAndReason(t *testing.T) {
-	logs := &logBuffer{}
-	logTransitions(t.Context(), testLogger(logs), []selfalert.Transition{
-		{
-			Event:  selfalert.LateDropRatioHigh,
-			Raised: true,
-			Reading: selfalert.Reading{
-				Value:     0.02,
-				Threshold: specRaiseRatio,
-				Volume:    3_000,
-			},
-		},
-		{
-			Event:      selfalert.LateDropRatioHigh,
-			LowTraffic: true,
-			Reading: selfalert.Reading{
-				Threshold: specRaiseRatio,
-				Volume:    12,
-			},
-		},
-	})
-	var got []map[string]any
-	for _, record := range logs.all(t, selfalert.LateDropRatioHigh) {
-		delete(record, "time")
-		got = append(got, record)
-	}
-	want := []map[string]any{
-		{
-			"msg": selfalert.LateDropRatioHigh, "level": "WARN", "state": stateRaised,
-			"value": 0.02, "threshold": specRaiseRatio, "volume": 3000.0,
-		},
-		{
-			"msg": selfalert.LateDropRatioHigh, "level": "INFO", "state": stateCleared,
-			"value": 0.0, "threshold": specRaiseRatio, "volume": 12.0, "reason": reasonLowTraffic,
-		},
-	}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("alert lines (-want +got):\n%s", diff)
-	}
-}
-
-func TestTheLagThresholdAllowsTheDelayTheIdleGapAndOneFire(t *testing.T) {
-	graph, err := loadGraph(environment(map[string]string{}))
-	if err != nil {
-		t.Fatalf("loadGraph: %v", err)
-	}
-	partition := partitionConfig{
-		Limits:    graph.Topology,
-		IdleAfter: graph.IdleAfter,
-	}
-	want := defaultWatermarkDelay + defaultIdleAdvanceAfter + defaultEarlyFirePeriod + specLagSlack
-	if got := processorThresholds(&partition).WatermarkLag; got != want {
-		t.Errorf("watermark lag threshold = %s, want %s", got, want)
 	}
 }
 

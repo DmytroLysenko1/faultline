@@ -69,7 +69,7 @@ endif
 verify: verify-static verify-tests-group verify-coverage verify-probes ## Everything CI runs
 
 .PHONY: verify-static
-verify-static: mod-check lint vuln proto-lint gen-check core-diff-check shutdown-tests-check clock-twins-check ci-verify-check ## Static checks, one CI job
+verify-static: mod-check lint thincmd-check vuln proto-lint gen-check core-diff-check shutdown-tests-check clock-twins-check ci-verify-check ## Static checks, one CI job
 
 .PHONY: verify-tests
 verify-tests: verify-tests-group verify-coverage ## Race tests and coverage thresholds on one machine
@@ -90,16 +90,20 @@ ci-verify-check: ## Fail when a prerequisite of verify is not run by exactly one
 
 .PHONY: shutdown-tests-check
 shutdown-tests-check: ## Fail when the SHUTDOWN_TESTS or LEASE_ORDER_TESTS pattern has a space or selects no test for a listed name
-	$(call selects-every-name,SHUTDOWN_TESTS,$(SHUTDOWN_TESTS),$(SHUTDOWN_NAMES))
-	$(call selects-every-name,LEASE_ORDER_TESTS,$(LEASE_ORDER_TESTS),$(LEASE_ORDER_NAMES))
+	$(call selects-every-name,SHUTDOWN_TESTS,$(SHUTDOWN_TESTS),$(SHUTDOWN_NAMES),$(SHUTDOWN_PACKAGES))
+	$(call selects-every-name,LEASE_ORDER_TESTS,$(LEASE_ORDER_TESTS),$(LEASE_ORDER_NAMES),$(LEASE_ORDER_PACKAGES))
 
 define selects-every-name
 	@case '$(2)' in *' '*) echo "$(1) has a space: $(2)"; exit 1;; esac
-	@listed="$$(go test -list '$(2)' ./cmd/faultline/ 2>&1)" || { printf '%s\n' "$$listed"; exit 1; }; \
+	@listed="$$(go test -list '$(2)' $(4) 2>&1)" || { printf '%s\n' "$$listed"; exit 1; }; \
 	for name in $(3); do \
 		printf '%s\n' "$$listed" | grep -q "^$$name$$" || { echo "$(1) selects no $$name"; exit 1; }; \
 	done
 endef
+
+.PHONY: thincmd-check
+thincmd-check: ## Fail when cmd/faultline holds a statement, loop, duration or budget arithmetic the unit packages own, or a unit package spawns an unlisted goroutine
+	./hack/thincmd-check.sh
 
 .PHONY: core-diff-check
 core-diff-check: ## Fail when a core file changed since v0.2.0 without a line in hack/core-diff.allow
@@ -198,8 +202,10 @@ SHUTDOWN_NAMES := TestAServedStackStopsInReverseOnASignal TestRollbackGetsTheFul
 	TestAnAbandonedPartitionStopToleratesTheClosedConnection TestAPipelineExitWhileServingIsCodeOneAndAborting \
 	TestAllRoleServesAnExportedCallAndStopsCleanly TestAllIngestStartFailureStopsTheProcessorThroughItsLayers
 SHUTDOWN_TESTS := ^($(subst $(space),|,$(strip $(SHUTDOWN_NAMES))))$$
+SHUTDOWN_PACKAGES := ./cmd/faultline/ ./internal/application/rolestack/ ./internal/interfaces/otlp/otlpunit/
 LEASE_ORDER_NAMES := TestOneErrorAndOneLeaseLineInEveryOrder TestTwoExitsBeforeTheSnapshotLogOneErrorAndOneLeaseLine
 LEASE_ORDER_TESTS := ^($(subst $(space),|,$(strip $(LEASE_ORDER_NAMES))))$$
+LEASE_ORDER_PACKAGES := ./internal/application/rolestack/
 KILL_TEST := ^($(subst $(space),|,$(strip $(KILL_NAMES))))$$
 
 BENCH_DIR := tmp/bench
@@ -236,8 +242,8 @@ fuzz: ## Run every Fuzz* target for FUZZTIME each (default 60s); seed corpora al
 .PHONY: test-stress
 test-stress: ## Repeat concurrency-sensitive tests under the race detector (nightly CI, before a tag)
 	go test -race -count=$(STRESS_COUNT) -timeout=$(STRESS_TIMEOUT) $(STRESS_PACKAGES)
-	go test -race -count=$(STRESS_COUNT) -timeout=$(SHUTDOWN_STRESS_TIMEOUT) -run '$(SHUTDOWN_TESTS)' ./cmd/faultline/
-	go test -race -count=$(LEASE_ORDER_STRESS_COUNT) -timeout=$(LEASE_ORDER_STRESS_TIMEOUT) -run '$(LEASE_ORDER_TESTS)' ./cmd/faultline/
+	go test -race -count=$(STRESS_COUNT) -timeout=$(SHUTDOWN_STRESS_TIMEOUT) -run '$(SHUTDOWN_TESTS)' $(SHUTDOWN_PACKAGES)
+	go test -race -count=$(LEASE_ORDER_STRESS_COUNT) -timeout=$(LEASE_ORDER_STRESS_TIMEOUT) -run '$(LEASE_ORDER_TESTS)' $(LEASE_ORDER_PACKAGES)
 	go test -race -count=$(STREAM_STRESS_COUNT) -timeout=$(STREAM_STRESS_TIMEOUT) ./pkg/stream/...
 	TEST_CONN_FLOOD=1 go test -count=1 -timeout=$(CONN_FLOOD_TIMEOUT) -run '$(CONN_FLOOD_TESTS)' ./internal/interfaces/otlp/
 	TEST_KILL_STRESS=1 TEST_KILL_RANDOM_POINTS=$(KILL_STRESS_POINTS) TEST_KILL_REAL_TTL=1 go test -count=1 -timeout=$(KILL_STRESS_TIMEOUT) -run '$(KILL_TEST)' ./cmd/faultline/

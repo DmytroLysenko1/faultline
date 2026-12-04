@@ -17,10 +17,12 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	framed "github.com/DmytroLysenko1/faultline/pkg/checkpoint"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
@@ -128,13 +130,7 @@ func (g *gate) awaitAnswer() {
 
 func (g *gate) waitHeld(t *testing.T) {
 	t.Helper()
-	deadline := time.Now().Add(settleWithin)
-	for !g.held.Load() {
-		if time.Now().After(deadline) {
-			t.Fatalf("no frame was held within %s", settleWithin)
-		}
-		time.Sleep(settlePoll)
-	}
+	waittest.EventuallyWithin(t, "a held frame", settleWithin, g.held.Load)
 }
 
 func TestCheckpointsAreUploadedVerifiedCommittedAndRotated(t *testing.T) {
@@ -405,7 +401,9 @@ func TestAPointerOfAnotherHolderEndsTheStoreAndKeepsTheObject(t *testing.T) {
 		wantErr error
 	}{
 		{name: "an earlier epoch", args: terminalArgs{pointerEpoch: olderEpoch}, wantErr: processing.ErrCheckpointRefused},
-		{name: "a later epoch", args: terminalArgs{pointerEpoch: testEpoch + 1}, wantErr: processing.ErrLeaseLost},
+		{name: "a later epoch", args: terminalArgs{
+			pointerEpoch: testEpoch + 1,
+		}, wantErr: ownership.ErrLeaseLost},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1001,13 +999,7 @@ func TestACloseWithoutTimeLeftLeavesTheRestToTheNextHolder(t *testing.T) {
 
 func waitFor(t *testing.T, seen *atomic.Bool) {
 	t.Helper()
-	deadline := time.Now().Add(settleWithin)
-	for !seen.Load() {
-		if time.Now().After(deadline) {
-			t.Fatalf("the frame did not come within %s", settleWithin)
-		}
-		time.Sleep(settlePoll)
-	}
+	waittest.EventuallyWithin(t, "the frame", settleWithin, seen.Load)
 }
 
 func (w *world) closeExpired(t *testing.T) {

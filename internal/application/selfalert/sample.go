@@ -31,6 +31,12 @@ type Thresholds struct {
 	WatermarkLag time.Duration
 }
 
+func (t Thresholds) Merge(other Thresholds) Thresholds {
+	return Thresholds{
+		WatermarkLag: max(t.WatermarkLag, other.WatermarkLag),
+	}
+}
+
 func grown(current, previous uint64) uint64 {
 	if current < previous {
 		return current

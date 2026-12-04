@@ -19,7 +19,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/porttest"
 
 	"connectrpc.com/connect"
 	"github.com/google/go-cmp/cmp"
@@ -41,6 +44,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
 
 const (
@@ -172,7 +176,7 @@ func newKillWorld(t *testing.T, proxied bool) *killWorld {
 		world.proxy = natsjstest.StartProxy(t, url)
 		url = world.proxy.URL()
 	}
-	apiAddress := localAddress(t)
+	apiAddress := porttest.Free(t)
 	world.values = withIdentity(t, map[string]string{
 		envNATSURL:            url,
 		envAPIAddr:            apiAddress,
@@ -183,7 +187,7 @@ func newKillWorld(t *testing.T, proxied bool) *killWorld {
 		envEarlyFirePeriod:    killWindowSize.String(),
 	}, rights.ProcessorName)
 	provisioned(t, world.values)
-	setup, err := loadProcessor(processOf(world.values))
+	setup, err := loadProcessor(processOf(world.values), clock.System{})
 	if err != nil {
 		t.Fatalf("loadProcessor: %v", err)
 	}
@@ -194,7 +198,7 @@ func newKillWorld(t *testing.T, proxied bool) *killWorld {
 
 func (w *killWorld) topology(t *testing.T) natsjs.Topology {
 	t.Helper()
-	setup, err := loadProcessor(processOf(w.values))
+	setup, err := loadProcessor(processOf(w.values), clock.System{})
 	if err != nil {
 		t.Fatalf("loadProcessor: %v", err)
 	}
@@ -364,7 +368,7 @@ func (w *killWorld) writeLast(t *testing.T, batches [][]span.Span) {
 
 type processorLife struct {
 	command *exec.Cmd
-	logs    *logBuffer
+	logs    *logtest.Buffer
 	exited  chan struct{}
 	waitErr error
 }
@@ -386,7 +390,7 @@ func startRole(t *testing.T, role string, values map[string]string) *processorLi
 	}
 	life := &processorLife{
 		command: command,
-		logs:    &logBuffer{},
+		logs:    &logtest.Buffer{},
 		exited:  make(chan struct{}),
 	}
 	command.Stderr = life.logs
@@ -488,7 +492,7 @@ func (l *processorLife) stop(t *testing.T) {
 
 func (l *processorLife) resumedOnce(t *testing.T, life string) {
 	t.Helper()
-	if resumed := len(l.logs.all(t, eventFeedResumed)); resumed != 1 {
+	if resumed := len(l.logs.All(t, eventFeedResumed)); resumed != 1 {
 		t.Errorf("the %s logged %s %d times, want once per start:\n%s", life, eventFeedResumed, resumed, l.tail())
 	}
 }
@@ -958,8 +962,8 @@ func (w *killWorld) ingesterValues(t *testing.T) map[string]string {
 	t.Helper()
 	return withIdentity(t, map[string]string{
 		envNATSURL:  w.values[envNATSURL],
-		envAPIAddr:  localAddress(t),
-		envOTLPAddr: localAddress(t),
+		envAPIAddr:  porttest.Free(t),
+		envOTLPAddr: porttest.Free(t),
 	}, rights.IngesterName)
 }
 
@@ -1017,7 +1021,7 @@ func TestAKilledIngesterLosesNoAcknowledgedRequest(t *testing.T) {
 	ingester.reach(t, "ready ingester", func() bool {
 		return statusOf(t, values[envAPIAddr], readyPath) == http.StatusOK
 	})
-	exporter := ptraceotlp.NewGRPCClient(dialOTLP(t, values[envOTLPAddr]))
+	exporter := ptraceotlp.NewGRPCClient(otlptest.Dial(t, values[envOTLPAddr]))
 	acknowledged := world.exportUntilKilled(t, ingester, exporter)
 
 	processor := world.start(t)

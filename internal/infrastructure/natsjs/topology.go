@@ -7,8 +7,6 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
-
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 )
 
 var (
@@ -121,7 +119,7 @@ func (t Topology) deadLetterConfig() jetstream.StreamConfig {
 		Storage:     jetstream.FileStorage,
 		Replicas:    t.Replicas,
 		MaxAge:      deadLetterMaxAge,
-		MaxMsgSize:  record.MaxRecordBytes + HeaderBudget,
+		MaxMsgSize:  payloadNeedBytes,
 		MaxBytes:    DeadLetterMaxBytes,
 		Duplicates:  max(t.DuplicateWindow, deadLetterMinDuplicates),
 		Compression: jetstream.NoCompression,

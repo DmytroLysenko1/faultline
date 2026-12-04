@@ -16,6 +16,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
@@ -24,8 +25,6 @@ const (
 	threeReplicas        = 3
 	streamBytes          = 64 << 20
 	connectTimeout       = 2 * time.Second
-	drainTimeout         = 500 * time.Millisecond
-	closeTimeout         = 5 * time.Second
 	fillRecordBytes      = 1 << 20
 	maxFillRecords       = 64
 	answerWithin         = publishTimeout + time.Second
@@ -53,7 +52,6 @@ func startJournal(tb testing.TB, topology natsjs.Topology) *liveJournal {
 		URLs:           cluster.URLs(),
 		Name:           "faultline-journal-test",
 		ConnectTimeout: connectTimeout,
-		DrainTimeout:   drainTimeout,
 		Clock:          clock.System{},
 	})
 	if err != nil {
@@ -81,7 +79,7 @@ func startJournal(tb testing.TB, topology natsjs.Topology) *liveJournal {
 
 func (l *liveJournal) close(tb testing.TB) {
 	tb.Helper()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(tb.Context()), closeTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(tb.Context()), natsunittest.CloseWithin)
 	defer cancel()
 	if l.journal != nil {
 		if err := l.journal.Close(ctx); err != nil {

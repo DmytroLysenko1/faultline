@@ -11,12 +11,21 @@ import (
 	"github.com/samber/lo"
 	"google.golang.org/grpc/codes"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
 	quickStatsInterval  = 100 * time.Millisecond
+	layerStats          = "stats"
+	layerHTTP           = "http"
 	quickReload         = time.Second
 	quickRetry          = 200 * time.Millisecond
 	quickCheck          = 200 * time.Millisecond
@@ -48,11 +57,11 @@ func (c *shiftedClock) shift(by time.Duration) {
 	c.offset.Store(int64(by))
 }
 
-func layerNamed(t *testing.T, role *stack, name string) *layer {
+func layerNamed(t *testing.T, role *rolestack.Stack, name string) *rolestack.Layer {
 	t.Helper()
-	for index := range role.layers {
-		if role.layers[index].name == name {
-			return &role.layers[index]
+	for index := range role.Layers {
+		if role.Layers[index].Name == name {
+			return &role.Layers[index]
 		}
 	}
 	t.Fatalf("no layer %s", name)
@@ -62,23 +71,24 @@ func layerNamed(t *testing.T, role *stack, name string) *layer {
 func tunedIngester(
 	t *testing.T,
 	setup *ingesterSetup,
-	logs *logBuffer,
-	tune func(directory *directoryUnit),
-) (*fakeNotify, <-chan int, *lifecycle) {
+	logs *logtest.Buffer,
+	tune func(directory *tokensunit.Guard),
+) (*signaltest.Notify, <-chan rolestack.ExitCode, *rolestack.Lifecycle) {
 	t.Helper()
-	notify := newFakeNotify()
-	life := newLifecycle(testLogger(logs))
-	role := ingesterStack(setup, life, testLogger(logs))
-	layerNamed(t, role, layerStats).unit.(*statsUnit).interval = quickStatsInterval
-	tune(layerNamed(t, role, layerDirectory).unit.(*directoryUnit))
-	return notify, launchRoleWith(t, role, notify.notify, life), life
+	notify := signaltest.NewNotify()
+	life := rolestack.NewLifecycle(logtest.Logger(logs))
+	role := stackOf(t)(ingesterStack(setup, life, logtest.Logger(logs)))
+	role.StatsInterval = quickStatsInterval
+	*layerNamed(t, role, layerStats) = role.StatsLayer()
+	tune(layerNamed(t, role, tokensunit.LayerDirectory).Unit.(*tokensunit.Guard))
+	return notify, rolestacktest.Start(t, rolestacktest.With(role, life, logtest.Logger(logs)), notify.Context), life
 }
 
-func quickDirectory(directory *directoryUnit) {
-	directory.options.ReloadInterval = quickReload
-	directory.options.RetryEvery = quickRetry
-	directory.options.CheckTime = quickCheck
-	directory.options.RereadTime = quickReread
+func quickDirectory(directory *tokensunit.Guard) {
+	directory.Options.ReloadInterval = quickReload
+	directory.Options.RetryEvery = quickRetry
+	directory.Options.CheckTime = quickCheck
+	directory.Options.RereadTime = quickReread
 }
 
 func TestAStaleDirectoryNeverAffectsLivenessOrReadiness(t *testing.T) {
@@ -93,14 +103,12 @@ func TestAStaleDirectoryNeverAffectsLivenessOrReadiness(t *testing.T) {
 		}
 		return natsjstest.Forward()
 	})
-	logs := &logBuffer{}
+	logs := &logtest.Buffer{}
 	setup, api, otlpAddress := ingesterOn(t, []string{proxy.URL()})
 	clock := &shiftedClock{}
-	notify, done, life := tunedIngester(t, setup, logs, func(directory *directoryUnit) {
-		quickDirectory(directory)
-		directory.clock = clock
-	})
-	eventually(t, "serving", life.Served)
+	setup.Clock = clock
+	notify, done, life := tunedIngester(t, setup, logs, quickDirectory)
+	waittest.Eventually(t, "serving", life.Served)
 
 	checksLost.Store(true)
 	clock.shift(pastMaxStaleness)
@@ -109,19 +117,19 @@ func TestAStaleDirectoryNeverAffectsLivenessOrReadiness(t *testing.T) {
 		statusOf(t, api, healthPath),
 		statusOf(t, api, readyPath),
 	}
-	eventually(t, "the stale alert", lineWith(t, logs, staleAlertEvent, "state", alertRaised))
+	waittest.Eventually(t, "the stale alert", logtest.LineWith(t, logs, staleAlertEvent, "state", alertRaised))
 	checksLost.Store(false)
-	eventually(t, "the stale alert cleared", lineWith(t, logs, staleAlertEvent, "state", alertCleared))
+	waittest.Eventually(t, "the stale alert cleared", logtest.LineWith(t, logs, staleAlertEvent, "state", alertCleared))
 	fresh := exportOnce(t, otlpAddress, otlptest.WithTestToken())
 
-	notify.send()
-	assertCode(t, <-done, exitOK, logs)
-	assertDiff(t, "export, health and readiness while stale", []any{
+	notify.Send()
+	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
+	difftest.Assert(t, "export, health and readiness while stale", []any{
 		codes.Unavailable,
 		http.StatusOK,
 		http.StatusOK,
 	}, stale)
-	assertDiff(t, "export once fresh again on the shifted clock", codes.OK, fresh)
+	difftest.Assert(t, "export once fresh again on the shifted clock", codes.OK, fresh)
 }
 
 func TestIngesterRaisesAuthAlerts(t *testing.T) {
@@ -129,22 +137,22 @@ func TestIngesterRaisesAuthAlerts(t *testing.T) {
 	ensureStreams(t, cluster.URLs()...)
 	grantTestToken(t, defaultTenant, cluster.URLs()...)
 	grantToken(t, tokenWith(secondTokenID), defaultTenant, cluster.URLs()...)
-	logs := &logBuffer{}
+	logs := &logtest.Buffer{}
 	setup, _, _ := ingesterOn(t, cluster.URLs())
 	notify, done, life := tunedIngester(t, setup, logs, quickDirectory)
-	eventually(t, "serving", life.Served)
+	waittest.Eventually(t, "serving", life.Served)
 	js := natsjstest.JetStream(t, cluster.URLs()[0])
 
 	purgeTokenBucket(t, js)
-	eventually(t, "the mass revoke alert", lineWith(t, logs, massAlertEvent, "state", alertRaised))
-	changeTokenBucket(t, js, func(config *jetstream.StreamConfig) {
+	waittest.Eventually(t, "the mass revoke alert", logtest.LineWith(t, logs, massAlertEvent, "state", alertRaised))
+	natsjstest.EditStream(t, cluster.URLs()[0], tokenStream, func(config *jetstream.StreamConfig) {
 		config.AllowRollup = true
 	})
-	eventually(t, "the drift alert", lineWith(t, logs, driftAlertEvent, "state", alertRaised))
+	waittest.Eventually(t, "the drift alert", logtest.LineWith(t, logs, driftAlertEvent, "state", alertRaised))
 
-	notify.send()
-	assertCode(t, <-done, exitOK, logs)
-	assertDiff(t, "alerts of the final report", map[string]any{
+	notify.Send()
+	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
+	difftest.Assert(t, "alerts of the final report", map[string]any{
 		staleAlertEvent:     false,
 		regressedAlertEvent: false,
 		blockedAlertEvent:   false,
@@ -158,20 +166,20 @@ func TestIngesterStartsOnAnIrreversibleBucketAndAlerts(t *testing.T) {
 	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	grantTestToken(t, defaultTenant, cluster.URLs()...)
-	changeTokenBucket(t, natsjstest.JetStream(t, cluster.URLs()[0]), func(config *jetstream.StreamConfig) {
+	natsjstest.EditStream(t, cluster.URLs()[0], tokenStream, func(config *jetstream.StreamConfig) {
 		config.DenyPurge = true
 	})
-	logs := &logBuffer{}
+	logs := &logtest.Buffer{}
 	setup, _, otlpAddress := ingesterOn(t, cluster.URLs())
 	notify, done, life := tunedIngester(t, setup, logs, quickDirectory)
-	eventually(t, "serving", life.Served)
-	eventually(t, "the revoke blocked alert", lineWith(t, logs, blockedAlertEvent, "state", alertRaised))
+	waittest.Eventually(t, "serving", life.Served)
+	waittest.Eventually(t, "the revoke blocked alert", logtest.LineWith(t, logs, blockedAlertEvent, "state", alertRaised))
 	exported := exportOnce(t, otlpAddress, otlptest.WithTestToken())
 
-	notify.send()
-	assertCode(t, <-done, exitOK, logs)
-	assertDiff(t, "an export on an irreversible bucket", codes.OK, exported)
-	assertDiff(t, "alerts of the final report", map[string]any{
+	notify.Send()
+	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
+	difftest.Assert(t, "an export on an irreversible bucket", codes.OK, exported)
+	difftest.Assert(t, "alerts of the final report", map[string]any{
 		staleAlertEvent:     false,
 		regressedAlertEvent: false,
 		blockedAlertEvent:   true,
@@ -181,9 +189,9 @@ func TestIngesterStartsOnAnIrreversibleBucketAndAlerts(t *testing.T) {
 	}, authAlerts(t, logs))
 }
 
-func authAlerts(t *testing.T, logs *logBuffer) map[string]any {
+func authAlerts(t *testing.T, logs *logtest.Buffer) map[string]any {
 	t.Helper()
-	final := logs.all(t, eventPipelineStats)
+	final := logs.All(t, rolestack.EventPipelineStats)
 	alerts, _ := final[len(final)-1]["alerts"].(map[string]any)
 	return lo.PickBy(alerts, func(event string, _ any) bool {
 		return strings.HasPrefix(event, authAlertPrefix)
@@ -219,26 +227,26 @@ func TestAnOpenWriteRaisesTheWriteAlert(t *testing.T) {
 	cluster, opened := startOpenedLater(t, everyLinkOpens(purgeTokenStream))
 	ensureStreams(t, cluster.URLs()...)
 	grantTestToken(t, defaultTenant, cluster.URLs()...)
-	logs := &logBuffer{}
+	logs := &logtest.Buffer{}
 	setup, _, _ := ingesterOn(t, cluster.URLs())
 	notify, done, life := tunedIngester(t, setup, logs, quickDirectory)
-	eventually(t, "serving", life.Served)
+	waittest.Eventually(t, "serving", life.Served)
 	opened.Store(true)
 	cluster.Stop(0)
 	cluster.Restart(0)
-	eventually(t, "an open write found after the reconnect", func() bool {
-		return len(logs.all(t, notDeniedEvent)) > 0
+	waittest.Eventually(t, "an open write found after the reconnect", func() bool {
+		return len(logs.All(t, notDeniedEvent)) > 0
 	})
-	reports := len(logs.all(t, eventPipelineStats))
-	eventually(t, "a stats report after the open write", func() bool {
-		return len(logs.all(t, eventPipelineStats)) > reports
+	reports := len(logs.All(t, rolestack.EventPipelineStats))
+	waittest.Eventually(t, "a stats report after the open write", func() bool {
+		return len(logs.All(t, rolestack.EventPipelineStats)) > reports
 	})
 
-	notify.send()
-	assertCode(t, <-done, exitOK, logs)
-	final := logs.all(t, eventPipelineStats)
+	notify.Send()
+	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
+	final := logs.All(t, rolestack.EventPipelineStats)
 	alerts, _ := final[len(final)-1]["alerts"].(map[string]any)
-	assertDiff(t, "write alerts of the final report", map[string]any{
+	difftest.Assert(t, "write alerts of the final report", map[string]any{
 		writeNotDeniedAlert: true,
 		writeStaleAlert:     false,
 	}, lo.PickByKeys(alerts, []string{writeNotDeniedAlert, writeStaleAlert}))

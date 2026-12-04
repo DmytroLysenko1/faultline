@@ -14,6 +14,7 @@ import (
 	"time"
 
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 
 	gocmp "github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats.go"
@@ -239,12 +240,7 @@ func (r *running) age() time.Duration {
 func waitUntil(t *testing.T, limit time.Duration, done func() bool) time.Duration {
 	t.Helper()
 	started := time.Now()
-	for !done() {
-		if time.Since(started) > limit {
-			t.Fatalf("condition not met within %s", limit)
-		}
-		time.Sleep(phaseStep / 5)
-	}
+	waittest.EventuallyWithin(t, "the condition", limit, done)
 	return time.Since(started)
 }
 

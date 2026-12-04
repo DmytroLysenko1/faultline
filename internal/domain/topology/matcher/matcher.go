@@ -14,9 +14,16 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/role"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/tombstone"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
 
 var ErrInvalidLimits = errors.New("invalid matcher limits")
+
+const (
+	FieldTTL          fielderr.Name = "matcher.TTL"
+	FieldMaxPending   fielderr.Name = "matcher.MaxPending"
+	FieldTombstoneTTL fielderr.Name = "matcher.TombstoneTTL"
+)
 
 type Limits struct {
 	TTL           time.Duration
@@ -25,16 +32,42 @@ type Limits struct {
 	MaxTombstones int
 }
 
-func (l Limits) validate() error {
-	switch {
-	case l.TTL <= 0:
-		return fmt.Errorf("%w: pairing ttl %s must be positive", ErrInvalidLimits, l.TTL)
-	case l.MaxPending <= 0:
-		return fmt.Errorf("%w: max pending %d must be positive", ErrInvalidLimits, l.MaxPending)
-	case l.TombstoneTTL < l.TTL:
-		return fmt.Errorf("%w: tombstone ttl %s is below pairing ttl %s", ErrInvalidLimits, l.TombstoneTTL, l.TTL)
+func (l Limits) Validate() error {
+	return errors.Join(l.checkTTL(), l.checkMaxPending(), l.checkTombstoneTTL(), tombstone.ValidateLimit(l.MaxTombstones))
+}
+
+func (l Limits) checkTTL() error {
+	if l.TTL > 0 {
+		return nil
 	}
-	return nil
+	return &fielderr.Error{
+		Field: FieldTTL,
+		Err:   fmt.Errorf("%s %w", l.TTL, fielderr.ErrNotPositive),
+	}
+}
+
+func (l Limits) checkMaxPending() error {
+	if l.MaxPending > 0 {
+		return nil
+	}
+	return &fielderr.Error{
+		Field: FieldMaxPending,
+		Err:   fmt.Errorf("%d %w", l.MaxPending, fielderr.ErrNotPositive),
+	}
+}
+
+func (l Limits) checkTombstoneTTL() error {
+	if l.TombstoneTTL >= l.TTL {
+		return nil
+	}
+	return &fielderr.Error{
+		Field: FieldTombstoneTTL,
+		Err:   fmt.Errorf("%s %w", l.TombstoneTTL, fielderr.ErrBelow),
+		Bound: fielderr.Bound{
+			Field: FieldTTL,
+			Value: l.TTL.String(),
+		},
+	}
 }
 
 type pendingHalf struct {
@@ -57,8 +90,8 @@ type Matcher struct {
 }
 
 func New(limits Limits) (*Matcher, error) {
-	if err := limits.validate(); err != nil {
-		return nil, err
+	if err := limits.Validate(); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidLimits, err)
 	}
 	tombstones, err := tombstone.New(limits.MaxTombstones)
 	if err != nil {

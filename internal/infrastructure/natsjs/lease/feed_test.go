@@ -8,11 +8,14 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
@@ -22,7 +25,6 @@ const (
 	feedIdleAfter     = 35 * time.Second
 	receiveLimit      = 10
 	receiveWait       = time.Second
-	validPoll         = 10 * time.Millisecond
 	firstPartitionKey = "processor.p0"
 	intruderToken     = "intruder/1"
 	firstPosition     = 1
@@ -46,7 +48,7 @@ func TestAFeedWhoseLeaseKeyIsTakenSuspendsCommitsThenStopsWithTheLeaseLost(t *te
 	if !errors.Is(err, feed.ErrLeaseSuspended) {
 		t.Errorf("Commit with the lease invalid = %v, want ErrLeaseSuspended", err)
 	}
-	if err := receiveUntilStopped(t, opened); !errors.Is(err, processing.ErrLeaseLost) {
+	if err := receiveUntilStopped(t, opened); !errors.Is(err, ownership.ErrLeaseLost) {
 		t.Errorf("Receive = %v, want ErrLeaseLost", err)
 	}
 	if got := opened.Stats().Stop; got != feed.StopLeaseLost {
@@ -54,7 +56,7 @@ func TestAFeedWhoseLeaseKeyIsTakenSuspendsCommitsThenStopsWithTheLeaseLost(t *te
 	}
 	select {
 	case err := <-ran:
-		if !errors.Is(err, processing.ErrLeaseLost) {
+		if !errors.Is(err, ownership.ErrLeaseLost) {
 			t.Errorf("Run = %v, want ErrLeaseLost", err)
 		}
 	case <-time.After(afterTheTTL):
@@ -91,7 +93,7 @@ func openFeed(t *testing.T, conn *natsjs.Conn, held *lease.Lease) *feed.Feed {
 	}
 	t.Cleanup(func() {
 		opened.Close()
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), closeTimeout)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), natsunittest.CloseWithin)
 		defer cancel()
 		if err := opened.Wait(ctx); err != nil {
 			t.Errorf("Wait: %v", err)
@@ -113,13 +115,9 @@ func takeTheKey(t *testing.T, cluster *natsjstest.Cluster) {
 
 func waitUntilInvalid(t *testing.T, held *lease.Lease) {
 	t.Helper()
-	deadline := time.Now().Add(fastTTL)
-	for held.Valid() {
-		if time.Now().After(deadline) {
-			t.Fatalf("the lease is still valid %s after its key was taken", fastTTL)
-		}
-		time.Sleep(validPoll)
-	}
+	waittest.EventuallyWithin(t, "the lease invalid after its key was taken", fastTTL, func() bool {
+		return !held.Valid()
+	})
 }
 
 func receiveUntilStopped(t *testing.T, opened *feed.Feed) error {

@@ -348,12 +348,6 @@ func waitForArrivals(t *testing.T, arrived <-chan struct{}, failed <-chan struct
 	}
 }
 
-type discardJournal struct{}
-
-func (discardJournal) Append(context.Context, []span.Span) error {
-	return nil
-}
-
 type namingJournal struct {
 	mu    sync.Mutex
 	names map[string]struct{}
@@ -413,7 +407,7 @@ func heldHeapPerRequest(t *testing.T, wire []byte) int64 {
 	t.Helper()
 	arrived := make(chan struct{}, heldRequests)
 	release := make(chan struct{})
-	accept := ingest.NewAcceptBatch(discardJournal{}, operation.NewNormalizer(nil))
+	accept := ingest.NewAcceptBatch(otlptest.DiscardJournal{}, operation.NewNormalizer(nil))
 	h := start(t, func(ctx context.Context, command ingest.AcceptCommand) (ingest.AcceptResult, error) {
 		return accept.Execute(ctx, holdingCommand{
 			inner:   command,

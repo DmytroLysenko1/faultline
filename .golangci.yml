@@ -2,6 +2,7 @@ version: "2"
 
 run:
   go: "1.27"
+  relative-path-mode: gomod
   timeout: 5m
 
 linters:
@@ -142,6 +143,14 @@ linters:
           deny:
             - pkg: github.com/DmytroLysenko1/faultline/pkg/clock/clocktest
               desc: fake clocks are for tests only
+        fielderrtest-in-tests:
+          files:
+            - $all
+            - "!$test"
+            - "!**/*test/**"
+          deny:
+            - pkg: github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest
+              desc: rendering field errors with test names is for tests only
         tlstest-in-tests:
           files:
             - $all
@@ -150,6 +159,14 @@ linters:
           deny:
             - pkg: github.com/DmytroLysenko1/faultline/pkg/tlstest
               desc: the in-test certificate authority is for tests only
+        routerulestest-in-tests:
+          files:
+            - $all
+            - "!$test"
+            - "!**/*test/**"
+          deny:
+            - pkg: github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules/routerulestest
+              desc: route rules written to temp files are for tests only
         pkg-pure:
           files:
             - "**/pkg/**"
@@ -241,7 +258,7 @@ linters:
             - "!**/internal/infrastructure/natsjs/journal/*_test.go"
           deny:
             - pkg: github.com/DmytroLysenko1/faultline/internal/application/ingest$
-              desc: only natsjs/journal/meaning.go gives a failure its ingest meaning (toIngest)
+              desc: "only natsjs/journal/meaning.go speaks ingest: toIngest and SpanSource"
         natsjs-speaks-no-tokens:
           files:
             - "**/internal/infrastructure/natsjs/**"
@@ -266,6 +283,7 @@ linters:
           files:
             - "$all"
             - "!**/internal/infrastructure/natsjs/natsjstest/**"
+            - "!**/internal/infrastructure/natsjs/rights/rightstest/**"
             - "!$test"
           deny:
             - pkg: github.com/nats-io/nats-server
@@ -277,6 +295,7 @@ linters:
             - "$all"
             - "!$test"
             - "!**/internal/**/*test/**"
+            - "!**/pkg/*test/**"
             - "!**/test/**"
           deny:
             - pkg: github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest
@@ -291,6 +310,56 @@ linters:
               desc: test harnesses stay in tests
             - pkg: github.com/DmytroLysenko1/faultline/internal/manifesttest
               desc: test harnesses stay in tests
+            - pkg: github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest
+              desc: test harnesses stay in tests
+            - pkg: github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest
+              desc: test harnesses stay in tests
+            - pkg: github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/conntest
+              desc: test harnesses stay in tests
+            - pkg: github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest
+              desc: test harnesses stay in tests
+            - pkg: github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensrun/tokensruntest
+              desc: test harnesses stay in tests
+            - pkg: github.com/DmytroLysenko1/faultline/pkg/logtest
+              desc: test harnesses stay in tests
+            - pkg: github.com/DmytroLysenko1/faultline/pkg/waittest
+              desc: test harnesses stay in tests
+            - pkg: github.com/DmytroLysenko1/faultline/pkg/signaltest
+              desc: test harnesses stay in tests
+            - pkg: github.com/DmytroLysenko1/faultline/pkg/difftest
+              desc: test harnesses stay in tests
+            - pkg: github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest
+              desc: test harnesses stay in tests
+            - pkg: github.com/DmytroLysenko1/faultline/pkg/porttest
+              desc: test harnesses stay in tests
+            - pkg: github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit/selftraceunittest
+              desc: test harnesses stay in tests
+            - pkg: github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop/httpstoptest
+              desc: test harnesses stay in tests
+        thin-cmd:
+          files:
+            - "**/cmd/faultline/*.go"
+            - "!$test"
+          deny:
+            - pkg: sync
+              desc: "thin cmd: goroutines, locks and atomics belong to the package that owns the state"
+            - pkg: golang.org/x/sync
+              desc: "thin cmd: goroutines, locks and atomics belong to the package that owns the state"
+            - pkg: github.com/DmytroLysenko1/faultline/pkg/retry
+              desc: "thin cmd: retries and remaining budgets belong to the package that owns the call"
+            - pkg: github.com/DmytroLysenko1/faultline/pkg/ctxtime
+              desc: "thin cmd: retries and remaining budgets belong to the package that owns the call"
+        processing-not-rolestack:
+          files:
+            - "**/internal/application/processing/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/DmytroLysenko1/faultline/internal/application/rolestack
+              desc: processing sees only its own ports, partition adapts rolestack to them
+            - pkg: github.com/DmytroLysenko1/faultline/internal/infrastructure
+              desc: processing sees only its own ports, partition adapts rolestack to them
+            - pkg: github.com/DmytroLysenko1/faultline/cmd
+              desc: processing sees only its own ports, partition adapts rolestack to them
         credential-is-a-stdlib-leaf:
           list-mode: strict
           files:
@@ -298,6 +367,27 @@ linters:
             - "!$test"
           allow:
             - $gostd
+        ownership-is-a-stdlib-leaf:
+          list-mode: strict
+          files:
+            - "**/internal/domain/ownership/**"
+            - "!$test"
+          allow:
+            - $gostd
+        usecase-rolestack:
+          list-mode: strict
+          files:
+            - "**/internal/application/rolestack/**"
+            - "!$test"
+            - "!**/internal/application/rolestack/rolestacktest/**"
+          allow:
+            - $gostd
+            - github.com/DmytroLysenko1/faultline/internal/domain/ownership
+            - github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource
+            - github.com/DmytroLysenko1/faultline/internal/application/selfalert
+            - github.com/DmytroLysenko1/faultline/pkg/membudget
+            - github.com/DmytroLysenko1/faultline/pkg/ctxtime
+            - github.com/samber/lo
         tokenadmin-knows-only-credential:
           list-mode: strict
           files:
@@ -410,7 +500,7 @@ linters:
           msg: only the journals (journaltest, natsjs/feed) stamp ReceivedAt and make heartbeats — journal order is ReceivedAt order
         - pattern: ^checkpoint\.Err[A-Za-z]+$
           pkg: ^github\.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint$
-          msg: branch on processing.* — the checkpoint store translates its errors at its exit (docs/design/step-03-journal-and-reliable-ingest.md, slice natsjs/checkpoint); cmd/faultline reads only the open-time checkpoint.ErrBucketDrift and checkpoint.ErrNotProvisioned
+          msg: branch on processing.* — the checkpoint store translates its errors at its exit (docs/design/step-03-journal-and-reliable-ingest.md, slice natsjs/checkpoint); cmd/faultline reads only the open-time checkpoint.ErrBucketDrift and checkpoint.ErrNotProvisioned, natsjs/streamwait only checkpoint.ErrNotProvisioned
         - pattern: ^jetstream\.Err[A-Z][A-Za-z]*$
           pkg: ^github\.com/nats-io/nats\.go/jetstream$
           msg: natsjs/tokens reads raw API codes and natsjs classes (Classify, WrongLastSequence, PurgeDenied), never client sentinels whose meaning shifts between nats.go versions
@@ -430,10 +520,34 @@ linters:
           msg: digests and secrets compare only through Digest.Equal (constant time, A7)
         - pattern: ^credential\.Reveal$
           pkg: ^github\.com/DmytroLysenko1/faultline/internal/domain/credential$
-          msg: only cmd/faultline/tokenoutput.go reveals an ingest token, once, to its operator (A3)
+          msg: only natsjs/tokens/tokensrun/output.go reveals an ingest token, once, to its operator (A3)
+        - pattern: ^tokenadmin\.NewAdmin$
+          pkg: ^github\.com/DmytroLysenko1/faultline/internal/application/tokenadmin$
+          msg: only natsjs/tokens.OpenAdmin builds the token admin — the settle and compensation budgets have one owner
         - pattern: ^(natsjs\.Conn\.EnsureTopology|checkpoint\.Provision|lease\.Provision)$
           pkg: ^github\.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs(/checkpoint|/lease)?$
           msg: only faultline provision creates the topology, the checkpoint buckets and the lease bucket — the roles verify and never create
+        - pattern: ^provision\.Run$
+          pkg: ^github\.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/provision$
+          msg: only cmd/faultline/provision.go runs the provision — the roles wait for it and never create
+        - pattern: ^context\.(WithTimeout|WithTimeoutCause|WithDeadline|WithDeadlineCause|WithCancel|WithCancelCause|WithoutCancel|AfterFunc)$
+          msg: "thin cmd: budgets, cancellation and stop deadlines belong to the package that owns the step"
+        - pattern: ^time\.(NewTimer|NewTicker|After|AfterFunc|Tick|Sleep)$
+          msg: "thin cmd: timers and pauses belong to the package that owns the loop"
+        - pattern: ^errors\.(Is|As|AsType)$
+          msg: "thin cmd: error classification is the owning package's rule"
+        - pattern: ^(retry|ctxtime)\..*$
+          msg: "thin cmd: retries and remaining budgets belong to the package that owns the call"
+        - pattern: ^natsjs\.(Admit|DialChecked|Dial|DialEach|CheckDenied|CheckStreamCreate|ProveAuth|ProveLink|Unreachable|Classify|Temporary)$
+          msg: "thin cmd: NATS dialing, probing and error meaning run inside natsunit, natsexit, provision and tokensrun"
+        - pattern: ^slog\.(Group|Int|Int64|Uint64|Float64|Bool|Any|Duration)$
+          msg: "thin cmd: stats and outcome attributes are formatted by the package that emits them"
+        - pattern: ^net\.ListenConfig$|^http\.Server$
+          msg: "thin cmd: listeners and servers are owned by their unit"
+        - pattern: ^(selfalert|selftrace|sketch|cardinality|tombstone|graphservice|decodelimit|tokens|otlp|admission|topology|checkpoint|natsjs|partition|membudget|connectapi|tokenadmin|processing|rolestack|natsunit|otlpunit|apiunit|tokensunit|record|feed|journal|routerules)\.[A-Za-z]*(Budget|Bytes|Thresholds)$
+          msg: "thin cmd: sizing and thresholds are contributed by the layer that holds them"
+        - pattern: ^time\.Sleep$
+          msg: "tests wait through pkg/waittest: a bare sleep is a second poll loop or a guess at a delay"
         - pattern: ^fmt\.Print(|f|ln)$
           msg: no stdout printing — use slog/zap (observability doctrine)
         - pattern: ^log\.(Print|Fatal|Panic)(|f|ln)$
@@ -463,11 +577,11 @@ linters:
         linters:
           - forbidigo
         text: only the journals \(journaltest, natsjs/feed\) stamp ReceivedAt
-      - path: (^pkg/clock/clock\.go$|pkg/ctxtime/|/(natsjstest|journaltest|otlptest)/)
+      - path: (^pkg/clock/clock\.go$|pkg/ctxtime/|/(natsjstest|journaltest|otlptest|rolestacktest)/)
         linters:
           - forbidigo
         text: inject a clock
-      - path: ^(cmd|pkg|test|hack|internal/(infrastructure|interfaces|cli))/.*_test\.go$
+      - path: ^(cmd|pkg|test|hack|internal/(infrastructure|interfaces|cli|application/rolestack))/.*_test\.go$
         linters:
           - forbidigo
         text: inject a clock
@@ -483,10 +597,14 @@ linters:
         linters:
           - forbidigo
         text: the checkpoint store translates its errors
-      - path: cmd/faultline/
+      - path: (cmd/faultline/|internal/infrastructure/natsjs/natsexit/)
         linters:
           - forbidigo
         text: use of `checkpoint\.Err(BucketDrift|NotProvisioned)`
+      - path: internal/infrastructure/natsjs/streamwait/
+        linters:
+          - forbidigo
+        text: use of `checkpoint\.ErrNotProvisioned`
       - path-except: internal/infrastructure/natsjs/tokens/
         linters:
           - forbidigo
@@ -519,19 +637,71 @@ linters:
         linters:
           - forbidigo
         text: natsjs classifies a write probe itself
-      - path: cmd/faultline/writeprobe\.go$
+      - path: internal/infrastructure/natsjs/natsexit/probe\.go$
         source: hintSilentProbe \+ natsjs\.ProbeBudget\.String\(\)
         linters:
           - forbidigo
         text: natsjs applies ProbeBudget itself
-      - path: (_test\.go$|cmd/faultline/tokenoutput\.go$)
+      - path: (_test\.go$|internal/infrastructure/natsjs/tokens/tokensrun/output\.go$)
         linters:
           - forbidigo
-        text: only cmd/faultline/tokenoutput.go reveals an ingest token
-      - path: (_test\.go$|cmd/faultline/provision\.go$)
+        text: only natsjs/tokens/tokensrun/output.go reveals an ingest token
+      - path: (_test\.go$|internal/infrastructure/natsjs/tokens/admin\.go$)
+        linters:
+          - forbidigo
+        text: only natsjs/tokens.OpenAdmin builds the token admin
+      - path: (_test\.go$|internal/infrastructure/natsjs/provision/provision\.go$|internal/infrastructure/natsjs/rights/rightstest/)
         linters:
           - forbidigo
         text: only faultline provision creates the topology
+      - path: (_test\.go$|cmd/faultline/provision\.go$)
+        linters:
+          - forbidigo
+        text: only cmd/faultline/provision.go runs the provision
+      - path: ^cmd/faultline/(env|config|natsconfig)\.go$
+        linters:
+          - forbidigo
+        source: '^\s*(default|min|max)[A-Z]\w*\s+='
+        text: "thin cmd:"
+      - path: ^cmd/faultline/config\.go$
+        linters:
+          - forbidigo
+        text: "`graphservice\\.(Field|Validate)ResponseBudget` forbidden because \"thin cmd:"
+      - path-except: ^cmd/faultline/[^/]+\.go$
+        linters:
+          - forbidigo
+        text: "thin cmd:"
+      - path: ^cmd/faultline/.*_test\.go$
+        linters:
+          - forbidigo
+        text: "thin cmd:"
+      - path: ^cmd/faultline/(partition|partitionstop|partitionstats|partitionopts|exitcode|stats_groups)\.go$
+        linters:
+          - forbidigo
+          - depguard
+        text: "thin cmd:"
+      - path: ^cmd/faultline/processor\.go$
+        linters:
+          - forbidigo
+        source: '^\s*(ResponseBudget: responseBudget,|observed\.Thresholds = processing\.Thresholds\(&cfg\.Limits, cfg\.IdleAfter\)|Bytes: (cfg\.FeedMaxBytes \+ feedPullMaxBytes \+ natsjs\.MaxMessageBytes|cfg\.Limits\.WorstCaseHeapBytes\(\)|\(memgraph\.HeldSnapshots \+ processing\.HeldSnapshots\) \* view|topology\.ApplyHeapBytes\(otlp\.MaxSpansPerRequest\)|checkpoint\.WorstHeapBytes\(\) \+ cfg\.Limits\.CheckpointIndexBytes\(\)),)$'
+        text: "thin cmd: sizing and thresholds"
+      - path-except: (_test\.go$|/[a-z]+test/)
+        linters:
+          - forbidigo
+        text: "tests wait through pkg/waittest"
+      - path: ^(cmd/faultline/connunit_test|internal/application/processing/resume_test|internal/application/rolestack/leaseorder_test|internal/application/rolestack/leaseoutcome_test|internal/application/rolestack/stack_test|internal/application/rolestack/statsunit_test|internal/application/rolestack/supervisor_test|internal/application/rolestack/waitlog_test|internal/infrastructure/journaltest/heartbeat_test|internal/infrastructure/journaltest/position_test|internal/infrastructure/journaltest/wait_test|internal/infrastructure/natsjs/asynclog_internal_test|internal/infrastructure/natsjs/feed/corrupt_internal_test|internal/infrastructure/natsjs/feed/idle_internal_test|internal/infrastructure/natsjs/journal/journal_test|internal/infrastructure/natsjs/lease/lease_internal_test|internal/infrastructure/natsjs/natsunit/stack_internal_test|internal/infrastructure/natsjs/tokens/checklog_internal_test|internal/infrastructure/natsjs/tokens/run_internal_test|internal/infrastructure/natsjs/writeguard_test|internal/infrastructure/natsjs/writeguardretry_test|internal/interfaces/httpstop/httpstop_test|internal/interfaces/otlp/service_internal_test|pkg/ctxtime/ctxtime_test)\.go$
+        linters:
+          - forbidigo
+        text: "tests wait through pkg/waittest"
+      - path: ^(cmd/faultline/killed_test|cmd/faultline/partition_test|cmd/faultline/tokenssignal_test|internal/application/rolestack/leasestress_test|internal/infrastructure/natsjs/checkpoint/stop_more_internal_test|internal/infrastructure/natsjs/checkpoint/stop_world_internal_test|internal/infrastructure/natsjs/feed/fake_internal_test|internal/infrastructure/natsjs/lease/fake_internal_test|internal/infrastructure/natsjs/lease/lease_test|internal/infrastructure/natsjs/natsjstest/dedup_internal_test|internal/infrastructure/natsjs/tokens/nats_internal_test|internal/infrastructure/natsjs/tokens/tokensrun/output_internal_test|internal/interfaces/connectapi/graphservice/slowreader_test|internal/interfaces/connectapi/heap_probe_test|internal/interfaces/otlp/connflood_test|internal/interfaces/otlp/stall_test|internal/interfaces/otlp/window_test)\.go$
+        linters:
+          - forbidigo
+        text: "tests wait through pkg/waittest"
+      - path: ^internal/application/rolestack/rolestacktest/rolestacktest\.go$
+        source: '^\s*time\.Sleep\((f\.StartDelay|current\.Delay)\)$'
+        linters:
+          - forbidigo
+        text: "tests wait through pkg/waittest"
       - path: (_test\.go$|/[a-z]+test/|^test/|^hack/)
         linters:
           - wrapcheck

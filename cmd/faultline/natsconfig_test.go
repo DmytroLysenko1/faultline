@@ -13,11 +13,19 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
+	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
 )
 
@@ -41,11 +49,11 @@ func missingHostname() (string, error) {
 }
 
 func TestLoadNATSDefaults(t *testing.T) {
-	creds := writeCreds(t)
+	creds := natsjstest.WriteCreds(t)
 	got, err := loadNATS(environment(map[string]string{
 		envNATSURL:       testNATSURL,
 		envNATSCredsFile: creds,
-	}), podHostname)
+	}), podHostname, clock.System{})
 	if err != nil {
 		t.Fatalf("loadNATS: %v", err)
 	}
@@ -76,7 +84,7 @@ func TestLoadNATSTakesEveryURLAndFile(t *testing.T) {
 		envDirectoryAPIPrefix: string(tokens.IsolatedAPIPrefix),
 	})
 
-	got, err := loadNATS(lookup, missingHostname)
+	got, err := loadNATS(lookup, missingHostname, clock.System{})
 	if err != nil {
 		t.Fatalf("loadNATS: %v", err)
 	}
@@ -200,10 +208,10 @@ func TestLoadNATSRefusesWhatItCannotDial(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if _, set := tt.args[envNATSCredsFile]; !set {
-				tt.args[envNATSCredsFile] = writeCreds(t)
+				tt.args[envNATSCredsFile] = natsjstest.WriteCreds(t)
 			}
 
-			_, err := loadNATS(environment(tt.args), podHostname)
+			_, err := loadNATS(environment(tt.args), podHostname, clock.System{})
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("loadNATS = %v, want %v", err, tt.wantErr)
@@ -254,8 +262,8 @@ func TestTheInstanceComesFromTheHostname(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := loadNATS(environment(map[string]string{
 				envNATSURL:       testNATSURL,
-				envNATSCredsFile: writeCreds(t),
-			}), tt.args)
+				envNATSCredsFile: natsjstest.WriteCreds(t),
+			}), tt.args, clock.System{})
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("loadNATS = %v, want %v", err, tt.wantErr)
@@ -445,17 +453,23 @@ func TestTheNATSClientCertificateReachesTheConnection(t *testing.T) {
 		envNATSURL:         testNATSURL,
 		envNATSTLSCertFile: client.CertFile,
 		envNATSTLSKeyFile:  client.KeyFile,
-	}), podHostname)
+	}), podHostname, clock.System{})
 	if err != nil {
 		t.Fatalf("loadNATS: %v", err)
 	}
-	connector := newConnUnit(&cfg, rights.ProcessorName, newLifecycle(testLogger(&logBuffer{})), testLogger(&logBuffer{}))
-	assertDiff(t, "client certificate", tlsPair{
+	connector := connConfig(
+		&cfg,
+		rights.ProcessorName,
+		natsunit.PartitionWrites(),
+		clock.System{},
+		logtest.Logger(&logtest.Buffer{}),
+	)
+	difftest.Assert(t, "client certificate", tlsPair{
 		CertFile: client.CertFile,
 		KeyFile:  client.KeyFile,
 	}, tlsPair{
-		CertFile: connector.options.TLSCertFile,
-		KeyFile:  connector.options.TLSKeyFile,
+		CertFile: connector.NATS.TLSCertFile,
+		KeyFile:  connector.NATS.TLSKeyFile,
 	})
 }
 
@@ -488,21 +502,21 @@ func commandLoaders() []commandLoader {
 		{
 			name: commandIngester,
 			load: func(current *process) error {
-				_, err := loadIngester(current)
+				_, err := loadIngester(current, clock.System{})
 				return err
 			},
 		},
 		{
 			name: commandProcessor,
 			load: func(current *process) error {
-				_, err := loadProcessor(current)
+				_, err := loadProcessor(current, clock.System{})
 				return err
 			},
 		},
 		{
 			name: commandAll,
 			load: func(current *process) error {
-				_, err := loadAll(current)
+				_, err := loadAll(current, clock.System{})
 				return err
 			},
 		},
@@ -510,7 +524,7 @@ func commandLoaders() []commandLoader {
 			name: commandTokens,
 			load: func(current *process) error {
 				current.Args = []string{commandTokens, actionList}
-				_, _, err := parseTokens(current)
+				_, err := parseTokens(current, clock.System{})
 				return err
 			},
 		},
@@ -561,7 +575,7 @@ func TestEveryCommandExitsTwoWithoutANATSIdentity(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			values := unidentifiedEnvironment(t, nil)
-			if _, err := loadNATS(environment(values), podHostname); !errors.Is(err, errNoNATSIdentity) {
+			if _, err := loadNATS(environment(values), podHostname, clock.System{}); !errors.Is(err, errNoNATSIdentity) {
 				t.Fatalf("loadNATS = %v, want %v before realMain starts a stack", err, errNoNATSIdentity)
 			}
 			var stderr bytes.Buffer
@@ -570,14 +584,14 @@ func TestEveryCommandExitsTwoWithoutANATSIdentity(t *testing.T) {
 			code := realMain(&process{
 				Args:           tt.args,
 				Lookup:         environment(values),
-				ReadCgroup:     noCgroup,
+				ReadCgroup:     membudgettest.NoCgroup,
 				SetMemoryLimit: (&recordedLimit{}).setLimit,
 				Stdout:         stdout,
 				Stderr:         &stderr,
 				Hostname:       podHostname,
 			})
 
-			assertDiff(t, "refusal", tokensRun{
+			difftest.Assert(t, "refusal", tokensRun{
 				Code:   exitConfig,
 				Stderr: envNATSCredsFile + " or " + envNATSTLSCertFile + " with " + envNATSTLSKeyFile + ": required\n",
 			}, tokensRun{
@@ -606,7 +620,7 @@ func TestTheNATSIdentityIsCredsOrAClientCertificate(t *testing.T) {
 			name: "creds alone",
 			args: func(t *testing.T) map[string]string {
 				return map[string]string{
-					envNATSCredsFile: writeCreds(t),
+					envNATSCredsFile: natsjstest.WriteCreds(t),
 				}
 			},
 		},
@@ -680,7 +694,7 @@ func TestEveryRoleRequiresBothPrefixes(t *testing.T) {
 		for _, loader := range roleLoaders() {
 			t.Run(tt.name+"/"+loader.name, func(t *testing.T) {
 				values := anonymousEnvironment(t, tt.args)
-				values[envNATSCredsFile] = writeCreds(t)
+				values[envNATSCredsFile] = natsjstest.WriteCreds(t)
 
 				err := loader.load(processOf(values))
 
@@ -737,14 +751,14 @@ func TestProvisionRequiresOnlyTheInboxPrefix(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			values := anonymousEnvironment(t, tt.args)
 			values[envNATSURL] = natsjstest.RefusedURL(t)
-			values[envNATSCredsFile] = writeCreds(t)
+			values[envNATSCredsFile] = natsjstest.WriteCreds(t)
 			var stderr bytes.Buffer
 
-			code := provisionWithin(&process{
+			code := provisionCommand(&process{
 				Lookup:   environment(values),
 				Stderr:   &stderr,
 				Hostname: podHostname,
-			}, shortProvision)
+			})
 
 			got := provisionOutcome{
 				Code:    code,
@@ -760,16 +774,21 @@ func TestProvisionRequiresOnlyTheInboxPrefix(t *testing.T) {
 func TestTheTokensCommandNeedsNoPrefixes(t *testing.T) {
 	current := processOf(map[string]string{
 		envNATSURL:       testNATSURL,
-		envNATSCredsFile: writeCreds(t),
+		envNATSCredsFile: natsjstest.WriteCreds(t),
 	})
 	current.Args = []string{commandTokens, actionList}
 
-	request, _, err := parseTokens(current)
+	commandClock := clocktest.NewManual(time.Unix(0, 0))
+
+	request, err := parseTokens(current, commandClock)
 
 	if err != nil {
 		t.Fatalf("parseTokens = %v, want no prefix required", err)
 	}
-	assertDiff(t, "prefixes", []string{"", ""}, []string{request.nats.InboxPrefix, string(request.nats.APIPrefix)})
+	difftest.Assert(t, "inbox prefix, the command clock", []any{"", true}, []any{
+		request.NATS.InboxPrefix,
+		request.NATS.Clock == rolestack.Clock(commandClock),
+	})
 }
 
 func TestAPlaintextNATSURLOffLoopbackExitsWithTwo(t *testing.T) {
@@ -783,25 +802,25 @@ func TestAPlaintextNATSURLOffLoopbackExitsWithTwo(t *testing.T) {
 			name:    "a remote IP over nats://",
 			args:    urlsOnly(remotePlaintextURL),
 			want:    "NATS_URL: url 1 is not a loopback IP literal and needs TLS, use tls:// or set NATS_TLS_CA_FILE",
-			wantErr: errNotLoopback,
+			wantErr: netaddr.ErrNotLoopback,
 		},
 		{
 			name:    "localhost is a name and not a loopback literal",
 			args:    urlsOnly(localhostURL),
 			want:    "NATS_URL: url 1 is not a loopback IP literal",
-			wantErr: errNotLoopback,
+			wantErr: netaddr.ErrNotLoopback,
 		},
 		{
 			name:    "one loopback and one remote plaintext url",
 			args:    urlsOnly(testNATSURL + "," + remotePlaintextURL),
 			want:    "NATS_URL: url 2 is not a loopback IP literal",
-			wantErr: errNotLoopback,
+			wantErr: netaddr.ErrNotLoopback,
 		},
 		{
-			name:    "a url that does not parse fails closed",
+			name:    "a url that does not parse fails closed on its shape alone",
 			args:    urlsOnly(unparsedURL),
-			want:    "NATS_URL: url 1 is not a loopback IP literal",
-			wantErr: errNotLoopback,
+			want:    "NATS_URL: url 1 must be nats://host:port or tls://host:port",
+			wantErr: errURLShape,
 		},
 		{
 			name: "a remote IP over tls://",
@@ -840,7 +859,7 @@ func TestAPlaintextNATSURLOffLoopbackExitsWithTwo(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			values := withIdentity(t, tt.args(t), rights.IngesterName)
 
-			_, err := loadNATS(environment(values), podHostname)
+			_, err := loadNATS(environment(values), podHostname, clock.System{})
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("loadNATS = %v, want %v", err, tt.wantErr)

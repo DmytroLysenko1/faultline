@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"os"
 	"strconv"
 	"time"
 
@@ -13,17 +12,19 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/application/query"
-	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
-	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/membudget"
+	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
 const (
@@ -33,14 +34,13 @@ const (
 	envCheckpointInterval = "CHECKPOINT_INTERVAL"
 	envCheckpointDir      = "CHECKPOINT_DIR"
 
-	defaultFeedMaxBytes       = 64 * mib
-	minFeedMaxBytes           = 48 * mib
-	maxFeedMaxBytes           = 512 * mib
+	defaultFeedMaxBytes       = 64 * size.MiB
+	minFeedMaxBytes           = 48 * size.MiB
+	maxFeedMaxBytes           = 512 * size.MiB
 	defaultCheckpointInterval = 10 * time.Second
 	minCheckpointInterval     = time.Second
 	maxCheckpointInterval     = time.Minute
 	processorMaxPending       = 200_000
-	lagSlack                  = 30 * time.Second
 )
 
 type processorSetup struct {
@@ -48,6 +48,7 @@ type processorSetup struct {
 	NATS      natsConfig
 	Graph     graphConfig
 	Partition partitionConfig
+	Clock     rolestack.Clock
 }
 
 func processorRole() roleRecipe[processorSetup] {
@@ -60,12 +61,12 @@ func processorRole() roleRecipe[processorSetup] {
 	}
 }
 
-func loadProcessor(current *process) (processorSetup, error) {
-	return loadProcessorRequiring(current, rolePrefixes()...)
+func loadProcessor(current *process, roleClock rolestack.Clock) (processorSetup, error) {
+	return loadProcessorRequiring(current, roleClock, rolePrefixes()...)
 }
 
-func loadProcessorRequiring(current *process, prefixes ...string) (processorSetup, error) {
-	base, baseErr := loadBase(current, prefixes...)
+func loadProcessorRequiring(current *process, roleClock rolestack.Clock, prefixes ...string) (processorSetup, error) {
+	base, baseErr := loadBase(current, roleClock, prefixes...)
 	graph, partition, processingErr := loadProcessing(current.Lookup, processorDefaults(current.Lookup), &base)
 	if err := errors.Join(baseErr, processingErr); err != nil {
 		return processorSetup{}, err
@@ -75,6 +76,7 @@ func loadProcessorRequiring(current *process, prefixes ...string) (processorSetu
 		NATS:      base.NATS,
 		Graph:     graph,
 		Partition: partition,
+		Clock:     roleClock,
 	}, nil
 }
 
@@ -118,17 +120,9 @@ func (r *envReader) writableDir(name, dir string) {
 		r.require(name)
 		return
 	}
-	if err := probeWritable(dir); err != nil {
+	if err := checkpoint.ProbeDir(dir); err != nil {
 		r.fail(name, err)
 	}
-}
-
-func probeWritable(dir string) error {
-	probe, err := os.CreateTemp(dir, ".writable-*")
-	if err != nil {
-		return fmt.Errorf("probe write: %w", err)
-	}
-	return errors.Join(probe.Close(), os.Remove(probe.Name()))
 }
 
 func (r *envReader) recovery(name string) *processing.DiscardTarget {
@@ -144,106 +138,95 @@ func (r *envReader) recovery(name string) *processing.DiscardTarget {
 	return target
 }
 
-func processorStack(setup *processorSetup, life *lifecycle, logger *slog.Logger) *stack {
-	role := &stack{}
+func processorStack(setup *processorSetup, life *rolestack.Lifecycle, logger *slog.Logger) (*rolestack.Stack, error) {
+	role := newStack(life, setup.Clock, logger)
 	graph := &memgraph.Store{}
-	tracing, tracer := tracingLayer(&setup.Config, logger)
-	conn, conns := connLayer(&setup.NATS, rights.ProcessorName, life, logger)
-	conn.contributions = connContributions(record.MaxRecordBytes, checkpoint.ChunkBytes())
-	ready := readiness{
-		life:   life,
-		layers: role.hooks,
+	tracing, tracer := selfTracing(&setup.Config, logger)
+	conn, conns, err := connLayer(&setup.NATS, rights.ProcessorName, natsunit.PartitionWrites(), setup.Clock, life, logger)
+	if err != nil {
+		return nil, err
 	}
-	role.layers = []layer{
+	ready := role.Readiness()
+	role.Layers = []rolestack.Layer{
 		tracing,
-		graphAPILayer(&setup.Config, setup.Graph.APIResponseBudget, tracer, graph, ready, "", logger),
+		graphAPILayer(&setup.Config, setup.Graph.APIResponseBudget, tracer, graph, ready, "", setup.Clock, logger),
 		conn,
-		statsLayer(role.hooks, life.Served, processorThresholds(&setup.Partition), logger),
-		observedPartition(&setup.Partition, conns, graph, life, logger),
+		role.StatsLayer(),
+		observedPartition(&setup.Partition, conns, graph, setup.Clock, life, logger),
 	}
-	return role
+	return role, nil
 }
 
 func graphAPILayer(
 	cfg *Config,
 	responseBudget int64,
-	tracer tracerSource,
+	tracer apiunit.TracerSource,
 	graph *memgraph.Store,
-	ready readiness,
+	ready func() bool,
 	otlpProbe string,
+	clock rolestack.Clock,
 	logger *slog.Logger,
-) layer {
-	api := httpLayer(cfg, tracer, graphRoutes(graph, ready, responseBudget, logger), otlpProbe, logger)
-	api.contributions = apiContributions(responseBudget)
-	return api
+) rolestack.Layer {
+	return apiunit.Layer(&apiunit.Config{
+		Address:        cfg.APIAddr,
+		OTLPProbe:      otlpProbe,
+		ResponseBudget: responseBudget,
+		Tracer:         tracer,
+		Logger:         logger,
+	}, apiunit.WithProbes(ready, graphRoutes(graph, responseBudget, clock, logger)))
 }
 
 func observedPartition(
 	cfg *partitionConfig,
-	source severableConns,
+	source *natsunit.Conns,
 	graph *memgraph.Store,
-	phases phaseLog,
+	clock rolestack.Clock,
+	phases rolestack.PhaseLog,
 	logger *slog.Logger,
-) layer {
-	observed, part := partitionLayer(cfg, source, graph, phases, logger)
-	observed.contributions = partitionContributions(cfg)
-	observed.statsGroups = part.statsGroups
-	observed.sample = part.sample
+) rolestack.Layer {
+	observed, part := partitionLayer(cfg, source, graph, clock, phases, logger)
+	observed.Contributions = constant(partitionContributions(cfg))
+	observed.Thresholds = processing.Thresholds(&cfg.Limits, cfg.IdleAfter)
+	observed.StatsGroups = part.statsGroups
+	observed.Sample = part.sample
 	return observed
 }
 
-func graphRoutes(graph *memgraph.Store, ready readiness, responseBudget int64, logger *slog.Logger) apiRoutes {
-	return func(tracer trace.TracerProvider) (http.Handler, error) {
-		options := connectapi.DefaultOptions(logger, clock.System{})
+func graphRoutes(graph *memgraph.Store, responseBudget int64, clock rolestack.Clock, logger *slog.Logger) apiunit.MuxRoutes {
+	return func(tracer trace.TracerProvider) (*http.ServeMux, error) {
+		options := connectapi.DefaultOptions(logger, clock)
 		options.TracerProvider = tracer
 		options.ResponseBudget = responseBudget
 		mux, err := connectapi.NewMux(graphservice.NewHandler(query.NewGetGraph(graph), logger), &options)
 		if err != nil {
 			return nil, fmt.Errorf("build api: %w", err)
 		}
-		mux.Handle(healthPattern, connectapi.Health(alive{}))
-		mux.Handle(readyPattern, connectapi.Health(ready))
 		return mux, nil
 	}
 }
 
-func apiContributions(responseBudget int64) []contribution {
-	return []contribution{
-		{
-			name:  "api responses",
-			bytes: responseBudget,
-		},
-	}
-}
-
-func processorThresholds(cfg *partitionConfig) selfalert.Thresholds {
-	return selfalert.Thresholds{
-		WatermarkLag: cfg.Limits.Windows.Delay + cfg.IdleAfter + cfg.Limits.EarlyFirePeriod + lagSlack,
-	}
-}
-
-func partitionContributions(cfg *partitionConfig) []contribution {
+func partitionContributions(cfg *partitionConfig) []membudget.Contribution {
 	view := cfg.Limits.ViewHeapBytes()
-	return []contribution{
+	return []membudget.Contribution{
 		{
-			name:  "feed credit and pull",
-			bytes: cfg.FeedMaxBytes + feedPullMaxBytes + natsjs.MaxMessageBytes,
+			Name:  "feed credit and pull",
+			Bytes: cfg.FeedMaxBytes + feedPullMaxBytes + natsjs.MaxMessageBytes,
 		},
 		{
-			name:  "pairing, graph and traffic",
-			bytes: cfg.Limits.WorstCaseHeapBytes(),
+			Name:  "pairing, graph and traffic",
+			Bytes: cfg.Limits.WorstCaseHeapBytes(),
 		},
 		{
-			name:  "snapshots",
-			bytes: (memgraph.HeldSnapshots + processing.HeldSnapshots) * view,
+			Name:  "snapshots",
+			Bytes: (memgraph.HeldSnapshots + processing.HeldSnapshots) * view,
 		},
 		{
-			name:  "batch apply",
-			bytes: topology.ApplyHeapBytes(otlp.MaxSpansPerRequest),
+			Name:  "batch apply",
+			Bytes: topology.ApplyHeapBytes(otlp.MaxSpansPerRequest),
 		},
 		{
-			name:  "checkpoint",
-			bytes: checkpoint.WorstHeapBytes() + cfg.Limits.CheckpointIndexBytes(),
+			Name:  "checkpoint",
+			Bytes: checkpoint.WorstHeapBytes() + cfg.Limits.CheckpointIndexBytes(),
 		},
 	}
 }

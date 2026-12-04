@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -15,10 +14,18 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 )
 
 const (
@@ -34,35 +41,17 @@ const (
 var errPipelineExit = errors.New("pipeline failed after stopping")
 
 type fakeConns struct {
-	events *eventLog
+	events *logtest.EventLog
 	err    error
 }
 
-func (f fakeConns) conns() *natsjs.Conn {
+func (f fakeConns) Conn() *natsjs.Conn {
 	return nil
 }
 
-func (f fakeConns) sever(context.Context) error {
-	f.events.add("sever")
+func (f fakeConns) Sever(context.Context) error {
+	f.events.Add("sever")
 	return f.err
-}
-
-type scriptedSupervisor struct {
-	events *eventLog
-	waits  func(ctx context.Context, name string) (bool, error)
-}
-
-func (s scriptedSupervisor) spawn(string, func() error) {}
-
-func (s scriptedSupervisor) wait(ctx context.Context, name string) (bool, error) {
-	s.events.add("wait " + name)
-	return s.waits(ctx, name)
-}
-
-func exitsWith(err error) func(context.Context, string) (bool, error) {
-	return func(context.Context, string) (bool, error) {
-		return true, err
-	}
 }
 
 func TestRecoveryHintRoundTrips(t *testing.T) {
@@ -135,26 +124,26 @@ func TestTheLeaseLineAndTheDiscardHintNameOnePartition(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			partition, _ := partitionLayer(&partitionConfig{
 				Partition: tt.partition,
-			}, nil, nil, nil, nil)
-			exit := &unitExitError{
-				name: partition.components[0],
-				err:  errLeaseGone,
+			}, nil, nil, clock.System{}, nil, nil)
+			exit := &rolestack.UnitExitError{
+				Component: partition.Components[0],
+				Err:       errLeaseGone,
 			}
-			outcome := outcomeOf(&observed{
-				stage: stageServing,
-				cause: exit,
-				unit:  exit,
+			outcome := outcomeOf(&rolestack.Observed{
+				Stage: stageServing,
+				Cause: exit,
+				Unit:  exit,
 			})
 			hint := formatRecovery(processing.DiscardTarget{
 				Partition:  tt.partition,
 				Checkpoint: testCheckpointName,
 			})
-			got := []string{partition.name, partitionAttr(outcome), strings.Split(hint, ":")[1]}
+			got := []string{partition.Name, logtest.AttrValue(outcome.Attrs, "partition"), strings.Split(hint, ":")[1]}
 			if diff := cmp.Diff([]string{tt.want, tt.want, tt.want}, got); diff != "" {
 				t.Errorf("layer, lease.lost, hint (-want +got):\n%s", diff)
 			}
 			components := []string{tt.want + "/lease", tt.want + "/pipeline", tt.want + "/checkpoint"}
-			assertDiff(t, "components", components, partition.components)
+			difftest.Assert(t, "components", components, partition.Components)
 		})
 	}
 }
@@ -175,7 +164,7 @@ func TestTheDiscardHintNamesTheCheckpointOrTheFirstSequence(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assertDiff(t, "hint", tt.want, recoveryHint(tt.target))
+			difftest.Assert(t, "hint", tt.want, recoveryHint(tt.target))
 		})
 	}
 }
@@ -220,37 +209,34 @@ func TestARestoreFailureNamesItsHint(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			outcome := outcomeOf(&observed{
-				err: &stageError{
-					stage: "p0/resume",
-					err:   tt.failure,
+			outcome := outcomeOf(&rolestack.Observed{
+				Err: &rolestack.StageError{
+					Stage: "p0/resume",
+					Err:   tt.failure,
 				},
-				stage: "p0",
+				Stage: "p0",
 			})
-			got := map[string]any{}
-			for _, attr := range slices.Concat(outcome.attrs, hintAttrs(outcome.hint)) {
-				got[attr.Key] = attr.Value.String()
-			}
-			assertDiff(t, "event", eventRestoreFailed, outcome.event)
-			assertDiff(t, "code", exitFailure, outcome.code)
-			assertDiff(t, "attrs", tt.want, got)
+			got := outcomeLine(&outcome)
+			difftest.Assert(t, "event", eventRestoreFailed, outcome.Event)
+			difftest.Assert(t, "code", rolestack.ExitFailure, outcome.Code)
+			difftest.Assert(t, "attrs", tt.want, got)
 		})
 	}
 }
 
 func TestARestoreTimeoutIsAFailureNotASignal(t *testing.T) {
-	err := errors.Join(&stageError{
-		stage: "p0/resume",
-		err:   context.DeadlineExceeded,
+	err := errors.Join(&rolestack.StageError{
+		Stage: "p0/resume",
+		Err:   context.DeadlineExceeded,
 	}, errRestoreTimeout)
-	outcome := outcomeOf(&observed{
-		err:    err,
-		stage:  "p0",
-		cause:  nil,
-		signal: nil,
+	outcome := outcomeOf(&rolestack.Observed{
+		Err:    err,
+		Stage:  "p0",
+		Cause:  nil,
+		Signal: nil,
 	})
-	assertDiff(t, "code", exitFailure, outcome.code)
-	assertDiff(t, "reason", reasonStartFailed, outcome.reason)
+	difftest.Assert(t, "code", rolestack.ExitFailure, outcome.Code)
+	difftest.Assert(t, "reason", rolestack.ReasonStartFailed, outcome.Reason)
 	if errors.Is(errRestoreTimeout, context.Canceled) {
 		t.Errorf("the restore timeout reads as a cancel")
 	}
@@ -273,7 +259,7 @@ func TestRestoreBudgetCoversThreeReadsOfTheWorstImage(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assertDiff(t, "budget", tt.want, restoreBudget(tt.image))
+			difftest.Assert(t, "budget", tt.want, restoreBudget(tt.image))
 		})
 	}
 }
@@ -286,16 +272,16 @@ func TestPartitionOptionsFollowTheConfig(t *testing.T) {
 	if err := cadence.Validate(); err != nil {
 		t.Errorf("cadence at the smallest feed: %v", err)
 	}
-	assertDiff(t, "held bytes", int64(minFeedBytes)-otlp.MaxBatchFootprint(), cadence.MaxHeldBytes)
-	assertDiff(t, "checkpoint interval", testCheckpointEvery, cadence.CheckpointInterval)
-	assertDiff(t, "fire period", quarterSecond, cadence.FirePeriod)
+	difftest.Assert(t, "held bytes", int64(minFeedBytes)-otlp.MaxBatchFootprint(), cadence.MaxHeldBytes)
+	difftest.Assert(t, "checkpoint interval", testCheckpointEvery, cadence.CheckpointInterval)
+	difftest.Assert(t, "fire period", quarterSecond, cadence.FirePeriod)
 	stored := checkpointOptions(cfg, 9)
-	assertDiff(t, "bucket", bucketBytes(stored.WorstImage), stored.MaxBytes)
-	assertDiff(t, "bucket of ten bytes", int64(44), bucketBytes(10))
-	assertDiff(t, "bucket rounds up", int64(5), bucketBytes(1))
-	assertDiff(t, "checkpoint epoch", uint64(9), stored.Epoch)
-	assertDiff(t, "feed epoch", uint64(9), feedOptions(cfg, 9, clock.System{}).Epoch)
-	assertDiff(t, "feed idle", testIdleAfter, feedOptions(cfg, 9, clock.System{}).IdleAfter)
+	difftest.Assert(t, "bucket", bucketBytes(stored.WorstImage), stored.MaxBytes)
+	difftest.Assert(t, "bucket of ten bytes", int64(44), bucketBytes(10))
+	difftest.Assert(t, "bucket rounds up", int64(5), bucketBytes(1))
+	difftest.Assert(t, "checkpoint epoch", uint64(9), stored.Epoch)
+	difftest.Assert(t, "feed epoch", uint64(9), feedOptions(cfg, 9, clock.System{}).Epoch)
+	difftest.Assert(t, "feed idle", testIdleAfter, feedOptions(cfg, 9, clock.System{}).IdleAfter)
 	if err := stored.Validate(); err != nil {
 		t.Errorf("checkpoint options: %v", err)
 	}
@@ -312,40 +298,66 @@ func TestTheReleaseStepSeversBeforeItCancelsTheRenewalOnlyWhenAWriterWasAbandone
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			events := &eventLog{}
-			part := releasable(events, exitsWith(nil))
+			events := &logtest.EventLog{}
+			part := releasable(events, rolestacktest.Idle().Wait)
 			if err := runStopStep(t.Context(), part.releaseStep(tt.abandoned)); err != nil {
 				t.Fatalf("release: %v", err)
 			}
-			assertDiff(t, "order", tt.want, events.list())
+			difftest.Assert(t, "order", tt.want, events.List())
 		})
 	}
 }
 
-func releasable(events *eventLog, waits func(context.Context, string) (bool, error)) *partitionUnit {
+func TestAStoreWhoseWatcherOutlivesTheStopIsAbandoned(t *testing.T) {
+	values := processorEnvironment(t, nil)
+	cluster := startProvisioned(t, singleNATSNode, values)
+	setup, err := loadProcessor(processOf(values), clock.System{})
+	if err != nil {
+		t.Fatalf("loadProcessor: %v", err)
+	}
+	stores := checkpointOptions(&setup.Partition, 1)
+	stores.Clock = clock.System{}
+	store, _, err := checkpoint.Open(t.Context(), dialTest(t, cluster.URLs()...), natsjstest.Held{}, stores)
+	if err != nil {
+		t.Fatalf("checkpoint.Open: %v", err)
+	}
+	events := &logtest.EventLog{}
+	part := releasable(events, func(context.Context, string) (bool, error) {
+		return false, nil
+	})
+	part.store = store
+	err = part.closeStore(t.Context())
+	if !errors.Is(err, ctxtime.ErrStepAbandoned) {
+		t.Errorf("close store = %v, want the checkpoint watcher abandoned", err)
+	}
+	difftest.Assert(t, "waits", []string{"wait p0/checkpoint"}, events.List())
+}
+
+func releasable(events *logtest.EventLog, waits func(context.Context, string) (bool, error)) *partitionUnit {
 	part := newPartitionUnit(&partitionConfig{}, fakeConns{
 		events: events,
-	}, nil, nil, nil)
+	}, nil, clock.System{}, nil, nil)
 	part.lease = &lease.Lease{}
-	part.cancelRenew = func() { events.add("cancel renew") }
-	part.sup = scriptedSupervisor{
-		events: events,
-		waits:  waits,
+	part.cancelRenew = func() { events.Add("cancel renew") }
+	part.sup = &rolestacktest.Supervised{
+		Events: events,
+		Waits:  waits,
 	}
 	return part
 }
 
 func TestTheLeaseStepReturnsTheLeaseExitAfterStopping(t *testing.T) {
-	lost := fmt.Errorf("renew: %w", processing.ErrLeaseLost)
-	part := releasable(&eventLog{}, exitsWith(lost))
+	lost := fmt.Errorf("renew: %w", ownership.ErrLeaseLost)
+	exited := rolestacktest.Returns(true, lost)
+	part := releasable(&logtest.EventLog{}, exited.Wait)
 	err := runStopStep(t.Context(), part.releaseStep(false))
-	if !errors.Is(err, processing.ErrLeaseLost) || !strings.HasPrefix(err.Error(), stopStepLease+": ") {
+	if !errors.Is(err, ownership.ErrLeaseLost) || !strings.HasPrefix(err.Error(), stopStepLease+": ") {
 		t.Errorf("release = %v, want the lease exit named by its step", err)
 	}
 }
 
 func TestOnlyAnAbandonedStoreOrFeedWaitSeversTheConnection(t *testing.T) {
-	abandoned := fmt.Errorf("x: %w", errStepAbandoned)
+	abandoned := fmt.Errorf("x: %w", ctxtime.ErrStepAbandoned)
 	tests := []struct {
 		name     string
 		failures []error
@@ -359,7 +371,7 @@ func TestOnlyAnAbandonedStoreOrFeedWaitSeversTheConnection(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assertDiff(t, "severs", tt.want, writerAbandoned(tt.failures))
+			difftest.Assert(t, "severs", tt.want, writerAbandoned(tt.failures))
 		})
 	}
 }
@@ -392,17 +404,22 @@ func TestTheDrainWaitsForThePipelineThenCancelsItThenGivesUp(t *testing.T) {
 	}{
 		{"it drains in time", "drain", []string{"wait p0/pipeline"}, errPipelineExit},
 		{"it exits once canceled", "cancel", []string{"wait p0/pipeline", "cancel pipeline", "wait p0/pipeline"}, nil},
-		{"it never exits", "never", []string{"wait p0/pipeline", "cancel pipeline", "wait p0/pipeline"}, errStepAbandoned},
+		{
+			"it never exits",
+			"never", []string{"wait p0/pipeline",
+				"cancel pipeline",
+				"wait p0/pipeline"}, ctxtime.ErrStepAbandoned,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				events := &eventLog{}
+				events := &logtest.EventLog{}
 				canceled := make(chan struct{})
 				part := releasable(events, pipelineExit(tt.exit, canceled))
 				part.pipeline = &processing.Pipeline{}
 				part.cancelPipeline = func() {
-					events.add("cancel pipeline")
+					events.Add("cancel pipeline")
 					close(canceled)
 				}
 				began := time.Now()
@@ -410,9 +427,9 @@ func TestTheDrainWaitsForThePipelineThenCancelsItThenGivesUp(t *testing.T) {
 				if !errors.Is(err, tt.wantErr) || (tt.wantErr == nil && err != nil) {
 					t.Errorf("drain = %v, want %v", err, tt.wantErr)
 				}
-				assertDiff(t, "events", tt.want, events.list())
+				difftest.Assert(t, "events", tt.want, events.List())
 				if tt.exit == "never" {
-					assertDiff(t, "gave up after", pipelineDrainBudget+pipelineCancelBudget, time.Since(began))
+					difftest.Assert(t, "gave up after", pipelineDrainBudget+pipelineCancelBudget, time.Since(began))
 				}
 			})
 		})
@@ -438,11 +455,11 @@ func pipelineExit(mode string, canceled <-chan struct{}) func(context.Context, s
 }
 
 func TestAPartitionThatNeverAcquiredItsLeaseStopsWithNothingToDo(t *testing.T) {
-	logs, events := &logBuffer{}, &eventLog{}
+	logs, events := &logtest.Buffer{}, &logtest.EventLog{}
 	part := newPartitionUnit(&partitionConfig{}, fakeConns{
 		events: events,
-	}, nil, nil, testLogger(logs))
-	if err := part.stop(t.Context()); err != nil {
+	}, nil, clock.System{}, nil, logtest.Logger(logs))
+	if err := part.Stop(t.Context()); err != nil {
 		t.Errorf("stop = %v, want nil", err)
 	}
 	select {
@@ -450,14 +467,14 @@ func TestAPartitionThatNeverAcquiredItsLeaseStopsWithNothingToDo(t *testing.T) {
 	default:
 		t.Errorf("stop left the watch running")
 	}
-	assertDiff(t, "events", []string(nil), events.list())
-	assertDiff(t, "logs", "", logs.String())
+	difftest.Assert(t, "events", []string(nil), events.List())
+	difftest.Assert(t, "logs", "", logs.String())
 }
 
 func TestAnAbandonedWriterSeversBeforeTheRenewalIsCanceled(t *testing.T) {
 	for _, abandoned := range []int{2, 3} {
-		events := &eventLog{}
-		part := releasable(events, exitsWith(nil))
+		events := &logtest.EventLog{}
+		part := releasable(events, rolestacktest.Idle().Wait)
 		drain := make([]stopStep, 4)
 		for index := range drain {
 			drain[index] = stopStep{
@@ -465,23 +482,23 @@ func TestAnAbandonedWriterSeversBeforeTheRenewalIsCanceled(t *testing.T) {
 				run:  func(context.Context) error { return nil },
 			}
 		}
-		drain[abandoned].run = func(context.Context) error { return errStepAbandoned }
+		drain[abandoned].run = func(context.Context) error { return ctxtime.ErrStepAbandoned }
 
 		failures := part.stopWith(t.Context(), drain)
 
-		if !errors.Is(errors.Join(failures...), errStepAbandoned) {
+		if !errors.Is(errors.Join(failures...), ctxtime.ErrStepAbandoned) {
 			t.Fatalf("failures = %v, want the abandoned step kept", failures)
 		}
-		assertDiff(t, "order", []string{"sever", "cancel renew", "wait p0/lease"}, events.list())
+		difftest.Assert(t, "order", []string{"sever", "cancel renew", "wait p0/lease"}, events.List())
 	}
 }
 
 func TestAPartitionStopTwiceDoesNotPanic(t *testing.T) {
 	part := newPartitionUnit(&partitionConfig{}, fakeConns{
-		events: &eventLog{},
-	}, nil, nil, testLogger(&logBuffer{}))
+		events: &logtest.EventLog{},
+	}, nil, clock.System{}, nil, logtest.Logger(&logtest.Buffer{}))
 	for range 2 {
-		if err := part.stop(t.Context()); err != nil {
+		if err := part.Stop(t.Context()); err != nil {
 			t.Errorf("stop = %v, want nil", err)
 		}
 	}
@@ -498,25 +515,28 @@ func TestTheLeaseWaitNamesTheHolderOrTheLastError(t *testing.T) {
 		want map[string]any
 	}{
 		{"another processor holds it", held, map[string]any{
-			"level":     levelInfo,
+			"level":     logtest.LevelInfo,
 			"partition": "p0",
 			"holder":    "other/1",
 		}},
 		{"the bucket does not answer", unreachable, map[string]any{
-			"level":      levelWarn,
+			"level":      logtest.LevelWarn,
 			"partition":  "p0",
 			"last_error": unreachable.Error(),
 		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			logs := &logBuffer{}
-			began := time.Now().Add(-2 * waitReportPeriod)
+			logs := &logtest.Buffer{}
+			began := time.Now().Add(-2 * rolestack.WaitReportPeriod)
 			wait := newLeaseWait(began, "p0")
 			wait.attempted(tt.err)
-			wait.remind(t.Context(), testLogger(logs), time.Now())
-			got := lo.PickByKeys(logs.event(t, eventStillWaiting), []string{"level", "partition", "holder", "last_error"})
-			assertDiff(t, "reminder", tt.want, got)
+			wait.Remind(t.Context(), logtest.Logger(logs), time.Now())
+			got := lo.PickByKeys(
+				logs.Event(t, rolestack.EventStillWaiting),
+				[]string{"level", "partition", "holder", "last_error"},
+			)
+			difftest.Assert(t, "reminder", tt.want, got)
 		})
 	}
 }
@@ -526,19 +546,19 @@ func TestARestoreFailureThatRanOutOfItsBudgetSaysSo(t *testing.T) {
 		err:      errors.Join(processing.ErrCheckpointUnavailable, context.DeadlineExceeded),
 		attempts: 1,
 	}
-	err := errors.Join(&stageError{
-		stage: "p0/resume",
-		err:   slow,
+	err := errors.Join(&rolestack.StageError{
+		Stage: "p0/resume",
+		Err:   slow,
 	}, errRestoreTimeout)
-	outcome := outcomeOf(&observed{
-		err:   err,
-		stage: "p0",
+	outcome := outcomeOf(&rolestack.Observed{
+		Err:   err,
+		Stage: "p0",
 	})
-	assertDiff(t, "event", eventRestoreFailed, outcome.event)
-	for _, attr := range outcome.attrs {
+	difftest.Assert(t, "event", eventRestoreFailed, outcome.Event)
+	for _, attr := range outcome.Attrs {
 		if attr.Key == "cause" && strings.Contains(attr.Value.String(), errRestoreTimeout.Error()) {
 			return
 		}
 	}
-	t.Errorf("restore_failed %v does not name the restore budget", outcome.attrs)
+	t.Errorf("restore_failed %v does not name the restore budget", outcome.Attrs)
 }

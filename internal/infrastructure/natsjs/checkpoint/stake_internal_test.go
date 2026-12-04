@@ -11,6 +11,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 )
 
@@ -61,7 +62,7 @@ func TestStakeRefusesAPointerThatMovedAfterLatest(t *testing.T) {
 		}, wantErr: processing.ErrCheckpointRefused},
 		{name: "the lease is not valid", arrange: func(_ *testing.T, w *world, _ *objectRef) {
 			w.lease.set(false)
-		}, wantErr: processing.ErrLeaseLost},
+		}, wantErr: ownership.ErrLeaseLost},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -251,7 +252,7 @@ func TestAnEmptyStartNeedsLatestToHaveFoundNothing(t *testing.T) {
 			w.setRawPointer(t, unparsedPointer)
 		}},
 		{name: "a stream that could not be described", arrange: func(_ *testing.T, w *world) {
-			w.dropAll(w.isJournalInfo)
+			w.proxy.SilenceMatching(w.isJournalInfo)
 		}},
 		{name: "an empty pointer over a trimmed stream", arrange: func(t *testing.T, w *world) {
 			w.setPointer(t, &pointerValue{Version: pointerVersion, Epoch: olderEpoch})

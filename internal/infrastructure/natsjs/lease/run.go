@@ -9,7 +9,7 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 	"github.com/DmytroLysenko1/faultline/pkg/retry"
 )
 
@@ -28,7 +28,7 @@ func (l *Lease) renew(ctx context.Context) error {
 	for l.reached(ctx, min(due, l.expiry())) {
 		if l.now() >= l.expiry() {
 			l.markLost()
-			return fmt.Errorf("lease %s: %w", l.key, processing.ErrLeaseLost)
+			return fmt.Errorf("lease %s: %w", l.key, ownership.ErrLeaseLost)
 		}
 		due = l.renewOnce(ctx)
 		l.noteSuspension(ctx)

@@ -24,6 +24,19 @@ var (
 	ErrNotAnnounced      = errors.New("ingest token id could not be announced; nothing was stored")
 )
 
+type LiveTokenError struct {
+	ID  credential.ID
+	Err error
+}
+
+func (e *LiveTokenError) Error() string {
+	return e.Err.Error()
+}
+
+func (e *LiveTokenError) Unwrap() error {
+	return e.Err
+}
+
 type Revocation uint8
 
 const (
@@ -182,7 +195,8 @@ func provesNoRecord(err error) bool {
 }
 
 func liveNotShown(id credential.ID, cause, revokeErr error) error {
-	return fmt.Errorf("ingest token %s: %w: %s", id,
-		ErrLiveTokenNotShown, errors.Join(cause, revokeErr).Error(),
-	)
+	return &LiveTokenError{
+		ID:  id,
+		Err: fmt.Errorf("ingest token %s: %w: %s", id, ErrLiveTokenNotShown, errors.Join(cause, revokeErr).Error()),
+	}
 }

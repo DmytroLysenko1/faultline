@@ -13,6 +13,7 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 )
 
 func TestOptionsRefuseAStoreThatCouldNotKeepItsPromises(t *testing.T) {
@@ -172,7 +173,11 @@ func TestEveryFailureLeavesTheStoreInTheVocabularyOfProcessing(t *testing.T) {
 		{name: "a closed store", err: errStoreClosed, want: []error{processing.ErrCheckpointRefused}},
 		{name: "a discard target that does not match", err: errDiscardTarget,
 			want: []error{processing.ErrDiscardRefused}},
-		{name: "a lost lease", err: errLeaseLost, want: []error{processing.ErrLeaseLost}},
+		{
+			name: "a lost lease",
+			err:  errLeaseLost,
+			want: []error{ownership.ErrLeaseLost},
+		},
 		{name: "no checkpoint", err: processing.ErrNoCheckpoint, want: []error{processing.ErrNoCheckpoint},
 			not: []error{processing.ErrCheckpointUnavailable}},
 		{name: "another partition", err: processing.ErrForeignCheckpoint, want: []error{processing.ErrForeignCheckpoint}},

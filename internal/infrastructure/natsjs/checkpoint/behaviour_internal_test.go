@@ -15,6 +15,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 )
@@ -211,9 +212,9 @@ func TestALeaseLostWhileThePointerIsReadStopsTheWrite(t *testing.T) {
 
 	_, err := w.store.Stake(t.Context())
 
-	if _, after := w.pointer(t); !errors.Is(err, processing.ErrLeaseLost) || after != before || writes.Load() != 0 {
+	if _, after := w.pointer(t); !errors.Is(err, ownership.ErrLeaseLost) || after != before || writes.Load() != 0 {
 		t.Fatalf("Stake: err = %v, revision %d→%d, %d writes; want %v and no write", err, before, after,
-			writes.Load(), processing.ErrLeaseLost)
+			writes.Load(), ownership.ErrLeaseLost)
 	}
 }
 
