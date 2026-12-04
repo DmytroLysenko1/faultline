@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
+	"io"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -506,6 +507,18 @@ func answerOrLoseVerdicts(t *testing.T, listener net.Listener, pair tls.Certific
 func refuseCertless(t *testing.T, conn net.Conn, pair tls.Certificate) {
 	if err := tls.Server(conn, verdictConfig(pair, tls.RequireAnyClientCert)).HandshakeContext(t.Context()); err == nil {
 		t.Error("the verdict server admitted a certless client")
+		return
+	}
+	awaitHangUp(t, conn)
+}
+
+func awaitHangUp(t *testing.T, conn net.Conn) {
+	stop := context.AfterFunc(t.Context(), func() {
+		closeQuietly(t, conn)
+	})
+	defer stop()
+	if _, err := io.Copy(io.Discard, conn); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Logf("wait for the certless client to hang up: %v", err)
 	}
 }
 
