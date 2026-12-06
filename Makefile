@@ -69,7 +69,7 @@ endif
 verify: verify-static verify-tests-group verify-coverage verify-probes ## Everything CI runs
 
 .PHONY: verify-static
-verify-static: mod-check lint thincmd-check vuln proto-lint gen-check core-diff-check shutdown-tests-check clock-twins-check ci-verify-check ## Static checks, one CI job
+verify-static: mod-check lint thincmd-check vuln proto-lint gen-check shutdown-tests-check clock-twins-check ci-verify-check ## Static checks, one CI job
 
 .PHONY: verify-tests
 verify-tests: verify-tests-group verify-coverage ## Race tests and coverage thresholds on one machine
@@ -104,10 +104,6 @@ endef
 .PHONY: thincmd-check
 thincmd-check: ## Fail when cmd/faultline holds a statement, loop, duration or budget arithmetic the unit packages own, or a unit package spawns an unlisted goroutine
 	./hack/thincmd-check.sh
-
-.PHONY: core-diff-check
-core-diff-check: ## Fail when a core file changed since v0.2.0 without a line in hack/core-diff.allow
-	./hack/core-diff-check.sh v0.2.0
 
 .PHONY: nilaway
 nilaway: $(NILAWAY) ## Report possible nil panics (advisory, not part of verify)

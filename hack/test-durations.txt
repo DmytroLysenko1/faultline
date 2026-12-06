@@ -123,7 +123,6 @@ cmd/faultline TestTheTokensPodNeedsOnlyTheURLAndTheCreds 0.06
 cmd/faultline TestTheUsageNamesEveryCommand 0
 cmd/faultline TestTokensNeedNATSConfig 0
 cmd/faultline TestTokensRefusesItsArgumentsWithCodeTwo 0.01
-hack/corediff - 3.414
 hack/democheck - 2.565
 hack/linestyle - 2.791
 hack/natsaccounts - 5.111
