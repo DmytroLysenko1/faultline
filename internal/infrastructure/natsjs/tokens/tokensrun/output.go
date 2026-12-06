@@ -12,6 +12,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
+	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 )
 
 const (
@@ -152,27 +153,23 @@ func canceledShow(cause error) error {
 }
 
 func showOnStdout(ctx context.Context, stdout io.Writer, shown string) error {
-	written := make(chan error, 1)
-	go func() {
-		_, err := io.WriteString(stdout, shown)
-		written <- err
-	}()
-	select {
-	case err := <-written:
-		return shownOnStdout(ctx, err)
-	case <-ctx.Done():
-		return canceledShow(ctx.Err())
+	finished, err := ctxtime.FinishedWithin(ctx, func() error {
+		if _, err := io.WriteString(stdout, shown); err != nil {
+			return fmt.Errorf("show on stdout: %w", err)
+		}
+		return nil
+	})
+	if !finished {
+		return canceledShow(err)
 	}
+	return shownOnStdout(ctx, err)
 }
 
 func shownOnStdout(ctx context.Context, writeErr error) error {
 	if err := ctx.Err(); err != nil {
 		return canceledShow(err)
 	}
-	if writeErr != nil {
-		return fmt.Errorf("show on stdout: %w", writeErr)
-	}
-	return nil
+	return writeErr
 }
 
 func (o *output) list(grants []credential.Grant) error {

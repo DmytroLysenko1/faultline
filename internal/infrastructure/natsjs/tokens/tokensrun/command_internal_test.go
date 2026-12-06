@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
@@ -21,6 +22,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensrun/tokensruntest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 )
@@ -56,7 +58,8 @@ type storedGrant struct {
 
 func runTokens(t *testing.T, url string, args ...string) ran {
 	t.Helper()
-	request, err := Parse(args, parseEnv(t, &parseArgs{}, rightstest.ConnOptions(t, rights.TokensName, url)))
+	settings := natsunittest.Settings(t, rightstest.ConnOptions(t, rights.TokensName, url))
+	request, err := Parse(args, parseEnv(t, &parseArgs{}, settings))
 	if err != nil {
 		t.Fatalf("Parse %v: %v", args, err)
 	}
@@ -88,24 +91,13 @@ func shownID(t *testing.T, shown string) credential.ID {
 
 func bucketGrants(t *testing.T, url string) []storedGrant {
 	t.Helper()
-	conn := natsunittest.Dial(t, rightstest.ConnOptions(t, rights.TokensName, url))
-	store, err := tokens.OpenStore(t.Context(), conn)
-	if err != nil {
-		t.Fatalf("OpenStore: %v", err)
-	}
-	grants, err := store.List(t.Context())
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
-	stored := make([]storedGrant, 0, len(grants))
-	for index := range grants {
-		stored = append(stored, storedGrant{
-			ID:       grants[index].ID,
-			Tenant:   grants[index].Tenant,
-			IssuedAt: grants[index].IssuedAt.UTC(),
-		})
-	}
-	return stored
+	return lo.Map(tokensruntest.BucketGrants(t, url), func(grant credential.Grant, _ int) storedGrant {
+		return storedGrant{
+			ID:       grant.ID,
+			Tenant:   grant.Tenant,
+			IssuedAt: grant.IssuedAt.UTC(),
+		}
+	})
 }
 
 func bucketConfig(t *testing.T, url string) jetstream.StreamConfig {
@@ -246,16 +238,8 @@ func TestIssueWritesTheTokenOnlyToTheOutputFileAndNeverOverwritesIt(t *testing.T
 		strings.HasPrefix(second.Refusal, "create "+path+": "),
 		info.Mode().Perm(),
 		string(kept),
-		grantIDs(bucketGrants(t, url)),
+		tokensruntest.GrantIDs(tokensruntest.BucketGrants(t, url)),
 	})
-}
-
-func grantIDs(grants []storedGrant) []credential.ID {
-	ids := make([]credential.ID, 0, len(grants))
-	for index := range grants {
-		ids = append(ids, grants[index].ID)
-	}
-	return ids
 }
 
 func TestRevokeExplainsEachOutcome(t *testing.T) {

@@ -29,10 +29,12 @@ func connConfig(
 	logger *slog.Logger,
 ) natsunit.ConnConfig {
 	return natsunit.ConnConfig{
-		NATS:   *cfg.connOptions(clock, logger),
-		Role:   role,
-		Writes: writes,
-		Logger: logger,
+		NATS:           cfg.Settings,
+		InboxPrefixEnv: envNATSInboxPrefix,
+		Clock:          clock,
+		Role:           role,
+		Writes:         writes,
+		Logger:         logger,
 	}
 }
 

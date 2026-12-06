@@ -22,6 +22,7 @@ import (
 )
 
 const (
+	testRecoveryEnv     = "CHECKPOINT_RECOVERY"
 	testInstance        = "processor-test/1"
 	testFeedBytes       = 64 << 20
 	minFeedBytes        = 48 << 20
@@ -52,6 +53,7 @@ func testOptions(t *testing.T) Options {
 		IdleAfter:          testIdleAfter,
 		CheckpointInterval: testCheckpointEvery,
 		CheckpointDir:      t.TempDir(),
+		RecoveryEnv:        testRecoveryEnv,
 	}
 }
 

@@ -14,7 +14,7 @@ const (
 	eventWriteNotDenied       = "nats.write_not_denied"
 	eventWriteProbeUnresolved = "nats.write_probe_unresolved"
 	eventInboxPrefixDenied    = "nats.inbox_prefix_denied"
-	hintInboxPrefixDenied     = "NATS_INBOX_PREFIX is outside the sub.allow of the creds or under their sub.deny; " +
+	hintInboxPrefixDenied     = " is outside the sub.allow of the creds or under their sub.deny; " +
 		"take the value from the generator output"
 	hintWriteNotDenied = "the NATS user of this link may call the listed subjects; its rights must deny them " +
 		"(JetStream API calls that change or destroy streams, consumers, messages or the token bucket, " +
@@ -40,8 +40,8 @@ func admitStages() map[natsjs.AdmitStep]string {
 	}
 }
 
-func GuardOutcome(err error) (rolestack.Outcome, bool) {
-	outcome, found := outcomeOf(Rules(), stageWriteProbe, err)
+func GuardOutcome(err error, inboxPrefixEnv string) (rolestack.Outcome, bool) {
+	outcome, found := outcomeOf(Rules(inboxPrefixEnv), stageWriteProbe, err)
 	if !found {
 		return outcome, false
 	}
@@ -51,11 +51,11 @@ func GuardOutcome(err error) (rolestack.Outcome, bool) {
 	return outcome, true
 }
 
-func probeRules() []rolestack.Rule {
+func probeRules(inboxPrefixEnv string) []rolestack.Rule {
 	return []rolestack.Rule{
 		{
 			Applies: probeFailedWith(natsjs.ErrInboxPrefixDenied),
-			Outcome: inboxPrefixDeniedOutcome,
+			Outcome: inboxPrefixDeniedOutcome(inboxPrefixEnv),
 		},
 		{
 			Applies: probeFailedWith(natsjs.ErrWriteNotDenied),
@@ -79,11 +79,13 @@ func probeFailedWith(sentinel error) func(*rolestack.Observed) bool {
 	}
 }
 
-func inboxPrefixDeniedOutcome(seen *rolestack.Observed) rolestack.Outcome {
-	failure, _ := errors.AsType[*natsjs.WriteProbeError](seen.Err)
-	return probeOutcome(seen, rolestack.ExitConfig, eventInboxPrefixDenied, hintInboxPrefixDenied,
-		slog.String("link", failure.Link),
-		slog.String("prefix", failure.Prefix))
+func inboxPrefixDeniedOutcome(inboxPrefixEnv string) func(*rolestack.Observed) rolestack.Outcome {
+	return func(seen *rolestack.Observed) rolestack.Outcome {
+		failure, _ := errors.AsType[*natsjs.WriteProbeError](seen.Err)
+		return probeOutcome(seen, rolestack.ExitConfig, eventInboxPrefixDenied, inboxPrefixEnv+hintInboxPrefixDenied,
+			slog.String("link", failure.Link),
+			slog.String("prefix", failure.Prefix))
+	}
 }
 
 func writeProbeUnresolved(seen *rolestack.Observed) bool {

@@ -11,7 +11,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/matcher"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/role"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
-	"github.com/DmytroLysenko1/faultline/pkg/sketch"
 	"github.com/DmytroLysenko1/faultline/pkg/stream"
 )
 
@@ -67,7 +66,7 @@ func NewBuilder(limits *Limits, startedAt time.Time, options ...Option) (*Builde
 }
 
 func (l *Limits) Validate() error {
-	return errors.Join(l.matcherLimits().Validate(), l.trafficLimits().Validate(), sketch.ValidateBudget(l.SketchEntries))
+	return errors.Join(l.matcherLimits().Validate(), l.trafficLimits().Validate())
 }
 
 func (l *Limits) matcherLimits() matcher.Limits {

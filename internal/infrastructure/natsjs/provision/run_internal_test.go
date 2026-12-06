@@ -59,10 +59,8 @@ func fullConfig(t *testing.T, user string, url string, logger *slog.Logger, part
 	t.Helper()
 	topology := rightstest.Topology()
 	topology.Partitions = partitions
-	nats := rightstest.ConnOptions(t, user, url)
-	nats.Logger = logger
 	return &Config{
-		NATS:     nats,
+		NATS:     natsunittest.Settings(t, rightstest.ConnOptions(t, user, url)),
 		Topology: topology,
 		Checkpoint: &checkpoint.Options{
 			Topology:   topology,
@@ -107,6 +105,7 @@ type strictView struct {
 	Blocking        []natsjs.Drift
 	Notes           []natsjs.Drift
 	CheckpointNotes [][]natsjs.Drift
+	LeaseNotes      []natsjs.Drift
 }
 
 func strictlyVerified(t *testing.T, url string, config *Config) strictView {
@@ -129,6 +128,13 @@ func strictlyVerified(t *testing.T, url string, config *Config) strictView {
 		}
 		view.CheckpointNotes = append(view.CheckpointNotes, notes)
 	}
+	leases := *config.Lease
+	leases.Clock = clock.System{}
+	held, leaseNotes, err := lease.Acquire(t.Context(), conn, &leases)
+	if err != nil || held == nil {
+		t.Errorf("lease.Acquire after provision: %v", err)
+	}
+	view.LeaseNotes = leaseNotes
 	return view
 }
 

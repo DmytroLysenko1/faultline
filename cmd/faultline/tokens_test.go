@@ -20,9 +20,9 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensrun/tokensruntest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
@@ -138,29 +138,6 @@ func secretOf(token credential.IngestToken) string {
 	return credential.Reveal(token)[len(credential.Prefix)+credential.IDLength+1:]
 }
 
-func bucketGrants(t *testing.T, url string) []credential.Grant {
-	t.Helper()
-	conn := dialOnce(t, url)
-	defer natsunittest.Close(t, conn)
-	store, err := tokens.OpenStore(t.Context(), conn)
-	if err != nil {
-		t.Fatalf("OpenStore: %v", err)
-	}
-	grants, err := store.List(t.Context())
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
-	return grants
-}
-
-func grantIDs(grants []credential.Grant) []credential.ID {
-	ids := make([]credential.ID, 0, len(grants))
-	for index := range grants {
-		ids = append(ids, grants[index].ID)
-	}
-	return ids
-}
-
 func TestIssueTakesItsTenantFromTheEnvironment(t *testing.T) {
 	tests := []struct {
 		name string
@@ -184,7 +161,7 @@ func TestIssueTakesItsTenantFromTheEnvironment(t *testing.T) {
 
 			run := tokensWith(t, values, capturedStdout(t), tt.args...)
 
-			grants := bucketGrants(t, cluster.URLs()[0])
+			grants := tokensruntest.BucketGrants(t, cluster.URLs()[0])
 			if run.Code != exitOK || len(grants) != 1 {
 				t.Fatalf("code %d, grants %v, stderr %s", run.Code, grants, run.Stderr)
 			}
@@ -275,7 +252,7 @@ func TestIssueToAPipeWithStdoutFlagKeepsTheToken(t *testing.T) {
 	token := shownToken(t, string(piped))
 	difftest.Assert(t, "code and stored ids", []any{exitOK, []credential.ID{token.ID}}, []any{
 		code,
-		grantIDs(bucketGrants(t, cluster.URLs()[0])),
+		tokensruntest.GrantIDs(tokensruntest.BucketGrants(t, cluster.URLs()[0])),
 	})
 }
 
@@ -307,7 +284,7 @@ func TestIssueSurvivesAClosedPipe(t *testing.T) {
 	difftest.Assert(t, "code, revoked token and grants left", []any{exitFailure, true, 0}, []any{
 		command.ProcessState.ExitCode(),
 		strings.Contains(stderr.String(), shownAndRevoked),
-		len(bucketGrants(t, cluster.URLs()[0])),
+		len(tokensruntest.BucketGrants(t, cluster.URLs()[0])),
 	})
 }
 
@@ -503,7 +480,7 @@ func TestIssueRegistersWithinTheSettleBudgetNotTheSetupOne(t *testing.T) {
 	difftest.Assert(t, "code, past the setup budget, stored ids", []any{exitOK, true, []credential.ID{token.ID}}, []any{
 		run.Code,
 		time.Since(started) > issueSetupBudget,
-		grantIDs(bucketGrants(t, cluster.URLs()[0])),
+		tokensruntest.GrantIDs(tokensruntest.BucketGrants(t, cluster.URLs()[0])),
 	})
 }
 
@@ -519,7 +496,7 @@ func TestTheTokensPodNeedsOnlyTheURLAndTheCreds(t *testing.T) {
 	issued := tokensHosted(t, tokensPodHostname, values, capturedStdout(t), actionIssue, "--tenant", "default", "--stdout")
 	listed := tokensHosted(t, tokensPodHostname, values, capturedStdout(t), actionList)
 	config, _ := natsjstest.StreamInfo(t, url, tokenStream)
-	grants := bucketGrants(t, url)
+	grants := tokensruntest.BucketGrants(t, url)
 
 	difftest.Assert(t, "codes, init, replicas and the tenant", []any{
 		exitOK,

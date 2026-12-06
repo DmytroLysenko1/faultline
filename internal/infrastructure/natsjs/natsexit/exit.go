@@ -18,8 +18,8 @@ const (
 	hintTopologyDrift  = "run faultline provision; immutable fields — runbook streams: changing partitions or replicas"
 )
 
-func Rules() []rolestack.Rule {
-	return slices.Clip(slices.Concat(authRules(), probeRules(), []rolestack.Rule{
+func Rules(inboxPrefixEnv string) []rolestack.Rule {
+	return slices.Clip(slices.Concat(authRules(inboxPrefixEnv), probeRules(inboxPrefixEnv), []rolestack.Rule{
 		{
 			Applies: payloadLimited,
 			Outcome: payloadLimitOutcome,

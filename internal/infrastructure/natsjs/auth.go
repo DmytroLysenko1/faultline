@@ -33,7 +33,6 @@ var (
 )
 
 const (
-	plainScheme         = "nats"
 	nodePrefix          = "node "
 	certificateRequired = "tls: certificate required"
 )
@@ -156,12 +155,12 @@ func userFrom(data []byte) (string, error) {
 	return info.Data.User, nil
 }
 
-func DialChecked(ctx context.Context, options *ConnOptions, guards func(ProbeScope) []ProbeTarget) (*Conn, error) {
-	conn, err := Dial(ctx, options)
+func DialChecked(ctx context.Context, settings ConnSettings, guards func(ProbeScope) []ProbeTarget) (*Conn, error) {
+	conn, err := Dial(ctx, settings)
 	if err != nil {
 		return nil, fmt.Errorf("connect to NATS: %w", cmp.Or(ctx.Err(), err))
 	}
-	if _, err := Admit(ctx, conn, options, guards, []*Link{conn.Control}); err != nil {
+	if _, err := Admit(ctx, conn, settings, guards, []*Link{conn.Control}); err != nil {
 		return nil, errors.Join(err, closeAll(ctx, conn.Links()))
 	}
 	return conn, nil
@@ -170,11 +169,11 @@ func DialChecked(ctx context.Context, options *ConnOptions, guards func(ProbeSco
 func Admit(
 	ctx context.Context,
 	conn *Conn,
-	options *ConnOptions,
+	settings ConnSettings,
 	guards func(ProbeScope) []ProbeTarget,
 	links []*Link,
 ) (AdmitStep, error) {
-	if err := ProveAuth(ctx, conn, options); err != nil {
+	if err := ProveAuth(ctx, conn, settings); err != nil {
 		return StepProveAuth, err
 	}
 	for _, link := range links {
@@ -185,14 +184,18 @@ func Admit(
 	return StepAdmitted, nil
 }
 
-func ProveAuth(ctx context.Context, conn *Conn, options *ConnOptions) error {
+func ProveAuth(ctx context.Context, conn *Conn, settings ConnSettings) error {
+	options, err := settings.admitted()
+	if err != nil {
+		return err
+	}
 	if err := proveAuth(ctx, conn, options); err != nil {
 		return fmt.Errorf("prove NATS auth: %w", cmp.Or(ctx.Err(), err))
 	}
 	return nil
 }
 
-func proveAuth(ctx context.Context, conn *Conn, options *ConnOptions) error {
+func proveAuth(ctx context.Context, conn *Conn, options *settled) error {
 	if err := proveLinks(ctx, conn.Links()); err != nil {
 		return err
 	}
@@ -223,7 +226,7 @@ type reachedNode struct {
 	secure     bool
 }
 
-func strippedOnReachedNodes(ctx context.Context, links []*Link, options *ConnOptions) error {
+func strippedOnReachedNodes(ctx context.Context, links []*Link, options *settled) error {
 	nodes, err := reachedNodes(links)
 	if err != nil {
 		return err
@@ -283,7 +286,7 @@ func nodeOf(nc *nats.Conn) (reachedNode, error) {
 		return reachedNode{}, err
 	}
 	node := &url.URL{
-		Scheme: plainScheme,
+		Scheme: string(plainScheme),
 		Host:   address,
 	}
 	return reachedNode{
@@ -309,7 +312,7 @@ func (n reachedNode) settings(reached *atomic.Bool) []nats.Option {
 	}
 }
 
-func strippedOnURLs(ctx context.Context, options *ConnOptions) error {
+func strippedOnURLs(ctx context.Context, options *settled) error {
 	for _, raw := range options.URLs {
 		node := reachedNode{
 			url:    raw,
@@ -322,7 +325,7 @@ func strippedOnURLs(ctx context.Context, options *ConnOptions) error {
 	return nil
 }
 
-func refusesWithoutIdentity(ctx context.Context, options *ConnOptions, node reachedNode) error {
+func refusesWithoutIdentity(ctx context.Context, options *settled, node reachedNode) error {
 	err := strippedDial(ctx, options, node)
 	if !errors.Is(err, errVerdictLost) {
 		return err
@@ -333,7 +336,7 @@ func refusesWithoutIdentity(ctx context.Context, options *ConnOptions, node reac
 	return nil
 }
 
-func strippedDial(ctx context.Context, options *ConnOptions, node reachedNode) error {
+func strippedDial(ctx context.Context, options *settled, node reachedNode) error {
 	var reached atomic.Bool
 	err := connectOnce(ctx, new(withoutIdentity(options)), node.url, node.settings(&reached)...)
 	if err == nil {
@@ -345,7 +348,7 @@ func strippedDial(ctx context.Context, options *ConnOptions, node reachedNode) e
 	return strippedVerdict(options, err, reached.Load())
 }
 
-func strippedVerdict(options *ConnOptions, err error, reached bool) error {
+func strippedVerdict(options *settled, err error, reached bool) error {
 	if refused(options, err, reached) {
 		return nil
 	}
@@ -360,7 +363,7 @@ func verdictLost(err error) bool {
 	return errors.Is(err, nats.ErrTLS) && closed
 }
 
-func withoutIdentity(options *ConnOptions) ConnOptions {
+func withoutIdentity(options *settled) settled {
 	bare := *options
 	if options.CredsFile != "" {
 		bare.CredsFile = ""
@@ -371,7 +374,7 @@ func withoutIdentity(options *ConnOptions) ConnOptions {
 	return bare
 }
 
-func refused(options *ConnOptions, err error, reached bool) bool {
+func refused(options *settled, err error, reached bool) bool {
 	if options.CredsFile != "" {
 		return errors.Is(err, nats.ErrAuthorization)
 	}

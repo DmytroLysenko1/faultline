@@ -39,13 +39,13 @@ var (
 type Env struct {
 	Replicas func() (int, error)
 	Tenant   func() (string, error)
-	NATS     func() (*natsjs.ConnOptions, error)
+	NATS     func() (natsjs.ConnSettings, error)
 	Terminal *os.File
 }
 
 type Request struct {
 	action   command
-	NATS     *natsjs.ConnOptions
+	NATS     natsjs.ConnSettings
 	Replicas int
 	Tenant   string
 	File     string

@@ -56,15 +56,6 @@ func subscribeDenied(subjects ...string) []denyEntry {
 	})
 }
 
-func roleGuardsOf(t *testing.T, name string) func(natsjs.ProbeScope) []natsjs.ProbeTarget {
-	t.Helper()
-	guards, err := rights.RoleGuards(name)
-	if err != nil {
-		t.Fatalf("RoleGuards(%q): %v", name, err)
-	}
-	return guards
-}
-
 func denyEntries(granted natsjstest.Rights) []denyEntry {
 	return slices.Concat(publishDenied(granted.PublishDeny...), subscribeDenied(granted.SubscribeDeny...))
 }
@@ -106,7 +97,7 @@ func dialAs(t *testing.T, cluster *natsjstest.Cluster, user, instance string) *n
 	t.Helper()
 	setup := natsSetup(t, user, cluster.URLs()...)
 	setup.Instance = instance
-	return natsunittest.Dial(t, setup.connOptions(clock.System{}, nil))
+	return natsunittest.Dial(t, setup.connOptions(clock.System{}))
 }
 
 func probed(t *testing.T, link *natsjs.Link, guards func(natsjs.ProbeScope) []natsjs.ProbeTarget) natsjs.WriteProbe {
@@ -187,7 +178,7 @@ func TestEveryUsersGuardsCatchEachDroppedDeny(t *testing.T) {
 			name: "ingester",
 			args: args{
 				user:   rights.IngesterName,
-				guards: roleGuardsOf(t, rights.IngesterName),
+				guards: rightstest.RoleGuards(t, rights.IngesterName),
 			},
 			want: want{
 				covered: publishDenied(slices.Concat(
@@ -204,7 +195,7 @@ func TestEveryUsersGuardsCatchEachDroppedDeny(t *testing.T) {
 			name: "processor",
 			args: args{
 				user:   rights.ProcessorName,
-				guards: roleGuardsOf(t, rights.ProcessorName),
+				guards: rightstest.RoleGuards(t, rights.ProcessorName),
 			},
 			want: want{
 				covered: publishDenied(tokenWrites...),

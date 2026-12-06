@@ -131,7 +131,7 @@ func ingestLayers(
 	return []rolestack.Layer{
 		guard,
 		publishing,
-		otlpLayer(&setup.Config, setup.Ingest, journals, taps, setup.Clock, logger),
+		otlpLayer(&setup.Config, setup.Ingest, journals.Opened, taps, setup.Clock, logger),
 	}
 }
 
@@ -152,7 +152,7 @@ func (r roleRecipe[S]) run(current *process) int {
 func prepareRole[S any](current *process, recipe roleRecipe[S]) (*rolestack.Stack, error) {
 	setup, err := recipe.Load(current, clock.System{})
 	if err != nil {
-		return nil, err
+		return nil, asConfigError(err)
 	}
 	logger := roleLogger(current.Stderr, recipe.Level(&setup))
 	life := rolestack.NewLifecycle(logger)
@@ -199,7 +199,7 @@ func enforceRoleBudget(current *process, role *rolestack.Stack, logger *slog.Log
 		SetMemoryLimit: current.SetMemoryLimit,
 	}, memoryPolicy(), role.Contributions())
 	if err != nil {
-		return err
+		return asConfigError(err)
 	}
 	logger.Info("config.memory_limit", "bytes", memory.Bytes, "source", memory.Source)
 	return nil

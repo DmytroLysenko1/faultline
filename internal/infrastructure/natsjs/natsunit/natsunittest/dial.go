@@ -10,18 +10,32 @@ import (
 
 const CloseWithin = 5 * time.Second
 
+func Settings(tb testing.TB, options *natsjs.ConnOptions) natsjs.ConnSettings {
+	tb.Helper()
+	settings, err := natsjs.NewConnSettings(options)
+	if err != nil {
+		tb.Fatalf("NewConnSettings: %v", err)
+	}
+	return settings
+}
+
 func Dial(tb testing.TB, options *natsjs.ConnOptions) *natsjs.Conn {
 	tb.Helper()
-	conn := DialOnce(tb, options)
+	return DialSettings(tb, Settings(tb, options))
+}
+
+func DialSettings(tb testing.TB, settings natsjs.ConnSettings) *natsjs.Conn {
+	tb.Helper()
+	conn := DialOnce(tb, settings)
 	tb.Cleanup(func() {
 		Close(tb, conn)
 	})
 	return conn
 }
 
-func DialOnce(tb testing.TB, options *natsjs.ConnOptions) *natsjs.Conn {
+func DialOnce(tb testing.TB, settings natsjs.ConnSettings) *natsjs.Conn {
 	tb.Helper()
-	conn, err := natsjs.Dial(tb.Context(), options)
+	conn, err := natsjs.Dial(tb.Context(), settings)
 	if err != nil {
 		tb.Fatalf("Dial: %v", err)
 	}

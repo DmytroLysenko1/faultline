@@ -11,15 +11,16 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
-	instanceSuffix    = rightstest.InstanceSuffix
-	ingesterInstance  = rights.IngesterName + instanceSuffix
-	processorInstance = rights.ProcessorName + instanceSuffix
-	linkSeparator     = rightstest.LinkSeparator
+	instanceSuffix   = rightstest.InstanceSuffix
+	ingesterInstance = rights.IngesterName + instanceSuffix
+	linkSeparator    = rightstest.LinkSeparator
 )
 
 func instanceOf(user string) string {
@@ -81,7 +82,7 @@ func startProvisioned(t *testing.T, nodes int, values map[string]string) *natsjs
 
 func natsSetup(t *testing.T, user string, urls ...string) *natsConfig {
 	t.Helper()
-	return &natsConfig{
+	cfg := &natsConfig{
 		URLs:           urls,
 		CredsFile:      natsjstest.WriteCreds(t),
 		ConnectTimeout: testConnectTimeout,
@@ -89,6 +90,8 @@ func natsSetup(t *testing.T, user string, urls ...string) *natsConfig {
 		APIPrefix:      natsjs.LocalAPIPrefix,
 		InboxPrefix:    natsjs.RoleInboxPrefix(user),
 	}
+	cfg.Settings = natsunittest.Settings(t, cfg.connOptions(clock.System{}))
+	return cfg
 }
 
 func provisionedNATS(t *testing.T) *natsjstest.Cluster {

@@ -4,10 +4,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
-	"log/slog"
-	"net/url"
-	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -15,6 +11,8 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
+	"github.com/DmytroLysenko1/faultline/pkg/dnslabel"
+	"github.com/DmytroLysenko1/faultline/pkg/regularfile"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
@@ -51,24 +49,16 @@ const (
 	defaultPublishTimeout  = 2 * time.Second
 	minPublishTimeout      = 200 * time.Millisecond
 	maxPublishTimeout      = 3 * time.Second
-	maxLabelBytes          = 63
 
-	urlSeparator  = ","
-	schemeSuffix  = "://"
-	labelAlphabet = "abcdefghijklmnopqrstuvwxyz0123456789-"
-	labelHyphen   = "-"
-	hostDot       = "."
+	urlSeparator = ","
+	hostDot      = "."
 )
 
 var (
 	errRequired      = errors.New("required")
-	errURLShape      = errors.New("must be nats://host:port or tls://host:port")
-	errURLUserinfo   = errors.New("carries credentials, put them in " + envNATSCredsFile)
 	errNotDNSLabel   = errors.New("is not a DNS label of at most 63 bytes")
-	errDuplicateURL  = errors.New("repeats an earlier url")
 	errUnknownChoice = errors.New("unknown value")
 	errNoHostname    = errors.New("hostname unavailable, set " + envInstance)
-	errNotRegular    = errors.New("not a regular file")
 )
 
 type natsConfig struct {
@@ -81,12 +71,8 @@ type natsConfig struct {
 	InboxPrefix    string
 	APIPrefix      natsjs.APIPrefix
 	Identity       natsjs.Identity
+	Settings       natsjs.ConnSettings
 }
-
-const (
-	natsScheme string = "nats"
-	tlsScheme  string = "tls"
-)
 
 var errNoNATSIdentity = errors.New("NATS_CREDS_FILE or NATS_TLS_CERT_FILE with NATS_TLS_KEY_FILE: required")
 
@@ -108,7 +94,9 @@ func loadNATS(lookup lookupFunc, hostname func() (string, error), roleClock role
 		InboxPrefix:    parsedEnv(reader, envNATSInboxPrefix, "", natsjs.ParseInboxPrefix),
 		APIPrefix:      parsedEnv(reader, envDirectoryAPIPrefix, natsjs.APIPrefix(""), tokens.ParseAPIPrefix),
 	}
-	reader.fields(cfg.connOptions(roleClock, nil).Validate())
+	settings, err := natsjs.NewConnSettings(cfg.connOptions(roleClock))
+	reader.fields(err)
+	cfg.Settings = settings
 	return cfg, errors.Join(append(reader.errs, requireIdentity(cfg.CredsFile, cfg.TLS))...)
 }
 
@@ -170,7 +158,7 @@ func loadPublish(lookup lookupFunc) (publishConfig, error) {
 	return cfg, errors.Join(reader.errs...)
 }
 
-func (c *natsConfig) connOptions(roleClock rolestack.Clock, logger *slog.Logger) *natsjs.ConnOptions {
+func (c *natsConfig) connOptions(roleClock rolestack.Clock) *natsjs.ConnOptions {
 	return &natsjs.ConnOptions{
 		URLs:           c.URLs,
 		CredsFile:      c.CredsFile,
@@ -181,7 +169,6 @@ func (c *natsConfig) connOptions(roleClock rolestack.Clock, logger *slog.Logger)
 		ConnectTimeout: c.ConnectTimeout,
 		InboxPrefix:    c.InboxPrefix,
 		Identity:       c.Identity,
-		Logger:         logger,
 		Clock:          roleClock,
 	}
 }
@@ -197,20 +184,7 @@ func (r *envReader) natsURLs(name string) []string {
 		r.require(name)
 		return nil
 	}
-	urls := splitURLs(raw)
-	r.checkNATSURLs(name, urls)
-	return urls
-}
-
-func (r *envReader) checkNATSURLs(name string, urls []string) {
-	for index, candidate := range urls {
-		if err := validateNATSURL(candidate); err != nil {
-			r.fail(name, fmt.Errorf("url %d %w", index+1, err))
-		}
-		if slices.Contains(urls[:index], candidate) {
-			r.fail(name, fmt.Errorf("url %d %w", index+1, errDuplicateURL))
-		}
-	}
+	return splitURLs(raw)
 }
 
 func (r *envReader) require(name string) {
@@ -225,7 +199,7 @@ func (r *envReader) file(name string) string {
 	if path == "" {
 		return ""
 	}
-	if err := regularFile(path); err != nil {
+	if err := regularfile.Check(path); err != nil {
 		r.fail(name, fmt.Errorf("%s: %w", path, err))
 		return ""
 	}
@@ -254,7 +228,7 @@ func (r *envReader) instance(name string, hostname func() (string, error)) strin
 }
 
 func (r *envReader) label(name, value string) string {
-	if !isDNSLabel(value) {
+	if !dnslabel.Valid(value) {
 		r.fail(name, fmt.Errorf("%q %w", value, errNotDNSLabel))
 		return ""
 	}
@@ -310,54 +284,10 @@ func compressions() map[string]natsjs.Compression {
 	}
 }
 
-func isDNSLabel(value string) bool {
-	return value != "" &&
-		len(value) <= maxLabelBytes &&
-		strings.Trim(value, labelAlphabet) == "" &&
-		!strings.HasPrefix(value, labelHyphen) &&
-		!strings.HasSuffix(value, labelHyphen)
-}
-
-func regularFile(path string) error {
-	info, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%w (%s)", errNotRegular, info.Mode().Type())
-	}
-	return nil
-}
-
-func validateNATSURL(raw string) error {
-	parsed, err := url.Parse(raw)
-	if err != nil {
-		return errURLShape
-	}
-	if parsed.User != nil {
-		return errURLUserinfo
-	}
-	return validateNATSShape(raw, parsed)
-}
-
 func splitURLs(raw string) []string {
 	urls := strings.Split(raw, urlSeparator)
 	for index, candidate := range urls {
 		urls[index] = strings.TrimSpace(candidate)
 	}
 	return urls
-}
-
-func validateNATSShape(raw string, parsed *url.URL) error {
-	if !slices.Contains(natsSchemes(), parsed.Scheme) || raw != parsed.Scheme+schemeSuffix+parsed.Host {
-		return errURLShape
-	}
-	if err := validateAddress(parsed.Host); err != nil {
-		return fmt.Errorf("%w (%w)", errURLShape, err)
-	}
-	return nil
-}
-
-func natsSchemes() []string {
-	return []string{natsScheme, tlsScheme}
 }

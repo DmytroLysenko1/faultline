@@ -69,7 +69,7 @@ func authRefusalOf(err error) (authRefusal, bool) {
 	return refusals[index], true
 }
 
-func authRules() []rolestack.Rule {
+func authRules(inboxPrefixEnv string) []rolestack.Rule {
 	return []rolestack.Rule{
 		{
 			Applies: authRefused,
@@ -77,7 +77,7 @@ func authRules() []rolestack.Rule {
 		},
 		{
 			Applies: authInboxDenied,
-			Outcome: authInboxDeniedOutcome,
+			Outcome: authInboxDeniedOutcome(inboxPrefixEnv),
 		},
 		{
 			Applies: authUnresolved,
@@ -108,15 +108,17 @@ func authInboxDenied(seen *rolestack.Observed) bool {
 	return proved && errors.Is(seen.Err, natsjs.ErrInboxPrefixDenied)
 }
 
-func authInboxDeniedOutcome(seen *rolestack.Observed) rolestack.Outcome {
-	failure, _ := authErrorOf(seen)
-	return probeOutcome(
-		seen,
-		rolestack.ExitConfig,
-		eventInboxPrefixDenied,
-		hintInboxPrefixDenied,
-		slog.String("at", failure.At),
-	)
+func authInboxDeniedOutcome(inboxPrefixEnv string) func(*rolestack.Observed) rolestack.Outcome {
+	return func(seen *rolestack.Observed) rolestack.Outcome {
+		failure, _ := authErrorOf(seen)
+		return probeOutcome(
+			seen,
+			rolestack.ExitConfig,
+			eventInboxPrefixDenied,
+			inboxPrefixEnv+hintInboxPrefixDenied,
+			slog.String("at", failure.At),
+		)
+	}
 }
 
 func authUnresolved(seen *rolestack.Observed) bool {

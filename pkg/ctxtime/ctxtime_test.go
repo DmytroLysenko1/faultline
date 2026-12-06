@@ -84,7 +84,7 @@ func remainingAfter(ctx context.Context, given args) want {
 		ctx = bounded
 	}
 	time.Sleep(given.elapsed)
-	left, bounded := ctxtime.Remaining(ctx)
+	left, bounded := ctxtime.Remaining(ctx, time.Now())
 	return want{
 		Left:    left,
 		Bounded: bounded,

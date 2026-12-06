@@ -78,7 +78,7 @@ func (c *issueChild) exit(t *testing.T, url string) issueExit {
 	return issueExit{
 		Signaled: status.Signaled(),
 		Code:     c.command.ProcessState.ExitCode(),
-		Grants:   len(bucketGrants(t, url)),
+		Grants:   len(tokensruntest.BucketGrants(t, url)),
 		Hinted:   strings.Contains(stderr, "run faultline tokens revoke "+id+", then faultline tokens list"),
 		Revoked:  strings.Contains(stderr, shownAndRevoked),
 	}

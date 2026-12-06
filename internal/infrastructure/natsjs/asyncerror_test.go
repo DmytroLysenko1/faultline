@@ -8,6 +8,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats-server/v2/server"
 
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
@@ -38,8 +39,8 @@ func TestAnAsyncErrorIsWarnedOncePerClassAndCounted(t *testing.T) {
 	logs := &logtest.Buffer{}
 	address := strings.TrimPrefix(cluster.URLs()[0], "nats://")
 	options := optionsFor([]string{"nats://" + permittedUser + ":" + permittedPassword + "@" + address})
-	options.Logger = slog.New(slog.NewJSONHandler(logs, nil))
-	conn := natsunittest.Dial(t, options)
+	logger := slog.New(slog.NewJSONHandler(logs, nil))
+	conn := natsunittest.DialSettings(t, natsjs.UnvalidatedSettings(*options).WithLogger(logger))
 
 	for range deniedPublishes {
 		if err := conn.Publish.NATS.Publish(deniedSubject, nil); err != nil {

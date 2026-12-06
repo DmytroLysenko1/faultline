@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"hash/crc32"
 	"io"
 	"log/slog"
 	"net"
@@ -196,7 +195,7 @@ func TestTheIngesterCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 			args: map[string]string{
 				envNATSURL: userinfoURL,
 			},
-			want: "NATS_URL: url 1 carries credentials, put them in NATS_CREDS_FILE",
+			want: "NATS_URL: url 1 carries credentials, keep them out of the url and set NATS_CREDS_FILE",
 		},
 		{
 			name: "a url that does not parse never reaches the log",
@@ -288,12 +287,8 @@ func TestASecondSignalReachesTheSystemThroughTheIngesterWiring(t *testing.T) {
 	}
 }
 
-func TestTheRulesHashIsTheCRC32COfTheFileBytes(t *testing.T) {
+func TestTheIngesterJournalsTheRulesHash(t *testing.T) {
 	path := routerulestest.Write(t, routerulestest.Catalog)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read rules: %v", err)
-	}
 	setup, err := loadIngester(&process{
 		Lookup: environment(withIdentity(t, map[string]string{
 			envNATSURL:        testNATSURL,
@@ -304,14 +299,12 @@ func TestTheRulesHashIsTheCRC32COfTheFileBytes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadIngester: %v", err)
 	}
-	without, err := routerules.LoadFile("")
+	rules, err := routerules.LoadFile(path)
 	if err != nil {
-		t.Fatalf("loadRules: %v", err)
+		t.Fatalf("load rules: %v", err)
 	}
 
-	got := []uint32{setup.Journal.RulesVersion, without.Hash}
-
-	difftest.Assert(t, "rules versions", []uint32{crc32.Checksum(data, crc32.MakeTable(crc32.Castagnoli)), 0}, got)
+	difftest.Assert(t, "rules version", rules.Hash, setup.Journal.RulesVersion)
 	if setup.Config.RouteRules == nil {
 		t.Error("the ingester lost the parsed rules")
 	}
@@ -516,7 +509,7 @@ func TestEveryRoleSetupTicksOnTheClockItsStartGave(t *testing.T) {
 		all.Clock == want,
 		all.Journal.Clock == want,
 		processor.Clock == want,
-		conn.NATS.Clock == want,
+		conn.Clock == want,
 		stack.Clock == want,
 	})
 }

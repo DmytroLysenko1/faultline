@@ -6,6 +6,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
@@ -46,7 +47,7 @@ func TestTheConnLayerCountsOneWriteBufferPerLinkForItsLargestWrite(t *testing.T)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, conns, err := ConnLayer(&ConnConfig{
-				NATS:   *rightstest.ConnOptions(t, rights.IngesterName, loopbackURL),
+				NATS:   natsunittest.Settings(t, rightstest.ConnOptions(t, rights.IngesterName, loopbackURL)),
 				Writes: tt.args,
 			}, nil)
 			if err != nil {

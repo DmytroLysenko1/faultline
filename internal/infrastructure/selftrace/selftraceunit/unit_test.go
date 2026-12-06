@@ -20,6 +20,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
+	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
 )
 
 const (
@@ -185,4 +186,20 @@ func TestTheTracerProviderBeforeStartPanics(t *testing.T) {
 		}
 	}()
 	traced.TracerProvider()
+}
+
+func TestTheTracingLayerKeepsASignalDuringItsStart(t *testing.T) {
+	logs, notify := &logtest.Buffer{}, signaltest.NewNotify()
+	notify.Send()
+	tracing, _ := selftraceunit.Layer(selftraceunit.Config{
+		Logger: logtest.Logger(logs),
+	})
+	role := &rolestack.Stack{
+		Layers: []rolestack.Layer{tracing},
+	}
+
+	code := <-rolestacktest.Launch(t, role, notify.Context, logs)
+
+	rolestacktest.AssertCode(t, code, rolestack.ExitOK, logs)
+	logtest.AssertNoLine(t, logs, rolestack.EventLayerStopFailed)
 }

@@ -48,12 +48,12 @@ type liveJournal struct {
 func startJournal(tb testing.TB, topology natsjs.Topology) *liveJournal {
 	tb.Helper()
 	cluster := natsjstest.Start(tb, threeNodes)
-	conn, err := natsjs.Dial(tb.Context(), &natsjs.ConnOptions{
+	conn, err := natsjs.Dial(tb.Context(), natsunittest.Settings(tb, &natsjs.ConnOptions{
 		URLs:           cluster.URLs(),
 		Name:           "faultline-journal-test",
 		ConnectTimeout: connectTimeout,
 		Clock:          clock.System{},
-	})
+	}))
 	if err != nil {
 		tb.Fatalf("Dial: %v", err)
 	}

@@ -30,11 +30,12 @@ const (
 var errTimedOut = errors.New("provision ran out of its budget")
 
 type Config struct {
-	NATS       *natsjs.ConnOptions
-	Topology   natsjs.Topology
-	Checkpoint *checkpoint.Options
-	Lease      *lease.Options
-	Logger     *slog.Logger
+	NATS           natsjs.ConnSettings
+	InboxPrefixEnv string
+	Topology       natsjs.Topology
+	Checkpoint     *checkpoint.Options
+	Lease          *lease.Options
+	Logger         *slog.Logger
 }
 
 func Run(ctx context.Context, config *Config) (rolestack.ExitCode, error) {
@@ -46,13 +47,13 @@ func runWithin(ctx context.Context, config *Config, within time.Duration) (roles
 	if err == nil {
 		return rolestack.ExitOK, nil
 	}
-	return failure(ctx, config.Logger, err)
+	return failure(ctx, config, err)
 }
 
 func provisionAll(ctx context.Context, config *Config, within time.Duration) error {
 	budgeted, cancel := context.WithTimeoutCause(ctx, within, errTimedOut)
 	defer cancel()
-	conn, err := natsjs.DialChecked(budgeted, config.NATS, rights.ProvisionerGuards)
+	conn, err := natsjs.DialChecked(budgeted, config.NATS.WithLogger(config.Logger), rights.ProvisionerGuards)
 	if err != nil {
 		return timedOut(budgeted, err)
 	}
@@ -106,12 +107,13 @@ func partitionCheckpoint(template *checkpoint.Options, partition uint16) *checkp
 	return &options
 }
 
-func failure(ctx context.Context, logger *slog.Logger, err error) (rolestack.ExitCode, error) {
+func failure(ctx context.Context, config *Config, err error) (rolestack.ExitCode, error) {
 	return natsexit.Render(ctx, err, &natsexit.Rendering{
-		Stage:     command,
-		Rules:     failureRules(),
-		Logger:    logger,
-		HintBreak: hintBreak,
+		Stage:          command,
+		InboxPrefixEnv: config.InboxPrefixEnv,
+		Rules:          failureRules(),
+		Logger:         config.Logger,
+		HintBreak:      hintBreak,
 	})
 }
 

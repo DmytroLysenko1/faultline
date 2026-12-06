@@ -1,0 +1,68 @@
+package dnslabel_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/DmytroLysenko1/faultline/pkg/dnslabel"
+)
+
+func TestValidAcceptsOnlyLowercaseDNSLabels(t *testing.T) {
+	tests := []struct {
+		name string
+		args string
+		want bool
+	}{
+		{
+			name: "letters, digits and an inner hyphen",
+			args: "ingester-7f9c",
+			want: true,
+		},
+		{
+			name: "one character",
+			args: "a",
+			want: true,
+		},
+		{
+			name: "63 bytes",
+			args: strings.Repeat("a", dnslabel.MaxBytes),
+			want: true,
+		},
+		{
+			name: "64 bytes",
+			args: strings.Repeat("a", dnslabel.MaxBytes+1),
+		},
+		{
+			name: "empty",
+		},
+		{
+			name: "an uppercase letter",
+			args: "Ingester",
+		},
+		{
+			name: "an underscore",
+			args: "under_score",
+		},
+		{
+			name: "a dot",
+			args: "a.b",
+		},
+		{
+			name: "a leading hyphen",
+			args: "-a",
+		},
+		{
+			name: "a trailing hyphen",
+			args: "a-",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if diff := cmp.Diff(tt.want, dnslabel.Valid(tt.args)); diff != "" {
+				t.Errorf("Valid(%q) (-want +got):\n%s", tt.args, diff)
+			}
+		})
+	}
+}

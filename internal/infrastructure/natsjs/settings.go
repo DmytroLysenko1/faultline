@@ -1,0 +1,223 @@
+package natsjs
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/url"
+	"slices"
+	"time"
+
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
+)
+
+var (
+	ErrInvalidConnOptions = errors.New("nats connection settings were not built by NewConnSettings")
+	errMissing            = errors.New("must be set")
+	errNoClock            = errors.New("a clock is required")
+	ErrURLShape           = errors.New("must be nats://host:port or tls://host:port")
+	ErrURLUserinfo        = errors.New("carries credentials, keep them out of the url and")
+	ErrDuplicateURL       = errors.New("repeats an earlier url")
+)
+
+const (
+	FieldURLs        fielderr.Name = "natsjs.URLs"
+	FieldName        fielderr.Name = "natsjs.Name"
+	FieldCredsFile   fielderr.Name = "natsjs.CredsFile" //nolint:gosec // G101: the name of a field that holds a file path
+	FieldTLSCAFile   fielderr.Name = "natsjs.TLSCAFile"
+	FieldTLSCertFile fielderr.Name = "natsjs.TLSCertFile"
+	FieldTLSKeyFile  fielderr.Name = "natsjs.TLSKeyFile"
+	FieldTimeouts    fielderr.Name = "natsjs.Timeouts"
+)
+
+type scheme string
+
+const (
+	plainScheme  scheme = "nats"
+	tlsScheme    scheme = "tls"
+	schemeSuffix        = "://"
+)
+
+type clock interface {
+	Now() time.Time
+}
+
+type ConnOptions struct {
+	URLs           []string
+	CredsFile      string
+	TLSCAFile      string
+	TLSCertFile    string
+	TLSKeyFile     string
+	Name           string
+	ConnectTimeout time.Duration
+	Clock          clock
+	InboxPrefix    string
+	Identity       Identity
+}
+
+type ConnSettings struct {
+	options *settled
+}
+
+type settled struct {
+	ConnOptions
+	logger  *slog.Logger
+	reprobe chan<- *Link
+}
+
+func NewConnSettings(options *ConnOptions) (ConnSettings, error) {
+	owned := *options
+	owned.URLs = slices.Clone(options.URLs)
+	if err := errors.Join(owned.checkWiring(), owned.checkURLs()); err != nil {
+		return ConnSettings{}, err
+	}
+	return ConnSettings{
+		options: &settled{
+			ConnOptions: owned,
+			logger:      slog.New(slog.DiscardHandler),
+		},
+	}, nil
+}
+
+func (s ConnSettings) WithLogger(logger *slog.Logger) ConnSettings {
+	if s.options == nil || logger == nil {
+		return s
+	}
+	copied := *s.options
+	copied.logger = logger
+	return ConnSettings{
+		options: &copied,
+	}
+}
+
+func (s ConnSettings) WithReprobe(reprobe chan<- *Link) ConnSettings {
+	if s.options == nil {
+		return s
+	}
+	copied := *s.options
+	copied.reprobe = reprobe
+	return ConnSettings{
+		options: &copied,
+	}
+}
+
+func (s ConnSettings) admitted() (*settled, error) {
+	if s.options == nil {
+		return nil, ErrInvalidConnOptions
+	}
+	return s.options, nil
+}
+
+func (o *ConnOptions) checkWiring() error {
+	return errors.Join(o.checkName(), o.checkClock(), o.checkClientCertificate(), o.checkTimeouts())
+}
+
+func (o *ConnOptions) checkName() error {
+	if o.Name != "" {
+		return nil
+	}
+	return &fielderr.Error{
+		Field: FieldName,
+		Err:   errMissing,
+	}
+}
+
+func (o *ConnOptions) checkClock() error {
+	if o.Clock != nil {
+		return nil
+	}
+	return errNoClock
+}
+
+func (o *ConnOptions) checkClientCertificate() error {
+	return fielderr.RequiredTogether(FieldTLSCertFile, o.TLSCertFile, FieldTLSKeyFile, o.TLSKeyFile)
+}
+
+func (o *ConnOptions) checkTimeouts() error {
+	if o.ConnectTimeout > 0 {
+		return nil
+	}
+	return &fielderr.Error{
+		Field: FieldTimeouts,
+		Err:   fmt.Errorf("connect timeout %s %w", o.ConnectTimeout, fielderr.ErrNotPositive),
+	}
+}
+
+func (o *ConnOptions) checkURLs() error {
+	if len(o.URLs) == 0 {
+		return &fielderr.Error{
+			Field: FieldURLs,
+			Err:   errMissing,
+		}
+	}
+	broken := make([]error, 0, len(o.URLs))
+	for index, raw := range o.URLs {
+		broken = append(broken, o.checkURL(index, raw))
+	}
+	return errors.Join(broken...)
+}
+
+func (o *ConnOptions) checkURL(index int, raw string) error {
+	parsed, err := parseURL(raw)
+	if err != nil {
+		return urlError(index, err)
+	}
+	if slices.Contains(o.URLs[:index], raw) {
+		return urlError(index, ErrDuplicateURL)
+	}
+	if o.plaintextOffLoopback(parsed) {
+		return &fielderr.Error{
+			Field:      FieldURLs,
+			Err:        fmt.Errorf("url %d %w, use tls:// or", index+1, netaddr.ErrNotLoopback),
+			SetInstead: []fielderr.Name{FieldTLSCAFile},
+		}
+	}
+	return nil
+}
+
+func (o *ConnOptions) plaintextOffLoopback(parsed *url.URL) bool {
+	return o.TLSCAFile == "" &&
+		o.TLSCertFile == "" &&
+		scheme(parsed.Scheme) != tlsScheme &&
+		!netaddr.LoopbackLiteral(parsed.Host)
+}
+
+func parseURL(raw string) (*url.URL, error) {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return nil, ErrURLShape
+	}
+	if parsed.User != nil {
+		return nil, ErrURLUserinfo
+	}
+	if err := checkShape(raw, parsed); err != nil {
+		return nil, err
+	}
+	return parsed, nil
+}
+
+func checkShape(raw string, parsed *url.URL) error {
+	if !slices.Contains(schemes(), scheme(parsed.Scheme)) || raw != parsed.Scheme+schemeSuffix+parsed.Host {
+		return ErrURLShape
+	}
+	if err := netaddr.Validate(parsed.Host); err != nil {
+		return fmt.Errorf("%w (%w)", ErrURLShape, err)
+	}
+	return nil
+}
+
+func urlError(index int, err error) error {
+	failure := &fielderr.Error{
+		Field: FieldURLs,
+		Err:   fmt.Errorf("url %d %w", index+1, err),
+	}
+	if errors.Is(err, ErrURLUserinfo) {
+		failure.SetInstead = []fielderr.Name{FieldCredsFile}
+	}
+	return failure
+}
+
+func schemes() []scheme {
+	return []scheme{plainScheme, tlsScheme}
+}

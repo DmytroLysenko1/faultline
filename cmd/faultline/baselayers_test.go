@@ -2,34 +2,17 @@ package main
 
 import (
 	"log/slog"
-	"net/http"
 	"testing"
-
-	"go.opentelemetry.io/otel/trace"
-	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
 	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
-
-type noopTracer struct{}
-
-func (noopTracer) TracerProvider() trace.TracerProvider {
-	return noop.NewTracerProvider()
-}
-
-func healthRoutes(trace.TracerProvider) (http.Handler, error) {
-	mux := http.NewServeMux()
-	mux.HandleFunc(healthPath, func(writer http.ResponseWriter, _ *http.Request) {
-		writer.WriteHeader(http.StatusOK)
-	})
-	return mux, nil
-}
 
 func TestTheRealLayersStopWithoutALateExit(t *testing.T) {
 	tests := []struct {
@@ -82,59 +65,10 @@ func baseStack(_ *testing.T, life *rolestack.Lifecycle, logs *logtest.Buffer) *r
 	return role
 }
 
-func TestARealLayerKeepsASignalDuringItsStart(t *testing.T) {
-	tests := []struct {
-		Name string
-		Args func(cfg *Config, logs *logtest.Buffer) rolestack.Layer
-	}{
-		{
-			Name: "tracing",
-			Args: func(cfg *Config, logs *logtest.Buffer) rolestack.Layer {
-				tracing, _ := selfTracing(cfg, logtest.Logger(logs))
-				return tracing
-			},
-		},
-		{
-			Name: "http",
-			Args: func(cfg *Config, logs *logtest.Buffer) rolestack.Layer {
-				return apiLayer(cfg.APIAddr, noopTracer{}, logtest.Logger(logs))
-			},
-		},
-		{
-			Name: "stats",
-			Args: func(_ *Config, logs *logtest.Buffer) rolestack.Layer {
-				return rolestacktest.With(
-					&rolestack.Stack{},
-					rolestack.NewLifecycle(logtest.Logger(logs)),
-					logtest.Logger(logs),
-				).StatsLayer()
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.Name, func(t *testing.T) {
-			logs, notify := &logtest.Buffer{}, signaltest.NewNotify()
-			notify.Send()
-			role := &rolestack.Stack{
-				Layers: []rolestack.Layer{
-					tt.Args(&Config{
-						APIAddr: porttest.Loopback,
-					}, logs),
-				},
-			}
-
-			code := <-rolestacktest.Launch(t, role, notify.Context, logs)
-
-			rolestacktest.AssertCode(t, code, rolestack.ExitOK, logs)
-			logtest.AssertNoLine(t, logs, rolestack.EventLayerStopFailed)
-		})
-	}
-}
-
 func apiLayer(address string, tracer apiunit.TracerSource, logger *slog.Logger) rolestack.Layer {
 	return apiunit.Layer(&apiunit.Config{
 		Address: address,
 		Tracer:  tracer,
 		Logger:  logger,
-	}, healthRoutes)
+	}, apiunittest.HealthRoutes)
 }

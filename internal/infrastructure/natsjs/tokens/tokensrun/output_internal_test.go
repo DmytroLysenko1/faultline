@@ -199,3 +199,20 @@ func TestACanceledCommandWritesNoTokenFile(t *testing.T) {
 		errors.Is(statErr, fs.ErrNotExist),
 	})
 }
+
+var errStdoutBroken = errors.New("stdout broken")
+
+type brokenWriter struct{}
+
+func (brokenWriter) Write([]byte) (int, error) {
+	return 0, errStdoutBroken
+}
+
+func TestABrokenStdoutFailsTheShowAsAWriteNotACancel(t *testing.T) {
+	showErr := showOnStdout(t.Context(), brokenWriter{}, shownTestToken(t))
+
+	difftest.Assert(t, "a failed show", []any{true, false}, []any{
+		errors.Is(showErr, errStdoutBroken),
+		errors.Is(showErr, errCanceledShow),
+	})
+}

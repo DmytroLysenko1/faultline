@@ -13,18 +13,21 @@ const (
 	loopbackURL    = "nats://127.0.0.1:4222"
 	remoteURL      = "nats://10.0.0.1:4222"
 	notLoopbackOne = "NATS_URL: url 1 is not a loopback IP literal and needs TLS, use tls:// or set NATS_TLS_CA_FILE"
-	notLoopbackTwo = "NATS_URL: url 2 is not a loopback IP literal and needs TLS, use tls:// or set NATS_TLS_CA_FILE"
+	urlShapeOne    = "NATS_URL: url 1 must be nats://host:port or tls://host:port"
+	userinfoOne    = "NATS_URL: url 1 carries credentials, keep them out of the url and set NATS_CREDS_FILE"
+	secretMarker   = "s3cr3t-marker"
 )
 
 var natsEnv = fielderrtest.Names{
 	natsjs.FieldURLs:        "NATS_URL",
 	natsjs.FieldName:        "INSTANCE",
+	natsjs.FieldCredsFile:   "NATS_CREDS_FILE",
 	natsjs.FieldTLSCAFile:   "NATS_TLS_CA_FILE",
 	natsjs.FieldTLSCertFile: "NATS_TLS_CERT_FILE",
 	natsjs.FieldTLSKeyFile:  "NATS_TLS_KEY_FILE",
 }
 
-func TestConnOptionsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
+func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 	tests := []struct {
 		name string
 		args func(*natsjs.ConnOptions)
@@ -57,7 +60,49 @@ func TestConnOptionsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 			args: func(o *natsjs.ConnOptions) {
 				o.URLs = []string{loopbackURL, "nats://%zz"}
 			},
-			want: []string{notLoopbackTwo},
+			want: []string{"NATS_URL: url 2 must be nats://host:port or tls://host:port"},
+		},
+		{
+			name: "credentials in a url name the creds file and never echo",
+			args: func(o *natsjs.ConnOptions) {
+				o.URLs = []string{"nats://faultline:" + secretMarker + "@10.0.0.1:4222"}
+			},
+			want: []string{userinfoOne},
+		},
+		{
+			name: "the same url twice",
+			args: func(o *natsjs.ConnOptions) {
+				o.URLs = []string{loopbackURL, loopbackURL}
+			},
+			want: []string{"NATS_URL: url 2 repeats an earlier url"},
+		},
+		{
+			name: "a scheme other than nats or tls",
+			args: func(o *natsjs.ConnOptions) {
+				o.URLs = []string{"http://127.0.0.1:4222"}
+			},
+			want: []string{urlShapeOne},
+		},
+		{
+			name: "a url without a port names the address error",
+			args: func(o *natsjs.ConnOptions) {
+				o.URLs = []string{"nats://127.0.0.1"}
+			},
+			want: []string{urlShapeOne + " (address 127.0.0.1: missing port in address)"},
+		},
+		{
+			name: "a url with a path",
+			args: func(o *natsjs.ConnOptions) {
+				o.URLs = []string{"nats://127.0.0.1:4222/x"}
+			},
+			want: []string{urlShapeOne},
+		},
+		{
+			name: "a url that does not parse never echoes its text",
+			args: func(o *natsjs.ConnOptions) {
+				o.URLs = []string{"nats://faultline:" + secretMarker + "@[::1"}
+			},
+			want: []string{urlShapeOne},
 		},
 		{
 			name: "a tls url off loopback",
@@ -126,17 +171,10 @@ func TestConnOptionsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			options := optionsFor([]string{loopbackURL})
 			tt.args(options)
-			if diff := cmp.Diff(tt.want, fielderrtest.Render(options.Validate(), natsEnv)); diff != "" {
+			_, err := natsjs.NewConnSettings(options)
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(err, natsEnv)); diff != "" {
 				t.Errorf("leaves mismatch (-want +got):\n%s", diff)
 			}
 		})
-	}
-}
-
-func TestNoConnOptionsAreReported(t *testing.T) {
-	var options *natsjs.ConnOptions
-	want := []string{"none given"}
-	if diff := cmp.Diff(want, fielderrtest.Render(options.Validate(), natsEnv)); diff != "" {
-		t.Errorf("leaves mismatch (-want +got):\n%s", diff)
 	}
 }

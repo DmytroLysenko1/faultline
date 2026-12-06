@@ -1,0 +1,48 @@
+package regularfile_test
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/DmytroLysenko1/faultline/pkg/regularfile"
+)
+
+const fileMode = 0o600
+
+func TestCheckAcceptsOnlyARegularFile(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, []byte("x"), fileMode); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	tests := []struct {
+		name    string
+		args    string
+		wantErr error
+	}{
+		{
+			name: "a regular file",
+			args: file,
+		},
+		{
+			name:    "a directory",
+			args:    dir,
+			wantErr: regularfile.ErrNotRegular,
+		},
+		{
+			name:    "a missing file",
+			args:    filepath.Join(dir, "missing"),
+			wantErr: fs.ErrNotExist,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := regularfile.Check(tt.args); !errors.Is(err, tt.wantErr) {
+				t.Errorf("Check = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}

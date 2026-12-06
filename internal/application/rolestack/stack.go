@@ -101,20 +101,15 @@ func (l *Layer) awaitComponents(base context.Context, sup *supervisor) error {
 }
 
 func (l *Layer) stopWithin(base context.Context, sup *supervisor) error {
-	ctx, cancel := context.WithCancel(base)
+	ctx, cancel := context.WithTimeout(base, l.StopWithin())
 	defer cancel()
-	stopped := make(chan error, 1)
-	go func() {
-		stopped <- l.stopAndAwait(ctx, sup)
-	}()
-	watchdog := time.NewTimer(l.StopWithin())
-	defer watchdog.Stop()
-	select {
-	case err := <-stopped:
-		return err
-	case <-watchdog.C:
+	finished, err := ctxtime.FinishedWithin(ctx, func() error {
+		return l.stopAndAwait(ctx, sup)
+	})
+	if !finished {
 		return errStopAbandoned
 	}
+	return err
 }
 
 type Stack struct {
@@ -256,13 +251,8 @@ func (v layerSupervisor) Wait(ctx context.Context, name string) (bool, error) {
 }
 
 func Await(ctx context.Context, sup Supervisor, component string) error {
-	_, err := AwaitExited(ctx, sup, component)
+	_, err := ctxtime.AwaitExited(ctx, sup, component)
 	return err
-}
-
-func AwaitExited(ctx context.Context, sup Supervisor, component string) (bool, error) {
-	exited, err := sup.Wait(ctx, component)
-	return exited, ctxtime.Exited(exited, err)
 }
 
 func WithoutSentinel(err, normal error) error {

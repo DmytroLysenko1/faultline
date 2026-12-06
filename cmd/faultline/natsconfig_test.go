@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
-	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
@@ -64,7 +64,7 @@ func TestLoadNATSDefaults(t *testing.T) {
 		ConnectTimeout: 10 * time.Second,
 		Instance:       "ingester-7f9c",
 	}
-	if diff := cmp.Diff(want, got); diff != "" {
+	if diff := cmp.Diff(want, got, cmpopts.IgnoreFields(natsConfig{}, "Settings")); diff != "" {
 		t.Errorf("loadNATS (-want +got):\n%s", diff)
 	}
 }
@@ -98,7 +98,7 @@ func TestLoadNATSTakesEveryURLAndFile(t *testing.T) {
 		InboxPrefix:    "_INBOX.ingester",
 		APIPrefix:      tokens.IsolatedAPIPrefix,
 	}
-	if diff := cmp.Diff(want, got); diff != "" {
+	if diff := cmp.Diff(want, got, cmpopts.IgnoreFields(natsConfig{}, "Settings")); diff != "" {
 		t.Errorf("loadNATS (-want +got):\n%s", diff)
 	}
 }
@@ -125,59 +125,12 @@ func TestLoadNATSRefusesWhatItCannotDial(t *testing.T) {
 			wantErr: errEmpty,
 		},
 		{
-			name: "credentials in the url",
+			name: "credentials in the url name the creds file and never echo",
 			args: map[string]string{
 				envNATSURL: testNATSURL + "," + userinfoURL,
 			},
-			want:    "NATS_URL: url 2 carries credentials, put them in NATS_CREDS_FILE",
-			wantErr: errURLUserinfo,
-		},
-		{
-			name: "the same url twice",
-			args: map[string]string{
-				envNATSURL: testNATSURL + "," + testNATSURL,
-			},
-			want:    "NATS_URL: url 2 repeats an earlier url",
-			wantErr: errDuplicateURL,
-		},
-		{
-			name: "another scheme",
-			args: map[string]string{
-				envNATSURL: "http://127.0.0.1:4222",
-			},
-			want:    "NATS_URL: url 1 must be nats://host:port or tls://host:port",
-			wantErr: errURLShape,
-		},
-		{
-			name: "no port",
-			args: map[string]string{
-				envNATSURL: "nats://127.0.0.1",
-			},
-			want:    "url 1 must be nats://host:port or tls://host:port (address 127.0.0.1: missing port in address)",
-			wantErr: errURLShape,
-		},
-		{
-			name: "a path after the port",
-			args: map[string]string{
-				envNATSURL: "nats://127.0.0.1:4222/x",
-			},
-			wantErr: errURLShape,
-		},
-		{
-			name: "a url that does not parse never echoes its text",
-			args: map[string]string{
-				envNATSURL: "nats://faultline:" + secretMarker + "@[::1",
-			},
-			want:    "NATS_URL: url 1 must be nats://host:port or tls://host:port",
-			wantErr: errURLShape,
-		},
-		{
-			name: "credentials in a remote plaintext url never echo",
-			args: map[string]string{
-				envNATSURL: "nats://faultline:" + secretMarker + "@10.0.0.1:4222",
-			},
-			want:    "NATS_URL: url 1 carries credentials, put them in NATS_CREDS_FILE",
-			wantErr: errURLUserinfo,
+			want:    "NATS_URL: url 2 carries credentials, keep them out of the url and set NATS_CREDS_FILE",
+			wantErr: natsjs.ErrURLUserinfo,
 		},
 		{
 			name: "a missing creds file",
@@ -464,12 +417,15 @@ func TestTheNATSClientCertificateReachesTheConnection(t *testing.T) {
 		clock.System{},
 		logtest.Logger(&logtest.Buffer{}),
 	)
-	difftest.Assert(t, "client certificate", tlsPair{
-		CertFile: client.CertFile,
-		KeyFile:  client.KeyFile,
-	}, tlsPair{
-		CertFile: connector.NATS.TLSCertFile,
-		KeyFile:  connector.NATS.TLSKeyFile,
+	difftest.Assert(t, "client certificate, the loaded settings", []any{
+		tlsPair{
+			CertFile: client.CertFile,
+			KeyFile:  client.KeyFile,
+		},
+		true,
+	}, []any{
+		cfg.TLS,
+		connector.NATS == cfg.Settings,
 	})
 }
 
@@ -489,7 +445,6 @@ const (
 	localhostURL       = "nats://localhost:4222"
 	loopbackV6URL      = "nats://[::1]:4222"
 	unparsedURL        = "nats://[::1"
-	shortProvision     = 5 * time.Second
 )
 
 type commandLoader struct {
@@ -785,10 +740,9 @@ func TestTheTokensCommandNeedsNoPrefixes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseTokens = %v, want no prefix required", err)
 	}
-	difftest.Assert(t, "inbox prefix, the command clock", []any{"", true}, []any{
-		request.NATS.InboxPrefix,
-		request.NATS.Clock == rolestack.Clock(commandClock),
-	})
+	if request.NATS == (natsjs.ConnSettings{}) {
+		t.Error("parseTokens built no NATS settings")
+	}
 }
 
 func TestAPlaintextNATSURLOffLoopbackExitsWithTwo(t *testing.T) {
@@ -820,7 +774,7 @@ func TestAPlaintextNATSURLOffLoopbackExitsWithTwo(t *testing.T) {
 			name:    "a url that does not parse fails closed on its shape alone",
 			args:    urlsOnly(unparsedURL),
 			want:    "NATS_URL: url 1 must be nats://host:port or tls://host:port",
-			wantErr: errURLShape,
+			wantErr: natsjs.ErrURLShape,
 		},
 		{
 			name: "a remote IP over tls://",

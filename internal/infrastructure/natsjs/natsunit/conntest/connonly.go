@@ -7,6 +7,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 )
 
@@ -17,10 +18,9 @@ func ConnOnly(
 	logger *slog.Logger,
 ) *rolestack.Stack {
 	tb.Helper()
-	dialed := *options
-	dialed.Logger = logger
 	conn, _, err := natsunit.ConnLayer(&natsunit.ConnConfig{
-		NATS:   dialed,
+		NATS:   natsunittest.Settings(tb, options),
+		Clock:  options.Clock,
 		Role:   rights.ProcessorName,
 		Writes: natsunit.PartitionWrites(),
 		Logger: logger,

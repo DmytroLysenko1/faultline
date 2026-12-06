@@ -48,13 +48,6 @@ const (
 
 type drift func(t *testing.T, url string)
 
-func dropStream(t *testing.T, url, name string) {
-	t.Helper()
-	if err := natsjstest.JetStream(t, url).DeleteStream(t.Context(), name); err != nil {
-		t.Fatalf("delete %s: %v", name, err)
-	}
-}
-
 func setConfigVersion(version string) func(*jetstream.StreamConfig) {
 	return func(c *jetstream.StreamConfig) {
 		c.Metadata[configVersionKey] = version
@@ -63,7 +56,7 @@ func setConfigVersion(version string) func(*jetstream.StreamConfig) {
 
 func memoryLeaseBucket(t *testing.T, url string) {
 	t.Helper()
-	dropStream(t, url, leaseStream)
+	natsjstest.DropStream(t, url, leaseStream)
 	_, err := natsjstest.JetStream(t, url).CreateKeyValue(t.Context(), jetstream.KeyValueConfig{
 		Bucket:  lease.Bucket,
 		TTL:     leaseTTL,
@@ -117,7 +110,7 @@ func TestAPartitionWaitsWithTheProvisionHintUntilProvisionRepairs(t *testing.T) 
 		{
 			name: "a removed dead-letter stream",
 			drift: func(t *testing.T, url string) {
-				dropStream(t, url, natsjs.DeadLetterStream)
+				natsjstest.DropStream(t, url, natsjs.DeadLetterStream)
 			},
 		},
 		{
@@ -166,20 +159,20 @@ func TestAPartitionWaitsWithTheProvisionHintUntilProvisionRepairs(t *testing.T) 
 			config := integrationConfig(t)
 			run := waitingRun(t, config, url, tt.drift)
 
-			waittest.Eventually(t, "reminders with the hint", remindedWithHint(t, run.logs))
+			waittest.Eventually(t, "reminders with the hint", remindedWithHint(t, run.Logs))
 			select {
-			case code := <-run.done:
-				t.Fatalf("the partition exited with %d while waiting for provision:\n%s", code, run.logs.String())
+			case code := <-run.Done:
+				t.Fatalf("the partition exited with %d while waiting for provision:\n%s", code, run.Logs.String())
 			default:
 			}
-			if run.life.Served() {
-				t.Fatalf("the partition served before provision repaired it:\n%s", run.logs.String())
+			if run.Life.Served() {
+				t.Fatalf("the partition served before provision repaired it:\n%s", run.Logs.String())
 			}
 			provisionPartition(t, config, url)
-			waittest.Eventually(t, "serving after provision", run.life.Served)
-			run.stopCleanly(t)
+			waittest.Eventually(t, "serving after provision", run.Life.Served)
+			run.StopCleanly(t)
 
-			difftest.Assert(t, "nats errors on the stream API", []map[string]any(nil), streamAPIErrors(t, run.logs))
+			difftest.Assert(t, "nats errors on the stream API", []map[string]any(nil), streamAPIErrors(t, run.Logs))
 		})
 	}
 }
@@ -243,21 +236,21 @@ func TestAPartitionExitsWithTwoOnADriftOnlyAnOperatorCanFix(t *testing.T) {
 			run := drifted(t, integrationConfig(t), url, tt.drift)
 
 			select {
-			case code := <-run.done:
-				rolestacktest.AssertCode(t, code, rolestack.ExitConfig, run.logs)
+			case code := <-run.Done:
+				rolestacktest.AssertCode(t, code, rolestack.ExitConfig, run.Logs)
 			case <-time.After(roleExitDeadline):
-				run.sig.Send()
-				<-run.done
-				t.Fatalf("the partition did not exit on drift:\n%s", run.logs.String())
+				run.Notify.Send()
+				<-run.Done
+				t.Fatalf("the partition did not exit on drift:\n%s", run.Logs.String())
 			}
-			found := run.logs.Event(t, topologyDriftEvent)
+			found := run.Logs.Event(t, topologyDriftEvent)
 			for _, named := range []string{tt.want.diff, runbookSection, string(streamwait.Hint)} {
 				if !strings.Contains(fmt.Sprint(found["diff"], found["hint"]), named) {
 					t.Errorf("%s misses %q: %v", topologyDriftEvent, named, found)
 				}
 			}
 			difftest.Assert(t, "stage", tt.want.stage, found["stage"])
-			logtest.AssertErrors(t, run.logs, topologyDriftEvent)
+			logtest.AssertErrors(t, run.Logs, topologyDriftEvent)
 		})
 	}
 }
@@ -346,15 +339,15 @@ func TestAPartitionServesOnCapacityDriftAndNamesIt(t *testing.T) {
 			url := rightstest.StartNATS(t, singleNode).URLs()[0]
 			run := drifted(t, integrationConfig(t), url, tt.drift)
 
-			waittest.Eventually(t, "serving", run.life.Served)
-			run.stopCleanly(t)
+			waittest.Eventually(t, "serving", run.Life.Served)
+			run.StopCleanly(t)
 
-			notes := lo.Filter(run.logs.All(t, streamwait.EventStreamNotes), func(record map[string]any, _ int) bool {
+			notes := lo.Filter(run.Logs.All(t, streamwait.EventStreamNotes), func(record map[string]any, _ int) bool {
 				ratio, _ := record["ratio"].(float64)
 				return strings.Contains(fmt.Sprint(record["diff"]), tt.want.diff) && ratio > 1 == tt.want.ratio
 			})
 			if len(notes) == 0 {
-				t.Errorf("no %s names %q:\n%s", streamwait.EventStreamNotes, tt.want.diff, run.logs.String())
+				t.Errorf("no %s names %q:\n%s", streamwait.EventStreamNotes, tt.want.diff, run.Logs.String())
 			}
 		})
 	}

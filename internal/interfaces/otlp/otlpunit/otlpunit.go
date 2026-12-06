@@ -173,7 +173,8 @@ func (u *receiver) limit(inner net.Listener) (*connlimit.Listener, error) {
 }
 
 func (u *receiver) serve(listener *connlimit.Listener, authenticator *ingestauth.Authenticator, books *admission.Admission) {
-	guards := u.guards(listener, authenticator, books)
+	options := u.options()
+	guards := u.guards(listener, authenticator, books, options)
 	accept := ingest.NewAcceptBatch(u.config.Journal(), operation.NewNormalizer(u.config.Rules))
 	u.published.Store(&published{
 		gate:        guards.Tap,
@@ -182,7 +183,7 @@ func (u *receiver) serve(listener *connlimit.Listener, authenticator *ingestauth
 		admitted:    books,
 		connections: listener,
 	})
-	u.server = otlp.NewServer(accept, guards, u.options())
+	u.server = otlp.NewServer(accept, guards, options)
 	u.sup.Spawn(component, func() error {
 		return rolestack.WithoutSentinel(u.server.Serve(listener), grpc.ErrServerStopped)
 	})
@@ -192,9 +193,10 @@ func (u *receiver) guards(
 	listener *connlimit.Listener,
 	authenticator *ingestauth.Authenticator,
 	books *admission.Admission,
+	options otlp.Options,
 ) otlp.Guards {
 	return otlp.Guards{
-		Tap: otlp.NewTap(authenticator, u.options()),
+		Tap: otlp.NewTap(authenticator, options),
 		Gate: &admission.Gate{
 			Admission: books,
 			Marks:     listener,

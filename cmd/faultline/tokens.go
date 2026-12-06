@@ -21,15 +21,16 @@ func tokensCommand(current *process) int {
 	commandClock := clock.System{}
 	request, err := parseTokens(current, commandClock)
 	if err != nil {
-		return fail(current.Stderr, err)
+		return fail(current.Stderr, asConfigError(err))
 	}
 	ctx, stopSignals := signalNotify(context.Background())
 	defer stopSignals()
 	code, refusal := tokensrun.Run(ctx, &request, &tokensrun.Config{
-		Stdout: current.Stdout,
-		Stderr: current.Stderr,
-		Clock:  commandClock,
-		Random: rand.Reader,
+		Stdout:         current.Stdout,
+		Stderr:         current.Stderr,
+		Clock:          commandClock,
+		Random:         rand.Reader,
+		InboxPrefixEnv: envNATSInboxPrefix,
 	})
 	return exitWith(current.Stderr, code, refusal)
 }
@@ -45,9 +46,9 @@ func parseTokens(current *process, commandClock rolestack.Clock) (tokensrun.Requ
 			tenant := reader.tenant(envTenant)
 			return tenant, errors.Join(reader.errs...)
 		},
-		NATS: func() (*natsjs.ConnOptions, error) {
+		NATS: func() (natsjs.ConnSettings, error) {
 			nats, err := loadNATS(current.Lookup, current.Hostname, commandClock)
-			return nats.connOptions(commandClock, roleLogger(current.Stderr, slog.LevelWarn)), err
+			return nats.Settings.WithLogger(roleLogger(current.Stderr, slog.LevelWarn)), err
 		},
 		Terminal: current.Stdout,
 	})

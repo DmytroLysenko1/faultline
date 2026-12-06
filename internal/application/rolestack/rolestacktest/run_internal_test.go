@@ -2,7 +2,6 @@ package rolestacktest
 
 import (
 	"fmt"
-	"runtime"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -11,21 +10,10 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const hungStopWait = 3 * time.Second
-
-type fatalTB struct {
-	testing.TB
-	failure string
-}
-
-func (f *fatalTB) Helper() {}
-
-func (f *fatalTB) Fatalf(format string, args ...any) {
-	f.failure = fmt.Sprintf(format, args...)
-	runtime.Goexit()
-}
 
 type waitResult struct {
 	Failure string
@@ -34,7 +22,7 @@ type waitResult struct {
 
 func waitOn(t *testing.T, wait func(running *Running)) waitResult {
 	t.Helper()
-	recorder := &fatalTB{
+	recorder := &waittest.FatalRecorder{
 		TB: t,
 	}
 	running := &Running{
@@ -45,14 +33,11 @@ func waitOn(t *testing.T, wait func(running *Running)) waitResult {
 		done:     make(chan rolestack.ExitCode),
 	}
 	began := time.Now()
-	finished := make(chan struct{})
-	go func() {
-		defer close(finished)
+	recorder.Stopped(func() {
 		wait(running)
-	}()
-	<-finished
+	})
 	return waitResult{
-		Failure: recorder.failure,
+		Failure: recorder.Failure,
 		Waited:  time.Since(began),
 	}
 }

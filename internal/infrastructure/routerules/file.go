@@ -8,9 +8,8 @@ import (
 	"os"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
+	"github.com/DmytroLysenko1/faultline/pkg/regularfile"
 )
-
-var ErrNotRegular = errors.New("not a regular file")
 
 type Loaded struct {
 	Rules *operation.Rules
@@ -39,12 +38,8 @@ func LoadFile(path string) (Loaded, error) {
 }
 
 func readAtMost(path string, limit int64) ([]byte, error) {
-	info, err := os.Stat(path)
-	if err != nil {
+	if err := regularfile.Check(path); err != nil {
 		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%w (%s)", ErrNotRegular, info.Mode().Type())
 	}
 	file, err := os.Open(path) //nolint:gosec // G304: the operator names this file in ROUTE_RULES_FILE
 	if err != nil {

@@ -68,7 +68,7 @@ func startSubscriber(t *testing.T, args *subscribeArgs) *natsjs.Link {
 	})
 	options := optionsFor(userURLs(cluster, proberUser, proberPassword))
 	options.InboxPrefix = args.inboxPrefix
-	return natsunittest.Dial(t, options).Publish
+	return natsunittest.DialSettings(t, natsjs.UnvalidatedSettings(*options)).Publish
 }
 
 func errorKind(err error) string {
@@ -351,8 +351,7 @@ func TestAReconnectWithCredsThatStillDenyTheInboxPrefixKeepsTheDenial(t *testing
 	reprobe := make(chan *natsjs.Link, reprobeRoom)
 	options := optionsFor(userURLs(cluster, proberUser, proberPassword))
 	options.InboxPrefix = ownInbox
-	options.Reprobe = reprobe
-	link := natsunittest.Dial(t, options).Publish
+	link := natsunittest.DialSettings(t, natsjs.UnvalidatedSettings(*options).WithReprobe(reprobe)).Publish
 	before := runSteps(t, link, []linkStep{probeStep})
 
 	if err := link.NATS.ForceReconnect(); err != nil {
@@ -393,8 +392,7 @@ func TestAReconnectWithAnAllowedInboxPrefixClearsTheDenial(t *testing.T) {
 	reprobe := make(chan *natsjs.Link, reprobeRoom)
 	options := optionsFor(userURLs(cluster, proberUser, proberPassword))
 	options.InboxPrefix = ownInbox
-	options.Reprobe = reprobe
-	link := natsunittest.Dial(t, options).Publish
+	link := natsunittest.DialSettings(t, natsjs.UnvalidatedSettings(*options).WithReprobe(reprobe)).Publish
 	denied := runSteps(t, link, []linkStep{probeStep})
 
 	settings.Port = cluster.Servers[0].Addr().(*net.TCPAddr).Port

@@ -253,7 +253,7 @@ func TestTheDiscardHintNamesTheCheckpointOrTheFirstSequence(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			difftest.Assert(t, "hint", tt.want, recoveryHint(tt.args.target))
+			difftest.Assert(t, "hint", tt.want, recoveryHint(testRecoveryEnv, tt.args.target))
 		})
 	}
 }

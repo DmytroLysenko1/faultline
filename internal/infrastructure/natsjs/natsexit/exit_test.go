@@ -20,6 +20,7 @@ import (
 
 const (
 	stage                    = "provision"
+	inboxPrefixEnv           = "NATS_INBOX_PREFIX"
 	eventAuthNotRequired     = "nats.auth_not_required"
 	eventAuthProbeUnresolved = "nats.auth_probe_unresolved"
 	eventWriteNotDenied      = "nats.write_not_denied"
@@ -61,8 +62,9 @@ func renderedVerdict(t *testing.T, stage string, err error) verdict {
 	t.Helper()
 	logs := &logtest.Buffer{}
 	rendering := &natsexit.Rendering{
-		Stage:  stage,
-		Logger: logtest.Logger(logs),
+		Stage:          stage,
+		InboxPrefixEnv: inboxPrefixEnv,
+		Logger:         logtest.Logger(logs),
 	}
 
 	code, refusal := natsexit.Render(t.Context(), err, rendering)
@@ -185,7 +187,7 @@ func TestTheAuthProofDecidesBeforeTheWriteProbeWhenBothLackTheSystemAccount(t *t
 }
 
 func TestACallerChangingTheRulesItGotLeavesTheNextOutcomeAlone(t *testing.T) {
-	clear(natsexit.Rules())
+	clear(natsexit.Rules(inboxPrefixEnv))
 	refused := &natsjs.AuthError{
 		At:  "publish",
 		Err: natsjs.ErrNoSystemAccount,
@@ -249,7 +251,7 @@ func TestAGuardProbeThatCouldNotDecideOnlyWarns(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := verdictOf(natsexit.GuardOutcome(tt.args))
+			got := verdictOf(natsexit.GuardOutcome(tt.args, inboxPrefixEnv))
 
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("guard outcome (-want +got):\n%s", diff)
@@ -326,7 +328,7 @@ func TestADriftFailsTheStartOnlyWhenNoSignalStoppedIt(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := verdictOf(rolestack.RuleOutcome(natsexit.Rules(), tt.args))
+			got := verdictOf(rolestack.RuleOutcome(natsexit.Rules(inboxPrefixEnv), tt.args))
 
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("outcome (-want +got):\n%s", diff)
@@ -348,8 +350,9 @@ func TestADriftLogsItsStageAndOnlyItsDiff(t *testing.T) {
 	}
 	logs := &logtest.Buffer{}
 	rendering := &natsexit.Rendering{
-		Stage:  stage,
-		Logger: logtest.Logger(logs),
+		Stage:          stage,
+		InboxPrefixEnv: inboxPrefixEnv,
+		Logger:         logtest.Logger(logs),
 	}
 
 	if _, refusal := natsexit.Render(t.Context(), fmt.Errorf("verify: %w", failure), rendering); refusal != nil {
@@ -428,8 +431,9 @@ func TestAnInboxPrefixOutsideTheRightsExitsAsAConfigErrorNamingWhere(t *testing.
 		t.Run(tt.name, func(t *testing.T) {
 			logs := &logtest.Buffer{}
 			rendering := &natsexit.Rendering{
-				Stage:  stage,
-				Logger: logtest.Logger(logs),
+				Stage:          stage,
+				InboxPrefixEnv: inboxPrefixEnv,
+				Logger:         logtest.Logger(logs),
 			}
 
 			code, refusal := natsexit.Render(t.Context(), tt.args, rendering)
@@ -440,6 +444,107 @@ func TestAnInboxPrefixOutsideTheRightsExitsAsAConfigErrorNamingWhere(t *testing.
 			got := renderedLines{
 				Code:  code,
 				Lines: logtest.Picked(logs.Records(t), "level", "msg", "stage", "link", "prefix", "at", "hint"),
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("rendered (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestEachAuthProofVerdictNamesItsReasonHintAndStep(t *testing.T) {
+	refused := func(reason, hint string) renderedLines {
+		return renderedLines{
+			Code: rolestack.ExitConfig,
+			Lines: []map[string]any{
+				{
+					"level":  logtest.LevelError,
+					"msg":    eventAuthNotRequired,
+					"at":     "publish",
+					"reason": reason,
+					"hint":   hint,
+				},
+			},
+		}
+	}
+	tests := []struct {
+		name string
+		args error
+		want renderedLines
+	}{
+		{
+			name: "anonymous admitted",
+			args: natsjs.ErrAnonymousAdmitted,
+			want: refused("anonymous_admitted", "give every NATS client an identity and no no_auth_user: hack/natsaccounts"),
+		},
+		{
+			name: "plaintext allowed",
+			args: natsjs.ErrPlaintextAllowed,
+			want: refused("plaintext_allowed", "remove allow_non_tls"),
+		},
+		{
+			name: "identity not mapped",
+			args: natsjs.ErrIdentityNotMapped,
+			want: refused("identity_not_mapped",
+				"set verify_and_map and name the NATS user exactly as one of the certificate names"),
+		},
+		{
+			name: "system account missing",
+			args: natsjs.ErrNoSystemAccount,
+			want: refused("system_account_missing", hintSystemAccountMissing),
+		},
+		{
+			name: "inbox prefix denied",
+			args: natsjs.ErrInboxPrefixDenied,
+			want: renderedLines{
+				Code: rolestack.ExitConfig,
+				Lines: []map[string]any{
+					{
+						"level": logtest.LevelError,
+						"msg":   "nats.inbox_prefix_denied",
+						"at":    "publish",
+						"hint": "NATS_INBOX_PREFIX is outside the sub.allow of the creds or under their sub.deny; " +
+							"take the value from the generator output",
+					},
+				},
+			},
+		},
+		{
+			name: "unresolved",
+			args: context.DeadlineExceeded,
+			want: renderedLines{
+				Code: rolestack.ExitFailure,
+				Lines: []map[string]any{
+					{
+						"level": logtest.LevelError,
+						"msg":   eventAuthProbeUnresolved,
+						"hint":  hintAuthProbeUnresolved,
+					},
+				},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs := &logtest.Buffer{}
+			rendering := &natsexit.Rendering{
+				Stage:          stage,
+				InboxPrefixEnv: inboxPrefixEnv,
+				Logger:         logtest.Logger(logs),
+			}
+			failure := &natsjs.AuthError{
+				At:  "publish",
+				Err: tt.args,
+			}
+
+			code, refusal := natsexit.Render(t.Context(), failure, rendering)
+
+			if refusal != nil {
+				t.Fatalf("refused instead of logged: %v", refusal)
+			}
+			got := renderedLines{
+				Code:  code,
+				Lines: logtest.Picked(logs.Records(t), "level", "msg", "at", "reason", "hint"),
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("rendered (-want +got):\n%s", diff)

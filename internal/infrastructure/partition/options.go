@@ -1,6 +1,7 @@
 package partition
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -30,7 +31,8 @@ const (
 
 	provisionEpoch uint64 = 0
 
-	FieldIdleAfter fielderr.Name = "partition.IdleAfter"
+	FieldIdleAfter     fielderr.Name = "partition.IdleAfter"
+	FieldCheckpointDir fielderr.Name = "partition.CheckpointDir"
 )
 
 type Options struct {
@@ -44,20 +46,39 @@ type Options struct {
 	CheckpointInterval time.Duration
 	CheckpointDir      string
 	Recovery           *processing.DiscardTarget
+	RecoveryEnv        string
 }
 
 func (cfg *Options) Validate() error {
-	if cfg.IdleAfter >= cfg.Limits.EarlyFirePeriod {
+	return ValidateGraph(&cfg.Limits, cfg.IdleAfter)
+}
+
+func ValidateGraph(limits *topology.Limits, idleAfter time.Duration) error {
+	return errors.Join(limits.Validate(), validateIdleAfter(idleAfter, limits.EarlyFirePeriod))
+}
+
+func validateIdleAfter(idleAfter, earlyFirePeriod time.Duration) error {
+	if idleAfter >= earlyFirePeriod {
 		return nil
 	}
 	return &fielderr.Error{
 		Field: FieldIdleAfter,
-		Err:   fmt.Errorf("%s %w", cfg.IdleAfter, fielderr.ErrBelow),
+		Err:   fmt.Errorf("%s %w", idleAfter, fielderr.ErrBelow),
 		Bound: fielderr.Bound{
 			Field: traffic.FieldEarlyFirePeriod,
-			Value: cfg.Limits.EarlyFirePeriod.String(),
+			Value: earlyFirePeriod.String(),
 		},
 	}
+}
+
+func (cfg *Options) ProbeCheckpointDir() error {
+	if err := checkpoint.ProbeDir(cfg.CheckpointDir); err != nil {
+		return &fielderr.Error{
+			Field: FieldCheckpointDir,
+			Err:   err,
+		}
+	}
+	return nil
 }
 
 func (cfg *Options) Lease(logger *slog.Logger) *lease.Options {

@@ -19,6 +19,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/streamwait"
@@ -55,12 +56,13 @@ func connLayerOf(
 	logger *slog.Logger,
 ) (rolestack.Layer, *Conns) {
 	tb.Helper()
-	options.Logger = logger
 	layer, conns, err := ConnLayer(&ConnConfig{
-		NATS:   *options,
-		Role:   role,
-		Writes: JournalWrites(),
-		Logger: logger,
+		NATS:           natsunittest.Settings(tb, options),
+		InboxPrefixEnv: inboxPrefixEnv,
+		Clock:          options.Clock,
+		Role:           role,
+		Writes:         JournalWrites(),
+		Logger:         logger,
 	}, phases)
 	if err != nil {
 		tb.Fatalf("ConnLayer: %v", err)
@@ -484,4 +486,43 @@ func exitOf(t *testing.T, view rolestack.Supervisor, component string) component
 		Exited: exited,
 		Err:    err,
 	}
+}
+
+func TestTheReadinessFollowsThePublishConnection(t *testing.T) {
+	cluster := rightstest.StartNATS(t, singleNode)
+	rightstest.EnsureStreams(t, cluster.URLs()...)
+	logs, notify := &logtest.Buffer{}, signaltest.NewNotify()
+	life := rolestack.NewLifecycle(logtest.Logger(logs))
+	release := make(chan struct{})
+	held := &rolestacktest.Layer{
+		Name:     "held",
+		StopHold: release,
+	}
+	role := &rolestack.Stack{}
+	role.Layers = append(
+		publishingLayers(t, rightstest.ConnOptions(t, rights.IngesterName, cluster.URLs()...), life, logs),
+		held.Build(&logtest.EventLog{}),
+	)
+	ready := role.Readiness()
+	done := rolestacktest.Start(t, rolestacktest.With(role, life, logtest.Logger(logs)), notify.Context)
+	waittest.Eventually(t, "ready", ready)
+
+	cluster.Stop(0)
+	waittest.Eventually(t, "not ready without NATS", func() bool {
+		return !ready()
+	})
+	cluster.Restart(0)
+	waittest.Eventually(t, "ready again after the reconnect", ready)
+	notify.Send()
+	waittest.Eventually(
+		t,
+		"draining",
+		logtest.LineWith(t, logs, rolestack.EventState, "state", string(rolestack.StateDraining)),
+	)
+
+	draining := ready()
+	close(release)
+
+	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
+	difftest.Assert(t, "ready while draining", false, draining)
 }

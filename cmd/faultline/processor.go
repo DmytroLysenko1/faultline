@@ -2,23 +2,17 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"log/slog"
-	"net/http"
 	"strconv"
 	"time"
-
-	"go.opentelemetry.io/otel/trace"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/application/query"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
@@ -31,6 +25,7 @@ const (
 	envFeedMaxBytes       = "FEED_MAX_BYTES"
 	envCheckpointInterval = "CHECKPOINT_INTERVAL"
 	envCheckpointDir      = "CHECKPOINT_DIR"
+	envRecovery           = "CHECKPOINT_RECOVERY"
 
 	defaultFeedMaxBytes       = 64 * size.MiB
 	minFeedMaxBytes           = 48 * size.MiB
@@ -106,20 +101,19 @@ func loadPartition(lookup lookupFunc) (partition.Options, error) {
 			maxCheckpointInterval,
 		),
 		CheckpointDir: reader.path(envCheckpointDir),
+		RecoveryEnv:   envRecovery,
 	}
-	cfg.Recovery = reader.recovery(partition.EnvRecovery, cfg.ParseRecovery)
-	reader.writableDir(envCheckpointDir, cfg.CheckpointDir)
+	cfg.Recovery = reader.recovery(envRecovery, cfg.ParseRecovery)
+	reader.writableDir(envCheckpointDir, &cfg)
 	return cfg, errors.Join(reader.errs...)
 }
 
-func (r *envReader) writableDir(name, dir string) {
-	if dir == "" {
+func (r *envReader) writableDir(name string, cfg *partition.Options) {
+	if cfg.CheckpointDir == "" {
 		r.require(name)
 		return
 	}
-	if err := checkpoint.ProbeDir(dir); err != nil {
-		r.fail(name, err)
-	}
+	r.fields(cfg.ProbeCheckpointDir())
 }
 
 func (r *envReader) recovery(name string, parse func(raw string) (*processing.DiscardTarget, error)) *processing.DiscardTarget {
@@ -168,13 +162,17 @@ func graphAPILayer(
 	clock rolestack.Clock,
 	logger *slog.Logger,
 ) rolestack.Layer {
-	return apiunit.Layer(&apiunit.Config{
+	return apiunit.GraphLayer(&apiunit.Config{
 		Address:        cfg.APIAddr,
 		OTLPProbe:      otlpProbe,
 		ResponseBudget: responseBudget,
 		Tracer:         tracer,
 		Logger:         logger,
-	}, apiunit.WithProbes(ready, graphRoutes(graph, responseBudget, clock, logger)))
+	}, &apiunit.Graph{
+		Service: graphservice.NewHandler(query.NewGetGraph(graph), logger),
+		Ready:   ready,
+		Clock:   clock,
+	})
 }
 
 func partitionConfig(options *partition.Options, clock rolestack.Clock, logger *slog.Logger) *partition.Config {
@@ -184,18 +182,5 @@ func partitionConfig(options *partition.Options, clock rolestack.Clock, logger *
 		MaxSpansPerRequest: otlp.MaxSpansPerRequest,
 		Clock:              clock,
 		Logger:             logger,
-	}
-}
-
-func graphRoutes(graph *memgraph.Store, responseBudget int64, clock rolestack.Clock, logger *slog.Logger) apiunit.MuxRoutes {
-	return func(tracer trace.TracerProvider) (*http.ServeMux, error) {
-		options := connectapi.DefaultOptions(logger, clock)
-		options.TracerProvider = tracer
-		options.ResponseBudget = responseBudget
-		mux, err := connectapi.NewMux(graphservice.NewHandler(query.NewGetGraph(graph), logger), &options)
-		if err != nil {
-			return nil, fmt.Errorf("build api: %w", err)
-		}
-		return mux, nil
 	}
 }

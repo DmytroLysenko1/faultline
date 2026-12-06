@@ -9,15 +9,11 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
-	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 )
 
 const (
-	testStreamBytes   = rightstest.StreamBytes
 	testPublishBudget = 2 * time.Second
 	readyPath         = "/readyz"
 )
@@ -35,28 +31,9 @@ func testJournalOptions() *journal.Options {
 	}
 }
 
-func dialTest(t *testing.T, urls ...string) *natsjs.Conn {
-	t.Helper()
-	return natsunittest.Dial(t, natsSetup(t, rights.ProvisionerName, urls...).connOptions(clock.System{}, nil))
-}
-
 func ensureStreams(t *testing.T, urls ...string) {
 	t.Helper()
 	rightstest.EnsureStreams(t, urls...)
-}
-
-func publishingLayers(t *testing.T, cfg *natsConfig, life *rolestack.Lifecycle, logs *logtest.Buffer) []rolestack.Layer {
-	t.Helper()
-	conn, conns := connsOf(t)(connLayer(
-		cfg,
-		rights.ProcessorName,
-		natsunit.PartitionWrites(),
-		clock.System{},
-		life,
-		logtest.Logger(logs),
-	))
-	published, _ := journalLayer(conns, testJournalOptions(), life, logtest.Logger(logs))
-	return []rolestack.Layer{conn, published}
 }
 
 func statusOf(t *testing.T, address, path string) int {

@@ -12,6 +12,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
@@ -136,15 +137,18 @@ func certificateWithoutUserInfo(t *testing.T, logger *slog.Logger) *Config {
 		natsjstest.MappedUsers(rightstest.MappedUser(rights.ProvisionerName)),
 		natsjstest.UserInfoDeniedFor(rights.ProvisionerName))
 	client := mapped.Client(t, rights.ProvisionerName)
-	config := provisionerConfig(t, url, logger)
-	config.NATS.CredsFile = ""
-	config.NATS.TLSCAFile = mapped.Authority.CAFile
-	config.NATS.TLSCertFile = client.CertFile
-	config.NATS.TLSKeyFile = client.KeyFile
-	config.NATS.Identity = natsjs.Identity{
+	options := provisionerOptions(t, url)
+	options.CredsFile = ""
+	options.TLSCAFile = mapped.Authority.CAFile
+	options.TLSCertFile = client.CertFile
+	options.TLSKeyFile = client.KeyFile
+	options.Identity = natsjs.Identity{
 		CertificateNames: natsjs.CertificateNames(natsjstest.Leaf(t, client)),
 	}
-	return config
+	return &Config{
+		NATS:   natsunittest.Settings(t, options),
+		Logger: logger,
+	}
 }
 
 func provisionerRights(string) (natsjstest.Rights, bool) {
@@ -154,15 +158,19 @@ func provisionerRights(string) (natsjstest.Rights, bool) {
 func provisionerConfig(t *testing.T, url string, logger *slog.Logger) *Config {
 	t.Helper()
 	return &Config{
-		NATS: &natsjs.ConnOptions{
-			URLs:           []string{url},
-			CredsFile:      natsjstest.WriteCreds(t),
-			Name:           rights.ProvisionerName,
-			ConnectTimeout: testConnectTimeout,
-			InboxPrefix:    natsjs.RoleInboxPrefix(rights.ProvisionerName),
-			Logger:         logger,
-			Clock:          clock.System{},
-		},
+		NATS:   natsunittest.Settings(t, provisionerOptions(t, url)),
 		Logger: logger,
+	}
+}
+
+func provisionerOptions(t *testing.T, url string) *natsjs.ConnOptions {
+	t.Helper()
+	return &natsjs.ConnOptions{
+		URLs:           []string{url},
+		CredsFile:      natsjstest.WriteCreds(t),
+		Name:           rights.ProvisionerName,
+		ConnectTimeout: testConnectTimeout,
+		InboxPrefix:    natsjs.RoleInboxPrefix(rights.ProvisionerName),
+		Clock:          clock.System{},
 	}
 }

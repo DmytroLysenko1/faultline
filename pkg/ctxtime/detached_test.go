@@ -117,7 +117,7 @@ func detachFrom(ctx context.Context, given detachArgs) detached {
 	}
 	step, cancel := ctxtime.Detached(ctx, detachBudget)
 	defer cancel()
-	left, bounded := ctxtime.Remaining(step)
+	left, bounded := ctxtime.Remaining(step, time.Now())
 	return detached{
 		Left:    left,
 		Bounded: bounded,

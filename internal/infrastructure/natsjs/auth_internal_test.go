@@ -310,7 +310,9 @@ func TestAStrippedDialIsARefusalOnlyAfterTheServerIsReached(t *testing.T) {
 				dial.ConnectTimeout = tt.args.connectTimeout
 			}
 
-			err := refusesWithoutIdentity(ctx, &dial, tt.args.node)
+			err := refusesWithoutIdentity(ctx, &settled{
+				ConnOptions: dial,
+			}, tt.args.node)
 
 			if tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
 				t.Fatalf("refusesWithoutIdentity = %v, want %v", err, tt.wantErr)
@@ -646,7 +648,10 @@ func TestALostVerdictIsReadByACertlessProbe(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), dialWithin)
 			defer cancel()
 
-			err := refusesWithoutIdentity(ctx, options, reachedNode{
+			owned := &settled{
+				ConnOptions: *options,
+			}
+			err := refusesWithoutIdentity(ctx, owned, reachedNode{
 				url:        server.url,
 				serverName: rightServerName,
 				secure:     true,

@@ -151,20 +151,20 @@ func StopBudget(budgets Budgets) time.Duration {
 
 func (r *Running) Stop(ctx context.Context) error {
 	r.closeStopped()
-	deadline := r.stopDeadline(ctx)
-	bounded, cancel := context.WithDeadline(ctx, deadline)
+	bounded, cancel := r.stopBounded(ctx)
 	defer cancel()
+	deadline, _ := bounded.Deadline()
 	failures, abandoned := r.drain(bounded, deadline)
 	releaseCtx, cancelRelease := ctxtime.Detached(bounded, r.config.Budgets.LeaseRelease)
 	defer cancelRelease()
 	return errors.Join(append(failures, runStopStep(releaseCtx, r.releaseStep(abandoned)))...)
 }
 
-func (r *Running) stopDeadline(ctx context.Context) time.Time {
-	if deadline, bounded := ctx.Deadline(); bounded {
-		return deadline
+func (r *Running) stopBounded(ctx context.Context) (context.Context, context.CancelFunc) {
+	if _, bounded := ctx.Deadline(); bounded {
+		return context.WithCancel(ctx)
 	}
-	return r.config.Clock.Now().Add(StopBudget(r.config.Budgets))
+	return context.WithTimeout(ctx, StopBudget(r.config.Budgets))
 }
 
 func (r *Running) drain(ctx context.Context, deadline time.Time) ([]error, bool) {
@@ -292,5 +292,6 @@ func (r *Running) severLease(ctx context.Context) error {
 }
 
 func (r *Running) await(ctx context.Context, component string) error {
-	return ctxtime.Exited(r.spawner.Wait(ctx, component))
+	_, err := ctxtime.AwaitExited(ctx, r.spawner, component)
+	return err
 }

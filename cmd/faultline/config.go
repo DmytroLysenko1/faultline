@@ -177,7 +177,7 @@ func loadGraph(lookup lookupFunc) (graphConfig, error) {
 		APIResponseBudget: responseBudget(reader),
 		IdleAfter:         idleAfter(reader),
 	}
-	reader.fields(graphRules(&cfg))
+	reader.fields(cfg.Validate())
 	return cfg, errors.Join(reader.errs...)
 }
 
@@ -201,14 +201,10 @@ func idleAfter(reader *envReader) time.Duration {
 	return reader.duration(envIdleAdvanceAfter, defaultIdleAdvanceAfter, minIdleAdvanceAfter, maxIdleAdvanceAfter)
 }
 
-func graphRules(cfg *graphConfig) error {
+func (cfg *graphConfig) Validate() error {
 	limits := &cfg.Topology
-	options := partition.Options{
-		Limits:    cfg.Topology,
-		IdleAfter: cfg.IdleAfter,
-	}
 	budget := graphservice.ValidateResponseBudget(cfg.APIResponseBudget, limits.MaxNodes, limits.MaxEdges)
-	return errors.Join(limits.Validate(), budget, options.Validate())
+	return errors.Join(partition.ValidateGraph(limits, cfg.IdleAfter), budget)
 }
 
 func fieldEnv() fieldNames {
@@ -226,8 +222,10 @@ func fieldEnv() fieldNames {
 		sketch.FieldMaxEntries:           envSketchEntries,
 		graphservice.FieldResponseBudget: envAPIResponseBudget,
 		partition.FieldIdleAfter:         envIdleAdvanceAfter,
+		partition.FieldCheckpointDir:     envCheckpointDir,
 		natsjs.FieldURLs:                 envNATSURL,
 		natsjs.FieldName:                 envInstance,
+		natsjs.FieldCredsFile:            envNATSCredsFile,
 		natsjs.FieldTLSCAFile:            envNATSTLSCAFile,
 		natsjs.FieldTLSCertFile:          envNATSTLSCertFile,
 		natsjs.FieldTLSKeyFile:           envNATSTLSKeyFile,

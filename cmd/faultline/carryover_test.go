@@ -22,6 +22,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition/partitiontest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules/routerulestest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit"
@@ -146,7 +147,7 @@ func TestTheIngesterNamesOperationsWithItsRouteRules(t *testing.T) {
 				RouteRules: rules.Rules,
 			}, testIngest(), openedJournal{
 				journal: opened,
-			}, otlptest.AdmittingSource(t), clock.System{}, logtest.Logger(logs))
+			}.Opened, otlptest.AdmittingSource(t), clock.System{}, logtest.Logger(logs))
 			running := rolestacktest.Run(t, logs, current)
 			response, err := ptraceotlp.NewGRPCClient(otlptest.Dial(t, address)).Export(t.Context(), routedRequest())
 			if err != nil {
@@ -210,7 +211,7 @@ func getGraphSpans(count int) []endedSpan {
 }
 
 type tracedRoles struct {
-	processor     *partitionRun
+	processor     *partitiontest.Run
 	processorAPI  string
 	processorSpan *tracetest.SpanRecorder
 	ingester      *signaltest.Notify
@@ -236,19 +237,11 @@ func startTracedRoles(t *testing.T, urls []string) *tracedRoles {
 	if err != nil {
 		t.Fatalf("loadProcessor: %v", err)
 	}
-	traced.processor = &partitionRun{
-		logs: &logtest.Buffer{},
-		sig:  signaltest.NewNotify(),
-	}
-	traced.processor.life = rolestack.NewLifecycle(logtest.Logger(traced.processor.logs))
-	traced.processor.role = stackOf(t)(processorStack(&setup, traced.processor.life, logtest.Logger(traced.processor.logs)))
-	traced.processorSpan = recordTracing(t, traced.processor.role)
-	traced.processor.done = rolestacktest.Start(
-		t,
-		rolestacktest.With(traced.processor.role, traced.processor.life, logtest.Logger(traced.processor.logs)),
-		traced.processor.sig.Context,
-	)
-	waittest.Eventually(t, "processor serving", traced.processor.life.Served)
+	traced.processor = partitiontest.NewRun()
+	processor := stackOf(t)(processorStack(&setup, traced.processor.Life, logtest.Logger(traced.processor.Logs)))
+	traced.processorSpan = recordTracing(t, processor)
+	traced.processor.Launch(t, processor)
+	waittest.Eventually(t, "processor serving", traced.processor.Life.Served)
 	ingester, api, otlpAddress := ingesterOn(t, urls)
 	ingester.Journal.Topology = setup.Partition.Streams
 	traced.ingesterAPI, traced.ingesterOTLP = api, otlpAddress
@@ -291,7 +284,7 @@ func TestIngestPathIsNotTracedOnNATS(t *testing.T) {
 		endedSpans(roles.processorSpan))
 	roles.ingester.Send()
 	rolestacktest.AssertCode(t, <-roles.ingesterDone, rolestack.ExitOK, roles.ingesterLogs)
-	roles.processor.stopCleanly(t)
+	roles.processor.StopCleanly(t)
 }
 
 func TestTheIngesterStopFitsTenSeconds(t *testing.T) {

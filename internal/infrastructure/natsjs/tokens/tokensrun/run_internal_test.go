@@ -231,7 +231,7 @@ func TestEveryTokenFailureNamesItsNextStep(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			code, err := refusal(t.Context(), tt.args)
+			code, err := refusal(t.Context(), tt.args, "")
 
 			difftest.Assert(t, "code, the cause and the report", []any{rolestack.ExitFailure, true, tt.want}, []any{
 				code,
@@ -243,7 +243,7 @@ func TestEveryTokenFailureNamesItsNextStep(t *testing.T) {
 }
 
 func TestARefusalWithANATSHintAndATokensHintShowsTheNATSHint(t *testing.T) {
-	code, err := refusal(t.Context(), errors.Join(natsjs.ErrPayloadLimit, tokens.ErrBucketMissing))
+	code, err := refusal(t.Context(), errors.Join(natsjs.ErrPayloadLimit, tokens.ErrBucketMissing), "")
 
 	difftest.Assert(t, "code and report", []any{
 		rolestack.ExitConfig,

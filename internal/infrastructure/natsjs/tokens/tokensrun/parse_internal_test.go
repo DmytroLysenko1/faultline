@@ -9,7 +9,10 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 )
 
@@ -69,7 +72,7 @@ func stdoutFile(t *testing.T, mode fs.FileMode) *os.File {
 	return file
 }
 
-func parseEnv(t *testing.T, args *parseArgs, nats *natsjs.ConnOptions) *Env {
+func parseEnv(t *testing.T, args *parseArgs, nats natsjs.ConnSettings) *Env {
 	t.Helper()
 	return &Env{
 		Replicas: func() (int, error) {
@@ -78,7 +81,7 @@ func parseEnv(t *testing.T, args *parseArgs, nats *natsjs.ConnOptions) *Env {
 		Tenant: func() (string, error) {
 			return envTenant, args.TenantErr
 		},
-		NATS: func() (*natsjs.ConnOptions, error) {
+		NATS: func() (natsjs.ConnSettings, error) {
 			return nats, args.NATSErr
 		},
 		Terminal: stdoutFile(t, stdoutMode(args.StdoutMode)),
@@ -338,7 +341,7 @@ func TestParseReadsEachActionAndRefusesWhatItCannotRun(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			nats := &natsjs.ConnOptions{}
+			nats := natsunittest.Settings(t, rightstest.ConnOptions(t, rights.TokensName, "nats://127.0.0.1:4222"))
 
 			request, err := Parse(tt.args.Command, parseEnv(t, &tt.args, nats))
 

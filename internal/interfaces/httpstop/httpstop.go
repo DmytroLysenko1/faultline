@@ -36,7 +36,7 @@ type Running struct {
 func StopAndAwait(ctx context.Context, running *Running) error {
 	cause := soft(ctx, &running.Server)
 	forced := forceAfter(ctx, cause, running.Server.Hard)
-	exited, err := rolestack.AwaitExited(ctx, running.Supervisor, running.Component)
+	exited, err := ctxtime.AwaitExited(ctx, running.Supervisor, running.Component)
 	if !exited {
 		return abandoned(cause)
 	}
@@ -46,7 +46,7 @@ func StopAndAwait(ctx context.Context, running *Running) error {
 
 func Blocking(stop func()) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
-		_, err := finishedWithin(ctx, func() error {
+		_, err := ctxtime.FinishedWithin(ctx, func() error {
 			stop()
 			return nil
 		})
@@ -84,22 +84,9 @@ func soft(ctx context.Context, server *Server) error {
 func hard(ctx context.Context, stop func() error) error {
 	waitCtx, cancel := ctxtime.Detached(ctx, CloseWait)
 	defer cancel()
-	finished, err := finishedWithin(waitCtx, stop)
+	finished, err := ctxtime.FinishedWithin(waitCtx, stop)
 	if !finished {
 		return ErrHardStillRunning
 	}
 	return err
-}
-
-func finishedWithin(ctx context.Context, stop func() error) (bool, error) {
-	stopped := make(chan error, 1)
-	go func() {
-		stopped <- stop()
-	}()
-	select {
-	case err := <-stopped:
-		return true, err
-	case <-ctx.Done():
-		return false, ctx.Err()
-	}
 }

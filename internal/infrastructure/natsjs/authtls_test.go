@@ -205,12 +205,12 @@ type proved struct {
 
 func (a *authTLS) proveDialled(t *testing.T, options *natsjs.ConnOptions, proveWith *natsjs.ConnOptions) error {
 	t.Helper()
-	conn, err := natsjs.Dial(t.Context(), options)
+	conn, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, options))
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
 	defer natsunittest.Close(t, conn)
-	return natsjs.ProveAuth(t.Context(), conn, proveWith)
+	return natsjs.ProveAuth(t.Context(), conn, natsunittest.Settings(t, proveWith))
 }
 
 func (a *authTLS) proveOn(t *testing.T, issued tlstest.Issued, verify bool, configure ...func(*server.Options)) proved {
@@ -276,7 +276,7 @@ func (a *authTLS) proveRawLink(t *testing.T, scheme, host string, settings ...na
 func (a *authTLS) proveClosedLink(t *testing.T) proved {
 	t.Helper()
 	cluster := a.start(t, a.server, verified, mappedRole)
-	conn, err := natsjs.Dial(t.Context(), a.options(cluster.URLs()[0]))
+	conn, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, a.options(cluster.URLs()[0])))
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
@@ -294,7 +294,7 @@ func (a *authTLS) proveReconnectedLink(t *testing.T) proved {
 	t.Helper()
 	cluster := a.start(t, a.server, verified, mappedRole)
 	options := a.options(cluster.URLs()[0])
-	conn, err := natsjs.Dial(t.Context(), options)
+	conn, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, options))
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
@@ -304,7 +304,7 @@ func (a *authTLS) proveReconnectedLink(t *testing.T) proved {
 	waittest.Eventually(t, "every link reconnected", func() bool {
 		return allReconnectedOnce(conn)
 	})
-	err = natsjs.ProveAuth(t.Context(), conn, options)
+	err = natsjs.ProveAuth(t.Context(), conn, natsunittest.Settings(t, options))
 	varz, varzErr := cluster.Servers[0].Varz(nil)
 	if varzErr != nil {
 		t.Fatalf("varz: %v", varzErr)
@@ -565,7 +565,7 @@ func TestAStrangerCertificateIsRefusedOnAMappedServer(t *testing.T) {
 	options.TLSCertFile = fixture.stranger.CertFile
 	options.TLSKeyFile = fixture.stranger.KeyFile
 
-	conn, err := natsjs.Dial(t.Context(), options)
+	conn, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, options))
 	if conn != nil {
 		natsunittest.Close(t, conn)
 	}
@@ -643,7 +643,7 @@ func TestCertificateNamesListEverySANThenTheSubject(t *testing.T) {
 func TestTheMappedUserIsTheCertificateSubject(t *testing.T) {
 	fixture := newAuthTLS(t)
 	cluster := fixture.start(t, fixture.server, verified, mappedRole)
-	conn, err := natsjs.Dial(t.Context(), fixture.options(cluster.URLs()[0]))
+	conn, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, fixture.options(cluster.URLs()[0])))
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
@@ -665,7 +665,7 @@ func TestEveryReachedNodeIsDialledWithoutIdentityOnce(t *testing.T) {
 	fixture := newAuthTLS(t)
 	cluster := fixture.start(t, fixture.server, verified, mappedRole)
 	options := fixture.options(cluster.URLs()[0])
-	conn, err := natsjs.Dial(t.Context(), options)
+	conn, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, options))
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
@@ -675,7 +675,7 @@ func TestEveryReachedNodeIsDialledWithoutIdentityOnce(t *testing.T) {
 		t.Fatalf("varz: %v", err)
 	}
 
-	if err := natsjs.ProveAuth(t.Context(), conn, options); err != nil {
+	if err := natsjs.ProveAuth(t.Context(), conn, natsunittest.Settings(t, options)); err != nil {
 		t.Fatalf("ProveAuth: %v", err)
 	}
 
@@ -694,7 +694,8 @@ func TestEveryReachedNodeIsDialledWithoutIdentityOnce(t *testing.T) {
 func TestARefusedCheckedDialLeavesNoConnectionOpen(t *testing.T) {
 	cluster := natsjstest.Start(t, singleNode)
 
-	_, err := natsjs.DialChecked(t.Context(), optionsFor(cluster.URLs()), func(natsjs.ProbeScope) []natsjs.ProbeTarget {
+	settings := natsunittest.Settings(t, optionsFor(cluster.URLs()))
+	_, err := natsjs.DialChecked(t.Context(), settings, func(natsjs.ProbeScope) []natsjs.ProbeTarget {
 		return nil
 	})
 

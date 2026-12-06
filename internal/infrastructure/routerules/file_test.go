@@ -14,6 +14,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules/routerulestest"
+	"github.com/DmytroLysenko1/faultline/pkg/regularfile"
 )
 
 const (
@@ -173,13 +174,13 @@ func TestABrokenRouteRulesFileIsAConfigError(t *testing.T) {
 			name:    "a directory",
 			args:    t.TempDir(),
 			want:    "not a regular file (d",
-			wantErr: routerules.ErrNotRegular,
+			wantErr: regularfile.ErrNotRegular,
 		},
 		{
 			name:    "a named pipe does not block startup",
 			args:    fifo(t),
 			want:    "not a regular file (p",
-			wantErr: routerules.ErrNotRegular,
+			wantErr: regularfile.ErrNotRegular,
 		},
 		{
 			name:    "a file the process cannot open",

@@ -58,7 +58,7 @@ func TestNATSMutualTLS(t *testing.T) {
 			options.TLSCertFile = tt.args.CertFile
 			options.TLSKeyFile = tt.args.KeyFile
 
-			conn, err := natsjs.Dial(t.Context(), options)
+			conn, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, options))
 
 			got := mutualTLSDial{
 				Connected:           err == nil,

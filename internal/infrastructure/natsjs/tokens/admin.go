@@ -43,13 +43,13 @@ func (r BucketReport) String() string {
 	return summary + "; kept as found: " + strings.Join(r.Kept, keptSeparator)
 }
 
-func InitBucket(ctx context.Context, conn *natsjs.Conn, replicas int) (BucketReport, error) {
+func InitBucket(ctx context.Context, conn *natsjs.Conn, replicas int, storeClock clock) (BucketReport, error) {
 	ctx, cancel := context.WithTimeout(ctx, settleTime)
 	defer cancel()
 	if err := reconcileBucket(ctx, conn, replicas); err != nil {
 		return BucketReport{}, fmt.Errorf("reconcile the token bucket: %w", err)
 	}
-	store, err := OpenStore(ctx, conn)
+	store, err := OpenStore(ctx, conn, storeClock)
 	if err != nil {
 		return BucketReport{}, fmt.Errorf("open the token bucket: %w", err)
 	}
@@ -75,7 +75,7 @@ func OpenIssuer(ctx context.Context, conn *natsjs.Conn, replicas int, deps Admin
 func OpenAdmin(ctx context.Context, conn *natsjs.Conn, deps AdminDeps) (*tokenadmin.Admin, error) {
 	openCtx, cancel := context.WithTimeout(ctx, setupBudget)
 	defer cancel()
-	store, err := OpenStore(openCtx, conn)
+	store, err := OpenStore(openCtx, conn, deps.Clock)
 	if err != nil {
 		return nil, fmt.Errorf("open the token bucket: %w", err)
 	}

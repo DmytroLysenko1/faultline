@@ -15,6 +15,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
@@ -58,14 +59,14 @@ func startTrusting(t *testing.T, nodes int, conf string) *natsjstest.Cluster {
 
 func dialAs(t *testing.T, cluster *natsjstest.Cluster, dir, name string) *natsjs.Conn {
 	t.Helper()
-	conn, err := natsjs.Dial(t.Context(), &natsjs.ConnOptions{
+	conn, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, &natsjs.ConnOptions{
 		URLs:           cluster.URLs(),
 		CredsFile:      filepath.Join(dir, name+credsExtension),
 		Name:           name,
 		ConnectTimeout: connectTimeout,
 		Clock:          wallclock.System{},
 		InboxPrefix:    natsjs.RoleInboxPrefix(name),
-	})
+	}))
 	if err != nil {
 		t.Fatalf("Dial %s: %v", name, err)
 	}
@@ -109,7 +110,7 @@ func registerGrant(t *testing.T, home *natsjs.Conn) {
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
-	store, err := tokens.OpenStore(t.Context(), home)
+	store, err := tokens.OpenStore(t.Context(), home, wallclock.System{})
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}

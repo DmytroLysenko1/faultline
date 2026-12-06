@@ -10,8 +10,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
-
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 
@@ -20,6 +18,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -349,9 +348,7 @@ func TestThePublishDeadlineLeavesTheCallerTimeToHearTheAnswer(t *testing.T) {
 				ctx, cancel := withBudget(t.Context(), tt.args)
 				defer cancel()
 				options := optionsOf(topologyOf(onePartition, oneReplica))
-				options.Clock = clocktest.Fixed{
-					At: time.Unix(0, 0),
-				}
+				options.Clock = clock.System{}
 				journalOf, err := journal.New(publisher, options)
 				if err != nil {
 					t.Fatalf("New: %v", err)

@@ -7,7 +7,6 @@ import (
 	"os"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 )
 
 const (
@@ -34,11 +33,12 @@ func fail(stderr io.Writer, reason error) int {
 	return failWith(stderr, reason.Error(), failureCode(reason))
 }
 
+func asConfigError(err error) error {
+	return rolestack.ConfigRefusal(err)
+}
+
 func failureCode(reason error) int {
-	if natsunit.WiredWithoutWrites(reason) {
-		return exitFailure
-	}
-	return exitConfig
+	return int(rolestack.RefusalCode(reason))
 }
 
 func exitWith(stderr io.Writer, code rolestack.ExitCode, refusal error) int {

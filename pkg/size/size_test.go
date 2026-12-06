@@ -2,6 +2,7 @@ package size_test
 
 import (
 	"errors"
+	"math"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -53,6 +54,14 @@ func TestParseReadsTheLargestMatchingUnit(t *testing.T) {
 			wantErr: size.ErrUnknownUnit,
 		},
 		{
+			name: "a unit without a number",
+			args: args{
+				raw:   "MiB",
+				units: size.ConfigUnits(),
+			},
+			wantErr: size.ErrNotDigits,
+		},
+		{
 			name: "sign refused",
 			args: args{
 				raw:   "-1MiB",
@@ -80,6 +89,56 @@ func TestParseReadsTheLargestMatchingUnit(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := size.Parse(tt.args.raw, tt.args.units)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestParseUnsignedAcceptsOnlyDecimalDigitsWithinInt64(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    string
+		want    int64
+		wantErr error
+	}{
+		{
+			name:    "empty",
+			args:    "",
+			wantErr: size.ErrNotDigits,
+		},
+		{
+			name: "zero",
+			args: "0",
+		},
+		{
+			name:    "a sign",
+			args:    "-1",
+			wantErr: size.ErrNotDigits,
+		},
+		{
+			name:    "a trailing letter",
+			args:    "1x",
+			wantErr: size.ErrNotDigits,
+		},
+		{
+			name: "the largest int64",
+			args: "9223372036854775807",
+			want: math.MaxInt64,
+		},
+		{
+			name:    "one past the largest int64",
+			args:    "9223372036854775808",
+			wantErr: size.ErrOverflow,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := size.ParseUnsigned(tt.args)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}

@@ -44,3 +44,10 @@ func StreamNames(tb testing.TB, url string) []string {
 	}
 	return names
 }
+
+func DropStream(tb testing.TB, url, name string) {
+	tb.Helper()
+	if err := JetStream(tb, url).DeleteStream(tb.Context(), name); err != nil {
+		tb.Fatalf("delete %s: %v", name, err)
+	}
+}

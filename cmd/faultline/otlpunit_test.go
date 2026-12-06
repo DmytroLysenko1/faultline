@@ -45,7 +45,7 @@ func TestTheOTLPLayerRefusesToStartBeforeTheTokenDirectory(t *testing.T) {
 	address := porttest.Free(t)
 	current := otlpLayer(&Config{
 		OTLPAddr: address,
-	}, testIngest(), acceptingJournal(t), &tokensunit.Guard{}, clock.System{}, logtest.Logger(logs))
+	}, testIngest(), acceptingJournal(t).Opened, &tokensunit.Guard{}, clock.System{}, logtest.Logger(logs))
 
 	running := rolestacktest.Run(t, logs, current)
 

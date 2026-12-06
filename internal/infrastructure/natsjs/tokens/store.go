@@ -34,11 +34,12 @@ type Store struct {
 	reader  bucketReader
 	js      jetstream.JetStream
 	verdict configVerdict
+	clock   clock
 }
 
 type tryFunc func(ctx context.Context, sentBefore bool) (step next, sent bool, cause error)
 
-func OpenStore(ctx context.Context, conn *natsjs.Conn) (*Store, error) {
+func OpenStore(ctx context.Context, conn *natsjs.Conn, storeClock clock) (*Store, error) {
 	nc := conn.Control.NATS
 	js, err := jetstream.New(nc)
 	if err != nil {
@@ -59,6 +60,7 @@ func OpenStore(ctx context.Context, conn *natsjs.Conn) (*Store, error) {
 		reader:  reader,
 		js:      js,
 		verdict: verdictOf(&info.Config),
+		clock:   storeClock,
 	}, nil
 }
 
@@ -76,7 +78,7 @@ func (s *Store) Register(ctx context.Context, grant *credential.Grant) error {
 	}
 	ctx, cancel := bounded(ctx)
 	defer cancel()
-	err = untilSettled(ctx, func(ctx context.Context, sentBefore bool) (next, bool, error) {
+	err = untilSettled(ctx, s.clock, func(ctx context.Context, sentBefore bool) (next, bool, error) {
 		return s.registerOnce(ctx, grant, value, sentBefore)
 	})
 	if err != nil {
@@ -92,7 +94,7 @@ func (s *Store) Revoke(ctx context.Context, id credential.ID) (tokenadmin.Revoca
 	ctx, cancel := bounded(ctx)
 	defer cancel()
 	var revocation tokenadmin.Revocation
-	err := untilSettled(ctx, func(ctx context.Context, sentBefore bool) (next, bool, error) {
+	err := untilSettled(ctx, s.clock, func(ctx context.Context, sentBefore bool) (next, bool, error) {
 		var step next
 		var sent bool
 		var cause error
@@ -275,15 +277,15 @@ func (a *attempts) record(sent bool, cause error) {
 	}
 }
 
-func untilSettled(ctx context.Context, try tryFunc) error {
+func untilSettled(ctx context.Context, settleClock clock, try tryFunc) error {
 	var past attempts
-	for first := true; roomFor(ctx, first); first = false {
+	for first := true; roomFor(ctx, settleClock, first); first = false {
 		step, sent, cause := try(ctx, past.sent)
 		past.record(sent, cause)
 		if step.final() {
 			return errors.Join(step.err, causeOf(step, past.cause))
 		}
-		if !waitForNext(ctx) {
+		if !waitForNext(ctx, settleClock) {
 			break
 		}
 	}
@@ -297,17 +299,17 @@ func causeOf(step next, cause error) error {
 	return cause
 }
 
-func roomFor(ctx context.Context, first bool) bool {
-	return ctx.Err() == nil && (first || roomAfter(ctx, 0))
+func roomFor(ctx context.Context, settleClock clock, first bool) bool {
+	return ctx.Err() == nil && (first || roomAfter(ctx, settleClock, 0))
 }
 
-func roomAfter(ctx context.Context, wait time.Duration) bool {
-	left, bounded := ctxtime.Remaining(ctx)
+func roomAfter(ctx context.Context, settleClock clock, wait time.Duration) bool {
+	left, bounded := ctxtime.Remaining(ctx, settleClock.Now())
 	return bounded && left >= wait+writeAttempt-scheduleSlack
 }
 
-func waitForNext(ctx context.Context) bool {
-	if !roomAfter(ctx, deliveryPause) {
+func waitForNext(ctx context.Context, settleClock clock) bool {
+	if !roomAfter(ctx, settleClock, deliveryPause) {
 		return false
 	}
 	return retry.Sleep(ctx, deliveryPause) == nil

@@ -312,7 +312,7 @@ func (u *unit) resume(ctx context.Context) error {
 			Err:         err,
 			Attempts:    resumed.Attempts,
 			Discardable: resumed.Discardable(err),
-			Hint:        recoveryHint(resumed.Refused),
+			Hint:        recoveryHint(u.config.Options.RecoveryEnv, resumed.Refused),
 		}
 	}
 	u.resumed = resumed
@@ -423,7 +423,7 @@ func (u *unit) statsGroups(ctx context.Context) []slog.Attr {
 		u.logger.WarnContext(ctx, eventStatsFailed, "error", err)
 		return nil
 	}
-	return processing.StatsGroups(snapshot, u.pipeline.TakeTimings(), u.clock.Now())
+	return statsAttrs(snapshot, u.pipeline.TakeTimings(), u.clock.Now())
 }
 
 type RestoreError struct {

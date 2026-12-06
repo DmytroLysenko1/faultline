@@ -113,7 +113,7 @@ func (b *bed) store(t *testing.T) *Store {
 
 func openStore(t *testing.T, conn *natsjs.Conn) *Store {
 	t.Helper()
-	store, err := OpenStore(t.Context(), conn)
+	store, err := OpenStore(t.Context(), conn, wallclock.System{})
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -490,7 +490,7 @@ func TestADriftedBucketStillRevokesAndLists(t *testing.T) {
 
 func TestOpenOnAMissingBucketWaits(t *testing.T) {
 	b := startBed(t, singleNode)
-	_, storeErr := OpenStore(t.Context(), b.conn)
+	_, storeErr := OpenStore(t.Context(), b.conn, wallclock.System{})
 	_, directoryErr := OpenDirectory(t.Context(), b.conn, testOptions())
 	for _, err := range []error{storeErr, directoryErr} {
 		if !errors.Is(err, ErrBucketMissing) || !WaitsFor(err) {
@@ -1161,7 +1161,8 @@ func TestARevokeAnsweredByANonLeaderIsUnknownNotUnavailable(t *testing.T) {
 			api:    natsjs.LocalAPIPrefix,
 			stream: StreamName,
 		},
-		js: js,
+		js:    js,
+		clock: wallclock.System{},
 	}
 	_, revokeErr := nonLeader.Revoke(settleContext(t, settleBudget), grant.ID)
 	if errors.Is(revokeErr, tokenadmin.ErrStoreUnavailable) {

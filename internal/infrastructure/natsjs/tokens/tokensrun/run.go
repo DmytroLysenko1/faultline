@@ -19,10 +19,11 @@ const (
 )
 
 type Config struct {
-	Stdout io.Writer
-	Stderr io.Writer
-	Clock  rolestack.Clock
-	Random io.Reader
+	Stdout         io.Writer
+	Stderr         io.Writer
+	Clock          rolestack.Clock
+	Random         io.Reader
+	InboxPrefixEnv string
 }
 
 type connCloser interface {
@@ -64,7 +65,7 @@ func Run(ctx context.Context, request *Request, config *Config) (rolestack.ExitC
 		return rolestack.ExitConfig, err
 	}
 	if err := errors.Join(runAction(ctx, request, out), out.release()); err != nil {
-		return refusal(ctx, err)
+		return refusal(ctx, err, config.InboxPrefixEnv)
 	}
 	return rolestack.ExitOK, nil
 }
@@ -86,17 +87,18 @@ func closeConn(ctx context.Context, conn connCloser, out *output) error {
 	return out.note("close the NATS connection: %v", closeErr)
 }
 
-func refusal(ctx context.Context, err error) (rolestack.ExitCode, error) {
+func refusal(ctx context.Context, err error, inboxPrefixEnv string) (rolestack.ExitCode, error) {
 	return natsexit.Render(ctx, err, &natsexit.Rendering{
-		Stage:        stage,
-		Prefix:       failurePrefix,
-		HintBreak:    hintBreak,
-		FallbackHint: tokens.Hint(err),
+		Stage:          stage,
+		InboxPrefixEnv: inboxPrefixEnv,
+		Prefix:         failurePrefix,
+		HintBreak:      hintBreak,
+		FallbackHint:   tokens.Hint(err),
 	})
 }
 
 func initTokens(ctx context.Context, conn *natsjs.Conn, request *Request, out *output) error {
-	report, err := tokens.InitBucket(ctx, conn, request.Replicas)
+	report, err := tokens.InitBucket(ctx, conn, request.Replicas, out.adminDeps().Clock)
 	if err != nil {
 		return err
 	}

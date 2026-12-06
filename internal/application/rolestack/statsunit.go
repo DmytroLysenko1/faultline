@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
+	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 )
 
 const (
@@ -123,7 +124,7 @@ func (u *statsUnit) Stop(ctx context.Context) error {
 func (u *statsUnit) awaitReporter(ctx context.Context) (bool, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, reporterWait)
 	defer cancel()
-	return AwaitExited(waitCtx, u.sup, componentStats)
+	return ctxtime.AwaitExited(waitCtx, u.sup, componentStats)
 }
 
 func (u *statsUnit) evaluate(ctx context.Context) {

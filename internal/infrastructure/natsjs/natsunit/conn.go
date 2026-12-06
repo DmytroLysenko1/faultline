@@ -43,26 +43,29 @@ var (
 )
 
 type ConnConfig struct {
-	NATS   natsjs.ConnOptions
-	Role   string
-	Writes []Write
-	Logger *slog.Logger
+	NATS           natsjs.ConnSettings
+	InboxPrefixEnv string
+	Clock          rolestack.Clock
+	Role           string
+	Writes         []Write
+	Logger         *slog.Logger
 }
 
 type Conns struct {
-	options     *natsjs.ConnOptions
-	role        string
-	writes      linkWrites
-	guards      func(natsjs.ProbeScope) []natsjs.ProbeTarget
-	phases      rolestack.PhaseLog
-	logger      *slog.Logger
-	clock       rolestack.Clock
-	conn        *natsjs.Conn
-	stopping    chan struct{}
-	claimed     atomic.Bool
-	reprobe     chan *natsjs.Link
-	cancelProbe context.CancelFunc
-	sup         rolestack.Supervisor
+	settings       natsjs.ConnSettings
+	inboxPrefixEnv string
+	role           string
+	writes         linkWrites
+	guards         func(natsjs.ProbeScope) []natsjs.ProbeTarget
+	phases         rolestack.PhaseLog
+	logger         *slog.Logger
+	clock          rolestack.Clock
+	conn           *natsjs.Conn
+	stopping       chan struct{}
+	claimed        atomic.Bool
+	reprobe        chan *natsjs.Link
+	cancelProbe    context.CancelFunc
+	sup            rolestack.Supervisor
 }
 
 func ConnLayer(config *ConnConfig, phases rolestack.PhaseLog) (rolestack.Layer, *Conns, error) {
@@ -74,22 +77,17 @@ func ConnLayer(config *ConnConfig, phases rolestack.PhaseLog) (rolestack.Layer, 
 	return unitLayer, connector, nil
 }
 
-func WiredWithoutWrites(err error) bool {
-	return errors.Is(err, ErrNoWrites)
-}
-
 func newConns(config *ConnConfig, phases rolestack.PhaseLog) *Conns {
 	reprobe := make(chan *natsjs.Link, reprobeQueue)
-	options := config.NATS
-	options.Reprobe = reprobe
 	return &Conns{
-		options: &options,
-		role:    config.Role,
-		writes:  largestPerLink(config.Writes),
-		phases:  phases,
-		logger:  config.Logger,
-		clock:   config.NATS.Clock,
-		reprobe: reprobe,
+		settings:       config.NATS.WithLogger(config.Logger).WithReprobe(reprobe),
+		inboxPrefixEnv: config.InboxPrefixEnv,
+		role:           config.Role,
+		writes:         largestPerLink(config.Writes),
+		phases:         phases,
+		logger:         config.Logger,
+		clock:          config.Clock,
+		reprobe:        reprobe,
 	}
 }
 
@@ -105,7 +103,7 @@ func (u *Conns) asLayer() rolestack.Layer {
 		Sample:        u.sample,
 		Ready:         u.ready,
 		Contributions: u.contributions,
-		Rules:         natsexit.Rules(),
+		Rules:         natsexit.Rules(u.inboxPrefixEnv),
 	}
 }
 
@@ -141,7 +139,7 @@ func (u *Conns) Start(ctx context.Context, sup rolestack.Supervisor) error {
 		}
 	}
 	probeCtx := u.attach(ctx, conn, sup)
-	if step, err := natsjs.Admit(ctx, conn, u.options, u.guards, conn.Links()); err != nil {
+	if step, err := natsjs.Admit(ctx, conn, u.settings, u.guards, conn.Links()); err != nil {
 		return &rolestack.StageError{
 			Stage: natsexit.Stage(step),
 			Err:   err,
@@ -182,7 +180,7 @@ func jitter(delay time.Duration) time.Duration {
 }
 
 func (u *Conns) guardLink(ctx context.Context, link *natsjs.Link) {
-	outcome, found := natsexit.GuardOutcome(natsjs.CheckDenied(ctx, link, u.guards))
+	outcome, found := natsexit.GuardOutcome(natsjs.CheckDenied(ctx, link, u.guards), u.inboxPrefixEnv)
 	if !found {
 		return
 	}
@@ -302,7 +300,7 @@ func (u *Conns) dial(ctx context.Context) (*natsjs.Conn, error) {
 }
 
 func (u *Conns) attempt(ctx context.Context) (*natsjs.Conn, error) {
-	return natsjs.Dial(ctx, u.options)
+	return natsjs.Dial(ctx, u.settings)
 }
 
 func (u *Conns) awaitRetry(ctx context.Context, wait *dialWait, err error) error {
@@ -326,15 +324,15 @@ func (u *Conns) passIfDue(ctx context.Context, wait *dialWait) (bool, error) {
 	if u.clock.Now().Before(wait.nextPass) {
 		return false, nil
 	}
-	failures, err := natsjs.DialEach(ctx, u.options)
+	report, err := natsjs.DialEach(ctx, u.settings)
 	if err != nil {
 		return false, err
 	}
-	wait.passed(u.clock.Now(), failures)
-	if refused, found := lo.Find(failures, notWaitable); found {
+	wait.passed(u.clock.Now(), report.Failures)
+	if refused, found := lo.Find(report.Failures, notWaitable); found {
 		return false, fmt.Errorf("nats %s: %w", refused.Host, refused.Err)
 	}
-	return len(failures) < len(u.options.URLs), nil
+	return report.Reached, nil
 }
 
 func (u *Conns) warnOnce(

@@ -8,12 +8,34 @@ import (
 
 var ErrStepAbandoned = errors.New("stop step abandoned at its budget")
 
-func Remaining(ctx context.Context) (time.Duration, bool) {
+func Remaining(ctx context.Context, now time.Time) (time.Duration, bool) {
 	deadline, bounded := ctx.Deadline()
 	if !bounded {
 		return 0, false
 	}
-	return time.Until(deadline), true
+	return deadline.Sub(now), true
+}
+
+type Waiter interface {
+	Wait(ctx context.Context, name string) (bool, error)
+}
+
+func AwaitExited(ctx context.Context, waiter Waiter, name string) (bool, error) {
+	exited, err := waiter.Wait(ctx, name)
+	return exited, Exited(exited, err)
+}
+
+func FinishedWithin(ctx context.Context, run func() error) (bool, error) {
+	finished := make(chan error, 1)
+	go func() {
+		finished <- run()
+	}()
+	select {
+	case err := <-finished:
+		return true, err
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
 }
 
 func Exited(exited bool, err error) error {

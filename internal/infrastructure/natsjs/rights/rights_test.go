@@ -10,6 +10,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
 )
 
 const (
@@ -232,17 +233,17 @@ func TestEveryUsersGuardsProbeItsDenies(t *testing.T) {
 	}{
 		{
 			name: "the ingester",
-			args: roleGuardsOf(t, rights.IngesterName),
+			args: rightstest.RoleGuards(t, rights.IngesterName),
 			want: append(roleGuards(), "$JS.API.STREAM.PURGE.zz-probe", "$JS.API.CONSUMER.DELETE.zz-probe.zz-probe/absent"),
 		},
 		{
 			name: "the processor",
-			args: roleGuardsOf(t, rights.ProcessorName),
+			args: rightstest.RoleGuards(t, rights.ProcessorName),
 			want: roleGuards(),
 		},
 		{
 			name: "the all role",
-			args: roleGuardsOf(t, rights.AllName),
+			args: rightstest.RoleGuards(t, rights.AllName),
 			want: roleGuards(),
 		},
 		{
@@ -276,7 +277,7 @@ func TestEveryUserProbesTheAccountAPIInACluster(t *testing.T) {
 	}{
 		{
 			name: "the ingester",
-			args: roleGuardsOf(t, rights.IngesterName),
+			args: rightstest.RoleGuards(t, rights.IngesterName),
 		},
 		{
 			name: "the provisioner",
@@ -332,15 +333,6 @@ func TestAnUnknownRoleHasNoGuards(t *testing.T) {
 			}
 		})
 	}
-}
-
-func roleGuardsOf(t *testing.T, name string) func(natsjs.ProbeScope) []natsjs.ProbeTarget {
-	t.Helper()
-	guards, err := rights.RoleGuards(name)
-	if err != nil {
-		t.Fatalf("RoleGuards(%q): %v", name, err)
-	}
-	return guards
 }
 
 func accountGuards(account string) []string {

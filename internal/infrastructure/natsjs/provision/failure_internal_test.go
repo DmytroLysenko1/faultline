@@ -137,7 +137,11 @@ func TestProvisionExitsTwoOnADriftAndReportsATimeoutOnlyForACallItsBudgetCut(t *
 			ctx := budgetCtx(t, tt.args.spent)
 			logs := &logtest.Buffer{}
 
-			code, refusal := failure(ctx, logtest.Logger(logs), timedOut(ctx, tt.args.err))
+			config := &Config{
+				Logger: logtest.Logger(logs),
+			}
+
+			code, refusal := failure(ctx, config, timedOut(ctx, tt.args.err))
 
 			got := verdict{
 				Code:    code,

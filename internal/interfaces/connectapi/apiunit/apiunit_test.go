@@ -13,11 +13,11 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
-	"go.opentelemetry.io/otel/trace/noop"
 	"go.uber.org/goleak"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop/httpstoptest"
 	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
@@ -25,12 +25,12 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/porttest"
+	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
 const (
-	healthPath = "/healthz"
-	readyPath  = "/readyz"
+	readyPath = "/readyz"
 )
 
 var (
@@ -43,20 +43,6 @@ func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m)
 }
 
-type noopTracer struct{}
-
-func (noopTracer) TracerProvider() trace.TracerProvider {
-	return noop.NewTracerProvider()
-}
-
-func healthRoutes(trace.TracerProvider) (http.Handler, error) {
-	mux := http.NewServeMux()
-	mux.HandleFunc(healthPath, func(writer http.ResponseWriter, _ *http.Request) {
-		writer.WriteHeader(http.StatusOK)
-	})
-	return mux, nil
-}
-
 func brokenRoutes(trace.TracerProvider) (http.Handler, error) {
 	return nil, errRoutes
 }
@@ -65,7 +51,7 @@ func layerOn(address, probe string, routes Routes, logs *logtest.Buffer) rolesta
 	return Layer(&Config{
 		Address:   address,
 		OTLPProbe: probe,
-		Tracer:    noopTracer{},
+		Tracer:    apiunittest.NoopTracer{},
 		Logger:    logtest.Logger(logs),
 	}, routes)
 }
@@ -81,7 +67,7 @@ func (u fakeServing) Start(_ context.Context, sup rolestack.Supervisor) error {
 }
 
 func servingFake(logs *logtest.Buffer, server httpServer) rolestack.Layer {
-	current := layerOn("", "", healthRoutes, logs)
+	current := layerOn("", "", apiunittest.HealthRoutes, logs)
 	current.Unit = fakeServing{
 		unit:   current.Unit.(*unit),
 		server: server,
@@ -96,10 +82,10 @@ func newFakeAPI(events *logtest.EventLog) *httpstoptest.Server {
 func TestTheHTTPLayerServesUntilStopped(t *testing.T) {
 	logs := &logtest.Buffer{}
 	address := porttest.Free(t)
-	running := rolestacktest.Run(t, logs, layerOn(address, "", healthRoutes, logs))
+	running := rolestacktest.Run(t, logs, layerOn(address, "", apiunittest.HealthRoutes, logs))
 	client := &http.Client{}
 	if status := getStatus(t, client, address); status != http.StatusOK {
-		t.Errorf("GET %s = %d, want %d", healthPath, status, http.StatusOK)
+		t.Errorf("GET %s = %d, want %d", apiunittest.HealthPath, status, http.StatusOK)
 	}
 	client.CloseIdleConnections()
 	rolestacktest.AssertCode(t, running.Stop(), rolestack.ExitOK, logs)
@@ -112,7 +98,8 @@ func TestTheHTTPLayerServesUntilStopped(t *testing.T) {
 
 func getStatus(t *testing.T, client *http.Client, address string) int {
 	t.Helper()
-	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+address+healthPath, http.NoBody)
+	target := "http://" + address + apiunittest.HealthPath
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target, http.NoBody)
 	if err != nil {
 		t.Fatalf("request: %v", err)
 	}
@@ -158,7 +145,7 @@ func assertStopFailure(t *testing.T, logs *logtest.Buffer, want error) {
 
 func TestTheOTLPProbeLeavesItsPortFree(t *testing.T) {
 	probe := porttest.Free(t)
-	if failed := startedAPI(t, porttest.Loopback, probe, healthRoutes); failed != nil {
+	if failed := startedAPI(t, porttest.Loopback, probe, apiunittest.HealthRoutes); failed != nil {
 		t.Fatalf("start failed: %v", failed)
 	}
 	porttest.AssertFree(t, probe, "")
@@ -166,7 +153,7 @@ func TestTheOTLPProbeLeavesItsPortFree(t *testing.T) {
 
 func TestABusyAPIPortFailsTheListenStage(t *testing.T) {
 	busy := porttest.Occupy(t)
-	failed := startedAPI(t, busy, "", healthRoutes)
+	failed := startedAPI(t, busy, "", apiunittest.HealthRoutes)
 	if failed["stage"] != stageListen || !strings.Contains(failed["error"].(string), busy) {
 		t.Fatalf("start failure %v, want the %s stage naming %s", failed, stageListen, busy)
 	}
@@ -174,7 +161,7 @@ func TestABusyAPIPortFailsTheListenStage(t *testing.T) {
 
 func TestABusyOTLPPortFailsBeforeTheAPIServes(t *testing.T) {
 	address, busy := porttest.Free(t), porttest.Occupy(t)
-	failed := startedAPI(t, address, busy, healthRoutes)
+	failed := startedAPI(t, address, busy, apiunittest.HealthRoutes)
 	if failed["stage"] != stageProbe || !strings.Contains(failed["error"].(string), busy) {
 		t.Fatalf("start failure %v, want the %s stage naming %s", failed, stageProbe, busy)
 	}
@@ -254,7 +241,7 @@ func TestAFailedCloseJoinsTheForcedStopLine(t *testing.T) {
 }
 
 func TestTheLayerBudgetCoversTheGraceAndTheCloseWait(t *testing.T) {
-	current := layerOn("", "", healthRoutes, &logtest.Buffer{})
+	current := layerOn("", "", apiunittest.HealthRoutes, &logtest.Buffer{})
 	difftest.Assert(t, "stop budget", shutdownGrace+httpstop.CloseWait, current.StopBudget)
 }
 
@@ -294,7 +281,7 @@ func TestOnlyAResponseBudgetContributesToTheMemoryBudget(t *testing.T) {
 			role := &rolestack.Stack{
 				Layers: []rolestack.Layer{Layer(&Config{
 					ResponseBudget: tt.args,
-				}, healthRoutes)},
+				}, apiunittest.HealthRoutes)},
 			}
 			difftest.Assert(t, "contributions", tt.want, role.Contributions())
 		})
@@ -312,7 +299,7 @@ func TestTheRoutesAnswerHealthAndReadinessNextToTheirOwn(t *testing.T) {
 	}
 	handler, err := WithProbes(func() bool {
 		return ready
-	}, own)(noopTracer{}.TracerProvider())
+	}, own)(apiunittest.NoopTracer{}.TracerProvider())
 	if err != nil {
 		t.Fatalf("routes: %v", err)
 	}
@@ -322,9 +309,9 @@ func TestTheRoutesAnswerHealthAndReadinessNextToTheirOwn(t *testing.T) {
 		return recorder.Code
 	}
 
-	before := []int{status(healthPath), status(readyPath), status("/own")}
+	before := []int{status(apiunittest.HealthPath), status(readyPath), status("/own")}
 	ready = true
-	after := []int{status(healthPath), status(readyPath), status("/own")}
+	after := []int{status(apiunittest.HealthPath), status(readyPath), status("/own")}
 
 	difftest.Assert(t, "while not ready", []int{http.StatusOK, http.StatusServiceUnavailable, http.StatusTeapot}, before)
 	difftest.Assert(t, "while ready", []int{http.StatusOK, http.StatusOK, http.StatusTeapot}, after)
@@ -336,8 +323,21 @@ func TestFailingOwnRoutesFailTheRoutes(t *testing.T) {
 	}
 	_, err := WithProbes(func() bool {
 		return true
-	}, broken)(noopTracer{}.TracerProvider())
+	}, broken)(apiunittest.NoopTracer{}.TracerProvider())
 	if !errors.Is(err, errRoutes) {
 		t.Fatalf("routes = %v, want %v", err, errRoutes)
 	}
+}
+
+func TestTheHTTPLayerKeepsASignalDuringItsStart(t *testing.T) {
+	logs, notify := &logtest.Buffer{}, signaltest.NewNotify()
+	notify.Send()
+	role := &rolestack.Stack{
+		Layers: []rolestack.Layer{layerOn(porttest.Loopback, "", apiunittest.HealthRoutes, logs)},
+	}
+
+	code := <-rolestacktest.Launch(t, role, notify.Context, logs)
+
+	rolestacktest.AssertCode(t, code, rolestack.ExitOK, logs)
+	logtest.AssertNoLine(t, logs, rolestack.EventLayerStopFailed)
 }

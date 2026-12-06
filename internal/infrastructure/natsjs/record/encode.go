@@ -6,12 +6,12 @@ import (
 	"hash/crc32"
 	"math"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/ids"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
+	"github.com/DmytroLysenko1/faultline/pkg/dnslabel"
 )
 
 const maxSpanBytes = spanPrefixBytes +
@@ -21,11 +21,6 @@ const maxSpanBytes = spanPrefixBytes +
 	(1+spanIdentityFields)*binary.MaxVarintLen64
 
 const countFields = 2
-
-const (
-	labelAlphabet = "abcdefghijklmnopqrstuvwxyz0123456789-"
-	labelHyphen   = "-"
-)
 
 type Encoder struct {
 	pool sync.Pool
@@ -225,20 +220,10 @@ func checksum(record []byte) uint32 {
 }
 
 func ValidateTenant(tenant string) error {
-	if !lengthFits(tenant) || !isLabel(tenant) {
+	if !dnslabel.Valid(tenant) {
 		return fmt.Errorf("%w: %q is not a DNS label of at most %d bytes", ErrInvalidTenant, tenant, MaxTenantBytes)
 	}
 	return nil
-}
-
-func lengthFits(tenant string) bool {
-	return len(tenant) > 0 && len(tenant) <= MaxTenantBytes
-}
-
-func isLabel(tenant string) bool {
-	return strings.Trim(tenant, labelAlphabet) == "" &&
-		!strings.HasPrefix(tenant, labelHyphen) &&
-		!strings.HasSuffix(tenant, labelHyphen)
 }
 
 func tenantLength(tenant string) byte {

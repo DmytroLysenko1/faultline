@@ -5,12 +5,14 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/conntest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
@@ -23,11 +25,19 @@ import (
 )
 
 const (
-	singleNode       = 1
-	eventUnreachable = "nats.unreachable"
-	connectingStage  = "conn/dial"
-	componentConn    = "conn"
-	connectionClosed = "nats connection closed outside its stop"
+	singleNode        = 1
+	eventUnreachable  = "nats.unreachable"
+	connectingStage   = "conn/dial"
+	componentConn     = "conn"
+	connectionClosed  = "nats connection closed outside its stop"
+	natsUser          = "faultline"
+	natsPassword      = "secret"
+	missingNATSHost   = "nats://faultline-missing.invalid:4222"
+	refusedAdvertised = "127.0.0.1:1"
+	badCredentialRuns = 5
+	threeNodes        = 3
+	clientUnverified  = false
+	waitedFakeTime    = 61 * time.Second
 )
 
 func TestNATSComingUpLateIsJoinedWithoutRestart(t *testing.T) {
@@ -144,4 +154,102 @@ func TestAConnectionClosedAfterServingIsCodeOne(t *testing.T) {
 
 func revokedRights(string) (natsjstest.Rights, bool) {
 	return natsjstest.Rights{}, false
+}
+
+func passwordAuth(options *server.Options) {
+	options.Username = natsUser
+	options.Password = natsPassword
+}
+
+func authCluster(t *testing.T, nodes int, advertise string) *natsjstest.Cluster {
+	t.Helper()
+	return natsjstest.Start(t, nodes, passwordAuth, func(options *server.Options) {
+		options.ClientAdvertise = advertise
+	})
+}
+
+func TestBadCredentialsBehindAnotherFailingServerExitOne(t *testing.T) {
+	tests := []struct {
+		name string
+		args func(t *testing.T) []string
+		runs int
+	}{
+		{
+			name: "a refused second url",
+			args: func(t *testing.T) []string {
+				return []string{natsjstest.RefusedURL(t)}
+			},
+			runs: badCredentialRuns,
+		},
+		{
+			name: "a second url that closes at once",
+			args: func(t *testing.T) []string {
+				return []string{natsjstest.ClosingEndpoint(t).URL}
+			},
+			runs: badCredentialRuns,
+		},
+		{
+			name: "a silent second url",
+			args: func(t *testing.T) []string {
+				return []string{natsjstest.SilentEndpoint(t).URL}
+			},
+			runs: 2,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			urls := append([]string{authCluster(t, singleNode, "").URLs()[0]}, tt.args(t)...)
+			for range tt.runs {
+				assertBadCredentialsExitOne(t, rightstest.ConnOptions(t, rights.IngesterName, urls...))
+			}
+		})
+	}
+	t.Run("a second url that does not resolve", func(t *testing.T) {
+		mapped := natsjstest.NewMapped(t)
+		serveTLS := natsjstest.ServeTLS(t, mapped.Authority, mapped.Server, clientUnverified)
+		cluster := natsjstest.Start(t, singleNode, serveTLS, passwordAuth)
+		options := rightstest.ConnOptions(t, rights.IngesterName, cluster.URLs()[0], missingNATSHost)
+		options.TLSCAFile = mapped.Authority.CAFile
+		for range badCredentialRuns {
+			assertBadCredentialsExitOne(t, options)
+		}
+	})
+	t.Run("one url whose neighbour advertises an unreachable address", func(t *testing.T) {
+		cluster := authCluster(t, threeNodes, refusedAdvertised)
+		assertBadCredentialsExitOne(t, rightstest.ConnOptions(t, rights.IngesterName, cluster.URLs()[0]))
+	})
+}
+
+func assertBadCredentialsExitOne(t *testing.T, options *natsjs.ConnOptions) {
+	t.Helper()
+	logs, notify := &logtest.Buffer{}, signaltest.NewNotify()
+	life := rolestack.NewLifecycle(logtest.Logger(logs))
+	stack := rolestacktest.With(conntest.ConnOnly(t, options, life, logtest.Logger(logs)), life, logtest.Logger(logs))
+	done := rolestacktest.Start(t, stack, notify.Context)
+	rolestacktest.AssertCode(t, <-done, rolestack.ExitFailure, logs)
+	failed := logs.Event(t, rolestack.EventStartFailed)
+	difftest.Assert(t, "stage", connectingStage, failed["stage"])
+	if message, _ := failed["error"].(string); !strings.Contains(strings.ToLower(message), "authorization violation") {
+		t.Errorf("start_failed error = %q, want the authorization violation", message)
+	}
+	logtest.AssertErrors(t, logs, rolestack.EventStartFailed)
+}
+
+func TestTheConnLayerKeepsASignalDuringItsWait(t *testing.T) {
+	refused := natsjstest.RefusedURL(t)
+	synctest.Test(t, func(t *testing.T) {
+		logs, notify := &logtest.Buffer{}, signaltest.NewNotify()
+		life := rolestack.NewLifecycle(logtest.Logger(logs))
+		options := rightstest.ConnOptions(t, rights.IngesterName, refused)
+		stack := rolestacktest.With(conntest.ConnOnly(t, options, life, logtest.Logger(logs)), life, logtest.Logger(logs))
+		done := rolestacktest.Start(t, stack, notify.Context)
+		time.Sleep(waitedFakeTime)
+		synctest.Wait()
+
+		notify.Send()
+
+		rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
+		difftest.Assert(t, "canceled stage", connectingStage, logs.Event(t, rolestack.EventStartCanceled)["stage"])
+		logtest.AssertNoLine(t, logs, rolestack.EventStartFailed)
+	})
 }

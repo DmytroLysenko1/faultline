@@ -28,7 +28,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease/leasetest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
@@ -40,6 +40,7 @@ const (
 	partitionLayer        = "p0"
 	acceptedBeforeSigterm = 200
 	tinyPairingTTL        = "1ms"
+	leaseLossDeadline     = 40 * time.Second
 )
 
 var (
@@ -138,7 +139,7 @@ func TestTheAllCommandRefusesToStartWithoutNATS(t *testing.T) {
 			args: map[string]string{
 				envNATSURL: userinfoURL,
 			},
-			want: "NATS_URL: url 1 carries credentials, put them in NATS_CREDS_FILE",
+			want: "NATS_URL: url 1 carries credentials, keep them out of the url and set NATS_CREDS_FILE",
 		},
 		{
 			name: "a stream replica count NATS does not allow",
@@ -237,7 +238,7 @@ func TestAllRoleServesAnExportedCallAndStopsCleanly(t *testing.T) {
 	difftest.Assert(t, "keys missing from the final pipeline.stats", []string{}, missing)
 	difftest.Assert(t, "final", true, last["final"])
 	logtest.AssertErrors(t, run.logs)
-	difftest.Assert(t, "lease released", false, leaseKeyExists(t, cluster.URLs()[0]))
+	difftest.Assert(t, "lease released", false, leasetest.FirstKeyExists(t, natsjstest.JetStream(t, cluster.URLs()[0])))
 }
 
 func TestEverythingAllAcceptedBeforeSigtermIsInTheGraphAfterARestart(t *testing.T) {
@@ -329,7 +330,7 @@ func TestAllIngestStartFailureStopsTheProcessorThroughItsLayers(t *testing.T) {
 		"layer_stopped http",
 		"layer_stopped tracing",
 	}, rolestacktest.StopLines(t, run.logs))
-	difftest.Assert(t, "lease released", false, leaseKeyExists(t, cluster.URLs()[0]))
+	difftest.Assert(t, "lease released", false, leasetest.FirstKeyExists(t, natsjstest.JetStream(t, cluster.URLs()[0])))
 	logtest.AssertNoLine(t, run.logs, rolestack.EventPipelineStats)
 }
 
@@ -344,12 +345,9 @@ func TestALostLeaseWhileAllWaitsForStreamsStopsWithCodeOne(t *testing.T) {
 	run.launch(t)
 	waittest.EventuallyWithin(t, "journal waiting for the streams", leaseLossDeadline,
 		logtest.LineWith(t, run.logs, rolestack.EventState, "state", string(rolestack.StateWaitingStreams)))
-	kv, err := natsjstest.JetStream(t, cluster.URLs()[0]).KeyValue(t.Context(), lease.Bucket)
-	if err != nil {
-		t.Fatalf("lease bucket: %v", err)
-	}
+	kv := leasetest.Bucket(t, natsjstest.JetStream(t, cluster.URLs()[0]))
 
-	if _, err := kv.Put(t.Context(), leaseKeyP0, []byte("intruder/1")); err != nil {
+	if _, err := kv.Put(t.Context(), leasetest.FirstPartitionKey, []byte("intruder/1")); err != nil {
 		t.Fatalf("take the key: %v", err)
 	}
 

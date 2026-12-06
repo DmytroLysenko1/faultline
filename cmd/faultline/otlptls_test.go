@@ -7,17 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials"
-
-	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
-	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
-	"github.com/DmytroLysenko1/faultline/pkg/logtest"
-	"github.com/DmytroLysenko1/faultline/pkg/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
 )
 
@@ -26,31 +17,19 @@ const (
 	natsClientName   = "ingester"
 	notLoopback      = "is not a loopback IP literal and needs TLS, set OTLP_TLS_CERT_FILE and OTLP_TLS_KEY_FILE"
 	anyAddress       = "0.0.0.0:4317"
-	loopbackHost     = "127.0.0.1"
 	garbageFileName  = "garbage.pem"
 	garbageFileBytes = "not a pem block"
 	unreadablePair   = "OTLP_TLS_CERT_FILE: invalid key pair with OTLP_TLS_KEY_FILE: tls: failed to find any PEM data"
 	unreadableNATS   = "NATS_TLS_CERT_FILE: invalid key pair with NATS_TLS_KEY_FILE: tls: failed to find any PEM data"
 )
 
-func issuedOTLPPair(t *testing.T) (*tlstest.Authority, tlsPair) {
+func issuedOTLPPair(t *testing.T) tlsPair {
 	t.Helper()
-	authority := tlstest.NewAuthority(t)
-	issued := authority.Issue(t, otlpServerName, x509.ExtKeyUsageServerAuth)
-	return authority, tlsPair{
+	issued := tlstest.NewAuthority(t).Issue(t, otlpServerName, x509.ExtKeyUsageServerAuth)
+	return tlsPair{
 		CertFile: issued.CertFile,
 		KeyFile:  issued.KeyFile,
 	}
-}
-
-func loadedOTLPCertificate(t *testing.T) (*tlstest.Authority, *tls.Certificate) {
-	t.Helper()
-	authority, pair := issuedOTLPPair(t)
-	certificate, err := tls.LoadX509KeyPair(pair.CertFile, pair.KeyFile)
-	if err != nil {
-		t.Fatalf("load the otlp pair: %v", err)
-	}
-	return authority, &certificate
 }
 
 func subjectOf(certificate *tls.Certificate) string {
@@ -122,7 +101,7 @@ func TestANonLoopbackOTLPAddressWithoutTLSExitsWithTwo(t *testing.T) {
 }
 
 func TestALoopbackLiteralOrATLSPairListensWithoutRefusal(t *testing.T) {
-	_, pair := issuedOTLPPair(t)
+	pair := issuedOTLPPair(t)
 	type args struct {
 		address string
 		values  map[string]string
@@ -195,7 +174,7 @@ func TestTheProcessorTakesAnyOTLPAddressWithoutTLS(t *testing.T) {
 }
 
 func TestHalfATLSPairExitsWithTwo(t *testing.T) {
-	_, pair := issuedOTLPPair(t)
+	pair := issuedOTLPPair(t)
 	tests := []struct {
 		name string
 		args map[string]string
@@ -237,148 +216,6 @@ func TestHalfATLSPairExitsWithTwo(t *testing.T) {
 			})
 		}
 	}
-}
-
-func startTLSLayer(t *testing.T, address string, limits ingestConfig) (*rolestack.Layer, *rolestacktest.Running) {
-	t.Helper()
-	logs := &logtest.Buffer{}
-	current := otlpLayer(&Config{
-		OTLPAddr: address,
-	}, limits, acceptingJournal(t), otlptest.AdmittingSource(t), clock.System{}, logtest.Logger(logs))
-	running := rolestacktest.Run(t, logs, current)
-	return &current, running
-}
-
-func dialTLSOTLP(t *testing.T, address string, pool *x509.CertPool) *grpc.ClientConn {
-	t.Helper()
-	conn, err := grpc.NewClient("passthrough:///"+address,
-		grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
-			RootCAs:    pool,
-			MinVersion: tls.VersionTLS13,
-		})),
-		otlptest.WithTestToken(),
-	)
-	if err != nil {
-		t.Fatalf("NewClient: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := conn.Close(); err != nil {
-			t.Errorf("close client: %v", err)
-		}
-	})
-	return conn
-}
-
-func exportedOver(t *testing.T, conn *grpc.ClientConn) bool {
-	t.Helper()
-	_, err := ptraceotlp.NewGRPCClient(conn).Export(t.Context(), routedRequest())
-	return err == nil
-}
-
-func answersOverRawTLS(t *testing.T, address string, config *tls.Config) bool {
-	t.Helper()
-	conn := tls.Client(otlptest.DialRaw(t, address), config)
-	if err := conn.HandshakeContext(t.Context()); err != nil {
-		return false
-	}
-	return otlptest.Answers(t, conn)
-}
-
-func rawTLSConfig(pool *x509.CertPool, highest uint16, protocols []string) *tls.Config {
-	return &tls.Config{
-		RootCAs:    pool,
-		ServerName: loopbackHost,
-		MinVersion: tls.VersionTLS12,
-		MaxVersion: highest,
-		NextProtos: protocols,
-	}
-}
-
-func TestTLSRefusesPlaintextAndTLS12AndNoALPN(t *testing.T) {
-	authority, certificate := loadedOTLPCertificate(t)
-	address := porttest.Free(t)
-	limits := testIngest()
-	limits.Certificate = certificate
-	_, view := startTLSLayer(t, address, limits)
-	pool := authority.Pool()
-	h2 := []string{"h2"}
-	tests := []struct {
-		name string
-		args func() bool
-		want bool
-	}{
-		{
-			name: "a TLS 1.3 gRPC client exports",
-			args: func() bool {
-				return exportedOver(t, dialTLSOTLP(t, address, pool))
-			},
-			want: true,
-		},
-		{
-			name: "a raw TLS 1.3 client with h2 gets the server preface",
-			args: func() bool {
-				return answersOverRawTLS(t, address, rawTLSConfig(pool, tls.VersionTLS13, h2))
-			},
-			want: true,
-		},
-		{
-			name: "a plaintext gRPC client is refused",
-			args: func() bool {
-				return exportedOver(t, otlptest.Dial(t, address))
-			},
-			want: false,
-		},
-		{
-			name: "a TLS 1.2 client is refused",
-			args: func() bool {
-				return answersOverRawTLS(t, address, rawTLSConfig(pool, tls.VersionTLS12, h2))
-			},
-			want: false,
-		},
-		{
-			name: "a TLS 1.3 client without ALPN is refused",
-			args: func() bool {
-				return answersOverRawTLS(t, address, rawTLSConfig(pool, tls.VersionTLS13, nil))
-			},
-			want: false,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			difftest.Assert(t, "served", tt.want, tt.args())
-		})
-	}
-	difftest.Assert(t, "stop code", rolestack.ExitOK, view.Stop())
-}
-
-func TestMarksHoldUnderTLS(t *testing.T) {
-	authority, certificate := loadedOTLPCertificate(t)
-	address := porttest.Free(t)
-	limits := testIngest()
-	limits.MaxConnections = 1
-	limits.Certificate = certificate
-	current, view := startTLSLayer(t, address, limits)
-	client := dialTLSOTLP(t, address, authority.Pool())
-	if !exportedOver(t, client) {
-		t.Fatal("the first export over TLS failed")
-	}
-	type want struct {
-		NewcomerClosed bool
-		Exported       bool
-		Refused        any
-	}
-	newcomerClosed := otlptest.ClosedByThePeer(t, otlptest.DialRaw(t, address))
-	got := want{
-		NewcomerClosed: newcomerClosed,
-		Exported:       exportedOver(t, client),
-		Refused:        otlptest.Group(t, current.StatsGroups(t.Context()), "connections")["refused"],
-	}
-	difftest.Assert(t, "stop code", rolestack.ExitOK, view.Stop())
-	difftest.Assert(t, "a newcomer next to the only authenticated TLS connection", want{
-		NewcomerClosed: true,
-		Exported:       true,
-		Refused:        uint64(1),
-	}, got)
 }
 
 func TestAnUnreadableTLSPairExitsWithTwo(t *testing.T) {

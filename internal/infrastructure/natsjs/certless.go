@@ -34,7 +34,7 @@ type serverInfo struct {
 
 var infoPrefix = []byte("INFO ")
 
-func certlessVerdict(ctx context.Context, options *ConnOptions, node reachedNode) error {
+func certlessVerdict(ctx context.Context, options *settled, node reachedNode) error {
 	budget, cancel := context.WithTimeout(ctx, options.ConnectTimeout)
 	defer cancel()
 	target, err := url.Parse(node.url)
@@ -108,7 +108,7 @@ func requiresTLS(body []byte) error {
 	return nil
 }
 
-func certlessConfig(options *ConnOptions, serverName string) (*tls.Config, error) {
+func certlessConfig(options *settled, serverName string) (*tls.Config, error) {
 	roots, err := rootsOf(options.TLSCAFile)
 	if err != nil {
 		return nil, err

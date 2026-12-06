@@ -15,7 +15,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
-	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
 )
 
@@ -56,7 +56,8 @@ func TestDialEachNamesEveryFailingURLByItsHost(t *testing.T) {
 	auth := authServer(t)
 	options := quickOptions(refused, cluster.URLs()[0], silent, auth)
 
-	failures, err := natsjs.DialEach(t.Context(), options)
+	report, err := natsjs.DialEach(t.Context(), natsunittest.Settings(t, options))
+	failures := report.Failures
 	if err != nil {
 		t.Fatalf("DialEach: %v", err)
 	}
@@ -86,12 +87,13 @@ func TestDialEachSeesTheAuthFailureThatDialHides(t *testing.T) {
 	options := quickOptions(authServer(t), natsjstest.RefusedURL(t))
 	hidden := 0
 	for range passRuns {
-		_, err := natsjs.Dial(t.Context(), options)
+		_, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, options))
 		if _, unreachable := natsjs.Unreachable(err); unreachable {
 			hidden++
 		}
 
-		failures, err := natsjs.DialEach(t.Context(), options)
+		report, err := natsjs.DialEach(t.Context(), natsunittest.Settings(t, options))
+		failures := report.Failures
 		if err != nil {
 			t.Fatalf("DialEach: %v", err)
 		}
@@ -110,12 +112,13 @@ func TestDialEachIgnoresTheServersANeighbourAdvertises(t *testing.T) {
 		options.ClientAdvertise = net.JoinHostPort("127.0.0.1", "1")
 	})
 	options := quickOptions(cluster.URLs()[0])
-	_, dialErr := natsjs.Dial(t.Context(), options)
+	_, dialErr := natsjs.Dial(t.Context(), natsunittest.Settings(t, options))
 	if _, hidden := natsjs.Unreachable(dialErr); !hidden {
 		t.Fatalf("Dial = %v, want the advertised neighbour to hide the auth failure behind a wait class", dialErr)
 	}
 
-	failures, err := natsjs.DialEach(t.Context(), options)
+	report, err := natsjs.DialEach(t.Context(), natsunittest.Settings(t, options))
+	failures := report.Failures
 	if err != nil {
 		t.Fatalf("DialEach: %v", err)
 	}
@@ -151,12 +154,12 @@ func TestDialEachUsesTheSameCredentials(t *testing.T) {
 			options := quickOptions("tls://" + address)
 			options.TLSCAFile = tt.args
 
-			failures, err := natsjs.DialEach(t.Context(), options)
+			report, err := natsjs.DialEach(t.Context(), natsunittest.Settings(t, options))
 			if err != nil {
 				t.Fatalf("DialEach: %v", err)
 			}
 
-			if diff := cmp.Diff(tt.want, probedOf(failures)); diff != "" {
+			if diff := cmp.Diff(tt.want, probedOf(report.Failures)); diff != "" {
 				t.Errorf("failures (-want +got):\n%s", diff)
 			}
 		})
@@ -164,30 +167,29 @@ func TestDialEachUsesTheSameCredentials(t *testing.T) {
 }
 
 func TestDialEachStopsOnCancel(t *testing.T) {
-	silent := natsjstest.SilentEndpoint(t)
-	options := optionsFor([]string{silent.URL, silent.URL, silent.URL})
+	options := optionsFor([]string{
+		natsjstest.SilentEndpoint(t).URL,
+		natsjstest.SilentEndpoint(t).URL,
+		natsjstest.SilentEndpoint(t).URL,
+	})
 	ctx, cancel := context.WithCancel(t.Context())
 	stop := time.AfterFunc(dialDeadline, cancel)
 	defer stop.Stop()
 	started := time.Now()
 
-	failures, err := natsjs.DialEach(ctx, options)
+	report, err := natsjs.DialEach(ctx, natsunittest.Settings(t, options))
 
-	if !errors.Is(err, ctx.Err()) || failures != nil {
-		t.Fatalf("DialEach = %v, %v; want the cancel and no failures", failures, err)
+	if !errors.Is(err, ctx.Err()) || report.Failures != nil {
+		t.Fatalf("DialEach = %+v, %v; want the cancel and no failures", report, err)
 	}
 	if took := time.Since(started); took > connectTimeout {
 		t.Errorf("DialEach returned %s after a cancel at %s", took, dialDeadline)
 	}
 }
 
-func TestDialEachRefusesOptionsItCannotKeep(t *testing.T) {
-	if _, err := natsjs.DialEach(t.Context(), nil); !errors.Is(err, natsjs.ErrInvalidConnOptions) {
-		t.Errorf("DialEach(nil) = %v, want ErrInvalidConnOptions", err)
-	}
-	_, err := natsjs.DialEach(t.Context(), optionsFor([]string{remoteURL}))
-	if !errors.Is(err, natsjs.ErrInvalidConnOptions) || !errors.Is(err, netaddr.ErrNotLoopback) {
-		t.Errorf("DialEach over plaintext off loopback = %v, want ErrInvalidConnOptions and ErrNotLoopback", err)
+func TestDialEachRefusesSettingsNotBuilt(t *testing.T) {
+	if _, err := natsjs.DialEach(t.Context(), natsjs.ConnSettings{}); !errors.Is(err, natsjs.ErrInvalidConnOptions) {
+		t.Errorf("DialEach(zero settings) = %v, want ErrInvalidConnOptions", err)
 	}
 }
 

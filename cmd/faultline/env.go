@@ -5,20 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
 const (
 	durationExample = "10s"
-	minPort         = 1
-	maxPort         = 65535
 	signs           = "+-"
 	addressFormat   = "host:port"
 )
@@ -30,9 +27,6 @@ var (
 	errSameAddress  = errors.New("must differ from")
 	errAddress      = errors.New("invalid address")
 	errUnknownLevel = errors.New("unknown log level")
-	errEmptyHost    = errors.New("host is empty")
-	errPort         = errors.New("port must be 1 … 65535")
-	errWhitespace   = errors.New("contains whitespace")
 	errRemoved      = errors.New("removed")
 )
 
@@ -153,7 +147,7 @@ func (r *envReader) endpoint(name string) string {
 }
 
 func (r *envReader) validAddress(name, raw, fallback string) string {
-	if err := validateAddress(raw); err != nil {
+	if err := netaddr.Validate(raw); err != nil {
 		r.fail(name, fmt.Errorf("%w %q (%w), want %s", errAddress, raw, err, addressFormat))
 		return fallback
 	}
@@ -263,26 +257,4 @@ func levels() map[string]slog.Level {
 		"warn":  slog.LevelWarn,
 		"error": slog.LevelError,
 	}
-}
-
-func validateAddress(raw string) error {
-	if strings.ContainsFunc(raw, unicode.IsSpace) {
-		return errWhitespace
-	}
-	host, port, err := net.SplitHostPort(raw)
-	if err != nil {
-		return err
-	}
-	if host == "" {
-		return errEmptyHost
-	}
-	return validatePort(port)
-}
-
-func validatePort(port string) error {
-	number, err := size.ParseUnsigned(port)
-	if err != nil || number < minPort || number > maxPort {
-		return errPort
-	}
-	return nil
 }

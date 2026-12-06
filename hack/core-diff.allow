@@ -90,3 +90,7 @@ internal/domain/topology/statslog.go thincmd:moved
 internal/domain/topology/traffic/statslog.go thincmd:moved
 pkg/stream/statslog.go thincmd:moved
 pkg/waittest/waittest.go thincmd:moved
+internal/application/rolestack/refusal.go thincmd:moved
+internal/domain/topology/snapshot.go thincmd:edited
+pkg/dnslabel/dnslabel.go thincmd:moved
+pkg/regularfile/regularfile.go thincmd:moved

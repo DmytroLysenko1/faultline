@@ -40,7 +40,7 @@ type Limits struct {
 
 func (l *Limits) Validate() error {
 	window := l.checkWindow()
-	return errors.Join(window, l.checkEarlyFire(window != nil), l.checkCapacities())
+	return errors.Join(window, l.checkEarlyFire(window != nil), l.checkCapacities(), sketch.ValidateBudget(l.SketchEntries))
 }
 
 func (l *Limits) admit() error {

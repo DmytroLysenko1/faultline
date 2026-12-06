@@ -14,6 +14,8 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
@@ -198,22 +200,22 @@ func purgeTokenBucket(t *testing.T, js jetstream.JetStream) {
 	}
 }
 
-func startOpenedLater(t *testing.T, open openByClient) (*natsjstest.Cluster, *atomic.Bool) {
+func startOpenedLater(t *testing.T, open rightstest.OpenByClient) (*natsjstest.Cluster, *atomic.Bool) {
 	t.Helper()
 	var opened atomic.Bool
 	cluster := natsjstest.Start(t, singleNATSNode, natsjstest.WithAuth(natsjstest.NamedAuth{
 		RightsOf: func(clientName string) (natsjstest.Rights, bool) {
 			if opened.Load() {
-				return openedRights(open)(clientName)
+				return rightstest.OpenedRights(open)(clientName)
 			}
-			return openedRights(nil)(clientName)
+			return rightstest.OpenedRights(nil)(clientName)
 		},
 	}))
 	return cluster, &opened
 }
 
 func TestAnOpenWriteRaisesTheWriteAlert(t *testing.T) {
-	cluster, opened := startOpenedLater(t, everyLinkOpens(purgeTokenStream))
+	cluster, opened := startOpenedLater(t, rightstest.EveryLinkOpens(rights.IngesterName, purgeTokenStream))
 	ensureStreams(t, cluster.URLs()...)
 	grantTestToken(t, defaultTenant, cluster.URLs()...)
 	logs := &logtest.Buffer{}

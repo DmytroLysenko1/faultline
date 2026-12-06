@@ -1,39 +1,33 @@
 package partition
 
 import (
-	"errors"
 	"log/slog"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/nats-io/nats.go/jetstream"
-
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
-	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/provision"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition/partitiontest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
-	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
 	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
 	singleNode          = 1
 	partitionP0         = "p0"
-	leaseKeyP0          = "processor.p0"
 	holderSeparator     = "/"
 	takeoverDeadline    = 15 * time.Second
 	checkpointDeadline  = 15 * time.Second
@@ -52,13 +46,9 @@ const (
 )
 
 type partitionRun struct {
-	logs  *logtest.Buffer
-	life  *rolestack.Lifecycle
+	*partitiontest.Run
 	graph *memgraph.Store
-	stack *rolestack.Stack
 	unit  *unit
-	sig   *signaltest.Notify
-	done  <-chan rolestack.ExitCode
 }
 
 type tuning func(u *unit)
@@ -95,7 +85,7 @@ func provisionPartition(t *testing.T, config *Config, urls ...string) {
 	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
 	code, err := provision.Run(t.Context(), &provision.Config{
-		NATS:       rightstest.ConnOptions(t, rights.ProvisionerName, urls...),
+		NATS:       natsunittest.Settings(t, rightstest.ConnOptions(t, rights.ProvisionerName, urls...)),
 		Topology:   config.Options.Streams,
 		Checkpoint: config.Options.ProvisionCheckpoint(),
 		Lease:      config.Options.Lease(logger),
@@ -125,13 +115,10 @@ func startPartitionThrough(
 }
 
 func newRun() *partitionRun {
-	run := &partitionRun{
-		logs:  &logtest.Buffer{},
+	return &partitionRun{
+		Run:   partitiontest.NewRun(),
 		graph: &memgraph.Store{},
-		sig:   signaltest.NewNotify(),
 	}
-	run.life = rolestack.NewLifecycle(logtest.Logger(run.logs))
-	return run
 }
 
 func launchPartition(t *testing.T, config *Config, urls []string, tunings ...tuning) *partitionRun {
@@ -148,15 +135,15 @@ func launchPartition(t *testing.T, config *Config, urls []string, tunings ...tun
 
 func connLayer(t *testing.T, run *partitionRun, urls ...string) (rolestack.Layer, *natsunit.Conns) {
 	t.Helper()
-	logger := logtest.Logger(run.logs)
+	logger := logtest.Logger(run.Logs)
 	options := rightstest.ConnOptions(t, rights.ProcessorName, urls...)
-	options.Logger = logger
 	layer, conns, err := natsunit.ConnLayer(&natsunit.ConnConfig{
-		NATS:   *options,
+		NATS:   natsunittest.Settings(t, options),
+		Clock:  options.Clock,
 		Role:   rights.ProcessorName,
 		Writes: natsunit.PartitionWrites(),
 		Logger: logger,
-	}, run.life)
+	}, run.Life)
 	if err != nil {
 		t.Fatalf("ConnLayer: %v", err)
 	}
@@ -165,28 +152,21 @@ func connLayer(t *testing.T, run *partitionRun, urls ...string) (rolestack.Layer
 
 func (r *partitionRun) newUnit(config *Config, source connSource) *unit {
 	launched := *config
-	launched.Logger = logtest.Logger(r.logs)
-	return newUnit(&launched, source, r.graph, r.life)
+	launched.Logger = logtest.Logger(r.Logs)
+	return newUnit(&launched, source, r.graph, r.Life)
 }
 
 func (r *partitionRun) launch(t *testing.T, layers ...rolestack.Layer) {
 	t.Helper()
-	r.stack = &rolestack.Stack{
+	r.Launch(t, &rolestack.Stack{
 		Layers: layers,
-	}
-	r.done = rolestacktest.Start(t, rolestacktest.With(r.stack, r.life, logtest.Logger(r.logs)), r.sig.Context)
-}
-
-func (r *partitionRun) stopCleanly(t *testing.T) {
-	t.Helper()
-	r.sig.Send()
-	rolestacktest.AssertCode(t, <-r.done, rolestack.ExitOK, r.logs)
+	})
 }
 
 func (r *partitionRun) reminded(t *testing.T, state rolestack.State, times int) func() bool {
 	t.Helper()
 	return func() bool {
-		lines := r.logs.All(t, rolestack.EventStillWaiting)
+		lines := r.Logs.All(t, rolestack.EventStillWaiting)
 		matching := 0
 		for _, line := range lines {
 			if line["state"] == string(state) {
@@ -223,35 +203,14 @@ func appendSpan(t *testing.T, trace byte, urls ...string) {
 
 func servedWithRecords(t *testing.T, run *partitionRun, trace byte, urls ...string) {
 	t.Helper()
-	waittest.Eventually(t, "serving", run.life.Served)
+	waittest.Eventually(t, "serving", run.Life.Served)
 	appendSpan(t, trace, urls...)
 	waittest.EventuallyWithin(
 		t,
 		"caught up",
 		checkpointDeadline,
-		logtest.LineWith(t, run.logs, eventFeedCaughtUp, "partition", partitionP0),
+		logtest.LineWith(t, run.Logs, eventFeedCaughtUp, "partition", partitionP0),
 	)
-}
-
-func leaseBucket(t *testing.T, url string) jetstream.KeyValue {
-	t.Helper()
-	kv, err := natsjstest.JetStream(t, url).KeyValue(t.Context(), lease.Bucket)
-	if err != nil {
-		t.Fatalf("lease bucket: %v", err)
-	}
-	return kv
-}
-
-func leaseKeyExists(t *testing.T, url string) bool {
-	t.Helper()
-	_, err := leaseBucket(t, url).Get(t.Context(), leaseKeyP0)
-	if errors.Is(err, jetstream.ErrKeyNotFound) {
-		return false
-	}
-	if err != nil {
-		t.Fatalf("get lease key: %v", err)
-	}
-	return true
 }
 
 func holderInstance(line map[string]any) string {

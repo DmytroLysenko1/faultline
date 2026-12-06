@@ -12,6 +12,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
 	"github.com/DmytroLysenko1/faultline/pkg/sketch"
 	"github.com/DmytroLysenko1/faultline/pkg/stream"
@@ -390,7 +391,7 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 				envOTLPAddr: ":4317",
 			},
 			Want:    `OTLP_GRPC_ADDR: invalid address ":4317" (host is empty), want host:port`,
-			WantErr: errEmptyHost,
+			WantErr: netaddr.ErrEmptyHost,
 		},
 		{
 			Name: "address with port zero",
@@ -398,7 +399,7 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 				envAPIAddr: "127.0.0.1:0",
 			},
 			Want:    `API_ADDR: invalid address "127.0.0.1:0" (port must be 1 … 65535), want host:port`,
-			WantErr: errPort,
+			WantErr: netaddr.ErrPort,
 		},
 		{
 			Name: "address with a leading space",
@@ -406,7 +407,7 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 				envOTLPAddr: " 127.0.0.1:4317",
 			},
 			Want:    `OTLP_GRPC_ADDR: invalid address " 127.0.0.1:4317" (contains whitespace), want host:port`,
-			WantErr: errWhitespace,
+			WantErr: netaddr.ErrWhitespace,
 		},
 		{
 			Name: "address without port",
@@ -424,7 +425,7 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 			},
 			Want: `SELF_TRACING_ENDPOINT: invalid address "collector:70000" ` +
 				"(port must be 1 … 65535), want host:port",
-			WantErr: errPort,
+			WantErr: netaddr.ErrPort,
 		},
 		{
 			Name: "self-tracing endpoint equal to the otlp address",
@@ -631,8 +632,8 @@ func TestLoadReportsEveryDomainRuleThatFails(t *testing.T) {
 		"TOMBSTONE_TTL: 20s must not be below PAIRING_TTL (30s)",
 		"WINDOW_SIZE: 7s must divide 1h0m0s without a remainder",
 		"SKETCH_MAX_ENTRIES: 3000000 must be a power of two",
-		"API_RESPONSE_BUDGET: 134217728 must not be below the worst response at the graph limits (257762560)",
 		"IDLE_ADVANCE_AFTER: 500ms must not be below EARLY_FIRE_PERIOD (1s)",
+		"API_RESPONSE_BUDGET: 134217728 must not be below the worst response at the graph limits (257762560)",
 	}
 	if err == nil {
 		t.Fatal("Load accepted five broken domain rules")

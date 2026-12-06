@@ -282,7 +282,7 @@ func natsSetting[T any](t *testing.T, settings map[string]any, path ...string) T
 func manifestAll(t *testing.T, pod *manifestPod, overrides manifesttest.Env) allSetup {
 	t.Helper()
 	values := pod.env()
-	_, pair := issuedOTLPPair(t)
+	pair := issuedOTLPPair(t)
 	standIns := map[string]string{
 		envNATSCredsFile:   standInFile(t, envNATSCredsFile),
 		envNATSTLSCAFile:   standInFile(t, envNATSTLSCAFile),

@@ -338,9 +338,7 @@ func TestTheLastWriteProbeSetsReadinessAndReportsAnOpenWrite(t *testing.T) {
 			url := natsjstest.StartWithoutJetStream(t, deniedGuard(tt.args.denied))
 			logs := &logtest.Buffer{}
 			unit := newConns(&ConnConfig{
-				NATS: natsjs.ConnOptions{
-					Clock: clock.System{},
-				},
+				Clock:  clock.System{},
 				Logger: logtest.Logger(logs),
 			}, rolestack.NewLifecycle(logtest.Logger(logs)))
 			unit.conn = dialTest(t, url)
@@ -367,9 +365,7 @@ func TestADeniedWriteWithAnUnansweredProbeIsNotReady(t *testing.T) {
 	url := natsjstest.StartWithoutJetStream(t, deniedGuard(true))
 	logs := &logtest.Buffer{}
 	unit := newConns(&ConnConfig{
-		NATS: natsjs.ConnOptions{
-			Clock: clock.System{},
-		},
+		Clock:  clock.System{},
 		Logger: logtest.Logger(logs),
 	}, rolestack.NewLifecycle(logtest.Logger(logs)))
 	unit.conn = dialTest(t, url)

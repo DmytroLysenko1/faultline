@@ -22,6 +22,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
@@ -1197,9 +1198,7 @@ func TestTheSignalIsUnregisteredBeforeTheStackStops(t *testing.T) {
 		life := rolestack.NewLifecycle(logger)
 		stack := rolestacktest.With(rolestacktest.Stack(&logtest.EventLog{}, first), life, logger)
 		done := rolestacktest.Start(t, stack, notify.Context)
-		for !life.Ready() {
-			time.Sleep(signalOrderPause)
-		}
+		waittest.EventuallyEvery(t, "ready", waittest.Within, signalOrderPause, life.Ready)
 		notify.Send()
 		<-done
 		if atStop.Load() == 0 || !probe.sawDraining.Load() || probe.atDraining.Load() == 0 {
@@ -1461,4 +1460,18 @@ func TestWorstStopSumsEveryLayerStopWithItsExitGrace(t *testing.T) {
 		},
 	}
 	difftest.Assert(t, "worst stop", 3*time.Second+4*rolestack.ExitGrace, role.WorstStop())
+}
+
+func TestTheStatsLayerKeepsASignalDuringItsStart(t *testing.T) {
+	logs, notify := &logtest.Buffer{}, signaltest.NewNotify()
+	notify.Send()
+	logger := logtest.Logger(logs)
+	role := &rolestack.Stack{
+		Layers: []rolestack.Layer{rolestacktest.With(&rolestack.Stack{}, rolestack.NewLifecycle(logger), logger).StatsLayer()},
+	}
+
+	code := <-rolestacktest.Launch(t, role, notify.Context, logs)
+
+	rolestacktest.AssertCode(t, code, rolestack.ExitOK, logs)
+	logtest.AssertNoLine(t, logs, rolestack.EventLayerStopFailed)
 }

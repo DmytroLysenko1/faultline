@@ -28,6 +28,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition/partitiontest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules/routerulestest"
 )
@@ -118,8 +119,8 @@ func processOf(values map[string]string) *process {
 func TestLoadPartitionDefaultsAndRecovery(t *testing.T) {
 	dir := t.TempDir()
 	cfg, err := loadPartition(environment(map[string]string{
-		envCheckpointDir:      dir,
-		partition.EnvRecovery: "discard:p0:none@7",
+		envCheckpointDir: dir,
+		envRecovery:      "discard:p0:none@7",
 	}))
 	if err != nil {
 		t.Fatalf("loadPartition: %v", err)
@@ -128,6 +129,7 @@ func TestLoadPartitionDefaultsAndRecovery(t *testing.T) {
 		FeedMaxBytes:       defaultFeedMaxBytes,
 		CheckpointInterval: defaultCheckpointInterval,
 		CheckpointDir:      dir,
+		RecoveryEnv:        envRecovery,
 	}
 	if diff := cmp.Diff(want, cfg, cmpopts.IgnoreFields(partition.Options{}, "Recovery")); diff != "" {
 		t.Errorf("config (-want +got):\n%s", diff)
@@ -204,14 +206,14 @@ func TestTheProcessorCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 		{
 			"a recovery of another partition",
 			map[string]string{
-				partition.EnvRecovery: "discard:p1:none@0",
+				envRecovery: "discard:p1:none@0",
 			},
 			"another partition",
 		},
 		{
 			"a recovery in the wrong form",
 			map[string]string{
-				partition.EnvRecovery: "discard",
+				envRecovery: "discard",
 			},
 			"CHECKPOINT_RECOVERY: must be",
 		},
@@ -377,23 +379,22 @@ func TestProcessorStopOrderAndReadiness(t *testing.T) {
 func TestAStandbyProcessorStoppedWhileWaitingForTheLeaseWritesNoFinalStats(t *testing.T) {
 	cluster := provisionedNATS(t)
 	first := startProcessor(t, cluster.URLs())
-	waittest.Eventually(t, "first serving", first.life.Served)
+	waittest.Eventually(t, "first serving", first.Life.Served)
 	standby := startProcessor(t, cluster.URLs())
 	waittest.Eventually(
 		t,
 		"standby waiting",
-		logtest.LineWith(t, standby.logs, rolestack.EventState, "state", string(rolestack.StateWaitingLease)),
+		logtest.LineWith(t, standby.Logs, rolestack.EventState, "state", string(rolestack.StateWaitingLease)),
 	)
 
-	standby.sig.Send()
+	standby.Notify.Send()
 
-	rolestacktest.AssertCode(t, <-standby.done, rolestack.ExitOK, standby.logs)
-	logtest.AssertNoLine(t, standby.logs, rolestack.EventPipelineStats)
-	first.sig.Send()
-	rolestacktest.AssertCode(t, <-first.done, rolestack.ExitOK, first.logs)
+	rolestacktest.AssertCode(t, <-standby.Done, rolestack.ExitOK, standby.Logs)
+	logtest.AssertNoLine(t, standby.Logs, rolestack.EventPipelineStats)
+	first.StopCleanly(t)
 }
 
-func startProcessor(t *testing.T, urls []string) *partitionRun {
+func startProcessor(t *testing.T, urls []string) *partitiontest.Run {
 	t.Helper()
 	values := processorEnvironment(t, map[string]string{
 		envNATSURL: strings.Join(urls, ","),
@@ -403,12 +404,7 @@ func startProcessor(t *testing.T, urls []string) *partitionRun {
 	if err != nil {
 		t.Fatalf("loadProcessor: %v", err)
 	}
-	run := &partitionRun{
-		logs: &logtest.Buffer{},
-		sig:  signaltest.NewNotify(),
-	}
-	run.life = rolestack.NewLifecycle(logtest.Logger(run.logs))
-	run.role = stackOf(t)(processorStack(&setup, run.life, logtest.Logger(run.logs)))
-	run.done = rolestacktest.Start(t, rolestacktest.With(run.role, run.life, logtest.Logger(run.logs)), run.sig.Context)
+	run := partitiontest.NewRun()
+	run.Launch(t, stackOf(t)(processorStack(&setup, run.Life, logtest.Logger(run.Logs))))
 	return run
 }

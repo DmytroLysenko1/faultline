@@ -9,14 +9,10 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlpunit"
 )
 
-type journalSource interface {
-	Opened() *journal.Journal
-}
-
 func otlpLayer(
 	cfg *Config,
 	limits ingestConfig,
-	journals journalSource,
+	opened func() *journal.Journal,
 	auth otlpunit.AuthSource,
 	roleClock rolestack.Clock,
 	logger *slog.Logger,
@@ -28,7 +24,7 @@ func otlpLayer(
 		Certificate:       limits.Certificate,
 		MaxGrants:         tokens.MaxGrants,
 		Rules:             cfg.RouteRules,
-		Journal:           journal.SpanSource(journals.Opened),
+		Journal:           journal.SpanSource(opened),
 		Clock:             roleClock,
 		Logger:            logger,
 	}, auth)

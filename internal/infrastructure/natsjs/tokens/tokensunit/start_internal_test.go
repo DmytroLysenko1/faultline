@@ -178,7 +178,7 @@ func ingesterGuard(t *testing.T, url string, logs *logtest.Buffer) (rolestack.La
 func initBucket(t *testing.T, url string) {
 	t.Helper()
 	conn := natsunittest.Dial(t, rightstest.ConnOptions(t, rights.TokensName, url))
-	if _, err := tokens.InitBucket(t.Context(), conn, singleReplica); err != nil {
+	if _, err := tokens.InitBucket(t.Context(), conn, singleReplica, clock.System{}); err != nil {
 		t.Fatalf("InitBucket: %v", err)
 	}
 }

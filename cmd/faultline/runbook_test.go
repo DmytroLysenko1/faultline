@@ -16,6 +16,8 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
 
+const hintTopologyDrift = "run faultline provision; immutable fields — runbook streams: changing partitions or replicas"
+
 const (
 	runbookMarker        = "runbook "
 	headingMarks         = "#"

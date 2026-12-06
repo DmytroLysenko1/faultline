@@ -11,12 +11,13 @@ import (
 )
 
 type Rendering struct {
-	Stage        string
-	Rules        []rolestack.Rule
-	Logger       *slog.Logger
-	Prefix       string
-	HintBreak    string
-	FallbackHint string
+	Stage          string
+	InboxPrefixEnv string
+	Rules          []rolestack.Rule
+	Logger         *slog.Logger
+	Prefix         string
+	HintBreak      string
+	FallbackHint   string
 }
 
 func Render(ctx context.Context, err error, rendering *Rendering) (rolestack.ExitCode, error) {
@@ -29,7 +30,7 @@ func Render(ctx context.Context, err error, rendering *Rendering) (rolestack.Exi
 }
 
 func (r *Rendering) outcome(err error) rolestack.Outcome {
-	outcome, found := outcomeOf(slices.Concat(Rules(), r.Rules), r.Stage, err)
+	outcome, found := outcomeOf(slices.Concat(Rules(r.InboxPrefixEnv), r.Rules), r.Stage, err)
 	if !found {
 		return rolestack.Outcome{
 			Code: rolestack.ExitFailure,

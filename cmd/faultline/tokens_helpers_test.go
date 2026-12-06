@@ -28,7 +28,8 @@ func createTokenBucket(t *testing.T, urls ...string) {
 
 func dialOnce(t *testing.T, urls ...string) *natsjs.Conn {
 	t.Helper()
-	return natsunittest.DialOnce(t, natsSetup(t, rights.TokensName, urls...).connOptions(clock.System{}, nil))
+	options := natsSetup(t, rights.TokensName, urls...).connOptions(clock.System{})
+	return natsunittest.DialOnce(t, natsunittest.Settings(t, options))
 }
 
 func grantTestToken(t *testing.T, tenant string, urls ...string) {
@@ -43,7 +44,7 @@ func grantToken(t *testing.T, raw string, tenant string, urls ...string) {
 	if err := tokens.CreateBucket(t.Context(), conn, singleTokenReplica); err != nil {
 		t.Fatalf("CreateBucket: %v", err)
 	}
-	store, err := tokens.OpenStore(t.Context(), conn)
+	store, err := tokens.OpenStore(t.Context(), conn, clock.System{})
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}

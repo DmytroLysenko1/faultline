@@ -24,12 +24,29 @@ import (
 )
 
 const (
+	eventAuthNotRequired    = "nats.auth_not_required"
+	reasonAnonymousAdmitted = "anonymous_admitted"
+	reasonPlaintextAllowed  = "plaintext_allowed"
+	hintAnonymousAdmitted   = "give every NATS client an identity and no no_auth_user: hack/natsaccounts"
+	hintPlaintextAllowed    = "remove allow_non_tls"
+	hintInboxPrefixDenied   = "NATS_INBOX_PREFIX is outside the sub.allow of the creds or under their sub.deny; " +
+		"take the value from the generator output"
+	hintWriteNotDenied = "the NATS user of this link may call the listed subjects; its rights must deny them " +
+		"(JetStream API calls that change or destroy streams, consumers, messages or the token bucket, " +
+		"and server monitoring); take the rights from the generator output (hack/natsaccounts)"
+)
+
+type authRefusal struct {
+	reason string
+	hint   string
+}
+
+const (
 	controlLink        = "control"
 	provisionerClient  = provisionerInstance + instanceSuffix + linkSeparator + controlLink
 	tokensClient       = rights.TokensName + instanceSuffix + linkSeparator + controlLink
 	tokenProbeSubject  = "$KV.ingest_tokens.zz-probe"
 	tokenMsgDelete     = "$JS.API.STREAM.MSG.DELETE.KV_ingest_tokens"
-	eventTimedOut      = "provision.timed_out"
 	anonymousAdmitted  = "the NATS server admits a client without this identity"
 	plaintextAccepted  = "the NATS server accepts plaintext clients"
 	writeNotDeniedText = "write to a guarded stream is not denied"
@@ -164,7 +181,7 @@ func anonymousServer(configure ...func(*server.Options)) func(*testing.T, string
 
 func noAuthAs(user string) func(*server.Options) {
 	return func(options *server.Options) {
-		appAsNoAuth(options)
+		rightstest.AppAsNoAuth(options)
 		options.Users[0].Permissions = rightstest.Permissions(user)
 	}
 }
@@ -187,7 +204,7 @@ func plaintextServer(t *testing.T, user string) commandServer {
 	t.Helper()
 	mapped := newMappedNATS(t)
 	cluster := natsjstest.Start(t, singleNATSNode,
-		natsjstest.ServeTLS(t, mapped.Authority, mapped.Server, clientVerified), noAuthAs(user), plaintextAllowed)
+		natsjstest.ServeTLS(t, mapped.Authority, mapped.Server, clientVerified), noAuthAs(user), rightstest.PlaintextAllowed)
 	url := localhostURLOf(t, cluster.URLs()[0])
 	return commandServer{
 		url:    url,
@@ -235,7 +252,7 @@ func TestEveryNATSCommandRefusesAServerThatAdmitsAnonymous(t *testing.T) {
 		{
 			name: "a system account only",
 			args: args{
-				start: anonymousServer(systemAccountOnly),
+				start: anonymousServer(rightstest.SystemAccountOnly),
 			},
 			want: want{
 				refusal: anonymous,
@@ -331,7 +348,7 @@ func TestEveryNATSCommandRefusesWritesItsRightsShouldDeny(t *testing.T) {
 		{
 			name: "provision with the token keys open",
 			args: args{
-				rightsOf: openedRights(openByClient{
+				rightsOf: rightstest.OpenedRights(rightstest.OpenByClient{
 					provisionerClient: {tokenProbeSubject},
 				}),
 				user:    rights.ProvisionerName,
@@ -359,7 +376,7 @@ func TestEveryNATSCommandRefusesWritesItsRightsShouldDeny(t *testing.T) {
 		{
 			name: "tokens list with message delete open",
 			args: args{
-				rightsOf: openedRights(openByClient{
+				rightsOf: rightstest.OpenedRights(rightstest.OpenByClient{
 					tokensClient: {tokenMsgDelete},
 				}),
 				user:    rights.TokensName,
@@ -432,7 +449,7 @@ func silencedCertUser(t *testing.T, user string) map[string]string {
 	t.Helper()
 	mapped := newMappedNATS(t)
 	tokens := natsjstest.MappedUsers(rightstest.MappedUser(rights.TokensName))
-	url := mapped.Start(t, clientVerified, mappedUsers, tokens, natsjstest.UserInfoDeniedFor(user))
+	url := mapped.Start(t, clientVerified, rightstest.MappedRoles, tokens, natsjstest.UserInfoDeniedFor(user))
 	return mapped.values(t, credsValues(t, url, user, nil), user, mapped.Client(t, user))
 }
 
@@ -563,7 +580,7 @@ func stopAfter(
 
 func silencedTokensProbe(t *testing.T) map[string]string {
 	t.Helper()
-	url := silencedProbes(t, startNATS(t, singleNATSNode).URLs()[0]).URL()
+	url := rightstest.SilencedProbes(t, startNATS(t, singleNATSNode).URLs()[0]).URL()
 	return credsValues(t, url, rights.TokensName, nil)
 }
 

@@ -1,6 +1,8 @@
 package netaddr_test
 
 import (
+	"errors"
+	"net"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -56,5 +58,63 @@ func TestLoopbackLiteralAcceptsOnlyLoopbackIPLiterals(t *testing.T) {
 				t.Errorf("mismatch (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+func TestValidateAcceptsOnlyAHostAndAPortInRange(t *testing.T) {
+	tests := []struct {
+		name    string
+		address string
+		wantErr error
+	}{
+		{
+			name:    "a host with the lowest port",
+			address: "collector:1",
+		},
+		{
+			name:    "a host with the highest port",
+			address: "collector:65535",
+		},
+		{
+			name:    "whitespace inside the address",
+			address: "collector :4317",
+			wantErr: netaddr.ErrWhitespace,
+		},
+		{
+			name:    "no host before the port",
+			address: ":4317",
+			wantErr: netaddr.ErrEmptyHost,
+		},
+		{
+			name:    "port zero",
+			address: "collector:0",
+			wantErr: netaddr.ErrPort,
+		},
+		{
+			name:    "a port past the highest",
+			address: "collector:65536",
+			wantErr: netaddr.ErrPort,
+		},
+		{
+			name:    "a port that is not a number",
+			address: "collector:otlp",
+			wantErr: netaddr.ErrPort,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := netaddr.Validate(tt.address)
+			if !errors.Is(err, tt.wantErr) {
+				t.Errorf("Validate(%q) = %v, want %v", tt.address, err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestValidateRefusesAnAddressWithoutAPortAsAnAddressError(t *testing.T) {
+	err := netaddr.Validate("collector")
+
+	if _, ok := errors.AsType[*net.AddrError](err); !ok {
+		t.Errorf("Validate(\"collector\") = %v, want a *net.AddrError", err)
 	}
 }

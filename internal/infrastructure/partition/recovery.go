@@ -11,8 +11,6 @@ import (
 )
 
 const (
-	EnvRecovery = "CHECKPOINT_RECOVERY"
-
 	recoveryDiscard   = "discard"
 	recoveryNone      = "none"
 	recoverySeparator = ":"
@@ -79,9 +77,9 @@ func recoveredCheckpoint(target processing.DiscardTarget) string {
 	return recoveryNone + firstSeqSeparator + strconv.FormatUint(target.FirstSeq, decimalBase)
 }
 
-func recoveryHint(target *processing.DiscardTarget) string {
+func recoveryHint(recoveryEnv string, target *processing.DiscardTarget) string {
 	if target == nil {
 		return ""
 	}
-	return EnvRecovery + "=" + formatRecovery(*target)
+	return recoveryEnv + "=" + formatRecovery(*target)
 }

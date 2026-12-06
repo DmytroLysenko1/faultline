@@ -40,10 +40,12 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease/leasetest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
@@ -88,7 +90,6 @@ const (
 	headersEnd          = "\r\n\r\n"
 	chunkSubjectFormat  = "$O.%s.C."
 	purgeSubjectPrefix  = "$JS.API.STREAM.PURGE."
-	writeProbeConsumer  = ".zz-probe/absent"
 	createSubjectPrefix = "$JS.API.CONSUMER.CREATE."
 	directGetPrefix     = "$JS.API.DIRECT.GET."
 	streamGetPrefix     = "$JS.API.STREAM.MSG.GET."
@@ -326,7 +327,8 @@ func expectedCounts() countsView {
 
 func (w *killWorld) write(t *testing.T, batches [][]span.Span) {
 	t.Helper()
-	publisher, err := dialTest(t, w.cluster.URLs()...).Publisher(w.topology(t))
+	options := rightstest.ConnOptions(t, rights.ProvisionerName, w.cluster.URLs()...)
+	publisher, err := natsunittest.Dial(t, options).Publisher(w.topology(t))
 	if err != nil {
 		t.Fatalf("publisher: %v", err)
 	}
@@ -504,22 +506,14 @@ func (l *processorLife) resumedOnce(t *testing.T, life string) {
 	}
 }
 
-func (w *killWorld) leases(t *testing.T) jetstream.KeyValue {
-	t.Helper()
-	kv, err := natsjstest.JetStream(t, w.cluster.URLs()[0]).KeyValue(t.Context(), lease.Bucket)
-	if err != nil {
-		t.Fatalf("lease bucket: %v", err)
-	}
-	return kv
-}
-
 func (w *killWorld) expireLease(t *testing.T) {
 	t.Helper()
 	if os.Getenv(killTTLVariable) != "" {
 		t.Logf("%s: the next life waits for the lease to expire", killTTLVariable)
 		return
 	}
-	if err := w.leases(t).Delete(t.Context(), leaseKeyP0); err != nil {
+	leases := leasetest.Bucket(t, natsjstest.JetStream(t, w.cluster.URLs()[0]))
+	if err := leases.Delete(t.Context(), leasetest.FirstPartitionKey); err != nil {
 		t.Fatalf("delete the lease key: %v", err)
 	}
 }
@@ -1065,13 +1059,13 @@ func TestALeaseLostWhileServingStopsWithoutRelease(t *testing.T) {
 	world.write(t, killRecords(t).phases[0])
 	life := world.start(t)
 	life.reach(t, "first checkpoint", world.committed(t))
-	leases := world.leases(t)
-	watcher, err := leases.Watch(t.Context(), leaseKeyP0, jetstream.UpdatesOnly())
+	leases := leasetest.Bucket(t, natsjstest.JetStream(t, world.cluster.URLs()[0]))
+	watcher, err := leases.Watch(t.Context(), leasetest.FirstPartitionKey, jetstream.UpdatesOnly())
 	if err != nil {
 		t.Fatalf("watch the lease key: %v", err)
 	}
 	defer stopWatching(t, watcher)
-	if _, err := leases.Put(t.Context(), leaseKeyP0, []byte(killIntruder)); err != nil {
+	if _, err := leases.Put(t.Context(), leasetest.FirstPartitionKey, []byte(killIntruder)); err != nil {
 		t.Fatalf("take the lease key: %v", err)
 	}
 

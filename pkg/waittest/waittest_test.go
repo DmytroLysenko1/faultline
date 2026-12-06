@@ -2,7 +2,6 @@ package waittest_test
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -21,18 +20,6 @@ const (
 )
 
 var errNotYet = errors.New("the stream has no leader yet")
-
-type fatalTB struct {
-	testing.TB
-	report string
-}
-
-func (f *fatalTB) Helper() {}
-
-func (f *fatalTB) Fatalf(format string, args ...any) {
-	f.report = fmt.Sprintf(format, args...)
-	panic(f)
-}
 
 func TestEventuallyReturnsAtTheFirstPollAfterTheConditionHolds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -61,7 +48,7 @@ func TestEventuallyEveryAsksOncePerItsOwnPoll(t *testing.T) {
 func TestSettleFailsAtTheDeadlineNamingTheLastError(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
-		recorder := &fatalTB{
+		recorder := &waittest.FatalRecorder{
 			TB: t,
 		}
 		stopped := failWithin(recorder, func() error {
@@ -73,9 +60,9 @@ func TestSettleFailsAtTheDeadlineNamingTheLastError(t *testing.T) {
 			giveUpAfter,
 			true,
 		}, []any{
-			recorder.report,
+			recorder.Failure,
 			time.Since(start),
-			stopped == recorder,
+			stopped,
 		})
 	})
 }
@@ -83,7 +70,7 @@ func TestSettleFailsAtTheDeadlineNamingTheLastError(t *testing.T) {
 func TestEventuallyLoggedFailsAtTheDeadlineWithTheLogs(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
-		recorder := &fatalTB{
+		recorder := &waittest.FatalRecorder{
 			TB: t,
 		}
 		stopped := failLogged(recorder)
@@ -93,31 +80,27 @@ func TestEventuallyLoggedFailsAtTheDeadlineWithTheLogs(t *testing.T) {
 			waittest.Within,
 			true,
 		}, []any{
-			recorder.report,
+			recorder.Failure,
 			time.Since(start),
-			stopped == recorder,
+			stopped,
 		})
 	})
 }
 
-func failLogged(recorder *fatalTB) (stopped any) {
-	defer func() {
-		stopped = recover()
-	}()
+func failLogged(recorder *waittest.FatalRecorder) bool {
 	var logs strings.Builder
 	logs.WriteString(loggedLine)
-	waittest.EventuallyLogged(recorder, "all serving", func() bool {
-		return false
-	}, &logs)
-	return nil
+	return recorder.Stopped(func() {
+		waittest.EventuallyLogged(recorder, "all serving", func() bool {
+			return false
+		}, &logs)
+	})
 }
 
-func failWithin(recorder *fatalTB, check func() error) (stopped any) {
-	defer func() {
-		stopped = recover()
-	}()
-	waittest.Settle(recorder, "the leader", giveUpAfter, check)
-	return nil
+func failWithin(recorder *waittest.FatalRecorder, check func() error) bool {
+	return recorder.Stopped(func() {
+		waittest.Settle(recorder, "the leader", giveUpAfter, check)
+	})
 }
 
 func TestAPollThatIsNotPositiveFailsBeforeAnyCheck(t *testing.T) {
@@ -139,7 +122,7 @@ func TestAPollThatIsNotPositiveFailsBeforeAnyCheck(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			recorder := &fatalTB{
+			recorder := &waittest.FatalRecorder{
 				TB: t,
 			}
 			checks := 0
@@ -149,18 +132,16 @@ func TestAPollThatIsNotPositiveFailsBeforeAnyCheck(t *testing.T) {
 			})
 
 			difftest.Assert(t, "failure, no check, stopped", []any{tt.want, 0, true}, []any{
-				recorder.report,
+				recorder.Failure,
 				checks,
-				stopped == recorder,
+				stopped,
 			})
 		})
 	}
 }
 
-func settleEvery(recorder *fatalTB, poll time.Duration, check func() error) (stopped any) {
-	defer func() {
-		stopped = recover()
-	}()
-	waittest.SettleEvery(recorder, "the leader", giveUpAfter, poll, check)
-	return nil
+func settleEvery(recorder *waittest.FatalRecorder, poll time.Duration, check func() error) bool {
+	return recorder.Stopped(func() {
+		waittest.SettleEvery(recorder, "the leader", giveUpAfter, poll, check)
+	})
 }
