@@ -50,6 +50,7 @@ func startJournal(tb testing.TB, topology natsjs.Topology) *liveJournal {
 	cluster := natsjstest.Start(tb, threeNodes)
 	conn, err := natsjs.Dial(tb.Context(), natsunittest.Settings(tb, &natsjs.ConnOptions{
 		URLs:           cluster.URLs(),
+		CredsFile:      natsjstest.WriteCreds(tb),
 		Name:           "faultline-journal-test",
 		ConnectTimeout: connectTimeout,
 		Clock:          clock.System{},

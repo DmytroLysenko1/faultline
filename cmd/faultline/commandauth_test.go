@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"fmt"
 	"maps"
 	"strings"
@@ -17,7 +16,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensrun"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
@@ -616,18 +614,12 @@ func stoppedTokens(t *testing.T, values func(*testing.T, context.CancelFunc) map
 		marker:  stopOn,
 		stop:    cancel,
 	}
-	request, err := parseTokens(current, clock.System{})
+	admin, request, err := parseTokens(current, clock.System{})
 	if err != nil {
 		t.Fatalf("parseTokens: %v", err)
 	}
 
-	code, refusal := tokensrun.Run(ctx, &request, &tokensrun.Config{
-		Stdout: current.Stdout,
-		Stderr: current.Stderr,
-		Clock:  clock.System{},
-		Random: rand.Reader,
-	})
-	exit := exitWith(current.Stderr, code, refusal)
+	exit := runTokens(ctx, current, admin, &request)
 
 	return commandOutcome{
 		Code:   exit,

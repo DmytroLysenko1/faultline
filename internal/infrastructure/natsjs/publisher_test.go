@@ -192,7 +192,7 @@ func sealTheStream(t *testing.T, cluster *natsjstest.Cluster, conn *natsjs.Conn,
 
 func publishAfterClose(t *testing.T, cluster *natsjstest.Cluster, _ *natsjs.Conn, topology natsjs.Topology) error {
 	t.Helper()
-	conn, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, optionsFor(cluster.URLs())))
+	conn, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, optionsFor(t, cluster.URLs())))
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}

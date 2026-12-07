@@ -1,4 +1,4 @@
-package tokensrun
+package tokenscli
 
 import (
 	"context"
@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 )
 
@@ -184,17 +183,9 @@ func (o *output) list(grants []credential.Grant) error {
 	return nil
 }
 
-func (o *output) note(format string, args ...any) error {
-	if _, err := fmt.Fprintf(o.config.Stderr, format+"\n", args...); err != nil {
+func (o *output) note(text string) error {
+	if _, err := fmt.Fprintln(o.config.Stderr, text); err != nil {
 		return fmt.Errorf("write to stderr: %w", err)
 	}
 	return nil
-}
-
-func (o *output) adminDeps() tokens.AdminDeps {
-	return tokens.AdminDeps{
-		Output: o,
-		Random: o.config.Random,
-		Clock:  o.config.Clock,
-	}
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 )
 
@@ -271,7 +272,7 @@ func startAndStop(t *testing.T, args stopArgs) stopRun {
 		want: stopWant{
 			Events:  rig.events.List(),
 			Waits:   waits.List(),
-			Err:     errorText(stopErr),
+			Err:     difftest.ErrText(stopErr),
 			Elapsed: elapsed,
 		},
 	}
@@ -283,13 +284,6 @@ func stopContext(t *testing.T, deadline time.Duration) (context.Context, context
 		return context.WithCancel(t.Context())
 	}
 	return context.WithTimeout(t.Context(), deadline)
-}
-
-func errorText(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
 }
 
 func TestAStopClosesTheFeedDrainsThePipelineClosesTheStoreAndReleasesTheLeaseInOrder(t *testing.T) {

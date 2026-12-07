@@ -11,6 +11,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsexit"
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 )
 
@@ -198,13 +199,10 @@ func ownedRules() []rolestack.Rule {
 }
 
 func refusalText(refusal, cause error) string {
-	if refusal == nil {
-		return ""
-	}
-	if !errors.Is(refusal, cause) {
+	if refusal != nil && !errors.Is(refusal, cause) {
 		return "refusal lost its cause: " + refusal.Error()
 	}
-	return refusal.Error()
+	return difftest.ErrText(refusal)
 }
 
 func loggedEvent(t *testing.T, logs *logtest.Buffer) string {

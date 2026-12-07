@@ -19,13 +19,8 @@ const (
 	keptSeparator = ", "
 )
 
-type adminOutput interface {
-	Announce(ctx context.Context, id credential.ID, tenant string) error
-	Show(ctx context.Context, token credential.IngestToken) error
-}
-
 type AdminDeps struct {
-	Output adminOutput
+	Output tokenadmin.Output
 	Random io.Reader
 	Clock  clock
 }

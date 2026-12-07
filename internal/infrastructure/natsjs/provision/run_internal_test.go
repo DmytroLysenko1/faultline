@@ -90,7 +90,7 @@ func provisionOnce(t *testing.T, config *Config) provisioned {
 	code, refusal := Run(t.Context(), config)
 	return provisioned{
 		Code:    code,
-		Refusal: textOf(refusal),
+		Refusal: difftest.ErrText(refusal),
 	}
 }
 

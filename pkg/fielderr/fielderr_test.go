@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
 )
@@ -274,13 +275,6 @@ func (r *rendering) Render(func(name fielderr.Name) fielderr.Name) string {
 	return r.err.Error()
 }
 
-func messageOf(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
-}
-
 func TestOneOfTwoFieldsSetAloneRequiresTheOther(t *testing.T) {
 	type args struct {
 		caFile   string
@@ -326,7 +320,7 @@ func TestOneOfTwoFieldsSetAloneRequiresTheOther(t *testing.T) {
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
-			if diff := cmp.Diff(tt.want, messageOf(err)); diff != "" {
+			if diff := cmp.Diff(tt.want, difftest.ErrText(err)); diff != "" {
 				t.Errorf("message mismatch (-want +got):\n%s", diff)
 			}
 		})

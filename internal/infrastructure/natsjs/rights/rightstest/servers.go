@@ -69,9 +69,6 @@ func Certified(tb testing.TB, options *natsjs.ConnOptions, mapped *natsjstest.Ma
 	certified.TLSCAFile = mapped.Authority.CAFile
 	certified.TLSCertFile = client.CertFile
 	certified.TLSKeyFile = client.KeyFile
-	certified.Identity = natsjs.Identity{
-		CertificateNames: natsjs.CertificateNames(natsjstest.Leaf(tb, client)),
-	}
 	return &certified
 }
 

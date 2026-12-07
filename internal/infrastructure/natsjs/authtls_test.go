@@ -177,11 +177,10 @@ func (a *authTLS) start(t *testing.T, issued tlstest.Issued, verify bool,
 }
 
 func (a *authTLS) options(urls ...string) *natsjs.ConnOptions {
-	options := optionsFor(urls)
+	options := unidentifiedOptionsFor(urls)
 	options.TLSCAFile = a.authority.CAFile
 	options.TLSCertFile = a.role.CertFile
 	options.TLSKeyFile = a.role.KeyFile
-	options.Identity = a.identity
 	return options
 }
 
@@ -694,7 +693,7 @@ func TestEveryReachedNodeIsDialledWithoutIdentityOnce(t *testing.T) {
 func TestARefusedCheckedDialLeavesNoConnectionOpen(t *testing.T) {
 	cluster := natsjstest.Start(t, singleNode)
 
-	settings := natsunittest.Settings(t, optionsFor(cluster.URLs()))
+	settings := natsunittest.Settings(t, optionsFor(t, cluster.URLs()))
 	_, err := natsjs.DialChecked(t.Context(), settings, func(natsjs.ProbeScope) []natsjs.ProbeTarget {
 		return nil
 	})

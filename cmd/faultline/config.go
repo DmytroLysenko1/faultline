@@ -177,7 +177,6 @@ func loadGraph(lookup lookupFunc) (graphConfig, error) {
 		APIResponseBudget: responseBudget(reader),
 		IdleAfter:         idleAfter(reader),
 	}
-	reader.fields(cfg.Validate())
 	return cfg, errors.Join(reader.errs...)
 }
 
@@ -199,12 +198,6 @@ func responseBudget(reader *envReader) int64 {
 
 func idleAfter(reader *envReader) time.Duration {
 	return reader.duration(envIdleAdvanceAfter, defaultIdleAdvanceAfter, minIdleAdvanceAfter, maxIdleAdvanceAfter)
-}
-
-func (cfg *graphConfig) Validate() error {
-	limits := &cfg.Topology
-	budget := graphservice.ValidateResponseBudget(cfg.APIResponseBudget, limits.MaxNodes, limits.MaxEdges)
-	return errors.Join(partition.ValidateGraph(limits, cfg.IdleAfter), budget)
 }
 
 func fieldEnv() fieldNames {

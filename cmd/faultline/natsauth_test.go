@@ -1,18 +1,13 @@
 package main
 
 import (
-	"crypto/tls"
-	"crypto/x509"
-	"crypto/x509/pkix"
 	"strings"
 	"testing"
 
-	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats-server/v2/server"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
@@ -166,61 +161,6 @@ func localhostURLOf(t *testing.T, raw string) string {
 		t.Fatalf("no port in %s", raw)
 	}
 	return "tls://localhost:" + port
-}
-
-func TestTheIdentityIsTheCertificateOnlyWithoutCreds(t *testing.T) {
-	role := tlstest.NewAuthority(t).IssueFor(t, tlstest.Request{
-		Subject: pkix.Name{
-			CommonName: "processor",
-		},
-		Usage: x509.ExtKeyUsageClientAuth,
-	})
-	pair, err := tls.LoadX509KeyPair(role.CertFile, role.KeyFile)
-	if err != nil {
-		t.Fatalf("load %s: %v", role.CertFile, err)
-	}
-	type args struct {
-		credsFile   string
-		certificate *tls.Certificate
-	}
-	tests := []struct {
-		name    string
-		args    args
-		want    natsjs.Identity
-		wantErr error
-	}{
-		{
-			name: "creds alone",
-			args: args{
-				credsFile: "role.creds",
-			},
-		},
-		{
-			name: "creds beside a client certificate",
-			args: args{
-				credsFile:   "role.creds",
-				certificate: &pair,
-			},
-		},
-		{
-			name: "a client certificate alone",
-			args: args{
-				certificate: &pair,
-			},
-			want: natsjs.Identity{
-				CertificateNames: []string{natsjstest.SubjectName(rights.ProcessorName)},
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := identityOf(tt.args.credsFile, tt.args.certificate)
-
-			if diff := cmp.Diff(tt.want, got); diff != "" {
-				t.Errorf("identity (-want +got):\n%s", diff)
-			}
-		})
-	}
 }
 
 func TestProvisionBelowTheRecordLimitIsAConfigError(t *testing.T) {

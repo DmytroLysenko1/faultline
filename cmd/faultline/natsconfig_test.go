@@ -479,7 +479,7 @@ func commandLoaders() []commandLoader {
 			name: commandTokens,
 			load: func(current *process) error {
 				current.Args = []string{commandTokens, actionList}
-				_, err := parseTokens(current, clock.System{})
+				_, _, err := parseTokens(current, clock.System{})
 				return err
 			},
 		},
@@ -499,6 +499,8 @@ func unidentifiedEnvironment(t *testing.T, extra map[string]string) map[string]s
 	maps.Copy(values, extra)
 	return values
 }
+
+const noNATSIdentity = envNATSCredsFile + ": required, or set " + envNATSTLSCertFile + " and " + envNATSTLSKeyFile
 
 func TestEveryCommandExitsTwoWithoutANATSIdentity(t *testing.T) {
 	tests := []struct {
@@ -530,8 +532,8 @@ func TestEveryCommandExitsTwoWithoutANATSIdentity(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			values := unidentifiedEnvironment(t, nil)
-			if _, err := loadNATS(environment(values), podHostname, clock.System{}); !errors.Is(err, errNoNATSIdentity) {
-				t.Fatalf("loadNATS = %v, want %v before realMain starts a stack", err, errNoNATSIdentity)
+			if _, err := loadNATS(environment(values), podHostname, clock.System{}); !errors.Is(err, natsjs.ErrNoIdentity) {
+				t.Fatalf("loadNATS = %v, want %v before realMain starts a stack", err, natsjs.ErrNoIdentity)
 			}
 			var stderr bytes.Buffer
 			stdout := capturedStdout(t)
@@ -548,7 +550,7 @@ func TestEveryCommandExitsTwoWithoutANATSIdentity(t *testing.T) {
 
 			difftest.Assert(t, "refusal", tokensRun{
 				Code:   exitConfig,
-				Stderr: envNATSCredsFile + " or " + envNATSTLSCertFile + " with " + envNATSTLSKeyFile + ": required\n",
+				Stderr: noNATSIdentity + "\n",
 			}, tokensRun{
 				Code:   code,
 				Stdout: contentsOf(t, stdout.Name()),
@@ -569,7 +571,7 @@ func TestTheNATSIdentityIsCredsOrAClientCertificate(t *testing.T) {
 			args: func(*testing.T) map[string]string {
 				return map[string]string{}
 			},
-			wantErr: errNoNATSIdentity,
+			wantErr: natsjs.ErrNoIdentity,
 		},
 		{
 			name: "creds alone",
@@ -735,12 +737,12 @@ func TestTheTokensCommandNeedsNoPrefixes(t *testing.T) {
 
 	commandClock := clocktest.NewManual(time.Unix(0, 0))
 
-	request, err := parseTokens(current, commandClock)
+	admin, _, err := parseTokens(current, commandClock)
 
 	if err != nil {
 		t.Fatalf("parseTokens = %v, want no prefix required", err)
 	}
-	if request.NATS == (natsjs.ConnSettings{}) {
+	if admin.NATS == (natsjs.ConnSettings{}) {
 		t.Error("parseTokens built no NATS settings")
 	}
 }

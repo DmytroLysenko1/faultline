@@ -7,17 +7,23 @@ import (
 	"os"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/tokenscli"
 )
 
 const (
 	commandAll  = "all"
-	usage       = "usage: faultline all | ingester | processor | provision | tokens init|issue|revoke|list | idle"
+	usageHead   = "usage: faultline all | ingester | processor | provision | "
+	usageTail   = " | idle"
 	exitOK      = int(rolestack.ExitOK)
 	exitFailure = int(rolestack.ExitFailure)
 	exitConfig  = int(rolestack.ExitConfig)
 )
 
-var errUsage = errors.New(usage)
+var errUsage = errors.New(usage())
+
+func usage() string {
+	return usageHead + commandTokens + " " + tokenscli.ActionNames() + usageTail
+}
 
 type process struct {
 	Args           []string

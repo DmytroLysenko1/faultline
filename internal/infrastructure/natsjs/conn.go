@@ -324,7 +324,7 @@ func serveTimeout(ctx context.Context, options *settled) (time.Duration, error) 
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	left, bounded := ctxtime.Remaining(ctx, options.Clock.Now())
+	left, bounded := ctxtime.Remaining(ctx, options.Clock)
 	if !bounded {
 		return options.ConnectTimeout, nil
 	}

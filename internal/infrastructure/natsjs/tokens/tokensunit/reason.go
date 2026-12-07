@@ -2,6 +2,7 @@ package tokensunit
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/streamwait"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
@@ -41,10 +42,12 @@ func waitReasonOf(err error) (string, bool) {
 	if !tokens.WaitsFor(err) {
 		return "", false
 	}
-	for _, rule := range waitRules() {
-		if errors.Is(err, rule.target) {
-			return string(rule.reason), true
-		}
+	rules := waitRules()
+	matched := slices.IndexFunc(rules, func(rule waitRule) bool {
+		return errors.Is(err, rule.target)
+	})
+	if matched < 0 {
+		return streamwait.ReasonJetStreamUnavailable, true
 	}
-	return streamwait.ReasonJetStreamUnavailable, true
+	return string(rules[matched].reason), true
 }

@@ -1,4 +1,4 @@
-package tokensrun_test
+package tokenscli_test
 
 import (
 	"errors"
@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensrun"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/tokenscli"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 )
 
@@ -18,9 +18,9 @@ const usagePrefix = "usage: faultline tokens"
 func TestARequestNotParsedIsAUsageErrorBeforeAnyOutputOrDial(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "token")
 
-	code, err := tokensrun.Run(t.Context(), &tokensrun.Request{
+	code, err := tokenscli.Run(t.Context(), &tokenscli.Request{
 		File: path,
-	}, &tokensrun.Config{})
+	}, &tokenscli.Config{})
 
 	_, statErr := os.Stat(path)
 	difftest.Assert(t, "code, usage error and no token file", []any{rolestack.ExitConfig, true, true}, []any{

@@ -1,2 +1,2 @@
-internal/infrastructure/natsjs/tokens/tokensrun/output.go showOnStdout
+internal/interfaces/tokenscli/output.go showOnStdout
 internal/interfaces/httpstop/httpstop.go finishedWithin

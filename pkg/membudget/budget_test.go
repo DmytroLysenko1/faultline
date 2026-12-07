@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
 )
@@ -145,18 +146,11 @@ func TestAnOverBudgetCheckTellsTheOperatorWhatTookTheMemory(t *testing.T) {
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Check = %v, want %v", err, tt.wantErr)
 			}
-			if diff := cmp.Diff(tt.want, messageOf(err)); diff != "" {
+			if diff := cmp.Diff(tt.want, difftest.ErrText(err)); diff != "" {
 				t.Errorf("operator message (-want +got):\n%s", diff)
 			}
 		})
 	}
-}
-
-func messageOf(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
 }
 
 func TestTheCgroupLimitIsReadFromTheCgroupV2MemoryMaxFile(t *testing.T) {
@@ -169,13 +163,13 @@ func TestTheCgroupLimitIsReadFromTheCgroupV2MemoryMaxFile(t *testing.T) {
 	want := read{
 		Content: content,
 		Missing: errors.Is(err, fs.ErrNotExist),
-		Message: messageOf(err),
+		Message: difftest.ErrText(err),
 	}
 	content, err = membudget.ReadCgroupMemoryMax()
 	got := read{
 		Content: content,
 		Missing: errors.Is(err, fs.ErrNotExist),
-		Message: messageOf(err),
+		Message: difftest.ErrText(err),
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("cgroup read (-want +got):\n%s", diff)

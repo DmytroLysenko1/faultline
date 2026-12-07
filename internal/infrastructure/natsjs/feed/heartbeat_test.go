@@ -87,6 +87,7 @@ func dialAt(t *testing.T, url string) *natsjs.Conn {
 	t.Helper()
 	conn := natsunittest.Dial(t, &natsjs.ConnOptions{
 		URLs:           []string{url},
+		CredsFile:      natsjstest.WriteCreds(t),
 		Name:           t.Name(),
 		ConnectTimeout: connectTimeout,
 		Clock:          clock.System{},

@@ -1,4 +1,4 @@
-package tokensrun
+package tokenscli
 
 import (
 	"bytes"
@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensrun/tokensruntest"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/tokenscli/tokensclitest"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 )
 
@@ -50,14 +50,14 @@ func TestASignalEndsAStalledShowAndLeavesStdoutBlocking(t *testing.T) {
 	}{
 		{
 			name: "a pipe",
-			args: tokensruntest.PipeDescriptors,
+			args: tokensclitest.PipeDescriptors,
 			want: stalledShow{
 				Canceled: true,
 			},
 		},
 		{
 			name: "a socket",
-			args: tokensruntest.SocketDescriptors,
+			args: tokensclitest.SocketDescriptors,
 			want: stalledShow{
 				Canceled: true,
 			},
@@ -65,10 +65,10 @@ func TestASignalEndsAStalledShowAndLeavesStdoutBlocking(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			output := tokensruntest.StalledOutput(t, tt.args)
+			output := tokensclitest.StalledOutput(t, tt.args)
 			ctx, cancel := context.WithCancel(t.Context())
 			token := shownTestToken(t)
-			stdout := &tokensruntest.EnteredWriter{
+			stdout := &tokensclitest.EnteredWriter{
 				Writer:  output.Stdout,
 				Entered: make(chan struct{}),
 			}
@@ -78,7 +78,7 @@ func TestASignalEndsAStalledShowAndLeavesStdoutBlocking(t *testing.T) {
 			}()
 
 			<-stdout.Entered
-			during := tokensruntest.Nonblocking(t, output.Writer)
+			during := tokensclitest.Nonblocking(t, output.Writer)
 			cancel()
 
 			difftest.Assert(t, "the show and the stdout description", tt.want, stalledShow{
@@ -89,26 +89,26 @@ func TestASignalEndsAStalledShowAndLeavesStdoutBlocking(t *testing.T) {
 	}
 }
 
-func awaitShow(t *testing.T, output *tokensruntest.StalledStdout, shown <-chan error) error {
+func awaitShow(t *testing.T, output *tokensclitest.StalledStdout, shown <-chan error) error {
 	t.Helper()
 	select {
 	case err := <-shown:
 		return err
-	case <-time.After(tokensruntest.CommandExitLimit):
+	case <-time.After(tokensclitest.CommandExitLimit):
 		closeErr := output.CloseReader()
-		limit := tokensruntest.CommandExitLimit
+		limit := tokensclitest.CommandExitLimit
 		t.Fatalf("the show kept writing %s after the signal: %v; close the reader: %v", limit, <-shown, closeErr)
 	}
 	return nil
 }
 
 func TestAShownTokenLeavesTheStdoutDescriptionBlocking(t *testing.T) {
-	descriptors, err := tokensruntest.PipeDescriptors()
+	descriptors, err := tokensclitest.PipeDescriptors()
 	if err != nil {
 		t.Fatalf("Pipe: %v", err)
 	}
-	reader := tokensruntest.DescriptorFile(t, descriptors[0], "reader")
-	writer := tokensruntest.DescriptorFile(t, descriptors[1], "stdout")
+	reader := tokensclitest.DescriptorFile(t, descriptors[0], "reader")
+	writer := tokensclitest.DescriptorFile(t, descriptors[1], "stdout")
 	piped := make(chan []byte, 1)
 	go func() {
 		read, err := io.ReadAll(reader)
@@ -119,7 +119,7 @@ func TestAShownTokenLeavesTheStdoutDescriptionBlocking(t *testing.T) {
 	}()
 
 	showErr := showOnStdout(t.Context(), writer, shownTestToken(t))
-	after := tokensruntest.Nonblocking(t, descriptors[1])
+	after := tokensclitest.Nonblocking(t, descriptors[1])
 	if err := writer.Close(); err != nil {
 		t.Fatalf("close writer: %v", err)
 	}

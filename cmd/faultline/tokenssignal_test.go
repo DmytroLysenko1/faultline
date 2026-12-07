@@ -14,6 +14,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensrun/tokensruntest"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/tokenscli/tokensclitest"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
@@ -65,12 +66,12 @@ func (c *issueChild) exit(t *testing.T, url string) issueExit {
 	select {
 	case waitErr := <-c.exited:
 		t.Logf("wait: %v", waitErr)
-	case <-time.After(tokensruntest.CommandExitLimit):
+	case <-time.After(tokensclitest.CommandExitLimit):
 		if err := c.command.Process.Kill(); err != nil {
 			t.Errorf("kill: %v", err)
 		}
 		t.Logf("wait after the kill: %v", <-c.exited)
-		t.Fatalf("the command kept running %s after its signal; stderr %s", tokensruntest.CommandExitLimit, c.stderr.String())
+		t.Fatalf("the command kept running %s after its signal; stderr %s", tokensclitest.CommandExitLimit, c.stderr.String())
 	}
 	status, _ := c.command.ProcessState.Sys().(syscall.WaitStatus)
 	stderr := c.stderr.String()

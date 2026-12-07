@@ -1,4 +1,4 @@
-package tokensruntest
+package tokensclitest
 
 import (
 	"errors"

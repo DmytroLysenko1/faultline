@@ -304,7 +304,7 @@ func roomFor(ctx context.Context, settleClock clock, first bool) bool {
 }
 
 func roomAfter(ctx context.Context, settleClock clock, wait time.Duration) bool {
-	left, bounded := ctxtime.Remaining(ctx, settleClock.Now())
+	left, bounded := ctxtime.Remaining(ctx, settleClock)
 	return bounded && left >= wait+writeAttempt-scheduleSlack
 }
 

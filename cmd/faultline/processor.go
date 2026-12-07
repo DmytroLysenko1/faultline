@@ -137,14 +137,16 @@ func processorStack(setup *processorSetup, life *rolestack.Lifecycle, logger *sl
 	if err != nil {
 		return nil, err
 	}
-	processor, err := partition.ObservedLayer(partitionConfig(&setup.Partition, setup.Clock, logger), conns, graph, life)
-	if err != nil {
-		return nil, err
-	}
 	ready := role.Readiness()
+	partitionOptions := partitionConfig(&setup.Partition, setup.Clock, logger)
+	processor, processorErr := partition.ObservedLayer(partitionOptions, conns, graph, life)
+	api, apiErr := graphAPILayer(&setup.Config, &setup.Graph, tracer, graph, ready, "", setup.Clock, logger)
+	if err := errors.Join(processorErr, apiErr); err != nil {
+		return nil, fieldRefusal(err)
+	}
 	role.Layers = []rolestack.Layer{
 		tracing,
-		graphAPILayer(&setup.Config, setup.Graph.APIResponseBudget, tracer, graph, ready, "", setup.Clock, logger),
+		api,
 		conn,
 		role.StatsLayer(),
 		processor,
@@ -154,24 +156,26 @@ func processorStack(setup *processorSetup, life *rolestack.Lifecycle, logger *sl
 
 func graphAPILayer(
 	cfg *Config,
-	responseBudget int64,
+	limits *graphConfig,
 	tracer apiunit.TracerSource,
 	graph *memgraph.Store,
 	ready func() bool,
 	otlpProbe string,
 	clock rolestack.Clock,
 	logger *slog.Logger,
-) rolestack.Layer {
+) (rolestack.Layer, error) {
 	return apiunit.GraphLayer(&apiunit.Config{
 		Address:        cfg.APIAddr,
 		OTLPProbe:      otlpProbe,
-		ResponseBudget: responseBudget,
+		ResponseBudget: limits.APIResponseBudget,
 		Tracer:         tracer,
 		Logger:         logger,
 	}, &apiunit.Graph{
-		Service: graphservice.NewHandler(query.NewGetGraph(graph), logger),
-		Ready:   ready,
-		Clock:   clock,
+		Service:  graphservice.NewHandler(query.NewGetGraph(graph), logger),
+		Ready:    ready,
+		Clock:    clock,
+		MaxNodes: limits.Topology.MaxNodes,
+		MaxEdges: limits.Topology.MaxEdges,
 	})
 }
 

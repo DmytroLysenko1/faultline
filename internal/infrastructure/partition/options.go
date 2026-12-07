@@ -50,11 +50,7 @@ type Options struct {
 }
 
 func (cfg *Options) Validate() error {
-	return ValidateGraph(&cfg.Limits, cfg.IdleAfter)
-}
-
-func ValidateGraph(limits *topology.Limits, idleAfter time.Duration) error {
-	return errors.Join(limits.Validate(), validateIdleAfter(idleAfter, limits.EarlyFirePeriod))
+	return errors.Join(cfg.Limits.Validate(), validateIdleAfter(cfg.IdleAfter, cfg.Limits.EarlyFirePeriod))
 }
 
 func validateIdleAfter(idleAfter, earlyFirePeriod time.Duration) error {

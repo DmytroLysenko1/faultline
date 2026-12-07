@@ -1,4 +1,4 @@
-package tokensrun
+package tokenscli
 
 import (
 	"errors"
@@ -10,8 +10,6 @@ import (
 	"golang.org/x/term"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 )
 
 type actionName string
@@ -25,27 +23,30 @@ const (
 	flagTenant     = "tenant"
 	flagOutputFile = "output-file"
 	flagStdout     = "stdout"
-
-	usage = "usage: faultline tokens init | issue [--tenant <tenant>] (--output-file <path> | --stdout) | " +
-		"revoke <id> | list"
 )
 
 var (
-	errUsage      = errors.New(usage)
-	errTwoOutputs = errors.New("pass only one of --output-file and --stdout")
-	errNoOutput   = errors.New("stdout is not a terminal: pass --output-file <path> or --stdout")
+	errUsage      error = usageError{}
+	errTwoOutputs       = errors.New("pass only one of --output-file and --stdout")
+	errNoOutput         = errors.New("stdout is not a terminal: pass --output-file <path> or --stdout")
 )
 
+type usageError struct{}
+
+func (usageError) Error() string {
+	return usage()
+}
+
 type Env struct {
-	Replicas func() (int, error)
-	Tenant   func() (string, error)
-	NATS     func() (natsjs.ConnSettings, error)
-	Terminal *os.File
+	Replicas    func() (int, error)
+	Tenant      func() (string, error)
+	CheckTenant func(tenant string) error
+	Connection  func() error
+	Terminal    *os.File
 }
 
 type Request struct {
 	action   command
-	NATS     natsjs.ConnSettings
 	Replicas int
 	Tenant   string
 	File     string
@@ -56,15 +57,13 @@ func Parse(args []string, env *Env) (Request, error) {
 	if len(args) == 0 {
 		return Request{}, errUsage
 	}
-	command, known := actions()[actionName(args[0])]
+	command, known := lookup(actionName(args[0]))
 	if !known {
 		return Request{}, errUsage
 	}
 	request, err := command.parse(env, args[1:])
 	request.action = command
-	nats, natsErr := env.NATS()
-	request.NATS = nats
-	return request, errors.Join(err, natsErr)
+	return request, errors.Join(err, env.Connection())
 }
 
 func parsePlain(_ *Env, args []string) (Request, error) {
@@ -147,7 +146,7 @@ func issueTenant(env *Env, request *Request, flagged bool) error {
 		request.Tenant = tenant
 		return err
 	}
-	if err := record.ValidateTenant(request.Tenant); err != nil {
+	if err := env.CheckTenant(request.Tenant); err != nil {
 		return fmt.Errorf("--%s: %w", flagTenant, err)
 	}
 	return nil

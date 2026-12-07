@@ -1,6 +1,7 @@
 package natsjs
 
 import (
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -19,6 +20,8 @@ var (
 	ErrURLShape           = errors.New("must be nats://host:port or tls://host:port")
 	ErrURLUserinfo        = errors.New("carries credentials, keep them out of the url and")
 	ErrDuplicateURL       = errors.New("repeats an earlier url")
+	ErrNoIdentity         = errors.New("required, or")
+	ErrKeyPair            = errors.New("invalid key pair")
 )
 
 const (
@@ -53,7 +56,6 @@ type ConnOptions struct {
 	ConnectTimeout time.Duration
 	Clock          clock
 	InboxPrefix    string
-	Identity       Identity
 }
 
 type ConnSettings struct {
@@ -62,21 +64,54 @@ type ConnSettings struct {
 
 type settled struct {
 	ConnOptions
-	logger  *slog.Logger
-	reprobe chan<- *Link
+	Identity Identity
+	logger   *slog.Logger
+	reprobe  chan<- *Link
 }
 
 func NewConnSettings(options *ConnOptions) (ConnSettings, error) {
 	owned := *options
 	owned.URLs = slices.Clone(options.URLs)
-	if err := errors.Join(owned.checkWiring(), owned.checkURLs()); err != nil {
+	identity, identityErr := owned.identity()
+	if err := errors.Join(owned.checkWiring(), identityErr, owned.checkURLs()); err != nil {
 		return ConnSettings{}, err
 	}
 	return ConnSettings{
 		options: &settled{
 			ConnOptions: owned,
+			Identity:    identity,
 			logger:      slog.New(slog.DiscardHandler),
 		},
+	}, nil
+}
+
+func (o *ConnOptions) identity() (Identity, error) {
+	if o.CredsFile == "" && o.TLSCertFile == "" {
+		return Identity{}, &fielderr.Error{
+			Field:      FieldCredsFile,
+			Err:        ErrNoIdentity,
+			SetInstead: []fielderr.Name{FieldTLSCertFile, FieldTLSKeyFile},
+		}
+	}
+	if o.TLSCertFile == "" || o.TLSKeyFile == "" {
+		return Identity{}, nil
+	}
+	return o.certificateIdentity()
+}
+
+func (o *ConnOptions) certificateIdentity() (Identity, error) {
+	pair, err := tls.LoadX509KeyPair(o.TLSCertFile, o.TLSKeyFile)
+	if err != nil {
+		return Identity{}, &fielderr.Error{
+			Field: FieldTLSCertFile,
+			Err:   fmt.Errorf("%w: %w", ErrKeyPair, err),
+		}
+	}
+	if o.CredsFile != "" {
+		return Identity{}, nil
+	}
+	return Identity{
+		CertificateNames: CertificateNames(pair.Leaf),
 	}, nil
 }
 

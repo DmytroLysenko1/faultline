@@ -164,8 +164,9 @@ func authServer(t *testing.T) string {
 	return cluster.URLs()[0]
 }
 
-func quickOptions(urls ...string) *natsjs.ConnOptions {
-	options := optionsFor(urls)
+func quickOptions(tb testing.TB, urls ...string) *natsjs.ConnOptions {
+	tb.Helper()
+	options := optionsFor(tb, urls)
 	options.ConnectTimeout = shortConnect
 	return options
 }
@@ -203,7 +204,7 @@ func TestUnreachableClassifiesWhatDialMeets(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, quickOptions(tt.args(t))))
+			_, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, quickOptions(t, tt.args(t))))
 			if err == nil {
 				t.Fatal("Dial succeeded")
 			}
@@ -225,7 +226,7 @@ func TestUnreachableIsNotACanceledDial(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	_, err := natsjs.Dial(ctx, natsunittest.Settings(t, quickOptions(natsjstest.SilentEndpoint(t).URL)))
+	_, err := natsjs.Dial(ctx, natsunittest.Settings(t, quickOptions(t, natsjstest.SilentEndpoint(t).URL)))
 
 	if _, unreachable := natsjs.Unreachable(err); unreachable || !errors.Is(err, context.Canceled) {
 		t.Errorf("Dial on a canceled context = %v, unreachable %t; want the cancel, not a class", err, unreachable)

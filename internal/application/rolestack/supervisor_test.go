@@ -14,6 +14,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 )
 
@@ -348,7 +349,7 @@ func TestOutlivedReportsWhatWaitDidNotClaim(t *testing.T) {
 						t.Errorf("outlived = %v, want it to carry %v", err, target)
 					}
 				}
-				if diff := cmp.Diff(tt.Want.Text, errorText(err)); diff != "" {
+				if diff := cmp.Diff(tt.Want.Text, difftest.ErrText(err)); diff != "" {
 					t.Errorf("outlived text mismatch (-want +got):\n%s", diff)
 				}
 				if diff := cmp.Diff(tt.Want.Elapsed, got); diff != "" {
@@ -399,13 +400,6 @@ func claimAll(t *testing.T, sup *supervisor, claimed bool, names []string) {
 			t.Fatalf("wait(%s) found no exit", name)
 		}
 	}
-}
-
-func errorText(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
 }
 
 func TestATakenNameIsADuplicateExit(t *testing.T) {

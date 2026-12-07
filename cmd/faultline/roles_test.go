@@ -19,6 +19,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules"
@@ -126,7 +127,7 @@ func TestOTLPBeforeServingIsRefusedNotHung(t *testing.T) {
 	took := time.Since(began)
 
 	if err == nil {
-		closeQuietly(t, conn)
+		natsjstest.CloseQuietly(t, conn)
 		t.Fatal("the OTLP port accepted a connection before the ingester serves")
 	}
 	if !errors.Is(err, syscall.ECONNREFUSED) || took > refusedWithin {
@@ -139,13 +140,6 @@ func TestOTLPBeforeServingIsRefusedNotHung(t *testing.T) {
 	notify.Send()
 	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
 	difftest.Assert(t, "canceled stage", natsunit.StageAwaitStreams, logs.Event(t, rolestack.EventStartCanceled)["stage"])
-}
-
-func closeQuietly(t *testing.T, conn net.Conn) {
-	t.Helper()
-	if err := conn.Close(); err != nil {
-		t.Errorf("close: %v", err)
-	}
 }
 
 func TestEveryRoleFitsItsMemoryBudgetAtDefaults(t *testing.T) {
@@ -380,7 +374,7 @@ func TestARoleWiredWithoutWritesExitsAsAFailureNotAsAConfigError(t *testing.T) {
 			},
 			want: outcome{
 				Code:   exitConfig,
-				Stderr: errNoNATSIdentity.Error() + "\nNATS_INBOX_PREFIX: required\nTOKENS_API_PREFIX: required\n",
+				Stderr: noNATSIdentity + "\nNATS_INBOX_PREFIX: required\nTOKENS_API_PREFIX: required\n",
 			},
 		},
 	}

@@ -589,9 +589,9 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
-			_, err := loadVariables(t, tt.Args)
+			err := builtRole(processorEnvironment(t, tt.Args), processorRole())
 			if !errors.Is(err, tt.WantErr) {
-				t.Fatalf("loadVariables = %v, want %v", err, tt.WantErr)
+				t.Fatalf("the processor role refused with %v, want %v", err, tt.WantErr)
 			}
 			if diff := cmp.Diff(tt.Want, err.Error()); diff != "" {
 				t.Errorf("message (-want +got):\n%s", diff)
@@ -620,14 +620,14 @@ func TestLoadReportsEveryErrorAtOnce(t *testing.T) {
 }
 
 func TestLoadReportsEveryDomainRuleThatFails(t *testing.T) {
-	_, err := loadVariables(t, map[string]string{
+	err := builtRole(processorEnvironment(t, map[string]string{
 		envPairingTTL:        "30s",
 		envTombstoneTTL:      "20s",
 		envWindowSize:        "7s",
 		envSketchEntries:     "3000000",
 		envAPIResponseBudget: "128MiB",
 		envIdleAdvanceAfter:  "500ms",
-	})
+	}), processorRole())
 	want := []string{
 		"TOMBSTONE_TTL: 20s must not be below PAIRING_TTL (30s)",
 		"WINDOW_SIZE: 7s must divide 1h0m0s without a remainder",

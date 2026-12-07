@@ -142,9 +142,6 @@ func certificateWithoutUserInfo(t *testing.T, logger *slog.Logger) *Config {
 	options.TLSCAFile = mapped.Authority.CAFile
 	options.TLSCertFile = client.CertFile
 	options.TLSKeyFile = client.KeyFile
-	options.Identity = natsjs.Identity{
-		CertificateNames: natsjs.CertificateNames(natsjstest.Leaf(t, client)),
-	}
 	return &Config{
 		NATS:   natsunittest.Settings(t, options),
 		Logger: logger,

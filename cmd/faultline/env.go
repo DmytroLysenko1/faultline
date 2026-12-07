@@ -181,6 +181,15 @@ func (r *envReader) fields(err error) {
 	}
 }
 
+func fieldRefusal(err error) error {
+	reader := newEnvReader(nil)
+	reader.fields(err)
+	if len(reader.errs) == 0 {
+		return err
+	}
+	return asConfigError(errors.Join(reader.errs...))
+}
+
 func (r *envReader) failField(names fieldNames, invalid *fielderr.Error) {
 	name := names[invalid.Field]
 	if r.failed[name] || r.failed[names[invalid.Bound.Field]] {

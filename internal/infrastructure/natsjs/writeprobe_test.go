@@ -64,7 +64,7 @@ func startProber(t *testing.T, nodes int, denied ...string) *prober {
 		}
 	})
 	logs := &logtest.Buffer{}
-	options := optionsFor(userURLs(cluster, proberUser, proberPassword))
+	options := optionsFor(t, userURLs(cluster, proberUser, proberPassword))
 	admin, err := nats.Connect(strings.Join(userURLs(cluster, permittedUser, permittedPassword), ","))
 	if err != nil {
 		t.Fatalf("connect admin: %v", err)
@@ -296,7 +296,7 @@ func (p *prober) linkAnswering(t *testing.T, userInfo []byte) *natsjs.Link {
 		return natsjstest.Forward()
 	})
 	url := strings.Replace(proxy.URL(), "://", "://"+proberUser+":"+proberPassword+"@", 1)
-	return natsunittest.DialSettings(t, natsjs.UnvalidatedSettings(*optionsFor([]string{url}))).Publish
+	return natsunittest.DialSettings(t, natsjs.UnvalidatedSettings(*optionsFor(t, []string{url}))).Publish
 }
 
 func deniedGuard(_ natsjs.ProbeScope) []natsjs.ProbeTarget {

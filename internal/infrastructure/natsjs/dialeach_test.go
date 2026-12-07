@@ -54,7 +54,7 @@ func TestDialEachNamesEveryFailingURLByItsHost(t *testing.T) {
 	refused := natsjstest.RefusedURL(t)
 	silent := natsjstest.SilentEndpoint(t).URL
 	auth := authServer(t)
-	options := quickOptions(refused, cluster.URLs()[0], silent, auth)
+	options := quickOptions(t, refused, cluster.URLs()[0], silent, auth)
 
 	report, err := natsjs.DialEach(t.Context(), natsunittest.Settings(t, options))
 	failures := report.Failures
@@ -84,7 +84,7 @@ func TestDialEachNamesEveryFailingURLByItsHost(t *testing.T) {
 }
 
 func TestDialEachSeesTheAuthFailureThatDialHides(t *testing.T) {
-	options := quickOptions(authServer(t), natsjstest.RefusedURL(t))
+	options := quickOptions(t, authServer(t), natsjstest.RefusedURL(t))
 	hidden := 0
 	for range passRuns {
 		_, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, options))
@@ -111,7 +111,7 @@ func TestDialEachIgnoresTheServersANeighbourAdvertises(t *testing.T) {
 		options.Password = authPassword
 		options.ClientAdvertise = net.JoinHostPort("127.0.0.1", "1")
 	})
-	options := quickOptions(cluster.URLs()[0])
+	options := quickOptions(t, cluster.URLs()[0])
 	_, dialErr := natsjs.Dial(t.Context(), natsunittest.Settings(t, options))
 	if _, hidden := natsjs.Unreachable(dialErr); !hidden {
 		t.Fatalf("Dial = %v, want the advertised neighbour to hide the auth failure behind a wait class", dialErr)
@@ -151,7 +151,7 @@ func TestDialEachUsesTheSameCredentials(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			options := quickOptions("tls://" + address)
+			options := quickOptions(t, "tls://"+address)
 			options.TLSCAFile = tt.args
 
 			report, err := natsjs.DialEach(t.Context(), natsunittest.Settings(t, options))
@@ -167,7 +167,7 @@ func TestDialEachUsesTheSameCredentials(t *testing.T) {
 }
 
 func TestDialEachStopsOnCancel(t *testing.T) {
-	options := optionsFor([]string{
+	options := optionsFor(t, []string{
 		natsjstest.SilentEndpoint(t).URL,
 		natsjstest.SilentEndpoint(t).URL,
 		natsjstest.SilentEndpoint(t).URL,

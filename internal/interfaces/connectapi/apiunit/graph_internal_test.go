@@ -21,6 +21,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/porttest"
 )
@@ -29,6 +30,8 @@ const (
 	tooSmallResponseBudget = 1
 	graphResponseBudget    = 1 << 20
 	noResponseBudget       = 0
+	limitNodes             = 1000
+	limitEdges             = 5000
 )
 
 type oneServiceGraph struct{}
@@ -75,7 +78,7 @@ func TestTheGraphLayerServesTheGraphNextToItsReadiness(t *testing.T) {
 	logs := &logtest.Buffer{}
 	address := porttest.Free(t)
 	logger := logtest.Logger(logs)
-	layer := GraphLayer(&Config{
+	layer, err := GraphLayer(&Config{
 		Address:        address,
 		ResponseBudget: graphResponseBudget,
 		Tracer:         apiunittest.NoopTracer{},
@@ -87,6 +90,9 @@ func TestTheGraphLayerServesTheGraphNextToItsReadiness(t *testing.T) {
 		},
 		Clock: clock.System{},
 	})
+	if err != nil {
+		t.Fatalf("GraphLayer: %v", err)
+	}
 	running := rolestacktest.Run(t, logs, layer)
 	client := &http.Client{}
 	got := graphAnswer{
@@ -141,4 +147,56 @@ func TestGraphRoutesWithoutAResponseBudgetFail(t *testing.T) {
 	if _, err := routes(noop.NewTracerProvider()); !errors.Is(err, graphservice.ErrInvalidBudget) {
 		t.Errorf("graphRoutes with a %d-byte budget = %v, want %v", noResponseBudget, err, graphservice.ErrInvalidBudget)
 	}
+}
+
+func TestTheGraphLayerRefusesABudgetBelowTheWorstResponseAtItsLimits(t *testing.T) {
+	worst := graphservice.ResponseWeight(limitNodes, limitEdges)
+	tests := []struct {
+		name    string
+		args    int64
+		wantErr error
+	}{
+		{
+			name: "a budget that holds the worst response",
+			args: worst,
+		},
+		{
+			name:    "a budget one byte short of the worst response",
+			args:    worst - 1,
+			wantErr: fielderr.ErrBelow,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logger := logtest.Logger(&logtest.Buffer{})
+			_, err := GraphLayer(&Config{
+				ResponseBudget: tt.args,
+				Logger:         logger,
+			}, &Graph{
+				Service:  graphservice.NewHandler(oneServiceGraph{}, logger),
+				Clock:    clock.System{},
+				MaxNodes: limitNodes,
+				MaxEdges: limitEdges,
+			})
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			difftest.Assert(t, "refused field", refusedField(tt.wantErr), fieldOf(err))
+		})
+	}
+}
+
+func refusedField(wantErr error) fielderr.Name {
+	if wantErr == nil {
+		return ""
+	}
+	return graphservice.FieldResponseBudget
+}
+
+func fieldOf(err error) fielderr.Name {
+	invalid, ok := errors.AsType[*fielderr.Error](err)
+	if !ok {
+		return ""
+	}
+	return invalid.Field
 }

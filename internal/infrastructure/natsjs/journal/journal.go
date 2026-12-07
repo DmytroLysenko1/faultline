@@ -169,7 +169,7 @@ func (j *Journal) budget(ctx context.Context) (time.Duration, error) {
 		j.counters.interrupted.Add(1)
 		return 0, fmt.Errorf("append: %w", err)
 	}
-	remaining, bounded := ctxtime.Remaining(ctx, j.options.Clock.Now())
+	remaining, bounded := ctxtime.Remaining(ctx, j.options.Clock)
 	if !bounded {
 		return j.options.PublishTimeout, nil
 	}

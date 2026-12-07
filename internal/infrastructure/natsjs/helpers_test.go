@@ -32,7 +32,14 @@ func TestMain(m *testing.M) {
 
 const connName = "faultline-test"
 
-func optionsFor(urls []string) *natsjs.ConnOptions {
+func optionsFor(tb testing.TB, urls []string) *natsjs.ConnOptions {
+	tb.Helper()
+	options := unidentifiedOptionsFor(urls)
+	options.CredsFile = natsjstest.WriteCreds(tb)
+	return options
+}
+
+func unidentifiedOptionsFor(urls []string) *natsjs.ConnOptions {
 	return &natsjs.ConnOptions{
 		URLs:           urls,
 		Name:           connName,
@@ -48,7 +55,7 @@ func dial(t *testing.T, cluster *natsjstest.Cluster) *natsjs.Conn {
 
 func dialURLs(t *testing.T, urls []string) *natsjs.Conn {
 	t.Helper()
-	return natsunittest.Dial(t, optionsFor(urls))
+	return natsunittest.Dial(t, optionsFor(t, urls))
 }
 
 func rawConn(t *testing.T, cluster *natsjstest.Cluster) *nats.Conn {

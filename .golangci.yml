@@ -324,7 +324,7 @@ linters:
               desc: test harnesses stay in tests
             - pkg: github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest
               desc: test harnesses stay in tests
-            - pkg: github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensrun/tokensruntest
+            - pkg: github.com/DmytroLysenko1/faultline/internal/interfaces/tokenscli/tokensclitest
               desc: test harnesses stay in tests
             - pkg: github.com/DmytroLysenko1/faultline/pkg/logtest
               desc: test harnesses stay in tests
@@ -526,7 +526,7 @@ linters:
           msg: digests and secrets compare only through Digest.Equal (constant time, A7)
         - pattern: ^credential\.Reveal$
           pkg: ^github\.com/DmytroLysenko1/faultline/internal/domain/credential$
-          msg: only natsjs/tokens/tokensrun/output.go reveals an ingest token, once, to its operator (A3)
+          msg: only interfaces/tokenscli/output.go reveals an ingest token, once, to its operator (A3)
         - pattern: ^tokenadmin\.NewAdmin$
           pkg: ^github\.com/DmytroLysenko1/faultline/internal/application/tokenadmin$
           msg: only natsjs/tokens.OpenAdmin builds the token admin — the settle and compensation budgets have one owner
@@ -648,10 +648,10 @@ linters:
         linters:
           - forbidigo
         text: natsjs applies ProbeBudget itself
-      - path: (_test\.go$|internal/infrastructure/natsjs/tokens/tokensrun/output\.go$)
+      - path: (_test\.go$|internal/interfaces/tokenscli/output\.go$)
         linters:
           - forbidigo
-        text: only natsjs/tokens/tokensrun/output.go reveals an ingest token
+        text: only interfaces/tokenscli/output.go reveals an ingest token
       - path: (_test\.go$|internal/infrastructure/natsjs/tokens/admin\.go$)
         linters:
           - forbidigo
@@ -677,7 +677,7 @@ linters:
       - path: ^cmd/faultline/processor\.go$
         linters:
           - forbidigo
-        source: '^\s*ResponseBudget: responseBudget,$'
+        source: '^\s*ResponseBudget: limits\.APIResponseBudget,$'
         text: "thin cmd: sizing and thresholds"
       - path: ^cmd/faultline/config\.go$
         linters:
@@ -699,7 +699,7 @@ linters:
         linters:
           - forbidigo
         text: "tests wait through pkg/waittest"
-      - path: ^(cmd/faultline/killed_test|cmd/faultline/tokenssignal_test|internal/application/rolestack/leasestress_test|internal/infrastructure/natsjs/checkpoint/stop_more_internal_test|internal/infrastructure/natsjs/checkpoint/stop_world_internal_test|internal/infrastructure/natsjs/feed/fake_internal_test|internal/infrastructure/natsjs/lease/fake_internal_test|internal/infrastructure/natsjs/lease/lease_test|internal/infrastructure/natsjs/natsjstest/dedup_internal_test|internal/infrastructure/natsjs/tokens/nats_internal_test|internal/infrastructure/natsjs/tokens/tokensrun/output_internal_test|internal/interfaces/connectapi/graphservice/slowreader_test|internal/interfaces/connectapi/heap_probe_test|internal/interfaces/otlp/connflood_test|internal/interfaces/otlp/stall_test|internal/interfaces/otlp/window_test)\.go$
+      - path: ^(cmd/faultline/killed_test|cmd/faultline/tokenssignal_test|internal/application/rolestack/leasestress_test|internal/infrastructure/natsjs/checkpoint/stop_more_internal_test|internal/infrastructure/natsjs/checkpoint/stop_world_internal_test|internal/infrastructure/natsjs/feed/fake_internal_test|internal/infrastructure/natsjs/lease/fake_internal_test|internal/infrastructure/natsjs/lease/lease_test|internal/infrastructure/natsjs/natsjstest/dedup_internal_test|internal/infrastructure/natsjs/tokens/nats_internal_test|internal/interfaces/tokenscli/output_internal_test|internal/interfaces/connectapi/graphservice/slowreader_test|internal/interfaces/connectapi/heap_probe_test|internal/interfaces/otlp/connflood_test|internal/interfaces/otlp/stall_test|internal/interfaces/otlp/window_test)\.go$
         linters:
           - forbidigo
         text: "tests wait through pkg/waittest"

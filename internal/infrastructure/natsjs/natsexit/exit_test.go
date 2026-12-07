@@ -15,6 +15,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsexit"
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 )
 
@@ -25,6 +26,7 @@ const (
 	eventAuthProbeUnresolved = "nats.auth_probe_unresolved"
 	eventWriteNotDenied      = "nats.write_not_denied"
 	eventProbeUnresolved     = "nats.write_probe_unresolved"
+	unresolvedSubject        = "$JS.API.STREAM.CREATE.x"
 	eventPayloadLimit        = "nats.payload_limit"
 	eventTopologyDrift       = "nats.topology_drift"
 	hintSystemAccountMissing = "enable the system account"
@@ -371,6 +373,40 @@ func TestADriftLogsItsStageAndOnlyItsDiff(t *testing.T) {
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("stage and diff attrs (-want +got):\n%s", diff)
 	}
+}
+
+type unresolvedRender struct {
+	Code       rolestack.ExitCode
+	Refusal    string
+	Unresolved string
+}
+
+func TestAnUnansweredProbeLogsTheSubjectsItCouldNotResolve(t *testing.T) {
+	failure := &natsjs.WriteProbeError{
+		Link:       "feed",
+		Unresolved: []string{unresolvedSubject},
+		Err:        context.DeadlineExceeded,
+	}
+	logs := &logtest.Buffer{}
+	rendering := &natsexit.Rendering{
+		Stage:          stage,
+		InboxPrefixEnv: inboxPrefixEnv,
+		Logger:         logtest.Logger(logs),
+	}
+
+	code, refusal := natsexit.Render(t.Context(), fmt.Errorf("probe: %w", failure), rendering)
+
+	record := logs.Event(t, eventProbeUnresolved)
+	got := unresolvedRender{
+		Code:       code,
+		Refusal:    difftest.ErrText(refusal),
+		Unresolved: fmt.Sprint(record["unresolved"]),
+	}
+	want := unresolvedRender{
+		Code:       rolestack.ExitFailure,
+		Unresolved: "[" + unresolvedSubject + "]",
+	}
+	difftest.Assert(t, "unanswered probe", want, got)
 }
 
 type renderedLines struct {

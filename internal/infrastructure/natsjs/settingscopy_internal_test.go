@@ -19,6 +19,7 @@ func TestSettingsKeepTheURLsTheyWereBuiltWith(t *testing.T) {
 	urls := []string{firstURL}
 	settings, err := NewConnSettings(&ConnOptions{
 		Name:           "settings-copy",
+		CredsFile:      "settings-copy.creds",
 		Clock:          wallclock.System{},
 		ConnectTimeout: copyConnectFor,
 		URLs:           urls,

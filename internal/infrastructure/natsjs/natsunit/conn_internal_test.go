@@ -37,6 +37,7 @@ func dialTest(t *testing.T, url string) *natsjs.Conn {
 	t.Helper()
 	return natsunittest.Dial(t, &natsjs.ConnOptions{
 		URLs:           []string{url},
+		CredsFile:      natsjstest.WriteCreds(t),
 		Name:           testInstance,
 		ConnectTimeout: connectWithin,
 		Clock:          clock.System{},
@@ -240,11 +241,12 @@ const (
 
 func TestTheDialReminderWarnsAsConnecting(t *testing.T) {
 	logs := &logtest.Buffer{}
-	began := time.Now().Add(-2 * rolestack.WaitReportPeriod)
+	remindedAt := time.Date(2026, time.November, 1, 0, 0, 0, 0, time.UTC)
+	began := remindedAt.Add(-2 * rolestack.WaitReportPeriod)
 	dials := newDialWait(began)
 	dials.Next = began
 
-	dials.Remind(t.Context(), logtest.Logger(logs), time.Now())
+	dials.Remind(t.Context(), logtest.Logger(logs), remindedAt)
 
 	want := []map[string]any{
 		{

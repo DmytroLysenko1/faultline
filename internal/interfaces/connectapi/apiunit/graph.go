@@ -12,13 +12,18 @@ import (
 )
 
 type Graph struct {
-	Service *graphservice.Handler
-	Ready   func() bool
-	Clock   rolestack.Clock
+	Service  *graphservice.Handler
+	Ready    func() bool
+	Clock    rolestack.Clock
+	MaxNodes int
+	MaxEdges int
 }
 
-func GraphLayer(config *Config, graph *Graph) rolestack.Layer {
-	return Layer(config, WithProbes(graph.Ready, graphRoutes(config, graph)))
+func GraphLayer(config *Config, graph *Graph) (rolestack.Layer, error) {
+	if err := graphservice.ValidateResponseBudget(config.ResponseBudget, graph.MaxNodes, graph.MaxEdges); err != nil {
+		return rolestack.Layer{}, err
+	}
+	return Layer(config, WithProbes(graph.Ready, graphRoutes(config, graph))), nil
 }
 
 func graphRoutes(config *Config, graph *Graph) MuxRoutes {

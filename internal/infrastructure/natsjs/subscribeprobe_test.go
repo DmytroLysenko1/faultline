@@ -66,7 +66,7 @@ func startSubscriber(t *testing.T, args *subscribeArgs) *natsjs.Link {
 			},
 		}
 	})
-	options := optionsFor(userURLs(cluster, proberUser, proberPassword))
+	options := optionsFor(t, userURLs(cluster, proberUser, proberPassword))
 	options.InboxPrefix = args.inboxPrefix
 	return natsunittest.DialSettings(t, natsjs.UnvalidatedSettings(*options)).Publish
 }
@@ -349,7 +349,7 @@ func TestAReconnectWithCredsThatStillDenyTheInboxPrefixKeepsTheDenial(t *testing
 		}
 	})
 	reprobe := make(chan *natsjs.Link, reprobeRoom)
-	options := optionsFor(userURLs(cluster, proberUser, proberPassword))
+	options := optionsFor(t, userURLs(cluster, proberUser, proberPassword))
 	options.InboxPrefix = ownInbox
 	link := natsunittest.DialSettings(t, natsjs.UnvalidatedSettings(*options).WithReprobe(reprobe)).Publish
 	before := runSteps(t, link, []linkStep{probeStep})
@@ -390,7 +390,7 @@ func TestAReconnectWithAnAllowedInboxPrefixClearsTheDenial(t *testing.T) {
 		settings = options
 	})
 	reprobe := make(chan *natsjs.Link, reprobeRoom)
-	options := optionsFor(userURLs(cluster, proberUser, proberPassword))
+	options := optionsFor(t, userURLs(cluster, proberUser, proberPassword))
 	options.InboxPrefix = ownInbox
 	link := natsunittest.DialSettings(t, natsjs.UnvalidatedSettings(*options).WithReprobe(reprobe)).Publish
 	denied := runSteps(t, link, []linkStep{probeStep})

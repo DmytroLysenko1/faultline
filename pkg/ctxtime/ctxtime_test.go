@@ -8,6 +8,8 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 )
 
@@ -84,9 +86,47 @@ func remainingAfter(ctx context.Context, given args) want {
 		ctx = bounded
 	}
 	time.Sleep(given.elapsed)
-	left, bounded := ctxtime.Remaining(ctx, time.Now())
+	left, bounded := ctxtime.Remaining(ctx, wallclock.System{})
 	return want{
 		Left:    left,
 		Bounded: bounded,
+	}
+}
+
+func TestRemainingReadsTheClockOnlyForABoundedContext(t *testing.T) {
+	tests := []struct {
+		name string
+		args time.Time
+		want int
+	}{
+		{
+			name: "no deadline",
+		},
+		{
+			name: "a deadline",
+			args: time.Unix(deadlineUnix, 0),
+			want: 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			if !tt.args.IsZero() {
+				bounded, cancel := context.WithDeadline(ctx, tt.args)
+				defer cancel()
+				ctx = bounded
+			}
+			start := time.Unix(givenNowUnix, 0)
+			clock := &clocktest.Ticking{
+				At:   start,
+				Step: time.Second,
+			}
+
+			ctxtime.Remaining(ctx, clock)
+
+			if diff := cmp.Diff(tt.want, int(clock.At.Sub(start)/clock.Step)); diff != "" {
+				t.Errorf("clock reads (-want +got):\n%s", diff)
+			}
+		})
 	}
 }

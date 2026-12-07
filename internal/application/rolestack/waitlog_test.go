@@ -14,9 +14,10 @@ import (
 )
 
 const (
-	waitPrefix        = "nats."
-	reasonNotReady    = "streams_not_ready"
-	reasonUnavailable = "jetstream_unavailable"
+	waitPrefix                           = "nats."
+	reasonNotReady                       = "streams_not_ready"
+	reasonUnavailable                    = "jetstream_unavailable"
+	streamHint        rolestack.WaitHint = "provision the streams first"
 )
 
 func TestAStreamWaitWarnsOncePerClassAndRemindsWithTheCurrentError(t *testing.T) {
@@ -52,6 +53,11 @@ func TestAStreamWaitWarnsOncePerClassAndRemindsWithTheCurrentError(t *testing.T)
 				err:    rolestack.ErrC,
 			},
 			{
+				at:     40 * time.Second,
+				reason: reasonUnavailable,
+				err:    rolestack.ErrB,
+			},
+			{
 				at:     61 * time.Second,
 				reason: reasonNotReady,
 				err:    errors.Join(rolestack.ErrX, rolestack.ErrZ),
@@ -81,5 +87,26 @@ func TestAStreamWaitWarnsOncePerClassAndRemindsWithTheCurrentError(t *testing.T)
 			{rolestack.ErrC.Error(), rolestack.ErrX.Error() + "; " + rolestack.ErrZ.Error()},
 		}
 		difftest.Assert(t, "reminders carry the current class and error on one line", want, got)
+	})
+}
+
+func TestAStreamWaitWithAHintRemindsWithIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := &logtest.Buffer{}
+		waits := rolestack.WaitLog{
+			State:  rolestack.StateWaitingStreams,
+			Prefix: waitPrefix,
+			Phases: rolestack.NewLifecycle(logtest.Logger(logs)),
+			Logger: logtest.Logger(logs),
+			Clock:  clock.System{},
+		}
+		wait := rolestack.NewStreamWait(streamHint)
+
+		waits.Keep(t.Context(), wait, reasonNotReady, rolestack.ErrA)
+		time.Sleep(rolestack.WaitReportPeriod + time.Second)
+		waits.Keep(t.Context(), wait, reasonNotReady, rolestack.ErrA)
+
+		reminders := logs.All(t, rolestack.EventStillWaiting)
+		difftest.Assert(t, "reminder hints", []any{string(streamHint)}, logtest.Values(reminders, "hint"))
 	})
 }

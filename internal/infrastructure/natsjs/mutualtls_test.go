@@ -53,7 +53,7 @@ func TestNATSMutualTLS(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			options := quickOptions(address)
+			options := quickOptions(t, address)
 			options.TLSCAFile = authority.CAFile
 			options.TLSCertFile = tt.args.CertFile
 			options.TLSKeyFile = tt.args.KeyFile

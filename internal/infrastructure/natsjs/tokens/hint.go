@@ -3,6 +3,7 @@ package tokens
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/tokenadmin"
 )
@@ -26,12 +27,14 @@ func Hint(err error) string {
 	if live, isLive := errors.AsType[*tokenadmin.LiveTokenError](err); isLive {
 		return fmt.Sprintf(hintRevokeLive, live.ID)
 	}
-	for _, rule := range hintRules() {
-		if errors.Is(err, rule.target) {
-			return rule.text
-		}
+	rules := hintRules()
+	matched := slices.IndexFunc(rules, func(rule hintRule) bool {
+		return errors.Is(err, rule.target)
+	})
+	if matched < 0 {
+		return ""
 	}
-	return ""
+	return rules[matched].text
 }
 
 func hintRules() []hintRule {

@@ -51,7 +51,7 @@ type grantStore interface {
 	List(ctx context.Context) ([]credential.Grant, error)
 }
 
-type tokenOutput interface {
+type Output interface {
 	Announce(ctx context.Context, id credential.ID, tenant string) error
 	Show(ctx context.Context, token credential.IngestToken) error
 }
@@ -69,7 +69,7 @@ type Admin struct {
 	store  grantStore
 	random io.Reader
 	clock  clock
-	output tokenOutput
+	output Output
 	budget Budget
 }
 
@@ -77,7 +77,7 @@ func NewAdmin(
 	store grantStore,
 	random io.Reader,
 	clock clock,
-	output tokenOutput,
+	output Output,
 	budget Budget,
 ) (*Admin, error) {
 	admin := &Admin{

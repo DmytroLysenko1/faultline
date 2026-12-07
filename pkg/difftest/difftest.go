@@ -13,3 +13,10 @@ func Assert(t testing.TB, what string, want, got any) {
 		t.Errorf("%s mismatch (-want +got):\n%s", what, diff)
 	}
 }
+
+func ErrText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}

@@ -6,6 +6,7 @@ units=(
 	internal/infrastructure/natsjs/streamwait
 	internal/infrastructure/natsjs/tokens/tokensunit
 	internal/infrastructure/natsjs/tokens/tokensrun
+	internal/interfaces/tokenscli
 	internal/infrastructure/natsjs/provision
 	internal/infrastructure/partition
 	internal/application/processing

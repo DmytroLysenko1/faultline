@@ -100,7 +100,7 @@ func (e *Endpoint) accept(tb testing.TB, listener net.Listener, reply answer) {
 
 func closeHeld(tb testing.TB, held *[]net.Conn) {
 	for _, conn := range *held {
-		closeQuietly(tb, conn)
+		CloseQuietly(tb, conn)
 	}
 }
 
@@ -131,7 +131,8 @@ func resetAtOnce(conn net.Conn) bool {
 	return conn.Close() != nil
 }
 
-func closeQuietly(tb testing.TB, conn net.Conn) {
+func CloseQuietly(tb testing.TB, conn net.Conn) {
+	tb.Helper()
 	if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 		tb.Errorf("close a held connection: %v", err)
 	}

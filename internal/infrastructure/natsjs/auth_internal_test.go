@@ -105,7 +105,7 @@ func holdHandshakes(t *testing.T, listener net.Listener, config *tls.Config, hol
 			return
 		}
 		held.Go(func() {
-			defer closeQuietly(t, conn)
+			defer natsjstest.CloseQuietly(t, conn)
 			if _, err := conn.Write([]byte(tlsRequiredInfo)); err != nil {
 				return
 			}
@@ -125,13 +125,6 @@ func closeListener(t *testing.T, listener net.Listener) {
 	t.Helper()
 	if err := listener.Close(); err != nil {
 		t.Errorf("close the listener: %v", err)
-	}
-}
-
-func closeQuietly(t *testing.T, conn net.Conn) {
-	t.Helper()
-	if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-		t.Logf("close the held connection: %v", err)
 	}
 }
 
@@ -163,9 +156,6 @@ func TestAStrippedDialIsARefusalOnlyAfterTheServerIsReached(t *testing.T) {
 		TLSCAFile:      authority.CAFile,
 		TLSCertFile:    role.CertFile,
 		TLSKeyFile:     role.KeyFile,
-		Identity: Identity{
-			CertificateNames: []string{certSubject},
-		},
 	}
 	type args struct {
 		node           reachedNode
@@ -499,7 +489,7 @@ func answerVerdicts(t *testing.T, listener net.Listener, pair tls.Certificate, v
 		}
 		next := verdictAt(verdicts, int(dialed.Add(1))-1)
 		held.Go(func() {
-			defer closeQuietly(t, conn)
+			defer natsjstest.CloseQuietly(t, conn)
 			if _, err := conn.Write([]byte(tlsRequiredInfo)); err != nil {
 				return
 			}
@@ -544,7 +534,7 @@ func refuseCertless(t *testing.T, conn net.Conn, pair tls.Certificate) {
 
 func awaitHangUp(t *testing.T, conn net.Conn) {
 	stop := context.AfterFunc(t.Context(), func() {
-		closeQuietly(t, conn)
+		natsjstest.CloseQuietly(t, conn)
 	})
 	defer stop()
 	if _, err := io.Copy(io.Discard, conn); err != nil && !errors.Is(err, net.ErrClosed) {
@@ -584,9 +574,6 @@ func TestALostVerdictIsReadByACertlessProbe(t *testing.T) {
 		Name:           "lost-verdict-test",
 		ConnectTimeout: dialWithin,
 		TLSCAFile:      authority.CAFile,
-		Identity: Identity{
-			CertificateNames: []string{certSubject},
-		},
 	}
 	type args struct {
 		verdicts []serverVerdict
@@ -710,11 +697,11 @@ func TestTheCertlessProbeReadsOnlyAnINFOLine(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			client, server := net.Pipe()
-			defer closeQuietly(t, client)
+			defer natsjstest.CloseQuietly(t, client)
 			written := make(chan struct{})
 			go func() {
 				defer close(written)
-				defer closeQuietly(t, server)
+				defer natsjstest.CloseQuietly(t, server)
 				if _, err := server.Write([]byte(tt.args)); err != nil {
 					t.Errorf("write INFO: %v", err)
 				}

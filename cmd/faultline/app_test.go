@@ -203,8 +203,8 @@ func TestProcessExitCodeIsTwoForAnInvalidVariable(t *testing.T) {
 
 func TestTheUsageNamesEveryCommand(t *testing.T) {
 	for name := range commands() {
-		if !slices.Contains(strings.Fields(usage), name) {
-			t.Errorf("usage %q does not name the command %q", usage, name)
+		if !slices.Contains(strings.Fields(usage()), name) {
+			t.Errorf("usage %q does not name the command %q", usage(), name)
 		}
 	}
 }

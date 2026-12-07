@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 )
@@ -117,7 +118,7 @@ func detachFrom(ctx context.Context, given detachArgs) detached {
 	}
 	step, cancel := ctxtime.Detached(ctx, detachBudget)
 	defer cancel()
-	left, bounded := ctxtime.Remaining(step, time.Now())
+	left, bounded := ctxtime.Remaining(step, wallclock.System{})
 	return detached{
 		Left:    left,
 		Bounded: bounded,

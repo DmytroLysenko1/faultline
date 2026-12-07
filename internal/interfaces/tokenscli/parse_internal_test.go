@@ -1,4 +1,4 @@
-package tokensrun
+package tokenscli
 
 import (
 	"errors"
@@ -8,11 +8,6 @@ import (
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 )
 
@@ -24,9 +19,13 @@ const (
 	groupReadable  = fs.FileMode(0o640)
 	worldReadable  = fs.FileMode(0o604)
 	sharedStdout   = "that others can read: pass --output-file <path> instead of --stdout"
-	invalidTenant  = "--tenant: journal record tenant invalid: \"Shop_1\" is not a DNS label of at most 63 bytes"
+	rejectedTenant = "Shop_1"
+	tenantRefused  = "tenant refused"
+	invalidTenant  = "--tenant: " + tenantRefused
 	malformedID    = "revoke \"NOT-AN-ID\": malformed ingest token"
-	unknownFlag    = usage + "\nflag provided but not defined: -ttl"
+	wantUsage      = "usage: faultline tokens init | issue [--tenant <tenant>] (--output-file <path> | --stdout) | " +
+		"revoke <id> | list"
+	unknownFlag    = wantUsage + "\nflag provided but not defined: -ttl"
 	replicasRefuse = "STREAM_REPLICAS: not a number"
 	tenantRefuse   = "TENANT: not a DNS label"
 	natsRefuse     = "NATS_URL: required"
@@ -36,6 +35,7 @@ var (
 	errReplicas = errors.New(replicasRefuse)
 	errTenant   = errors.New(tenantRefuse)
 	errNATS     = errors.New(natsRefuse)
+	errRejected = errors.New(tenantRefused)
 )
 
 type parseArgs struct {
@@ -72,7 +72,7 @@ func stdoutFile(t *testing.T, mode fs.FileMode) *os.File {
 	return file
 }
 
-func parseEnv(t *testing.T, args *parseArgs, nats natsjs.ConnSettings) *Env {
+func parseEnv(t *testing.T, args *parseArgs) *Env {
 	t.Helper()
 	return &Env{
 		Replicas: func() (int, error) {
@@ -81,8 +81,14 @@ func parseEnv(t *testing.T, args *parseArgs, nats natsjs.ConnSettings) *Env {
 		Tenant: func() (string, error) {
 			return envTenant, args.TenantErr
 		},
-		NATS: func() (natsjs.ConnSettings, error) {
-			return nats, args.NATSErr
+		CheckTenant: func(tenant string) error {
+			if tenant == rejectedTenant {
+				return errRejected
+			}
+			return nil
+		},
+		Connection: func() error {
+			return args.NATSErr
 		},
 		Terminal: stdoutFile(t, stdoutMode(args.StdoutMode)),
 	}
@@ -93,13 +99,6 @@ func stdoutMode(mode fs.FileMode) fs.FileMode {
 		return ownerOnly
 	}
 	return mode
-}
-
-func refusalText(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
 }
 
 func TestParseReadsEachActionAndRefusesWhatItCannotRun(t *testing.T) {
@@ -181,7 +180,7 @@ func TestParseReadsEachActionAndRefusesWhatItCannotRun(t *testing.T) {
 			},
 			want: parsed{
 				Dials:   true,
-				Refusal: usage,
+				Refusal: wantUsage,
 			},
 			wantErr: errUsage,
 		},
@@ -193,7 +192,7 @@ func TestParseReadsEachActionAndRefusesWhatItCannotRun(t *testing.T) {
 			want: parsed{
 				Replicas: oneReplica,
 				Dials:    true,
-				Refusal:  usage,
+				Refusal:  wantUsage,
 			},
 			wantErr: errUsage,
 		},
@@ -204,7 +203,7 @@ func TestParseReadsEachActionAndRefusesWhatItCannotRun(t *testing.T) {
 			},
 			want: parsed{
 				Dials:   true,
-				Refusal: usage,
+				Refusal: wantUsage,
 			},
 			wantErr: errUsage,
 		},
@@ -237,22 +236,22 @@ func TestParseReadsEachActionAndRefusesWhatItCannotRun(t *testing.T) {
 			},
 			want: parsed{
 				Dials:   true,
-				Refusal: usage,
+				Refusal: wantUsage,
 			},
 			wantErr: errUsage,
 		},
 		{
 			name: "issue for an invalid tenant",
 			args: parseArgs{
-				Command: []string{"issue", "--stdout", "--tenant=Shop_1"},
+				Command: []string{"issue", "--stdout", "--tenant=" + rejectedTenant},
 			},
 			want: parsed{
 				Replicas: oneReplica,
-				Tenant:   "Shop_1",
+				Tenant:   rejectedTenant,
 				Dials:    true,
 				Refusal:  invalidTenant,
 			},
-			wantErr: record.ErrInvalidTenant,
+			wantErr: errRejected,
 		},
 		{
 			name: "issue to a stdout that is not a terminal",
@@ -341,9 +340,7 @@ func TestParseReadsEachActionAndRefusesWhatItCannotRun(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			nats := natsunittest.Settings(t, rightstest.ConnOptions(t, rights.TokensName, "nats://127.0.0.1:4222"))
-
-			request, err := Parse(tt.args.Command, parseEnv(t, &tt.args, nats))
+			request, err := Parse(tt.args.Command, parseEnv(t, &tt.args))
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Parse = %v, want %v", err, tt.wantErr)
@@ -353,8 +350,8 @@ func TestParseReadsEachActionAndRefusesWhatItCannotRun(t *testing.T) {
 				Tenant:   request.Tenant,
 				File:     request.File,
 				ID:       request.ID,
-				Dials:    request.NATS == nats && request.action.run != nil,
-				Refusal:  refusalText(err),
+				Dials:    request.action.run != nil,
+				Refusal:  difftest.ErrText(err),
 			})
 		})
 	}

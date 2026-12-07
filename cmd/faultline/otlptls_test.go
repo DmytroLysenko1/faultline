@@ -20,7 +20,7 @@ const (
 	garbageFileName  = "garbage.pem"
 	garbageFileBytes = "not a pem block"
 	unreadablePair   = "OTLP_TLS_CERT_FILE: invalid key pair with OTLP_TLS_KEY_FILE: tls: failed to find any PEM data"
-	unreadableNATS   = "NATS_TLS_CERT_FILE: invalid key pair with NATS_TLS_KEY_FILE: tls: failed to find any PEM data"
+	unreadableNATS   = "NATS_TLS_CERT_FILE: invalid key pair: tls: failed to find any PEM data"
 )
 
 func issuedOTLPPair(t *testing.T) tlsPair {

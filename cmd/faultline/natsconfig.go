@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"strings"
@@ -70,25 +69,19 @@ type natsConfig struct {
 	Instance       string
 	InboxPrefix    string
 	APIPrefix      natsjs.APIPrefix
-	Identity       natsjs.Identity
 	Settings       natsjs.ConnSettings
 }
-
-var errNoNATSIdentity = errors.New("NATS_CREDS_FILE or NATS_TLS_CERT_FILE with NATS_TLS_KEY_FILE: required")
 
 func loadNATS(lookup lookupFunc, hostname func() (string, error), roleClock rolestack.Clock) (natsConfig, error) {
 	reader := newEnvReader(lookup)
 	urls := reader.natsURLs(envNATSURL)
 	credsFile := reader.file(envNATSCredsFile)
 	caFile := reader.file(envNATSTLSCAFile)
-	client := reader.tlsFiles(envNATSTLSCertFile, envNATSTLSKeyFile)
-	certificate := reader.load(envNATSTLSCertFile, envNATSTLSKeyFile, client)
 	cfg := natsConfig{
 		URLs:           urls,
 		CredsFile:      credsFile,
 		TLSCAFile:      caFile,
-		TLS:            client,
-		Identity:       identityOf(credsFile, certificate),
+		TLS:            reader.tlsFiles(envNATSTLSCertFile, envNATSTLSKeyFile),
 		ConnectTimeout: reader.duration(envNATSConnectTimeout, defaultConnectTimeout, minConnectTimeout, maxConnectTimeout),
 		Instance:       reader.instance(envInstance, hostname),
 		InboxPrefix:    parsedEnv(reader, envNATSInboxPrefix, "", natsjs.ParseInboxPrefix),
@@ -97,23 +90,7 @@ func loadNATS(lookup lookupFunc, hostname func() (string, error), roleClock role
 	settings, err := natsjs.NewConnSettings(cfg.connOptions(roleClock))
 	reader.fields(err)
 	cfg.Settings = settings
-	return cfg, errors.Join(append(reader.errs, requireIdentity(cfg.CredsFile, cfg.TLS))...)
-}
-
-func identityOf(credsFile string, certificate *tls.Certificate) natsjs.Identity {
-	if credsFile != "" || certificate == nil {
-		return natsjs.Identity{}
-	}
-	return natsjs.Identity{
-		CertificateNames: natsjs.CertificateNames(certificate.Leaf),
-	}
-}
-
-func requireIdentity(credsFile string, client tlsPair) error {
-	if credsFile != "" || client.CertFile != "" {
-		return nil
-	}
-	return errNoNATSIdentity
+	return cfg, errors.Join(reader.errs...)
 }
 
 func requirePrefixes(lookup lookupFunc, names ...string) error {
@@ -168,7 +145,6 @@ func (c *natsConfig) connOptions(roleClock rolestack.Clock) *natsjs.ConnOptions 
 		Name:           c.Instance,
 		ConnectTimeout: c.ConnectTimeout,
 		InboxPrefix:    c.InboxPrefix,
-		Identity:       c.Identity,
 		Clock:          roleClock,
 	}
 }

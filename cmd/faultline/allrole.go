@@ -75,21 +75,13 @@ func allStack(setup *allSetup, life *rolestack.Lifecycle, logger *slog.Logger) (
 	if err != nil {
 		return nil, err
 	}
-	processor, err := partition.ObservedLayer(partitionConfig(&setup.Partition, setup.Clock, logger), conns, graph, life)
-	if err != nil {
-		return nil, err
-	}
 	ready := role.Readiness()
-	api := graphAPILayer(
-		&setup.Config,
-		setup.Graph.APIResponseBudget,
-		tracer,
-		graph,
-		ready,
-		setup.Config.OTLPAddr,
-		setup.Clock,
-		logger,
-	)
+	partitionOptions := partitionConfig(&setup.Partition, setup.Clock, logger)
+	processor, processorErr := partition.ObservedLayer(partitionOptions, conns, graph, life)
+	api, apiErr := graphAPILayer(&setup.Config, &setup.Graph, tracer, graph, ready, setup.Config.OTLPAddr, setup.Clock, logger)
+	if err := errors.Join(processorErr, apiErr); err != nil {
+		return nil, fieldRefusal(err)
+	}
 	role.Layers = append([]rolestack.Layer{
 		tracing,
 		api,

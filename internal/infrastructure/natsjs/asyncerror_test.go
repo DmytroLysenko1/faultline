@@ -38,7 +38,7 @@ func TestAnAsyncErrorIsWarnedOncePerClassAndCounted(t *testing.T) {
 	})
 	logs := &logtest.Buffer{}
 	address := strings.TrimPrefix(cluster.URLs()[0], "nats://")
-	options := optionsFor([]string{"nats://" + permittedUser + ":" + permittedPassword + "@" + address})
+	options := optionsFor(t, []string{"nats://" + permittedUser + ":" + permittedPassword + "@" + address})
 	logger := slog.New(slog.NewJSONHandler(logs, nil))
 	conn := natsunittest.DialSettings(t, natsjs.UnvalidatedSettings(*options).WithLogger(logger))
 

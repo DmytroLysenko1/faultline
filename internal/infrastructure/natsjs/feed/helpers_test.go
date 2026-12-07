@@ -109,6 +109,7 @@ func startLive(t testing.TB, nodes, replicas int) *live {
 	cluster := natsjstest.Start(t, nodes)
 	conn := natsunittest.Dial(t, &natsjs.ConnOptions{
 		URLs:           cluster.URLs(),
+		CredsFile:      natsjstest.WriteCreds(t),
 		Name:           t.Name(),
 		ConnectTimeout: connectTimeout,
 		Clock:          clock.System{},
@@ -399,6 +400,7 @@ func (l *live) redial(t testing.TB) *natsjs.Conn {
 	t.Helper()
 	conn := natsunittest.Dial(t, &natsjs.ConnOptions{
 		URLs:           l.cluster.URLs(),
+		CredsFile:      natsjstest.WriteCreds(t),
 		Name:           t.Name(),
 		ConnectTimeout: connectTimeout,
 		Clock:          clock.System{},

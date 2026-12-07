@@ -13,6 +13,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 )
 
@@ -146,7 +147,7 @@ func TestProvisionExitsTwoOnADriftAndReportsATimeoutOnlyForACallItsBudgetCut(t *
 			got := verdict{
 				Code:    code,
 				Event:   errorEvent(t, logs),
-				Refusal: textOf(refusal),
+				Refusal: difftest.ErrText(refusal),
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("outcome (-want +got):\n%s\n%s", diff, logs.String())
@@ -174,11 +175,4 @@ func errorEvent(t *testing.T, logs *logtest.Buffer) string {
 		}
 	}
 	return ""
-}
-
-func textOf(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
 }

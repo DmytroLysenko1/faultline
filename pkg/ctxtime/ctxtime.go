@@ -8,12 +8,16 @@ import (
 
 var ErrStepAbandoned = errors.New("stop step abandoned at its budget")
 
-func Remaining(ctx context.Context, now time.Time) (time.Duration, bool) {
+type clock interface {
+	Now() time.Time
+}
+
+func Remaining(ctx context.Context, clock clock) (time.Duration, bool) {
 	deadline, bounded := ctx.Deadline()
 	if !bounded {
 		return 0, false
 	}
-	return deadline.Sub(now), true
+	return deadline.Sub(clock.Now()), true
 }
 
 type Waiter interface {

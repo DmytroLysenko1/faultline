@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"io"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -120,8 +121,8 @@ func TestTheAllCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			values := processorEnvironment(t, tt.args)
-			if _, err := loadAll(processOf(values), clock.System{}); err == nil {
-				t.Fatalf("loadAll accepted the config, want an error containing %q", tt.want)
+			if err := builtRole(values, allRole()); err == nil {
+				t.Fatalf("the all role accepted the config, want an error containing %q", tt.want)
 			}
 			assertRefused(t, commandAll, values, tt.want)
 		})
@@ -132,8 +133,8 @@ func TestTheProcessorRefusesTheGraphAndSharedChecksWithCodeTwo(t *testing.T) {
 	for _, tt := range roleConfigRows() {
 		t.Run(tt.name, func(t *testing.T) {
 			values := processorEnvironment(t, tt.args)
-			if _, err := loadProcessor(processOf(values), clock.System{}); err == nil {
-				t.Fatalf("loadProcessor accepted the config, want an error containing %q", tt.want)
+			if err := builtRole(values, processorRole()); err == nil {
+				t.Fatalf("the processor role accepted the config, want an error containing %q", tt.want)
 			}
 			assertRefused(t, commandProcessor, values, tt.want)
 		})
@@ -184,6 +185,16 @@ func TestTheIngesterRefusesTheSharedChecksWithCodeTwo(t *testing.T) {
 			assertRefused(t, commandIngester, tt.args, tt.want)
 		})
 	}
+}
+
+func builtRole[S any](values map[string]string, recipe roleRecipe[S]) error {
+	setup, err := recipe.Load(processOf(values), clock.System{})
+	if err != nil {
+		return err
+	}
+	logger := slog.New(slog.DiscardHandler)
+	_, err = recipe.Build(&setup, rolestack.NewLifecycle(logger), logger)
+	return err
 }
 
 func assertRefused(t *testing.T, command string, values map[string]string, want string) {
@@ -335,11 +346,11 @@ func TestAPairingTTLAboveTheAllTombstoneDefaultIsRefusedOnlyByAll(t *testing.T) 
 	})
 	want := "TOMBSTONE_TTL: 15s must not be below PAIRING_TTL (20s)"
 
-	_, allErr := loadAll(processOf(values), clock.System{})
+	allErr := builtRole(values, allRole())
 	if allErr == nil || !strings.Contains(allErr.Error(), want) {
-		t.Fatalf("loadAll: %v, want %q", allErr, want)
+		t.Fatalf("the all role: %v, want %q", allErr, want)
 	}
-	if _, err := loadProcessor(processOf(values), clock.System{}); err != nil {
+	if err := builtRole(values, processorRole()); err != nil {
 		t.Errorf("the processor refused PAIRING_TTL 20s under its own TOMBSTONE_TTL default: %v", err)
 	}
 }
