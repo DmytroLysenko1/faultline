@@ -41,10 +41,7 @@ const (
 	defaultPartitions      = 1
 	defaultReplicas        = 1
 	defaultStreamMaxBytes  = 2 * size.GiB
-	minStreamMaxBytes      = size.GiB
-	maxStreamMaxBytes      = 256 * size.GiB
 	defaultDuplicateWindow = 5 * time.Minute
-	maxDuplicateWindow     = 15 * time.Minute
 	defaultPublishTimeout  = 2 * time.Second
 	minPublishTimeout      = 200 * time.Millisecond
 	maxPublishTimeout      = 3 * time.Second
@@ -111,15 +108,10 @@ func loadStreams(lookup lookupFunc) (natsjs.Topology, error) {
 	topology := natsjs.Topology{
 		Partitions:           reader.rawCount(envPartitions, defaultPartitions),
 		Replicas:             reader.rawCount(envStreamReplicas, defaultReplicas),
-		MaxBytesPerPartition: reader.size(envStreamMaxBytes, defaultStreamMaxBytes, minStreamMaxBytes, maxStreamMaxBytes),
-		DuplicateWindow: reader.duration(
-			envDuplicateWindow,
-			defaultDuplicateWindow,
-			defaultDuplicateWindow,
-			maxDuplicateWindow,
-		),
-		Compression:   reader.compression(envStreamCompression),
-		ConfigVersion: natsjs.StreamConfigVersion,
+		MaxBytesPerPartition: reader.rawSize(envStreamMaxBytes, defaultStreamMaxBytes),
+		DuplicateWindow:      reader.rawDuration(envDuplicateWindow, defaultDuplicateWindow),
+		Compression:          reader.compression(envStreamCompression),
+		ConfigVersion:        natsjs.StreamConfigVersion,
 	}
 	reader.fields(topology.ValidateServed())
 	return topology, errors.Join(reader.errs...)

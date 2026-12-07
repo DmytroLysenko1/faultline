@@ -255,6 +255,7 @@ func TestLoadStreamsRefusesWhatTheStreamsCannotKeep(t *testing.T) {
 	tests := []struct {
 		name    string
 		args    map[string]string
+		want    string
 		wantErr error
 	}{
 		{
@@ -262,6 +263,7 @@ func TestLoadStreamsRefusesWhatTheStreamsCannotKeep(t *testing.T) {
 			args: map[string]string{
 				envPartitions: "2",
 			},
+			want:    "PARTITIONS: invalid journal topology: 2 partitions, want 1 until the processor serves more",
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
@@ -269,6 +271,7 @@ func TestLoadStreamsRefusesWhatTheStreamsCannotKeep(t *testing.T) {
 			args: map[string]string{
 				envStreamReplicas: "2",
 			},
+			want:    "STREAM_REPLICAS: invalid journal topology: 2 replicas, want 1, 3 or 5",
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
@@ -276,6 +279,7 @@ func TestLoadStreamsRefusesWhatTheStreamsCannotKeep(t *testing.T) {
 			args: map[string]string{
 				envStreamReplicas: "7",
 			},
+			want:    "STREAM_REPLICAS: invalid journal topology: 7 replicas, want 1, 3 or 5",
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
@@ -283,20 +287,39 @@ func TestLoadStreamsRefusesWhatTheStreamsCannotKeep(t *testing.T) {
 			args: map[string]string{
 				envStreamMaxBytes: "512MiB",
 			},
-			wantErr: errOutOfRange,
+			want:    "STREAM_MAX_BYTES: invalid journal topology: 512MiB must not be below 1GiB",
+			wantErr: natsjs.ErrInvalidTopology,
+		},
+		{
+			name: "a stream above 256 GiB",
+			args: map[string]string{
+				envStreamMaxBytes: "257GiB",
+			},
+			want:    "STREAM_MAX_BYTES: invalid journal topology: 257GiB must not be above 256GiB",
+			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
 			name: "a dedup window shorter than the client retries",
 			args: map[string]string{
 				envDuplicateWindow: "1m",
 			},
-			wantErr: errOutOfRange,
+			want:    "STREAM_DUPLICATE_WINDOW: invalid journal topology: 1m0s must not be below 5m0s",
+			wantErr: natsjs.ErrInvalidTopology,
+		},
+		{
+			name: "a dedup window above fifteen minutes",
+			args: map[string]string{
+				envDuplicateWindow: "16m",
+			},
+			want:    "STREAM_DUPLICATE_WINDOW: invalid journal topology: 16m0s must not be above 15m0s",
+			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
 			name: "an unknown compression",
 			args: map[string]string{
 				envStreamCompression: "zstd",
 			},
+			want:    `STREAM_COMPRESSION: unknown value "zstd", want none or s2`,
 			wantErr: errUnknownChoice,
 		},
 	}
@@ -305,7 +328,10 @@ func TestLoadStreamsRefusesWhatTheStreamsCannotKeep(t *testing.T) {
 			_, err := loadStreams(environment(tt.args))
 
 			if !errors.Is(err, tt.wantErr) {
-				t.Errorf("loadStreams = %v, want %v", err, tt.wantErr)
+				t.Fatalf("loadStreams = %v, want %v", err, tt.wantErr)
+			}
+			if diff := cmp.Diff(tt.want, err.Error()); diff != "" {
+				t.Errorf("refusal line (-want +got):\n%s", diff)
 			}
 		})
 	}

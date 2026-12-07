@@ -219,6 +219,8 @@ func fieldEnv() fieldNames {
 		natsjs.FieldURLs:                 envNATSURL,
 		natsjs.FieldPartitions:           envPartitions,
 		natsjs.FieldReplicas:             envStreamReplicas,
+		natsjs.FieldStreamSize:           envStreamMaxBytes,
+		natsjs.FieldDuplicateWindow:      envDuplicateWindow,
 		natsjs.FieldName:                 envInstance,
 		natsjs.FieldCredsFile:            envNATSCredsFile,
 		natsjs.FieldTLSCAFile:            envNATSTLSCAFile,

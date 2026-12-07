@@ -23,12 +23,16 @@ const (
 )
 
 var natsEnv = fielderrtest.Names{
-	natsjs.FieldURLs:        "NATS_URL",
-	natsjs.FieldName:        "INSTANCE",
-	natsjs.FieldCredsFile:   "NATS_CREDS_FILE",
-	natsjs.FieldTLSCAFile:   "NATS_TLS_CA_FILE",
-	natsjs.FieldTLSCertFile: "NATS_TLS_CERT_FILE",
-	natsjs.FieldTLSKeyFile:  "NATS_TLS_KEY_FILE",
+	natsjs.FieldURLs:            "NATS_URL",
+	natsjs.FieldName:            "INSTANCE",
+	natsjs.FieldCredsFile:       "NATS_CREDS_FILE",
+	natsjs.FieldTLSCAFile:       "NATS_TLS_CA_FILE",
+	natsjs.FieldTLSCertFile:     "NATS_TLS_CERT_FILE",
+	natsjs.FieldTLSKeyFile:      "NATS_TLS_KEY_FILE",
+	natsjs.FieldPartitions:      "PARTITIONS",
+	natsjs.FieldReplicas:        "STREAM_REPLICAS",
+	natsjs.FieldStreamSize:      "STREAM_MAX_BYTES",
+	natsjs.FieldDuplicateWindow: "STREAM_DUPLICATE_WINDOW",
 }
 
 func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {

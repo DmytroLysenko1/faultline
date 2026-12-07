@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"maps"
 	"strings"
@@ -317,7 +316,8 @@ func silencedCertUser(t *testing.T, user string) map[string]string {
 	t.Helper()
 	mapped := newMappedNATS(t)
 	tokens := natsjstest.MappedUsers(rightstest.MappedUser(rights.TokensName))
-	url := mapped.Start(t, clientVerified, rightstest.MappedRoles, tokens, natsjstest.UserInfoDeniedFor(user))
+	denied := natsjstest.PublishDeniedFor(user, natsjs.UserInfoSubject)
+	url := mapped.Start(t, clientVerified, rightstest.MappedRoles, tokens, denied)
 	return mapped.values(t, credsValues(t, url, user, nil), user, mapped.Client(t, user))
 }
 
@@ -362,7 +362,7 @@ func TestAStoppedTokensCommandExitsWithOne(t *testing.T) {
 				values: func(t *testing.T, _ context.CancelFunc) map[string]string {
 					return silencedCertUser(t, rights.TokensName)
 				},
-				stopOn: natsjstest.UserInfoSubject,
+				stopOn: natsjs.UserInfoSubject,
 			},
 			want: commandOutcome{
 				Code:    exitFailure,
@@ -396,31 +396,19 @@ func stoppedOnTheFirstSilencedProbe(t *testing.T, stop context.CancelFunc) map[s
 	return credsValues(t, proxy.URL(), rights.TokensName, nil)
 }
 
-type stopOnLine struct {
-	written *bytes.Buffer
-	marker  string
-	stop    context.CancelFunc
-}
-
-func (w *stopOnLine) Write(line []byte) (int, error) {
-	if w.marker != "" && bytes.Contains(line, []byte(w.marker)) {
-		w.stop()
-	}
-	return w.written.Write(line)
-}
-
 func stoppedTokens(t *testing.T, values func(*testing.T, context.CancelFunc) map[string]string, stopOn string) commandOutcome {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	var stderr bytes.Buffer
+	stderr := &logtest.Buffer{
+		StopOn: logtest.Marker{
+			Text: stopOn,
+			Stop: cancel,
+		},
+	}
 	current := processOf(values(t, cancel))
 	current.Args = []string{commandTokens, actionList}
-	current.Stderr = &stopOnLine{
-		written: &stderr,
-		marker:  stopOn,
-		stop:    cancel,
-	}
+	current.Stderr = stderr
 	admin, request, err := parseTokens(current, clock.System{})
 	if err != nil {
 		t.Fatalf("parseTokens: %v", err)

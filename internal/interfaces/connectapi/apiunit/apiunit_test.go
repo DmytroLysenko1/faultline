@@ -57,7 +57,7 @@ func layerOn(address, probe string, routes Routes, logs *logtest.Buffer) rolesta
 func servingFake(logs *logtest.Buffer, server httpServer) rolestack.Layer {
 	current := layerOn("", "", apiunittest.HealthRoutes, logs)
 	served := current.Unit.(*unit)
-	current.Unit = httpstoptest.Serving{
+	current.Unit = rolestacktest.Serving{
 		Unit: served,
 		Serve: func(sup rolestack.Supervisor) {
 			served.serve(sup, server, nil)

@@ -29,7 +29,6 @@ const (
 	eventAuthProbeUnresolved = "nats.auth_probe_unresolved"
 	eventPayloadLimit        = "nats.payload_limit"
 	hintMaxPayload           = "raise max_payload on the NATS server to the need the error names"
-	authProofPrefix          = "prove NATS auth: "
 	defaultMaxPayload        = 1 << 20
 	readyWithin              = natsjs.RetryFirst*6/5 + natsjs.ProbeBudget
 	clientVerified           = true
@@ -40,6 +39,10 @@ const (
 type authOutcome struct {
 	Code  rolestack.ExitCode
 	Lines []map[string]any
+}
+
+func authProof() string {
+	return natsjs.ErrAuthUnproven.Error() + ": "
 }
 
 func authOutcomeOf(t *testing.T, options *natsjs.ConnOptions, event string, keys ...string) authOutcome {
@@ -59,7 +62,8 @@ func certifiedOptions(t *testing.T, mapped *natsjstest.Mapped, urls ...string) *
 func silencedUserInfo(t *testing.T) *natsjs.ConnOptions {
 	t.Helper()
 	mapped := natsjstest.NewMapped(t)
-	url := mapped.Start(t, clientVerified, rightstest.MappedRoles, natsjstest.UserInfoDeniedFor(rights.ProcessorName))
+	denied := natsjstest.PublishDeniedFor(rights.ProcessorName, natsjs.UserInfoSubject)
+	url := mapped.Start(t, clientVerified, rightstest.MappedRoles, denied)
 	return certifiedOptions(t, mapped, url)
 }
 
@@ -183,7 +187,7 @@ func TestAClosedSecondURLLeavesTheIdentityUnresolved(t *testing.T) {
 					{
 						"level": logtest.LevelError,
 						"stage": connectingStage,
-						"error": authProofPrefix + natsjstest.HostPort(t, refused) +
+						"error": authProof() + natsjstest.HostPort(t, refused) +
 							": dial without identity: nats: no servers available for connection",
 					},
 				},
@@ -235,7 +239,7 @@ func TestAnUnansweredUserInfoEndsTheStartWithinTheProbeBudget(t *testing.T) {
 			{
 				"level": logtest.LevelError,
 				"stage": connectingStage,
-				"error": authProofPrefix + "publish: request " + natsjstest.UserInfoSubject + ": " +
+				"error": authProof() + "publish: request " + natsjs.UserInfoSubject + ": " +
 					context.DeadlineExceeded.Error(),
 			},
 		},
@@ -260,12 +264,12 @@ func TestAStopDuringTheAuthProbeIsTheStopNotTheProbe(t *testing.T) {
 			args: args{
 				stopped: true,
 			},
-			want:    natsexit.StageDial + ": " + authProofPrefix + context.Canceled.Error(),
+			want:    natsexit.StageDial + ": " + authProof() + context.Canceled.Error(),
 			wantErr: context.Canceled,
 		},
 		{
 			name: "a running start reports the probe",
-			want: natsexit.StageDial + ": " + authProofPrefix + "publish: request " + natsjstest.UserInfoSubject + ": " +
+			want: natsexit.StageDial + ": " + authProof() + "publish: request " + natsjs.UserInfoSubject + ": " +
 				context.DeadlineExceeded.Error(),
 			wantErr: context.DeadlineExceeded,
 		},
@@ -274,11 +278,13 @@ func TestAStopDuringTheAuthProbeIsTheStopNotTheProbe(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			if tt.args.stopped {
-				stop := time.AfterFunc(natsjs.ProbeBudget/2, cancel)
-				defer stop.Stop()
-			}
 			logs := &logtest.Buffer{}
+			if tt.args.stopped {
+				logs.StopOn = logtest.Marker{
+					Text: natsjs.UserInfoSubject,
+					Stop: cancel,
+				}
+			}
 			options := silencedUserInfo(t)
 			life := rolestack.NewLifecycle(logtest.Logger(logs))
 			current, _ := connLayerOf(t, options, rights.ProcessorName, life, logtest.Logger(logs))

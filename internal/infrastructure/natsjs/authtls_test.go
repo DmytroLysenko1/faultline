@@ -652,7 +652,7 @@ func TestTheMappedUserIsTheCertificateSubject(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), connectTimeout)
 	defer cancel()
 
-	reply, err := conn.Publish.NATS.RequestWithContext(ctx, natsjstest.UserInfoSubject, nil)
+	reply, err := conn.Publish.NATS.RequestWithContext(ctx, natsjs.UserInfoSubject, nil)
 
 	if err != nil {
 		t.Fatalf("user info: %v", err)

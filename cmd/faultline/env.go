@@ -88,6 +88,10 @@ func (r *envReader) value(name string) (string, bool) {
 }
 
 func (r *envReader) size(name string, fallback, low, high int64) int64 {
+	return within(r, name, r.rawSize(name, fallback), fallback, low, high, size.Format)
+}
+
+func (r *envReader) rawSize(name string, fallback int64) int64 {
 	raw, set := r.value(name)
 	if !set {
 		return fallback
@@ -97,7 +101,7 @@ func (r *envReader) size(name string, fallback, low, high int64) int64 {
 		r.fail(name, fmt.Errorf("%w size %q (%w), want e.g. %s", errInvalid, raw, err, size.Format(fallback)))
 		return fallback
 	}
-	return within(r, name, parsed, fallback, low, high, size.Format)
+	return parsed
 }
 
 func (r *envReader) count(name string, fallback, high int64) int {
@@ -122,6 +126,10 @@ func (r *envReader) rawCount(name string, fallback int64) int {
 }
 
 func (r *envReader) duration(name string, fallback, low, high time.Duration) time.Duration {
+	return within(r, name, r.rawDuration(name, fallback), fallback, low, high, time.Duration.String)
+}
+
+func (r *envReader) rawDuration(name string, fallback time.Duration) time.Duration {
 	raw, set := r.value(name)
 	if !set {
 		return fallback
@@ -131,7 +139,7 @@ func (r *envReader) duration(name string, fallback, low, high time.Duration) tim
 		r.fail(name, fmt.Errorf("%w duration %q, want e.g. %s", errInvalid, raw, durationExample))
 		return fallback
 	}
-	return within(r, name, parsed, fallback, low, high, time.Duration.String)
+	return parsed
 }
 
 func (r *envReader) address(name, fallback string) string {

@@ -363,7 +363,7 @@ func TestReconcileNeedsRecreateForAnIrreversibleBucket(t *testing.T) {
 func TestReconcileFixesDriftAndReadsItBack(t *testing.T) {
 	b := startBed(t, singleNode)
 	b.createWith(t, singleNode, func(c *jetstream.StreamConfig) {
-		c.MaxAge = time.Hour
+		c.MaxAge = natsjstest.DriftedMaxAge
 		c.NoAck = true
 		c.Duplicates = time.Second
 	})
@@ -388,7 +388,9 @@ func TestReconcileCreatesAMissingBucket(t *testing.T) {
 
 func TestIssueNeverChangesAnExistingBucket(t *testing.T) {
 	b := startBed(t, singleNode)
-	b.createWith(t, singleNode, func(c *jetstream.StreamConfig) { c.MaxAge = time.Hour })
+	b.createWith(t, singleNode, func(c *jetstream.StreamConfig) {
+		c.MaxAge = natsjstest.DriftedMaxAge
+	})
 	before := b.config(t)
 	if err := CreateBucket(t.Context(), b.conn, singleNode); err != nil {
 		t.Fatalf("CreateBucket on a drifted bucket = %v", err)
@@ -464,7 +466,7 @@ func TestADriftedBucketStillRevokesAndLists(t *testing.T) {
 		t.Fatalf("Register: %v", err)
 	}
 	config := b.config(t)
-	config.MaxAge = time.Hour
+	config.MaxAge = natsjstest.DriftedMaxAge
 	config.NoAck = true
 	if _, err := b.js.UpdateStream(t.Context(), config); err != nil {
 		t.Fatalf("UpdateStream: %v", err)

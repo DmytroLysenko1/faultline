@@ -3,12 +3,14 @@ package natsjs
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
 var (
@@ -25,10 +27,16 @@ const (
 	MaxPartitions   = 256
 	maxReplicas     = 5
 
-	ServedPartitions = 1
+	ServedPartitions         = 1
+	MinServedMaxBytes        = size.GiB
+	MaxServedMaxBytes        = 256 * size.GiB
+	MinServedDuplicateWindow = 5 * time.Minute
+	MaxServedDuplicateWindow = 15 * time.Minute
 
-	FieldPartitions fielderr.Name = "natsjs.Partitions"
-	FieldReplicas   fielderr.Name = "natsjs.Replicas"
+	FieldPartitions      fielderr.Name = "natsjs.Partitions"
+	FieldReplicas        fielderr.Name = "natsjs.Replicas"
+	FieldStreamSize      fielderr.Name = "natsjs.MaxBytesPerPartition"
+	FieldDuplicateWindow fielderr.Name = "natsjs.DuplicateWindow"
 
 	StreamConfigVersion = 1
 
@@ -68,18 +76,28 @@ type Topology struct {
 }
 
 func (t Topology) Validate() error {
-	for _, check := range []func() error{t.checkPartitions, t.checkReplicas, t.checkLimits, t.checkCompression} {
-		if err := check(); err != nil {
-			return err
-		}
-	}
-	return nil
+	return errors.Join(
+		t.checkPartitions(),
+		ValidateReplicas(t.Replicas),
+		structuralMaxBytes().check(t.MaxBytesPerPartition),
+		structuralDuplicateWindow().check(t.DuplicateWindow),
+		t.checkVersion(),
+		t.checkCompression(),
+	)
 }
 
 func (t Topology) ValidateServed() error {
-	if err := t.Validate(); err != nil {
-		return err
-	}
+	return errors.Join(
+		t.checkServedPartitions(),
+		ValidateReplicas(t.Replicas),
+		servedMaxBytes().check(t.MaxBytesPerPartition),
+		servedDuplicateWindow().check(t.DuplicateWindow),
+		t.checkVersion(),
+		t.checkCompression(),
+	)
+}
+
+func (t Topology) checkServedPartitions() error {
 	if t.Partitions != ServedPartitions {
 		return &fielderr.Error{
 			Field: FieldPartitions,
@@ -104,10 +122,6 @@ func (t Topology) checkPartitions() error {
 	return nil
 }
 
-func (t Topology) checkReplicas() error {
-	return ValidateReplicas(t.Replicas)
-}
-
 func ValidateReplicas(replicas int) error {
 	if replicas < 1 || replicas > maxReplicas || replicas%2 == 0 {
 		return &fielderr.Error{
@@ -118,10 +132,9 @@ func ValidateReplicas(replicas int) error {
 	return nil
 }
 
-func (t Topology) checkLimits() error {
-	if t.MaxBytesPerPartition < MaxMessageBytes || t.DuplicateWindow <= 0 || t.ConfigVersion < 1 {
-		return fmt.Errorf("%w: max bytes %d (at least %d), duplicate window %s and config version %d must be positive",
-			ErrInvalidTopology, t.MaxBytesPerPartition, MaxMessageBytes, t.DuplicateWindow, t.ConfigVersion)
+func (t Topology) checkVersion() error {
+	if t.ConfigVersion < 1 {
+		return fmt.Errorf("%w: config version %d must be positive", ErrInvalidTopology, t.ConfigVersion)
 	}
 	return nil
 }
@@ -131,6 +144,66 @@ func (t Topology) checkCompression() error {
 		return fmt.Errorf("%w: compression %d", ErrInvalidTopology, t.Compression)
 	}
 	return nil
+}
+
+type limit[T ~int64] struct {
+	Field  fielderr.Name
+	Low    T
+	High   T
+	Format func(T) string
+}
+
+func (l limit[T]) check(value T) error {
+	if value < l.Low {
+		return l.refuse(value, fielderr.ErrBelow, l.Low)
+	}
+	if value > l.High {
+		return l.refuse(value, fielderr.ErrAbove, l.High)
+	}
+	return nil
+}
+
+func (l limit[T]) refuse(value T, reason error, bound T) error {
+	return &fielderr.Error{
+		Field: l.Field,
+		Err:   fmt.Errorf("%w: %s %w %s", ErrInvalidTopology, l.Format(value), reason, l.Format(bound)),
+	}
+}
+
+func structuralMaxBytes() limit[int64] {
+	return limit[int64]{
+		Field:  FieldStreamSize,
+		Low:    MaxMessageBytes,
+		High:   math.MaxInt64,
+		Format: size.Format,
+	}
+}
+
+func servedMaxBytes() limit[int64] {
+	return limit[int64]{
+		Field:  FieldStreamSize,
+		Low:    MinServedMaxBytes,
+		High:   MaxServedMaxBytes,
+		Format: size.Format,
+	}
+}
+
+func structuralDuplicateWindow() limit[time.Duration] {
+	return limit[time.Duration]{
+		Field:  FieldDuplicateWindow,
+		Low:    time.Nanosecond,
+		High:   math.MaxInt64,
+		Format: time.Duration.String,
+	}
+}
+
+func servedDuplicateWindow() limit[time.Duration] {
+	return limit[time.Duration]{
+		Field:  FieldDuplicateWindow,
+		Low:    MinServedDuplicateWindow,
+		High:   MaxServedDuplicateWindow,
+		Format: time.Duration.String,
+	}
 }
 
 func (t Topology) Stream(partition uint16) string {

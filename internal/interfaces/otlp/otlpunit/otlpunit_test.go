@@ -41,7 +41,7 @@ func stuckLayer(logs *logtest.Buffer, server grpcServer) rolestack.Layer {
 	}, nil)
 	unit := current.Unit.(*receiver)
 	unit.server = server
-	current.Unit = httpstoptest.Serving{
+	current.Unit = rolestacktest.Serving{
 		Unit: unit,
 		Serve: func(sup rolestack.Supervisor) {
 			unit.sup = sup

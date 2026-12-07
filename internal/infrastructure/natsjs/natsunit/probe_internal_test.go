@@ -39,8 +39,6 @@ const (
 		"and server monitoring); take the rights from the generator output (hack/natsaccounts)"
 	hintInboxPrefixDenied = "NATS_INBOX_PREFIX is outside the sub.allow of the creds or under their sub.deny; " +
 		"take the value from the generator output"
-	silentProbeHint = "; in a cluster the user needs publish on $SYS.REQ.USER.INFO " +
-		"and a subscription on its own inbox; a pod restart repeats the probe"
 	unreadScopeHint = "NATS did not name the account of the user of this link; " +
 		"the user needs publish on $SYS.REQ.USER.INFO and a subscription on its own inbox; " +
 		"a pod restart repeats the probe"
@@ -84,7 +82,7 @@ func unreadScopeURL(t *testing.T) string {
 	t.Helper()
 	proxy := natsjstest.StartProxy(t, rightstest.StartNATS(t, clusterNodes).URLs()[0])
 	proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
-		if f.Subject == natsjstest.UserInfoSubject {
+		if f.Subject == natsjs.UserInfoSubject {
 			return natsjstest.Answer([]byte(`{}`))
 		}
 		return natsjstest.Forward()
@@ -177,11 +175,9 @@ func TestAnUnresolvedStartProbeExitsWithOne(t *testing.T) {
 			"link":  rightstest.PublishLink,
 			"error": "link publish: probe writes, unresolved [" + strings.Join(silencedSubjects, " ") + "]: " +
 				"write probe unresolved",
-			"hint": "NATS did not answer the write probe on this link within " +
-				natsjs.ProbeBudget.String() + silentProbeHint,
 			"unresolved": lo.ToAnySlice(silencedSubjects),
 		},
-	}, logtest.Picked(run.Logs.All(t, probeUnresolved), "level", "stage", "link", "error", "hint", "unresolved"))
+	}, logtest.Picked(run.Logs.All(t, probeUnresolved), "level", "stage", "link", "error", "unresolved"))
 	logtest.AssertNoLine(t, run.Logs, notDeniedEvent)
 	logtest.AssertNoLine(t, run.Logs, rolestack.EventStartFailed)
 }

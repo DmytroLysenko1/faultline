@@ -113,9 +113,9 @@ func probed(t *testing.T, link *natsjs.Link, guards func(natsjs.ProbeScope) []na
 
 func userInfoName(t *testing.T, link *natsjs.Link) string {
 	t.Helper()
-	reply, err := link.NATS.RequestWithContext(t.Context(), natsjstest.UserInfoSubject, nil)
+	reply, err := link.NATS.RequestWithContext(t.Context(), natsjs.UserInfoSubject, nil)
 	if err != nil {
-		t.Fatalf("request %s: %v", natsjstest.UserInfoSubject, err)
+		t.Fatalf("request %s: %v", natsjs.UserInfoSubject, err)
 	}
 	var info struct {
 		Data struct {
@@ -123,7 +123,7 @@ func userInfoName(t *testing.T, link *natsjs.Link) string {
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(reply.Data, &info); err != nil {
-		t.Fatalf("decode %s: %v", natsjstest.UserInfoSubject, err)
+		t.Fatalf("decode %s: %v", natsjs.UserInfoSubject, err)
 	}
 	return info.Data.User
 }

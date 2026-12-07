@@ -264,7 +264,7 @@ func TestAnUnreadableScopeIsAnUnresolvedRun(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p := startProber(t, threeNodes, natsjstest.UserInfoSubject)
+			p := startProber(t, threeNodes, natsjs.UserInfoSubject)
 			link := p.linkAnswering(t, tt.userInfo)
 			budget, stop := context.WithTimeout(t.Context(), silentBudget)
 			defer stop()
@@ -289,7 +289,7 @@ func (p *prober) linkAnswering(t *testing.T, userInfo []byte) *natsjs.Link {
 	}
 	proxy := natsjstest.StartProxy(t, p.cluster.URLs()[0])
 	proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
-		if f.Subject == natsjstest.UserInfoSubject {
+		if f.Subject == natsjs.UserInfoSubject {
 			return natsjstest.Answer(userInfo)
 		}
 		return natsjstest.Forward()

@@ -8,7 +8,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
-	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
 )
 
 const (
@@ -39,26 +39,87 @@ func TestTopologyRefusesWhatTheStreamsCannotCarry(t *testing.T) {
 	tests := []struct {
 		name    string
 		args    func(*natsjs.Topology)
+		want    []string
 		wantErr error
 	}{
-		{name: "valid", args: func(*natsjs.Topology) {}},
-		{name: "no partitions", args: func(t *natsjs.Topology) { t.Partitions = 0 }, wantErr: natsjs.ErrInvalidTopology},
-		{name: "more partitions than routing allows", args: func(t *natsjs.Topology) {
-			t.Partitions = natsjs.MaxPartitions + 1
-		}, wantErr: natsjs.ErrInvalidTopology},
-		{name: "an even replica count", args: func(t *natsjs.Topology) { t.Replicas = 2 },
-			wantErr: natsjs.ErrInvalidTopology},
-		{name: "more replicas than a quorum needs", args: func(t *natsjs.Topology) { t.Replicas = 7 },
-			wantErr: natsjs.ErrInvalidTopology},
-		{name: "a stream smaller than one message", args: func(t *natsjs.Topology) {
-			t.MaxBytesPerPartition = natsjs.MaxMessageBytes - 1
-		}, wantErr: natsjs.ErrInvalidTopology},
-		{name: "no dedup window", args: func(t *natsjs.Topology) { t.DuplicateWindow = 0 },
-			wantErr: natsjs.ErrInvalidTopology},
-		{name: "no config version", args: func(t *natsjs.Topology) { t.ConfigVersion = 0 },
-			wantErr: natsjs.ErrInvalidTopology},
-		{name: "an unknown compression", args: func(t *natsjs.Topology) { t.Compression = natsjs.CompressionS2 + 1 },
-			wantErr: natsjs.ErrInvalidTopology},
+		{
+			name: "valid",
+			args: func(*natsjs.Topology) {},
+		},
+		{
+			name: "no partitions",
+			args: func(t *natsjs.Topology) {
+				t.Partitions = 0
+			},
+			want:    []string{"PARTITIONS: invalid journal topology: 0 partitions, want 1..256"},
+			wantErr: natsjs.ErrInvalidTopology,
+		},
+		{
+			name: "more partitions than routing allows",
+			args: func(t *natsjs.Topology) {
+				t.Partitions = natsjs.MaxPartitions + 1
+			},
+			want:    []string{"PARTITIONS: invalid journal topology: 257 partitions, want 1..256"},
+			wantErr: natsjs.ErrInvalidTopology,
+		},
+		{
+			name: "a stream of exactly one message",
+			args: func(t *natsjs.Topology) {
+				t.MaxBytesPerPartition = 8 << 20
+			},
+		},
+		{
+			name: "a stream smaller than one message",
+			args: func(t *natsjs.Topology) {
+				t.MaxBytesPerPartition = 8<<20 - 1
+			},
+			want: []string{
+				"STREAM_MAX_BYTES: invalid journal topology: 8388607B must not be below 8MiB",
+			},
+			wantErr: natsjs.ErrInvalidTopology,
+		},
+		{
+			name: "the shortest dedup window",
+			args: func(t *natsjs.Topology) {
+				t.DuplicateWindow = time.Nanosecond
+			},
+		},
+		{
+			name: "no dedup window",
+			args: func(t *natsjs.Topology) {
+				t.DuplicateWindow = 0
+			},
+			want:    []string{"STREAM_DUPLICATE_WINDOW: invalid journal topology: 0s must not be below 1ns"},
+			wantErr: natsjs.ErrInvalidTopology,
+		},
+		{
+			name: "no config version",
+			args: func(t *natsjs.Topology) {
+				t.ConfigVersion = 0
+			},
+			want:    []string{"invalid journal topology: config version 0 must be positive"},
+			wantErr: natsjs.ErrInvalidTopology,
+		},
+		{
+			name: "an unknown compression",
+			args: func(t *natsjs.Topology) {
+				t.Compression = natsjs.CompressionS2 + 1
+			},
+			want:    []string{"invalid journal topology: compression 2"},
+			wantErr: natsjs.ErrInvalidTopology,
+		},
+		{
+			name: "every broken field is reported",
+			args: func(t *natsjs.Topology) {
+				t.Partitions = 0
+				t.Replicas = evenReplicas
+			},
+			want: []string{
+				"PARTITIONS: invalid journal topology: 0 partitions, want 1..256",
+				"STREAM_REPLICAS: invalid journal topology: 2 replicas, want 1, 3 or 5",
+			},
+			wantErr: natsjs.ErrInvalidTopology,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -68,52 +129,214 @@ func TestTopologyRefusesWhatTheStreamsCannotCarry(t *testing.T) {
 			err := topology.Validate()
 
 			if !errors.Is(err, tt.wantErr) {
-				t.Errorf("Validate = %v, want %v", err, tt.wantErr)
+				t.Fatalf("Validate = %v, want %v", err, tt.wantErr)
+			}
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(err, natsEnv)); diff != "" {
+				t.Errorf("refusals (-want +got):\n%s", diff)
 			}
 		})
 	}
 }
 
-func TestTheServedTopologyNamesTheFieldItRefuses(t *testing.T) {
+func TestTheServedTopologyKeepsEveryFieldInItsRange(t *testing.T) {
 	tests := []struct {
 		name    string
-		args    natsjs.Topology
-		want    fielderr.Name
+		args    func(*natsjs.Topology)
+		want    []string
 		wantErr error
 	}{
 		{
-			name: "the served partition count",
-			args: topologyOf(natsjs.ServedPartitions, threeReplicas),
+			name: "the served topology",
+			args: func(*natsjs.Topology) {},
 		},
 		{
-			name:    "more partitions than the processor serves",
-			args:    topologyOf(twoPartitions, threeReplicas),
-			want:    natsjs.FieldPartitions,
+			name: "more partitions than the processor serves",
+			args: func(t *natsjs.Topology) {
+				t.Partitions = twoPartitions
+			},
+			want:    []string{"PARTITIONS: invalid journal topology: 2 partitions, want 1 until the processor serves more"},
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
-			name:    "an even replica count",
-			args:    topologyOf(natsjs.ServedPartitions, evenReplicas),
-			want:    natsjs.FieldReplicas,
+			name: "no partitions",
+			args: func(t *natsjs.Topology) {
+				t.Partitions = 0
+			},
+			want:    []string{"PARTITIONS: invalid journal topology: 0 partitions, want 1 until the processor serves more"},
+			wantErr: natsjs.ErrInvalidTopology,
+		},
+		{
+			name: "an even replica count",
+			args: func(t *natsjs.Topology) {
+				t.Replicas = evenReplicas
+			},
+			want:    []string{"STREAM_REPLICAS: invalid journal topology: 2 replicas, want 1, 3 or 5"},
+			wantErr: natsjs.ErrInvalidTopology,
+		},
+		{
+			name: "a stream just below one GiB",
+			args: func(t *natsjs.Topology) {
+				t.MaxBytesPerPartition = 1<<30 - 1
+			},
+			want:    []string{"STREAM_MAX_BYTES: invalid journal topology: 1073741823B must not be below 1GiB"},
+			wantErr: natsjs.ErrInvalidTopology,
+		},
+		{
+			name: "a stream of one GiB",
+			args: func(t *natsjs.Topology) {
+				t.MaxBytesPerPartition = 1 << 30
+			},
+		},
+		{
+			name: "a stream of 256 GiB",
+			args: func(t *natsjs.Topology) {
+				t.MaxBytesPerPartition = 256 << 30
+			},
+		},
+		{
+			name: "a stream just above 256 GiB",
+			args: func(t *natsjs.Topology) {
+				t.MaxBytesPerPartition = 256<<30 + 1
+			},
+			want:    []string{"STREAM_MAX_BYTES: invalid journal topology: 274877906945B must not be above 256GiB"},
+			wantErr: natsjs.ErrInvalidTopology,
+		},
+		{
+			name: "a dedup window just below five minutes",
+			args: func(t *natsjs.Topology) {
+				t.DuplicateWindow = 5*time.Minute - time.Nanosecond
+			},
+			want: []string{
+				"STREAM_DUPLICATE_WINDOW: invalid journal topology: 4m59.999999999s must not be below 5m0s",
+			},
+			wantErr: natsjs.ErrInvalidTopology,
+		},
+		{
+			name: "a dedup window of five minutes",
+			args: func(t *natsjs.Topology) {
+				t.DuplicateWindow = 5 * time.Minute
+			},
+		},
+		{
+			name: "a dedup window of fifteen minutes",
+			args: func(t *natsjs.Topology) {
+				t.DuplicateWindow = 15 * time.Minute
+			},
+		},
+		{
+			name: "a dedup window just above fifteen minutes",
+			args: func(t *natsjs.Topology) {
+				t.DuplicateWindow = 15*time.Minute + time.Nanosecond
+			},
+			want: []string{
+				"STREAM_DUPLICATE_WINDOW: invalid journal topology: 15m0.000000001s must not be above 15m0s",
+			},
+			wantErr: natsjs.ErrInvalidTopology,
+		},
+		{
+			name: "every broken field is reported",
+			args: func(t *natsjs.Topology) {
+				t.Partitions = twoPartitions
+				t.Replicas = evenReplicas
+				t.MaxBytesPerPartition = 8 << 20
+				t.DuplicateWindow = time.Minute
+			},
+			want: []string{
+				"PARTITIONS: invalid journal topology: 2 partitions, want 1 until the processor serves more",
+				"STREAM_REPLICAS: invalid journal topology: 2 replicas, want 1, 3 or 5",
+				"STREAM_MAX_BYTES: invalid journal topology: 8MiB must not be below 1GiB",
+				"STREAM_DUPLICATE_WINDOW: invalid journal topology: 1m0s must not be below 5m0s",
+			},
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := tt.args.ValidateServed()
+			topology := servedTopology()
+			tt.args(&topology)
+
+			err := topology.ValidateServed()
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("ValidateServed = %v, want %v", err, tt.wantErr)
 			}
-			var got fielderr.Name
-			if refusal, ok := errors.AsType[*fielderr.Error](err); ok {
-				got = refusal.Field
-			}
-			if diff := cmp.Diff(tt.want, got); diff != "" {
-				t.Errorf("field (-want +got):\n%s", diff)
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(err, natsEnv)); diff != "" {
+				t.Errorf("refusals (-want +got):\n%s", diff)
 			}
 		})
 	}
+}
+
+func TestReplicaCountsFormAQuorum(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    int
+		want    []string
+		wantErr error
+	}{
+		{
+			name:    "a negative count",
+			args:    -1,
+			want:    []string{"STREAM_REPLICAS: invalid journal topology: -1 replicas, want 1, 3 or 5"},
+			wantErr: natsjs.ErrInvalidTopology,
+		},
+		{
+			name:    "no replicas",
+			args:    0,
+			want:    []string{"STREAM_REPLICAS: invalid journal topology: 0 replicas, want 1, 3 or 5"},
+			wantErr: natsjs.ErrInvalidTopology,
+		},
+		{
+			name: "one replica",
+			args: 1,
+		},
+		{
+			name:    "two replicas",
+			args:    2,
+			want:    []string{"STREAM_REPLICAS: invalid journal topology: 2 replicas, want 1, 3 or 5"},
+			wantErr: natsjs.ErrInvalidTopology,
+		},
+		{
+			name:    "four replicas",
+			args:    4,
+			want:    []string{"STREAM_REPLICAS: invalid journal topology: 4 replicas, want 1, 3 or 5"},
+			wantErr: natsjs.ErrInvalidTopology,
+		},
+		{
+			name: "five replicas",
+			args: 5,
+		},
+		{
+			name:    "six replicas",
+			args:    6,
+			want:    []string{"STREAM_REPLICAS: invalid journal topology: 6 replicas, want 1, 3 or 5"},
+			wantErr: natsjs.ErrInvalidTopology,
+		},
+		{
+			name:    "seven replicas",
+			args:    7,
+			want:    []string{"STREAM_REPLICAS: invalid journal topology: 7 replicas, want 1, 3 or 5"},
+			wantErr: natsjs.ErrInvalidTopology,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := natsjs.ValidateReplicas(tt.args)
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("ValidateReplicas = %v, want %v", err, tt.wantErr)
+			}
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(err, natsEnv)); diff != "" {
+				t.Errorf("refusals (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func servedTopology() natsjs.Topology {
+	topology := topologyOf(natsjs.ServedPartitions, threeReplicas)
+	topology.MaxBytesPerPartition = 2 << 30
+	return topology
 }
 
 func TestEveryPartitionHasItsOwnStreamAndSubject(t *testing.T) {

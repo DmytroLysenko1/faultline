@@ -24,6 +24,7 @@ var (
 	ErrPlaintextAllowed  = errors.New("the NATS server accepts plaintext clients")
 	ErrIdentityNotMapped = errors.New("the NATS server did not map the client certificate to its own user")
 	ErrNoSystemAccount   = errors.New("the NATS server does not answer user info")
+	ErrAuthUnproven      = errors.New("prove NATS auth")
 )
 
 var (
@@ -134,12 +135,12 @@ func userOf(ctx context.Context, link *Link) (string, error) {
 }
 
 func requestUserInfo(ctx context.Context, link *Link) ([]byte, error) {
-	reply, err := link.NATS.RequestWithContext(ctx, userInfoSubject, nil)
+	reply, err := link.NATS.RequestWithContext(ctx, UserInfoSubject, nil)
 	if errors.Is(err, nats.ErrNoResponders) {
-		return nil, fmt.Errorf("request %s: %w", userInfoSubject, ErrNoSystemAccount)
+		return nil, fmt.Errorf("request %s: %w", UserInfoSubject, ErrNoSystemAccount)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("request %s: %w", userInfoSubject, errors.Join(err, link.Violations.inboxDenial()))
+		return nil, fmt.Errorf("request %s: %w", UserInfoSubject, errors.Join(err, link.Violations.inboxDenial()))
 	}
 	return reply.Data, nil
 }
@@ -147,10 +148,10 @@ func requestUserInfo(ctx context.Context, link *Link) ([]byte, error) {
 func userFrom(data []byte) (string, error) {
 	var info userInfo
 	if err := json.Unmarshal(data, &info); err != nil {
-		return "", fmt.Errorf("decode %s: %w", userInfoSubject, err)
+		return "", fmt.Errorf("decode %s: %w", UserInfoSubject, err)
 	}
 	if info.Error != nil {
-		return "", fmt.Errorf("%s code %d: %w", userInfoSubject, info.Error.Code, errUserInfoFailed)
+		return "", fmt.Errorf("%s code %d: %w", UserInfoSubject, info.Error.Code, errUserInfoFailed)
 	}
 	return info.Data.User, nil
 }
@@ -190,7 +191,7 @@ func ProveAuth(ctx context.Context, conn *Conn, settings ConnSettings) error {
 		return err
 	}
 	if err := proveAuth(ctx, conn, options); err != nil {
-		return fmt.Errorf("prove NATS auth: %w", cmp.Or(ctx.Err(), err))
+		return fmt.Errorf("%w: %w", ErrAuthUnproven, cmp.Or(ctx.Err(), err))
 	}
 	return nil
 }

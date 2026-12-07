@@ -84,7 +84,7 @@ func TestProvisionStopsWithOneAndReportsTheTimeoutWhenItRunsOutOfItsBudget(t *te
 				config: certificateWithoutUserInfo,
 				within: probeOutlivedBudget,
 			},
-			want: timedOutWith("prove NATS auth: "),
+			want: timedOutWith(natsjs.ErrAuthUnproven.Error() + ": "),
 		},
 	}
 	for _, tt := range tests {
@@ -135,7 +135,7 @@ func certificateWithoutUserInfo(t *testing.T, logger *slog.Logger) *Config {
 	mapped := natsjstest.NewMapped(t)
 	url := mapped.Start(t, clientVerified,
 		natsjstest.MappedUsers(rightstest.MappedUser(rights.ProvisionerName)),
-		natsjstest.UserInfoDeniedFor(rights.ProvisionerName))
+		natsjstest.PublishDeniedFor(rights.ProvisionerName, natsjs.UserInfoSubject))
 	client := mapped.Client(t, rights.ProvisionerName)
 	options := provisionerOptions(t, url)
 	options.CredsFile = ""

@@ -3,6 +3,7 @@ package logtest
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"log/slog"
 	"slices"
@@ -21,14 +22,27 @@ const (
 )
 
 type Buffer struct {
+	StopOn Marker
 	lock   sync.Mutex
 	buffer bytes.Buffer
+}
+
+type Marker struct {
+	Text string
+	Stop context.CancelFunc
 }
 
 func (b *Buffer) Write(p []byte) (int, error) {
 	b.lock.Lock()
 	defer b.lock.Unlock()
+	b.StopOn.seen(p)
 	return b.buffer.Write(p)
+}
+
+func (m Marker) seen(line []byte) {
+	if m.Text != "" && bytes.Contains(line, []byte(m.Text)) {
+		m.Stop()
+	}
 }
 
 func (b *Buffer) String() string {

@@ -365,20 +365,12 @@ func TestADriftOnOneStreamLeavesEveryStreamAsItWas(t *testing.T) {
 	cluster := natsjstest.Start(t, singleNode)
 	current := topologyOf(twoPartitions, oneReplica)
 	ensured(t, cluster, current)
+	natsjstest.DriftMaxAge(t, cluster.URLs()[0], current.Stream(secondPartition))
 	js := rawJetStream(t, cluster)
-	stream, err := js.Stream(t.Context(), current.Stream(secondPartition))
-	if err != nil {
-		t.Fatalf("stream: %v", err)
-	}
-	changed := stream.CachedInfo().Config
-	changed.MaxAge = time.Hour
-	if _, err := js.UpdateStream(t.Context(), changed); err != nil {
-		t.Fatalf("hand edit: %v", err)
-	}
 	next := current
 	next.ConfigVersion, next.MaxBytesPerPartition = secondVersion, grownMaxBytes
 
-	err = dial(t, cluster).EnsureTopology(t.Context(), next)
+	err := dial(t, cluster).EnsureTopology(t.Context(), next)
 
 	assertDrift(t, err, "max_age")
 	first := shapeOf(t, js, current.Stream(firstPartition))

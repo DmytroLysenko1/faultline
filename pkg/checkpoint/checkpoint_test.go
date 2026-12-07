@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"io"
 	"math"
 	"math/rand/v2"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
+	"github.com/DmytroLysenko1/faultline/pkg/writetest"
 )
 
 const (
@@ -242,44 +244,32 @@ func TestDamageIsCorruptionNotAnotherState(t *testing.T) {
 	}
 }
 
-type failingWriter struct {
-	after int
-}
-
 var errDisk = errors.New("disk full")
-
-func (f *failingWriter) Write(p []byte) (int, error) {
-	if f.after <= 0 {
-		return 0, errDisk
-	}
-	f.after--
-	return len(p), nil
-}
 
 func TestTheWriterKeepsItsFirstError(t *testing.T) {
 	tests := []struct {
 		name    string
-		out     *failingWriter
+		out     io.Writer
 		write   func(w *checkpoint.Writer)
 		wantErr error
 	}{
-		{name: "the disk fails", out: &failingWriter{after: 1}, write: func(w *checkpoint.Writer) {
+		{name: "the disk fails", out: writetest.FailingAfter(1, errDisk), write: func(w *checkpoint.Writer) {
 			w.Begin(first)
 			w.Uint(1)
 			w.End()
 		}, wantErr: errDisk},
-		{name: "a value outside a section", out: &failingWriter{after: 9}, write: func(w *checkpoint.Writer) {
+		{name: "a value outside a section", out: writetest.FailingAfter(9, errDisk), write: func(w *checkpoint.Writer) {
 			w.Uint(1)
 		}},
-		{name: "a string over the limit", out: &failingWriter{after: 9}, write: func(w *checkpoint.Writer) {
+		{name: "a string over the limit", out: writetest.FailingAfter(9, errDisk), write: func(w *checkpoint.Writer) {
 			w.Begin(first)
 			w.Text(strings.Repeat("a", checkpoint.MaxStringBytes+1))
 		}},
-		{name: "a negative count", out: &failingWriter{after: 9}, write: func(w *checkpoint.Writer) {
+		{name: "a negative count", out: writetest.FailingAfter(9, errDisk), write: func(w *checkpoint.Writer) {
 			w.Begin(first)
 			w.Count(-1)
 		}},
-		{name: "a section inside a section", out: &failingWriter{after: 9}, write: func(w *checkpoint.Writer) {
+		{name: "a section inside a section", out: writetest.FailingAfter(9, errDisk), write: func(w *checkpoint.Writer) {
 			w.Begin(first)
 			w.Begin(second)
 		}},

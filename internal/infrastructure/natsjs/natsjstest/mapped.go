@@ -17,7 +17,6 @@ const (
 	mappedServerName = "nats"
 	mappedNode       = 1
 	subjectPrefix    = "CN="
-	UserInfoSubject  = "$SYS.REQ.USER.INFO"
 	clientVerified   = true
 )
 
@@ -95,13 +94,13 @@ func MappedUsers(users ...MappedUser) func(*server.Options) {
 	}
 }
 
-func UserInfoDeniedFor(commonName string) func(*server.Options) {
+func PublishDeniedFor(commonName, subject string) func(*server.Options) {
 	return func(options *server.Options) {
 		at := slices.IndexFunc(options.Users, func(user *server.User) bool {
 			return user.Username == SubjectName(commonName)
 		})
 		publish := options.Users[at].Permissions.Publish
-		publish.Deny = slices.Concat(publish.Deny, []string{UserInfoSubject})
+		publish.Deny = slices.Concat(publish.Deny, []string{subject})
 	}
 }
 

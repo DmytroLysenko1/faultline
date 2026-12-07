@@ -48,12 +48,16 @@ func TestTheLayerRefusesACheckpointDirUnderItsOwnFieldWhenItIsUnsetOrCannotBeWri
 		{
 			name: "a path below a regular file is refused as the checkpoint dir",
 			args: func(t *testing.T) string {
-				file := filepath.Join(t.TempDir(), regularFileName)
-				if err := os.WriteFile(file, nil, ownerReadWrite); err != nil {
-					t.Fatalf("WriteFile: %v", err)
-				}
-				return filepath.Join(file, "checkpoints")
+				return filepath.Join(regularFile(t), "checkpoints")
 			},
+			want: &fielderr.Error{
+				Field: FieldCheckpointDir,
+			},
+			wantErr: syscall.ENOTDIR,
+		},
+		{
+			name: "a path that is itself a regular file is refused as the checkpoint dir",
+			args: regularFile,
 			want: &fielderr.Error{
 				Field: FieldCheckpointDir,
 			},
@@ -95,6 +99,15 @@ func TestTheLayerRefusesACheckpointDirUnderItsOwnFieldWhenItIsUnsetOrCannotBeWri
 			}
 		})
 	}
+}
+
+func regularFile(t *testing.T) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), regularFileName)
+	if err := os.WriteFile(file, nil, ownerReadWrite); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	return file
 }
 
 func readOnlyDir(t *testing.T) string {
