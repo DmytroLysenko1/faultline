@@ -251,7 +251,7 @@ func (r *Running) drainPipeline(ctx context.Context) error {
 		return err
 	}
 	r.cancelPipeline()
-	return r.await(ctx, r.config.Components.Pipeline)
+	return ctxtime.AwaitExit(ctx, r.spawner, r.config.Components.Pipeline)
 }
 
 func (r *Running) closeStore(ctx context.Context) error {
@@ -262,7 +262,7 @@ func (r *Running) closeStore(ctx context.Context) error {
 	if !r.served || errors.Is(closed, ctxtime.ErrStepAbandoned) {
 		return closed
 	}
-	return errors.Join(closed, r.await(ctx, r.config.Components.Watch))
+	return errors.Join(closed, ctxtime.AwaitExit(ctx, r.spawner, r.config.Components.Watch))
 }
 
 func (r *Running) awaitFeed(ctx context.Context) error {
@@ -277,7 +277,7 @@ func (r *Running) releaseLease(ctx context.Context) error {
 		return nil
 	}
 	r.cancelRenew()
-	return r.await(ctx, r.config.Components.Lease)
+	return ctxtime.AwaitExit(ctx, r.spawner, r.config.Components.Lease)
 }
 
 func (r *Running) severLease(ctx context.Context) error {
@@ -288,10 +288,5 @@ func (r *Running) severLease(ctx context.Context) error {
 	r.cancelRenew()
 	waitCtx, cancel := context.WithTimeout(ctx, r.config.Budgets.SeveredLeaseWait)
 	defer cancel()
-	return errors.Join(severed, r.await(waitCtx, r.config.Components.Lease))
-}
-
-func (r *Running) await(ctx context.Context, component string) error {
-	_, err := ctxtime.AwaitExited(ctx, r.spawner, component)
-	return err
+	return errors.Join(severed, ctxtime.AwaitExit(waitCtx, r.spawner, r.config.Components.Lease))
 }

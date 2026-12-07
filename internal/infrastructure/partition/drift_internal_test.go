@@ -35,7 +35,6 @@ const (
 	newerConfigVersion   = "2"
 	remindersBeforeFix   = 3
 	roleExitDeadline     = 20 * time.Second
-	driftedMaxAge        = time.Hour
 	shrunkStreamBytes    = 32 << 20
 	shortStreamWindow    = time.Minute
 	longStreamWindow     = 10 * time.Minute
@@ -190,9 +189,7 @@ func TestAPartitionExitsWithTwoOnADriftOnlyAnOperatorCanFix(t *testing.T) {
 		{
 			name: "an immutable field",
 			drift: func(t *testing.T, url string) {
-				natsjstest.EditStream(t, url, spansStreamP0, func(c *jetstream.StreamConfig) {
-					c.MaxAge = driftedMaxAge
-				})
+				natsjstest.DriftMaxAge(t, url, spansStreamP0)
 			},
 			want: want{
 				diff:  "max_age",

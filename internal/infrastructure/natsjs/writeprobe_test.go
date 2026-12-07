@@ -34,7 +34,6 @@ const (
 	unscopedMove     = "$JS.API.ACCOUNT.STREAM.MOVE.zz-probe." + guardedStream
 	unscopedCancel   = "$JS.API.ACCOUNT.STREAM.CANCEL_MOVE.zz-probe." + guardedStream
 	answeredResponse = "fine"
-	userInfoSubject  = "$SYS.REQ.USER.INFO"
 )
 
 type prober struct {
@@ -265,7 +264,7 @@ func TestAnUnreadableScopeIsAnUnresolvedRun(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p := startProber(t, threeNodes, userInfoSubject)
+			p := startProber(t, threeNodes, natsjstest.UserInfoSubject)
 			link := p.linkAnswering(t, tt.userInfo)
 			budget, stop := context.WithTimeout(t.Context(), silentBudget)
 			defer stop()
@@ -290,7 +289,7 @@ func (p *prober) linkAnswering(t *testing.T, userInfo []byte) *natsjs.Link {
 	}
 	proxy := natsjstest.StartProxy(t, p.cluster.URLs()[0])
 	proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
-		if f.Subject == userInfoSubject {
+		if f.Subject == natsjstest.UserInfoSubject {
 			return natsjstest.Answer(userInfo)
 		}
 		return natsjstest.Forward()

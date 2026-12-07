@@ -3,9 +3,12 @@ package natsjstest
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 )
+
+const DriftedMaxAge = time.Hour
 
 func StreamInfo(tb testing.TB, url, name string) (*jetstream.StreamInfo, bool) {
 	tb.Helper()
@@ -30,6 +33,13 @@ func EditStream(tb testing.TB, url, name string, change func(config *jetstream.S
 	if _, err := JetStream(tb, url).UpdateStream(tb.Context(), config); err != nil {
 		tb.Fatalf("update %s: %v", name, err)
 	}
+}
+
+func DriftMaxAge(tb testing.TB, url, name string) {
+	tb.Helper()
+	EditStream(tb, url, name, func(config *jetstream.StreamConfig) {
+		config.MaxAge = DriftedMaxAge
+	})
 }
 
 func StreamNames(tb testing.TB, url string) []string {

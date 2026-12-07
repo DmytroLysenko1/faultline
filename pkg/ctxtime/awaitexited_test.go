@@ -87,6 +87,7 @@ func TestAwaitingAComponentAbandonsTheStepOnlyWhenItDidNotExit(t *testing.T) {
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
+
 			got := awaited{
 				Exited: exited,
 				Asked:  tt.args.asked,
@@ -94,6 +95,47 @@ func TestAwaitingAComponentAbandonsTheStepOnlyWhenItDidNotExit(t *testing.T) {
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("await (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestAwaitExitHandsOnTheErrorOrAbandonsTheStep(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    *answeringWaiter
+		wantErr error
+	}{
+		{
+			name: "exited clean",
+			args: &answeringWaiter{
+				exited: true,
+			},
+		},
+		{
+			name: "exited with an error",
+			args: &answeringWaiter{
+				exited: true,
+				err:    errComponentFailed,
+			},
+			wantErr: errComponentFailed,
+		},
+		{
+			name: "still running with an error",
+			args: &answeringWaiter{
+				err: errComponentFailed,
+			},
+			wantErr: ctxtime.ErrStepAbandoned,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ctxtime.AwaitExit(t.Context(), tt.args, waitedComponent)
+			if !errors.Is(err, tt.wantErr) || (tt.wantErr == nil && err != nil) {
+				t.Fatalf("AwaitExit = %v, want %v", err, tt.wantErr)
+			}
+			if errors.Is(err, ctxtime.ErrStepAbandoned) && errors.Is(err, errComponentFailed) {
+				t.Fatalf("AwaitExit = %v carries both the abandonment and the component error", err)
 			}
 		})
 	}

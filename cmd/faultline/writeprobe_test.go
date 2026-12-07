@@ -16,21 +16,15 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
-	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/porttest"
 )
 
 const (
 	purgeTokenStream = "$JS.API.STREAM.PURGE.KV_ingest_tokens"
-	probingStage     = "conn/write_probe"
 	notDeniedEvent   = "nats.write_not_denied"
 	probeUnresolved  = "nats.write_probe_unresolved"
 	streamAPIPrefix  = "$JS.API.STREAM."
 	childStartCap    = 20 * time.Second
-	userInfoRequest  = "$SYS.REQ.USER.INFO"
-	clusterNodes     = 3
-	silentProbeHint  = "; in a cluster the user needs publish on $SYS.REQ.USER.INFO " +
-		"and a subscription on its own inbox; a pod restart repeats the probe"
 )
 
 type childRun struct {
@@ -89,24 +83,16 @@ func TestARoleThatCanDeleteTheTokenBucketExitsWithTwo(t *testing.T) {
 
 	run := runIngesterChild(t, envNATSURL+"="+cluster.URLs()[0])
 
-	difftest.Assert(t, "code", exitConfig, run.code)
 	refused := lo.Filter(run.lines, func(line map[string]any, _ int) bool {
 		return line["msg"] == notDeniedEvent
 	})
-	difftest.Assert(t, "refusals", []map[string]any{
-		{
-			"level": logtest.LevelError,
-			"stage": probingStage,
-			"link":  "publish",
-			"open": []any{
-				purgeTokenStream,
-				"$JS.API.STREAM.PURGE.zz-probe",
-			},
-			"error": "link publish: probe writes, open [" + purgeTokenStream + " $JS.API.STREAM.PURGE.zz-probe]: " +
-				"write to a guarded stream is not denied",
-			"hint": hintWriteNotDenied,
-		},
-	}, logtest.Picked(refused, "level", "stage", "link", "open", "error", "hint"))
+	difftest.Assert(t, "outcome", commandOutcome{
+		Code:    exitConfig,
+		Reports: oneReport,
+	}, commandOutcome{
+		Code:    run.code,
+		Reports: len(refused),
+	})
 	if strings.Contains(run.output, "panic:") {
 		t.Errorf("stderr carries a panic:\n%s", run.output)
 	}

@@ -1,4 +1,4 @@
-package main
+package rights_test
 
 import (
 	"context"
@@ -16,14 +16,14 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
-	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 )
 
 const (
-	dropMarker    = "-drop"
-	publishList   = "publish"
-	subscribeList = "subscribe"
+	droppedDenyNodes = 3
+	dropMarker       = "-drop"
+	publishList      = "publish"
+	subscribeList    = "subscribe"
 )
 
 type denyEntry struct {
@@ -71,11 +71,11 @@ func coveredByOther(entries []denyEntry) []denyEntry {
 func droppingRights(clientName string) (natsjstest.Rights, bool) {
 	base, rest, dropping := strings.Cut(clientName, dropMarker)
 	if !dropping {
-		return rightsByClientName(clientName)
+		return rightstest.ByClientName(clientName)
 	}
-	drop, link, _ := strings.Cut(rest, linkSeparator)
+	drop, link, _ := strings.Cut(rest, rightstest.LinkSeparator)
 	at, err := strconv.Atoi(drop)
-	granted, known := rightsByClientName(base + linkSeparator + link)
+	granted, known := rightstest.ByClientName(base + rightstest.LinkSeparator + link)
 	if err != nil || !known {
 		return natsjstest.Rights{}, false
 	}
@@ -95,9 +95,9 @@ func droppedFrom(list []string, at int) []string {
 
 func dialAs(t *testing.T, cluster *natsjstest.Cluster, user, instance string) *natsjs.Conn {
 	t.Helper()
-	setup := natsSetup(t, user, cluster.URLs()...)
-	setup.Instance = instance
-	return natsunittest.Dial(t, setup.connOptions(clock.System{}))
+	options := rightstest.ConnOptions(t, user, cluster.URLs()...)
+	options.Name = instance
+	return natsunittest.Dial(t, options)
 }
 
 func probed(t *testing.T, link *natsjs.Link, guards func(natsjs.ProbeScope) []natsjs.ProbeTarget) natsjs.WriteProbe {
@@ -113,9 +113,9 @@ func probed(t *testing.T, link *natsjs.Link, guards func(natsjs.ProbeScope) []na
 
 func userInfoName(t *testing.T, link *natsjs.Link) string {
 	t.Helper()
-	reply, err := link.NATS.RequestWithContext(t.Context(), userInfoRequest, nil)
+	reply, err := link.NATS.RequestWithContext(t.Context(), natsjstest.UserInfoSubject, nil)
 	if err != nil {
-		t.Fatalf("request %s: %v", userInfoRequest, err)
+		t.Fatalf("request %s: %v", natsjstest.UserInfoSubject, err)
 	}
 	var info struct {
 		Data struct {
@@ -123,7 +123,7 @@ func userInfoName(t *testing.T, link *natsjs.Link) string {
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(reply.Data, &info); err != nil {
-		t.Fatalf("decode %s: %v", userInfoRequest, err)
+		t.Fatalf("decode %s: %v", natsjstest.UserInfoSubject, err)
 	}
 	return info.Data.User
 }
@@ -205,12 +205,12 @@ func TestEveryUsersGuardsCatchEachDroppedDeny(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cluster := natsjstest.Start(t, clusterNodes, natsjstest.WithAuth(natsjstest.NamedAuth{
+			cluster := natsjstest.Start(t, droppedDenyNodes, natsjstest.WithAuth(natsjstest.NamedAuth{
 				RightsOf: droppingRights,
 			}))
 			granted, _ := rightstest.Of(tt.args.user)
 			entries := denyEntries(granted)
-			instance := tt.args.user + instanceSuffix
+			instance := rightstest.Instance(tt.args.user)
 			clean := dialAs(t, cluster, tt.args.user, instance).Control
 
 			got := droppedDeny{
@@ -229,7 +229,7 @@ func TestEveryUsersGuardsCatchEachDroppedDeny(t *testing.T) {
 			}
 
 			difftest.Assert(t, "pair", droppedDeny{
-				User:    instance + linkSeparator + controlLink,
+				User:    rightstest.ClientName(tt.args.user, rightstest.ControlLink),
 				Covered: tt.want.covered,
 				Silent:  tt.want.silent,
 			}, got)

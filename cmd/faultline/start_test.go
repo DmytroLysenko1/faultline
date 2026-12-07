@@ -94,8 +94,8 @@ func failureOf(lines []map[string]any, address string) startFailure {
 	var got startFailure
 	for _, line := range lines {
 		switch line["msg"] {
-		case "config.memory_limit":
-			got.MemoryEvent = "config.memory_limit"
+		case rolestack.EventMemoryLimit:
+			got.MemoryEvent = rolestack.EventMemoryLimit
 			got.MemorySource, _ = line["source"].(string)
 		case "lifecycle.start_failed":
 			got.FailureEvent = "lifecycle.start_failed"
@@ -109,7 +109,7 @@ func failureOf(lines []map[string]any, address string) startFailure {
 func TestBusyPortFailsWithItsAddress(t *testing.T) {
 	want := startFailure{
 		Code:         exitFailure,
-		MemoryEvent:  "config.memory_limit",
+		MemoryEvent:  rolestack.EventMemoryLimit,
 		MemorySource: string(membudget.SourceEnv),
 		FailureEvent: "lifecycle.start_failed",
 		NamesAddress: true,

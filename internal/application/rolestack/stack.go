@@ -250,11 +250,6 @@ func (v layerSupervisor) Wait(ctx context.Context, name string) (bool, error) {
 	return true, fmt.Errorf("wait %s: %w", name, errUndeclaredComponent)
 }
 
-func Await(ctx context.Context, sup Supervisor, component string) error {
-	_, err := ctxtime.AwaitExited(ctx, sup, component)
-	return err
-}
-
 func WithoutSentinel(err, normal error) error {
 	if errors.Is(err, normal) {
 		return nil

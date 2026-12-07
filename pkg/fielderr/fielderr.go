@@ -10,6 +10,7 @@ var (
 	ErrAbove        = errors.New("must not be above")
 	ErrNotPositive  = errors.New("must be positive")
 	ErrRequiredWith = errors.New("required with")
+	ErrRequired     = errors.New("required")
 )
 
 const (

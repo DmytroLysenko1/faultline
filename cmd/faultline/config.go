@@ -217,6 +217,8 @@ func fieldEnv() fieldNames {
 		partition.FieldIdleAfter:         envIdleAdvanceAfter,
 		partition.FieldCheckpointDir:     envCheckpointDir,
 		natsjs.FieldURLs:                 envNATSURL,
+		natsjs.FieldPartitions:           envPartitions,
+		natsjs.FieldReplicas:             envStreamReplicas,
 		natsjs.FieldName:                 envInstance,
 		natsjs.FieldCredsFile:            envNATSCredsFile,
 		natsjs.FieldTLSCAFile:            envNATSTLSCAFile,

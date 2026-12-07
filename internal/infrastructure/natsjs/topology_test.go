@@ -8,6 +8,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
 
 const (
@@ -15,6 +16,7 @@ const (
 	testWindow      = 5 * time.Minute
 	oneReplica      = 1
 	threeReplicas   = 3
+	evenReplicas    = 2
 	firstVersion    = 1
 	twoPartitions   = 2
 	firstPartition  = uint16(0)
@@ -67,6 +69,48 @@ func TestTopologyRefusesWhatTheStreamsCannotCarry(t *testing.T) {
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Errorf("Validate = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestTheServedTopologyNamesTheFieldItRefuses(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    natsjs.Topology
+		want    fielderr.Name
+		wantErr error
+	}{
+		{
+			name: "the served partition count",
+			args: topologyOf(natsjs.ServedPartitions, threeReplicas),
+		},
+		{
+			name:    "more partitions than the processor serves",
+			args:    topologyOf(twoPartitions, threeReplicas),
+			want:    natsjs.FieldPartitions,
+			wantErr: natsjs.ErrInvalidTopology,
+		},
+		{
+			name:    "an even replica count",
+			args:    topologyOf(natsjs.ServedPartitions, evenReplicas),
+			want:    natsjs.FieldReplicas,
+			wantErr: natsjs.ErrInvalidTopology,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.args.ValidateServed()
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("ValidateServed = %v, want %v", err, tt.wantErr)
+			}
+			var got fielderr.Name
+			if refusal, ok := errors.AsType[*fielderr.Error](err); ok {
+				got = refusal.Field
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("field (-want +got):\n%s", diff)
 			}
 		})
 	}

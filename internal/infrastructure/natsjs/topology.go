@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
 
 var (
@@ -22,6 +24,11 @@ const (
 	MaxMessageBytes = 8 << 20
 	MaxPartitions   = 256
 	maxReplicas     = 5
+
+	ServedPartitions = 1
+
+	FieldPartitions fielderr.Name = "natsjs.Partitions"
+	FieldReplicas   fielderr.Name = "natsjs.Replicas"
 
 	StreamConfigVersion = 1
 
@@ -69,16 +76,44 @@ func (t Topology) Validate() error {
 	return nil
 }
 
+func (t Topology) ValidateServed() error {
+	if err := t.Validate(); err != nil {
+		return err
+	}
+	if t.Partitions != ServedPartitions {
+		return &fielderr.Error{
+			Field: FieldPartitions,
+			Err: fmt.Errorf(
+				"%w: %d partitions, want %d until the processor serves more",
+				ErrInvalidTopology,
+				t.Partitions,
+				ServedPartitions,
+			),
+		}
+	}
+	return nil
+}
+
 func (t Topology) checkPartitions() error {
 	if t.Partitions < 1 || t.Partitions > MaxPartitions {
-		return fmt.Errorf("%w: %d partitions, want 1..%d", ErrInvalidTopology, t.Partitions, MaxPartitions)
+		return &fielderr.Error{
+			Field: FieldPartitions,
+			Err:   fmt.Errorf("%w: %d partitions, want 1..%d", ErrInvalidTopology, t.Partitions, MaxPartitions),
+		}
 	}
 	return nil
 }
 
 func (t Topology) checkReplicas() error {
-	if t.Replicas < 1 || t.Replicas > maxReplicas || t.Replicas%2 == 0 {
-		return fmt.Errorf("%w: %d replicas, want 1, 3 or 5", ErrInvalidTopology, t.Replicas)
+	return ValidateReplicas(t.Replicas)
+}
+
+func ValidateReplicas(replicas int) error {
+	if replicas < 1 || replicas > maxReplicas || replicas%2 == 0 {
+		return &fielderr.Error{
+			Field: FieldReplicas,
+			Err:   fmt.Errorf("%w: %d replicas, want 1, 3 or 5", ErrInvalidTopology, replicas),
+		}
 	}
 	return nil
 }

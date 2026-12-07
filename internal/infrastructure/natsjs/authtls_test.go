@@ -27,6 +27,8 @@ import (
 const (
 	roleSubject      = "CN=role,OU=ops,O=acme"
 	proveAuthPrefix  = "prove NATS auth: "
+	anonymousText    = "the NATS server admits a client without this identity"
+	plaintextText    = "the NATS server accepts plaintext clients"
 	roleCommonName   = "role"
 	roleUnit         = "ops"
 	roleOrganization = "acme"
@@ -454,7 +456,7 @@ func TestProveAuthOnTLSConfigs(t *testing.T) {
 				},
 			},
 			want: want{
-				text: proveAuthPrefix + "publish: " + natsjs.ErrAnonymousAdmitted.Error(),
+				text: proveAuthPrefix + "publish: " + anonymousText,
 			},
 			wantErr: natsjs.ErrAnonymousAdmitted,
 		},
@@ -466,7 +468,7 @@ func TestProveAuthOnTLSConfigs(t *testing.T) {
 				},
 			},
 			want: want{
-				text: proveAuthPrefix + "publish: " + natsjs.ErrPlaintextAllowed.Error(),
+				text: proveAuthPrefix + "publish: " + plaintextText,
 			},
 			wantErr: natsjs.ErrPlaintextAllowed,
 		},
@@ -650,7 +652,7 @@ func TestTheMappedUserIsTheCertificateSubject(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), connectTimeout)
 	defer cancel()
 
-	reply, err := conn.Publish.NATS.RequestWithContext(ctx, userInfoSubject, nil)
+	reply, err := conn.Publish.NATS.RequestWithContext(ctx, natsjstest.UserInfoSubject, nil)
 
 	if err != nil {
 		t.Fatalf("user info: %v", err)

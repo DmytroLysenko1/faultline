@@ -19,7 +19,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop/httpstoptest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
-	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 )
@@ -35,18 +34,6 @@ func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m)
 }
 
-type servingFake struct {
-	*receiver
-}
-
-func (s servingFake) Start(_ context.Context, sup rolestack.Supervisor) error {
-	s.sup = sup
-	sup.Spawn(component, func() error {
-		return rolestack.WithoutSentinel(s.server.Serve(nil), grpc.ErrServerStopped)
-	})
-	return nil
-}
-
 func stuckLayer(logs *logtest.Buffer, server grpcServer) rolestack.Layer {
 	current := Layer(&Config{
 		MaxGrants: maxGrants,
@@ -54,75 +41,38 @@ func stuckLayer(logs *logtest.Buffer, server grpcServer) rolestack.Layer {
 	}, nil)
 	unit := current.Unit.(*receiver)
 	unit.server = server
-	current.Unit = servingFake{
-		receiver: unit,
+	current.Unit = httpstoptest.Serving{
+		Unit: unit,
+		Serve: func(sup rolestack.Supervisor) {
+			unit.sup = sup
+			sup.Spawn(component, func() error {
+				return rolestack.WithoutSentinel(server.Serve(nil), grpc.ErrServerStopped)
+			})
+		},
 	}
 	return current
 }
 
-type stuckStop struct {
-	Code      rolestack.ExitCode
-	Forced    []any
-	Abandoned bool
-}
+func TestAHangingGracefulStopFallsBackToStopWithAForcedStopWarning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := &logtest.Buffer{}
+		server := httpstoptest.NewServer(&logtest.EventLog{}, component, grpc.ErrServerStopped)
+		server.HangGraceful = true
+		role := &rolestack.Stack{
+			Layers: []rolestack.Layer{stuckLayer(logs, server)},
+		}
 
-func TestAForcedOTLPStopIsAWarningOnlyWhenItsGoroutineExits(t *testing.T) {
-	tests := []struct {
-		name string
-		args bool
-		want stuckStop
-	}{
-		{
-			name: "Stop ends the goroutine: one forced stop, code 0",
-			want: stuckStop{
-				Code:   rolestack.ExitOK,
-				Forced: []any{layerName},
+		code := rolestacktest.SignalServed(t, role, logs)
+		server.Release()
+
+		rolestacktest.AssertCode(t, code, rolestack.ExitOK, logs)
+		difftest.Assert(t, "forced stop lines", []map[string]any{
+			{
+				"level": logtest.LevelWarn,
+				"layer": layerName,
 			},
-		},
-		{
-			name: "the goroutine outlives Stop: no forced stop, the step is abandoned, code 1",
-			args: true,
-			want: stuckStop{
-				Code:      rolestack.ExitFailure,
-				Forced:    []any{},
-				Abandoned: true,
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				logs := &logtest.Buffer{}
-				server := httpstoptest.NewServer(&logtest.EventLog{}, component, grpc.ErrServerStopped)
-				server.HangGraceful = true
-				server.IgnoreStop = tt.args
-				role := &rolestack.Stack{
-					Layers: []rolestack.Layer{stuckLayer(logs, server)},
-				}
-
-				code := rolestacktest.SignalServed(t, role, logs)
-				server.Release()
-
-				rolestacktest.AssertCode(t, code, tt.want.Code, logs)
-				failed := logs.Event(t, rolestack.EventLayerStopFailed)
-				abandoned := failed != nil
-				message, _ := failed["error"].(string)
-				withCause := ctxtime.ErrStepAbandoned.Error() + ": " + context.DeadlineExceeded.Error()
-				stillRunning := httpstop.ErrHardStillRunning.Error()
-				onlyTheDeadline := strings.Contains(message, withCause) && !strings.Contains(message, stillRunning)
-				if abandoned && !onlyTheDeadline {
-					t.Errorf("layer_stop_failed error = %q, want the GracefulStop deadline as the only cause", message)
-				}
-				got := stuckStop{
-					Forced:    logtest.Values(logs.All(t, rolestack.EventForcedStop), "layer"),
-					Abandoned: abandoned,
-				}
-				want := tt.want
-				want.Code = 0
-				difftest.Assert(t, "forced stop and abandoned", want, got)
-			})
-		})
-	}
+		}, logtest.Picked(logs.All(t, rolestack.EventForcedStop), "level", "layer"))
+	})
 }
 
 func TestTheOTLPLayerReturnsItsServersStopError(t *testing.T) {

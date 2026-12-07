@@ -13,6 +13,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/streamwait"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
+	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 )
 
@@ -128,7 +129,7 @@ func (r *refresh) stop(ctx context.Context) error {
 		return nil
 	}
 	r.cancel()
-	return rolestack.Await(ctx, r.sup, componentDirectory)
+	return ctxtime.AwaitExit(ctx, r.sup, componentDirectory)
 }
 
 func (g *Guard) build(directory *tokens.Directory) (*guarded, error) {

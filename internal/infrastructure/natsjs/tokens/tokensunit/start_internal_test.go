@@ -6,8 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nats-io/nats.go/jetstream"
-
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
@@ -141,9 +139,7 @@ func TestTheDirectoryStartFailsItsAwaitStage(t *testing.T) {
 func TestADriftedBucketFailsTheAwaitStageWithTheReconcileHint(t *testing.T) {
 	url := rightstest.StartNATS(t, singleNode).URLs()[0]
 	initBucket(t, url)
-	natsjstest.EditStream(t, url, "KV_"+tokens.Bucket, func(config *jetstream.StreamConfig) {
-		config.MaxAge = time.Hour
-	})
+	natsjstest.DriftMaxAge(t, url, tokens.StreamName)
 	_, guard := ingesterGuard(t, url, &logtest.Buffer{})
 
 	err := guard.Start(t.Context(), rolestacktest.Idle())

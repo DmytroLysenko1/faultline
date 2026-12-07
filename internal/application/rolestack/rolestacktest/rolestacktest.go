@@ -17,6 +17,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
 )
@@ -216,7 +217,7 @@ func (f *Layer) awaitUnits(ctx context.Context) error {
 func (f *Layer) awaitUnit(ctx context.Context, name string) error {
 	waitCtx, cancel := f.waitWindow(ctx)
 	defer cancel()
-	return rolestack.Await(waitCtx, f.sup, name)
+	return ctxtime.AwaitExit(waitCtx, f.sup, name)
 }
 
 func (f *Layer) waitWindow(ctx context.Context) (context.Context, context.CancelFunc) {

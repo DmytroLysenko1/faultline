@@ -31,7 +31,6 @@ const (
 	reconnectedEvent   = "nats.reconnected"
 	streamAPIPrefix    = "$JS.API.STREAM."
 	tokenKeyPrefix     = "$KV.ingest_tokens."
-	userInfoRequest    = "$SYS.REQ.USER.INFO"
 	clusterNodes       = 3
 	inboxPrefixEnv     = "NATS_INBOX_PREFIX"
 	notDeniedText      = "write to a guarded stream is not denied"
@@ -85,7 +84,7 @@ func unreadScopeURL(t *testing.T) string {
 	t.Helper()
 	proxy := natsjstest.StartProxy(t, rightstest.StartNATS(t, clusterNodes).URLs()[0])
 	proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
-		if f.Subject == userInfoRequest {
+		if f.Subject == natsjstest.UserInfoSubject {
 			return natsjstest.Answer([]byte(`{}`))
 		}
 		return natsjstest.Forward()

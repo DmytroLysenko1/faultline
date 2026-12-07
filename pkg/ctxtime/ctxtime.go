@@ -29,6 +29,11 @@ func AwaitExited(ctx context.Context, waiter Waiter, name string) (bool, error) 
 	return exited, Exited(exited, err)
 }
 
+func AwaitExit(ctx context.Context, waiter Waiter, name string) error {
+	_, err := AwaitExited(ctx, waiter, name)
+	return err
+}
+
 func FinishedWithin(ctx context.Context, run func() error) (bool, error) {
 	finished := make(chan error, 1)
 	go func() {

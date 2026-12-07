@@ -23,6 +23,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
@@ -114,7 +115,7 @@ func TestLoadNATSRefusesWhatItCannotDial(t *testing.T) {
 			name:    "no url",
 			args:    map[string]string{},
 			want:    "NATS_URL: required",
-			wantErr: errRequired,
+			wantErr: fielderr.ErrRequired,
 		},
 		{
 			name: "an empty url",
@@ -261,7 +262,7 @@ func TestLoadStreamsRefusesWhatTheStreamsCannotKeep(t *testing.T) {
 			args: map[string]string{
 				envPartitions: "2",
 			},
-			wantErr: errOutOfRange,
+			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
 			name: "an even replica count",
@@ -275,7 +276,7 @@ func TestLoadStreamsRefusesWhatTheStreamsCannotKeep(t *testing.T) {
 			args: map[string]string{
 				envStreamReplicas: "7",
 			},
-			wantErr: errOutOfRange,
+			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
 			name: "a stream below one GiB",
@@ -436,7 +437,7 @@ func TestAClientCertificateWithoutRolePrefixesExitsWithTwo(t *testing.T) {
 		envNATSTLSCertFile: client.CertFile,
 		envNATSTLSKeyFile:  client.KeyFile,
 	})
-	assertRefusedBeforeItsStack(t, commandIngester, values, envNATSInboxPrefix+": "+errRequired.Error())
+	assertRefusedBeforeItsStack(t, commandIngester, values, envNATSInboxPrefix+": "+fielderr.ErrRequired.Error())
 }
 
 const (
@@ -618,7 +619,7 @@ func TestEveryRoleRequiresBothPrefixes(t *testing.T) {
 				envDirectoryAPIPrefix: string(tokens.IsolatedAPIPrefix),
 			},
 			want:    envNATSInboxPrefix + ": required",
-			wantErr: errRequired,
+			wantErr: fielderr.ErrRequired,
 		},
 		{
 			name: "no tokens api prefix",
@@ -626,7 +627,7 @@ func TestEveryRoleRequiresBothPrefixes(t *testing.T) {
 				envNATSInboxPrefix: "_INBOX.processor",
 			},
 			want:    envDirectoryAPIPrefix + ": required",
-			wantErr: errRequired,
+			wantErr: fielderr.ErrRequired,
 		},
 		{
 			name: "an inbox prefix outside _INBOX",

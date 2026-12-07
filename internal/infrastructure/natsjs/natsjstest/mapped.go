@@ -17,7 +17,7 @@ const (
 	mappedServerName = "nats"
 	mappedNode       = 1
 	subjectPrefix    = "CN="
-	userInfoRequest  = "$SYS.REQ.USER.INFO"
+	UserInfoSubject  = "$SYS.REQ.USER.INFO"
 	clientVerified   = true
 )
 
@@ -101,7 +101,7 @@ func UserInfoDeniedFor(commonName string) func(*server.Options) {
 			return user.Username == SubjectName(commonName)
 		})
 		publish := options.Users[at].Permissions.Publish
-		publish.Deny = slices.Concat(publish.Deny, []string{userInfoRequest})
+		publish.Deny = slices.Concat(publish.Deny, []string{UserInfoSubject})
 	}
 }
 

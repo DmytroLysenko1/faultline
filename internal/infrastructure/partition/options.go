@@ -50,7 +50,11 @@ type Options struct {
 }
 
 func (cfg *Options) Validate() error {
-	return errors.Join(cfg.Limits.Validate(), validateIdleAfter(cfg.IdleAfter, cfg.Limits.EarlyFirePeriod))
+	return errors.Join(
+		cfg.Limits.Validate(),
+		validateIdleAfter(cfg.IdleAfter, cfg.Limits.EarlyFirePeriod),
+		validateCheckpointDir(cfg.CheckpointDir),
+	)
 }
 
 func validateIdleAfter(idleAfter, earlyFirePeriod time.Duration) error {
@@ -67,8 +71,14 @@ func validateIdleAfter(idleAfter, earlyFirePeriod time.Duration) error {
 	}
 }
 
-func (cfg *Options) ProbeCheckpointDir() error {
-	if err := checkpoint.ProbeDir(cfg.CheckpointDir); err != nil {
+func validateCheckpointDir(dir string) error {
+	if dir == "" {
+		return &fielderr.Error{
+			Field: FieldCheckpointDir,
+			Err:   fielderr.ErrRequired,
+		}
+	}
+	if err := checkpoint.ProbeDir(dir); err != nil {
 		return &fielderr.Error{
 			Field: FieldCheckpointDir,
 			Err:   err,

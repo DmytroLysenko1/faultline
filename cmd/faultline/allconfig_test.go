@@ -7,14 +7,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
-	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
@@ -26,8 +24,6 @@ import (
 )
 
 const (
-	lagReportsAtMost     = 10
-	watermarkFarBehind   = 24 * time.Hour
 	belowWorstResponse   = "1MiB"
 	pairingAboveTomb     = "2s"
 	tombstoneBelowPair   = "1s"
@@ -226,45 +222,6 @@ func assertAllRefusedBeforeItsStack(t *testing.T, current process) {
 	if _, err := prepareRole(&current, allRole()); err == nil {
 		t.Fatalf("all accepted its config and memory budget, realMain would start its stack and dial NATS")
 	}
-}
-
-func TestTheAllLagThresholdFollowsTheIdleAdvance(t *testing.T) {
-	tests := []struct {
-		name string
-		idle string
-		want time.Duration
-	}{
-		{"the defaults", "", defaultLagSeconds * time.Second},
-		{"a longer idle advance", "5m", (defaultLagSeconds - 35 + 300) * time.Second},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			values := processorEnvironment(t, nil)
-			if tt.idle != "" {
-				values[envIdleAdvanceAfter] = tt.idle
-			}
-			run := buildAll(t, values)
-			evaluator := selfalert.NewEvaluator(run.layer(t, partitionLayer).Thresholds)
-			difftest.Assert(t, "lag threshold seconds", tt.want.Seconds(), raisedLagThreshold(evaluator))
-		})
-	}
-}
-
-func raisedLagThreshold(alerts *selfalert.Evaluator) float64 {
-	now := time.Now()
-	sample := selfalert.Sample{
-		Now:            now,
-		Watermark:      now.Add(-watermarkFarBehind),
-		WatermarkKnown: true,
-	}
-	for range lagReportsAtMost {
-		for _, moved := range alerts.Evaluate(&sample) {
-			if moved.Event == selfalert.WatermarkLagHigh {
-				return moved.Reading.Threshold
-			}
-		}
-	}
-	return 0
 }
 
 func TestAllNamesOperationsWithItsRouteRules(t *testing.T) {

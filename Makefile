@@ -191,7 +191,7 @@ empty :=
 space := $(empty) $(empty)
 SHUTDOWN_NAMES := TestAServedStackStopsInReverseOnASignal TestRollbackGetsTheFullBudgetAfterASignal \
 	TestALateUnitFailureIsCountedOnce TestAStuckLayerStopIsAbandonedAndNamed TestASecondSignalIsLeftToTheSystem \
-	TestIngesterStopOrder TestAForcedOTLPStopIsAWarningOnlyWhenItsGoroutineExits \
+	TestIngesterStopOrder TestAHangingGracefulStopFallsBackToStopWithAForcedStopWarning \
 	TestASecondSignalReachesTheSystemThroughTheIngesterWiring TestProcessorStopOrderAndReadiness \
 	TestAPartitionServesAndReleasesItsLeaseOnSigterm \
 	TestAStopClosesTheFeedDrainsThePipelineClosesTheStoreAndReleasesTheLeaseInOrder \

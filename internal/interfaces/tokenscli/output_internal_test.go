@@ -14,6 +14,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/tokenscli/tokensclitest"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/writetest"
 )
 
 const (
@@ -202,14 +203,8 @@ func TestACanceledCommandWritesNoTokenFile(t *testing.T) {
 
 var errStdoutBroken = errors.New("stdout broken")
 
-type brokenWriter struct{}
-
-func (brokenWriter) Write([]byte) (int, error) {
-	return 0, errStdoutBroken
-}
-
 func TestABrokenStdoutFailsTheShowAsAWriteNotACancel(t *testing.T) {
-	showErr := showOnStdout(t.Context(), brokenWriter{}, shownTestToken(t))
+	showErr := showOnStdout(t.Context(), writetest.Failing(errStdoutBroken), shownTestToken(t))
 
 	difftest.Assert(t, "a failed show", []any{true, false}, []any{
 		errors.Is(showErr, errStdoutBroken),

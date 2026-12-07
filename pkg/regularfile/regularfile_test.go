@@ -7,10 +7,15 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/DmytroLysenko1/faultline/pkg/regularfile"
 )
 
-const fileMode = 0o600
+const (
+	fileMode       = 0o600
+	notRegularText = "not a regular file (d---------)"
+)
 
 func TestCheckAcceptsOnlyARegularFile(t *testing.T) {
 	dir := t.TempDir()
@@ -21,6 +26,7 @@ func TestCheckAcceptsOnlyARegularFile(t *testing.T) {
 	tests := []struct {
 		name    string
 		args    string
+		want    string
 		wantErr error
 	}{
 		{
@@ -28,8 +34,19 @@ func TestCheckAcceptsOnlyARegularFile(t *testing.T) {
 			args: file,
 		},
 		{
+			name: "a link to a regular file",
+			args: linkTo(t, file),
+		},
+		{
 			name:    "a directory",
 			args:    dir,
+			want:    notRegularText,
+			wantErr: regularfile.ErrNotRegular,
+		},
+		{
+			name:    "a link to a directory",
+			args:    linkTo(t, dir),
+			want:    notRegularText,
 			wantErr: regularfile.ErrNotRegular,
 		},
 		{
@@ -40,9 +57,26 @@ func TestCheckAcceptsOnlyARegularFile(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if err := regularfile.Check(tt.args); !errors.Is(err, tt.wantErr) {
-				t.Errorf("Check = %v, want %v", err, tt.wantErr)
+			err := regularfile.Check(tt.args)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Check = %v, want %v", err, tt.wantErr)
+			}
+			got := ""
+			if errors.Is(err, regularfile.ErrNotRegular) {
+				got = err.Error()
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("text (-want +got):\n%s", diff)
 			}
 		})
 	}
+}
+
+func linkTo(t *testing.T, target string) string {
+	t.Helper()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	return link
 }

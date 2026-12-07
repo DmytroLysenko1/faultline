@@ -105,6 +105,10 @@ func (r *envReader) count(name string, fallback, high int64) int {
 }
 
 func (r *envReader) countWithin(name string, fallback, low, high int64) int {
+	return int(within(r, name, int64(r.rawCount(name, fallback)), fallback, low, high, formatCount))
+}
+
+func (r *envReader) rawCount(name string, fallback int64) int {
 	raw, set := r.value(name)
 	if !set {
 		return int(fallback)
@@ -114,7 +118,7 @@ func (r *envReader) countWithin(name string, fallback, low, high int64) int {
 		r.fail(name, fmt.Errorf("%w integer %q (%w), want e.g. %d", errInvalid, raw, err, fallback))
 		return int(fallback)
 	}
-	return int(within(r, name, parsed, fallback, low, high, formatCount))
+	return int(parsed)
 }
 
 func (r *envReader) duration(name string, fallback, low, high time.Duration) time.Duration {
@@ -165,13 +169,6 @@ func (r *envReader) level(name string, fallback slog.Level) slog.Level {
 		return fallback
 	}
 	return parsed
-}
-
-func (r *envReader) valid(name string, err error) {
-	if r.failed[name] || err == nil {
-		return
-	}
-	r.fail(name, err)
 }
 
 func (r *envReader) fields(err error) {

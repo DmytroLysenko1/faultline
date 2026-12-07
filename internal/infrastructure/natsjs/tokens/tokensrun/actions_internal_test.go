@@ -30,7 +30,6 @@ const (
 	defaultTenant   = "orders"
 	shopTenant      = "shop"
 	unknownID       = credential.ID("secondtoken2")
-	driftedMaxAge   = time.Hour
 	purgePrefix     = "$JS.API.STREAM.PURGE." + tokens.StreamName
 	runbookHint     = "\nfollow the runbook Tokens / recreate the bucket"
 	initHint        = "\nrun faultline tokens init to create the token bucket"
@@ -153,13 +152,6 @@ func bucketConfig(t *testing.T, url string) jetstream.StreamConfig {
 	return info.Config
 }
 
-func driftBucket(t *testing.T, url string) {
-	t.Helper()
-	natsjstest.EditStream(t, url, tokens.StreamName, func(config *jetstream.StreamConfig) {
-		config.MaxAge = driftedMaxAge
-	})
-}
-
 func TestInitCreatesTheBucketAndASecondInitRepairsItsDriftKeepingTheOperatorsFields(t *testing.T) {
 	url := rightstest.StartNATS(t, singleNode).URLs()[0]
 	b := newBench(t, url)
@@ -167,7 +159,7 @@ func TestInitCreatesTheBucketAndASecondInitRepairsItsDriftKeepingTheOperatorsFie
 	report, err := b.admin.Init(t.Context(), oneReplica)
 	created := b.outcome(t, report, err)
 	b.issue(t)
-	driftBucket(t, url)
+	natsjstest.DriftMaxAge(t, url, tokens.StreamName)
 	natsjstest.EditStream(t, url, tokens.StreamName, func(config *jetstream.StreamConfig) {
 		config.Compression = jetstream.S2Compression
 	})
@@ -318,7 +310,7 @@ func TestIssueNeverRepairsADriftedBucketAndShowsNothing(t *testing.T) {
 	url := rightstest.StartNATS(t, singleNode).URLs()[0]
 	b := newBench(t, url)
 	b.initialise(t)
-	driftBucket(t, url)
+	natsjstest.DriftMaxAge(t, url, tokens.StreamName)
 	out := &shownTokens{}
 
 	_, err := b.admin.Issue(t.Context(), out, oneReplica, defaultTenant)
@@ -327,7 +319,7 @@ func TestIssueNeverRepairsADriftedBucketAndShowsNothing(t *testing.T) {
 	difftest.Assert(t, "code, hint, max age, grants and nothing shown", []any{
 		rolestack.ExitFailure,
 		true,
-		driftedMaxAge,
+		natsjstest.DriftedMaxAge,
 		0,
 		0,
 	}, []any{

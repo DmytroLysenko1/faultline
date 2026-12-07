@@ -104,16 +104,7 @@ func loadPartition(lookup lookupFunc) (partition.Options, error) {
 		RecoveryEnv:   envRecovery,
 	}
 	cfg.Recovery = reader.recovery(envRecovery, cfg.ParseRecovery)
-	reader.writableDir(envCheckpointDir, &cfg)
 	return cfg, errors.Join(reader.errs...)
-}
-
-func (r *envReader) writableDir(name string, cfg *partition.Options) {
-	if cfg.CheckpointDir == "" {
-		r.require(name)
-		return
-	}
-	r.fields(cfg.ProbeCheckpointDir())
 }
 
 func (r *envReader) recovery(name string, parse func(raw string) (*processing.DiscardTarget, error)) *processing.DiscardTarget {
@@ -129,29 +120,47 @@ func (r *envReader) recovery(name string, parse func(raw string) (*processing.Di
 	return target
 }
 
+type processingRole struct {
+	Name      string
+	Writes    []natsunit.Write
+	OTLPProbe string
+}
+
 func processorStack(setup *processorSetup, life *rolestack.Lifecycle, logger *slog.Logger) (*rolestack.Stack, error) {
+	role, _, err := processingStack(setup, processingRole{
+		Name:   rights.ProcessorName,
+		Writes: natsunit.PartitionWrites(),
+	}, life, logger)
+	return role, err
+}
+
+func processingStack(
+	setup *processorSetup,
+	kind processingRole,
+	life *rolestack.Lifecycle,
+	logger *slog.Logger,
+) (*rolestack.Stack, *natsunit.Conns, error) {
 	role := newStack(life, setup.Clock, logger)
 	graph := &memgraph.Store{}
 	tracing, tracer := selfTracing(&setup.Config, logger)
-	conn, conns, err := connLayer(&setup.NATS, rights.ProcessorName, natsunit.PartitionWrites(), setup.Clock, life, logger)
+	conn, conns, err := connLayer(&setup.NATS, kind.Name, kind.Writes, setup.Clock, life, logger)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	ready := role.Readiness()
 	partitionOptions := partitionConfig(&setup.Partition, setup.Clock, logger)
 	processor, processorErr := partition.ObservedLayer(partitionOptions, conns, graph, life)
-	api, apiErr := graphAPILayer(&setup.Config, &setup.Graph, tracer, graph, ready, "", setup.Clock, logger)
+	api, apiErr := graphAPILayer(&setup.Config, &setup.Graph, tracer, graph, ready, kind.OTLPProbe, setup.Clock, logger)
 	if err := errors.Join(processorErr, apiErr); err != nil {
-		return nil, fieldRefusal(err)
+		return nil, nil, fieldRefusal(err)
 	}
-	role.Layers = []rolestack.Layer{
-		tracing,
-		api,
-		conn,
-		role.StatsLayer(),
-		processor,
+	front := &frontLayers{
+		Tracing: tracing,
+		API:     api,
+		Conn:    conn,
 	}
-	return role, nil
+	role.Layers = roleLayers(role, front, processor)
+	return role, conns, nil
 }
 
 func graphAPILayer(

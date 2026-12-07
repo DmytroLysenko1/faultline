@@ -2,7 +2,6 @@ package rolestack_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"runtime"
@@ -1408,42 +1407,6 @@ func TestTheWatchdogAllowsTheBudgetAndTwoGraces(t *testing.T) {
 		StopBudget: time.Second,
 	}
 	difftest.Assert(t, "stop within", 1200*time.Millisecond, current.StopWithin())
-}
-
-func TestAwaitTurnsAnUnfinishedWaitIntoAnAbandonedStep(t *testing.T) {
-	errComponent := errors.New("component failed")
-	tests := []struct {
-		name    string
-		args    *rolestacktest.Supervised
-		wantErr error
-	}{
-		{
-			name:    "still running",
-			args:    rolestacktest.Returns(false, errComponent),
-			wantErr: ctxtime.ErrStepAbandoned,
-		},
-		{
-			name:    "exited with an error",
-			args:    rolestacktest.Returns(true, errComponent),
-			wantErr: errComponent,
-		},
-		{
-			name:    "exited clean",
-			args:    rolestacktest.Returns(true, nil),
-			wantErr: nil,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := rolestack.Await(t.Context(), tt.args, "component")
-			if !errors.Is(err, tt.wantErr) || (tt.wantErr == nil && err != nil) {
-				t.Fatalf("err = %v, want %v", err, tt.wantErr)
-			}
-			if errors.Is(err, ctxtime.ErrStepAbandoned) && errors.Is(err, errComponent) {
-				t.Fatalf("err = %v carries both the abandonment and the component error", err)
-			}
-		})
-	}
 }
 
 func TestWorstStopSumsEveryLayerStopWithItsExitGrace(t *testing.T) {

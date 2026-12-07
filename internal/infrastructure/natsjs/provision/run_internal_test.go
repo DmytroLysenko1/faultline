@@ -43,7 +43,6 @@ const (
 	heldRecords           = 24
 	shrunkBelowHeldBytes  = 8 << 20
 	oversizedObjectBytes  = 4 << 30
-	driftedMaxAge         = time.Hour
 	fieldMaxAge           = "max_age"
 	fieldUsed             = "used"
 	runbookSection        = "runbook streams: changing partitions or replicas"
@@ -227,9 +226,7 @@ func TestProvisionWithImmutableDriftExitsWithTwoAndLeavesTheStream(t *testing.T)
 	logs := &logtest.Buffer{}
 	config := fullConfig(t, rights.ProvisionerName, url, logtest.Logger(logs), onePartition)
 	mustProvision(t, config, logs)
-	natsjstest.EditStream(t, url, spansStreamP0, func(c *jetstream.StreamConfig) {
-		c.MaxAge = driftedMaxAge
-	})
+	natsjstest.DriftMaxAge(t, url, spansStreamP0)
 
 	got := provisionOnce(t, config)
 
@@ -239,7 +236,7 @@ func TestProvisionWithImmutableDriftExitsWithTwoAndLeavesTheStream(t *testing.T)
 			Code: rolestack.ExitConfig,
 		},
 		true,
-		driftedMaxAge,
+		natsjstest.DriftedMaxAge,
 	}, []any{
 		got,
 		drift != nil,

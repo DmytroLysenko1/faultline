@@ -3,7 +3,6 @@ package apiunit
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -20,7 +19,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop/httpstoptest"
-	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
@@ -56,21 +54,14 @@ func layerOn(address, probe string, routes Routes, logs *logtest.Buffer) rolesta
 	}, routes)
 }
 
-type fakeServing struct {
-	*unit
-	server httpServer
-}
-
-func (u fakeServing) Start(_ context.Context, sup rolestack.Supervisor) error {
-	u.serve(sup, u.server, nil)
-	return nil
-}
-
 func servingFake(logs *logtest.Buffer, server httpServer) rolestack.Layer {
 	current := layerOn("", "", apiunittest.HealthRoutes, logs)
-	current.Unit = fakeServing{
-		unit:   current.Unit.(*unit),
-		server: server,
+	served := current.Unit.(*unit)
+	current.Unit = httpstoptest.Serving{
+		Unit: served,
+		Serve: func(sup rolestack.Supervisor) {
+			served.serve(sup, server, nil)
+		},
 	}
 	return current
 }
@@ -193,31 +184,6 @@ func TestAStuckShutdownFallsBackToClose(t *testing.T) {
 			"level": logtest.LevelWarn,
 			"layer": layerName,
 		}},
-			logtest.Picked(logs.All(t, rolestack.EventForcedStop), "level", "layer"))
-	})
-}
-
-type unclosableServer struct {
-	*httpstoptest.Server
-}
-
-func (s unclosableServer) Close() error {
-	s.Events.Add(s.Name + ".close")
-	return nil
-}
-
-func TestAClosedServerThatKeepsServingIsAbandonedWithoutAForcedStop(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		logs := &logtest.Buffer{}
-		inner := newFakeAPI(&logtest.EventLog{})
-		inner.HangShutdown = true
-		running := rolestacktest.Run(t, logs, servingFake(logs, unclosableServer{inner}))
-		code := running.Stop()
-		inner.Release()
-		synctest.Wait()
-		rolestacktest.AssertCode(t, code, rolestack.ExitFailure, logs)
-		assertStopFailure(t, logs, fmt.Errorf("%w: %w", ctxtime.ErrStepAbandoned, context.DeadlineExceeded))
-		difftest.Assert(t, "forced_stop lines", []map[string]any(nil),
 			logtest.Picked(logs.All(t, rolestack.EventForcedStop), "level", "layer"))
 	})
 }

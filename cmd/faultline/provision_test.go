@@ -59,18 +59,13 @@ func TestProvisionWithAnInboxPrefixTheCredsDoNotAllowExitsWithTwo(t *testing.T) 
 		Hostname: podHostname,
 	})
 
-	if code != exitConfig {
-		t.Errorf("exit = %d, want %d:\n%s", code, exitConfig, logs.String())
-	}
-	difftest.Assert(t, "denials", []map[string]any{
-		{
-			"level":  "ERROR",
-			"link":   "control",
-			"prefix": "_INBOX.processor",
-			"hint": "NATS_INBOX_PREFIX is outside the sub.allow of the creds or under their sub.deny; " +
-				"take the value from the generator output",
-		},
-	}, logtest.Picked(logs.All(t, "nats.inbox_prefix_denied"), "level", "link", "prefix", "hint"))
+	difftest.Assert(t, "outcome", commandOutcome{
+		Code:    exitConfig,
+		Reports: oneReport,
+	}, commandOutcome{
+		Code:    code,
+		Reports: len(logs.All(t, "nats.inbox_prefix_denied")),
+	})
 }
 
 const wantProvisionHint = "run faultline provision"

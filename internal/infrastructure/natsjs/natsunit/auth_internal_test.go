@@ -235,7 +235,8 @@ func TestAnUnansweredUserInfoEndsTheStartWithinTheProbeBudget(t *testing.T) {
 			{
 				"level": logtest.LevelError,
 				"stage": connectingStage,
-				"error": authProofPrefix + "publish: request " + userInfoRequest + ": " + context.DeadlineExceeded.Error(),
+				"error": authProofPrefix + "publish: request " + natsjstest.UserInfoSubject + ": " +
+					context.DeadlineExceeded.Error(),
 			},
 		},
 	}, got)
@@ -264,7 +265,7 @@ func TestAStopDuringTheAuthProbeIsTheStopNotTheProbe(t *testing.T) {
 		},
 		{
 			name: "a running start reports the probe",
-			want: natsexit.StageDial + ": " + authProofPrefix + "publish: request " + userInfoRequest + ": " +
+			want: natsexit.StageDial + ": " + authProofPrefix + "publish: request " + natsjstest.UserInfoSubject + ": " +
 				context.DeadlineExceeded.Error(),
 			wantErr: context.DeadlineExceeded,
 		},

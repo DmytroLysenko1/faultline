@@ -15,8 +15,6 @@ import (
 )
 
 const (
-	minReplicas    = 1
-	maxReplicas    = 5
 	attemptTimeout = time.Second
 	firstRetryWait = 100 * time.Millisecond
 	lastRetryWait  = time.Second
@@ -150,8 +148,8 @@ func retrying(ctx context.Context, call func(attempt context.Context) error) err
 }
 
 func validReplicas(replicas int) error {
-	if replicas < minReplicas || replicas > maxReplicas {
-		return fmt.Errorf("replicas %d outside %d..%d: %w", replicas, minReplicas, maxReplicas, ErrInvalidOptions)
+	if err := natsjs.ValidateReplicas(replicas); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidOptions, err)
 	}
 	return nil
 }

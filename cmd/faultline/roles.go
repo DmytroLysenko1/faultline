@@ -111,13 +111,28 @@ func ingesterStack(setup *ingesterSetup, life *rolestack.Lifecycle, logger *slog
 		Tracer:    tracer,
 		Logger:    logger,
 	}, routes)
-	role.Layers = append([]rolestack.Layer{
-		tracing,
-		api,
-		conn,
-		role.StatsLayer(),
-	}, ingestLayers(setup, conns, life, logger)...)
+	front := &frontLayers{
+		Tracing: tracing,
+		API:     api,
+		Conn:    conn,
+	}
+	role.Layers = roleLayers(role, front, ingestLayers(setup, conns, life, logger)...)
 	return role, nil
+}
+
+type frontLayers struct {
+	Tracing rolestack.Layer
+	API     rolestack.Layer
+	Conn    rolestack.Layer
+}
+
+func roleLayers(role *rolestack.Stack, front *frontLayers, work ...rolestack.Layer) []rolestack.Layer {
+	return append([]rolestack.Layer{
+		front.Tracing,
+		front.API,
+		front.Conn,
+		role.StatsLayer(),
+	}, work...)
 }
 
 func ingestLayers(
@@ -160,8 +175,8 @@ func prepareRole[S any](current *process, recipe roleRecipe[S]) (*rolestack.Stac
 	if err != nil {
 		return nil, err
 	}
-	if err := enforceRoleBudget(current, role, logger); err != nil {
-		return nil, err
+	if err := role.EnforceMemory(roleMemory(current), memoryPolicy()); err != nil {
+		return nil, asConfigError(err)
 	}
 	return role, nil
 }
@@ -192,17 +207,12 @@ func requestedMemoryLimit(lookup lookupFunc) membudget.Requested {
 	}
 }
 
-func enforceRoleBudget(current *process, role *rolestack.Stack, logger *slog.Logger) error {
-	memory, err := membudget.Enforce(membudget.Process{
+func roleMemory(current *process) membudget.Process {
+	return membudget.Process{
 		Requested:      requestedMemoryLimit(current.Lookup),
 		ReadCgroup:     current.ReadCgroup,
 		SetMemoryLimit: current.SetMemoryLimit,
-	}, memoryPolicy(), role.Contributions())
-	if err != nil {
-		return asConfigError(err)
 	}
-	logger.Info("config.memory_limit", "bytes", memory.Bytes, "source", memory.Source)
-	return nil
 }
 
 func roleLogger(stderr io.Writer, level slog.Level) *slog.Logger {

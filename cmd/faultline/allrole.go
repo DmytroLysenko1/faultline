@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
@@ -68,28 +67,26 @@ func loadAll(current *process, roleClock rolestack.Clock) (allSetup, error) {
 }
 
 func allStack(setup *allSetup, life *rolestack.Lifecycle, logger *slog.Logger) (*rolestack.Stack, error) {
-	role := newStack(life, setup.Clock, logger)
-	graph := &memgraph.Store{}
-	tracing, tracer := selfTracing(&setup.Config, logger)
-	conn, conns, err := connLayer(&setup.NATS, rights.AllName, allWrites(), setup.Clock, life, logger)
+	role, conns, err := processingStack(setup.processor(), processingRole{
+		Name:      rights.AllName,
+		Writes:    allWrites(),
+		OTLPProbe: setup.Config.OTLPAddr,
+	}, life, logger)
 	if err != nil {
 		return nil, err
 	}
-	ready := role.Readiness()
-	partitionOptions := partitionConfig(&setup.Partition, setup.Clock, logger)
-	processor, processorErr := partition.ObservedLayer(partitionOptions, conns, graph, life)
-	api, apiErr := graphAPILayer(&setup.Config, &setup.Graph, tracer, graph, ready, setup.Config.OTLPAddr, setup.Clock, logger)
-	if err := errors.Join(processorErr, apiErr); err != nil {
-		return nil, fieldRefusal(err)
-	}
-	role.Layers = append([]rolestack.Layer{
-		tracing,
-		api,
-		conn,
-		role.StatsLayer(),
-		processor,
-	}, ingestLayers(setup.ingester(), conns, life, logger)...)
+	role.Layers = append(role.Layers, ingestLayers(setup.ingester(), conns, life, logger)...)
 	return role, nil
+}
+
+func (s *allSetup) processor() *processorSetup {
+	return &processorSetup{
+		Config:    s.Config,
+		NATS:      s.NATS,
+		Graph:     s.Graph,
+		Partition: s.Partition,
+		Clock:     s.Clock,
+	}
 }
 
 func (s *allSetup) ingester() *ingesterSetup {

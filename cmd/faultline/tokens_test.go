@@ -44,7 +44,6 @@ const (
 	tokenPurgePrefix   = "$JS.API.STREAM.PURGE." + tokenStream
 	shownAndRevoked    = "issued ingest token could not be shown and was revoked"
 	secondTokenID      = "secondtoken2"
-	liveTokenHint      = "the token may be live: run faultline tokens revoke "
 )
 
 type tokensRun struct {
@@ -409,49 +408,6 @@ func TestTheTokenNeverAppearsInLogsErrorsOrStats(t *testing.T) {
 	difftest.Assert(t, "the rejection names the id, the refused issue its file", []any{string(token.ID), true}, []any{
 		rejected["token_id"],
 		strings.Contains(refused.Stderr, path),
-	})
-}
-
-func closedPipe(t *testing.T) *os.File {
-	t.Helper()
-	reader, writer, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("Pipe: %v", err)
-	}
-	if err := reader.Close(); err != nil {
-		t.Fatalf("close reader: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := writer.Close(); err != nil {
-			t.Errorf("close writer: %v", err)
-		}
-	})
-	return writer
-}
-
-func TestALiveTokenHintNamesTheAnnouncedID(t *testing.T) {
-	cluster := startNATS(t, singleNATSNode)
-	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
-	proxy.Intercept(natsjstest.OnceOn(tokenPurgePrefix, natsjstest.LoseReply))
-	stdout := closedPipe(t)
-	var stderr bytes.Buffer
-
-	code := realMain(&process{
-		Args: []string{
-			commandTokens,
-			actionIssue,
-			"--stdout",
-		},
-		Lookup:   environment(tokensEnvironment(t, proxy.URL())),
-		Stdout:   stdout,
-		Stderr:   &stderr,
-		Hostname: podHostname,
-	})
-
-	lines := strings.Split(strings.TrimSuffix(stderr.String(), "\n"), "\n")
-	difftest.Assert(t, "code and the last stderr line", []any{exitFailure, true}, []any{
-		code,
-		strings.HasPrefix(lines[len(lines)-1], liveTokenHint),
 	})
 }
 

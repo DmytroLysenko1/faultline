@@ -2,7 +2,6 @@ cmd/faultctl - 1.796
 cmd/faultline - 381.619
 cmd/faultline TestAClientCertificateWithoutRolePrefixesExitsWithTwo 0
 cmd/faultline TestAKilledProcessorRestartsToTheSameGraphAsAnUninterruptedRun 94.72
-cmd/faultline TestALiveTokenHintNamesTheAnnouncedID 2.03
 cmd/faultline TestALoopbackLiteralOrATLSPairListensWithoutRefusal 0
 cmd/faultline TestALostLeaseWhileAllWaitsForStreamsStopsWithCodeOne 25.16
 cmd/faultline TestAMappedCertificateWithRoleRightsServesAndIsReady 0.26
@@ -19,8 +18,7 @@ cmd/faultline TestASignalWhileWaitingForTheTokenBucketExitsZero 0.07
 cmd/faultline TestASilentOTLPConnectionDoesNotFailTheIngesterStop 3.08
 cmd/faultline TestAStaleDirectoryNeverAffectsLivenessOrReadiness 1.3
 cmd/faultline TestAStandbyProcessorStoppedWhileWaitingForTheLeaseWritesNoFinalStats 0.18
-cmd/faultline TestAStoppedTokensCommandReportsTheStopNotTheProbe 4.16
-cmd/faultline TestATokensRefusalNamesWhereItWasProved 0.02
+cmd/faultline TestAStoppedTokensCommandExitsWithOne 4.16
 cmd/faultline TestAllIngestStartFailureStopsTheProcessorThroughItsLayers 0.19
 cmd/faultline TestAllIsReadyOnlyWhileServingAndEveryLayerIsReady 0.18
 cmd/faultline TestAllNamesOperationsWithItsRouteRules 0.33
@@ -30,7 +28,7 @@ cmd/faultline TestAnIngesterWithAOneMillisecondPairingTTLReachesServing 0.1
 cmd/faultline TestAnIngesterWithCredsWaitsWithTheProvisionHint 1.04
 cmd/faultline TestAnOpenWriteRaisesTheWriteAlert 2.19
 cmd/faultline TestAnOverBudgetConnectionLimitRefusesToStart 0
-cmd/faultline TestAnUnansweredCreateProbeEndsTheProvisionWithItsHint 2.02
+cmd/faultline TestAnUnansweredCreateProbeEndsTheProvisionWithExitOne 2.02
 cmd/faultline TestAnUnreadableTLSPairExitsWithTwo 0.01
 cmd/faultline TestBudgetAtTheMemoryLimit 0.04
 cmd/faultline TestBusyPortFailsWithItsAddress 0.01
@@ -46,7 +44,6 @@ cmd/faultline TestEveryRoleRefusesAServerThatAdmitsAnonymous 0.23
 cmd/faultline TestEveryRoleRefusesAServerThatAllowsPlaintext 0.27
 cmd/faultline TestEveryRoleRequiresBothPrefixes 0.01
 cmd/faultline TestEveryRunbookAHintNamesIsAHeadingOfTheREADME 0
-cmd/faultline TestEveryUsersGuardsCatchEachDroppedDeny 3.49
 cmd/faultline TestEverythingAllAcceptedBeforeSigtermIsInTheGraphAfterARestart 0.82
 cmd/faultline TestHalfATLSPairExitsWithTwo 0.01
 cmd/faultline TestIdleExitsZeroOnlyAfterTheSignal 0
@@ -57,7 +54,6 @@ cmd/faultline TestIngesterRaisesAuthAlerts 2.2
 cmd/faultline TestIngesterStartsOnAnIrreversibleBucketAndAlerts 0.19
 cmd/faultline TestIngesterStopOrder 0.06
 cmd/faultline TestIngesterWaitsForTheTokenBucket 4.1
-cmd/faultline TestIssueRegistersWithinTheSettleBudgetNotTheSetupOne 3.06
 cmd/faultline TestIssueSurvivesAClosedPipe 0.08
 cmd/faultline TestIssueToAPipeWithStdoutFlagKeepsTheToken 0.03
 cmd/faultline TestIssuedTokenIsAcceptedAndRevokedOneIsNot 2.22
@@ -78,7 +74,6 @@ cmd/faultline TestLoadStreamsTakesEveryValue 0
 cmd/faultline TestOTLPBeforeServingIsRefusedNotHung 0.04
 cmd/faultline TestOnlyAGrantedTokenIsAcceptedByTheIngester 0.14
 cmd/faultline TestProcessExitCodeIsTwoForAnInvalidVariable 0.03
-cmd/faultline TestProcessorLagThreshold 0
 cmd/faultline TestProcessorStopOrderAndReadiness 0.16
 cmd/faultline TestProvisionRequiresOnlyTheInboxPrefix 0
 cmd/faultline TestProvisionWithAnInboxPrefixTheCredsDoNotAllowExitsWithTwo 0.02
@@ -90,10 +85,8 @@ cmd/faultline TestTheAllCommandRefusesToStartWithoutNATS 0
 cmd/faultline TestTheAllDefaultsKeepEverySampleOfAHundredThousandSeries 21.53
 cmd/faultline TestTheAllDefaultsYieldToTheEnvironment 0
 cmd/faultline TestTheAllHeadroomIsPinned 0
-cmd/faultline TestTheAllLagThresholdFollowsTheIdleAdvance 0
 cmd/faultline TestTheAllRoleFitsTheDefaultMemoryLimit 0
 cmd/faultline TestTheConnectionLimitComesFromTheEnvironment 0
-cmd/faultline TestTheIdentityIsTheCertificateOnlyWithoutCreds 0.01
 cmd/faultline TestTheIngestLimitsComeFromTheEnvironment 0
 cmd/faultline TestTheIngesterCommandRefusesItsConfigWithCodeTwo 0
 cmd/faultline TestTheIngesterDoesNotReadTheProcessorVariables 0

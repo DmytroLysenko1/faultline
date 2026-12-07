@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nats-io/nats.go/jetstream"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/grpc"
@@ -27,7 +26,6 @@ import (
 
 const (
 	tokenStream          = "KV_" + tokens.Bucket
-	driftedMaxAge        = time.Hour
 	driftExitWithin      = 30 * time.Second
 	strangerTokenID      = "strangerid22"
 	defaultTenantTokenID = "defaultuser2"
@@ -90,7 +88,7 @@ func TestIngesterExitsOnABucketThatInjectsGrants(t *testing.T) {
 	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	createTokenBucket(t, cluster.URLs()...)
-	driftTokenBucket(t, cluster.URLs()[0])
+	natsjstest.DriftMaxAge(t, cluster.URLs()[0], tokenStream)
 	logs := &logtest.Buffer{}
 	setup, _, _ := ingesterOn(t, cluster.URLs())
 	_, done, _ := launchIngester(t, setup, logs)
@@ -102,13 +100,6 @@ func TestIngesterExitsOnABucketThatInjectsGrants(t *testing.T) {
 		t.Fatalf("the ingester kept waiting %s on a bucket that injects grants", driftExitWithin)
 	}
 	difftest.Assert(t, "failed stage", tokensunit.StageAwaitTokens, logs.Event(t, rolestack.EventStartFailed)["stage"])
-}
-
-func driftTokenBucket(t *testing.T, url string) {
-	t.Helper()
-	natsjstest.EditStream(t, url, tokenStream, func(config *jetstream.StreamConfig) {
-		config.MaxAge = driftedMaxAge
-	})
 }
 
 func TestOnlyAGrantedTokenIsAcceptedByTheIngester(t *testing.T) {

@@ -19,6 +19,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/pkg/porttest"
+	"github.com/DmytroLysenko1/faultline/pkg/writetest"
 )
 
 const (
@@ -208,19 +209,13 @@ func assertOneLine(t *testing.T, stderr, prefix, cause string) {
 	}
 }
 
-type failingWriter struct{}
-
-func (failingWriter) Write([]byte) (int, error) {
-	return 0, errDiskFull
-}
-
 func TestFailedWriteExitsWithOne(t *testing.T) {
 	server := serveGraph(t, fixed(smallGraph()))
 	var stderr bytes.Buffer
 	code := realMain(process{
 		Args:   []string{commandGraph, commandExport, "-o", formatDOT, "--server", server},
 		Lookup: environment(nil),
-		Stdout: failingWriter{},
+		Stdout: writetest.Failing(errDiskFull),
 		Stderr: &stderr,
 	})
 	if code != exitFailure {

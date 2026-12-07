@@ -11,6 +11,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/pkg/dnslabel"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/regularfile"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
@@ -37,9 +38,8 @@ const (
 	minConnectTimeout      = time.Second
 	maxConnectTimeout      = time.Minute
 	defaultTenant          = "default"
-	onlyPartitions         = 1
+	defaultPartitions      = 1
 	defaultReplicas        = 1
-	maxStreamReplicas      = 5
 	defaultStreamMaxBytes  = 2 * size.GiB
 	minStreamMaxBytes      = size.GiB
 	maxStreamMaxBytes      = 256 * size.GiB
@@ -54,7 +54,6 @@ const (
 )
 
 var (
-	errRequired      = errors.New("required")
 	errNotDNSLabel   = errors.New("is not a DNS label of at most 63 bytes")
 	errUnknownChoice = errors.New("unknown value")
 	errNoHostname    = errors.New("hostname unavailable, set " + envInstance)
@@ -110,8 +109,8 @@ func rolePrefixes() []string {
 func loadStreams(lookup lookupFunc) (natsjs.Topology, error) {
 	reader := newEnvReader(lookup)
 	topology := natsjs.Topology{
-		Partitions:           reader.countWithin(envPartitions, onlyPartitions, onlyPartitions, onlyPartitions),
-		Replicas:             reader.countWithin(envStreamReplicas, defaultReplicas, defaultReplicas, maxStreamReplicas),
+		Partitions:           reader.rawCount(envPartitions, defaultPartitions),
+		Replicas:             reader.rawCount(envStreamReplicas, defaultReplicas),
 		MaxBytesPerPartition: reader.size(envStreamMaxBytes, defaultStreamMaxBytes, minStreamMaxBytes, maxStreamMaxBytes),
 		DuplicateWindow: reader.duration(
 			envDuplicateWindow,
@@ -122,7 +121,7 @@ func loadStreams(lookup lookupFunc) (natsjs.Topology, error) {
 		Compression:   reader.compression(envStreamCompression),
 		ConfigVersion: natsjs.StreamConfigVersion,
 	}
-	reader.valid(envStreamReplicas, topology.Validate())
+	reader.fields(topology.ValidateServed())
 	return topology, errors.Join(reader.errs...)
 }
 
@@ -167,7 +166,7 @@ func (r *envReader) require(name string) {
 	if r.failed[name] {
 		return
 	}
-	r.fail(name, errRequired)
+	r.fail(name, fielderr.ErrRequired)
 }
 
 func (r *envReader) file(name string) string {

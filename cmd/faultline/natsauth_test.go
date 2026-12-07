@@ -20,10 +20,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
-const (
-	eventPayloadLimit = "nats.payload_limit"
-	hintMaxPayload    = "raise max_payload on the NATS server to the need the error names"
-)
+const eventPayloadLimit = "nats.payload_limit"
 
 const (
 	defaultMaxPayload = 1 << 20
@@ -149,7 +146,6 @@ func TestEveryRoleRefusesAServerThatAllowsPlaintext(t *testing.T) {
 			values := mapped.values(t, base, rights.ProcessorName, mapped.role)
 
 			assertRefused(t, role.name, values, `"reason":"`+reasonPlaintextAllowed+`"`)
-			assertRefused(t, role.name, values, `"hint":"`+hintPlaintextAllowed+`"`)
 		})
 	}
 }
@@ -168,8 +164,10 @@ func TestProvisionBelowTheRecordLimitIsAConfigError(t *testing.T) {
 		options.MaxPayload = defaultMaxPayload
 	}).URLs()[0]
 
-	got := provisionReport(t, credsValues(t, url, rights.ProvisionerName, nil), eventPayloadLimit, "hint")
+	got := provisionReport(t, credsValues(t, url, rights.ProvisionerName, nil), eventPayloadLimit)
 
-	want := []any{exitConfig, logtest.LevelError + " " + hintMaxPayload + "\n"}
-	difftest.Assert(t, "outcome", want, []any{got.Code, got.Report})
+	difftest.Assert(t, "outcome", commandOutcome{
+		Code:    exitConfig,
+		Reports: oneReport,
+	}, got)
 }

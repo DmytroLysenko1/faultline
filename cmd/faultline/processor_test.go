@@ -3,8 +3,7 @@ package main
 import (
 	"bytes"
 	"maps"
-	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -23,7 +22,6 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/samber/lo"
 
-	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
@@ -36,14 +34,10 @@ import (
 const (
 	processorBreakdown = "pairing, graph and traffic 551.6 MiB, api responses 256.0 MiB, feed credit and pull 88.0 MiB, " +
 		"batch apply 27.8 MiB, snapshots 23.5 MiB, nats connections 11.1 MiB, checkpoint 6.2 MiB"
-	defaultLagSeconds = 96
+	longerIdleAdvance = "5m"
+	longerIdleAfter   = 5 * time.Minute
 
-	missingCheckpointDir  = "missing"
-	fileCheckpointDir     = "file"
-	readOnlyCheckpointDir = "read-only"
-	readOnlyMode          = 0o500
-	writableMode          = 0o700
-	plainFileMode         = 0o600
+	checkpointDirRefusal = "CHECKPOINT_DIR: "
 )
 
 var finalStatsKeys = []string{
@@ -58,40 +52,6 @@ var finalStatsKeys = []string{
 	"sketch",
 	"pipeline",
 	"alerts",
-}
-
-func checkpointDirFor(t *testing.T, kind string) string {
-	t.Helper()
-	dir := t.TempDir()
-	switch kind {
-	case missingCheckpointDir:
-		return filepath.Join(dir, kind)
-	case fileCheckpointDir:
-		file := filepath.Join(dir, kind)
-		if err := os.WriteFile(file, nil, plainFileMode); err != nil {
-			t.Fatalf("write file: %v", err)
-		}
-		return file
-	case readOnlyCheckpointDir:
-		return readOnlyDir(t, dir)
-	}
-	return kind
-}
-
-func readOnlyDir(t *testing.T, dir string) string {
-	t.Helper()
-	if os.Geteuid() == 0 {
-		t.Skip("root writes into a read-only directory")
-	}
-	if err := os.Chmod(dir, readOnlyMode); err != nil {
-		t.Fatalf("chmod: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := os.Chmod(dir, writableMode); err != nil {
-			t.Errorf("chmod back: %v", err)
-		}
-	})
-	return dir
 }
 
 func processorEnvironment(t *testing.T, extra map[string]string) map[string]string {
@@ -141,6 +101,10 @@ func TestLoadPartitionDefaultsAndRecovery(t *testing.T) {
 
 const memoryOverBudget = "worst-case memory exceeds"
 
+func refusedByTheStack() []string {
+	return []string{memoryOverBudget, checkpointDirRefusal}
+}
+
 func TestTheProcessorCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 	tests := []struct {
 		name string
@@ -152,28 +116,7 @@ func TestTheProcessorCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 			map[string]string{
 				envCheckpointDir: "",
 			},
-			"CHECKPOINT_DIR: ",
-		},
-		{
-			"a missing checkpoint directory",
-			map[string]string{
-				envCheckpointDir: missingCheckpointDir,
-			},
-			"CHECKPOINT_DIR: ",
-		},
-		{
-			"a checkpoint directory that is a file",
-			map[string]string{
-				envCheckpointDir: fileCheckpointDir,
-			},
-			"CHECKPOINT_DIR: ",
-		},
-		{
-			"a read-only checkpoint directory",
-			map[string]string{
-				envCheckpointDir: readOnlyCheckpointDir,
-			},
-			"CHECKPOINT_DIR: ",
+			checkpointDirRefusal,
 		},
 		{
 			"a feed past its ceiling",
@@ -231,14 +174,11 @@ func TestTheProcessorCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 			if values[envCheckpointDir] == "" {
 				delete(values, envCheckpointDir)
 			}
-			if dir, set := values[envCheckpointDir]; set {
-				values[envCheckpointDir] = checkpointDirFor(t, dir)
-			}
 			_, loadErr := loadProcessor(&process{
 				Lookup:   environment(values),
 				Hostname: podHostname,
 			}, clock.System{})
-			if loadErr == nil && tt.want != memoryOverBudget {
+			if loadErr == nil && !slices.Contains(refusedByTheStack(), tt.want) {
 				t.Fatalf("loadProcessor accepted the config, want an error containing %q", tt.want)
 			}
 			var stderr bytes.Buffer
@@ -309,27 +249,33 @@ func TestTheProcessorPendingDefaultYieldsToTheEnvironment(t *testing.T) {
 	difftest.Assert(t, "pending", 5000, cfg.Topology.MaxPending)
 }
 
-func TestProcessorLagThreshold(t *testing.T) {
+func TestTheIdleAdvanceReachesThePartitionOptions(t *testing.T) {
 	tests := []struct {
 		name string
-		idle string
+		args string
 		want time.Duration
 	}{
-		{"the defaults", "", defaultLagSeconds * time.Second},
-		{"a longer idle advance", "5m", (defaultLagSeconds - 35 + 300) * time.Second},
+		{
+			name: "the default",
+			want: defaultIdleAdvanceAfter,
+		},
+		{
+			name: "a longer idle advance",
+			args: longerIdleAdvance,
+			want: longerIdleAfter,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			values := processorEnvironment(t, nil)
-			if tt.idle != "" {
-				values[envIdleAdvanceAfter] = tt.idle
+			if tt.args != "" {
+				values[envIdleAdvanceAfter] = tt.args
 			}
 			setup, err := loadProcessor(processOf(values), clock.System{})
 			if err != nil {
 				t.Fatalf("loadProcessor: %v", err)
 			}
-			thresholds := processing.Thresholds(&setup.Partition.Limits, setup.Partition.IdleAfter)
-			difftest.Assert(t, "lag", tt.want, thresholds.WatermarkLag)
+			difftest.Assert(t, "idle after", tt.want, setup.Partition.IdleAfter)
 		})
 	}
 }

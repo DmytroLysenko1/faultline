@@ -33,13 +33,7 @@ type loadedVariables struct {
 
 func loadVariables(t *testing.T, values map[string]string) (loadedVariables, error) {
 	t.Helper()
-	lookup := func(name string) (string, bool) {
-		if name == envCheckpointDir {
-			return t.TempDir(), true
-		}
-		value, found := values[name]
-		return value, found
-	}
+	lookup := environment(values)
 	shared, sharedErr := Load(lookup)
 	graph, graphErr := loadGraph(lookup)
 	partition, partitionErr := loadPartition(lookup)

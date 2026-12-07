@@ -2,37 +2,48 @@ package partition
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
 
 const (
 	regularFileName = "not-a-directory"
+	missingDirName  = "missing"
 	ownerReadWrite  = os.FileMode(0o600)
+	ownerReadOnly   = os.FileMode(0o500)
+	ownerAll        = os.FileMode(0o700)
 )
 
-type probeWant struct {
-	Refused bool
-	Field   fielderr.Name
-}
-
-func TestACheckpointDirIsRefusedUnderItsOwnFieldOnlyWhenItCannotBeWritten(t *testing.T) {
+func TestTheLayerRefusesACheckpointDirUnderItsOwnFieldWhenItIsUnsetOrCannotBeWritten(t *testing.T) {
 	tests := []struct {
-		name string
-		args func(t *testing.T) string
-		want probeWant
+		name    string
+		args    func(t *testing.T) string
+		want    *fielderr.Error
+		wantErr error
 	}{
 		{
 			name: "a writable directory passes",
 			args: func(t *testing.T) string {
 				return t.TempDir()
 			},
-			want: probeWant{},
+		},
+		{
+			name: "an unset directory is required",
+			args: func(_ *testing.T) string {
+				return ""
+			},
+			want: &fielderr.Error{
+				Field: FieldCheckpointDir,
+			},
+			wantErr: fielderr.ErrRequired,
 		},
 		{
 			name: "a path below a regular file is refused as the checkpoint dir",
@@ -43,29 +54,62 @@ func TestACheckpointDirIsRefusedUnderItsOwnFieldOnlyWhenItCannotBeWritten(t *tes
 				}
 				return filepath.Join(file, "checkpoints")
 			},
-			want: probeWant{
-				Refused: true,
-				Field:   FieldCheckpointDir,
+			want: &fielderr.Error{
+				Field: FieldCheckpointDir,
 			},
+			wantErr: syscall.ENOTDIR,
+		},
+		{
+			name: "a missing directory is refused as the checkpoint dir",
+			args: func(t *testing.T) string {
+				return filepath.Join(t.TempDir(), missingDirName)
+			},
+			want: &fielderr.Error{
+				Field: FieldCheckpointDir,
+			},
+			wantErr: fs.ErrNotExist,
+		},
+		{
+			name: "a read-only directory is refused as the checkpoint dir",
+			args: readOnlyDir,
+			want: &fielderr.Error{
+				Field: FieldCheckpointDir,
+			},
+			wantErr: fs.ErrPermission,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			options := &Options{
-				CheckpointDir: tt.args(t),
-			}
+			config := testConfig(t)
+			config.Options.IdleAfter = config.Options.Limits.EarlyFirePeriod
+			config.Options.CheckpointDir = tt.args(t)
 
-			err := options.ProbeCheckpointDir()
+			_, err := ObservedLayer(config, nil, nil, nil)
 
-			got := probeWant{
-				Refused: err != nil,
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("ObservedLayer = %v, want %v", err, tt.wantErr)
 			}
-			if refusal, ok := errors.AsType[*fielderr.Error](err); ok {
-				got.Field = refusal.Field
-			}
-			if diff := cmp.Diff(tt.want, got); diff != "" {
-				t.Errorf("probe (-want +got):\n%s", diff)
+			got, _ := errors.AsType[*fielderr.Error](err)
+			if diff := cmp.Diff(tt.want, got, cmpopts.IgnoreFields(fielderr.Error{}, "Err")); diff != "" {
+				t.Errorf("field error (-want +got):\n%s", diff)
 			}
 		})
 	}
+}
+
+func readOnlyDir(t *testing.T) string {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a read-only directory")
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, ownerReadOnly); err != nil {
+		t.Fatalf("Chmod: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(dir, ownerAll); err != nil {
+			t.Errorf("Chmod back: %v", err)
+		}
+	})
+	return dir
 }

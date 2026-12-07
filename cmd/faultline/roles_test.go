@@ -322,7 +322,7 @@ func TestTheIngesterSetsItsMemoryLimitBeforeItsBudget(t *testing.T) {
 	}
 
 	difftest.Assert(t, "GOMEMLIMIT set", []int64{defaultMemoryLimit}, limits.set)
-	logged := logs.Event(t, "config.memory_limit")
+	logged := logs.Event(t, rolestack.EventMemoryLimit)
 	want := []any{float64(defaultMemoryLimit), string(membudget.SourceDefault)}
 	difftest.Assert(t, "logged limit", want, []any{logged["bytes"], logged["source"]})
 }
@@ -479,7 +479,8 @@ func TestEveryRoleLogsAtItsLogLevel(t *testing.T) {
 			if err := roles[tt.args.role](current); err != nil {
 				t.Fatalf("prepareRole: %v", err)
 			}
-			difftest.Assert(t, "config.memory_limit logged", tt.want, strings.Contains(stderr.String(), "config.memory_limit"))
+			logged := strings.Contains(stderr.String(), rolestack.EventMemoryLimit)
+			difftest.Assert(t, "config.memory_limit logged", tt.want, logged)
 		})
 	}
 }
