@@ -8,6 +8,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal/journaltest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensunit"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
@@ -31,12 +32,8 @@ func (o openedJournal) Opened() *journal.Journal {
 
 func acceptingJournal(t *testing.T) openedJournal {
 	t.Helper()
-	opened, err := journal.New(acceptingPublisher{}, testJournalOptions())
-	if err != nil {
-		t.Fatalf("journal: %v", err)
-	}
 	return openedJournal{
-		journal: opened,
+		journal: journaltest.Open(t, acceptingPublisher{}, testJournalOptions()),
 	}
 }
 

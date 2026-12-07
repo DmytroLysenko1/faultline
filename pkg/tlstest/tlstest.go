@@ -30,6 +30,8 @@ const (
 	loopbackV4        = "127.0.0.1"
 	loopbackV6        = "::1"
 	localHostName     = "localhost"
+	garbageFile       = "garbage.pem"
+	garbageBytes      = "not a pem block"
 )
 
 type Authority struct {
@@ -160,6 +162,15 @@ func writePEM(tb testing.TB, path, kind string, der []byte) string {
 		Bytes: der,
 	})
 	if err := os.WriteFile(path, encoded, secretFileMode); err != nil {
+		tb.Fatalf("write %s: %v", path, err)
+	}
+	return path
+}
+
+func GarbagePEM(tb testing.TB) string {
+	tb.Helper()
+	path := filepath.Join(tb.TempDir(), garbageFile)
+	if err := os.WriteFile(path, []byte(garbageBytes), secretFileMode); err != nil {
 		tb.Fatalf("write %s: %v", path, err)
 	}
 	return path

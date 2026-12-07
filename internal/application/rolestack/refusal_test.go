@@ -23,12 +23,12 @@ func TestARefusalExitsWithTheConfigCodeOnlyWhenItIsAConfigRefusal(t *testing.T) 
 	}{
 		{
 			name: "a config refusal",
-			args: rolestack.ConfigRefusal(errConfigRefused),
+			args: fielderr.Refused(errConfigRefused),
 			want: rolestack.ExitConfig,
 		},
 		{
 			name: "a wrapped config refusal",
-			args: errors.Join(errConfigRefused, rolestack.ConfigRefusal(errConfigRefused)),
+			args: errors.Join(errConfigRefused, fielderr.Refused(errConfigRefused)),
 			want: rolestack.ExitConfig,
 		},
 		{
@@ -51,21 +51,5 @@ func TestARefusalExitsWithTheConfigCodeOnlyWhenItIsAConfigRefusal(t *testing.T) 
 				t.Errorf("code (-want +got):\n%s", diff)
 			}
 		})
-	}
-}
-
-func TestAConfigRefusalReadsAsItsCause(t *testing.T) {
-	refusal := rolestack.ConfigRefusal(errConfigRefused)
-	if diff := cmp.Diff(errConfigRefused.Error(), refusal.Error()); diff != "" {
-		t.Errorf("message (-want +got):\n%s", diff)
-	}
-	if !errors.Is(refusal, errConfigRefused) {
-		t.Errorf("ConfigRefusal = %v, want it to wrap %v", refusal, errConfigRefused)
-	}
-}
-
-func TestNoErrorIsNoConfigRefusal(t *testing.T) {
-	if refusal := rolestack.ConfigRefusal(nil); refusal != nil {
-		t.Errorf("ConfigRefusal(nil) = %v, want nil", refusal)
 	}
 }

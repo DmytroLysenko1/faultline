@@ -17,6 +17,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal/journaltest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
@@ -32,43 +33,149 @@ const (
 	lastOfFour      = uint16(3)
 )
 
-func TestNewRefusesOptionsItCannotKeep(t *testing.T) {
+func TestPrepareRefusesOptionsItCannotKeep(t *testing.T) {
 	tests := []struct {
 		name string
 		args func(*journal.Options)
 	}{
-		{name: "no clock", args: func(o *journal.Options) { o.Clock = nil }},
-		{name: "no tenant", args: func(o *journal.Options) { o.Tenant = "" }},
-		{name: "a tenant that is not a DNS label", args: func(o *journal.Options) { o.Tenant = "Tenant_A" }},
-		{name: "no partitions", args: func(o *journal.Options) { o.Topology.Partitions = 0 }},
-		{name: "more partitions than streams", args: func(o *journal.Options) {
-			o.Topology.Partitions = natsjs.MaxPartitions + 1
-		}},
-		{name: "a publish timeout below its floor", args: func(o *journal.Options) {
-			o.PublishTimeout = journal.MinPublishTimeout - time.Nanosecond
-		}},
-		{name: "a publish timeout above its ceiling", args: func(o *journal.Options) {
-			o.PublishTimeout = journal.MaxPublishTimeout + time.Nanosecond
-		}},
+		{
+			name: "no clock",
+			args: func(o *journal.Options) {
+				o.Clock = nil
+			},
+		},
+		{
+			name: "no tenant",
+			args: func(o *journal.Options) {
+				o.Tenant = ""
+			},
+		},
+		{
+			name: "a tenant that is not a DNS label",
+			args: func(o *journal.Options) {
+				o.Tenant = "Tenant_A"
+			},
+		},
+		{
+			name: "no partitions",
+			args: func(o *journal.Options) {
+				o.Topology.Partitions = 0
+			},
+		},
+		{
+			name: "more partitions than streams",
+			args: func(o *journal.Options) {
+				o.Topology.Partitions = natsjs.MaxPartitions + 1
+			},
+		},
+		{
+			name: "a publish timeout below its floor",
+			args: func(o *journal.Options) {
+				o.PublishTimeout = journal.MinPublishTimeout - time.Nanosecond
+			},
+		},
+		{
+			name: "a publish timeout above its ceiling",
+			args: func(o *journal.Options) {
+				o.PublishTimeout = journal.MaxPublishTimeout + time.Nanosecond
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			options := optionsOf(topologyOf(fourPartitions, oneReplica))
 			tt.args(options)
 
-			_, err := journal.New(acking(), options)
+			prepared, err := journal.Prepare(options)
 
 			if !errors.Is(err, journal.ErrInvalidOptions) {
-				t.Errorf("New = %v, want ErrInvalidOptions", err)
+				t.Errorf("Prepare = %v, want ErrInvalidOptions", err)
+			}
+			if prepared != nil {
+				t.Errorf("Prepare = %+v, want nothing prepared from refused options", prepared)
 			}
 		})
 	}
-	if _, err := journal.New(acking(), nil); !errors.Is(err, journal.ErrInvalidOptions) {
-		t.Errorf("New(nil options) = %v, want ErrInvalidOptions", err)
+	if _, err := journal.Prepare(nil); !errors.Is(err, journal.ErrInvalidOptions) {
+		t.Errorf("Prepare(nil options) = %v, want ErrInvalidOptions", err)
 	}
-	valid := optionsOf(topologyOf(fourPartitions, oneReplica))
-	if _, err := journal.New(nil, valid); !errors.Is(err, journal.ErrInvalidOptions) {
-		t.Errorf("New(nil publisher) = %v, want ErrInvalidOptions", err)
+}
+
+func TestPrepareKeepsTheOptionsItAccepted(t *testing.T) {
+	options := optionsOf(topologyOf(fourPartitions, oneReplica))
+
+	prepared, err := journal.Prepare(options)
+
+	if err != nil {
+		t.Fatalf("Prepare = %v, want valid options accepted", err)
+	}
+	if diff := cmp.Diff(*options, prepared.Options); diff != "" {
+		t.Errorf("prepared options (-want +got):\n%s", diff)
+	}
+}
+
+func TestAPreparedJournalRefusesToOpenWithoutAPublisher(t *testing.T) {
+	prepared, err := journal.Prepare(optionsOf(topologyOf(fourPartitions, oneReplica)))
+	if err != nil {
+		t.Fatalf("Prepare = %v, want valid options accepted", err)
+	}
+
+	opened, err := prepared.Open(nil)
+
+	if !errors.Is(err, journal.ErrInvalidOptions) {
+		t.Errorf("Open(nil publisher) = %v, want ErrInvalidOptions", err)
+	}
+	if opened != nil {
+		t.Errorf("Open(nil publisher) = %+v, want no journal", opened)
+	}
+}
+
+func TestValidateReportsEveryRefusedOptionOnceUnderItsField(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    func(*journal.Options)
+		want    []string
+		wantErr []error
+	}{
+		{
+			name: "a topology refusal keeps its own kind and adds the journal's",
+			args: func(o *journal.Options) {
+				o.Topology.Partitions = 0
+			},
+			want:    []string{"natsjs.Partitions: 0 partitions, want 1..256"},
+			wantErr: []error{journal.ErrInvalidOptions, natsjs.ErrInvalidTopology, fielderr.ErrConfig},
+		},
+		{
+			name: "a tenant, a topology and a timeout refused together",
+			args: func(o *journal.Options) {
+				o.Tenant = ""
+				o.Topology.Replicas = 2
+				o.PublishTimeout = 0
+			},
+			want: []string{
+				"journal.Tenant: " + record.ValidateTenant("").Error(),
+				"natsjs.Replicas: 2 replicas, want 1, 3 or 5",
+				"journal.PublishTimeout: 0s must not be below 200ms",
+			},
+			wantErr: []error{journal.ErrInvalidOptions, natsjs.ErrInvalidTopology, fielderr.ErrBelow, fielderr.ErrConfig},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			options := optionsOf(topologyOf(fourPartitions, oneReplica))
+			tt.args(options)
+
+			err := options.Validate()
+
+			for _, wantErr := range tt.wantErr {
+				if !errors.Is(err, wantErr) {
+					t.Errorf("Validate = %v, want %v", err, wantErr)
+				}
+			}
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(err)); diff != "" {
+				t.Errorf("refusals (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 
@@ -412,10 +519,7 @@ func TestThePublishDeadlineLeavesTheCallerTimeToHearTheAnswer(t *testing.T) {
 				defer cancel()
 				options := optionsOf(topologyOf(onePartition, oneReplica))
 				options.Clock = clock.System{}
-				journalOf, err := journal.New(publisher, options)
-				if err != nil {
-					t.Fatalf("New: %v", err)
-				}
+				journalOf := journaltest.Open(t, publisher, options)
 
 				if err := journalOf.Append(ctx, spansAcross(1, 1)); err != nil {
 					t.Fatalf("Append: %v", err)
@@ -555,7 +659,9 @@ func TestCloseWaitsForAppendsInFlightAndRefusesNewOnes(t *testing.T) {
 		journalOf := newJournal(t, publisher, onePartition)
 		var appends sync.WaitGroup
 		var inFlight error
-		appends.Go(func() { inFlight = appendWithin(t, journalOf, callerBudget, spansAcross(1, 1)) })
+		appends.Go(func() {
+			inFlight = appendWithin(t, journalOf, callerBudget, spansAcross(1, 1))
+		})
 		synctest.Wait()
 		started := time.Now()
 

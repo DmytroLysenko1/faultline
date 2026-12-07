@@ -9,6 +9,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
 )
@@ -90,6 +91,9 @@ func TestEnforceAllowsEightyFivePercentOfTheLimit(t *testing.T) {
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Enforce = %v, want %v", err, tt.wantErr)
 			}
+			if errors.Is(err, fielderr.ErrConfig) != (tt.wantErr != nil) {
+				t.Errorf("Enforce = %v, want a config refusal exactly when the budget is exceeded", err)
+			}
 			got.Setting = setting
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("Enforce (-want +got):\n%s", diff)
@@ -145,6 +149,9 @@ func TestAnOverBudgetCheckTellsTheOperatorWhatTookTheMemory(t *testing.T) {
 			err := membudget.Check(tt.args.parts, tt.args.limit)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Check = %v, want %v", err, tt.wantErr)
+			}
+			if errors.Is(err, fielderr.ErrConfig) != (tt.wantErr != nil) {
+				t.Errorf("Check = %v, want a config refusal exactly when the budget is exceeded", err)
 			}
 			if diff := cmp.Diff(tt.want, difftest.ErrText(err)); diff != "" {
 				t.Errorf("operator message (-want +got):\n%s", diff)

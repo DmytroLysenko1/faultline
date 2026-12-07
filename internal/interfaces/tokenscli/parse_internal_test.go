@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
@@ -377,26 +376,30 @@ func TestParseReadsEachActionAndRefusesWhatItCannotRun(t *testing.T) {
 
 func TestEveryRefusalOfTheCommandLineIsAConfigRefusal(t *testing.T) {
 	tests := []struct {
-		name string
-		args parseArgs
+		name    string
+		args    parseArgs
+		wantErr error
 	}{
 		{
 			name: "no action",
 			args: parseArgs{
 				Command: []string{"rotate"},
 			},
+			wantErr: errUsage,
 		},
 		{
 			name: "two outputs",
 			args: parseArgs{
 				Command: []string{"issue", "--stdout", "--output-file", tokenFileName},
 			},
+			wantErr: errTwoOutputs,
 		},
 		{
 			name: "no output off a terminal",
 			args: parseArgs{
 				Command: []string{"issue"},
 			},
+			wantErr: errNoOutput,
 		},
 		{
 			name: "a stdout file others read",
@@ -404,24 +407,31 @@ func TestEveryRefusalOfTheCommandLineIsAConfigRefusal(t *testing.T) {
 				Command:    []string{"issue", "--stdout"},
 				StdoutMode: worldReadable,
 			},
+			wantErr: errSharedStdout,
 		},
 		{
 			name: "a flagged tenant the record refuses",
 			args: parseArgs{
 				Command: []string{"issue", "--stdout", "--tenant", rejectedTenant},
 			},
+			wantErr: errRejected,
 		},
 		{
 			name: "a malformed token id",
 			args: parseArgs{
 				Command: []string{"revoke", "NOT-AN-ID"},
 			},
+			wantErr: credential.ErrMalformed,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := Parse(tt.args.Command, parseEnv(t, &tt.args))
-			difftest.Assert(t, "exit code", rolestack.ExitConfig, rolestack.RefusalCode(err))
+
+			difftest.Assert(t, "the refusal and its exit code", []any{true, rolestack.ExitConfig}, []any{
+				errors.Is(err, tt.wantErr),
+				rolestack.RefusalCode(err),
+			})
 		})
 	}
 }
@@ -440,8 +450,12 @@ func TestAStdoutThatCannotBeStattedIsARuntimeFailure(t *testing.T) {
 	}
 	env.Terminal = closed
 	_, err = Parse(args.Command, env)
-	difftest.Assert(t, "refusal", []any{rolestack.ExitFailure, true}, []any{
+	want := []any{
+		rolestack.ExitFailure,
+		"stat stdout: stat " + closed.Name() + ": file already closed",
+	}
+	difftest.Assert(t, "refusal", want, []any{
 		rolestack.RefusalCode(err),
-		strings.HasPrefix(difftest.ErrText(err), "stat stdout: "),
+		difftest.ErrText(err),
 	})
 }

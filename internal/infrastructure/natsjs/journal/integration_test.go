@@ -15,6 +15,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal/journaltest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
@@ -59,7 +60,9 @@ func startJournal(tb testing.TB, topology natsjs.Topology) *liveJournal {
 		tb.Fatalf("Dial: %v", err)
 	}
 	live := &liveJournal{cluster: cluster, conn: conn, topology: topology}
-	tb.Cleanup(func() { live.close(tb) })
+	tb.Cleanup(func() {
+		live.close(tb)
+	})
 	if err := conn.EnsureTopology(tb.Context(), topology); err != nil {
 		tb.Fatalf("EnsureTopology: %v", err)
 	}
@@ -71,10 +74,7 @@ func startJournal(tb testing.TB, topology natsjs.Topology) *liveJournal {
 	if err != nil {
 		tb.Fatalf("Publisher: %v", err)
 	}
-	live.journal, err = journal.New(publisher, optionsOf(topology))
-	if err != nil {
-		tb.Fatalf("New: %v", err)
-	}
+	live.journal = journaltest.Open(tb, publisher, optionsOf(topology))
 	return live
 }
 

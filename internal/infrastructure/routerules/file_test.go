@@ -14,6 +14,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules/routerulestest"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/regularfile"
 )
 
@@ -206,6 +207,9 @@ func TestABrokenRouteRulesFileIsAConfigError(t *testing.T) {
 			loaded, err := routerules.LoadFile(tt.args)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("LoadFile = %v, want %v", err, tt.wantErr)
+			}
+			if !errors.Is(err, fielderr.ErrConfig) {
+				t.Errorf("LoadFile = %v, want a config refusal", err)
 			}
 			if !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("error %q does not say %q", err, tt.want)

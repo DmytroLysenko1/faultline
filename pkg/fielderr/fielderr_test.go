@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
@@ -153,6 +154,54 @@ func TestAFieldErrorWithoutARuleOrKindIsStillAConfigRefusal(t *testing.T) {
 	}
 }
 
+func TestANamedErrorNamesItsCauseWithoutMarkingIt(t *testing.T) {
+	tests := []struct {
+		name       string
+		args       error
+		want       string
+		wantConfig bool
+	}{
+		{
+			name: "a cause without the mark stays without it",
+			args: &fielderr.NamedError{
+				Field: fieldPairing,
+				Err:   errRule,
+			},
+			want:       "owner.Pairing: rule broken",
+			wantConfig: false,
+		},
+		{
+			name: "a cause with the mark keeps it",
+			args: &fielderr.NamedError{
+				Field: fieldPairing,
+				Err: &fielderr.Error{
+					Err: errRule,
+				},
+			},
+			want:       "owner.Pairing: rule broken",
+			wantConfig: true,
+		},
+		{
+			name: "no cause",
+			args: &fielderr.NamedError{
+				Field: fieldPairing,
+			},
+			want:       "owner.Pairing: invalid",
+			wantConfig: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if diff := cmp.Diff(tt.want, tt.args.Error()); diff != "" {
+				t.Errorf("text (-want +got):\n%s", diff)
+			}
+			if got := errors.Is(tt.args, fielderr.ErrConfig); got != tt.wantConfig {
+				t.Errorf("errors.Is(%v, ErrConfig) = %t, want %t", tt.args, got, tt.wantConfig)
+			}
+		})
+	}
+}
+
 func TestLeavesWalkEveryBranchOfAJoinedTree(t *testing.T) {
 	pairing := &fielderr.Error{
 		Field: fieldPairing,
@@ -223,6 +272,17 @@ func TestLeavesWalkEveryBranchOfAJoinedTree(t *testing.T) {
 			},
 		},
 		{
+			name: "a named error is one leaf under its own name, whatever it wraps",
+			args: errors.Join(pairing, wrap(&fielderr.NamedError{
+				Field: fieldTombstone,
+				Err:   caFile,
+			})),
+			want: []string{
+				"owner.Pairing: rule broken",
+				"owner.Tombstone: owner.CAFile: rule broken",
+			},
+		},
+		{
 			name: "a wrapped error that is not a field error keeps its whole text",
 			args: fmt.Errorf("context: %w", errRule),
 			want: []string{"context: rule broken"},
@@ -253,6 +313,130 @@ func TestEveryLeafIsTheFieldErrorItself(t *testing.T) {
 	leaves := fielderr.Leaves(errors.Join(wrap(pairing)))
 	if len(leaves) != 1 || leaves[0] != pairing {
 		t.Fatalf("Leaves = %v, want the field error itself", leaves)
+	}
+}
+
+func TestNodesKeepEveryOriginalNodeSoOnlyItsOwnerMarksIt(t *testing.T) {
+	named := &fielderr.NamedError{
+		Field: fieldTombstone,
+		Err:   errRule,
+	}
+	pairing := &fielderr.Error{
+		Field: fieldPairing,
+		Err:   errRule,
+	}
+	wrappedNamed := wrap(named)
+	unmarked := wrap(errRule)
+
+	nodes := fielderr.Nodes(fmt.Errorf("context: %w", errors.Join(pairing, wrappedNamed, unmarked)))
+
+	if diff := cmp.Diff([]error{pairing, wrappedNamed, unmarked}, nodes, cmpopts.EquateErrors()); diff != "" {
+		t.Fatalf("Nodes (-want +got):\n%s", diff)
+	}
+	marks := []bool{
+		errors.Is(nodes[0], fielderr.ErrConfig),
+		errors.Is(nodes[1], fielderr.ErrConfig),
+		errors.Is(nodes[2], fielderr.ErrConfig),
+	}
+	if diff := cmp.Diff([]bool{true, false, false}, marks); diff != "" {
+		t.Errorf("config marks (-want +got):\n%s", diff)
+	}
+	if got := fielderr.Nodes(nil); got != nil {
+		t.Errorf("Nodes(nil) = %v, want nil", got)
+	}
+}
+
+func TestALeafNamesTheFieldOfItsNode(t *testing.T) {
+	pairing := &fielderr.Error{
+		Field: fieldPairing,
+		Err:   errRule,
+	}
+	tests := []struct {
+		name string
+		args error
+		want fielderr.Name
+	}{
+		{
+			name: "a wrapped field error",
+			args: wrap(pairing),
+			want: fieldPairing,
+		},
+		{
+			name: "a wrapped named error",
+			args: wrap(&fielderr.NamedError{
+				Field: fieldTombstone,
+				Err:   errRule,
+			}),
+			want: fieldTombstone,
+		},
+		{
+			name: "an error without a field",
+			args: wrap(errRule),
+			want: "",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			leaf := fielderr.Leaf(tt.args)
+
+			if leaf.Field != tt.want {
+				t.Errorf("Leaf(%v).Field = %q, want %q", tt.args, leaf.Field, tt.want)
+			}
+			if !errors.Is(leaf, errRule) {
+				t.Errorf("Leaf(%v) = %v, want its rule kept", tt.args, leaf)
+			}
+		})
+	}
+}
+
+func TestARefusalReadsAsItsCauseAndCarriesTheConfigMark(t *testing.T) {
+	refusal := fielderr.Refused(errRule)
+
+	if diff := cmp.Diff(errRule.Error(), refusal.Error()); diff != "" {
+		t.Errorf("message (-want +got):\n%s", diff)
+	}
+	if !errors.Is(refusal, errRule) || !errors.Is(refusal, fielderr.ErrConfig) {
+		t.Errorf("Refused = %v, want it to wrap %v and carry ErrConfig", refusal, errRule)
+	}
+	if refusal := fielderr.Refused(nil); refusal != nil {
+		t.Errorf("Refused(nil) = %v, want nil", refusal)
+	}
+}
+
+func TestWithinAddsTheKindToEveryLeafAndKeepsItsOwn(t *testing.T) {
+	errOuter := errors.New("invalid outer options")
+	pairing := &fielderr.Error{
+		Field: fieldPairing,
+		Err:   errRule,
+		Kind:  errKind,
+	}
+	tombstone := &fielderr.Error{
+		Field: fieldTombstone,
+		Err:   errRule,
+	}
+
+	err := fielderr.Within(errors.Join(pairing, wrap(tombstone)), errOuter)
+
+	want := []string{
+		"owner.Pairing: rule broken",
+		"owner.Tombstone: rule broken",
+	}
+	if diff := cmp.Diff(want, fielderrtest.Render(err)); diff != "" {
+		t.Errorf("refusals (-want +got):\n%s", diff)
+	}
+	for _, leaf := range fielderr.Leaves(err) {
+		if !errors.Is(leaf, errOuter) || !errors.Is(leaf, fielderr.ErrConfig) {
+			t.Errorf("leaf %v lost the outer kind or the config mark", leaf)
+		}
+	}
+	if !errors.Is(fielderr.Leaves(err)[0], errKind) {
+		t.Errorf("first leaf lost its own kind")
+	}
+	if errors.Is(pairing, errOuter) || errors.Is(tombstone, errOuter) {
+		t.Errorf("Within changed the caller's errors: %v, %v", pairing.Kind, tombstone.Kind)
+	}
+	if got := fielderr.Within(nil, errOuter); got != nil {
+		t.Errorf("Within(nil) = %v, want nil", got)
 	}
 }
 

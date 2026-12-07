@@ -408,9 +408,13 @@ func TestTheTokenNeverAppearsInLogsErrorsOrStats(t *testing.T) {
 		}
 	}
 	rejected := logs.Event(t, "otlp.auth.rejected")
-	difftest.Assert(t, "the rejection names the id, the refused issue its file", []any{string(token.ID), true}, []any{
+	want := []any{
+		string(token.ID),
+		exitConfig,
+	}
+	difftest.Assert(t, "the rejection names the id, the refused issue exits as a config refusal", want, []any{
 		rejected["token_id"],
-		strings.Contains(refused.Stderr, path),
+		refused.Code,
 	})
 }
 
@@ -485,6 +489,48 @@ func TestIssueRefusesAnEmptyVariableItReadsWithCodeTwo(t *testing.T) {
 				Code:   exitConfig,
 				Stderr: tt.want,
 			}, run)
+		})
+	}
+}
+
+func TestIssueToAnOutputFileExitsByWhetherTheOperatorCanFixIt(t *testing.T) {
+	tests := []struct {
+		name string
+		args string
+		want func(path string) tokensRun
+	}{
+		{
+			name: "an existing file",
+			args: tokenFileName,
+			want: func(path string) tokensRun {
+				return tokensRun{
+					Code:   exitConfig,
+					Stderr: "create " + path + ": open " + path + ": file exists; remove " + path + " if it is empty\n",
+				}
+			},
+		},
+		{
+			name: "a missing directory",
+			args: filepath.Join("missing", tokenFileName),
+			want: func(path string) tokensRun {
+				return tokensRun{
+					Code:   exitFailure,
+					Stderr: "create " + path + ": open " + path + ": no such file or directory\n",
+				}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			directory := t.TempDir()
+			if err := os.WriteFile(filepath.Join(directory, tokenFileName), []byte("taken\n"), ownerOnly); err != nil {
+				t.Fatalf("WriteFile: %v", err)
+			}
+			path := filepath.Join(directory, tt.args)
+
+			run := tokensOn(t, natsjstest.RefusedURL(t), actionIssue, "--output-file", path)
+
+			difftest.Assert(t, "refusal", tt.want(path), run)
 		})
 	}
 }

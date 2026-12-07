@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/samber/lo"
+
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
 
 const (
@@ -130,7 +132,7 @@ func RoleSubAllow(role string) []string {
 func ParseInboxPrefix(raw string) (string, error) {
 	name, found := strings.CutPrefix(raw, defaultInboxPrefix+subjectSeparator)
 	if !found || name == "" || strings.ContainsFunc(name, notInboxRune) {
-		return "", fmt.Errorf("%q: %w", raw, ErrInvalidInboxPrefix)
+		return "", fielderr.Refused(fmt.Errorf("%q: %w", raw, ErrInvalidInboxPrefix))
 	}
 	return raw, nil
 }

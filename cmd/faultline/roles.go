@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 
@@ -16,6 +15,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 )
 
@@ -50,16 +50,13 @@ func loadIngester(current *process, roleClock rolestack.Clock) (ingesterSetup, e
 	base, baseErr := loadBase(current, roleClock, rolePrefixes()...)
 	publish, publishErr := loadPublish(current.Lookup)
 	ingest, ingestErr := loadIngest(current.Lookup)
-	if err := errors.Join(baseErr, publishErr, ingestErr); err != nil {
-		return ingesterSetup{}, err
-	}
 	return ingesterSetup{
 		Config:  base.Config,
 		Ingest:  ingest,
 		NATS:    base.NATS,
 		Journal: journalOptions(&base, &publish, roleClock),
 		Clock:   roleClock,
-	}, nil
+	}, errors.Join(baseErr, publishErr, ingestErr)
 }
 
 func loadBase(current *process, roleClock rolestack.Clock, prefixes ...string) (roleBase, error) {
@@ -86,15 +83,15 @@ func journalOptions(base *roleBase, publish *publishConfig, roleClock rolestack.
 }
 
 func loadRoleConfig(lookup lookupFunc) (Config, routerules.Loaded, error) {
-	cfg, err := Load(lookup)
-	if err != nil {
-		return Config{}, routerules.Loaded{}, err
-	}
+	cfg, cfgErr := Load(lookup)
 	rules, err := routerules.LoadFile(cfg.RouteRulesFile)
 	if err != nil {
-		return Config{}, routerules.Loaded{}, fmt.Errorf("%s: %w", envRouteRulesFile, err)
+		return cfg, rules, errors.Join(cfgErr, &fielderr.NamedError{
+			Field: envRouteRulesFile,
+			Err:   err,
+		})
 	}
-	return cfg, rules, nil
+	return cfg, rules, cfgErr
 }
 
 func ingesterStack(setup *ingesterSetup, life *rolestack.Lifecycle, logger *slog.Logger) (*rolestack.Stack, error) {
@@ -169,18 +166,15 @@ func (r roleRecipe[S]) run(current *process) int {
 }
 
 func prepareRole[S any](current *process, recipe roleRecipe[S]) (*rolestack.Stack, error) {
-	setup, err := recipe.Load(current, clock.System{})
-	if err != nil {
-		return nil, asConfigError(err)
-	}
+	setup, loadErr := recipe.Load(current, clock.System{})
 	logger := roleLogger(current.Stderr, recipe.Level(&setup))
 	life := rolestack.NewLifecycle(logger)
-	role, err := recipe.Build(&setup, life, logger)
-	if err != nil {
+	role, buildErr := recipe.Build(&setup, life, logger)
+	if err := errors.Join(loadErr, buildErr); err != nil {
 		return nil, fieldRefusal(err)
 	}
 	if err := role.EnforceMemory(roleMemory(current), memoryPolicy()); err != nil {
-		return nil, asConfigError(err)
+		return nil, err
 	}
 	return role, nil
 }

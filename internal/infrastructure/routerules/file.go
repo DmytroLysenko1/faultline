@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/regularfile"
 )
 
@@ -25,16 +26,20 @@ func LoadFile(path string) (Loaded, error) {
 	}
 	data, err := readAtMost(path, MaxFileBytes)
 	if err != nil {
-		return Loaded{}, fmt.Errorf("%s: %w", path, err)
+		return Loaded{}, refused(path, err)
 	}
 	rules, err := Parse(data)
 	if err != nil {
-		return Loaded{}, fmt.Errorf("%s: %w", path, err)
+		return Loaded{}, refused(path, err)
 	}
 	return Loaded{
 		Rules: rules,
 		Hash:  crc32.Checksum(data, crc32.MakeTable(crc32.Castagnoli)),
 	}, nil
+}
+
+func refused(path string, err error) error {
+	return fielderr.Refused(fmt.Errorf("%s: %w", path, err))
 }
 
 func readAtMost(path string, limit int64) ([]byte, error) {

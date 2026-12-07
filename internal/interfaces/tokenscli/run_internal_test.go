@@ -7,9 +7,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 )
@@ -104,20 +104,27 @@ func TestAnOutputFileRefusesAnExistingFileOrAMissingDirectory(t *testing.T) {
 	tests := []struct {
 		name    string
 		args    string
-		want    bool
+		want    func(path string) string
 		wantErr error
+		code    rolestack.ExitCode
 	}{
 		{
-			name:    "an existing file",
-			args:    tokenFileName,
-			want:    true,
+			name: "an existing file is the operator's to remove",
+			args: tokenFileName,
+			want: func(path string) string {
+				return "create " + path + ": open " + path + ": file exists; remove " + path + " if it is empty"
+			},
 			wantErr: fs.ErrExist,
+			code:    rolestack.ExitConfig,
 		},
 		{
-			name:    "a missing directory",
-			args:    filepath.Join("missing", tokenFileName),
-			want:    false,
+			name: "a missing directory is a runtime failure",
+			args: filepath.Join("missing", tokenFileName),
+			want: func(path string) string {
+				return "create " + path + ": open " + path + ": no such file or directory"
+			},
 			wantErr: fs.ErrNotExist,
+			code:    rolestack.ExitFailure,
 		},
 	}
 	for _, tt := range tests {
@@ -135,10 +142,17 @@ func TestAnOutputFileRefusesAnExistingFileOrAMissingDirectory(t *testing.T) {
 			if readErr != nil {
 				t.Fatalf("ReadFile: %v", readErr)
 			}
-			difftest.Assert(t, "no output, the error, the hint, the existing file", []any{true, true, tt.want, "kept\n"}, []any{
+			difftest.Assert(t, "no output, the error, the line, the exit code, the existing file", []any{
+				true,
+				true,
+				tt.want(path),
+				tt.code,
+				"kept\n",
+			}, []any{
 				out == nil,
 				errors.Is(err, tt.wantErr),
-				strings.HasSuffix(err.Error(), "\nremove "+path+" if it is empty"),
+				difftest.ErrText(err),
+				rolestack.RefusalCode(err),
 				string(kept),
 			})
 		})

@@ -5,7 +5,9 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
 )
 
@@ -109,5 +111,17 @@ func TestTheResponseBudgetStaysInItsRangeAndHoldsTheWorstResponseAtTheGraphLimit
 				t.Errorf("leaves mismatch (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+func TestTheWorstResponseRefusalNamesTheGraphLimitsItIsDerivedFrom(t *testing.T) {
+	err := graphservice.ValidateResponseBudget(worstAtGraphLimits-1, limitNodes, limitEdges)
+
+	leaves := fielderr.Leaves(err)
+	if len(leaves) != 1 {
+		t.Fatalf("Leaves = %v, want one refusal", leaves)
+	}
+	if diff := cmp.Diff([]fielderr.Name{traffic.FieldMaxNodes, traffic.FieldMaxEdges}, leaves[0].Inputs); diff != "" {
+		t.Errorf("inputs (-want +got):\n%s", diff)
 	}
 }

@@ -31,6 +31,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlpunit"
 )
 
 const (
@@ -215,7 +216,9 @@ func TestAllRoleServesAnExportedCallAndStopsCleanly(t *testing.T) {
 	difftest.Assert(t, "stop order", allStopOrder, logtest.Values(run.logs.All(t, rolestack.EventLayerStopped), "layer"))
 	final := run.logs.All(t, rolestack.EventPipelineStats)
 	last := final[len(final)-1]
-	missing := lo.Reject(finalStatsKeys, func(key string, _ int) bool { return lo.HasKey(last, key) })
+	missing := lo.Reject(finalStatsKeys, func(key string, _ int) bool {
+		return lo.HasKey(last, key)
+	})
 	difftest.Assert(t, "keys missing from the final pipeline.stats", []string{}, missing)
 	difftest.Assert(t, "final", true, last["final"])
 	logtest.AssertErrors(t, run.logs)
@@ -278,7 +281,9 @@ func TestAllIsReadyOnlyWhileServingAndEveryLayerIsReady(t *testing.T) {
 
 func gateReady(gated *rolestack.Layer, down *atomic.Bool) {
 	ready := gated.Ready
-	gated.Ready = func() bool { return !down.Load() && ready() }
+	gated.Ready = func() bool {
+		return !down.Load() && ready()
+	}
 }
 
 type refusedOTLP struct{}
@@ -399,7 +404,7 @@ func TestTheAllRoleFitsTheDefaultMemoryLimit(t *testing.T) {
 			Bytes: 461373440,
 		},
 		{
-			Name:  "otlp connections",
+			Name:  otlpunit.ContributionConnections,
 			Bytes: 21299200,
 		},
 		{

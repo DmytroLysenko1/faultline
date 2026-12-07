@@ -52,9 +52,6 @@ func loadAll(current *process, roleClock rolestack.Clock) (allSetup, error) {
 	publish, publishErr := loadPublish(current.Lookup)
 	graph, partition, processingErr := loadProcessing(current.Lookup, allDefaults(current.Lookup), &base)
 	ingest, ingestErr := loadIngest(allDefaults(current.Lookup))
-	if err := errors.Join(baseErr, publishErr, processingErr, ingestErr); err != nil {
-		return allSetup{}, err
-	}
 	return allSetup{
 		Config:    base.Config,
 		Ingest:    ingest,
@@ -63,7 +60,7 @@ func loadAll(current *process, roleClock rolestack.Clock) (allSetup, error) {
 		Journal:   journalOptions(&base, &publish, roleClock),
 		Partition: partition,
 		Clock:     roleClock,
-	}, nil
+	}, errors.Join(baseErr, publishErr, processingErr, ingestErr)
 }
 
 func allStack(setup *allSetup, life *rolestack.Lifecycle, logger *slog.Logger) (*rolestack.Stack, error) {

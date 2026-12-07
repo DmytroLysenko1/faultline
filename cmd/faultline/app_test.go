@@ -190,6 +190,7 @@ func TestRealMain(t *testing.T) {
 func TestProcessExitCodeIsTwoForAnInvalidVariable(t *testing.T) {
 	command := exec.CommandContext(t.Context(), os.Args[0], commandAll)
 	command.Env = append(os.Environ(), reexecFlag+"=1", envGraphMaxNodes+"=abc", envNATSURL+"="+natsjstest.RefusedURL(t))
+	command.Env = append(command.Env, envCheckpointDir+"="+t.TempDir())
 	command.Env = append(command.Env, identityEnv(t, rights.AllName)...)
 	var stderr bytes.Buffer
 	command.Stderr = &stderr
@@ -291,7 +292,7 @@ func TestARefusalThatCannotBeWrittenExitsWithOne(t *testing.T) {
 		t.Fatalf("close reader: %v", err)
 	}
 
-	got := fail(writer, asConfigError(errUsage))
+	got := fail(writer, errUsage)
 
 	if got != exitFailure {
 		t.Errorf("exit = %d, want %d", got, exitFailure)

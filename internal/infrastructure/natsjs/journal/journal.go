@@ -52,12 +52,7 @@ func (o *Options) Validate() error {
 	if o == nil {
 		return fmt.Errorf("%w: no options", ErrInvalidOptions)
 	}
-	for _, check := range []func() error{o.validateIdentity, o.validateTopology, o.validateTimeout} {
-		if err := check(); err != nil {
-			return err
-		}
-	}
-	return nil
+	return errors.Join(o.validateIdentity(), o.validateTopology(), o.validateTimeout())
 }
 
 func (o *Options) validateIdentity() error {
@@ -75,10 +70,7 @@ func (o *Options) validateIdentity() error {
 }
 
 func (o *Options) validateTopology() error {
-	if err := o.Topology.Validate(); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidOptions, err)
-	}
-	return nil
+	return fielderr.Within(o.Topology.Validate(), ErrInvalidOptions)
 }
 
 func (o *Options) validateTimeout() error {
@@ -110,14 +102,6 @@ func Prepare(options *Options) (*Prepared, error) {
 	}, nil
 }
 
-func New(publisher recordPublisher, options *Options) (*Journal, error) {
-	prepared, err := Prepare(options)
-	if err != nil {
-		return nil, err
-	}
-	return prepared.Open(publisher)
-}
-
 func (p *Prepared) Open(publisher recordPublisher) (*Journal, error) {
 	if publisher == nil {
 		return nil, fmt.Errorf("%w: no publisher", ErrInvalidOptions)
@@ -143,7 +127,9 @@ func (j *Journal) Append(ctx context.Context, spans []span.Span) error {
 		return err
 	}
 	started := j.options.Clock.Now()
-	defer func() { j.counters.observeAppend(j.options.Clock.Now().Sub(started)) }()
+	defer func() {
+		j.counters.observeAppend(j.options.Clock.Now().Sub(started))
+	}()
 	publishCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	return j.outcome(ctx, j.publishAll(publishCtx, groupByPartition(spans, j.options.Topology.Partitions)))

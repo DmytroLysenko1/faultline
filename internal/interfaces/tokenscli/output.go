@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
 
 const (
@@ -67,7 +67,7 @@ func createError(path string, err error) error {
 	if !errors.Is(err, fs.ErrExist) {
 		return created
 	}
-	return fmt.Errorf("%w\n"+hintRemoveFile, created, path)
+	return fielderr.Refused(fmt.Errorf("%w; "+hintRemoveFile, created, path))
 }
 
 func privateStdout(stdout *os.File) error {
@@ -77,7 +77,7 @@ func privateStdout(stdout *os.File) error {
 	}
 	if info.Mode().IsRegular() && info.Mode().Perm()&sharedModeBits != 0 {
 		shared := fmt.Errorf("stdout is a file with mode %s that others can read: %w", info.Mode().Perm(), errSharedStdout)
-		return rolestack.ConfigRefusal(shared)
+		return fielderr.Refused(shared)
 	}
 	return nil
 }

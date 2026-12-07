@@ -5,6 +5,7 @@ import (
 	"unsafe"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
@@ -59,7 +60,8 @@ func checkWorstResponse(budget int64, maxNodes, maxEdges int) error {
 		return nil
 	}
 	return &fielderr.Error{
-		Field: FieldResponseBudget,
-		Err:   fmt.Errorf("%d %w the worst response at the graph limits (%d)", budget, fielderr.ErrBelow, worst),
+		Field:  FieldResponseBudget,
+		Err:    fmt.Errorf("%d %w the worst response at the graph limits (%d)", budget, fielderr.ErrBelow, worst),
+		Inputs: []fielderr.Name{traffic.FieldMaxNodes, traffic.FieldMaxEdges},
 	}
 }

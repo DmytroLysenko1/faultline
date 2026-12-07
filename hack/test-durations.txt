@@ -65,7 +65,7 @@ cmd/faultline TestLoadPartitionDefaultsAndRecovery 0
 cmd/faultline TestLoadPublish 0
 cmd/faultline TestLoadReadsEveryVariable 0
 cmd/faultline TestLoadRejectsWithAnExactMessage 0.02
-cmd/faultline TestTheProcessorBuildReportsEveryDomainRuleThatFails 0
+cmd/faultline TestTheProcessorReportsEveryRuleThatFailsInLoadAndBuildAtOnce 0
 cmd/faultline TestLoadReportsEveryErrorAtOnce 0
 cmd/faultline TestLoadStreamsDefaults 0
 cmd/faultline TestLoadStreamsRefusesWhatTheStreamsCannotKeep 0

@@ -105,7 +105,7 @@ func Run(ctx context.Context, request *Request, config *Config) (rolestack.ExitC
 	}
 	out, err := openOutput(request.File, config)
 	if err != nil {
-		return rolestack.ExitConfig, err
+		return rolestack.RefusalCode(err), err
 	}
 	if err := errors.Join(request.action.run(ctx, config.Admin, request, out), out.release()); err != nil {
 		return config.Refusal.Refuse(ctx, err)

@@ -16,6 +16,7 @@ var (
 	ErrInvalidTopology    = errors.New("invalid journal topology")
 	errPartitionCount     = errors.New("partitions, want")
 	errReplicaCount       = errors.New("replicas, want")
+	errUnknownCompression = errors.New("is not a known compression")
 	ErrStreamDrift        = errors.New("journal stream configuration drifted")
 	ErrPayloadLimit       = errors.New("nats max_payload is below the journal record limit")
 	ErrUnknownPartition   = errors.New("partition outside the journal topology")
@@ -38,6 +39,8 @@ const (
 	FieldReplicas        fielderr.Name = "natsjs.Replicas"
 	FieldStreamSize      fielderr.Name = "natsjs.MaxBytesPerPartition"
 	FieldDuplicateWindow fielderr.Name = "natsjs.DuplicateWindow"
+	FieldConfigVersion   fielderr.Name = "natsjs.ConfigVersion"
+	FieldCompression     fielderr.Name = "natsjs.Compression"
 
 	StreamConfigVersion = 1
 
@@ -152,14 +155,22 @@ func ValidateReplicas(replicas int) error {
 
 func (t Topology) checkVersion() error {
 	if t.ConfigVersion < 1 {
-		return fmt.Errorf("%w: config version %d must be positive", ErrInvalidTopology, t.ConfigVersion)
+		return &fielderr.Error{
+			Field: FieldConfigVersion,
+			Err:   fmt.Errorf("%d %w", t.ConfigVersion, fielderr.ErrNotPositive),
+			Kind:  ErrInvalidTopology,
+		}
 	}
 	return nil
 }
 
 func (t Topology) checkCompression() error {
 	if _, known := compressions[t.Compression]; !known {
-		return fmt.Errorf("%w: compression %d", ErrInvalidTopology, t.Compression)
+		return &fielderr.Error{
+			Field: FieldCompression,
+			Err:   fmt.Errorf("%d %w", t.Compression, errUnknownCompression),
+			Kind:  ErrInvalidTopology,
+		}
 	}
 	return nil
 }

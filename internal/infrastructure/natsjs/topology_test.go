@@ -97,7 +97,7 @@ func TestTopologyRefusesWhatTheStreamsCannotCarry(t *testing.T) {
 			args: func(t *natsjs.Topology) {
 				t.ConfigVersion = 0
 			},
-			want:    []string{"invalid journal topology: config version 0 must be positive"},
+			want:    []string{"natsjs.ConfigVersion: 0 must be positive"},
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
@@ -105,7 +105,7 @@ func TestTopologyRefusesWhatTheStreamsCannotCarry(t *testing.T) {
 			args: func(t *natsjs.Topology) {
 				t.Compression = natsjs.CompressionS2 + 1
 			},
-			want:    []string{"invalid journal topology: compression 2"},
+			want:    []string{"natsjs.Compression: 2 is not a known compression"},
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
@@ -242,7 +242,7 @@ func TestTheServedTopologyKeepsEveryFieldInItsRange(t *testing.T) {
 			args: func(t *natsjs.Topology) {
 				t.ConfigVersion = 0
 			},
-			want:    []string{"invalid journal topology: config version 0 must be positive"},
+			want:    []string{"natsjs.ConfigVersion: 0 must be positive"},
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
@@ -250,7 +250,7 @@ func TestTheServedTopologyKeepsEveryFieldInItsRange(t *testing.T) {
 			args: func(t *natsjs.Topology) {
 				t.Compression = natsjs.CompressionS2 + 1
 			},
-			want:    []string{"invalid journal topology: compression 2"},
+			want:    []string{"natsjs.Compression: 2 is not a known compression"},
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{

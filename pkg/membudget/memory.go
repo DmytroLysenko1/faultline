@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
@@ -67,10 +68,11 @@ func memoryLimit(requested Requested, policy Policy, readCgroup func() ([]byte, 
 func requestedLimit(raw string, container int64, bounded bool) (Setting, error) {
 	limit, err := parseMemoryLimit(raw)
 	if err != nil {
-		return Setting{}, err
+		return Setting{}, fielderr.Refused(err)
 	}
 	if bounded && limit > container {
-		return Setting{}, fmt.Errorf("%w: %s > %s", ErrMemoryLimitContainer, size.Format(limit), size.Format(container))
+		above := fmt.Errorf("%w: %s > %s", ErrMemoryLimitContainer, size.Format(limit), size.Format(container))
+		return Setting{}, fielderr.Refused(above)
 	}
 	return Setting{
 		Bytes:  limit,

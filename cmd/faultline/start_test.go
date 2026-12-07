@@ -18,6 +18,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
 	"github.com/DmytroLysenko1/faultline/pkg/porttest"
+	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
 )
 
 const (
@@ -41,7 +42,7 @@ func startWith(t *testing.T, values map[string]string) (int, []map[string]any) {
 		SetMemoryLimit: limits.setLimit,
 		Stderr:         &stderr,
 		Hostname:       podHostname,
-		Notify:         signalNotify,
+		Notify:         signaltest.NewNotify().Context,
 	}
 	assertTheHTTPLayerRefusesTheBusyPort(t, *current)
 	code := realMain(current)

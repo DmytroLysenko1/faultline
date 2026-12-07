@@ -4,8 +4,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -13,27 +11,15 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
+	"github.com/DmytroLysenko1/faultline/pkg/keypair"
 	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
 )
 
-const (
-	servingName      = "otlp"
-	garbageFileBytes = "not a pem block"
-	garbageFileMode  = 0o600
-)
+const servingName = "otlp"
 
 type listenWant struct {
 	Refusals []string
 	Subject  string
-}
-
-func garbageFile(t *testing.T) string {
-	t.Helper()
-	garbage := filepath.Join(t.TempDir(), "garbage.pem")
-	if err := os.WriteFile(garbage, []byte(garbageFileBytes), garbageFileMode); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	return garbage
 }
 
 func subjectOf(certificate *tls.Certificate) string {
@@ -45,7 +31,6 @@ func subjectOf(certificate *tls.Certificate) string {
 
 func TestAListenerOffLoopbackNeedsAReadableTLSPair(t *testing.T) {
 	issued := tlstest.NewAuthority(t).Issue(t, servingName, x509.ExtKeyUsageServerAuth)
-	garbage := garbageFile(t)
 	tests := []struct {
 		name string
 		args otlp.Listen
@@ -55,6 +40,54 @@ func TestAListenerOffLoopbackNeedsAReadableTLSPair(t *testing.T) {
 			name: "plaintext on a loopback IP literal",
 			args: otlp.Listen{
 				Address: "127.0.0.1:4317",
+			},
+		},
+		{
+			name: "plaintext on another loopback IP literal",
+			args: otlp.Listen{
+				Address: "127.0.0.2:4317",
+			},
+		},
+		{
+			name: "plaintext on the v6 loopback",
+			args: otlp.Listen{
+				Address: "[::1]:4317",
+			},
+		},
+		{
+			name: "plaintext on the v6 loopback with a zone",
+			args: otlp.Listen{
+				Address: "[::1%lo0]:4317",
+			},
+		},
+		{
+			name: "plaintext on the v4 loopback mapped into v6",
+			args: otlp.Listen{
+				Address: "[::ffff:127.0.0.1]:4317",
+			},
+		},
+		{
+			name: "plaintext on a short form of the loopback",
+			args: otlp.Listen{
+				Address: "127.1:4317",
+			},
+			want: listenWant{
+				Refusals: []string{
+					`otlp.Address: "127.1:4317" is not a loopback IP literal and needs TLS, ` +
+						"set otlp.TLSCertFile and otlp.TLSKeyFile",
+				},
+			},
+		},
+		{
+			name: "plaintext on every v6 interface",
+			args: otlp.Listen{
+				Address: "[::]:4317",
+			},
+			want: listenWant{
+				Refusals: []string{
+					`otlp.Address: "[::]:4317" is not a loopback IP literal and needs TLS, ` +
+						"set otlp.TLSCertFile and otlp.TLSKeyFile",
+				},
 			},
 		},
 		{
@@ -110,17 +143,6 @@ func TestAListenerOffLoopbackNeedsAReadableTLSPair(t *testing.T) {
 			},
 			want: listenWant{
 				Refusals: []string{"otlp.TLSCertFile: required with otlp.TLSKeyFile"},
-			},
-		},
-		{
-			name: "an unreadable pair is refused on the certificate and not on the address",
-			args: otlp.Listen{
-				Address:  ":4317",
-				CertFile: garbage,
-				KeyFile:  garbage,
-			},
-			want: listenWant{
-				Refusals: []string{"otlp.TLSCertFile: invalid key pair: tls: failed to find any PEM data in certificate input"},
 			},
 		},
 	}
@@ -224,5 +246,24 @@ func TestAdmissionLimitsAreRefusedOutsideTheirRanges(t *testing.T) {
 				t.Errorf("refusals (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+func TestAnUnreadablePairIsRefusedOnTheCertificateAndNotOnTheAddress(t *testing.T) {
+	garbage := tlstest.GarbagePEM(t)
+	certificate, err := otlp.ListenCertificate(otlp.Listen{
+		Address:  ":4317",
+		CertFile: garbage,
+		KeyFile:  garbage,
+	})
+	if certificate != nil || !errors.Is(err, keypair.ErrInvalid) || !errors.Is(err, fielderr.ErrConfig) {
+		t.Fatalf("ListenCertificate = %v, %v, want an invalid pair refused as config", certificate, err)
+	}
+	fields := make([]fielderr.Name, 0, 1)
+	for _, leaf := range fielderr.Leaves(err) {
+		fields = append(fields, leaf.Field)
+	}
+	if diff := cmp.Diff([]fielderr.Name{otlp.FieldTLSCertFile}, fields); diff != "" {
+		t.Errorf("refused fields (-want +got):\n%s", diff)
 	}
 }

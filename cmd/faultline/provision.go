@@ -14,7 +14,7 @@ const commandProvision = "provision"
 func provisionCommand(current *process) int {
 	setup, err := loadProcessorRequiring(current, clock.System{}, envNATSInboxPrefix)
 	if err != nil {
-		return fail(current.Stderr, asConfigError(err))
+		return fail(current.Stderr, fieldRefusal(err))
 	}
 	signalCtx, stopSignals := current.Notify(context.Background())
 	defer stopSignals()

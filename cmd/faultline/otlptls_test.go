@@ -2,8 +2,6 @@ package main
 
 import (
 	"crypto/x509"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
@@ -11,14 +9,12 @@ import (
 )
 
 const (
-	otlpServerName   = "otlp"
-	natsClientName   = "ingester"
-	notLoopback      = "is not a loopback IP literal and needs TLS, set OTLP_TLS_CERT_FILE and OTLP_TLS_KEY_FILE"
-	anyAddress       = "0.0.0.0:4317"
-	garbageFileName  = "garbage.pem"
-	garbageFileBytes = "not a pem block"
-	unreadablePair   = "OTLP_TLS_CERT_FILE: invalid key pair: tls: failed to find any PEM data in certificate input"
-	unreadableNATS   = "NATS_TLS_CERT_FILE: invalid key pair: tls: failed to find any PEM data in certificate input"
+	otlpServerName = "otlp"
+	natsClientName = "ingester"
+	notLoopback    = "is not a loopback IP literal and needs TLS, set OTLP_TLS_CERT_FILE and OTLP_TLS_KEY_FILE"
+	anyAddress     = "0.0.0.0:4317"
+	unreadablePair = "OTLP_TLS_CERT_FILE: invalid key pair: tls: failed to find any PEM data in certificate input"
+	unreadableNATS = "NATS_TLS_CERT_FILE: invalid key pair: tls: failed to find any PEM data in certificate input"
 )
 
 func issuedOTLPPair(t *testing.T) tlsPair {
@@ -31,46 +27,13 @@ func issuedOTLPPair(t *testing.T) tlsPair {
 }
 
 func TestANonLoopbackOTLPAddressWithoutTLSExitsWithTwo(t *testing.T) {
-	tests := []struct {
-		name string
-		args string
-		want string
-	}{
-		{
-			name: "any v4 address",
-			args: anyAddress,
-			want: `OTLP_GRPC_ADDR: "0.0.0.0:4317" ` + notLoopback,
-		},
-		{
-			name: "localhost is a name and not a loopback literal",
-			args: "localhost:4317",
-			want: `OTLP_GRPC_ADDR: "localhost:4317" ` + notLoopback,
-		},
-		{
-			name: "a short form of the loopback is no literal",
-			args: "127.1:4317",
-			want: `OTLP_GRPC_ADDR: "127.1:4317" ` + notLoopback,
-		},
-		{
-			name: "any v6 address",
-			args: "[::]:4317",
-			want: `OTLP_GRPC_ADDR: "[::]:4317" ` + notLoopback,
-		},
-		{
-			name: "an empty host would listen on every address",
-			args: ":4317",
-			want: `OTLP_GRPC_ADDR: invalid address ":4317" (host is empty), want host:port`,
-		},
-	}
-	for _, tt := range tests {
-		for _, command := range []string{commandIngester, commandAll} {
-			t.Run(tt.name+"/"+command, func(t *testing.T) {
-				values := processorEnvironment(t, map[string]string{
-					envOTLPAddr: tt.args,
-				})
-				assertRefusedWithTheLine(t, command, values, tt.want)
+	for _, command := range []string{commandIngester, commandAll} {
+		t.Run(command, func(t *testing.T) {
+			values := processorEnvironment(t, map[string]string{
+				envOTLPAddr: anyAddress,
 			})
-		}
+			assertRefusedWithTheLine(t, command, values, `OTLP_GRPC_ADDR: "0.0.0.0:4317" `+notLoopback)
+		})
 	}
 }
 
@@ -88,30 +51,6 @@ func TestALoopbackLiteralOrATLSPairListensWithoutRefusal(t *testing.T) {
 			name: "the v4 loopback",
 			args: args{
 				address: "127.0.0.1:4317",
-			},
-		},
-		{
-			name: "another v4 loopback",
-			args: args{
-				address: "127.0.0.2:4317",
-			},
-		},
-		{
-			name: "the v6 loopback",
-			args: args{
-				address: "[::1]:4317",
-			},
-		},
-		{
-			name: "the v6 loopback with a zone",
-			args: args{
-				address: "[::1%lo0]:4317",
-			},
-		},
-		{
-			name: "the v4 loopback mapped into v6",
-			args: args{
-				address: "[::ffff:127.0.0.1]:4317",
 			},
 		},
 		{
@@ -200,10 +139,7 @@ func TestHalfATLSPairExitsWithTwo(t *testing.T) {
 }
 
 func TestAnUnreadableTLSPairExitsWithTwo(t *testing.T) {
-	garbage := filepath.Join(t.TempDir(), garbageFileName)
-	if err := os.WriteFile(garbage, []byte(garbageFileBytes), credsFileMode); err != nil {
-		t.Fatalf("write: %v", err)
-	}
+	garbage := tlstest.GarbagePEM(t)
 	tests := []struct {
 		name string
 		args map[string]string

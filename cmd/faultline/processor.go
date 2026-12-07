@@ -57,16 +57,13 @@ func loadProcessor(current *process, roleClock rolestack.Clock) (processorSetup,
 func loadProcessorRequiring(current *process, roleClock rolestack.Clock, prefixes ...string) (processorSetup, error) {
 	base, baseErr := loadBase(current, roleClock, prefixes...)
 	graph, partition, processingErr := loadProcessing(current.Lookup, processorDefaults(current.Lookup), &base)
-	if err := errors.Join(baseErr, processingErr); err != nil {
-		return processorSetup{}, err
-	}
 	return processorSetup{
 		Config:    base.Config,
 		NATS:      base.NATS,
 		Graph:     graph,
 		Partition: partition,
 		Clock:     roleClock,
-	}, nil
+	}, errors.Join(baseErr, processingErr)
 }
 
 func loadProcessing(lookup, graphLookup lookupFunc, base *roleBase) (graphConfig, partition.Options, error) {

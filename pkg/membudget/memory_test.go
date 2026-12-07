@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
@@ -241,6 +242,9 @@ func TestMemoryLimitPicksItsSource(t *testing.T) {
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Enforce = %v, want %v", err, tt.wantErr)
 			}
+			if errors.Is(err, fielderr.ErrConfig) != (tt.wantErr != nil) {
+				t.Errorf("Enforce = %v, want a config refusal exactly when GOMEMLIMIT is refused", err)
+			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("limit (-want +got):\n%s", diff)
 			}
@@ -307,6 +311,9 @@ func TestAPolicyWithoutAWholeMiBOfDefaultOrPodIsRefused(t *testing.T) {
 			}, tt.args, nil)
 			if !errors.Is(err, tt.wantErr) || (tt.wantErr == nil && err != nil) {
 				t.Fatalf("Enforce = %v, want %v", err, tt.wantErr)
+			}
+			if errors.Is(err, fielderr.ErrConfig) {
+				t.Errorf("Enforce = %v, want a policy bug to stay a runtime failure", err)
 			}
 		})
 	}

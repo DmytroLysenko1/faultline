@@ -1,5 +1,7 @@
 package main
 
+import "github.com/DmytroLysenko1/faultline/pkg/fielderr"
+
 type command struct {
 	run       func(current *process) int
 	arguments bool
@@ -43,7 +45,7 @@ func commandOf(args []string) (command, bool) {
 func realMain(current *process) int {
 	selected, found := commandOf(current.Args)
 	if !found {
-		return fail(current.Stderr, asConfigError(errUsage))
+		return fail(current.Stderr, fielderr.Refused(errUsage))
 	}
 	return selected.run(current)
 }

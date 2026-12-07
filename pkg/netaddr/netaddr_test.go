@@ -32,6 +32,36 @@ func TestLoopbackLiteralAcceptsOnlyLoopbackIPLiterals(t *testing.T) {
 			want:    true,
 		},
 		{
+			name:    "another ipv4 loopback",
+			address: "127.0.0.2:4317",
+			want:    true,
+		},
+		{
+			name:    "ipv6 loopback with a zone",
+			address: "[::1%lo0]:4317",
+			want:    true,
+		},
+		{
+			name:    "ipv4 loopback mapped into ipv6",
+			address: "[::ffff:127.0.0.1]:4317",
+			want:    true,
+		},
+		{
+			name:    "a short form of the loopback is no literal",
+			address: "127.1:4317",
+			want:    false,
+		},
+		{
+			name:    "ipv6 wildcard",
+			address: "[::]:4317",
+			want:    false,
+		},
+		{
+			name:    "an empty host",
+			address: ":4317",
+			want:    false,
+		},
+		{
 			name:    "localhost is a name",
 			address: "localhost:4317",
 			want:    false,

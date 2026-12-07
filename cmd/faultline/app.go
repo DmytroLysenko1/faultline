@@ -40,10 +40,6 @@ func fail(stderr io.Writer, reason error) int {
 	return failWith(stderr, reason.Error(), failureCode(reason))
 }
 
-func asConfigError(err error) error {
-	return rolestack.ConfigRefusal(err)
-}
-
 func failureCode(reason error) int {
 	return int(rolestack.RefusalCode(reason))
 }

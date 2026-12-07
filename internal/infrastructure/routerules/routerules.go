@@ -66,25 +66,11 @@ func Parse(data []byte) (*operation.Rules, error) {
 
 var errTrailingContent = errors.New("more than one YAML document or trailing content")
 
-type decodeError struct {
-	Err error
-}
-
-func (e *decodeError) Error() string {
-	return strings.Join(strings.Fields(e.Err.Error()), " ")
-}
-
 func trailingContent(err error) error {
 	if err == nil {
 		return fmt.Errorf("%w: %w", operation.ErrInvalidRules, errTrailingContent)
 	}
-	return fmt.Errorf("%w: %w: %w", operation.ErrInvalidRules, errTrailingContent, oneLine(err))
-}
-
-func oneLine(err error) error {
-	return &decodeError{
-		Err: err,
-	}
+	return fmt.Errorf("%w: %w: %w", operation.ErrInvalidRules, errTrailingContent, flattened(err))
 }
 
 func decodeStrict(data []byte) (document, error) {
@@ -96,7 +82,7 @@ func decodeStrict(data []byte) (document, error) {
 		return document{}, fmt.Errorf("%w: the file is empty", operation.ErrInvalidRules)
 	}
 	if err != nil {
-		return document{}, fmt.Errorf("%w: %w", operation.ErrInvalidRules, oneLine(err))
+		return document{}, fmt.Errorf("%w: %w", operation.ErrInvalidRules, flattened(err))
 	}
 	if err := decoder.Decode(&document{}); !errors.Is(err, io.EOF) {
 		return document{}, trailingContent(err)
@@ -123,4 +109,18 @@ func servicesOf(parsed document) []operation.ServiceRoutes {
 		})
 	}
 	return services
+}
+
+func flattened(err error) error {
+	return &flattenedError{
+		Err: err,
+	}
+}
+
+type flattenedError struct {
+	Err error
+}
+
+func (e *flattenedError) Error() string {
+	return strings.Join(strings.Fields(e.Err.Error()), " ")
 }

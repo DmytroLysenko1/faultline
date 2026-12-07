@@ -12,6 +12,7 @@ func TestStartRefusesABrokenRouteRulesFile(t *testing.T) {
 	values := withIdentity(t, map[string]string{
 		envNATSURL:        testNATSURL,
 		envRouteRulesFile: path,
+		envCheckpointDir:  t.TempDir(),
 	}, rights.AllName)
 	want := "ROUTE_RULES_FILE: " + path + ": line 7: invalid route rules: " +
 		`service 0, route 1: duplicates "/products/{sku}/reviews"`

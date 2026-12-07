@@ -8,6 +8,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
 
 const (
@@ -201,6 +202,9 @@ func TestARecoveryTheProcessorCannotDiscardIsRefused(t *testing.T) {
 			got, err := options.ParseRecovery(tt.args.raw)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("ParseRecovery(%q) err = %v, want %v", tt.args.raw, err, tt.wantErr)
+			}
+			if errors.Is(err, fielderr.ErrConfig) != (tt.wantErr != nil) {
+				t.Errorf("ParseRecovery(%q) = %v, want a config refusal exactly when the value is refused", tt.args.raw, err)
 			}
 			difftest.Assert(t, "target", tt.want, got)
 		})

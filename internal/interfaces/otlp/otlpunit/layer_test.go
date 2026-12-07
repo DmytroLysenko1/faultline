@@ -2,6 +2,7 @@ package otlpunit
 
 import (
 	"context"
+	"crypto/x509"
 	"log/slog"
 	"net"
 	"strings"
@@ -25,9 +26,11 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
+	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
 )
 
 const (
+	everyInterface    = ":4317"
 	requestsPerSecond = 2000
 	maxConnections    = 64
 	tokenGrants       = 3
@@ -87,6 +90,69 @@ func TestTheOTLPLayerRefusesLimitsOutsideTheirRangeBeforeItStarts(t *testing.T) 
 		return leaf.Field
 	})
 	difftest.Assert(t, "refused fields", []fielderr.Name{otlp.FieldRequestsPerSecond, otlp.FieldMaxConnections}, refused)
+}
+
+func TestTheOTLPLayerRefusesAPlaintextListenerOffLoopbackOrAnUnusablePair(t *testing.T) {
+	issued := tlstest.NewAuthority(t).Issue(t, otlpServerName, x509.ExtKeyUsageServerAuth)
+	garbage := tlstest.GarbagePEM(t)
+	type args struct {
+		certFile string
+		keyFile  string
+	}
+	tests := []struct {
+		name string
+		args args
+		want []fielderr.Name
+	}{
+		{
+			name: "every interface without a pair",
+			want: []fielderr.Name{otlp.FieldAddress},
+		},
+		{
+			name: "a certificate without its key",
+			args: args{
+				certFile: issued.CertFile,
+			},
+			want: []fielderr.Name{otlp.FieldTLSKeyFile},
+		},
+		{
+			name: "a key without its certificate",
+			args: args{
+				keyFile: issued.KeyFile,
+			},
+			want: []fielderr.Name{otlp.FieldTLSCertFile},
+		},
+		{
+			name: "a pair without pem data",
+			args: args{
+				certFile: garbage,
+				keyFile:  garbage,
+			},
+			want: []fielderr.Name{otlp.FieldTLSCertFile},
+		},
+		{
+			name: "a readable pair",
+			args: args{
+				certFile: issued.CertFile,
+				keyFile:  issued.KeyFile,
+			},
+			want: []fielderr.Name{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config := servingConfig(everyInterface, maxConnections, &logtest.Buffer{})
+			config.TLSCertFile = tt.args.certFile
+			config.TLSKeyFile = tt.args.keyFile
+
+			_, err := Layer(config, otlptest.AdmittingSource(t))
+
+			refused := lo.Map(fielderr.Leaves(err), func(leaf *fielderr.Error, _ int) fielderr.Name {
+				return leaf.Field
+			})
+			difftest.Assert(t, "refused fields", tt.want, refused)
+		})
+	}
 }
 
 func assertListenable(t *testing.T, address string) {

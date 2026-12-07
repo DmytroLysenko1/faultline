@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/regularfile"
 )
 
@@ -60,6 +61,9 @@ func TestCheckAcceptsOnlyARegularFile(t *testing.T) {
 			err := regularfile.Check(tt.args)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Check = %v, want %v", err, tt.wantErr)
+			}
+			if refused := err != nil; errors.Is(err, fielderr.ErrConfig) != refused {
+				t.Errorf("Check = %v, want a config refusal exactly when the path is refused", err)
 			}
 			got := ""
 			if errors.Is(err, regularfile.ErrNotRegular) {

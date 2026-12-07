@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -38,19 +39,6 @@ func (n fieldNames) rename(name fielderr.Name) fielderr.Name {
 	return fielderr.Name(env)
 }
 
-type fieldEnvError struct {
-	Text  string
-	Field *fielderr.Error
-}
-
-func (f *fieldEnvError) Error() string {
-	return f.Text
-}
-
-func (f *fieldEnvError) Unwrap() error {
-	return f.Field
-}
-
 type tlsPair struct {
 	CertFile string
 	KeyFile  string
@@ -69,15 +57,26 @@ func newEnvReader(lookup lookupFunc) *envReader {
 	}
 }
 
+func (r *envReader) refuse(name string, err error) {
+	r.failed[name] = true
+	r.errs = append(r.errs, &fielderr.Error{
+		Field: fielderr.Name(name),
+		Err:   err,
+	})
+}
+
 func (r *envReader) fail(name string, err error) {
 	r.failed[name] = true
-	r.errs = append(r.errs, fmt.Errorf("%s: %w", name, err))
+	r.errs = append(r.errs, &fielderr.NamedError{
+		Field: fielderr.Name(name),
+		Err:   err,
+	})
 }
 
 func (r *envReader) value(name string) (string, bool) {
 	raw, set := r.lookup(name)
 	if set && raw == "" {
-		r.fail(name, errEmpty)
+		r.refuse(name, errEmpty)
 		return "", false
 	}
 	return raw, set
@@ -90,7 +89,7 @@ func (r *envReader) rawSize(name string, fallback int64) int64 {
 	}
 	parsed, err := size.Parse(raw, size.ConfigUnits())
 	if err != nil {
-		r.fail(name, fmt.Errorf("%w size %q (%w), want e.g. %s", errInvalid, raw, err, size.Format(fallback)))
+		r.refuse(name, fmt.Errorf("%w size %q (%w), want e.g. %s", errInvalid, raw, err, size.Format(fallback)))
 		return fallback
 	}
 	return parsed
@@ -103,7 +102,7 @@ func (r *envReader) rawCount(name string, fallback int64) int {
 	}
 	parsed, err := size.ParseUnsigned(raw)
 	if err != nil {
-		r.fail(name, fmt.Errorf("%w integer %q (%w), want e.g. %d", errInvalid, raw, err, fallback))
+		r.refuse(name, fmt.Errorf("%w integer %q (%w), want e.g. %d", errInvalid, raw, err, fallback))
 		return int(fallback)
 	}
 	return int(parsed)
@@ -116,7 +115,7 @@ func (r *envReader) rawDuration(name string, fallback time.Duration) time.Durati
 	}
 	parsed, err := time.ParseDuration(raw)
 	if err != nil || strings.ContainsAny(raw[:1], signs) {
-		r.fail(name, fmt.Errorf("%w duration %q, want e.g. %s", errInvalid, raw, durationExample))
+		r.refuse(name, fmt.Errorf("%w duration %q, want e.g. %s", errInvalid, raw, durationExample))
 		return fallback
 	}
 	return parsed
@@ -140,7 +139,7 @@ func (r *envReader) endpoint(name string) string {
 
 func (r *envReader) validAddress(name, raw, fallback string) string {
 	if err := netaddr.Validate(raw); err != nil {
-		r.fail(name, fmt.Errorf("%w %q (%w), want %s", errAddress, raw, err, addressFormat))
+		r.refuse(name, fmt.Errorf("%w %q (%w), want %s", errAddress, raw, err, addressFormat))
 		return fallback
 	}
 	return raw
@@ -153,7 +152,7 @@ func (r *envReader) level(name string, fallback slog.Level) slog.Level {
 	}
 	parsed, found := levels()[raw]
 	if !found {
-		r.fail(name, fmt.Errorf("%w %q, want debug, info, warn or error", errUnknownLevel, raw))
+		r.refuse(name, fmt.Errorf("%w %q, want debug, info, warn or error", errUnknownLevel, raw))
 		return fallback
 	}
 	return parsed
@@ -161,46 +160,49 @@ func (r *envReader) level(name string, fallback slog.Level) slog.Level {
 
 func (r *envReader) fields(err error) {
 	names := fieldEnv()
-	for _, invalid := range fielderr.Leaves(err) {
-		r.failField(names, invalid)
+	for _, node := range fielderr.Nodes(err) {
+		r.failField(names, node)
 	}
 }
 
-type renamedFieldsError struct {
+type renamedFieldError struct {
 	Text  string
 	Cause error
 }
 
-func (r *renamedFieldsError) Error() string {
+func (r *renamedFieldError) Error() string {
 	return r.Text
 }
 
-func (r *renamedFieldsError) Unwrap() error {
+func (r *renamedFieldError) Unwrap() error {
 	return r.Cause
+}
+
+func (r *envReader) anyFailed(names fieldNames, fields ...fielderr.Name) bool {
+	return slices.ContainsFunc(fields, func(field fielderr.Name) bool {
+		return r.failed[string(names.rename(field))]
+	})
 }
 
 func fieldRefusal(err error) error {
 	reader := newEnvReader(nil)
 	reader.fields(err)
-	return &renamedFieldsError{
-		Text:  errors.Join(reader.errs...).Error(),
-		Cause: err,
-	}
+	return errors.Join(reader.errs...)
 }
 
-func (r *envReader) failField(names fieldNames, invalid *fielderr.Error) {
-	name := names[invalid.Field]
-	if r.failed[name] || r.failed[names[invalid.Bound.Field]] {
+func (r *envReader) failField(names fieldNames, node error) {
+	invalid := fielderr.Leaf(node)
+	name := string(names.rename(invalid.Field))
+	if r.failed[name] || r.anyFailed(names, invalid.Bound.Field) || r.anyFailed(names, invalid.Inputs...) {
 		return
 	}
 	if name != "" {
 		r.failed[name] = true
 	}
-	failure := &fieldEnvError{
+	r.errs = append(r.errs, &renamedFieldError{
 		Text:  invalid.Render(names.rename),
-		Field: invalid,
-	}
-	r.errs = append(r.errs, failure)
+		Cause: node,
+	})
 }
 
 func (r *envReader) path(name string) string {
@@ -221,7 +223,7 @@ func (r *envReader) tlsFiles(certName, keyName string) tlsPair {
 func (r *envReader) refuseRemoved(removed []removedVariable) {
 	for _, variable := range removed {
 		if _, set := r.lookup(variable.name); set {
-			r.fail(variable.name, fmt.Errorf("%w, %s", errRemoved, variable.hint))
+			r.refuse(variable.name, fmt.Errorf("%w, %s", errRemoved, variable.hint))
 		}
 	}
 }

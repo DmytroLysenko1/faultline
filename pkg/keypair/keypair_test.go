@@ -19,7 +19,7 @@ const fieldCertFile fielderr.Name = "owner.CertFile"
 
 const (
 	issuedName  = "served"
-	garbageMode = 0o600
+	missingFile = "missing.pem"
 )
 
 type loaded struct {
@@ -29,10 +29,8 @@ type loaded struct {
 
 func TestAKeyPairLoadsOrIsRefusedOnItsCertificateField(t *testing.T) {
 	issued := tlstest.NewAuthority(t).Issue(t, issuedName, x509.ExtKeyUsageServerAuth)
-	garbage := filepath.Join(t.TempDir(), "garbage.pem")
-	if err := os.WriteFile(garbage, []byte("not a pem block"), garbageMode); err != nil {
-		t.Fatalf("write: %v", err)
-	}
+	garbage := tlstest.GarbagePEM(t)
+	missing := filepath.Join(t.TempDir(), missingFile)
 	tests := []struct {
 		name    string
 		args    keypair.Files
@@ -72,7 +70,19 @@ func TestAKeyPairLoadsOrIsRefusedOnItsCertificateField(t *testing.T) {
 			want: loaded{
 				Refusals: []string{"owner.CertFile: invalid key pair: tls: private key does not match public key"},
 			},
-			wantErr: fielderr.ErrConfig,
+			wantErr: keypair.ErrInvalid,
+		},
+		{
+			name: "a certificate file that does not exist",
+			args: keypair.Files{
+				CertField: fieldCertFile,
+				CertFile:  missing,
+				KeyFile:   issued.KeyFile,
+			},
+			want: loaded{
+				Refusals: []string{"owner.CertFile: invalid key pair: open " + missing + ": no such file or directory"},
+			},
+			wantErr: os.ErrNotExist,
 		},
 	}
 	for _, tt := range tests {
@@ -80,6 +90,9 @@ func TestAKeyPairLoadsOrIsRefusedOnItsCertificateField(t *testing.T) {
 			pair, err := keypair.Load(tt.args)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Load = %v, want %v", err, tt.wantErr)
+			}
+			if (err != nil) != errors.Is(err, keypair.ErrInvalid) || (err != nil) != errors.Is(err, fielderr.ErrConfig) {
+				t.Errorf("Load = %v, want every refusal an invalid pair and a config refusal", err)
 			}
 			got := loaded{
 				Refusals: fielderrtest.Render(err),

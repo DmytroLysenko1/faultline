@@ -151,7 +151,7 @@ func (r *envReader) require(name string) {
 	if r.failed[name] {
 		return
 	}
-	r.fail(name, fielderr.ErrRequired)
+	r.refuse(name, fielderr.ErrRequired)
 }
 
 func (r *envReader) file(name string) string {
@@ -175,12 +175,12 @@ func (r *envReader) instance(name string, hostname func() (string, error)) strin
 		return ""
 	}
 	if hostname == nil {
-		r.fail(name, errNoHostname)
+		r.refuse(name, errNoHostname)
 		return ""
 	}
 	host, err := hostname()
 	if err != nil {
-		r.fail(name, fmt.Errorf("%w: %w", errNoHostname, err))
+		r.refuse(name, fmt.Errorf("%w: %w", errNoHostname, err))
 		return ""
 	}
 	first, _, _ := strings.Cut(host, hostDot)
@@ -202,7 +202,7 @@ func (r *envReader) compression(name string) natsjs.Compression {
 	}
 	chosen, known := compressions()[raw]
 	if !known {
-		r.fail(name, fmt.Errorf("%w %q, want none or s2", errUnknownChoice, raw))
+		r.refuse(name, fmt.Errorf("%w %q, want none or s2", errUnknownChoice, raw))
 		return natsjs.CompressionNone
 	}
 	return chosen

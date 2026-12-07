@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
@@ -49,10 +50,10 @@ func Check(parts []Contribution, limit int64) error {
 	if worst <= allowed {
 		return nil
 	}
-	return fmt.Errorf(
+	return fielderr.Refused(fmt.Errorf(
 		"%w: %s > %d%% of GOMEMLIMIT %s (%s)",
 		ErrOverBudget, InMiB(worst), SharePercent,
-		InMiB(limit), Breakdown(parts))
+		InMiB(limit), Breakdown(parts)))
 }
 
 func Total(parts []Contribution) int64 {

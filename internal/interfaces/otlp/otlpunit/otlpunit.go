@@ -32,6 +32,8 @@ const (
 	network        = "tcp"
 	handshakeSlack = 500 * time.Millisecond
 	drainGrace     = otlp.ConnectionTimeout + handshakeSlack
+
+	ContributionConnections = "otlp connections"
 )
 
 type grpcServer interface {
@@ -109,7 +111,7 @@ func contributionsOf(config *Config) []membudget.Contribution {
 			Bytes: otlp.WorstHeapBytes(),
 		},
 		{
-			Name:  "otlp connections",
+			Name:  ContributionConnections,
 			Bytes: otlp.ConnectionsHeapBytes(config.MaxConnections),
 		},
 		{

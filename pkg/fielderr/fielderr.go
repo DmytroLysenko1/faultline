@@ -37,10 +37,15 @@ type Error struct {
 	Bound      Bound
 	SetInstead []Name
 	Kind       error
+	Inputs     []Name
 }
 
 func (e *Error) Error() string {
 	return e.Render(keepName)
+}
+
+func (e *Error) leaf() *Error {
+	return e
 }
 
 func (e *Error) Unwrap() []error {
@@ -100,27 +105,90 @@ func (e *Error) message(rename func(name Name) Name) string {
 }
 
 func (e *Error) reason() string {
-	if e.Err == nil {
+	return reasonOf(e.Err)
+}
+
+func reasonOf(err error) string {
+	if err == nil {
 		return noReason
 	}
-	return e.Err.Error()
+	return err.Error()
+}
+
+type NamedError struct {
+	Field Name
+	Err   error
+}
+
+func (n *NamedError) Error() string {
+	return n.message(keepName)
+}
+
+func (n *NamedError) Unwrap() error {
+	return n.Err
+}
+
+func (n *NamedError) message(rename func(name Name) Name) string {
+	return string(rename(n.Field)) + fieldSeparator + reasonOf(n.Err)
+}
+
+func (n *NamedError) leaf() *Error {
+	return &Error{
+		Field: n.Field,
+		Err:   n.Err,
+	}
 }
 
 func Leaves(err error) []*Error {
+	nodes := Nodes(err)
+	if nodes == nil {
+		return nil
+	}
+	leaves := make([]*Error, 0, len(nodes))
+	for _, node := range nodes {
+		leaves = append(leaves, Leaf(node))
+	}
+	return leaves
+}
+
+func Refused(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &Error{
+		Err: err,
+	}
+}
+
+func Within(err error, kind error) error {
+	leaves := Leaves(err)
+	within := make([]error, 0, len(leaves))
+	for _, leaf := range leaves {
+		kept := *leaf
+		kept.Kind = errors.Join(kind, leaf.Kind)
+		within = append(within, &kept)
+	}
+	return errors.Join(within...)
+}
+
+func Nodes(err error) []error {
 	if err == nil {
 		return nil
 	}
 	if branches := branchesBelow(err); branches != nil {
-		return joinedLeaves(branches)
+		return joinedNodes(branches)
 	}
-	if field, ok := errors.AsType[*Error](err); ok {
-		return []*Error{field}
-	}
-	return []*Error{
-		{
+	return []error{err}
+}
+
+func Leaf(err error) *Error {
+	node, ok := errors.AsType[leafError](err)
+	if !ok {
+		return &Error{
 			Err: err,
-		},
+		}
 	}
+	return node.leaf()
 }
 
 func branchesBelow(err error) []error {
@@ -136,17 +204,22 @@ type fieldNode interface {
 	message(rename func(name Name) Name) string
 }
 
+type leafError interface {
+	error
+	leaf() *Error
+}
+
 func isField(err error) bool {
 	_, ok := err.(fieldNode)
 	return ok
 }
 
-func joinedLeaves(children []error) []*Error {
-	leaves := make([]*Error, 0, len(children))
+func joinedNodes(children []error) []error {
+	nodes := make([]error, 0, len(children))
 	for _, child := range children {
-		leaves = append(leaves, Leaves(child)...)
+		nodes = append(nodes, Nodes(child)...)
 	}
-	return leaves
+	return nodes
 }
 
 func keepName(name Name) Name {

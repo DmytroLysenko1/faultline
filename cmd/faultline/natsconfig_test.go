@@ -198,7 +198,9 @@ func TestTheInstanceComesFromTheHostname(t *testing.T) {
 		},
 		{
 			name: "a developer hostname, lowered",
-			args: func() (string, error) { return "Dev-MacBook.local", nil },
+			args: func() (string, error) {
+				return "Dev-MacBook.local", nil
+			},
 			want: "dev-macbook",
 		},
 		{
@@ -211,9 +213,10 @@ func TestTheInstanceComesFromTheHostname(t *testing.T) {
 			wantErr: errNoHostname,
 		},
 		{
-			name:    "a hostname that is no label",
-			args:    func() (string, error) { return "Under_Score.local", nil },
-			want:    "",
+			name: "a hostname that is no label",
+			args: func() (string, error) {
+				return "Under_Score.local", nil
+			},
 			wantErr: dnslabel.ErrInvalid,
 		},
 	}
@@ -681,6 +684,46 @@ func TestEveryRoleRequiresBothPrefixes(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestTheIngesterExitsWithTwoOnAnIdentityItsOwnersRefuse(t *testing.T) {
+	directory := t.TempDir()
+	tests := []struct {
+		name string
+		args map[string]string
+		want string
+	}{
+		{
+			name: "a creds file that is a directory",
+			args: map[string]string{
+				envNATSCredsFile: directory,
+			},
+			want: "NATS_CREDS_FILE: " + directory + ": not a regular file (d---------)",
+		},
+		{
+			name: "an inbox prefix outside _INBOX",
+			args: map[string]string{
+				envNATSInboxPrefix: "_REPLY.ingester",
+			},
+			want: `NATS_INBOX_PREFIX: "_REPLY.ingester": inbox prefix must be _INBOX. followed by lowercase letters or digits`,
+		},
+		{
+			name: "an api prefix no account imports",
+			args: map[string]string{
+				envDirectoryAPIPrefix: "$JS.OTHER.",
+			},
+			want: `TOKENS_API_PREFIX: unknown tokens API prefix "$JS.OTHER.", want $JS.API. or $JS.TOKENS.`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			values := withIdentity(t, map[string]string{
+				envNATSURL: testNATSURL,
+			}, rights.IngesterName)
+			maps.Copy(values, tt.args)
+			assertRefusedWithTheLine(t, commandIngester, values, tt.want)
+		})
 	}
 }
 

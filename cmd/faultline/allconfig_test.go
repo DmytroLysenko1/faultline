@@ -5,7 +5,6 @@ import (
 	"context"
 	"io"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/nats-io/nats-server/v2/server"
@@ -295,7 +294,9 @@ func recordOperations(t *testing.T, data []byte, partition uint16) []string {
 	if err != nil {
 		t.Fatalf("Decode: %v", err)
 	}
-	return lo.Map(spans, func(stored span.Span, _ int) string { return stored.Operation.Name })
+	return lo.Map(spans, func(stored span.Span, _ int) string {
+		return stored.Operation.Name
+	})
 }
 
 func TestAllServesOnOneNATSConnection(t *testing.T) {
@@ -315,7 +316,9 @@ func TestAllServesOnOneNATSConnection(t *testing.T) {
 		instance + "-feed",
 		instance + "-publish",
 	}
-	names := lo.Map(connections.Conns, func(open *server.ConnInfo, _ int) string { return open.Name })
+	names := lo.Map(connections.Conns, func(open *server.ConnInfo, _ int) string {
+		return open.Name
+	})
 	got := slices.Sorted(slices.Values(names))
 	difftest.Assert(t, "client connections to NATS while serving, one natsjs connection", want, got)
 }
@@ -324,12 +327,8 @@ func TestAPairingTTLAboveTheAllTombstoneDefaultIsRefusedOnlyByAll(t *testing.T) 
 	values := processorEnvironment(t, map[string]string{
 		envPairingTTL: "20s",
 	})
-	want := "TOMBSTONE_TTL: 15s must not be below PAIRING_TTL (20s)"
 
-	allErr := builtRole(values, allRole())
-	if allErr == nil || !strings.Contains(allErr.Error(), want) {
-		t.Fatalf("the all role: %v, want %q", allErr, want)
-	}
+	assertRefusedWithTheLine(t, commandAll, values, "TOMBSTONE_TTL: 15s must not be below PAIRING_TTL (20s)")
 	if err := builtRole(values, processorRole()); err != nil {
 		t.Errorf("the processor refused PAIRING_TTL 20s under its own TOMBSTONE_TTL default: %v", err)
 	}

@@ -348,8 +348,9 @@ func TestARoleWiredWithoutWritesExitsAsAFailureNotAsAConfigError(t *testing.T) {
 				envNATSURL: testNATSURL,
 			},
 			want: outcome{
-				Code:   exitConfig,
-				Stderr: noNATSIdentity + "\nNATS_INBOX_PREFIX: required\nTOKENS_API_PREFIX: required\n",
+				Code: exitConfig,
+				Stderr: noNATSIdentity + "\nNATS_INBOX_PREFIX: required\nTOKENS_API_PREFIX: required\n" +
+					natsunit.ErrNoWrites.Error() + "\n",
 			},
 		},
 	}
@@ -486,9 +487,13 @@ func TestEveryRoleSetupTicksOnTheClockItsStartGave(t *testing.T) {
 	})
 }
 
-func TestARoleBuildFailureNoOwnerMarksExitsWithOne(t *testing.T) {
+func TestARoleBuildFailureExitsByItsOwnersMark(t *testing.T) {
 	journalWithoutClock := func() error {
-		_, _, err := natsunit.JournalLayer(nil, &natsunit.JournalConfig{}, nil)
+		options := testJournalOptions()
+		options.Clock = nil
+		_, _, err := natsunit.JournalLayer(nil, &natsunit.JournalConfig{
+			Options: *options,
+		}, nil)
 		return err
 	}
 	tests := []struct {

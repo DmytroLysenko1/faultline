@@ -20,7 +20,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal/journaltest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition/partitiontest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules"
@@ -137,10 +137,7 @@ func TestTheIngesterNamesOperationsWithItsRouteRules(t *testing.T) {
 				t.Fatalf("rules: %v", err)
 			}
 			publisher := &capturingPublisher{}
-			opened, err := journal.New(publisher, testJournalOptions())
-			if err != nil {
-				t.Fatalf("journal: %v", err)
-			}
+			opened := journaltest.Open(t, publisher, testJournalOptions())
 			logs, address := &logtest.Buffer{}, porttest.Free(t)
 			current := layerOf(t)(otlpLayer(&Config{
 				OTLPAddr:   address,
@@ -294,7 +291,9 @@ func TestTheIngesterStopFitsTenSeconds(t *testing.T) {
 		rolestack.NewLifecycle(logtest.Logger(&logtest.Buffer{})),
 		logtest.Logger(&logtest.Buffer{}),
 	))
-	worst := lo.SumBy(role.Layers, func(current rolestack.Layer) time.Duration { return current.StopBudget })
+	worst := lo.SumBy(role.Layers, func(current rolestack.Layer) time.Duration {
+		return current.StopBudget
+	})
 	if worst > ingesterStopLimit {
 		t.Errorf("worst-case ingester stop = %v, want at most %v", worst, ingesterStopLimit)
 	}

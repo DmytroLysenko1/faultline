@@ -8,6 +8,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
 
 const (
@@ -27,7 +28,11 @@ var (
 )
 
 func (cfg *Options) ParseRecovery(raw string) (*processing.DiscardTarget, error) {
-	return parseRecovery(raw, cfg.Partition)
+	target, err := parseRecovery(raw, cfg.Partition)
+	if err != nil {
+		return nil, fielderr.Refused(err)
+	}
+	return target, nil
 }
 
 func parseRecovery(raw string, partition uint16) (*processing.DiscardTarget, error) {
