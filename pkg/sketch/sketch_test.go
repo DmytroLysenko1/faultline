@@ -265,9 +265,24 @@ func TestHotPathDoesNotAllocate(t *testing.T) {
 		name string
 		run  func()
 	}{
-		{name: "add to an existing bin", run: func() { arena.Add(warm, values[0]) }},
-		{name: "percentiles", run: func() { _, _ = arena.Percentiles(warm) }},
-		{name: "cell lifecycle", run: func() { arena.Release(record(arena, values[:10])) }},
+		{
+			name: "add to an existing bin",
+			run: func() {
+				arena.Add(warm, values[0])
+			},
+		},
+		{
+			name: "percentiles",
+			run: func() {
+				_, _ = arena.Percentiles(warm)
+			},
+		},
+		{
+			name: "cell lifecycle",
+			run: func() {
+				arena.Release(record(arena, values[:10]))
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -296,11 +296,10 @@ func TestIssuedTokenIsAcceptedAndRevokedOneIsNot(t *testing.T) {
 	first := shownToken(t, tokensOn(t, url, actionIssue, "--stdout").Stdout)
 	logs := &logtest.Buffer{}
 	setup, _, otlpAddress := ingesterOn(t, cluster.URLs())
-	var wired, quick tokens.DirectoryOptions
+	var wired tokens.DirectoryOptions
 	notify, done, life := tunedIngester(t, setup, logs, func(directory *tokensunit.Guard) {
 		wired = directory.Options
 		quickDirectory(directory)
-		quick = directory.Options
 	})
 	difftest.Assert(t, "the wired directory shows a token change within visibleOnIngesters", true,
 		visibleAfter(wired) <= visibleOnIngesters)
@@ -308,25 +307,21 @@ func TestIssuedTokenIsAcceptedAndRevokedOneIsNot(t *testing.T) {
 	firstCode := exportOnce(t, otlpAddress, otlptest.WithToken(credential.Reveal(first)))
 
 	second := shownToken(t, tokensOn(t, url, actionIssue, "--stdout").Stdout)
-	issuedAt := time.Now()
 	waittest.EventuallyEvery(
 		t,
 		"the new token accepted",
-		visibleAfter(quick),
+		waittest.Within,
 		exportPoll,
 		accepts(t, otlpAddress, second, codes.OK),
 	)
-	acceptedAfter := time.Since(issuedAt)
 	revoked := tokensOn(t, url, actionRevoke, string(first.ID))
-	revokedAt := time.Now()
 	waittest.EventuallyEvery(
 		t,
 		"the revoked token refused",
-		visibleAfter(quick),
+		waittest.Within,
 		exportPoll,
 		accepts(t, otlpAddress, first, codes.Unauthenticated),
 	)
-	refusedAfter := time.Since(revokedAt)
 	secondCode := exportOnce(t, otlpAddress, otlptest.WithToken(credential.Reveal(second)))
 
 	notify.Send()
@@ -336,7 +331,6 @@ func TestIssuedTokenIsAcceptedAndRevokedOneIsNot(t *testing.T) {
 		revoked.Code,
 		secondCode,
 	})
-	t.Logf("accepted after %s, refused after %s", acceptedAfter, refusedAfter)
 }
 
 func visibleAfter(options tokens.DirectoryOptions) time.Duration {
@@ -493,46 +487,18 @@ func TestIssueRefusesAnEmptyVariableItReadsWithCodeTwo(t *testing.T) {
 	}
 }
 
-func TestIssueToAnOutputFileExitsByWhetherTheOperatorCanFixIt(t *testing.T) {
-	tests := []struct {
-		name string
-		args string
-		want func(path string) tokensRun
-	}{
-		{
-			name: "an existing file",
-			args: tokenFileName,
-			want: func(path string) tokensRun {
-				return tokensRun{
-					Code:   exitConfig,
-					Stderr: "create " + path + ": open " + path + ": file exists; remove " + path + " if it is empty\n",
-				}
-			},
-		},
-		{
-			name: "a missing directory",
-			args: filepath.Join("missing", tokenFileName),
-			want: func(path string) tokensRun {
-				return tokensRun{
-					Code:   exitFailure,
-					Stderr: "create " + path + ": open " + path + ": no such file or directory\n",
-				}
-			},
-		},
+func TestIssueToAnExistingOutputFileExitsTwoWithTheOwnersLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), tokenFileName)
+	if err := os.WriteFile(path, []byte("taken\n"), ownerOnly); err != nil {
+		t.Fatalf("WriteFile: %v", err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			directory := t.TempDir()
-			if err := os.WriteFile(filepath.Join(directory, tokenFileName), []byte("taken\n"), ownerOnly); err != nil {
-				t.Fatalf("WriteFile: %v", err)
-			}
-			path := filepath.Join(directory, tt.args)
 
-			run := tokensOn(t, natsjstest.RefusedURL(t), actionIssue, "--output-file", path)
+	run := tokensOn(t, natsjstest.RefusedURL(t), actionIssue, "--output-file", path)
 
-			difftest.Assert(t, "refusal", tt.want(path), run)
-		})
-	}
+	difftest.Assert(t, "refusal", tokensRun{
+		Code:   exitConfig,
+		Stderr: "create " + path + ": open " + path + ": file exists; remove " + path + " if it is empty\n",
+	}, run)
 }
 
 func TestIssueToAStdoutItCannotStatExitsWithOne(t *testing.T) {

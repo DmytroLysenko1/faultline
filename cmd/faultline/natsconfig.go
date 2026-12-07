@@ -79,7 +79,7 @@ func loadNATS(lookup lookupFunc, hostname func() (string, error), roleClock role
 	settings, err := natsjs.NewConnSettings(cfg.connOptions(roleClock))
 	reader.fields(err)
 	cfg.Settings = settings
-	return cfg, errors.Join(reader.errs...)
+	return cfg, reader.err()
 }
 
 func requirePrefixes(lookup lookupFunc, names ...string) error {
@@ -89,7 +89,7 @@ func requirePrefixes(lookup lookupFunc, names ...string) error {
 			reader.require(name)
 		}
 	}
-	return errors.Join(reader.errs...)
+	return reader.err()
 }
 
 func rolePrefixes() []string {
@@ -107,7 +107,7 @@ func loadStreams(lookup lookupFunc) (natsjs.Topology, error) {
 		ConfigVersion:        natsjs.StreamConfigVersion,
 	}
 	reader.fields(topology.ValidateServed())
-	return topology, errors.Join(reader.errs...)
+	return topology, reader.err()
 }
 
 func loadPublish(lookup lookupFunc) (publishConfig, error) {
@@ -116,7 +116,7 @@ func loadPublish(lookup lookupFunc) (publishConfig, error) {
 		Tenant:         reader.tenant(envTenant),
 		PublishTimeout: reader.rawDuration(envPublishTimeout, defaultPublishTimeout),
 	}
-	return cfg, errors.Join(reader.errs...)
+	return cfg, reader.err()
 }
 
 func (c *natsConfig) connOptions(roleClock rolestack.Clock) *natsjs.ConnOptions {
@@ -148,7 +148,7 @@ func (r *envReader) natsURLs(name string) []string {
 }
 
 func (r *envReader) require(name string) {
-	if r.failed[name] {
+	if r.failed(name) {
 		return
 	}
 	r.refuse(name, fielderr.ErrRequired)
@@ -171,7 +171,7 @@ func (r *envReader) instance(name string, hostname func() (string, error)) strin
 	if set {
 		return raw
 	}
-	if r.failed[name] {
+	if r.failed(name) {
 		return ""
 	}
 	if hostname == nil {

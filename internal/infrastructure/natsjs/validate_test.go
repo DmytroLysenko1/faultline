@@ -2,12 +2,14 @@ package natsjs_test
 
 import (
 	"crypto/x509"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
 	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
 )
@@ -42,13 +44,12 @@ func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 			want: []string{notLoopbackOne},
 		},
 		{
-			name: "each plaintext url off loopback is named by its position",
+			name: "a plaintext url off loopback is named by its position, the next one of the same field is not printed",
 			args: func(_ *testing.T, o *natsjs.ConnOptions) {
 				o.URLs = []string{loopbackURL, "nats://localhost:4222", remoteURL}
 			},
 			want: []string{
 				"natsjs.URLs: url 2 is not a loopback IP literal and needs TLS, use tls:// or set natsjs.TLSCAFile",
-				"natsjs.URLs: url 3 is not a loopback IP literal and needs TLS, use tls:// or set natsjs.TLSCAFile",
 			},
 		},
 		{
@@ -138,7 +139,7 @@ func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 				o.TLSCertFile = missingCertFile
 				o.TLSKeyFile = missingKeyFile
 			},
-			want: []string{"natsjs.TLSCertFile: invalid key pair: open " + missingCertFile + ": no such file or directory"},
+			want: []string{"natsjs.TLSCertFile: invalid key pair: stat " + missingCertFile + ": no such file or directory"},
 		},
 		{
 			name: "creds do not excuse a client certificate pair that does not load",
@@ -147,7 +148,7 @@ func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 				o.TLSCertFile = missingCertFile
 				o.TLSKeyFile = missingKeyFile
 			},
-			want: []string{"natsjs.TLSCertFile: invalid key pair: open " + missingCertFile + ": no such file or directory"},
+			want: []string{"natsjs.TLSCertFile: invalid key pair: stat " + missingCertFile + ": no such file or directory"},
 		},
 		{
 			name: "a client certificate without its key renders as the config check does",
@@ -234,6 +235,41 @@ func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 			_, err := natsjs.NewConnSettings(options)
 			if diff := cmp.Diff(tt.want, fielderrtest.Render(err)); diff != "" {
 				t.Errorf("leaves mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestTheMissingIdentityIsNotPrintedBesideAClientFileThatFailed(t *testing.T) {
+	errUnreadable := errors.New("unreadable")
+	tests := []struct {
+		name string
+		args fielderr.Name
+		want []string
+	}{
+		{
+			name: "the certificate file failed",
+			args: natsjs.FieldTLSCertFile,
+			want: []string{"natsjs.TLSCertFile: unreadable"},
+		},
+		{
+			name: "the key file failed",
+			args: natsjs.FieldTLSKeyFile,
+			want: []string{"natsjs.TLSKeyFile: unreadable"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			options := optionsFor(t, []string{loopbackURL})
+			options.CredsFile = ""
+			_, err := natsjs.NewConnSettings(options)
+
+			failed := &fielderr.UnmarkedError{
+				Field: tt.args,
+				Err:   errUnreadable,
+			}
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(errors.Join(failed, err))); diff != "" {
+				t.Errorf("printed lines (-want +got):\n%s", diff)
 			}
 		})
 	}

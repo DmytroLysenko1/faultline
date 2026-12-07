@@ -1,13 +1,13 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/tokenscli"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
 
 const (
@@ -16,10 +16,15 @@ const (
 	usageTail   = " | idle"
 	exitOK      = int(rolestack.ExitOK)
 	exitFailure = int(rolestack.ExitFailure)
-	exitConfig  = int(rolestack.ExitConfig)
 )
 
-var errUsage = errors.New(usage())
+var errUsage = fielderr.Refused(usageError{})
+
+type usageError struct{}
+
+func (usageError) Error() string {
+	return usage()
+}
 
 func usage() string {
 	return usageHead + commandTokens + " " + tokenscli.ActionNames() + usageTail

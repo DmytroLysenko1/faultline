@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
@@ -100,7 +101,13 @@ func TestAFailedShowLeavesNoTokenFile(t *testing.T) {
 	}
 }
 
-func TestAnOutputFileRefusesAnExistingFileOrAMissingDirectory(t *testing.T) {
+const (
+	lockedDirectory   = "locked"
+	loopingDirectory  = "loop"
+	readOnlyDirectory = 0o500
+)
+
+func TestAnOutputFileIsRefusedAsConfigOnlyWhenTheOperatorCanFixIt(t *testing.T) {
 	tests := []struct {
 		name    string
 		args    string
@@ -118,12 +125,39 @@ func TestAnOutputFileRefusesAnExistingFileOrAMissingDirectory(t *testing.T) {
 			code:    rolestack.ExitConfig,
 		},
 		{
-			name: "a missing directory is a runtime failure",
+			name: "a missing directory is the operator's to create",
 			args: filepath.Join("missing", tokenFileName),
 			want: func(path string) string {
 				return "create " + path + ": open " + path + ": no such file or directory"
 			},
 			wantErr: fs.ErrNotExist,
+			code:    rolestack.ExitConfig,
+		},
+		{
+			name: "a directory the process may not write is the operator's to open",
+			args: filepath.Join(lockedDirectory, tokenFileName),
+			want: func(path string) string {
+				return "create " + path + ": open " + path + ": permission denied"
+			},
+			wantErr: fs.ErrPermission,
+			code:    rolestack.ExitConfig,
+		},
+		{
+			name: "a path through a file is the operator's to fix",
+			args: filepath.Join(tokenFileName, tokenFileName),
+			want: func(path string) string {
+				return "create " + path + ": open " + path + ": not a directory"
+			},
+			wantErr: syscall.ENOTDIR,
+			code:    rolestack.ExitConfig,
+		},
+		{
+			name: "a directory the system cannot resolve is a runtime failure",
+			args: filepath.Join(loopingDirectory, tokenFileName),
+			want: func(path string) string {
+				return "create " + path + ": open " + path + ": too many levels of symbolic links"
+			},
+			wantErr: syscall.ELOOP,
 			code:    rolestack.ExitFailure,
 		},
 	}
@@ -133,6 +167,13 @@ func TestAnOutputFileRefusesAnExistingFileOrAMissingDirectory(t *testing.T) {
 			existing := filepath.Join(directory, tokenFileName)
 			if err := os.WriteFile(existing, []byte("kept\n"), ownerOnly); err != nil {
 				t.Fatalf("WriteFile: %v", err)
+			}
+			if err := os.Mkdir(filepath.Join(directory, lockedDirectory), readOnlyDirectory); err != nil {
+				t.Fatalf("Mkdir: %v", err)
+			}
+			loop := filepath.Join(directory, loopingDirectory)
+			if err := os.Symlink(loop, loop); err != nil {
+				t.Fatalf("Symlink: %v", err)
 			}
 			path := filepath.Join(directory, tt.args)
 

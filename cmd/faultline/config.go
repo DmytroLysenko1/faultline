@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"log/slog"
 	"maps"
 	"time"
@@ -106,7 +105,7 @@ func loadIngest(lookup lookupFunc) (ingestConfig, error) {
 		MaxConnections:    reader.rawCount(envOTLPConnections, otlp.DefaultMaxConnections),
 		TLS:               reader.tlsFiles(envOTLPTLSCertFile, envOTLPTLSKeyFile),
 	}
-	return cfg, errors.Join(reader.errs...)
+	return cfg, reader.err()
 }
 
 type removedVariable struct {
@@ -118,7 +117,7 @@ func Load(lookup lookupFunc) (Config, error) {
 	reader := newEnvReader(lookup)
 	cfg := sharedConfig(reader)
 	reader.refuseRemoved(removedVariables())
-	return cfg, errors.Join(reader.errs...)
+	return cfg, reader.err()
 }
 
 func removedVariables() []removedVariable {
@@ -146,7 +145,7 @@ func loadGraph(lookup lookupFunc) (graphConfig, error) {
 		IdleAfter:         reader.rawDuration(envIdleAdvanceAfter, defaultIdleAdvanceAfter),
 	}
 	reader.fields(cfg.Topology.ValidateServed())
-	return cfg, errors.Join(reader.errs...)
+	return cfg, reader.err()
 }
 
 func sharedConfig(reader *envReader) Config {

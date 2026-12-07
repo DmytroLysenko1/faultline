@@ -31,6 +31,7 @@ const (
 	stackSignal     = "signal"
 	heldStopBudget  = time.Hour
 	secondSignalCap = 10 * time.Second
+	exitConfig      = int(rolestack.ExitConfig)
 )
 
 func TestMain(m *testing.M) {

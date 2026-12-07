@@ -26,7 +26,6 @@ cmd/faultline TestAllServesOnOneNATSConnection 0.18
 cmd/faultline TestAnIngesterWithAOneMillisecondPairingTTLReachesServing 0.1
 cmd/faultline TestAnIngesterWithCredsWaitsWithTheProvisionHint 1.04
 cmd/faultline TestAnOpenWriteRaisesTheWriteAlert 2.19
-cmd/faultline TestAnOverBudgetConnectionLimitRefusesToStart 0
 cmd/faultline TestAnUnansweredCreateProbeEndsTheProvisionWithExitOne 2.02
 cmd/faultline TestAnUnreadableTLSPairExitsWithTwo 0.01
 cmd/faultline TestBudgetAtTheMemoryLimit 0.04

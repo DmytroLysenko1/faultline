@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"crypto/rand"
-	"errors"
 	"log/slog"
 	"os/signal"
 	"syscall"
@@ -53,7 +52,7 @@ func parseTokens(current *process, commandClock rolestack.Clock) (*tokensrun.Adm
 		Tenant: func() (string, error) {
 			reader := newEnvReader(current.Lookup)
 			tenant := reader.tenant(envTenant)
-			return tenant, errors.Join(reader.errs...)
+			return tenant, reader.err()
 		},
 		CheckTenant: record.ValidateTenant,
 		Connection: func() error {

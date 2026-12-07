@@ -31,7 +31,9 @@ func TestBudgetAtTheMemoryLimit(t *testing.T) {
 		values map[string]string
 		limit  func(worst int64) int64
 	}
-	manifest := func(int64) int64 { return manifestMemoryLimit }
+	manifest := func(int64) int64 {
+		return manifestMemoryLimit
+	}
 	tests := []struct {
 		Name    string
 		Args    args
@@ -48,7 +50,9 @@ func TestBudgetAtTheMemoryLimit(t *testing.T) {
 			Name: "defaults do not fit a limit one MiB below what they need",
 			Args: args{
 				values: map[string]string{},
-				limit:  func(worst int64) int64 { return worst/membudget.SharePercent*percent - size.MiB },
+				limit: func(worst int64) int64 {
+					return worst/membudget.SharePercent*percent - size.MiB
+				},
 			},
 			WantErr: membudget.ErrOverBudget,
 		},

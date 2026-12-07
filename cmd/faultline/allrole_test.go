@@ -31,7 +31,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlpunit"
 )
 
 const (
@@ -404,7 +403,7 @@ func TestTheAllRoleFitsTheDefaultMemoryLimit(t *testing.T) {
 			Bytes: 461373440,
 		},
 		{
-			Name:  otlpunit.ContributionConnections,
+			Name:  "otlp connections",
 			Bytes: 21299200,
 		},
 		{

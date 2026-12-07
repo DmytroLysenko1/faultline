@@ -41,11 +41,10 @@ func TestBudgetReportsEveryBrokenRuleAgainstItsField(t *testing.T) {
 			want: []string{"sketch.MaxEntries: 536870912 must not be above 268435456"},
 		},
 		{
-			name: "below one sketch and not a power of two at once",
+			name: "below one sketch and not a power of two prints only the first refusal of the field",
 			args: 3,
 			want: []string{
 				"sketch.MaxEntries: 3 must not be below one full sketch of 2048",
-				"sketch.MaxEntries: 3 must be a power of two",
 			},
 		},
 	}

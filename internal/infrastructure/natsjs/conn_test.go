@@ -54,7 +54,9 @@ func TestDialRefusesAServerThatCannotTakeTheLargestRecordWithItsHeaders(t *testi
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cluster := natsjstest.Start(t, singleNode, func(options *server.Options) { options.MaxPayload = tt.args })
+			cluster := natsjstest.Start(t, singleNode, func(options *server.Options) {
+				options.MaxPayload = tt.args
+			})
 
 			conn, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, optionsFor(t, cluster.URLs())))
 

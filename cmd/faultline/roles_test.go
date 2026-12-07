@@ -326,7 +326,7 @@ func TestARoleWhoseStackCannotBeBuiltFailsBeforeItSetsItsMemoryLimit(t *testing.
 	})
 }
 
-func TestARoleWiredWithoutWritesExitsAsAFailureNotAsAConfigError(t *testing.T) {
+func TestARoleWiredWithoutWritesExitsByItsOwnersMark(t *testing.T) {
 	tests := []struct {
 		name string
 		args map[string]string

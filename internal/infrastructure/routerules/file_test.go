@@ -220,3 +220,19 @@ func TestABrokenRouteRulesFileIsAConfigError(t *testing.T) {
 		})
 	}
 }
+
+func TestARouteRulesFileTheSystemCannotResolveIsNoConfigError(t *testing.T) {
+	loop := filepath.Join(t.TempDir(), "routes.yaml")
+	if err := os.Symlink(loop, loop); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
+	_, err := routerules.LoadFile(loop)
+
+	if !errors.Is(err, syscall.ELOOP) {
+		t.Fatalf("LoadFile = %v, want %v", err, syscall.ELOOP)
+	}
+	if errors.Is(err, fielderr.ErrConfig) {
+		t.Errorf("LoadFile = %v, want no config refusal", err)
+	}
+}

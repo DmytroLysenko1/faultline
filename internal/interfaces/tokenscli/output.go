@@ -13,6 +13,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/regularfile"
 )
 
 const (
@@ -65,7 +66,7 @@ func openOutput(path string, config *Config) (*output, error) {
 func createError(path string, err error) error {
 	created := fmt.Errorf("create %s: %w", path, err)
 	if !errors.Is(err, fs.ErrExist) {
-		return created
+		return regularfile.OperatorRefusal(created)
 	}
 	return fielderr.Refused(fmt.Errorf("%w; "+hintRemoveFile, created, path))
 }

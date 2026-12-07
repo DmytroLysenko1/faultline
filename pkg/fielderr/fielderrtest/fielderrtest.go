@@ -5,13 +5,14 @@ import (
 )
 
 func Render(err error) []string {
-	leaves := fielderr.Leaves(err)
-	if leaves == nil {
+	report := fielderr.NewReport(asNamed)
+	report.Add(err)
+	if report.Refusals == nil {
 		return nil
 	}
-	text := make([]string, 0, len(leaves))
-	for _, leaf := range leaves {
-		text = append(text, leaf.Render(asNamed))
+	text := make([]string, 0, len(report.Refusals))
+	for _, refusal := range report.Refusals {
+		text = append(text, refusal.Error())
 	}
 	return text
 }

@@ -87,7 +87,9 @@ func TestTwoProcessorsEnsuringTheSameTopologyAgree(t *testing.T) {
 	var processors sync.WaitGroup
 
 	for index, conn := range conns {
-		processors.Go(func() { errs[index] = conn.EnsureTopology(t.Context(), topology) })
+		processors.Go(func() {
+			errs[index] = conn.EnsureTopology(t.Context(), topology)
+		})
 	}
 	processors.Wait()
 
@@ -188,19 +190,48 @@ func TestVerifyTopologyStopsOnlyWhatTheIngesterDependsOn(t *testing.T) {
 		wantBlocking string
 		wantNote     string
 	}{
-		{name: "partition count", args: func(t *natsjs.Topology) { t.Partitions = onePartition },
-			wantBlocking: "partitions"},
-		{name: "a missing stream", args: func(t *natsjs.Topology) { t.Partitions = twoPartitions + 1 },
-			wantBlocking: "stream"},
-		{name: "a dedup window shorter than the ingester's", args: func(t *natsjs.Topology) {
-			t.DuplicateWindow = 2 * testWindow
-		}, wantBlocking: "duplicate_window"},
-		{name: "a longer dedup window", args: func(t *natsjs.Topology) { t.DuplicateWindow = testWindow / 2 },
-			wantNote: "duplicate_window"},
-		{name: "max bytes", args: func(t *natsjs.Topology) { t.MaxBytesPerPartition = grownMaxBytes },
-			wantNote: "max_bytes"},
-		{name: "compression", args: func(t *natsjs.Topology) { t.Compression = natsjs.CompressionS2 },
-			wantNote: "compression"},
+		{
+			name: "partition count",
+			args: func(t *natsjs.Topology) {
+				t.Partitions = onePartition
+			},
+			wantBlocking: "partitions",
+		},
+		{
+			name: "a missing stream",
+			args: func(t *natsjs.Topology) {
+				t.Partitions = twoPartitions + 1
+			},
+			wantBlocking: "stream",
+		},
+		{
+			name: "a dedup window shorter than the ingester's",
+			args: func(t *natsjs.Topology) {
+				t.DuplicateWindow = 2 * testWindow
+			},
+			wantBlocking: "duplicate_window",
+		},
+		{
+			name: "a longer dedup window",
+			args: func(t *natsjs.Topology) {
+				t.DuplicateWindow = testWindow / 2
+			},
+			wantNote: "duplicate_window",
+		},
+		{
+			name: "max bytes",
+			args: func(t *natsjs.Topology) {
+				t.MaxBytesPerPartition = grownMaxBytes
+			},
+			wantNote: "max_bytes",
+		},
+		{
+			name: "compression",
+			args: func(t *natsjs.Topology) {
+				t.Compression = natsjs.CompressionS2
+			},
+			wantNote: "compression",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -293,7 +324,9 @@ func TestEnsureTopologyWaitsForTheClusterToElectALeader(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), electionWithin)
 	defer cancel()
 
-	go func() { ensuredErr <- conn.EnsureTopology(ctx, topology) }()
+	go func() {
+		ensuredErr <- conn.EnsureTopology(ctx, topology)
+	}()
 	for _, node := range stopped {
 		cluster.Restart(node)
 	}

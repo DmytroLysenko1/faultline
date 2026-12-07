@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"time"
 
@@ -46,31 +45,36 @@ type tlsPair struct {
 
 type envReader struct {
 	lookup lookupFunc
-	errs   []error
-	failed map[string]bool
+	report *fielderr.Report
 }
 
 func newEnvReader(lookup lookupFunc) *envReader {
 	return &envReader{
 		lookup: lookup,
-		failed: map[string]bool{},
+		report: fielderr.NewReport(fieldEnv().rename),
 	}
 }
 
 func (r *envReader) refuse(name string, err error) {
-	r.failed[name] = true
-	r.errs = append(r.errs, &fielderr.Error{
+	r.report.Add(&fielderr.Error{
 		Field: fielderr.Name(name),
 		Err:   err,
 	})
 }
 
 func (r *envReader) fail(name string, err error) {
-	r.failed[name] = true
-	r.errs = append(r.errs, &fielderr.NamedError{
+	r.report.Add(&fielderr.UnmarkedError{
 		Field: fielderr.Name(name),
 		Err:   err,
 	})
+}
+
+func (r *envReader) failed(name string) bool {
+	return r.report.Failed[fielderr.Name(name)]
+}
+
+func (r *envReader) err() error {
+	return errors.Join(r.report.Refusals...)
 }
 
 func (r *envReader) value(name string) (string, bool) {
@@ -159,50 +163,13 @@ func (r *envReader) level(name string, fallback slog.Level) slog.Level {
 }
 
 func (r *envReader) fields(err error) {
-	names := fieldEnv()
-	for _, node := range fielderr.Nodes(err) {
-		r.failField(names, node)
-	}
-}
-
-type renamedFieldError struct {
-	Text  string
-	Cause error
-}
-
-func (r *renamedFieldError) Error() string {
-	return r.Text
-}
-
-func (r *renamedFieldError) Unwrap() error {
-	return r.Cause
-}
-
-func (r *envReader) anyFailed(names fieldNames, fields ...fielderr.Name) bool {
-	return slices.ContainsFunc(fields, func(field fielderr.Name) bool {
-		return r.failed[string(names.rename(field))]
-	})
+	r.report.Add(err)
 }
 
 func fieldRefusal(err error) error {
 	reader := newEnvReader(nil)
 	reader.fields(err)
-	return errors.Join(reader.errs...)
-}
-
-func (r *envReader) failField(names fieldNames, node error) {
-	invalid := fielderr.Leaf(node)
-	name := string(names.rename(invalid.Field))
-	if r.failed[name] || r.anyFailed(names, invalid.Bound.Field) || r.anyFailed(names, invalid.Inputs...) {
-		return
-	}
-	if name != "" {
-		r.failed[name] = true
-	}
-	r.errs = append(r.errs, &renamedFieldError{
-		Text:  invalid.Render(names.rename),
-		Cause: node,
-	})
+	return reader.err()
 }
 
 func (r *envReader) path(name string) string {

@@ -58,7 +58,7 @@ func TestLimitsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 			want: []string{"tombstone.MaxTombstones: 0 must be positive"},
 		},
 		{
-			name: "every broken rule at once",
+			name: "every broken rule at once, without a bound on a field that failed",
 			args: func(l *matcher.Limits) {
 				l.TTL = -time.Second
 				l.MaxPending = -1
@@ -68,7 +68,6 @@ func TestLimitsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 			want: []string{
 				"matcher.TTL: -1s must be positive",
 				"matcher.MaxPending: -1 must be positive",
-				"matcher.TombstoneTTL: -2s must not be below matcher.TTL (-1s)",
 				"tombstone.MaxTombstones: -1 must be positive",
 			},
 		},

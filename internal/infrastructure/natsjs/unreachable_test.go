@@ -178,22 +178,30 @@ func TestUnreachableClassifiesWhatDialMeets(t *testing.T) {
 	}{
 		{
 			name: "a refused port",
-			args: func(t *testing.T) string { return natsjstest.RefusedURL(t) },
+			args: func(t *testing.T) string {
+				return natsjstest.RefusedURL(t)
+			},
 			want: reachableAs(natsjs.DialNoServers),
 		},
 		{
 			name: "a silent port",
-			args: func(t *testing.T) string { return natsjstest.SilentEndpoint(t).URL },
+			args: func(t *testing.T) string {
+				return natsjstest.SilentEndpoint(t).URL
+			},
 			want: reachableAs(natsjs.DialNoNATSGreeting),
 		},
 		{
 			name: "a port that closes at once",
-			args: func(t *testing.T) string { return natsjstest.ClosingEndpoint(t).URL },
+			args: func(t *testing.T) string {
+				return natsjstest.ClosingEndpoint(t).URL
+			},
 			want: reachableAs(natsjs.DialNoNATSGreeting),
 		},
 		{
 			name: "a port that resets at once",
-			args: func(t *testing.T) string { return natsjstest.ResettingEndpoint(t).URL },
+			args: func(t *testing.T) string {
+				return natsjstest.ResettingEndpoint(t).URL
+			},
 			want: reachableAs(natsjs.DialNetwork),
 		},
 		{

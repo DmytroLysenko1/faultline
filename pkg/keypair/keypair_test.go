@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -12,6 +13,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
 	"github.com/DmytroLysenko1/faultline/pkg/keypair"
+	"github.com/DmytroLysenko1/faultline/pkg/regularfile"
 	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
 )
 
@@ -25,12 +27,18 @@ const (
 type loaded struct {
 	Subject  string
 	Refusals []string
+	Config   bool
 }
 
 func TestAKeyPairLoadsOrIsRefusedOnItsCertificateField(t *testing.T) {
 	issued := tlstest.NewAuthority(t).Issue(t, issuedName, x509.ExtKeyUsageServerAuth)
 	garbage := tlstest.GarbagePEM(t)
 	missing := filepath.Join(t.TempDir(), missingFile)
+	directory := t.TempDir()
+	loop := filepath.Join(t.TempDir(), missingFile)
+	if err := os.Symlink(loop, loop); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
 	tests := []struct {
 		name    string
 		args    keypair.Files
@@ -57,6 +65,7 @@ func TestAKeyPairLoadsOrIsRefusedOnItsCertificateField(t *testing.T) {
 			},
 			want: loaded{
 				Refusals: []string{"owner.CertFile: invalid key pair: tls: failed to find any PEM data in certificate input"},
+				Config:   true,
 			},
 			wantErr: keypair.ErrInvalid,
 		},
@@ -69,6 +78,7 @@ func TestAKeyPairLoadsOrIsRefusedOnItsCertificateField(t *testing.T) {
 			},
 			want: loaded{
 				Refusals: []string{"owner.CertFile: invalid key pair: tls: private key does not match public key"},
+				Config:   true,
 			},
 			wantErr: keypair.ErrInvalid,
 		},
@@ -80,9 +90,35 @@ func TestAKeyPairLoadsOrIsRefusedOnItsCertificateField(t *testing.T) {
 				KeyFile:   issued.KeyFile,
 			},
 			want: loaded{
-				Refusals: []string{"owner.CertFile: invalid key pair: open " + missing + ": no such file or directory"},
+				Refusals: []string{"owner.CertFile: invalid key pair: stat " + missing + ": no such file or directory"},
+				Config:   true,
 			},
 			wantErr: os.ErrNotExist,
+		},
+		{
+			name: "a key file that is a directory",
+			args: keypair.Files{
+				CertField: fieldCertFile,
+				CertFile:  issued.CertFile,
+				KeyFile:   directory,
+			},
+			want: loaded{
+				Refusals: []string{"owner.CertFile: invalid key pair: not a regular file (d---------)"},
+				Config:   true,
+			},
+			wantErr: regularfile.ErrNotRegular,
+		},
+		{
+			name: "a certificate file the system cannot resolve stays unmarked",
+			args: keypair.Files{
+				CertField: fieldCertFile,
+				CertFile:  loop,
+				KeyFile:   issued.KeyFile,
+			},
+			want: loaded{
+				Refusals: []string{"owner.CertFile: invalid key pair: stat " + loop + ": too many levels of symbolic links"},
+			},
+			wantErr: syscall.ELOOP,
 		},
 	}
 	for _, tt := range tests {
@@ -91,11 +127,12 @@ func TestAKeyPairLoadsOrIsRefusedOnItsCertificateField(t *testing.T) {
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Load = %v, want %v", err, tt.wantErr)
 			}
-			if (err != nil) != errors.Is(err, keypair.ErrInvalid) || (err != nil) != errors.Is(err, fielderr.ErrConfig) {
-				t.Errorf("Load = %v, want every refusal an invalid pair and a config refusal", err)
+			if (err != nil) != errors.Is(err, keypair.ErrInvalid) {
+				t.Errorf("Load = %v, want every failure an invalid pair", err)
 			}
 			got := loaded{
 				Refusals: fielderrtest.Render(err),
+				Config:   errors.Is(err, fielderr.ErrConfig),
 			}
 			if pair.Leaf != nil {
 				got.Subject = pair.Leaf.Subject.CommonName

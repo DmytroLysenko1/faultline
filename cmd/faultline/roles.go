@@ -86,7 +86,7 @@ func loadRoleConfig(lookup lookupFunc) (Config, routerules.Loaded, error) {
 	cfg, cfgErr := Load(lookup)
 	rules, err := routerules.LoadFile(cfg.RouteRulesFile)
 	if err != nil {
-		return cfg, rules, errors.Join(cfgErr, &fielderr.NamedError{
+		return cfg, rules, errors.Join(cfgErr, &fielderr.UnmarkedError{
 			Field: envRouteRulesFile,
 			Err:   err,
 		})

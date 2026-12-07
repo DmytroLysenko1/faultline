@@ -115,38 +115,36 @@ func reasonOf(err error) string {
 	return err.Error()
 }
 
-type NamedError struct {
+type UnmarkedError struct {
 	Field Name
 	Err   error
 }
 
-func (n *NamedError) Error() string {
-	return n.message(keepName)
+func (u *UnmarkedError) Error() string {
+	return u.message(keepName)
 }
 
-func (n *NamedError) Unwrap() error {
-	return n.Err
+func (u *UnmarkedError) Unwrap() error {
+	return u.Err
 }
 
-func (n *NamedError) message(rename func(name Name) Name) string {
-	return string(rename(n.Field)) + fieldSeparator + reasonOf(n.Err)
+func (u *UnmarkedError) message(rename func(name Name) Name) string {
+	return string(rename(u.Field)) + fieldSeparator + reasonOf(u.Err)
 }
 
-func (n *NamedError) leaf() *Error {
+func (u *UnmarkedError) leaf() *Error {
 	return &Error{
-		Field: n.Field,
-		Err:   n.Err,
+		Field: u.Field,
+		Err:   u.Err,
 	}
 }
 
 func Leaves(err error) []*Error {
-	nodes := Nodes(err)
-	if nodes == nil {
-		return nil
-	}
-	leaves := make([]*Error, 0, len(nodes))
-	for _, node := range nodes {
-		leaves = append(leaves, Leaf(node))
+	var leaves []*Error
+	for _, node := range Nodes(err) {
+		if refusal, ok := refusalAt(node); ok {
+			leaves = append(leaves, refusal)
+		}
 	}
 	return leaves
 }
@@ -161,14 +159,48 @@ func Refused(err error) error {
 }
 
 func Within(err error, kind error) error {
-	leaves := Leaves(err)
-	within := make([]error, 0, len(leaves))
-	for _, leaf := range leaves {
-		kept := *leaf
-		kept.Kind = errors.Join(kind, leaf.Kind)
-		within = append(within, &kept)
+	nodes := Nodes(err)
+	within := make([]error, 0, len(nodes))
+	for _, node := range nodes {
+		within = append(within, withKind(node, kind))
 	}
 	return errors.Join(within...)
+}
+
+func withKind(node error, kind error) error {
+	if _, ok := refusalAt(node); !ok {
+		return node
+	}
+	return &kinded{
+		err:  node,
+		kind: kind,
+	}
+}
+
+type kinded struct {
+	err  error
+	kind error
+}
+
+func (k *kinded) Error() string {
+	return k.err.Error()
+}
+
+func (k *kinded) Unwrap() error {
+	return k.err
+}
+
+func (k *kinded) Is(target error) bool {
+	return errors.Is(k.kind, target)
+}
+
+func refusalAt(node error) (*Error, bool) {
+	leaf, ok := errors.AsType[leafError](node)
+	if !ok {
+		return nil, false
+	}
+	refusal, ok := leaf.(*Error)
+	return refusal, ok
 }
 
 func Nodes(err error) []error {
@@ -181,7 +213,7 @@ func Nodes(err error) []error {
 	return []error{err}
 }
 
-func Leaf(err error) *Error {
+func leafOf(err error) *Error {
 	node, ok := errors.AsType[leafError](err)
 	if !ok {
 		return &Error{

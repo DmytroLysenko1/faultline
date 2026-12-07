@@ -26,7 +26,7 @@ func LoadFile(path string) (Loaded, error) {
 	}
 	data, err := readAtMost(path, MaxFileBytes)
 	if err != nil {
-		return Loaded{}, refused(path, err)
+		return Loaded{}, fmt.Errorf("%s: %w", path, err)
 	}
 	rules, err := Parse(data)
 	if err != nil {
@@ -48,8 +48,12 @@ func readAtMost(path string, limit int64) ([]byte, error) {
 	}
 	file, err := os.Open(path) //nolint:gosec // G304: the operator names this file
 	if err != nil {
-		return nil, err
+		return nil, regularfile.OperatorRefusal(err)
 	}
+	return readClosing(file, limit)
+}
+
+func readClosing(file io.ReadCloser, limit int64) ([]byte, error) {
 	data, readErr := io.ReadAll(io.LimitReader(file, limit+1))
 	if err := errors.Join(readErr, file.Close()); err != nil {
 		return nil, fmt.Errorf("read: %w", err)

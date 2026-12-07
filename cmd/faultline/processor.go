@@ -92,7 +92,7 @@ func loadPartition(lookup lookupFunc) (partition.Options, error) {
 		RecoveryEnv:        envRecovery,
 	}
 	cfg.Recovery = reader.recovery(envRecovery, cfg.ParseRecovery)
-	return cfg, errors.Join(reader.errs...)
+	return cfg, reader.err()
 }
 
 func (r *envReader) recovery(name string, parse func(raw string) (*processing.DiscardTarget, error)) *processing.DiscardTarget {

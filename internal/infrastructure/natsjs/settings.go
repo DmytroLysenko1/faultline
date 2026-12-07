@@ -94,6 +94,7 @@ func (o *ConnOptions) identity() (Identity, error) {
 			Field:      FieldCredsFile,
 			Err:        ErrNoIdentity,
 			SetInstead: []fielderr.Name{FieldTLSCertFile, FieldTLSKeyFile},
+			Inputs:     []fielderr.Name{FieldTLSCertFile, FieldTLSKeyFile},
 		}
 	}
 	if o.TLSCertFile == "" || o.TLSKeyFile == "" {

@@ -580,6 +580,18 @@ func TestEveryCommandExitsTwoWithoutANATSIdentity(t *testing.T) {
 	}
 }
 
+func TestAMissingClientCertificateBesideAValidKeyPrintsOnlyTheCertificateLine(t *testing.T) {
+	client := tlstest.NewAuthority(t).Issue(t, natsClientName, x509.ExtKeyUsageClientAuth)
+	missing := filepath.Join(t.TempDir(), "client.pem")
+	values := unidentifiedEnvironment(t, map[string]string{
+		envNATSTLSCertFile: missing,
+		envNATSTLSKeyFile:  client.KeyFile,
+	})
+
+	want := "NATS_TLS_CERT_FILE: " + missing + ": stat " + missing + ": no such file or directory"
+	assertRefusedWithTheLine(t, commandProcessor, values, want)
+}
+
 func TestTheNATSIdentityIsCredsOrAClientCertificate(t *testing.T) {
 	tests := []struct {
 		name    string

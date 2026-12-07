@@ -126,3 +126,30 @@ func readOnlyDir(t *testing.T) string {
 	})
 	return dir
 }
+
+func TestACheckpointDirTheSystemCannotResolveIsNamedButNotRefusedAsConfig(t *testing.T) {
+	loop := filepath.Join(t.TempDir(), missingDirName)
+	if err := os.Symlink(loop, loop); err != nil {
+		t.Fatalf("Symlink: %v", err)
+	}
+	config := testConfig(t)
+	config.Options.IdleAfter = config.Options.Limits.EarlyFirePeriod
+	config.Options.CheckpointDir = loop
+
+	_, err := ObservedLayer(config, nil, nil, nil)
+
+	if !errors.Is(err, syscall.ELOOP) {
+		t.Fatalf("ObservedLayer = %v, want %v", err, syscall.ELOOP)
+	}
+	unmarked, named := errors.AsType[*fielderr.UnmarkedError](err)
+	if !named {
+		t.Fatalf("ObservedLayer = %v, want the failure named by its field", err)
+	}
+	got := []any{
+		unmarked.Field,
+		errors.Is(err, fielderr.ErrConfig),
+	}
+	if diff := cmp.Diff([]any{FieldCheckpointDir, false}, got); diff != "" {
+		t.Errorf("field, config refusal (-want +got):\n%s", diff)
+	}
+}
