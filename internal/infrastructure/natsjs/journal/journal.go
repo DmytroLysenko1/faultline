@@ -11,6 +11,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
 
 var (
@@ -22,6 +23,11 @@ var (
 const (
 	publishReserve = 100 * time.Millisecond
 	minAttempt     = 50 * time.Millisecond
+
+	MinPublishTimeout = 200 * time.Millisecond
+	MaxPublishTimeout = 3 * time.Second
+
+	FieldPublishTimeout fielderr.Name = "journal.PublishTimeout"
 )
 
 type recordPublisher interface {
@@ -70,11 +76,14 @@ func (o *Options) validateTopology() error {
 }
 
 func (o *Options) validateTimeout() error {
-	if o.PublishTimeout <= publishReserve+minAttempt {
-		return fmt.Errorf("%w: publish timeout %s must exceed %s", ErrInvalidOptions, o.PublishTimeout,
-			publishReserve+minAttempt)
+	if err := ValidatePublishTimeout(o.PublishTimeout); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidOptions, err)
 	}
 	return nil
+}
+
+func ValidatePublishTimeout(timeout time.Duration) error {
+	return fielderr.Durations(FieldPublishTimeout, MinPublishTimeout, MaxPublishTimeout).Check(timeout)
 }
 
 type Journal struct {

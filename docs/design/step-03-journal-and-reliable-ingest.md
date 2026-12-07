@@ -1950,7 +1950,7 @@ stateDiagram-v2
 | `DESIGN_EVENTS_PER_SEC` | `50000` | 1 000 … 10 000 000 — расчётная скорость тенанта; только для валидатора и README-формулы размеров |
 | `STREAM_DUPLICATE_WINDOW` | `5m` | **5 min** … 15 min (ред. 1 допускала 1 min < 300 s повторов Collector — ревью pstack) |
 | `STREAM_COMPRESSION` | `none` | `none`, `s2` |
-| `PUBLISH_TIMEOUT` | `2s` | 100 ms … 10 s; `< otlp_grace − 0,5 s` |
+| `PUBLISH_TIMEOUT` | `2s` | 200 ms … 3 s; `< otlp_grace − 0,5 s` |
 | `INGEST_MAX_REQUESTS_PER_SEC` | `2000` | 1 … 100 000 |
 | `OTLP_GRPC_MAX_CONNECTIONS` | `64` (`ingester`); `4` (`all`) | 1 … 1 024; бюджет памяти проверяется на старте |
 | `RECORD_WRITE_VERSION` | `1` | версии, которые знает бинарник |

@@ -147,7 +147,8 @@ func TestLoadNATSRefusesWhatItCannotDial(t *testing.T) {
 				envNATSURL:            testNATSURL,
 				envNATSConnectTimeout: "500ms",
 			},
-			wantErr: errOutOfRange,
+			want:    "NATS_CONNECT_TIMEOUT: 500ms must not be below 1s",
+			wantErr: fielderr.ErrBelow,
 		},
 		{
 			name: "an instance that is not a DNS label",
@@ -229,6 +230,21 @@ func TestTheInstanceComesFromTheHostname(t *testing.T) {
 	}
 }
 
+func TestAMissingHostnameIsReportedOnceAgainstTheInstance(t *testing.T) {
+	_, err := loadNATS(environment(map[string]string{
+		envNATSURL:       testNATSURL,
+		envNATSCredsFile: natsjstest.WriteCreds(t),
+	}), missingHostname, clock.System{})
+
+	if !errors.Is(err, errNoHostname) {
+		t.Fatalf("loadNATS = %v, want %v", err, errNoHostname)
+	}
+	want := "INSTANCE: hostname unavailable, set INSTANCE: no hostname"
+	if diff := cmp.Diff(want, err.Error()); diff != "" {
+		t.Errorf("message (-want +got):\n%s", diff)
+	}
+}
+
 func TestLoadStreamsDefaults(t *testing.T) {
 	got, err := loadStreams(environment(map[string]string{}))
 	if err != nil {
@@ -245,9 +261,6 @@ func TestLoadStreamsDefaults(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("loadStreams (-want +got):\n%s", diff)
-	}
-	if err := got.Validate(); err != nil {
-		t.Errorf("the default topology is invalid: %v", err)
 	}
 }
 
@@ -407,9 +420,9 @@ func TestLoadPublish(t *testing.T) {
 			},
 			want: publishConfig{
 				Tenant:         "default",
-				PublishTimeout: 2 * time.Second,
+				PublishTimeout: 5 * time.Second,
 			},
-			wantErr: errOutOfRange,
+			wantErr: fielderr.ErrAbove,
 		},
 	}
 	for _, tt := range tests {
@@ -424,6 +437,17 @@ func TestLoadPublish(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAPublishTimeoutAboveItsCeilingNamesItsVariable(t *testing.T) {
+	_, err := loadPublish(environment(map[string]string{
+		envPublishTimeout: "5s",
+	}))
+
+	if !errors.Is(err, fielderr.ErrAbove) {
+		t.Fatalf("loadPublish = %v, want %v", err, fielderr.ErrAbove)
+	}
+	difftest.Assert(t, "refusal", "PUBLISH_TIMEOUT: 5s must not be above 3s", err.Error())
 }
 
 func TestTheNATSClientCertificateReachesTheConnection(t *testing.T) {

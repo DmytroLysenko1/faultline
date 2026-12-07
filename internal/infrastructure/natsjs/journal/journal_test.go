@@ -19,6 +19,8 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
 )
 
 const (
@@ -41,8 +43,11 @@ func TestNewRefusesOptionsItCannotKeep(t *testing.T) {
 		{name: "more partitions than streams", args: func(o *journal.Options) {
 			o.Topology.Partitions = natsjs.MaxPartitions + 1
 		}},
-		{name: "a publish timeout that leaves no attempt after the reserve", args: func(o *journal.Options) {
-			o.PublishTimeout = doomedAt
+		{name: "a publish timeout below its floor", args: func(o *journal.Options) {
+			o.PublishTimeout = journal.MinPublishTimeout - time.Nanosecond
+		}},
+		{name: "a publish timeout above its ceiling", args: func(o *journal.Options) {
+			o.PublishTimeout = journal.MaxPublishTimeout + time.Nanosecond
 		}},
 	}
 	for _, tt := range tests {
@@ -63,6 +68,60 @@ func TestNewRefusesOptionsItCannotKeep(t *testing.T) {
 	valid := optionsOf(topologyOf(fourPartitions, oneReplica))
 	if _, err := journal.New(nil, valid); !errors.Is(err, journal.ErrInvalidOptions) {
 		t.Errorf("New(nil publisher) = %v, want ErrInvalidOptions", err)
+	}
+}
+
+func TestAPublishTimeoutIsRefusedOutsideItsBounds(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    time.Duration
+		want    []string
+		wantErr error
+	}{
+		{
+			name:    "no publish timeout",
+			args:    0,
+			want:    []string{"journal.PublishTimeout: 0s must not be below 200ms"},
+			wantErr: fielderr.ErrBelow,
+		},
+		{
+			name:    "a publish timeout that leaves no attempt after the reserve",
+			args:    doomedAt,
+			want:    []string{"journal.PublishTimeout: 150ms must not be below 200ms"},
+			wantErr: fielderr.ErrBelow,
+		},
+		{
+			name:    "just below the floor",
+			args:    200*time.Millisecond - time.Nanosecond,
+			want:    []string{"journal.PublishTimeout: 199.999999ms must not be below 200ms"},
+			wantErr: fielderr.ErrBelow,
+		},
+		{
+			name: "the floor",
+			args: 200 * time.Millisecond,
+		},
+		{
+			name: "the ceiling",
+			args: 3 * time.Second,
+		},
+		{
+			name:    "just above the ceiling",
+			args:    3*time.Second + time.Nanosecond,
+			want:    []string{"journal.PublishTimeout: 3.000000001s must not be above 3s"},
+			wantErr: fielderr.ErrAbove,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := journal.ValidatePublishTimeout(tt.args)
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("ValidatePublishTimeout = %v, want %v", err, tt.wantErr)
+			}
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(err, nil)); diff != "" {
+				t.Errorf("refusals (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 

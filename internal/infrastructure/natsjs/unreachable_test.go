@@ -10,7 +10,6 @@ import (
 	"os"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats-server/v2/server"
@@ -24,7 +23,7 @@ import (
 const (
 	authUser     = "faultline"
 	authPassword = "secret"
-	shortConnect = 500 * time.Millisecond
+	shortConnect = natsjs.MinConnectTimeout
 )
 
 type classified struct {

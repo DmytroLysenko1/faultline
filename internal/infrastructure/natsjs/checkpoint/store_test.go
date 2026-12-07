@@ -273,7 +273,9 @@ func TestAnObjectBucketThatCouldLoseChunksDrifted(t *testing.T) {
 		{name: "old chunks discarded when full", args: streamChange{stream: objectStream,
 			change: func(c *jetstream.StreamConfig) { c.Discard = jetstream.DiscardOld }}, wantErr: checkpoint.ErrBucketDrift},
 		{name: "chunks that age out", args: streamChange{stream: objectStream,
-			change: func(c *jetstream.StreamConfig) { c.MaxAge = time.Hour }}, wantErr: checkpoint.ErrBucketDrift},
+			change: func(c *jetstream.StreamConfig) {
+				c.MaxAge = natsjstest.DriftedMaxAge
+			}}, wantErr: checkpoint.ErrBucketDrift},
 		{name: "one chunk kept per subject", args: streamChange{stream: objectStream,
 			change: func(c *jetstream.StreamConfig) { c.MaxMsgsPerSubject = 1 }}, wantErr: checkpoint.ErrBucketDrift},
 	}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/internal/manifesttest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
@@ -326,7 +327,7 @@ func TestStopBudgetOfEveryRoleFitsItsGracePeriod(t *testing.T) {
 				t.Helper()
 				setup := manifestAll(t, pod, manifesttest.Env{
 					envCheckpointDir:  t.TempDir(),
-					envPublishTimeout: maxPublishTimeout.String(),
+					envPublishTimeout: journal.MaxPublishTimeout.String(),
 				})
 				return stackOf(t)(allStack(
 					&setup,

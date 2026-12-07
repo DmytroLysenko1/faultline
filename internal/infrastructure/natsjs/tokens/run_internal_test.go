@@ -22,6 +22,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 )
 
 const (
@@ -639,8 +640,10 @@ func TestADriftedBucketDoesNotRefreshTheDirectory(t *testing.T) {
 				Name: "X",
 			}}
 		},
-		"max msgs":  func(c *jetstream.StreamConfig) { c.MaxMsgs = -1 },
-		"max age":   func(c *jetstream.StreamConfig) { c.MaxAge = time.Hour },
+		"max msgs": func(c *jetstream.StreamConfig) { c.MaxMsgs = -1 },
+		"max age": func(c *jetstream.StreamConfig) {
+			c.MaxAge = natsjstest.DriftedMaxAge
+		},
 		"retention": func(c *jetstream.StreamConfig) { c.Retention = jetstream.WorkQueuePolicy },
 	}
 	for name, drift := range drifts {
@@ -814,8 +817,10 @@ func TestAFailedFirstLoadOpensNothing(t *testing.T) {
 			wantErr: ErrNoLeader,
 		},
 		{
-			name:    "a bucket injecting grants",
-			config:  func(c *jetstream.StreamConfig) { c.MaxAge = time.Hour },
+			name: "a bucket injecting grants",
+			config: func(c *jetstream.StreamConfig) {
+				c.MaxAge = natsjstest.DriftedMaxAge
+			},
 			wantErr: ErrBucketDrift,
 		},
 		{

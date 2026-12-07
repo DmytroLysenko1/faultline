@@ -28,11 +28,7 @@ const (
 	envRecovery           = "CHECKPOINT_RECOVERY"
 
 	defaultFeedMaxBytes       = 64 * size.MiB
-	minFeedMaxBytes           = 48 * size.MiB
-	maxFeedMaxBytes           = 512 * size.MiB
 	defaultCheckpointInterval = 10 * time.Second
-	minCheckpointInterval     = time.Second
-	maxCheckpointInterval     = time.Minute
 	processorMaxPending       = 200_000
 )
 
@@ -93,16 +89,12 @@ func processorDefaults(lookup lookupFunc) lookupFunc {
 func loadPartition(lookup lookupFunc) (partition.Options, error) {
 	reader := newEnvReader(lookup)
 	cfg := partition.Options{
-		FeedMaxBytes: reader.size(envFeedMaxBytes, defaultFeedMaxBytes, minFeedMaxBytes, maxFeedMaxBytes),
-		CheckpointInterval: reader.duration(
-			envCheckpointInterval,
-			defaultCheckpointInterval,
-			minCheckpointInterval,
-			maxCheckpointInterval,
-		),
-		CheckpointDir: reader.path(envCheckpointDir),
-		RecoveryEnv:   envRecovery,
+		FeedMaxBytes:       reader.rawSize(envFeedMaxBytes, defaultFeedMaxBytes),
+		CheckpointInterval: reader.rawDuration(envCheckpointInterval, defaultCheckpointInterval),
+		CheckpointDir:      reader.path(envCheckpointDir),
+		RecoveryEnv:        envRecovery,
 	}
+	reader.fields(cfg.ValidateFeedAndCheckpoint())
 	cfg.Recovery = reader.recovery(envRecovery, cfg.ParseRecovery)
 	return cfg, errors.Join(reader.errs...)
 }

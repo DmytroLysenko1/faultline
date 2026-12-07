@@ -271,48 +271,48 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 			Args: map[string]string{
 				envPairingTTL: "999ms",
 			},
-			Want:    "PAIRING_TTL: 999ms out of range, want 1s … 5m0s",
-			WantErr: errOutOfRange,
+			Want:    "PAIRING_TTL: 999ms must not be below 1s",
+			WantErr: fielderr.ErrBelow,
 		},
 		{
 			Name: "duration above range",
 			Args: map[string]string{
 				envTombstoneTTL: "11m",
 			},
-			Want:    "TOMBSTONE_TTL: 11m0s out of range, want 1s … 10m0s",
-			WantErr: errOutOfRange,
+			Want:    "TOMBSTONE_TTL: 11m0s must not be above 10m0s",
+			WantErr: fielderr.ErrAbove,
 		},
 		{
 			Name: "idle advance below range",
 			Args: map[string]string{
 				envIdleAdvanceAfter: "50ms",
 			},
-			Want:    "IDLE_ADVANCE_AFTER: 50ms out of range, want 100ms … 5m0s",
-			WantErr: errOutOfRange,
+			Want:    "IDLE_ADVANCE_AFTER: 50ms must not be below 100ms",
+			WantErr: fielderr.ErrBelow,
 		},
 		{
 			Name: "idle advance above range",
 			Args: map[string]string{
 				envIdleAdvanceAfter: "6m",
 			},
-			Want:    "IDLE_ADVANCE_AFTER: 6m0s out of range, want 100ms … 5m0s",
-			WantErr: errOutOfRange,
+			Want:    "IDLE_ADVANCE_AFTER: 6m0s must not be above 5m0s",
+			WantErr: fielderr.ErrAbove,
 		},
 		{
 			Name: "count above range",
 			Args: map[string]string{
 				envGraphMaxNodes: "30000",
 			},
-			Want:    "GRAPH_MAX_NODES: 30000 out of range, want 1 … 20000",
-			WantErr: errOutOfRange,
+			Want:    "GRAPH_MAX_NODES: 30000 must not be above 20000",
+			WantErr: fielderr.ErrAbove,
 		},
 		{
 			Name: "count of zero",
 			Args: map[string]string{
 				envGraphMaxEdges: "0",
 			},
-			Want:    "GRAPH_MAX_EDGES: 0 out of range, want 1 … 100000",
-			WantErr: errOutOfRange,
+			Want:    "GRAPH_MAX_EDGES: 0 must be positive",
+			WantErr: fielderr.ErrNotPositive,
 		},
 		{
 			Name: "count with a sign",
@@ -352,16 +352,16 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 			Args: map[string]string{
 				envFeedMaxBytes: "32MiB",
 			},
-			Want:    "FEED_MAX_BYTES: 32MiB out of range, want 48MiB … 512MiB",
-			WantErr: errOutOfRange,
+			Want:    "FEED_MAX_BYTES: 32MiB must not be below 48MiB",
+			WantErr: fielderr.ErrBelow,
 		},
 		{
 			Name: "size above range",
 			Args: map[string]string{
 				envFeedMaxBytes: "1GiB",
 			},
-			Want:    "FEED_MAX_BYTES: 1GiB out of range, want 48MiB … 512MiB",
-			WantErr: errOutOfRange,
+			Want:    "FEED_MAX_BYTES: 1GiB must not be above 512MiB",
+			WantErr: fielderr.ErrAbove,
 		},
 		{
 			Name: "size overflowing before multiplication",
@@ -459,24 +459,24 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 			Args: map[string]string{
 				envWindowSize: "10m",
 			},
-			Want:    "WINDOW_SIZE: 10m0s out of range, want 1s … 5m0s",
-			WantErr: errOutOfRange,
+			Want:    "WINDOW_SIZE: 10m0s must not be above 5m0s",
+			WantErr: fielderr.ErrAbove,
 		},
 		{
 			Name: "allowed lateness above ten minutes",
 			Args: map[string]string{
 				envAllowedLateness: "11m",
 			},
-			Want:    "ALLOWED_LATENESS: 11m0s out of range, want 0s … 10m0s",
-			WantErr: errOutOfRange,
+			Want:    "ALLOWED_LATENESS: 11m0s must not be above 10m0s",
+			WantErr: fielderr.ErrAbove,
 		},
 		{
 			Name: "slack windows above sixteen",
 			Args: map[string]string{
 				envSlackWindows: "17",
 			},
-			Want:    "HORIZON_SLACK_WINDOWS: 17 out of range, want 1 … 16",
-			WantErr: errOutOfRange,
+			Want:    "HORIZON_SLACK_WINDOWS: 17 must not be above 16",
+			WantErr: fielderr.ErrAbove,
 		},
 		{
 			Name: "delay and lateness that need too many live windows",
@@ -494,8 +494,8 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 			Args: map[string]string{
 				envEarlyFirePeriod: "50ms",
 			},
-			Want:    "EARLY_FIRE_PERIOD: 50ms out of range, want 100ms … 5m0s",
-			WantErr: errOutOfRange,
+			Want:    "EARLY_FIRE_PERIOD: 50ms must not be below 100ms",
+			WantErr: fielderr.ErrBelow,
 		},
 		{
 			Name: "early fire period above the window",
@@ -528,16 +528,16 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 			Args: map[string]string{
 				envOperationsEach: "1000",
 			},
-			Want:    "MAX_OPERATIONS_PER_SERVICE: 1000 out of range, want 1 … 999",
-			WantErr: errOutOfRange,
+			Want:    "MAX_OPERATIONS_PER_SERVICE: 1000 must not be above 999",
+			WantErr: fielderr.ErrAbove,
 		},
 		{
 			Name: "series above a million",
 			Args: map[string]string{
 				envMaxSeries: "1000001",
 			},
-			Want:    "MAX_SERIES: 1000001 out of range, want 1 … 1000000",
-			WantErr: errOutOfRange,
+			Want:    "MAX_SERIES: 1000001 must not be above 1000000",
+			WantErr: fielderr.ErrAbove,
 		},
 		{
 			Name: "sketch arena that is not a power of two",
@@ -552,8 +552,48 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 			Args: map[string]string{
 				envSketchEntries: "1024",
 			},
-			Want:    "SKETCH_MAX_ENTRIES: 1024 out of range, want 1048576 … 268435456",
-			WantErr: errOutOfRange,
+			Want:    "SKETCH_MAX_ENTRIES: 1024 must not be below one full sketch of 2048",
+			WantErr: fielderr.ErrBelow,
+		},
+		{
+			Name: "pending halves above a million",
+			Args: map[string]string{
+				envPairingMaxPending: "1000001",
+			},
+			Want:    "PAIRING_MAX_PENDING: 1000001 must not be above 1000000",
+			WantErr: fielderr.ErrAbove,
+		},
+		{
+			Name: "tombstones above five million",
+			Args: map[string]string{
+				envTombstoneMax: "5000001",
+			},
+			Want:    "TOMBSTONE_MAX: 5000001 must not be above 5000000",
+			WantErr: fielderr.ErrAbove,
+		},
+		{
+			Name: "watermark delay above five minutes",
+			Args: map[string]string{
+				envWatermarkDelay: "6m",
+			},
+			Want:    "WATERMARK_DELAY: 6m0s must not be above 5m0s",
+			WantErr: fielderr.ErrAbove,
+		},
+		{
+			Name: "checkpoint interval above a minute",
+			Args: map[string]string{
+				envCheckpointInterval: "2m",
+			},
+			Want:    "CHECKPOINT_INTERVAL: 2m0s must not be above 1m0s",
+			WantErr: fielderr.ErrAbove,
+		},
+		{
+			Name: "connect timeout below a second",
+			Args: map[string]string{
+				envNATSConnectTimeout: "500ms",
+			},
+			Want:    "NATS_CONNECT_TIMEOUT: 500ms must not be below 1s",
+			WantErr: fielderr.ErrBelow,
 		},
 		{
 			Name: "empty route rules path",
@@ -577,8 +617,8 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 			Args: map[string]string{
 				envAPIResponseBudget: "2GiB",
 			},
-			Want:    "API_RESPONSE_BUDGET: 2GiB out of range, want 1MiB … 1GiB",
-			WantErr: errOutOfRange,
+			Want:    "API_RESPONSE_BUDGET: 2GiB must not be above 1GiB",
+			WantErr: fielderr.ErrAbove,
 		},
 	}
 	for _, tt := range tests {
@@ -602,7 +642,7 @@ func TestLoadReportsEveryErrorAtOnce(t *testing.T) {
 	})
 	want := []string{
 		`PAIRING_TTL: invalid duration "10", want e.g. 10s`,
-		"GRAPH_MAX_NODES: 30000 out of range, want 1 … 20000",
+		"GRAPH_MAX_NODES: 30000 must not be above 20000",
 		`FEED_MAX_BYTES: invalid size "64" (unknown size unit), want e.g. 64MiB`,
 	}
 	if err == nil {
@@ -627,10 +667,9 @@ func TestLoadReportsEveryDomainRuleThatFails(t *testing.T) {
 		"WINDOW_SIZE: 7s must divide 1h0m0s without a remainder",
 		"SKETCH_MAX_ENTRIES: 3000000 must be a power of two",
 		"IDLE_ADVANCE_AFTER: 500ms must not be below EARLY_FIRE_PERIOD (1s)",
-		"API_RESPONSE_BUDGET: 134217728 must not be below the worst response at the graph limits (257762560)",
 	}
 	if err == nil {
-		t.Fatal("Load accepted five broken domain rules")
+		t.Fatal("Load accepted four broken domain rules")
 	}
 	if diff := cmp.Diff(want, strings.Split(err.Error(), "\n")); diff != "" {
 		t.Errorf("messages (-want +got):\n%s", diff)
@@ -658,7 +697,7 @@ func TestCrossCheckIsSkippedWhenAnInputFailed(t *testing.T) {
 	if errors.Is(err, fielderr.ErrBelow) {
 		t.Errorf("cross-check reported against an unparsed pairing ttl: %v", err)
 	}
-	if !errors.Is(err, errOutOfRange) {
+	if !errors.Is(err, fielderr.ErrAbove) {
 		t.Errorf("Load = %v, want only the pairing ttl range error", err)
 	}
 }

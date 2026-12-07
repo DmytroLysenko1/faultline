@@ -18,6 +18,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 )
 
@@ -25,7 +26,6 @@ const (
 	testRecoveryEnv     = "CHECKPOINT_RECOVERY"
 	testInstance        = "processor-test/1"
 	testFeedBytes       = 64 << 20
-	minFeedBytes        = 48 << 20
 	testFootprint       = 38_008_532
 	testSpansPerRequest = 100
 	testRulesHash       = 7
@@ -114,6 +114,153 @@ func TestAnIdleAdvanceShorterThanTheEarlyFireIsRefused(t *testing.T) {
 			got, _ := errors.AsType[*fielderr.Error](err)
 			if diff := cmp.Diff(tt.want, got, cmpopts.IgnoreFields(fielderr.Error{}, "Err")); diff != "" {
 				t.Errorf("field error (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestAnIdleAdvanceOutsideItsRangeIsRefused(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    time.Duration
+		want    []string
+		wantErr error
+	}{
+		{
+			name:    "just below 100ms",
+			args:    100*time.Millisecond - time.Nanosecond,
+			want:    []string{"partition.IdleAfter: 99.999999ms must not be below 100ms"},
+			wantErr: fielderr.ErrBelow,
+		},
+		{
+			name: "100ms",
+			args: 100 * time.Millisecond,
+		},
+		{
+			name: "five minutes",
+			args: 5 * time.Minute,
+		},
+		{
+			name:    "just above five minutes",
+			args:    5*time.Minute + time.Nanosecond,
+			want:    []string{"partition.IdleAfter: 5m0.000000001s must not be above 5m0s"},
+			wantErr: fielderr.ErrAbove,
+		},
+		{
+			name:    "below the range and below the early fire reports the range alone",
+			args:    50 * time.Millisecond,
+			want:    []string{"partition.IdleAfter: 50ms must not be below 100ms"},
+			wantErr: fielderr.ErrBelow,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ValidateIdleAfter(tt.args, 100*time.Millisecond)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("ValidateIdleAfter = %v, want %v", err, tt.wantErr)
+			}
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(err, nil)); diff != "" {
+				t.Errorf("refusals (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestTheFeedAndCheckpointCadenceAreRefusedOutsideTheirRanges(t *testing.T) {
+	type args struct {
+		feedMaxBytes       int64
+		checkpointInterval time.Duration
+	}
+	tests := []struct {
+		name    string
+		args    args
+		want    []string
+		wantErr error
+	}{
+		{
+			name: "the lowest of both",
+			args: args{
+				feedMaxBytes:       48 << 20,
+				checkpointInterval: time.Second,
+			},
+		},
+		{
+			name: "the highest of both",
+			args: args{
+				feedMaxBytes:       512 << 20,
+				checkpointInterval: time.Minute,
+			},
+		},
+		{
+			name: "a feed one byte short of 48MiB",
+			args: args{
+				feedMaxBytes:       48<<20 - 1,
+				checkpointInterval: time.Second,
+			},
+			want:    []string{"partition.FeedMaxBytes: 50331647B must not be below 48MiB"},
+			wantErr: fielderr.ErrBelow,
+		},
+		{
+			name: "a feed of 32MiB",
+			args: args{
+				feedMaxBytes:       32 << 20,
+				checkpointInterval: time.Second,
+			},
+			want:    []string{"partition.FeedMaxBytes: 32MiB must not be below 48MiB"},
+			wantErr: fielderr.ErrBelow,
+		},
+		{
+			name: "a feed one byte above 512MiB",
+			args: args{
+				feedMaxBytes:       512<<20 + 1,
+				checkpointInterval: time.Second,
+			},
+			want:    []string{"partition.FeedMaxBytes: 536870913B must not be above 512MiB"},
+			wantErr: fielderr.ErrAbove,
+		},
+		{
+			name: "a checkpoint interval just below a second",
+			args: args{
+				feedMaxBytes:       64 << 20,
+				checkpointInterval: time.Second - time.Nanosecond,
+			},
+			want:    []string{"partition.CheckpointInterval: 999.999999ms must not be below 1s"},
+			wantErr: fielderr.ErrBelow,
+		},
+		{
+			name: "a checkpoint interval just above a minute",
+			args: args{
+				feedMaxBytes:       64 << 20,
+				checkpointInterval: time.Minute + time.Nanosecond,
+			},
+			want:    []string{"partition.CheckpointInterval: 1m0.000000001s must not be above 1m0s"},
+			wantErr: fielderr.ErrAbove,
+		},
+		{
+			name: "both out of range report both",
+			args: args{
+				feedMaxBytes:       1 << 30,
+				checkpointInterval: 2 * time.Minute,
+			},
+			want: []string{
+				"partition.FeedMaxBytes: 1GiB must not be above 512MiB",
+				"partition.CheckpointInterval: 2m0s must not be above 1m0s",
+			},
+			wantErr: fielderr.ErrAbove,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			options := Options{
+				FeedMaxBytes:       tt.args.feedMaxBytes,
+				CheckpointInterval: tt.args.checkpointInterval,
+			}
+			err := options.ValidateFeedAndCheckpoint()
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("ValidateFeedAndCheckpoint = %v, want %v", err, tt.wantErr)
+			}
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(err, nil)); diff != "" {
+				t.Errorf("refusals (-want +got):\n%s", diff)
 			}
 		})
 	}
@@ -253,7 +400,7 @@ func TestTheStoreFeedAndLeaseFollowTheOptions(t *testing.T) {
 
 func TestTheCadenceHoldsWhatTheFeedCanCreditBeyondOneBatch(t *testing.T) {
 	config := testConfig(t)
-	config.Options.FeedMaxBytes = minFeedBytes
+	config.Options.FeedMaxBytes = MinFeedMaxBytes
 	config.Options.Limits.EarlyFirePeriod = quarterSecond
 	cadence := config.cadence()
 	if err := cadence.Validate(); err != nil {

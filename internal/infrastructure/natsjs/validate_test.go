@@ -3,6 +3,7 @@ package natsjs_test
 import (
 	"crypto/x509"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -183,6 +184,32 @@ func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 			want: []string{"NATS_URL: must be set"},
 		},
 		{
+			name: "a connect timeout just below a second",
+			args: func(_ *testing.T, o *natsjs.ConnOptions) {
+				o.ConnectTimeout = time.Second - time.Nanosecond
+			},
+			want: []string{"natsjs.Timeouts: 999.999999ms must not be below 1s"},
+		},
+		{
+			name: "a connect timeout of a second",
+			args: func(_ *testing.T, o *natsjs.ConnOptions) {
+				o.ConnectTimeout = time.Second
+			},
+		},
+		{
+			name: "a connect timeout of a minute",
+			args: func(_ *testing.T, o *natsjs.ConnOptions) {
+				o.ConnectTimeout = time.Minute
+			},
+		},
+		{
+			name: "a connect timeout just above a minute",
+			args: func(_ *testing.T, o *natsjs.ConnOptions) {
+				o.ConnectTimeout = time.Minute + time.Nanosecond
+			},
+			want: []string{"natsjs.Timeouts: 1m0.000000001s must not be above 1m0s"},
+		},
+		{
 			name: "every rule broken at once",
 			args: func(_ *testing.T, o *natsjs.ConnOptions) {
 				o.URLs = []string{remoteURL}
@@ -195,7 +222,7 @@ func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 				"INSTANCE: must be set",
 				"a clock is required",
 				"NATS_TLS_CERT_FILE: required with NATS_TLS_KEY_FILE",
-				"natsjs.Timeouts: connect timeout 0s must be positive",
+				"natsjs.Timeouts: 0s must not be below 1s",
 				notLoopbackOne,
 			},
 		},

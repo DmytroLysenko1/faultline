@@ -17,7 +17,11 @@ const (
 
 var ErrInvalidLimit = errors.New("invalid tombstone limit")
 
-const FieldMaxTombstones fielderr.Name = "tombstone.MaxTombstones"
+const (
+	FieldMaxTombstones fielderr.Name = "tombstone.MaxTombstones"
+
+	MaxServedTombstones = 5_000_000
+)
 
 type Scope uint8
 

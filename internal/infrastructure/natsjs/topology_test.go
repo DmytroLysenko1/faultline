@@ -234,6 +234,22 @@ func TestTheServedTopologyKeepsEveryFieldInItsRange(t *testing.T) {
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
+			name: "no config version",
+			args: func(t *natsjs.Topology) {
+				t.ConfigVersion = 0
+			},
+			want:    []string{"invalid journal topology: config version 0 must be positive"},
+			wantErr: natsjs.ErrInvalidTopology,
+		},
+		{
+			name: "an unknown compression",
+			args: func(t *natsjs.Topology) {
+				t.Compression = natsjs.CompressionS2 + 1
+			},
+			want:    []string{"invalid journal topology: compression 2"},
+			wantErr: natsjs.ErrInvalidTopology,
+		},
+		{
 			name: "every broken field is reported",
 			args: func(t *natsjs.Topology) {
 				t.Partitions = twoPartitions

@@ -10,8 +10,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 )
 
-const connectionsName = "OTLP_GRPC_MAX_CONNECTIONS"
-
 func TestTheConnectionLimitComesFromTheEnvironment(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -27,30 +25,16 @@ func TestTheConnectionLimitComesFromTheEnvironment(t *testing.T) {
 		{
 			name: "the lowest",
 			args: map[string]string{
-				connectionsName: "1",
+				envOTLPConnections: "1",
 			},
 			want: 1,
 		},
 		{
 			name: "the highest",
 			args: map[string]string{
-				connectionsName: "1024",
+				envOTLPConnections: "1024",
 			},
 			want: 1024,
-		},
-		{
-			name: "zero",
-			args: map[string]string{
-				connectionsName: "0",
-			},
-			wantErr: errOutOfRange,
-		},
-		{
-			name: "above the highest",
-			args: map[string]string{
-				connectionsName: "1025",
-			},
-			wantErr: errOutOfRange,
 		},
 	}
 	for _, tt := range tests {
@@ -80,7 +64,7 @@ func TestEachIngestRoleHasItsConnectionLimit(t *testing.T) {
 		{
 			name: "the environment wins over the default of all",
 			args: map[string]string{
-				connectionsName: "16",
+				envOTLPConnections: "16",
 			},
 			want: []int{16, 16},
 		},
@@ -101,7 +85,7 @@ func TestEachIngestRoleHasItsConnectionLimit(t *testing.T) {
 
 func TestAnOverBudgetConnectionLimitRefusesToStart(t *testing.T) {
 	err := membudget.Check(allContributions(t, map[string]string{
-		connectionsName: "64",
+		envOTLPConnections: "64",
 	}), defaultMemoryLimit)
 	if !errors.Is(err, membudget.ErrOverBudget) {
 		t.Fatalf("all with 64 connections = %v, want %v", err, membudget.ErrOverBudget)

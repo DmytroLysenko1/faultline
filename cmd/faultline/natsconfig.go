@@ -8,6 +8,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/pkg/dnslabel"
@@ -35,16 +36,12 @@ const (
 	envDirectoryAPIPrefix = "TOKENS_API_PREFIX"
 
 	defaultConnectTimeout  = 10 * time.Second
-	minConnectTimeout      = time.Second
-	maxConnectTimeout      = time.Minute
 	defaultTenant          = "default"
 	defaultPartitions      = 1
 	defaultReplicas        = 1
 	defaultStreamMaxBytes  = 2 * size.GiB
 	defaultDuplicateWindow = 5 * time.Minute
 	defaultPublishTimeout  = 2 * time.Second
-	minPublishTimeout      = 200 * time.Millisecond
-	maxPublishTimeout      = 3 * time.Second
 
 	urlSeparator = ","
 	hostDot      = "."
@@ -78,7 +75,7 @@ func loadNATS(lookup lookupFunc, hostname func() (string, error), roleClock role
 		CredsFile:      credsFile,
 		TLSCAFile:      caFile,
 		TLS:            reader.tlsFiles(envNATSTLSCertFile, envNATSTLSKeyFile),
-		ConnectTimeout: reader.duration(envNATSConnectTimeout, defaultConnectTimeout, minConnectTimeout, maxConnectTimeout),
+		ConnectTimeout: reader.rawDuration(envNATSConnectTimeout, defaultConnectTimeout),
 		Instance:       reader.instance(envInstance, hostname),
 		InboxPrefix:    parsedEnv(reader, envNATSInboxPrefix, "", natsjs.ParseInboxPrefix),
 		APIPrefix:      parsedEnv(reader, envDirectoryAPIPrefix, natsjs.APIPrefix(""), tokens.ParseAPIPrefix),
@@ -121,8 +118,9 @@ func loadPublish(lookup lookupFunc) (publishConfig, error) {
 	reader := newEnvReader(lookup)
 	cfg := publishConfig{
 		Tenant:         reader.tenant(envTenant),
-		PublishTimeout: reader.duration(envPublishTimeout, defaultPublishTimeout, minPublishTimeout, maxPublishTimeout),
+		PublishTimeout: reader.rawDuration(envPublishTimeout, defaultPublishTimeout),
 	}
+	reader.fields(journal.ValidatePublishTimeout(cfg.PublishTimeout))
 	return cfg, errors.Join(reader.errs...)
 }
 

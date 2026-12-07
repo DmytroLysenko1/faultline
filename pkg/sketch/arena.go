@@ -20,6 +20,8 @@ const (
 	mappingBytes     = 16 << 10
 	overheadBytes    = 64 << 10
 	maxBudgetEntries = 1 << 28
+
+	MinServedEntries = 1 << 20
 )
 
 type Percentiles struct {

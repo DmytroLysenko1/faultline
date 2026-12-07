@@ -32,6 +32,9 @@ const (
 	FieldTLSCertFile fielderr.Name = "natsjs.TLSCertFile"
 	FieldTLSKeyFile  fielderr.Name = "natsjs.TLSKeyFile"
 	FieldTimeouts    fielderr.Name = "natsjs.Timeouts"
+
+	MinConnectTimeout = time.Second
+	MaxConnectTimeout = time.Minute
 )
 
 type scheme string
@@ -170,13 +173,7 @@ func (o *ConnOptions) checkClientCertificate() error {
 }
 
 func (o *ConnOptions) checkTimeouts() error {
-	if o.ConnectTimeout > 0 {
-		return nil
-	}
-	return &fielderr.Error{
-		Field: FieldTimeouts,
-		Err:   fmt.Errorf("connect timeout %s %w", o.ConnectTimeout, fielderr.ErrNotPositive),
-	}
+	return fielderr.Durations(FieldTimeouts, MinConnectTimeout, MaxConnectTimeout).Check(o.ConnectTimeout)
 }
 
 func (o *ConnOptions) checkURLs() error {

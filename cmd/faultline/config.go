@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"log/slog"
+	"maps"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
@@ -13,6 +14,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/tombstone"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
@@ -58,26 +60,13 @@ const (
 	defaultOTLPAddr          = "127.0.0.1:4317"
 	defaultAPIAddr           = "127.0.0.1:8080"
 	defaultIdleAdvanceAfter  = 35 * time.Second
-	minIdleAdvanceAfter      = 100 * time.Millisecond
-	maxIdleAdvanceAfter      = 5 * time.Minute
 	defaultPairingTTL        = 10 * time.Second
-	minPairingTTL            = time.Second
-	maxPairingTTL            = 5 * time.Minute
 	defaultMaxPending        = 100_000
-	maxMaxPending            = 1_000_000
 	defaultTombstoneTTL      = time.Minute
-	minTombstoneTTL          = time.Second
-	maxTombstoneTTL          = 10 * time.Minute
 	defaultTombstoneMax      = 1_000_000
-	maxTombstoneMax          = 5_000_000
 	defaultGraphMaxNodes     = 10_000
-	maxGraphMaxNodes         = 20_000
 	defaultGraphMaxEdges     = 50_000
-	maxGraphMaxEdges         = 100_000
-	minCount                 = 1
-	minAPIResponseBudget     = size.MiB
 	defaultAPIResponseBudget = connectapi.DefaultResponseBudget
-	maxAPIResponseBudget     = 1 << 30
 	defaultWindowSize        = 10 * time.Second
 	defaultWatermarkDelay    = 30 * time.Second
 	defaultAllowedLateness   = 30 * time.Second
@@ -86,16 +75,6 @@ const (
 	defaultMaxSeries         = 100_000
 	defaultOperationsEach    = 500
 	defaultSketchEntries     = 8 << 20
-	minWindowSize            = time.Second
-	maxWindowSize            = 5 * time.Minute
-	maxWatermarkDelay        = 5 * time.Minute
-	maxAllowedLateness       = 10 * time.Minute
-	maxSlackWindows          = 16
-	minEarlyFirePeriod       = 100 * time.Millisecond
-	maxMaxSeries             = 1_000_000
-	maxOperationsEach        = 999
-	minSketchEntries         = 1 << 20
-	maxSketchEntries         = 256 << 20
 )
 
 type Config struct {
@@ -121,8 +100,9 @@ type ingestConfig struct {
 
 func loadIngest(lookup lookupFunc, address string) (ingestConfig, error) {
 	reader := newEnvReader(lookup)
-	requestsPerSecond := reader.count(envIngestRequestRate, otlp.DefaultRequestsPerSecond, otlp.MaxRequestsPerSecond)
-	maxConnections := reader.count(envOTLPConnections, otlp.DefaultMaxConnections, otlp.MaxMaxConnections)
+	requestsPerSecond := reader.rawCount(envIngestRequestRate, otlp.DefaultRequestsPerSecond)
+	maxConnections := reader.rawCount(envOTLPConnections, otlp.DefaultMaxConnections)
+	reader.fields(otlp.ValidateAdmission(requestsPerSecond, maxConnections))
 	files := reader.tlsFiles(envOTLPTLSCertFile, envOTLPTLSKeyFile)
 	reader.fields(otlp.ValidateKeyPair(files.CertFile, files.KeyFile))
 	cfg := ingestConfig{
@@ -174,9 +154,12 @@ func loadGraph(lookup lookupFunc) (graphConfig, error) {
 	reader := newEnvReader(lookup)
 	cfg := graphConfig{
 		Topology:          topologyLimits(reader),
-		APIResponseBudget: responseBudget(reader),
-		IdleAfter:         idleAfter(reader),
+		APIResponseBudget: reader.rawSize(envAPIResponseBudget, defaultAPIResponseBudget),
+		IdleAfter:         reader.rawDuration(envIdleAdvanceAfter, defaultIdleAdvanceAfter),
 	}
+	reader.fields(cfg.Topology.ValidateServed())
+	reader.fields(graphservice.ValidateServedResponseBudget(cfg.APIResponseBudget))
+	reader.fields(partition.ValidateIdleAfter(cfg.IdleAfter, cfg.Topology.EarlyFirePeriod))
 	return cfg, errors.Join(reader.errs...)
 }
 
@@ -192,68 +175,79 @@ func sharedConfig(reader *envReader) Config {
 	return cfg
 }
 
-func responseBudget(reader *envReader) int64 {
-	return reader.size(envAPIResponseBudget, defaultAPIResponseBudget, minAPIResponseBudget, maxAPIResponseBudget)
-}
-
-func idleAfter(reader *envReader) time.Duration {
-	return reader.duration(envIdleAdvanceAfter, defaultIdleAdvanceAfter, minIdleAdvanceAfter, maxIdleAdvanceAfter)
-}
-
 func fieldEnv() fieldNames {
+	names := graphFieldEnv()
+	maps.Copy(names, ingestFieldEnv())
+	return names
+}
+
+func graphFieldEnv() fieldNames {
 	return fieldNames{
-		matcher.FieldTTL:                 envPairingTTL,
-		matcher.FieldMaxPending:          envPairingMaxPending,
-		matcher.FieldTombstoneTTL:        envTombstoneTTL,
-		tombstone.FieldMaxTombstones:     envTombstoneMax,
-		traffic.FieldWindowSize:          envWindowSize,
-		traffic.FieldEarlyFirePeriod:     envEarlyFirePeriod,
-		traffic.FieldMaxNodes:            envGraphMaxNodes,
-		traffic.FieldMaxEdges:            envGraphMaxEdges,
-		traffic.FieldMaxSeries:           envMaxSeries,
-		cardinality.FieldMaxPerService:   envOperationsEach,
-		sketch.FieldMaxEntries:           envSketchEntries,
-		graphservice.FieldResponseBudget: envAPIResponseBudget,
-		partition.FieldIdleAfter:         envIdleAdvanceAfter,
-		partition.FieldCheckpointDir:     envCheckpointDir,
-		natsjs.FieldURLs:                 envNATSURL,
-		natsjs.FieldPartitions:           envPartitions,
-		natsjs.FieldReplicas:             envStreamReplicas,
-		natsjs.FieldStreamSize:           envStreamMaxBytes,
-		natsjs.FieldDuplicateWindow:      envDuplicateWindow,
-		natsjs.FieldName:                 envInstance,
-		natsjs.FieldCredsFile:            envNATSCredsFile,
-		natsjs.FieldTLSCAFile:            envNATSTLSCAFile,
-		natsjs.FieldTLSCertFile:          envNATSTLSCertFile,
-		natsjs.FieldTLSKeyFile:           envNATSTLSKeyFile,
-		natsjs.FieldTimeouts:             envNATSConnectTimeout,
-		otlp.FieldAddress:                envOTLPAddr,
-		otlp.FieldTLSCertFile:            envOTLPTLSCertFile,
-		otlp.FieldTLSKeyFile:             envOTLPTLSKeyFile,
+		matcher.FieldTTL:                  envPairingTTL,
+		matcher.FieldMaxPending:           envPairingMaxPending,
+		matcher.FieldTombstoneTTL:         envTombstoneTTL,
+		tombstone.FieldMaxTombstones:      envTombstoneMax,
+		traffic.FieldWindowSize:           envWindowSize,
+		traffic.FieldWatermarkDelay:       envWatermarkDelay,
+		traffic.FieldAllowedLateness:      envAllowedLateness,
+		traffic.FieldSlackWindows:         envSlackWindows,
+		traffic.FieldEarlyFirePeriod:      envEarlyFirePeriod,
+		traffic.FieldMaxNodes:             envGraphMaxNodes,
+		traffic.FieldMaxEdges:             envGraphMaxEdges,
+		traffic.FieldMaxSeries:            envMaxSeries,
+		cardinality.FieldMaxPerService:    envOperationsEach,
+		sketch.FieldMaxEntries:            envSketchEntries,
+		graphservice.FieldResponseBudget:  envAPIResponseBudget,
+		partition.FieldIdleAfter:          envIdleAdvanceAfter,
+		partition.FieldCheckpointDir:      envCheckpointDir,
+		partition.FieldFeedMaxBytes:       envFeedMaxBytes,
+		partition.FieldCheckpointInterval: envCheckpointInterval,
+	}
+}
+
+func ingestFieldEnv() fieldNames {
+	return fieldNames{
+		natsjs.FieldURLs:            envNATSURL,
+		natsjs.FieldPartitions:      envPartitions,
+		natsjs.FieldReplicas:        envStreamReplicas,
+		natsjs.FieldStreamSize:      envStreamMaxBytes,
+		natsjs.FieldDuplicateWindow: envDuplicateWindow,
+		natsjs.FieldName:            envInstance,
+		natsjs.FieldCredsFile:       envNATSCredsFile,
+		natsjs.FieldTLSCAFile:       envNATSTLSCAFile,
+		natsjs.FieldTLSCertFile:     envNATSTLSCertFile,
+		natsjs.FieldTLSKeyFile:      envNATSTLSKeyFile,
+		natsjs.FieldTimeouts:        envNATSConnectTimeout,
+		journal.FieldPublishTimeout: envPublishTimeout,
+		otlp.FieldAddress:           envOTLPAddr,
+		otlp.FieldTLSCertFile:       envOTLPTLSCertFile,
+		otlp.FieldTLSKeyFile:        envOTLPTLSKeyFile,
+		otlp.FieldRequestsPerSecond: envIngestRequestRate,
+		otlp.FieldMaxConnections:    envOTLPConnections,
 	}
 }
 
 func topologyLimits(reader *envReader) topology.Limits {
 	return topology.Limits{
-		PairingTTL:              reader.duration(envPairingTTL, defaultPairingTTL, minPairingTTL, maxPairingTTL),
-		MaxPending:              reader.count(envPairingMaxPending, defaultMaxPending, maxMaxPending),
-		TombstoneTTL:            reader.duration(envTombstoneTTL, defaultTombstoneTTL, minTombstoneTTL, maxTombstoneTTL),
-		MaxTombstones:           reader.count(envTombstoneMax, defaultTombstoneMax, maxTombstoneMax),
-		MaxNodes:                reader.count(envGraphMaxNodes, defaultGraphMaxNodes, maxGraphMaxNodes),
-		MaxEdges:                reader.count(envGraphMaxEdges, defaultGraphMaxEdges, maxGraphMaxEdges),
+		PairingTTL:              reader.rawDuration(envPairingTTL, defaultPairingTTL),
+		MaxPending:              reader.rawCount(envPairingMaxPending, defaultMaxPending),
+		TombstoneTTL:            reader.rawDuration(envTombstoneTTL, defaultTombstoneTTL),
+		MaxTombstones:           reader.rawCount(envTombstoneMax, defaultTombstoneMax),
+		MaxNodes:                reader.rawCount(envGraphMaxNodes, defaultGraphMaxNodes),
+		MaxEdges:                reader.rawCount(envGraphMaxEdges, defaultGraphMaxEdges),
 		Windows:                 windowsConfig(reader),
-		EarlyFirePeriod:         reader.duration(envEarlyFirePeriod, defaultEarlyFirePeriod, minEarlyFirePeriod, maxWindowSize),
-		MaxSeries:               reader.count(envMaxSeries, defaultMaxSeries, maxMaxSeries),
-		MaxOperationsPerService: reader.count(envOperationsEach, defaultOperationsEach, maxOperationsEach),
-		SketchEntries:           reader.countWithin(envSketchEntries, defaultSketchEntries, minSketchEntries, maxSketchEntries),
+		EarlyFirePeriod:         reader.rawDuration(envEarlyFirePeriod, defaultEarlyFirePeriod),
+		MaxSeries:               reader.rawCount(envMaxSeries, defaultMaxSeries),
+		MaxOperationsPerService: reader.rawCount(envOperationsEach, defaultOperationsEach),
+		SketchEntries:           reader.rawCount(envSketchEntries, defaultSketchEntries),
 	}
 }
 
 func windowsConfig(reader *envReader) stream.Config {
 	return stream.Config{
-		Size:            reader.duration(envWindowSize, defaultWindowSize, minWindowSize, maxWindowSize),
-		Delay:           reader.duration(envWatermarkDelay, defaultWatermarkDelay, 0, maxWatermarkDelay),
-		AllowedLateness: reader.duration(envAllowedLateness, defaultAllowedLateness, 0, maxAllowedLateness),
-		SlackWindows:    reader.count(envSlackWindows, defaultSlackWindows, maxSlackWindows),
+		Size:            reader.rawDuration(envWindowSize, defaultWindowSize),
+		Delay:           reader.rawDuration(envWatermarkDelay, defaultWatermarkDelay),
+		AllowedLateness: reader.rawDuration(envAllowedLateness, defaultAllowedLateness),
+		SlackWindows:    reader.rawCount(envSlackWindows, defaultSlackWindows),
 	}
 }

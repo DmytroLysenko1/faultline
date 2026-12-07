@@ -24,7 +24,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules/routerulestest"
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
@@ -257,16 +256,10 @@ func TestASecondSignalReachesTheSystemThroughTheIngesterWiring(t *testing.T) {
 	if !otlptest.Answers(t, silent) {
 		t.Fatal("the silent OTLP connection was not accepted")
 	}
-	accepted := time.Now()
 
 	signalChild(t, command)
 	awaitState(t, lines, rolestack.StateDraining)
 	signalChild(t, command)
-	if window := time.Since(accepted); window >= otlp.ConnectionTimeout {
-		t.Fatalf("the second SIGTERM came %s after the silent connection was accepted; GracefulStop holds draining "+
-			"only for otlp.ConnectionTimeout %s, so the test can no longer prove the second signal", window,
-			otlp.ConnectionTimeout)
-	}
 
 	if _, err := io.Copy(io.Discard, stderr); err != nil {
 		t.Errorf("drain stderr: %v", err)

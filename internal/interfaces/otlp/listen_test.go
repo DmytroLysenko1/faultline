@@ -71,3 +71,89 @@ func TestAListenerOffLoopbackNeedsTLS(t *testing.T) {
 		})
 	}
 }
+
+func TestAdmissionLimitsAreRefusedOutsideTheirRanges(t *testing.T) {
+	type args struct {
+		requestsPerSecond int
+		maxConnections    int
+	}
+	tests := []struct {
+		name string
+		args args
+		want []string
+	}{
+		{
+			name: "the lowest of both",
+			args: args{
+				requestsPerSecond: 1,
+				maxConnections:    1,
+			},
+		},
+		{
+			name: "the highest of both",
+			args: args{
+				requestsPerSecond: 100_000,
+				maxConnections:    1024,
+			},
+		},
+		{
+			name: "a negative request rate",
+			args: args{
+				requestsPerSecond: -1,
+				maxConnections:    64,
+			},
+			want: []string{"otlp.RequestsPerSecond: -1 must not be below 1"},
+		},
+		{
+			name: "no request rate",
+			args: args{
+				requestsPerSecond: 0,
+				maxConnections:    64,
+			},
+			want: []string{"otlp.RequestsPerSecond: 0 must not be below 1"},
+		},
+		{
+			name: "a request rate above the highest",
+			args: args{
+				requestsPerSecond: 100_001,
+				maxConnections:    64,
+			},
+			want: []string{"otlp.RequestsPerSecond: 100001 must not be above 100000"},
+		},
+		{
+			name: "no connections",
+			args: args{
+				requestsPerSecond: 2000,
+				maxConnections:    0,
+			},
+			want: []string{"otlp.MaxConnections: 0 must not be below 1"},
+		},
+		{
+			name: "connections above the highest",
+			args: args{
+				requestsPerSecond: 2000,
+				maxConnections:    1025,
+			},
+			want: []string{"otlp.MaxConnections: 1025 must not be above 1024"},
+		},
+		{
+			name: "both out of range report both",
+			args: args{
+				requestsPerSecond: 0,
+				maxConnections:    1025,
+			},
+			want: []string{
+				"otlp.RequestsPerSecond: 0 must not be below 1",
+				"otlp.MaxConnections: 1025 must not be above 1024",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := otlp.ValidateAdmission(tt.args.requestsPerSecond, tt.args.maxConnections)
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(err, nil)); diff != "" {
+				t.Errorf("refusals (-want +got):\n%s", diff)
+			}
+		})
+	}
+}

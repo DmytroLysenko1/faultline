@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
@@ -75,7 +76,7 @@ func TestBudgetAtTheMemoryLimit(t *testing.T) {
 }
 
 func TestLargestAllowedGraphResponseFitsTheSendLimit(t *testing.T) {
-	if got := graphservice.ResponseBytes(maxGraphMaxNodes, maxGraphMaxEdges); got > connectapi.SendMaxBytes {
+	if got := graphservice.ResponseBytes(traffic.MaxServedNodes, traffic.MaxServedEdges); got > connectapi.SendMaxBytes {
 		t.Errorf(
 			"worst response at the range limits = %s, SendMaxBytes %s",
 			membudget.InMiB(got),

@@ -91,7 +91,7 @@ func TestConnSettingsRefuseOptionsDialCannotKeep(t *testing.T) {
 			args: func(o *natsjs.ConnOptions) {
 				o.ConnectTimeout = 0
 			},
-			wantErr: fielderr.ErrNotPositive,
+			wantErr: fielderr.ErrBelow,
 		},
 		{
 			name: "no clock — async errors could not be throttled",

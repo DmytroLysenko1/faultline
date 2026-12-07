@@ -91,3 +91,145 @@ func TestLimitsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 		})
 	}
 }
+
+func TestServedLimitsRefuseEveryValueOutsideTheServedRange(t *testing.T) {
+	tests := []struct {
+		name string
+		args func(*matcher.Limits)
+		want []string
+	}{
+		{
+			name: "pairing ttl just below a second",
+			args: func(l *matcher.Limits) {
+				l.TTL = time.Second - time.Nanosecond
+			},
+			want: []string{"PAIRING_TTL: 999.999999ms must not be below 1s"},
+		},
+		{
+			name: "pairing ttl of a second",
+			args: func(l *matcher.Limits) {
+				l.TTL = time.Second
+			},
+			want: nil,
+		},
+		{
+			name: "pairing ttl of five minutes",
+			args: func(l *matcher.Limits) {
+				l.TTL = 5 * time.Minute
+				l.TombstoneTTL = 5 * time.Minute
+			},
+			want: nil,
+		},
+		{
+			name: "pairing ttl just above five minutes",
+			args: func(l *matcher.Limits) {
+				l.TTL = 5*time.Minute + time.Nanosecond
+				l.TombstoneTTL = 10 * time.Minute
+			},
+			want: []string{"PAIRING_TTL: 5m0.000000001s must not be above 5m0s"},
+		},
+		{
+			name: "zero pending halves",
+			args: func(l *matcher.Limits) {
+				l.MaxPending = 0
+			},
+			want: []string{"PAIRING_MAX_PENDING: 0 must be positive"},
+		},
+		{
+			name: "one pending half",
+			args: func(l *matcher.Limits) {
+				l.MaxPending = 1
+			},
+			want: nil,
+		},
+		{
+			name: "a million pending halves",
+			args: func(l *matcher.Limits) {
+				l.MaxPending = 1_000_000
+			},
+			want: nil,
+		},
+		{
+			name: "pending halves above a million",
+			args: func(l *matcher.Limits) {
+				l.MaxPending = 1_000_001
+			},
+			want: []string{"PAIRING_MAX_PENDING: 1000001 must not be above 1000000"},
+		},
+		{
+			name: "tombstone ttl just below a second",
+			args: func(l *matcher.Limits) {
+				l.TTL = time.Second
+				l.TombstoneTTL = time.Second - time.Nanosecond
+			},
+			want: []string{"TOMBSTONE_TTL: 999.999999ms must not be below 1s"},
+		},
+		{
+			name: "tombstone ttl of a second",
+			args: func(l *matcher.Limits) {
+				l.TTL = time.Second
+				l.TombstoneTTL = time.Second
+			},
+			want: nil,
+		},
+		{
+			name: "tombstone ttl of ten minutes",
+			args: func(l *matcher.Limits) {
+				l.TombstoneTTL = 10 * time.Minute
+			},
+			want: nil,
+		},
+		{
+			name: "tombstone ttl just above ten minutes",
+			args: func(l *matcher.Limits) {
+				l.TombstoneTTL = 10*time.Minute + time.Nanosecond
+			},
+			want: []string{"TOMBSTONE_TTL: 10m0.000000001s must not be above 10m0s"},
+		},
+		{
+			name: "zero tombstones",
+			args: func(l *matcher.Limits) {
+				l.MaxTombstones = 0
+			},
+			want: []string{"TOMBSTONE_MAX: 0 must be positive"},
+		},
+		{
+			name: "one tombstone",
+			args: func(l *matcher.Limits) {
+				l.MaxTombstones = 1
+			},
+			want: nil,
+		},
+		{
+			name: "five million tombstones",
+			args: func(l *matcher.Limits) {
+				l.MaxTombstones = 5_000_000
+			},
+			want: nil,
+		},
+		{
+			name: "tombstones above five million",
+			args: func(l *matcher.Limits) {
+				l.MaxTombstones = 5_000_001
+			},
+			want: []string{"TOMBSTONE_MAX: 5000001 must not be above 5000000"},
+		},
+		{
+			name: "a tombstone ttl below the pairing ttl inside both ranges",
+			args: func(l *matcher.Limits) {
+				l.TTL = 30 * time.Second
+				l.TombstoneTTL = 20 * time.Second
+			},
+			want: []string{"TOMBSTONE_TTL: 20s must not be below PAIRING_TTL (30s)"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			limits := testLimits()
+			tt.args(&limits)
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(limits.ValidateServed(), matcherEnv)); diff != "" {
+				t.Errorf("leaves mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}

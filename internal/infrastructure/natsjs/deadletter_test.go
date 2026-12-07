@@ -14,9 +14,6 @@ import (
 )
 
 const (
-	deadLetterAge     = 7 * 24 * time.Hour
-	deadLetterBytes   = 1 << 30
-	deadLetterFloor   = 5 * time.Minute
 	shortDedup        = 30 * time.Second
 	longDedup         = 10 * time.Minute
 	deadLetterSubject = "dlq.>"
@@ -25,8 +22,8 @@ const (
 func deadLetterShape(replicas int, duplicates time.Duration) streamShape {
 	return streamShape{
 		Subjects: []string{deadLetterSubject}, Retention: jetstream.LimitsPolicy, Discard: jetstream.DiscardNew,
-		Storage: jetstream.FileStorage, Replicas: replicas, MaxAge: deadLetterAge,
-		MaxMsgSize: record.MaxRecordBytes + natsjs.HeaderBudget, MaxBytes: deadLetterBytes, Duplicates: duplicates,
+		Storage: jetstream.FileStorage, Replicas: replicas, MaxAge: natsjs.DeadLetterMaxAge,
+		MaxMsgSize: record.MaxRecordBytes + natsjs.HeaderBudget, MaxBytes: natsjs.DeadLetterMaxBytes, Duplicates: duplicates,
 		Compression: jetstream.NoCompression, Version: "1",
 	}
 }
@@ -37,7 +34,8 @@ func TestEnsureTopologyCreatesTheDeadLetterQueue(t *testing.T) {
 	ensured(t, cluster, topologyOf(twoPartitions, threeReplicas))
 
 	js := rawJetStream(t, cluster)
-	if diff := cmp.Diff(deadLetterShape(threeReplicas, deadLetterFloor), shapeOf(t, js, natsjs.DeadLetterStream)); diff != "" {
+	want := deadLetterShape(threeReplicas, natsjs.DeadLetterMinDuplicates)
+	if diff := cmp.Diff(want, shapeOf(t, js, natsjs.DeadLetterStream)); diff != "" {
 		t.Errorf("dead letter stream (-want +got):\n%s", diff)
 	}
 	stream, err := js.Stream(t.Context(), natsjs.DeadLetterStream)
@@ -52,8 +50,16 @@ func TestDeadLetterDedupWindowHasAFloor(t *testing.T) {
 		window time.Duration
 		want   time.Duration
 	}{
-		{name: "a journal window below the floor", window: shortDedup, want: deadLetterFloor},
-		{name: "a journal window above it", window: longDedup, want: longDedup},
+		{
+			name:   "a journal window below the floor",
+			window: shortDedup,
+			want:   natsjs.DeadLetterMinDuplicates,
+		},
+		{
+			name:   "a journal window above it",
+			window: longDedup,
+			want:   longDedup,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -89,8 +95,8 @@ func TestAHandShortenedDeadLetterDedupWindowIsPutBack(t *testing.T) {
 		t.Fatalf("EnsureTopology: %v", err)
 	}
 
-	if got := shapeOf(t, js, natsjs.DeadLetterStream).Duplicates; got != deadLetterFloor {
-		t.Errorf("dead letter duplicate window %s after EnsureTopology, want %s back", got, deadLetterFloor)
+	if got := shapeOf(t, js, natsjs.DeadLetterStream).Duplicates; got != natsjs.DeadLetterMinDuplicates {
+		t.Errorf("dead letter duplicate window %s after EnsureTopology, want %s back", got, natsjs.DeadLetterMinDuplicates)
 	}
 }
 

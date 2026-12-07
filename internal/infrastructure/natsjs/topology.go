@@ -46,9 +46,9 @@ const (
 	DeadLetterStream        = "DLQ"
 	deadLetterSubjects      = "dlq.>"
 	deadLetterFormat        = "dlq.p%d"
-	deadLetterMaxAge        = 7 * 24 * time.Hour
+	DeadLetterMaxAge        = 7 * 24 * time.Hour
 	DeadLetterMaxBytes      = 1 << 30
-	deadLetterMinDuplicates = 5 * time.Minute
+	DeadLetterMinDuplicates = 5 * time.Minute
 
 	metaVersion    = "config_version"
 	metaPartitions = "partitions"
@@ -75,36 +75,55 @@ type Topology struct {
 	ConfigVersion        int
 }
 
+type topologyBounds struct {
+	partitions      func(partitions int) error
+	maxBytes        fielderr.Limit[int64]
+	duplicateWindow fielderr.Limit[time.Duration]
+}
+
 func (t Topology) Validate() error {
-	return errors.Join(
-		t.checkPartitions(),
-		ValidateReplicas(t.Replicas),
-		structuralMaxBytes().check(t.MaxBytesPerPartition),
-		structuralDuplicateWindow().check(t.DuplicateWindow),
-		t.checkVersion(),
-		t.checkCompression(),
-	)
+	return t.validate(structuralBounds())
 }
 
 func (t Topology) ValidateServed() error {
+	return t.validate(servedBounds())
+}
+
+func (t Topology) validate(bounds *topologyBounds) error {
 	return errors.Join(
-		t.checkServedPartitions(),
+		bounds.partitions(t.Partitions),
 		ValidateReplicas(t.Replicas),
-		servedMaxBytes().check(t.MaxBytesPerPartition),
-		servedDuplicateWindow().check(t.DuplicateWindow),
+		bounds.maxBytes.Check(t.MaxBytesPerPartition),
+		bounds.duplicateWindow.Check(t.DuplicateWindow),
 		t.checkVersion(),
 		t.checkCompression(),
 	)
 }
 
-func (t Topology) checkServedPartitions() error {
-	if t.Partitions != ServedPartitions {
+func structuralBounds() *topologyBounds {
+	return &topologyBounds{
+		partitions:      checkPartitions,
+		maxBytes:        streamSize(MaxMessageBytes, math.MaxInt64),
+		duplicateWindow: duplicateWindow(time.Nanosecond, math.MaxInt64),
+	}
+}
+
+func servedBounds() *topologyBounds {
+	return &topologyBounds{
+		partitions:      checkServedPartitions,
+		maxBytes:        streamSize(MinServedMaxBytes, MaxServedMaxBytes),
+		duplicateWindow: duplicateWindow(MinServedDuplicateWindow, MaxServedDuplicateWindow),
+	}
+}
+
+func checkServedPartitions(partitions int) error {
+	if partitions != ServedPartitions {
 		return &fielderr.Error{
 			Field: FieldPartitions,
 			Err: fmt.Errorf(
 				"%w: %d partitions, want %d until the processor serves more",
 				ErrInvalidTopology,
-				t.Partitions,
+				partitions,
 				ServedPartitions,
 			),
 		}
@@ -112,11 +131,11 @@ func (t Topology) checkServedPartitions() error {
 	return nil
 }
 
-func (t Topology) checkPartitions() error {
-	if t.Partitions < 1 || t.Partitions > MaxPartitions {
+func checkPartitions(partitions int) error {
+	if partitions < 1 || partitions > MaxPartitions {
 		return &fielderr.Error{
 			Field: FieldPartitions,
-			Err:   fmt.Errorf("%w: %d partitions, want 1..%d", ErrInvalidTopology, t.Partitions, MaxPartitions),
+			Err:   fmt.Errorf("%w: %d partitions, want 1..%d", ErrInvalidTopology, partitions, MaxPartitions),
 		}
 	}
 	return nil
@@ -146,63 +165,23 @@ func (t Topology) checkCompression() error {
 	return nil
 }
 
-type limit[T ~int64] struct {
-	Field  fielderr.Name
-	Low    T
-	High   T
-	Format func(T) string
-}
-
-func (l limit[T]) check(value T) error {
-	if value < l.Low {
-		return l.refuse(value, fielderr.ErrBelow, l.Low)
-	}
-	if value > l.High {
-		return l.refuse(value, fielderr.ErrAbove, l.High)
-	}
-	return nil
-}
-
-func (l limit[T]) refuse(value T, reason error, bound T) error {
-	return &fielderr.Error{
-		Field: l.Field,
-		Err:   fmt.Errorf("%w: %s %w %s", ErrInvalidTopology, l.Format(value), reason, l.Format(bound)),
-	}
-}
-
-func structuralMaxBytes() limit[int64] {
-	return limit[int64]{
+func streamSize(low, high int64) fielderr.Limit[int64] {
+	return fielderr.Limit[int64]{
 		Field:  FieldStreamSize,
-		Low:    MaxMessageBytes,
-		High:   math.MaxInt64,
+		Low:    low,
+		High:   high,
 		Format: size.Format,
+		Kind:   ErrInvalidTopology,
 	}
 }
 
-func servedMaxBytes() limit[int64] {
-	return limit[int64]{
-		Field:  FieldStreamSize,
-		Low:    MinServedMaxBytes,
-		High:   MaxServedMaxBytes,
-		Format: size.Format,
-	}
-}
-
-func structuralDuplicateWindow() limit[time.Duration] {
-	return limit[time.Duration]{
+func duplicateWindow(low, high time.Duration) fielderr.Limit[time.Duration] {
+	return fielderr.Limit[time.Duration]{
 		Field:  FieldDuplicateWindow,
-		Low:    time.Nanosecond,
-		High:   math.MaxInt64,
+		Low:    low,
+		High:   high,
 		Format: time.Duration.String,
-	}
-}
-
-func servedDuplicateWindow() limit[time.Duration] {
-	return limit[time.Duration]{
-		Field:  FieldDuplicateWindow,
-		Low:    MinServedDuplicateWindow,
-		High:   MaxServedDuplicateWindow,
-		Format: time.Duration.String,
+		Kind:   ErrInvalidTopology,
 	}
 }
 
@@ -226,10 +205,10 @@ func (t Topology) deadLetterConfig() jetstream.StreamConfig {
 		Discard:     jetstream.DiscardNew,
 		Storage:     jetstream.FileStorage,
 		Replicas:    t.Replicas,
-		MaxAge:      deadLetterMaxAge,
+		MaxAge:      DeadLetterMaxAge,
 		MaxMsgSize:  payloadNeedBytes,
 		MaxBytes:    DeadLetterMaxBytes,
-		Duplicates:  max(t.DuplicateWindow, deadLetterMinDuplicates),
+		Duplicates:  max(t.DuplicateWindow, DeadLetterMinDuplicates),
 		Compression: jetstream.NoCompression,
 		AllowDirect: false,
 		Metadata: map[string]string{

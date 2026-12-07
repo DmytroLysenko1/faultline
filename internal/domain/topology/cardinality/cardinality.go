@@ -15,7 +15,11 @@ var (
 	ErrOutsideIDSpace = errors.New("must be positive and fit the operation id space")
 )
 
-const FieldMaxPerService fielderr.Name = "cardinality.MaxPerService"
+const (
+	FieldMaxPerService fielderr.Name = "cardinality.MaxPerService"
+
+	MaxServedPerService = 999
+)
 
 type ID int32
 

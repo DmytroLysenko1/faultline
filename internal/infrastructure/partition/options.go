@@ -31,8 +31,17 @@ const (
 
 	provisionEpoch uint64 = 0
 
-	FieldIdleAfter     fielderr.Name = "partition.IdleAfter"
-	FieldCheckpointDir fielderr.Name = "partition.CheckpointDir"
+	FieldIdleAfter          fielderr.Name = "partition.IdleAfter"
+	FieldCheckpointDir      fielderr.Name = "partition.CheckpointDir"
+	FieldFeedMaxBytes       fielderr.Name = "partition.FeedMaxBytes"
+	FieldCheckpointInterval fielderr.Name = "partition.CheckpointInterval"
+
+	MinIdleAfter          = traffic.MinServedEarlyFirePeriod
+	MaxIdleAfter          = 5 * time.Minute
+	MinFeedMaxBytes       = 48 * size.MiB
+	MaxFeedMaxBytes       = 512 * size.MiB
+	MinCheckpointInterval = time.Second
+	MaxCheckpointInterval = time.Minute
 )
 
 type Options struct {
@@ -52,12 +61,23 @@ type Options struct {
 func (cfg *Options) Validate() error {
 	return errors.Join(
 		cfg.Limits.Validate(),
-		validateIdleAfter(cfg.IdleAfter, cfg.Limits.EarlyFirePeriod),
+		ValidateIdleAfter(cfg.IdleAfter, cfg.Limits.EarlyFirePeriod),
+		cfg.ValidateFeedAndCheckpoint(),
 		validateCheckpointDir(cfg.CheckpointDir),
 	)
 }
 
-func validateIdleAfter(idleAfter, earlyFirePeriod time.Duration) error {
+func (cfg *Options) ValidateFeedAndCheckpoint() error {
+	return errors.Join(
+		fielderr.Sizes(FieldFeedMaxBytes, MinFeedMaxBytes, MaxFeedMaxBytes).Check(cfg.FeedMaxBytes),
+		fielderr.Durations(FieldCheckpointInterval, MinCheckpointInterval, MaxCheckpointInterval).Check(cfg.CheckpointInterval),
+	)
+}
+
+func ValidateIdleAfter(idleAfter, earlyFirePeriod time.Duration) error {
+	if err := fielderr.Durations(FieldIdleAfter, MinIdleAfter, MaxIdleAfter).Check(idleAfter); err != nil {
+		return err
+	}
 	if idleAfter >= earlyFirePeriod {
 		return nil
 	}

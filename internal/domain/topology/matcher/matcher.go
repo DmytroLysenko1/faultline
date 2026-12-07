@@ -1,8 +1,10 @@
 package matcher
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/eventtime"
@@ -32,8 +34,54 @@ type Limits struct {
 	MaxTombstones int
 }
 
+const (
+	MinServedTTL          = time.Second
+	MaxServedTTL          = 5 * time.Minute
+	MaxServedPending      = 1_000_000
+	MinServedTombstoneTTL = time.Second
+	MaxServedTombstoneTTL = 10 * time.Minute
+)
+
+type bounds struct {
+	ttl           fielderr.Limit[time.Duration]
+	maxPending    fielderr.Limit[int]
+	tombstoneTTL  fielderr.Limit[time.Duration]
+	maxTombstones fielderr.Limit[int]
+}
+
+func structuralBounds() *bounds {
+	return &bounds{
+		ttl:           fielderr.Durations(FieldTTL, math.MinInt64, math.MaxInt64),
+		maxPending:    fielderr.Counts(FieldMaxPending, math.MinInt, math.MaxInt),
+		tombstoneTTL:  fielderr.Durations(FieldTombstoneTTL, math.MinInt64, math.MaxInt64),
+		maxTombstones: fielderr.Counts(tombstone.FieldMaxTombstones, math.MinInt, math.MaxInt),
+	}
+}
+
+func servedBounds() *bounds {
+	return &bounds{
+		ttl:           fielderr.Durations(FieldTTL, MinServedTTL, MaxServedTTL),
+		maxPending:    fielderr.Counts(FieldMaxPending, math.MinInt, MaxServedPending),
+		tombstoneTTL:  fielderr.Durations(FieldTombstoneTTL, MinServedTombstoneTTL, MaxServedTombstoneTTL),
+		maxTombstones: fielderr.Counts(tombstone.FieldMaxTombstones, math.MinInt, tombstone.MaxServedTombstones),
+	}
+}
+
 func (l Limits) Validate() error {
-	return errors.Join(l.checkTTL(), l.checkMaxPending(), l.checkTombstoneTTL(), tombstone.ValidateLimit(l.MaxTombstones))
+	return l.validate(structuralBounds())
+}
+
+func (l Limits) ValidateServed() error {
+	return l.validate(servedBounds())
+}
+
+func (l Limits) validate(limits *bounds) error {
+	return errors.Join(
+		cmp.Or(l.checkTTL(), limits.ttl.Check(l.TTL)),
+		cmp.Or(l.checkMaxPending(), limits.maxPending.Check(l.MaxPending)),
+		cmp.Or(limits.tombstoneTTL.Check(l.TombstoneTTL), l.checkTombstoneTTL()),
+		cmp.Or(tombstone.ValidateLimit(l.MaxTombstones), limits.maxTombstones.Check(l.MaxTombstones)),
+	)
 }
 
 func (l Limits) checkTTL() error {

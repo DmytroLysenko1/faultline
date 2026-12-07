@@ -12,6 +12,7 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 )
 
 const (
@@ -96,9 +97,14 @@ func TestCheckConfigTable(t *testing.T) {
 			want:   want{BlocksReading: []string{"MaxMsgs"}, Drifted: true},
 		},
 		{
-			name:   "an age limit hides grants",
-			change: func(c *jetstream.StreamConfig) { c.MaxAge = time.Hour },
-			want:   want{BlocksReading: []string{"MaxAge"}, Drifted: true},
+			name: "an age limit hides grants",
+			change: func(c *jetstream.StreamConfig) {
+				c.MaxAge = natsjstest.DriftedMaxAge
+			},
+			want: want{
+				BlocksReading: []string{"MaxAge"},
+				Drifted:       true,
+			},
 		},
 		{
 			name:   "interest retention hides grants",

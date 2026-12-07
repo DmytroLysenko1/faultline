@@ -666,15 +666,15 @@ linters:
         linters:
           - forbidigo
         text: only cmd/faultline/provision.go runs the provision
-      - path: ^cmd/faultline/(env|config|natsconfig)\.go$
+      - path: ^cmd/faultline/(config|natsconfig)\.go$
         linters:
           - forbidigo
-        source: '^\s*(default|min|max)[A-Z]\w*\s+='
+        source: '^\s*default[A-Z]\w*\s+='
         text: "thin cmd:"
       - path: ^cmd/faultline/processor\.go$
         linters:
           - forbidigo
-        source: '^\s*FeedMaxBytes: reader\.size\(envFeedMaxBytes, defaultFeedMaxBytes, minFeedMaxBytes, maxFeedMaxBytes\),$'
+        source: '^\s*FeedMaxBytes: +reader\.rawSize\(envFeedMaxBytes, defaultFeedMaxBytes\),$'
         text: "thin cmd: sizing and thresholds"
       - path: ^cmd/faultline/processor\.go$
         linters:
@@ -684,7 +684,7 @@ linters:
       - path: ^cmd/faultline/config\.go$
         linters:
           - forbidigo
-        text: "`graphservice\\.(Field|Validate)ResponseBudget` forbidden because \"thin cmd:"
+        text: "`(graphservice\\.(Field|ValidateServed)ResponseBudget|partition\\.FieldFeedMaxBytes)` forbidden because \"thin cmd:"
       - path-except: ^cmd/faultline/[^/]+\.go$
         linters:
           - forbidigo

@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
 
@@ -28,8 +29,9 @@ const (
 	helmUpgradeEvent  = "helm upgrade"
 	sleepEventPrefix  = "sleep "
 	stateFileMode     = 0o600
-	fatalInitCause    = "faultline tokens: prove NATS auth: publish: the NATS server admits a client without this identity"
 )
+
+var fatalInitCause = "faultline tokens: " + natsjs.ErrAuthUnproven.Error() + ": publish: " + natsjs.ErrAnonymousAdmitted.Error()
 
 var rotationStubs = []string{
 	"kubectl",

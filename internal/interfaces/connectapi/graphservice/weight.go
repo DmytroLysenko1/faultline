@@ -6,6 +6,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
 const FieldResponseBudget fielderr.Name = "graphservice.ResponseBudget"
@@ -38,6 +39,15 @@ func ResponseWeight(nodes, edges int) int64 {
 	view := int64(nodes)*nodeViewBytes + int64(edges)*edgeViewBytes
 	return view + ResponseTreeBytes(nodes, edges) +
 		ResponseBytes(nodes, edges)*marshalPeakNumerator/marshalPeakDenominator
+}
+
+const (
+	MinServedResponseBudget = size.MiB
+	MaxServedResponseBudget = size.GiB
+)
+
+func ValidateServedResponseBudget(budget int64) error {
+	return fielderr.Sizes(FieldResponseBudget, MinServedResponseBudget, MaxServedResponseBudget).Check(budget)
 }
 
 func ValidateResponseBudget(budget int64, maxNodes, maxEdges int) error {

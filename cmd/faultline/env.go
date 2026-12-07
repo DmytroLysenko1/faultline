@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strconv"
 	"strings"
 	"time"
 
@@ -23,7 +22,6 @@ const (
 var (
 	errEmpty        = errors.New("empty value, unset the variable to use the default")
 	errInvalid      = errors.New("invalid")
-	errOutOfRange   = errors.New("out of range")
 	errSameAddress  = errors.New("must differ from")
 	errAddress      = errors.New("invalid address")
 	errUnknownLevel = errors.New("unknown log level")
@@ -87,10 +85,6 @@ func (r *envReader) value(name string) (string, bool) {
 	return raw, set
 }
 
-func (r *envReader) size(name string, fallback, low, high int64) int64 {
-	return within(r, name, r.rawSize(name, fallback), fallback, low, high, size.Format)
-}
-
 func (r *envReader) rawSize(name string, fallback int64) int64 {
 	raw, set := r.value(name)
 	if !set {
@@ -104,14 +98,6 @@ func (r *envReader) rawSize(name string, fallback int64) int64 {
 	return parsed
 }
 
-func (r *envReader) count(name string, fallback, high int64) int {
-	return r.countWithin(name, fallback, minCount, high)
-}
-
-func (r *envReader) countWithin(name string, fallback, low, high int64) int {
-	return int(within(r, name, int64(r.rawCount(name, fallback)), fallback, low, high, formatCount))
-}
-
 func (r *envReader) rawCount(name string, fallback int64) int {
 	raw, set := r.value(name)
 	if !set {
@@ -123,10 +109,6 @@ func (r *envReader) rawCount(name string, fallback int64) int {
 		return int(fallback)
 	}
 	return int(parsed)
-}
-
-func (r *envReader) duration(name string, fallback, low, high time.Duration) time.Duration {
-	return within(r, name, r.rawDuration(name, fallback), fallback, low, high, time.Duration.String)
 }
 
 func (r *envReader) rawDuration(name string, fallback time.Duration) time.Duration {
@@ -250,18 +232,6 @@ func (r *envReader) distinct(name, value, otherName, other string) {
 		return
 	}
 	r.fail(name, fmt.Errorf("%q %w %s", value, errSameAddress, otherName))
-}
-
-func within[T ~int64](r *envReader, name string, value, fallback, low, high T, format func(T) string) T {
-	if value < low || value > high {
-		r.fail(name, fmt.Errorf("%s %w, want %s … %s", format(value), errOutOfRange, format(low), format(high)))
-		return fallback
-	}
-	return value
-}
-
-func formatCount(value int64) string {
-	return strconv.FormatInt(value, 10)
 }
 
 func levels() map[string]slog.Level {

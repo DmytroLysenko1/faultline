@@ -79,3 +79,39 @@ func TestTopologyLimitsReportTheRulesOfEveryOwner(t *testing.T) {
 		})
 	}
 }
+
+func TestServedTopologyLimitsReportTheServedRangeOfEveryOwner(t *testing.T) {
+	tests := []struct {
+		name string
+		args func(*topology.Limits)
+		want []string
+	}{
+		{
+			name: "valid",
+			args: func(*topology.Limits) {},
+			want: nil,
+		},
+		{
+			name: "one range of each owner at once",
+			args: func(l *topology.Limits) {
+				l.PairingTTL = 6 * time.Minute
+				l.TombstoneTTL = 10 * time.Minute
+				l.Windows.Size = 10 * time.Minute
+			},
+			want: []string{
+				"PAIRING_TTL: 6m0s must not be above 5m0s",
+				"WINDOW_SIZE: 10m0s must not be above 5m0s",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			limits := builderLimits()
+			limits.SketchEntries = sketch.MinServedEntries
+			tt.args(limits)
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(limits.ValidateServed(), topologyEnv)); diff != "" {
+				t.Errorf("leaves mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}

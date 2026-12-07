@@ -69,6 +69,10 @@ func (l *Limits) Validate() error {
 	return errors.Join(l.matcherLimits().Validate(), l.trafficLimits().Validate())
 }
 
+func (l *Limits) ValidateServed() error {
+	return errors.Join(l.matcherLimits().ValidateServed(), l.trafficLimits().ValidateServed())
+}
+
 func (l *Limits) matcherLimits() matcher.Limits {
 	return matcher.Limits{
 		TTL:           l.PairingTTL,
