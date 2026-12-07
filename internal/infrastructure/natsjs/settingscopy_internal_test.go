@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
@@ -19,7 +20,7 @@ func TestSettingsKeepTheURLsTheyWereBuiltWith(t *testing.T) {
 	urls := []string{firstURL}
 	settings, err := NewConnSettings(&ConnOptions{
 		Name:           "settings-copy",
-		CredsFile:      "settings-copy.creds",
+		CredsFile:      natsjstest.WriteCreds(t),
 		Clock:          wallclock.System{},
 		ConnectTimeout: copyConnectFor,
 		URLs:           urls,

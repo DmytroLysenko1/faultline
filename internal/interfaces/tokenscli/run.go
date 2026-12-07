@@ -101,7 +101,8 @@ func ActionNames() string {
 
 func Run(ctx context.Context, request *Request, config *Config) (rolestack.ExitCode, error) {
 	if request.action.run == nil {
-		return rolestack.RefusalCode(errUsage), errUsage
+		refused := errUsage()
+		return rolestack.RefusalCode(refused), refused
 	}
 	out, err := openOutput(request.File, config)
 	if err != nil {

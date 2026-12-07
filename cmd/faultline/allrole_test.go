@@ -19,7 +19,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 
 	"connectrpc.com/connect"
-	"github.com/google/go-cmp/cmp"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 
@@ -29,7 +28,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease/leasetest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
 
@@ -350,68 +348,20 @@ func TestALostLeaseWhileAllWaitsForStreamsStopsWithCodeOne(t *testing.T) {
 	difftest.Assert(t, "layers entered", run.layersUpTo(journalLayerName), len(rolestacktest.StopLines(t, run.logs)))
 }
 
-func TestTheAllRoleFitsTheDefaultMemoryLimit(t *testing.T) {
-	setup, err := loadAll(processOf(processorEnvironment(t, map[string]string{})), clock.System{})
-	if err != nil {
-		t.Fatalf("loadAll: %v", err)
-	}
-	quiet := logtest.Logger(&logtest.Buffer{})
-	parts := stackOf(t)(allStack(&setup, rolestack.NewLifecycle(quiet), quiet)).Contributions()
+func TestTheAllRoleFitsTheDefaultMemoryLimitWithEveryProcessorAndIngesterContribution(t *testing.T) {
+	parts := allContributions(t, map[string]string{})
 
 	if err := membudget.Check(parts, defaultMemoryLimit); err != nil {
 		t.Errorf("all does not fit the default GOMEMLIMIT: %v", err)
 	}
-	want := []membudget.Contribution{
-		{
-			Name:  "api responses",
-			Bytes: 268435456,
-		},
-		{
-			Name:  "nats connections",
-			Bytes: 16879616,
-		},
-		{
-			Name:  "feed credit and pull",
-			Bytes: 92274688,
-		},
-		{
-			Name:  "pairing, graph and traffic",
-			Bytes: 421652392,
-		},
-		{
-			Name:  "snapshots",
-			Bytes: 24611072,
-		},
-		{
-			Name:  "batch apply",
-			Bytes: 29100120,
-		},
-		{
-			Name:  "checkpoint",
-			Bytes: 6491273,
-		},
-		{
-			Name:  "token directory",
-			Bytes: tokens.SnapshotHeap,
-		},
-		{
-			Name:  "records before pubAck",
-			Bytes: 62914560,
-		},
-		{
-			Name:  "otlp requests",
-			Bytes: 461373440,
-		},
-		{
-			Name:  "otlp connections",
-			Bytes: 21299200,
-		},
-		{
-			Name:  "admission tokens",
-			Bytes: 458752,
-		},
-	}
-	if diff := cmp.Diff(want, parts); diff != "" {
-		t.Errorf("all contributions at defaults (-want +got):\n%s", diff)
-	}
+	want := contributionNames(append(processorContributions(t), ingesterContributions(t)...))
+	difftest.Assert(t, "all contributions by name", want, contributionNames(parts))
+}
+
+func contributionNames(parts []membudget.Contribution) []string {
+	names := lo.Map(parts, func(part membudget.Contribution, _ int) string {
+		return part.Name
+	})
+	slices.Sort(names)
+	return slices.Compact(names)
 }

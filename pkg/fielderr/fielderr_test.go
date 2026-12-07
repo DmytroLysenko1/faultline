@@ -398,6 +398,24 @@ func TestARefusalReadsAsItsCauseAndCarriesTheConfigMark(t *testing.T) {
 	}
 }
 
+func TestAUsageRefusalReadsAsItsTextAndMatchesTheSameText(t *testing.T) {
+	const usage = "usage: tool <action>"
+
+	refusal := fielderr.Refused(fielderr.UsageError(usage))
+
+	difftest.Assert(t, "line, same text, other text, config mark", []any{
+		[]string{usage},
+		true,
+		false,
+		true,
+	}, []any{
+		fielderrtest.Render(refusal),
+		errors.Is(refusal, fielderr.UsageError(usage)),
+		errors.Is(refusal, fielderr.UsageError(usage+" ")),
+		errors.Is(refusal, fielderr.ErrConfig),
+	})
+}
+
 func TestWithinAddsTheKindToEveryFieldRefusalAndKeepsItsOwn(t *testing.T) {
 	errOuter := errors.New("invalid outer options")
 	pairing := &fielderr.Error{
@@ -419,19 +437,16 @@ func TestWithinAddsTheKindToEveryFieldRefusalAndKeepsItsOwn(t *testing.T) {
 	if diff := cmp.Diff(want, fielderrtest.Render(err)); diff != "" {
 		t.Errorf("refusals (-want +got):\n%s", diff)
 	}
-	nodes := fielderr.Nodes(err)
+	leaves := fielderr.Leaves(err)
 	marks := [][]bool{
-		{errors.Is(nodes[0], errOuter), errors.Is(nodes[0], errKind), errors.Is(nodes[0], fielderr.ErrConfig)},
-		{errors.Is(nodes[1], errOuter), errors.Is(nodes[1], errKind), errors.Is(nodes[1], fielderr.ErrConfig)},
+		{errors.Is(leaves[0].Kind, errOuter), errors.Is(leaves[0].Kind, errKind), errors.Is(leaves[0], fielderr.ErrConfig)},
+		{errors.Is(leaves[1].Kind, errOuter), errors.Is(leaves[1].Kind, errKind), errors.Is(leaves[1], fielderr.ErrConfig)},
 	}
 	wantMarks := [][]bool{
 		{true, true, true},
 		{true, false, true},
 	}
-	difftest.Assert(t, "outer kind, own kind and config mark of each node", wantMarks, marks)
-	if diff := cmp.Diff("wrapped: owner.Tombstone: rule broken", nodes[1].Error()); diff != "" {
-		t.Errorf("wrapper text (-want +got):\n%s", diff)
-	}
+	difftest.Assert(t, "outer kind, own kind and config mark of each refusal", wantMarks, marks)
 	if errors.Is(pairing, errOuter) || errors.Is(tombstone, errOuter) {
 		t.Errorf("Within changed the caller's errors: %v, %v", pairing.Kind, tombstone.Kind)
 	}
@@ -512,6 +527,15 @@ func TestAReportPrintsOneLinePerFieldAndSkipsARefusalWhoseInputsAlreadyFailed(t 
 			want: []string{"renamed.Pairing: rule broken"},
 		},
 		{
+			name: "a refusal that suggests setting a field that failed",
+			args: errors.Join(failedPairing, &fielderr.Error{
+				Field:      fieldTombstone,
+				Err:        errRule,
+				SetInstead: []fielderr.Name{fieldCAFile, fieldPairing},
+			}),
+			want: []string{"renamed.Pairing: rule broken"},
+		},
+		{
 			name: "an unmarked error under a field name counts as its failure",
 			args: errors.Join(&fielderr.UnmarkedError{
 				Field: fieldPairing,
@@ -530,11 +554,12 @@ func TestAReportPrintsOneLinePerFieldAndSkipsARefusalWhoseInputsAlreadyFailed(t 
 				Bound: fielderr.Bound{
 					Field: fieldCAFile,
 				},
-				Inputs: []fielderr.Name{fieldCertFile},
+				SetInstead: []fielderr.Name{fieldCertFile},
+				Inputs:     []fielderr.Name{fieldCertFile},
 			}, errRule, errKind),
 			want: []string{
 				"renamed.Pairing: rule broken",
-				"renamed.Tombstone: rule broken renamed.CAFile",
+				"renamed.Tombstone: rule broken renamed.CAFile set renamed.CertFile",
 				"rule broken",
 				"invalid owner",
 			},

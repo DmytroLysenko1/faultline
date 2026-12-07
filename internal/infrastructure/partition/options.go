@@ -64,7 +64,7 @@ func (cfg *Options) Validate() error {
 		cfg.Limits.Validate(),
 		validateIdleAfter(cfg.IdleAfter, cfg.Limits.EarlyFirePeriod),
 		cfg.validateFeedAndCheckpoint(),
-		validateCheckpointDir(cfg.CheckpointDir),
+		validateCheckpointDir(cfg.CheckpointDir, checkpoint.ProbeDir),
 	)
 }
 
@@ -91,14 +91,16 @@ func validateIdleAfter(idleAfter, earlyFirePeriod time.Duration) error {
 	}
 }
 
-func validateCheckpointDir(dir string) error {
+type probeFunc func(dir string) error
+
+func validateCheckpointDir(dir string, probe probeFunc) error {
 	if dir == "" {
 		return &fielderr.Error{
 			Field: FieldCheckpointDir,
 			Err:   fielderr.ErrRequired,
 		}
 	}
-	if err := checkpoint.ProbeDir(dir); err != nil {
+	if err := probe(dir); err != nil {
 		return regularfile.FieldRefusal(FieldCheckpointDir, err)
 	}
 	return nil

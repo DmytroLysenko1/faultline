@@ -2,9 +2,13 @@ package main
 
 import (
 	"crypto/x509"
+	"path/filepath"
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
+	"github.com/DmytroLysenko1/faultline/pkg/keypair"
 	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
 )
 
@@ -13,9 +17,23 @@ const (
 	natsClientName = "ingester"
 	notLoopback    = "is not a loopback IP literal and needs TLS, set OTLP_TLS_CERT_FILE and OTLP_TLS_KEY_FILE"
 	anyAddress     = "0.0.0.0:4317"
-	unreadablePair = "OTLP_TLS_CERT_FILE: invalid key pair: tls: failed to find any PEM data in certificate input"
-	unreadableNATS = "NATS_TLS_CERT_FILE: invalid key pair: tls: failed to find any PEM data in certificate input"
+	missingPEM     = "missing.pem"
 )
+
+func pairRefusal(t *testing.T, certEnv, keyEnv string, pair tlsPair) string {
+	t.Helper()
+	_, err := keypair.Load(keypair.Files{
+		CertField: fielderr.Name(certEnv),
+		KeyField:  fielderr.Name(keyEnv),
+		CertFile:  pair.CertFile,
+		KeyFile:   pair.KeyFile,
+	})
+	lines := fielderrtest.Render(err)
+	if len(lines) != 1 {
+		t.Fatalf("keypair.Load refused %q, want exactly one line", lines)
+	}
+	return lines[0]
+}
 
 func issuedOTLPPair(t *testing.T) tlsPair {
 	t.Helper()
@@ -35,6 +53,21 @@ func TestANonLoopbackOTLPAddressWithoutTLSExitsWithTwo(t *testing.T) {
 			assertRefusedWithTheLine(t, command, values, `OTLP_GRPC_ADDR: "0.0.0.0:4317" `+notLoopback)
 		})
 	}
+}
+
+func TestAMissingOTLPPairBesideANonLoopbackAddressPrintsOnlyThePairLine(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), missingPEM)
+	pair := tlsPair{
+		CertFile: missing,
+		KeyFile:  missing,
+	}
+	values := processorEnvironment(t, map[string]string{
+		envOTLPAddr:        anyAddress,
+		envOTLPTLSCertFile: pair.CertFile,
+		envOTLPTLSKeyFile:  pair.KeyFile,
+	})
+
+	assertRefusedWithTheLine(t, commandIngester, values, pairRefusal(t, envOTLPTLSCertFile, envOTLPTLSKeyFile, pair))
 }
 
 func TestALoopbackLiteralOrATLSPairListensWithoutRefusal(t *testing.T) {
@@ -140,6 +173,10 @@ func TestHalfATLSPairExitsWithTwo(t *testing.T) {
 
 func TestAnUnreadableTLSPairExitsWithTwo(t *testing.T) {
 	garbage := tlstest.GarbagePEM(t)
+	garbagePair := tlsPair{
+		CertFile: garbage,
+		KeyFile:  garbage,
+	}
 	tests := []struct {
 		name string
 		args map[string]string
@@ -151,7 +188,7 @@ func TestAnUnreadableTLSPairExitsWithTwo(t *testing.T) {
 				envOTLPTLSCertFile: garbage,
 				envOTLPTLSKeyFile:  garbage,
 			},
-			want: unreadablePair,
+			want: pairRefusal(t, envOTLPTLSCertFile, envOTLPTLSKeyFile, garbagePair),
 		},
 		{
 			name: "nats",
@@ -159,7 +196,7 @@ func TestAnUnreadableTLSPairExitsWithTwo(t *testing.T) {
 				envNATSTLSCertFile: garbage,
 				envNATSTLSKeyFile:  garbage,
 			},
-			want: unreadableNATS,
+			want: pairRefusal(t, envNATSTLSCertFile, envNATSTLSKeyFile, garbagePair),
 		},
 	}
 	for _, tt := range tests {

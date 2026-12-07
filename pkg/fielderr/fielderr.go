@@ -2,6 +2,7 @@ package fielderr
 
 import (
 	"errors"
+	"slices"
 	"strings"
 )
 
@@ -46,6 +47,10 @@ func (e *Error) Error() string {
 
 func (e *Error) leaf() *Error {
 	return e
+}
+
+func (e *Error) inputs() []Name {
+	return slices.Concat([]Name{e.Bound.Field}, e.SetInstead, e.Inputs)
 }
 
 func (e *Error) Unwrap() []error {
@@ -149,6 +154,12 @@ func Leaves(err error) []*Error {
 	return leaves
 }
 
+type UsageError string
+
+func (u UsageError) Error() string {
+	return string(u)
+}
+
 func Refused(err error) error {
 	if err == nil {
 		return nil
@@ -168,30 +179,13 @@ func Within(err error, kind error) error {
 }
 
 func withKind(node error, kind error) error {
-	if _, ok := refusalAt(node); !ok {
+	refusal, ok := refusalAt(node)
+	if !ok {
 		return node
 	}
-	return &kinded{
-		err:  node,
-		kind: kind,
-	}
-}
-
-type kinded struct {
-	err  error
-	kind error
-}
-
-func (k *kinded) Error() string {
-	return k.err.Error()
-}
-
-func (k *kinded) Unwrap() error {
-	return k.err
-}
-
-func (k *kinded) Is(target error) bool {
-	return errors.Is(k.kind, target)
+	kinded := *refusal
+	kinded.Kind = errors.Join(refusal.Kind, kind)
+	return &kinded
 }
 
 func refusalAt(node error) (*Error, bool) {

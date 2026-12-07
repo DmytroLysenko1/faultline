@@ -39,7 +39,7 @@ func (r *Report) Add(err error) {
 func (r *Report) addNode(node error) {
 	leaf := leafOf(node)
 	name := r.Rename(leaf.Field)
-	if r.Failed[name] || r.anyFailed(leaf.Bound.Field) || r.anyFailed(leaf.Inputs...) {
+	if r.Failed[name] || r.anyFailed(leaf.inputs()...) {
 		return
 	}
 	if name != "" {

@@ -27,6 +27,8 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
+	"github.com/DmytroLysenko1/faultline/pkg/regularfile"
+	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
 	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
 	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
 )
@@ -36,8 +38,8 @@ const (
 	testHostname  = "ingester-7f9c.faultline.svc"
 	secretMarker  = "hunter2"
 	userinfoURL   = "nats://faultline:" + secretMarker + "@127.0.0.1:4222"
+	remoteNATSURL = "nats://10.0.0.1:4222"
 	credsFileName = "faultline.creds"
-	credsFileMode = 0o600
 )
 
 var errTestNoHostname = errors.New("no hostname")
@@ -72,10 +74,7 @@ func TestLoadNATSDefaults(t *testing.T) {
 }
 
 func TestLoadNATSTakesEveryURLAndFile(t *testing.T) {
-	creds := filepath.Join(t.TempDir(), credsFileName)
-	if err := os.WriteFile(creds, []byte("creds"), credsFileMode); err != nil {
-		t.Fatalf("write creds: %v", err)
-	}
+	creds := regularfiletest.Write(t, credsFileName, []byte("creds"))
 	lookup := environment(map[string]string{
 		envNATSURL:            "nats://nats-0:4222, tls://nats-1.nats:4222",
 		envNATSCredsFile:      creds,
@@ -140,8 +139,7 @@ func TestLoadNATSRefusesWhatItCannotDial(t *testing.T) {
 				envNATSURL:       testNATSURL,
 				envNATSCredsFile: "/nonexistent/faultline.creds",
 			},
-			want: "NATS_CREDS_FILE: /nonexistent/faultline.creds: " +
-				"stat /nonexistent/faultline.creds: no such file or directory",
+			want:    "NATS_CREDS_FILE: " + regularfile.Check("/nonexistent/faultline.creds").Error(),
 			wantErr: os.ErrNotExist,
 		},
 		{
@@ -555,7 +553,7 @@ func TestEveryCommandExitsTwoWithoutANATSIdentity(t *testing.T) {
 				t.Fatalf("loadNATS = %v, want %v before realMain starts a stack", err, natsjs.ErrNoIdentity)
 			}
 			var stderr bytes.Buffer
-			stdout := capturedStdout(t)
+			stdout := regularfiletest.Open(t)
 
 			code := realMain(&process{
 				Args:           tt.args,
@@ -588,7 +586,10 @@ func TestAMissingClientCertificateBesideAValidKeyPrintsOnlyTheCertificateLine(t 
 		envNATSTLSKeyFile:  client.KeyFile,
 	})
 
-	want := "NATS_TLS_CERT_FILE: " + missing + ": stat " + missing + ": no such file or directory"
+	want := pairRefusal(t, envNATSTLSCertFile, envNATSTLSKeyFile, tlsPair{
+		CertFile: missing,
+		KeyFile:  client.KeyFile,
+	})
 	assertRefusedWithTheLine(t, commandProcessor, values, want)
 }
 
@@ -701,6 +702,8 @@ func TestEveryRoleRequiresBothPrefixes(t *testing.T) {
 
 func TestTheIngesterExitsWithTwoOnAnIdentityItsOwnersRefuse(t *testing.T) {
 	directory := t.TempDir()
+	missingCA := filepath.Join(directory, "ca.pem")
+	missingCreds := filepath.Join(directory, "role.creds")
 	tests := []struct {
 		name string
 		args map[string]string
@@ -711,7 +714,23 @@ func TestTheIngesterExitsWithTwoOnAnIdentityItsOwnersRefuse(t *testing.T) {
 			args: map[string]string{
 				envNATSCredsFile: directory,
 			},
-			want: "NATS_CREDS_FILE: " + directory + ": not a regular file (d---------)",
+			want: "NATS_CREDS_FILE: " + regularfile.Check(directory).Error(),
+		},
+		{
+			name: "a missing CA file beside a plaintext url off loopback names only the CA file",
+			args: map[string]string{
+				envNATSTLSCAFile: missingCA,
+				envNATSURL:       remoteNATSURL,
+			},
+			want: "NATS_TLS_CA_FILE: " + regularfile.Check(missingCA).Error(),
+		},
+		{
+			name: "a missing creds file beside credentials in the url names only the creds file",
+			args: map[string]string{
+				envNATSCredsFile: missingCreds,
+				envNATSURL:       userinfoURL,
+			},
+			want: "NATS_CREDS_FILE: " + regularfile.Check(missingCreds).Error(),
 		},
 		{
 			name: "an inbox prefix outside _INBOX",
@@ -737,6 +756,16 @@ func TestTheIngesterExitsWithTwoOnAnIdentityItsOwnersRefuse(t *testing.T) {
 			assertRefusedWithTheLine(t, commandIngester, values, tt.want)
 		})
 	}
+}
+
+func TestAKeyWithoutItsCertificateOrCredsPrintsOnlyTheCertificateLine(t *testing.T) {
+	values := withIdentity(t, map[string]string{
+		envNATSURL: testNATSURL,
+	}, rights.IngesterName)
+	delete(values, envNATSCredsFile)
+	values[envNATSTLSKeyFile] = tlstest.NewAuthority(t).Issue(t, natsClientName, x509.ExtKeyUsageClientAuth).KeyFile
+
+	assertRefusedWithTheLine(t, commandIngester, values, "NATS_TLS_CERT_FILE: required with NATS_TLS_KEY_FILE")
 }
 
 type refusalOutcome struct {

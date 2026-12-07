@@ -11,6 +11,8 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
 )
 
 const (
@@ -60,15 +62,7 @@ type parsed struct {
 
 func stdoutFile(t *testing.T, mode fs.FileMode) *os.File {
 	t.Helper()
-	file, err := os.CreateTemp(t.TempDir(), "stdout")
-	if err != nil {
-		t.Fatalf("CreateTemp: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := file.Close(); err != nil {
-			t.Errorf("close stdout: %v", err)
-		}
-	})
+	file := regularfiletest.Open(t)
 	if err := file.Chmod(mode); err != nil {
 		t.Fatalf("Chmod: %v", err)
 	}
@@ -99,7 +93,7 @@ func parseEnv(t *testing.T, args *parseArgs) *Env {
 
 func stdoutMode(mode fs.FileMode) fs.FileMode {
 	if mode == 0 {
-		return ownerOnly
+		return regularfiletest.FileMode
 	}
 	return mode
 }
@@ -185,7 +179,7 @@ func TestParseReadsEachActionAndRefusesWhatItCannotRun(t *testing.T) {
 				Dials:   true,
 				Refusal: wantUsage,
 			},
-			wantErr: errUsage,
+			wantErr: fielderr.UsageError(usage()),
 		},
 		{
 			name: "init with an argument still reads the replicas",
@@ -197,7 +191,7 @@ func TestParseReadsEachActionAndRefusesWhatItCannotRun(t *testing.T) {
 				Dials:    true,
 				Refusal:  wantUsage,
 			},
-			wantErr: errUsage,
+			wantErr: fielderr.UsageError(usage()),
 		},
 		{
 			name: "revoke without an id",
@@ -208,7 +202,7 @@ func TestParseReadsEachActionAndRefusesWhatItCannotRun(t *testing.T) {
 				Dials:   true,
 				Refusal: wantUsage,
 			},
-			wantErr: errUsage,
+			wantErr: fielderr.UsageError(usage()),
 		},
 		{
 			name: "revoke of a malformed id",
@@ -230,7 +224,7 @@ func TestParseReadsEachActionAndRefusesWhatItCannotRun(t *testing.T) {
 				Dials:   true,
 				Refusal: unknownFlag,
 			},
-			wantErr: errUsage,
+			wantErr: fielderr.UsageError(usage()),
 		},
 		{
 			name: "issue with a stray argument",
@@ -241,7 +235,7 @@ func TestParseReadsEachActionAndRefusesWhatItCannotRun(t *testing.T) {
 				Dials:   true,
 				Refusal: wantUsage,
 			},
-			wantErr: errUsage,
+			wantErr: fielderr.UsageError(usage()),
 		},
 		{
 			name: "issue for an invalid tenant",
@@ -385,7 +379,7 @@ func TestEveryRefusalOfTheCommandLineIsAConfigRefusal(t *testing.T) {
 			args: parseArgs{
 				Command: []string{"rotate"},
 			},
-			wantErr: errUsage,
+			wantErr: fielderr.UsageError(usage()),
 		},
 		{
 			name: "two outputs",

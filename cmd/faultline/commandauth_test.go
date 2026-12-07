@@ -16,6 +16,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
 	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
 )
 
@@ -102,7 +103,7 @@ func provisionReport(t *testing.T, values map[string]string, event string) comma
 func tokensReported(args ...string) func(*testing.T, map[string]string) commandOutcome {
 	return func(t *testing.T, values map[string]string) commandOutcome {
 		t.Helper()
-		run := tokensWith(t, values, capturedStdout(t), args...)
+		run := tokensWith(t, values, regularfiletest.Open(t), args...)
 		return commandOutcome{
 			Code:    run.Code,
 			Reports: failureReports(run.Stderr),

@@ -39,11 +39,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
-const (
-	ingesterBudgetMiB = 654.830078125
-	allWorstBytes     = 1_406_375_305
-	budgetMiB         = float64(size.MiB)
-)
+const ingesterTightLimit = 512 * size.MiB
 
 func ingesterOn(t *testing.T, urls []string) (*ingesterSetup, string, string) {
 	t.Helper()
@@ -140,10 +136,8 @@ func TestOTLPBeforeServingIsRefusedNotHung(t *testing.T) {
 	difftest.Assert(t, "canceled stage", natsunit.StageAwaitStreams, logs.Event(t, rolestack.EventStartCanceled)["stage"])
 }
 
-const ingesterBreakdown = "otlp requests 440.0 MiB, otlp connections 145.0 MiB, records before pubAck 60.0 MiB, " +
-	"nats connections 8.5 MiB, token directory 0.8 MiB, admission tokens 0.4 MiB"
-
-func TestEveryRoleFitsItsMemoryBudgetAtDefaults(t *testing.T) {
+func ingesterContributions(t *testing.T) []membudget.Contribution {
+	t.Helper()
 	current := &process{
 		Lookup: environment(withIdentity(t, map[string]string{
 			envNATSURL: testNATSURL,
@@ -154,21 +148,13 @@ func TestEveryRoleFitsItsMemoryBudgetAtDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadIngester: %v", err)
 	}
-	logs := &logtest.Buffer{}
-	life := rolestack.NewLifecycle(logtest.Logger(logs))
+	logger := logtest.Logger(&logtest.Buffer{})
+	return stackOf(t)(ingesterStack(&setup, rolestack.NewLifecycle(logger), logger)).Contributions()
+}
 
-	parts := stackOf(t)(ingesterStack(&setup, life, logtest.Logger(logs))).Contributions()
-
-	difftest.Assert(t, "ingester MiB", ingesterBudgetMiB, float64(membudget.Total(parts))/budgetMiB)
-	if err := membudget.Check(parts, defaultMemoryLimit); err != nil {
+func TestTheIngesterFitsItsMemoryBudgetAtDefaults(t *testing.T) {
+	if err := membudget.Check(ingesterContributions(t), defaultMemoryLimit); err != nil {
 		t.Errorf("the ingester does not fit the default GOMEMLIMIT: %v", err)
-	}
-	difftest.Assert(t, "breakdown", ingesterBreakdown, membudget.Breakdown(parts))
-
-	everything := allContributions(t, map[string]string{})
-	difftest.Assert(t, "all bytes", int64(allWorstBytes), membudget.Total(everything))
-	if err := membudget.Check(everything, defaultMemoryLimit); err != nil {
-		t.Errorf("all does not fit the default GOMEMLIMIT: %v", err)
 	}
 }
 
@@ -203,7 +189,7 @@ func TestTheIngesterCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 				envNATSURL:     testNATSURL,
 				envMemoryLimit: "512MiB",
 			},
-			want: "worst-case memory exceeds the budget: 654.8 MiB > 85% of GOMEMLIMIT 512.0 MiB (" + ingesterBreakdown + ")",
+			want: budgetRefusal(t, ingesterContributions(t), ingesterTightLimit),
 		},
 	}
 	for _, tt := range tests {

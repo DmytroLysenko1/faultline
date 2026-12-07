@@ -12,6 +12,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/keypair"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
+	"github.com/DmytroLysenko1/faultline/pkg/regularfile"
 )
 
 var (
@@ -76,7 +77,7 @@ func NewConnSettings(options *ConnOptions) (ConnSettings, error) {
 	owned := *options
 	owned.URLs = slices.Clone(options.URLs)
 	identity, identityErr := owned.identity()
-	if err := errors.Join(owned.checkWiring(), identityErr, owned.checkURLs()); err != nil {
+	if err := errors.Join(owned.checkFiles(), owned.checkWiring(), identityErr, owned.checkURLs()); err != nil {
 		return ConnSettings{}, err
 	}
 	return ConnSettings{
@@ -94,7 +95,6 @@ func (o *ConnOptions) identity() (Identity, error) {
 			Field:      FieldCredsFile,
 			Err:        ErrNoIdentity,
 			SetInstead: []fielderr.Name{FieldTLSCertFile, FieldTLSKeyFile},
-			Inputs:     []fielderr.Name{FieldTLSCertFile, FieldTLSKeyFile},
 		}
 	}
 	if o.TLSCertFile == "" || o.TLSKeyFile == "" {
@@ -106,6 +106,7 @@ func (o *ConnOptions) identity() (Identity, error) {
 func (o *ConnOptions) certificateIdentity() (Identity, error) {
 	pair, err := keypair.Load(keypair.Files{
 		CertField: FieldTLSCertFile,
+		KeyField:  FieldTLSKeyFile,
 		CertFile:  o.TLSCertFile,
 		KeyFile:   o.TLSKeyFile,
 	})
@@ -147,6 +148,17 @@ func (s ConnSettings) admitted() (*settled, error) {
 		return nil, ErrInvalidConnOptions
 	}
 	return s.options, nil
+}
+
+func (o *ConnOptions) checkFiles() error {
+	return errors.Join(checkFile(FieldCredsFile, o.CredsFile), checkFile(FieldTLSCAFile, o.TLSCAFile))
+}
+
+func checkFile(field fielderr.Name, path string) error {
+	if path == "" {
+		return nil
+	}
+	return regularfile.FieldRefusal(field, regularfile.Check(path))
 }
 
 func (o *ConnOptions) checkWiring() error {

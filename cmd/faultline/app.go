@@ -18,13 +18,7 @@ const (
 	exitFailure = int(rolestack.ExitFailure)
 )
 
-var errUsage = fielderr.Refused(usageError{})
-
-type usageError struct{}
-
-func (usageError) Error() string {
-	return usage()
-}
+var errUsage = fielderr.Refused(fielderr.UsageError(usage()))
 
 func usage() string {
 	return usageHead + commandTokens + " " + tokenscli.ActionNames() + usageTail

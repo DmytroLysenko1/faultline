@@ -22,6 +22,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	framed "github.com/DmytroLysenko1/faultline/pkg/checkpoint"
+	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
 	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
@@ -701,9 +702,7 @@ func TestAVerifyReportsHowLongItTook(t *testing.T) {
 func TestOpenRemovesTheSpoolsOfAnEarlierProcessOnly(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"7-10" + spoolSuffix, "keep.txt"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
-			t.Fatalf("write %s: %v", name, err)
-		}
+		regularfiletest.WriteAt(t, filepath.Join(dir, name), []byte("x"))
 	}
 
 	if err := removeSpools(dir); err != nil {

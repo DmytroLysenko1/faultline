@@ -2,20 +2,19 @@ package natsjstest
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
+
+	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
 )
 
 const (
 	Inspector     = "natsjstest-inspector"
 	FakeJWT       = "a.b.c"
 	credsFileName = "faultline.creds"
-	credsFileMode = 0o600
 	credsTemplate = "-----BEGIN NATS USER JWT-----\n%s\n------END NATS USER JWT------\n\n" +
 		"-----BEGIN USER NKEY SEED-----\n%s\n------END USER NKEY SEED------\n"
 )
@@ -80,11 +79,7 @@ func InspectorIdentity(tb testing.TB) []nats.Option {
 
 func WriteCreds(tb testing.TB) string {
 	tb.Helper()
-	path := filepath.Join(tb.TempDir(), credsFileName)
-	if err := os.WriteFile(path, fmt.Appendf(nil, credsTemplate, FakeJWT, userSeed(tb)), credsFileMode); err != nil {
-		tb.Fatalf("write creds: %v", err)
-	}
-	return path
+	return regularfiletest.Write(tb, credsFileName, fmt.Appendf(nil, credsTemplate, FakeJWT, userSeed(tb)))
 }
 
 func userSeed(tb testing.TB) []byte {

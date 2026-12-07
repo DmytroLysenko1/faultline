@@ -95,7 +95,7 @@ func TestTheOTLPConnectionsContributionFollowsTheLimit(t *testing.T) {
 			}) {
 				got[part.Name] = part.Bytes
 			}
-			difftest.Assert(t, "otlp connections", tt.want, got["otlp connections"])
+			difftest.Assert(t, contributionConnections, tt.want, got[contributionConnections])
 		})
 	}
 }

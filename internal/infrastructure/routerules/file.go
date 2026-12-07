@@ -12,21 +12,27 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/regularfile"
 )
 
+type openFunc func(path string) (io.ReadCloser, error)
+
 type Loaded struct {
 	Rules *operation.Rules
 	Hash  uint32
 }
 
 func LoadFile(path string) (Loaded, error) {
+	return loadFile(path, openRules)
+}
+
+func loadFile(path string, open openFunc) (Loaded, error) {
 	if path == "" {
 		rules, err := operation.NewRules(nil)
 		return Loaded{
 			Rules: rules,
 		}, err
 	}
-	data, err := readAtMost(path, MaxFileBytes)
+	data, err := readAtMost(path, MaxFileBytes, open)
 	if err != nil {
-		return Loaded{}, fmt.Errorf("%s: %w", path, err)
+		return Loaded{}, regularfile.OperatorRefusal(fmt.Errorf("%s: %w", path, err))
 	}
 	rules, err := Parse(data)
 	if err != nil {
@@ -42,15 +48,19 @@ func refused(path string, err error) error {
 	return fielderr.Refused(fmt.Errorf("%s: %w", path, err))
 }
 
-func readAtMost(path string, limit int64) ([]byte, error) {
+func readAtMost(path string, limit int64, open openFunc) ([]byte, error) {
 	if err := regularfile.Check(path); err != nil {
 		return nil, err
 	}
-	file, err := os.Open(path) //nolint:gosec // G304: the operator names this file
+	file, err := open(path)
 	if err != nil {
-		return nil, regularfile.OperatorRefusal(err)
+		return nil, err
 	}
 	return readClosing(file, limit)
+}
+
+func openRules(path string) (io.ReadCloser, error) {
+	return os.Open(path) //nolint:gosec // G304: the operator names this file
 }
 
 func readClosing(file io.ReadCloser, limit int64) ([]byte, error) {

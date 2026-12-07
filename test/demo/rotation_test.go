@@ -15,6 +15,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
 )
 
 const (
@@ -28,7 +29,6 @@ const (
 	clientSwitchDelay = 30 * time.Second
 	helmUpgradeEvent  = "helm upgrade"
 	sleepEventPrefix  = "sleep "
-	stateFileMode     = 0o600
 )
 
 var fatalInitCause = "faultline tokens: " + natsjs.ErrAuthUnproven.Error() + ": publish: " + natsjs.ErrAnonymousAdmitted.Error()
@@ -88,9 +88,7 @@ func newDemoShell(t *testing.T) demoShell {
 
 func (s demoShell) writeState(t *testing.T, name, content string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(s.state, name), []byte(content), stateFileMode); err != nil {
-		t.Fatalf("write state %s: %v", name, err)
-	}
+	regularfiletest.WriteAt(t, filepath.Join(s.state, name), []byte(content))
 }
 
 func (s demoShell) readState(t *testing.T, name string) string {

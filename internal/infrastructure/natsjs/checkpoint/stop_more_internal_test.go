@@ -17,6 +17,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
+	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
 )
 
 const (
@@ -41,9 +42,7 @@ func closedStopping() chan struct{} {
 func spoolStore(t *testing.T) *Store {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, spoolName), []byte("image"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	regularfiletest.WriteAt(t, filepath.Join(dir, spoolName), []byte("image"))
 	return &Store{
 		clock: wallclock.System{},
 		options: Options{
@@ -173,9 +172,7 @@ func TestOnlyOneStopCandidateHoldsASlotAndTheFinalWins(t *testing.T) {
 				if index > 0 && !final && !tt.order[0] {
 					name += "2"
 				}
-				if err := os.WriteFile(filepath.Join(dir, name), []byte("image"), 0o600); err != nil {
-					t.Fatal(err)
-				}
+				regularfiletest.WriteAt(t, filepath.Join(dir, name), []byte("image"))
 				up.queueAtStop(&spool{
 					name:  name,
 					final: final,

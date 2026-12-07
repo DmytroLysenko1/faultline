@@ -10,10 +10,11 @@ import (
 	"math/big"
 	"net"
 	"net/url"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
 )
 
 const (
@@ -23,7 +24,6 @@ const (
 	keySuffix         = "-key.pem"
 	pemCertificate    = "CERTIFICATE"
 	pemPrivateKey     = "PRIVATE KEY"
-	secretFileMode    = 0o600
 	firstValidYear    = 2000
 	lastValidYear     = 2100
 	serialBits        = 128
@@ -161,17 +161,10 @@ func writePEM(tb testing.TB, path, kind string, der []byte) string {
 		Type:  kind,
 		Bytes: der,
 	})
-	if err := os.WriteFile(path, encoded, secretFileMode); err != nil {
-		tb.Fatalf("write %s: %v", path, err)
-	}
-	return path
+	return regularfiletest.WriteAt(tb, path, encoded)
 }
 
 func GarbagePEM(tb testing.TB) string {
 	tb.Helper()
-	path := filepath.Join(tb.TempDir(), garbageFile)
-	if err := os.WriteFile(path, []byte(garbageBytes), secretFileMode); err != nil {
-		tb.Fatalf("write %s: %v", path, err)
-	}
-	return path
+	return regularfiletest.Write(tb, garbageFile, []byte(garbageBytes))
 }

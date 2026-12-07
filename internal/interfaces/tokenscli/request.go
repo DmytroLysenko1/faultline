@@ -29,15 +29,12 @@ const (
 )
 
 var (
-	errUsage      = fielderr.Refused(usageError{})
 	errTwoOutputs = errors.New("pass only one of --output-file and --stdout")
 	errNoOutput   = errors.New("stdout is not a terminal: pass --output-file <path> or --stdout")
 )
 
-type usageError struct{}
-
-func (usageError) Error() string {
-	return usage()
+func errUsage() error {
+	return fielderr.Refused(fielderr.UsageError(usage()))
 }
 
 type Env struct {
@@ -58,11 +55,11 @@ type Request struct {
 
 func Parse(args []string, env *Env) (Request, error) {
 	if len(args) == 0 {
-		return Request{}, errUsage
+		return Request{}, errUsage()
 	}
 	command, known := lookup(actionName(args[0]))
 	if !known {
-		return Request{}, errUsage
+		return Request{}, errUsage()
 	}
 	request, err := command.parse(env, args[1:])
 	request.action = command
@@ -71,7 +68,7 @@ func Parse(args []string, env *Env) (Request, error) {
 
 func parsePlain(_ *Env, args []string) (Request, error) {
 	if len(args) > 0 {
-		return Request{}, errUsage
+		return Request{}, errUsage()
 	}
 	return Request{}, nil
 }
@@ -85,7 +82,7 @@ func parseBucketAction(env *Env, args []string) (Request, error) {
 
 func parseRevoke(_ *Env, args []string) (Request, error) {
 	if len(args) != 1 {
-		return Request{}, errUsage
+		return Request{}, errUsage()
 	}
 	id, err := credential.ParseID(args[0])
 	if err != nil {
@@ -103,7 +100,7 @@ func parseIssue(env *Env, args []string) (Request, error) {
 	file := flags.String(flagOutputFile, "", "")
 	stdout := flags.Bool(flagStdout, false, "")
 	if err := flags.Parse(args); err != nil || flags.NArg() > 0 {
-		return Request{}, errors.Join(errUsage, err)
+		return Request{}, errors.Join(errUsage(), err)
 	}
 	replicas, replicasErr := env.Replicas()
 	request := Request{

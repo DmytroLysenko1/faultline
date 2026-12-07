@@ -1,7 +1,6 @@
 package keypair
 
 import (
-	"cmp"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -14,21 +13,34 @@ var ErrInvalid = errors.New("invalid key pair")
 
 type Files struct {
 	CertField fielderr.Name
+	KeyField  fielderr.Name
 	CertFile  string
 	KeyFile   string
 }
 
+type parseFunc func(certFile, keyFile string) (tls.Certificate, error)
+
 func Load(files Files) (tls.Certificate, error) {
-	if err := cmp.Or(regularfile.Check(files.CertFile), regularfile.Check(files.KeyFile)); err != nil {
-		return tls.Certificate{}, refusal(files, err)
+	return load(files, tls.LoadX509KeyPair)
+}
+
+func load(files Files, parse parseFunc) (tls.Certificate, error) {
+	if err := refusal(files.CertField, regularfile.Check(files.CertFile)); err != nil {
+		return tls.Certificate{}, err
 	}
-	pair, err := tls.LoadX509KeyPair(files.CertFile, files.KeyFile)
+	if err := refusal(files.KeyField, regularfile.Check(files.KeyFile)); err != nil {
+		return tls.Certificate{}, err
+	}
+	pair, err := parse(files.CertFile, files.KeyFile)
 	if err != nil {
-		return tls.Certificate{}, refusal(files, err)
+		return tls.Certificate{}, refusal(files.CertField, err)
 	}
 	return pair, nil
 }
 
-func refusal(files Files, err error) error {
-	return regularfile.FieldRefusal(files.CertField, fmt.Errorf("%w: %w", ErrInvalid, err))
+func refusal(field fielderr.Name, err error) error {
+	if err == nil {
+		return nil
+	}
+	return regularfile.FieldRefusal(field, fmt.Errorf("%w: %w", ErrInvalid, err))
 }

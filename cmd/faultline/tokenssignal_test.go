@@ -16,6 +16,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensrun/tokensruntest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/tokenscli/tokensclitest"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
 	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
@@ -106,7 +107,7 @@ func TestASignalDuringTheCompensationNeverLeavesTheTokenLive(t *testing.T) {
 	cluster := startNATS(t, singleNATSNode)
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
 	registered, purging, purge := heldCompensation(t, proxy)
-	child := startIssue(t, proxy.URL(), capturedStdout(t))
+	child := startIssue(t, proxy.URL(), regularfiletest.Open(t))
 
 	waittest.Eventually(t, "the register sent", registered.Load)
 	child.signal(t)

@@ -7,12 +7,15 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
 )
 
 type failingFile struct {
@@ -102,80 +105,84 @@ func TestAFailedShowLeavesNoTokenFile(t *testing.T) {
 }
 
 const (
-	lockedDirectory   = "locked"
-	loopingDirectory  = "loop"
-	readOnlyDirectory = 0o500
+	loopingDirectory = "loop"
+	nameMax          = 255
 )
 
 func TestAnOutputFileIsRefusedAsConfigOnlyWhenTheOperatorCanFixIt(t *testing.T) {
 	tests := []struct {
 		name    string
-		args    string
+		args    func(t *testing.T, directory string) string
 		want    func(path string) string
 		wantErr error
-		code    rolestack.ExitCode
 	}{
 		{
 			name: "an existing file is the operator's to remove",
-			args: tokenFileName,
+			args: func(t *testing.T, directory string) string {
+				return filepath.Join(directory, tokenFileName)
+			},
 			want: func(path string) string {
 				return "create " + path + ": open " + path + ": file exists; remove " + path + " if it is empty"
 			},
 			wantErr: fs.ErrExist,
-			code:    rolestack.ExitConfig,
 		},
 		{
 			name: "a missing directory is the operator's to create",
-			args: filepath.Join("missing", tokenFileName),
+			args: func(t *testing.T, directory string) string {
+				return filepath.Join(directory, "missing", tokenFileName)
+			},
 			want: func(path string) string {
 				return "create " + path + ": open " + path + ": no such file or directory"
 			},
 			wantErr: fs.ErrNotExist,
-			code:    rolestack.ExitConfig,
 		},
 		{
 			name: "a directory the process may not write is the operator's to open",
-			args: filepath.Join(lockedDirectory, tokenFileName),
+			args: func(t *testing.T, directory string) string {
+				return filepath.Join(regularfiletest.ReadOnlyDir(t), tokenFileName)
+			},
 			want: func(path string) string {
 				return "create " + path + ": open " + path + ": permission denied"
 			},
 			wantErr: fs.ErrPermission,
-			code:    rolestack.ExitConfig,
 		},
 		{
 			name: "a path through a file is the operator's to fix",
-			args: filepath.Join(tokenFileName, tokenFileName),
+			args: func(t *testing.T, directory string) string {
+				return filepath.Join(directory, tokenFileName, tokenFileName)
+			},
 			want: func(path string) string {
 				return "create " + path + ": open " + path + ": not a directory"
 			},
 			wantErr: syscall.ENOTDIR,
-			code:    rolestack.ExitConfig,
 		},
 		{
-			name: "a directory the system cannot resolve is a runtime failure",
-			args: filepath.Join(loopingDirectory, tokenFileName),
+			name: "a directory link that points at itself is the operator's to fix",
+			args: func(t *testing.T, directory string) string {
+				loop := filepath.Join(directory, loopingDirectory)
+				regularfiletest.LinkAt(t, loop, loop)
+				return filepath.Join(loop, tokenFileName)
+			},
 			want: func(path string) string {
 				return "create " + path + ": open " + path + ": too many levels of symbolic links"
 			},
 			wantErr: syscall.ELOOP,
-			code:    rolestack.ExitFailure,
+		},
+		{
+			name: "a name longer than the system allows is the operator's to shorten",
+			args: func(t *testing.T, directory string) string {
+				return filepath.Join(directory, strings.Repeat("n", nameMax+1))
+			},
+			want: func(path string) string {
+				return "create " + path + ": open " + path + ": file name too long"
+			},
+			wantErr: syscall.ENAMETOOLONG,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			directory := t.TempDir()
-			existing := filepath.Join(directory, tokenFileName)
-			if err := os.WriteFile(existing, []byte("kept\n"), ownerOnly); err != nil {
-				t.Fatalf("WriteFile: %v", err)
-			}
-			if err := os.Mkdir(filepath.Join(directory, lockedDirectory), readOnlyDirectory); err != nil {
-				t.Fatalf("Mkdir: %v", err)
-			}
-			loop := filepath.Join(directory, loopingDirectory)
-			if err := os.Symlink(loop, loop); err != nil {
-				t.Fatalf("Symlink: %v", err)
-			}
-			path := filepath.Join(directory, tt.args)
+			existing := regularfiletest.Write(t, tokenFileName, []byte("kept\n"))
+			path := tt.args(t, filepath.Dir(existing))
 
 			out, err := openOutput(path, &Config{})
 
@@ -187,7 +194,7 @@ func TestAnOutputFileIsRefusedAsConfigOnlyWhenTheOperatorCanFixIt(t *testing.T) 
 				true,
 				true,
 				tt.want(path),
-				tt.code,
+				rolestack.ExitConfig,
 				"kept\n",
 			}, []any{
 				out == nil,
@@ -198,6 +205,27 @@ func TestAnOutputFileIsRefusedAsConfigOnlyWhenTheOperatorCanFixIt(t *testing.T) 
 			})
 		})
 	}
+}
+
+func TestAnOutputFileTheSystemFailsToCreateIsARuntimeFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), tokenFileName)
+	create := func(path string) (tokenFile, error) {
+		return nil, regularfiletest.SystemFailure("open", path)
+	}
+
+	out, err := createOutput(path, &Config{}, create)
+
+	difftest.Assert(t, "no output, the error, the line, the exit code", []any{
+		true,
+		true,
+		"open " + path + ": input/output error",
+		rolestack.ExitFailure,
+	}, []any{
+		out == nil,
+		errors.Is(err, syscall.EIO),
+		difftest.ErrText(err),
+		rolestack.RefusalCode(err),
+	})
 }
 
 func TestACanceledCommandShowsNothing(t *testing.T) {
@@ -240,12 +268,12 @@ func TestParseRefusesAMissingOrUnknownAction(t *testing.T) {
 	}{
 		{
 			name:    "no action",
-			wantErr: errUsage,
+			wantErr: fielderr.UsageError(usage()),
 		},
 		{
 			name:    "an unknown action",
 			args:    []string{"rotate"},
-			wantErr: errUsage,
+			wantErr: fielderr.UsageError(usage()),
 		},
 	}
 	for _, tt := range tests {

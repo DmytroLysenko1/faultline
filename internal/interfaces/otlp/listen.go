@@ -42,6 +42,7 @@ func ListenCertificate(listen Listen) (*tls.Certificate, error) {
 	}
 	certificate, err := keypair.Load(keypair.Files{
 		CertField: FieldTLSCertFile,
+		KeyField:  FieldTLSKeyFile,
 		CertFile:  listen.CertFile,
 		KeyFile:   listen.KeyFile,
 	})

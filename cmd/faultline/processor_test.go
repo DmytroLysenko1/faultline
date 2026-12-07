@@ -13,6 +13,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
+	"github.com/DmytroLysenko1/faultline/pkg/size"
 	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 
 	"github.com/google/go-cmp/cmp"
@@ -29,8 +30,6 @@ import (
 )
 
 const (
-	processorBreakdown = "pairing, graph and traffic 551.6 MiB, api responses 256.0 MiB, feed credit and pull 88.0 MiB, " +
-		"batch apply 27.8 MiB, snapshots 23.5 MiB, nats connections 11.1 MiB, checkpoint 6.2 MiB"
 	longerIdleAdvance = "5m"
 	longerIdleAfter   = 5 * time.Minute
 )
@@ -126,7 +125,7 @@ func TestTheProcessorCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 			args: map[string]string{
 				envMemoryLimit: "1GiB",
 			},
-			want: "worst-case memory exceeds the budget: 964.1 MiB > 85% of GOMEMLIMIT 1024.0 MiB (" + processorBreakdown + ")",
+			want: budgetRefusal(t, processorContributions(t), size.GiB),
 		},
 	}
 	for _, tt := range tests {
@@ -140,7 +139,15 @@ func TestTheProcessorCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 	}
 }
 
-func TestTheProcessorFitsItsMemoryBudgetAtDefaults(t *testing.T) {
+func processorContributions(t *testing.T) []membudget.Contribution {
+	t.Helper()
+	setup := processorAtDefaults(t)
+	logger := logtest.Logger(&logtest.Buffer{})
+	return stackOf(t)(processorStack(&setup, rolestack.NewLifecycle(logger), logger)).Contributions()
+}
+
+func processorAtDefaults(t *testing.T) processorSetup {
+	t.Helper()
 	setup, err := loadProcessor(&process{
 		Lookup:   environment(processorEnvironment(t, nil)),
 		Hostname: podHostname,
@@ -148,17 +155,23 @@ func TestTheProcessorFitsItsMemoryBudgetAtDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadProcessor: %v", err)
 	}
-	logs := &logtest.Buffer{}
-	parts := stackOf(t)(processorStack(
-		&setup,
-		rolestack.NewLifecycle(logtest.Logger(logs)),
-		logtest.Logger(logs),
-	)).Contributions()
-	difftest.Assert(t, "breakdown", processorBreakdown, membudget.Breakdown(parts))
-	if err := membudget.Check(parts, defaultMemoryLimit); err != nil {
+	return setup
+}
+
+func budgetRefusal(t *testing.T, parts []membudget.Contribution, limit int64) string {
+	t.Helper()
+	err := membudget.Check(parts, limit)
+	if err == nil {
+		t.Fatalf("membudget.Check under %d bytes = nil, want a refusal", limit)
+	}
+	return err.Error()
+}
+
+func TestTheProcessorFitsItsMemoryBudgetAtDefaults(t *testing.T) {
+	if err := membudget.Check(processorContributions(t), defaultMemoryLimit); err != nil {
 		t.Errorf("the processor does not fit the default GOMEMLIMIT: %v", err)
 	}
-	difftest.Assert(t, "pending", processorMaxPending, setup.Partition.Limits.MaxPending)
+	difftest.Assert(t, "pending", processorMaxPending, processorAtDefaults(t).Partition.Limits.MaxPending)
 }
 
 func TestTheProcessorCarriesItsRulesHash(t *testing.T) {

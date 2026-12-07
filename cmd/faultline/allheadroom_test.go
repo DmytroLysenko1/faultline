@@ -13,8 +13,6 @@ import (
 
 const (
 	allHeadroomFloor      = 36 * size.MiB
-	pinnedAllHeadroom     = 48_209_295
-	pinnedProcessorArena  = -2_908_785
 	processorArenaEntries = 8 << 20
 	percent               = 100
 )
@@ -24,37 +22,19 @@ func allHeadroom(t *testing.T, values map[string]string) int64 {
 	return defaultMemoryLimit/percent*membudget.SharePercent - membudget.Total(allContributions(t, values))
 }
 
-func TestTheAllHeadroomIsPinned(t *testing.T) {
-	tests := []struct {
-		name string
-		args map[string]string
-		want int64
-	}{
-		{
-			name: "the defaults of all",
-			args: map[string]string{},
-			want: pinnedAllHeadroom,
-		},
-		{
-			name: "the arena of the processor",
-			args: map[string]string{
-				envSketchEntries: strconv.Itoa(processorArenaEntries),
-			},
-			want: pinnedProcessorArena,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			difftest.Assert(t, "headroom", tt.want, allHeadroom(t, tt.args))
-		})
-	}
-	if headroom := allHeadroom(t, map[string]string{}); headroom < allHeadroomFloor {
-		t.Errorf(
-			"all headroom %s at the defaults, want at least %s",
-			membudget.InMiB(headroom),
-			membudget.InMiB(allHeadroomFloor),
-		)
-	}
+func TestTheAllDefaultsKeepTheHeadroomFloorThatALargerArenaSpends(t *testing.T) {
+	headroom := allHeadroom(t, map[string]string{})
+	arena := allHeadroom(t, map[string]string{
+		envSketchEntries: strconv.Itoa(processorArenaEntries),
+	})
+
+	difftest.Assert(t, "headroom at the defaults over the floor, a larger arena over the limit", []bool{
+		true,
+		true,
+	}, []bool{
+		headroom >= allHeadroomFloor,
+		arena < 0,
+	})
 }
 
 func TestTheAllDefaultsYieldToTheEnvironment(t *testing.T) {

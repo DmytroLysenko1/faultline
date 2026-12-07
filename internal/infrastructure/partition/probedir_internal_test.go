@@ -3,7 +3,6 @@ package partition
 import (
 	"errors"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -12,14 +11,13 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
 )
 
 const (
 	regularFileName = "not-a-directory"
 	missingDirName  = "missing"
-	ownerReadWrite  = os.FileMode(0o600)
-	ownerReadOnly   = os.FileMode(0o500)
-	ownerAll        = os.FileMode(0o700)
+	loopingDirName  = "loop"
 )
 
 func TestTheLayerRefusesACheckpointDirUnderItsOwnFieldWhenItIsUnsetOrCannotBeWritten(t *testing.T) {
@@ -75,11 +73,25 @@ func TestTheLayerRefusesACheckpointDirUnderItsOwnFieldWhenItIsUnsetOrCannotBeWri
 		},
 		{
 			name: "a read-only directory is refused as the checkpoint dir",
-			args: readOnlyDir,
+			args: func(t *testing.T) string {
+				return regularfiletest.ReadOnlyDir(t)
+			},
 			want: &fielderr.Error{
 				Field: FieldCheckpointDir,
 			},
 			wantErr: fs.ErrPermission,
+		},
+		{
+			name: "a directory link that points at itself is refused as the checkpoint dir",
+			args: func(t *testing.T) string {
+				loop := filepath.Join(t.TempDir(), loopingDirName)
+				regularfiletest.LinkAt(t, loop, loop)
+				return loop
+			},
+			want: &fielderr.Error{
+				Field: FieldCheckpointDir,
+			},
+			wantErr: syscall.ELOOP,
 		},
 	}
 	for _, tt := range tests {
@@ -103,47 +115,23 @@ func TestTheLayerRefusesACheckpointDirUnderItsOwnFieldWhenItIsUnsetOrCannotBeWri
 
 func regularFile(t *testing.T) string {
 	t.Helper()
-	file := filepath.Join(t.TempDir(), regularFileName)
-	if err := os.WriteFile(file, nil, ownerReadWrite); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
-	return file
+	return regularfiletest.Write(t, regularFileName, nil)
 }
 
-func readOnlyDir(t *testing.T) string {
-	t.Helper()
-	if os.Geteuid() == 0 {
-		t.Skip("root writes into a read-only directory")
-	}
+func TestACheckpointDirTheSystemFailsToProbeIsNamedButNotRefusedAsConfig(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.Chmod(dir, ownerReadOnly); err != nil {
-		t.Fatalf("Chmod: %v", err)
+	probe := func(dir string) error {
+		return regularfiletest.SystemFailure("open", dir)
 	}
-	t.Cleanup(func() {
-		if err := os.Chmod(dir, ownerAll); err != nil {
-			t.Errorf("Chmod back: %v", err)
-		}
-	})
-	return dir
-}
 
-func TestACheckpointDirTheSystemCannotResolveIsNamedButNotRefusedAsConfig(t *testing.T) {
-	loop := filepath.Join(t.TempDir(), missingDirName)
-	if err := os.Symlink(loop, loop); err != nil {
-		t.Fatalf("Symlink: %v", err)
-	}
-	config := testConfig(t)
-	config.Options.IdleAfter = config.Options.Limits.EarlyFirePeriod
-	config.Options.CheckpointDir = loop
+	err := validateCheckpointDir(dir, probe)
 
-	_, err := ObservedLayer(config, nil, nil, nil)
-
-	if !errors.Is(err, syscall.ELOOP) {
-		t.Fatalf("ObservedLayer = %v, want %v", err, syscall.ELOOP)
+	if !errors.Is(err, syscall.EIO) {
+		t.Fatalf("validateCheckpointDir = %v, want %v", err, syscall.EIO)
 	}
 	unmarked, named := errors.AsType[*fielderr.UnmarkedError](err)
 	if !named {
-		t.Fatalf("ObservedLayer = %v, want the failure named by its field", err)
+		t.Fatalf("validateCheckpointDir = %v, want the failure named by its field", err)
 	}
 	got := []any{
 		unmarked.Field,

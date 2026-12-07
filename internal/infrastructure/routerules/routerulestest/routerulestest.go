@@ -1,13 +1,13 @@
 package routerulestest
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
+
+	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
 )
 
 const (
-	FileMode = 0o600
+	fileName = "routes.yaml"
 	Catalog  = `version: 1
 services:
   - namespace: shop
@@ -27,9 +27,5 @@ services:
 
 func Write(tb testing.TB, content string) string {
 	tb.Helper()
-	path := filepath.Join(tb.TempDir(), "routes.yaml")
-	if err := os.WriteFile(path, []byte(content), FileMode); err != nil {
-		tb.Fatalf("write rules: %v", err)
-	}
-	return path
+	return regularfiletest.Write(tb, fileName, []byte(content))
 }

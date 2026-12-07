@@ -3,7 +3,6 @@ package regularfile_test
 import (
 	"errors"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -13,21 +12,24 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
 	"github.com/DmytroLysenko1/faultline/pkg/regularfile"
+	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
 )
 
-const fieldFile fielderr.Name = "owner.File"
-
 const (
-	fileMode       = 0o600
-	notRegularText = "not a regular file (d---------)"
+	fieldFile       fielderr.Name = "owner.File"
+	notRegularMode                = " (d---------)"
+	failedPath                    = "x"
+	openOp                        = "open"
+	errUnknownErrno syscall.Errno = 0xfff
 )
 
 func TestCheckAcceptsOnlyARegularFile(t *testing.T) {
-	dir := t.TempDir()
-	file := filepath.Join(dir, "file")
-	if err := os.WriteFile(file, []byte("x"), fileMode); err != nil {
-		t.Fatalf("write: %v", err)
-	}
+	file := regularfiletest.Write(t, "file", []byte("x"))
+	dir := filepath.Dir(file)
+	dirLink := regularfiletest.Link(t, dir)
+	missing := filepath.Join(dir, "missing")
+	loop := filepath.Join(t.TempDir(), "loop")
+	regularfiletest.LinkAt(t, loop, loop)
 	tests := []struct {
 		name    string
 		args    string
@@ -40,24 +42,31 @@ func TestCheckAcceptsOnlyARegularFile(t *testing.T) {
 		},
 		{
 			name: "a link to a regular file",
-			args: linkTo(t, file),
+			args: regularfiletest.Link(t, file),
 		},
 		{
 			name:    "a directory",
 			args:    dir,
-			want:    notRegularText,
+			want:    "stat " + dir + ": " + regularfile.ErrNotRegular.Error() + notRegularMode,
 			wantErr: regularfile.ErrNotRegular,
 		},
 		{
 			name:    "a link to a directory",
-			args:    linkTo(t, dir),
-			want:    notRegularText,
+			args:    dirLink,
+			want:    "stat " + dirLink + ": " + regularfile.ErrNotRegular.Error() + notRegularMode,
 			wantErr: regularfile.ErrNotRegular,
 		},
 		{
 			name:    "a missing file",
-			args:    filepath.Join(dir, "missing"),
+			args:    missing,
+			want:    "stat " + missing + ": no such file or directory",
 			wantErr: fs.ErrNotExist,
+		},
+		{
+			name:    "a link that points at itself",
+			args:    loop,
+			want:    "stat " + loop + ": too many levels of symbolic links",
+			wantErr: syscall.ELOOP,
 		},
 	}
 	for _, tt := range tests {
@@ -66,30 +75,21 @@ func TestCheckAcceptsOnlyARegularFile(t *testing.T) {
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Check = %v, want %v", err, tt.wantErr)
 			}
-			if refused := err != nil; errors.Is(err, fielderr.ErrConfig) != refused {
-				t.Errorf("Check = %v, want a config refusal exactly when the path is refused", err)
-			}
-			got := ""
-			if errors.Is(err, regularfile.ErrNotRegular) {
-				got = err.Error()
-			}
-			if diff := cmp.Diff(tt.want, got); diff != "" {
+			if diff := cmp.Diff(tt.want, errorText(err)); diff != "" {
 				t.Errorf("text (-want +got):\n%s", diff)
 			}
 		})
 	}
 }
 
-func linkTo(t *testing.T, target string) string {
-	t.Helper()
-	link := filepath.Join(t.TempDir(), "link")
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatalf("symlink: %v", err)
+func errorText(err error) string {
+	if err == nil {
+		return ""
 	}
-	return link
+	return err.Error()
 }
 
-func TestOnlyAnOperatorMistakeIsAConfigRefusal(t *testing.T) {
+func TestOnlyAPathTheOperatorCanFixIsAConfigRefusal(t *testing.T) {
 	tests := []struct {
 		name string
 		args error
@@ -97,17 +97,22 @@ func TestOnlyAnOperatorMistakeIsAConfigRefusal(t *testing.T) {
 	}{
 		{
 			name: "a missing file",
-			args: fs.ErrNotExist,
+			args: syscall.ENOENT,
 			want: true,
 		},
 		{
 			name: "a file the process may not open",
-			args: fs.ErrPermission,
+			args: syscall.EACCES,
+			want: true,
+		},
+		{
+			name: "an operation the process is not permitted",
+			args: syscall.EPERM,
 			want: true,
 		},
 		{
 			name: "an output that already exists",
-			args: fs.ErrExist,
+			args: syscall.EEXIST,
 			want: true,
 		},
 		{
@@ -121,76 +126,68 @@ func TestOnlyAnOperatorMistakeIsAConfigRefusal(t *testing.T) {
 			want: true,
 		},
 		{
-			name: "a failing device",
-			args: syscall.EIO,
+			name: "a path longer than the system allows",
+			args: syscall.ENAMETOOLONG,
+			want: true,
 		},
 		{
 			name: "a symlink loop",
 			args: syscall.ELOOP,
+			want: true,
+		},
+		{
+			name: "a read-only mount",
+			args: syscall.EROFS,
+			want: true,
+		},
+		{
+			name: "a failing device",
+			args: syscall.EIO,
+		},
+		{
+			name: "a process out of descriptors",
+			args: syscall.EMFILE,
+		},
+		{
+			name: "a system out of descriptors",
+			args: syscall.ENFILE,
+		},
+		{
+			name: "a system out of memory",
+			args: syscall.ENOMEM,
+		},
+		{
+			name: "a full device",
+			args: syscall.ENOSPC,
+		},
+		{
+			name: "an unknown failure",
+			args: errUnknownErrno,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := regularfile.OperatorRefusal(&fs.PathError{
-				Op:   "open",
-				Path: "x",
+			failed := &fs.PathError{
+				Op:   openOp,
+				Path: failedPath,
 				Err:  tt.args,
-			})
-
-			if !errors.Is(err, tt.args) {
-				t.Fatalf("OperatorRefusal = %v, want %v kept", err, tt.args)
 			}
-			if diff := cmp.Diff(tt.want, errors.Is(err, fielderr.ErrConfig)); diff != "" {
-				t.Errorf("config refusal (-want +got):\n%s", diff)
-			}
-		})
-	}
-}
 
-func TestAFieldRefusalIsMarkedUnlessTheSystemFailedOnThePath(t *testing.T) {
-	errUnparsable := errors.New("no pem data")
-	tests := []struct {
-		name string
-		args error
-		want bool
-	}{
-		{
-			name: "a missing path",
-			args: &fs.PathError{
-				Op:   "open",
-				Path: "x",
-				Err:  fs.ErrNotExist,
-			},
-			want: true,
-		},
-		{
-			name: "a device that fails on the path",
-			args: &fs.PathError{
-				Op:   "read",
-				Path: "x",
-				Err:  syscall.EIO,
-			},
-		},
-		{
-			name: "contents that do not parse",
-			args: errUnparsable,
-			want: true,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := regularfile.FieldRefusal(fieldFile, tt.args)
+			refused := regularfile.OperatorRefusal(failed)
+			fieldRefused := regularfile.FieldRefusal(fieldFile, failed)
 
-			if !errors.Is(err, tt.args) {
-				t.Fatalf("FieldRefusal = %v, want %v kept", err, tt.args)
+			if !errors.Is(refused, tt.args) || !errors.Is(fieldRefused, tt.args) {
+				t.Fatalf("OperatorRefusal = %v, FieldRefusal = %v, want %v kept", refused, fieldRefused, tt.args)
 			}
 			got := []any{
-				errors.Is(err, fielderr.ErrConfig),
-				fielderrtest.Render(err),
+				errors.Is(refused, fielderr.ErrConfig),
+				errors.Is(fieldRefused, fielderr.ErrConfig),
+				fielderrtest.Render(fieldRefused),
 			}
 			want := []any{
 				tt.want,
-				[]string{string(fieldFile) + ": " + tt.args.Error()},
+				tt.want,
+				[]string{string(fieldFile) + ": " + failed.Error()},
 			}
 			if diff := cmp.Diff(want, got); diff != "" {
 				t.Errorf("config refusal and line (-want +got):\n%s", diff)
@@ -199,18 +196,29 @@ func TestAFieldRefusalIsMarkedUnlessTheSystemFailedOnThePath(t *testing.T) {
 	}
 }
 
-func TestAPathTheSystemCannotResolveIsNoConfigRefusal(t *testing.T) {
-	loop := filepath.Join(t.TempDir(), "loop")
-	if err := os.Symlink(loop, loop); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
+func TestAnErrorOffAPathIsAConfigRefusal(t *testing.T) {
+	errUnparsable := errors.New("no pem data")
 
-	err := regularfile.Check(loop)
+	refused := regularfile.OperatorRefusal(errUnparsable)
+	fieldRefused := regularfile.FieldRefusal(fieldFile, errUnparsable)
 
-	if !errors.Is(err, syscall.ELOOP) {
-		t.Fatalf("Check = %v, want %v", err, syscall.ELOOP)
+	got := []any{
+		errors.Is(refused, fielderr.ErrConfig),
+		errors.Is(fieldRefused, fielderr.ErrConfig),
+		fielderrtest.Render(fieldRefused),
 	}
-	if errors.Is(err, fielderr.ErrConfig) {
-		t.Errorf("Check = %v, want no config refusal", err)
+	want := []any{
+		true,
+		true,
+		[]string{string(fieldFile) + ": " + errUnparsable.Error()},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("config refusal and line (-want +got):\n%s", diff)
+	}
+}
+
+func TestAFieldWithoutAnErrorIsNoRefusal(t *testing.T) {
+	if err := regularfile.FieldRefusal(fieldFile, nil); err != nil {
+		t.Errorf("FieldRefusal = %v, want nil", err)
 	}
 }

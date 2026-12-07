@@ -42,7 +42,13 @@ type output struct {
 	syncDir func(path string) error
 }
 
+type createFunc func(path string) (tokenFile, error)
+
 func openOutput(path string, config *Config) (*output, error) {
+	return createOutput(path, config, createTokenFile)
+}
+
+func createOutput(path string, config *Config, create createFunc) (*output, error) {
 	out := &output{
 		config:  config,
 		path:    path,
@@ -51,11 +57,7 @@ func openOutput(path string, config *Config) (*output, error) {
 	if path == "" {
 		return out, nil
 	}
-	file, err := os.OpenFile( //nolint:gosec // G304: the operator names the token file
-		path,
-		tokenFileFlags,
-		tokenFileMode,
-	)
+	file, err := create(path)
 	if err != nil {
 		return nil, createError(path, err)
 	}
@@ -63,12 +65,24 @@ func openOutput(path string, config *Config) (*output, error) {
 	return out, nil
 }
 
-func createError(path string, err error) error {
-	created := fmt.Errorf("create %s: %w", path, err)
-	if !errors.Is(err, fs.ErrExist) {
-		return regularfile.OperatorRefusal(created)
+func createTokenFile(path string) (tokenFile, error) {
+	file, err := os.OpenFile( //nolint:gosec // G304: the operator names the token file
+		path,
+		tokenFileFlags,
+		tokenFileMode,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create %s: %w", path, err)
 	}
-	return fielderr.Refused(fmt.Errorf("%w; "+hintRemoveFile, created, path))
+	return file, nil
+}
+
+func createError(path string, err error) error {
+	created := err
+	if errors.Is(err, fs.ErrExist) {
+		created = fmt.Errorf("%w; "+hintRemoveFile, created, path)
+	}
+	return regularfile.OperatorRefusal(created)
 }
 
 func privateStdout(stdout *os.File) error {

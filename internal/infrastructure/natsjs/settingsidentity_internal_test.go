@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
 )
@@ -15,7 +16,6 @@ import (
 const (
 	identityRole    = "processor"
 	identitySubject = "CN=processor"
-	identityCreds   = "role.creds"
 	identityConnect = time.Second
 )
 
@@ -26,6 +26,7 @@ func TestTheIdentityIsTheCertificateOnlyWithoutCreds(t *testing.T) {
 		},
 		Usage: x509.ExtKeyUsageClientAuth,
 	})
+	creds := natsjstest.WriteCreds(t)
 	type args struct {
 		credsFile string
 		client    tlstest.Issued
@@ -38,13 +39,13 @@ func TestTheIdentityIsTheCertificateOnlyWithoutCreds(t *testing.T) {
 		{
 			name: "creds alone",
 			args: args{
-				credsFile: identityCreds,
+				credsFile: creds,
 			},
 		},
 		{
 			name: "creds beside a client certificate",
 			args: args{
-				credsFile: identityCreds,
+				credsFile: creds,
 				client:    role,
 			},
 		},

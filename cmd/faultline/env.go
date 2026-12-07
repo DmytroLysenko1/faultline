@@ -182,8 +182,8 @@ func (r *envReader) path(name string) string {
 
 func (r *envReader) tlsFiles(certName, keyName string) tlsPair {
 	return tlsPair{
-		CertFile: r.file(certName),
-		KeyFile:  r.file(keyName),
+		CertFile: r.path(certName),
+		KeyFile:  r.path(keyName),
 	}
 }
 

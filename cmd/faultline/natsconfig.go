@@ -10,7 +10,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
-	"github.com/DmytroLysenko1/faultline/pkg/regularfile"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
@@ -63,13 +62,10 @@ type natsConfig struct {
 
 func loadNATS(lookup lookupFunc, hostname func() (string, error), roleClock rolestack.Clock) (natsConfig, error) {
 	reader := newEnvReader(lookup)
-	urls := reader.natsURLs(envNATSURL)
-	credsFile := reader.file(envNATSCredsFile)
-	caFile := reader.file(envNATSTLSCAFile)
 	cfg := natsConfig{
-		URLs:           urls,
-		CredsFile:      credsFile,
-		TLSCAFile:      caFile,
+		URLs:           reader.natsURLs(envNATSURL),
+		CredsFile:      reader.path(envNATSCredsFile),
+		TLSCAFile:      reader.path(envNATSTLSCAFile),
 		TLS:            reader.tlsFiles(envNATSTLSCertFile, envNATSTLSKeyFile),
 		ConnectTimeout: reader.rawDuration(envNATSConnectTimeout, defaultConnectTimeout),
 		Instance:       reader.instance(envInstance, hostname),
@@ -152,18 +148,6 @@ func (r *envReader) require(name string) {
 		return
 	}
 	r.refuse(name, fielderr.ErrRequired)
-}
-
-func (r *envReader) file(name string) string {
-	path := r.path(name)
-	if path == "" {
-		return ""
-	}
-	if err := regularfile.Check(path); err != nil {
-		r.fail(name, fmt.Errorf("%s: %w", path, err))
-		return ""
-	}
-	return path
 }
 
 func (r *envReader) instance(name string, hostname func() (string, error)) string {

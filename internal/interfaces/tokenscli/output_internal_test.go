@@ -21,7 +21,6 @@ const (
 	testTenant    = "default"
 	tokenEntropy  = 64
 	tokenFileName = "token"
-	ownerOnly     = fs.FileMode(0o600)
 )
 
 func testToken(t *testing.T) credential.IngestToken {

@@ -3,10 +3,8 @@ package main
 import (
 	"bytes"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"syscall"
@@ -26,6 +24,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
 	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
 	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
@@ -39,7 +38,6 @@ const (
 	tokensUsage   = "usage: faultline tokens init | issue [--tenant <tenant>] (--output-file <path> | --stdout) | " +
 		"revoke <id> | list"
 	tokenFileName      = "token"
-	ownerOnly          = fs.FileMode(0o600)
 	visibleOnIngesters = 22*time.Second + time.Second
 	exportPoll         = 250 * time.Millisecond
 	tokenPurgePrefix   = "$JS.API.STREAM.PURGE." + tokenStream
@@ -58,20 +56,6 @@ func tokensEnvironment(t *testing.T, url string) map[string]string {
 	return withIdentity(t, map[string]string{
 		envNATSURL: url,
 	}, rights.TokensName)
-}
-
-func capturedStdout(t *testing.T) *os.File {
-	t.Helper()
-	file, err := os.CreateTemp(t.TempDir(), "stdout")
-	if err != nil {
-		t.Fatalf("CreateTemp: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := file.Close(); err != nil {
-			t.Errorf("close stdout: %v", err)
-		}
-	})
-	return file
 }
 
 func contentsOf(t *testing.T, path string) string {
@@ -118,7 +102,7 @@ func tokensHosted(
 
 func tokensOn(t *testing.T, url string, args ...string) tokensRun {
 	t.Helper()
-	return tokensWith(t, tokensEnvironment(t, url), capturedStdout(t), args...)
+	return tokensWith(t, tokensEnvironment(t, url), regularfiletest.Open(t), args...)
 }
 
 func shownToken(t *testing.T, stdout string) credential.IngestToken {
@@ -159,7 +143,7 @@ func TestIssueTakesItsTenantFromTheEnvironment(t *testing.T) {
 			values := tokensEnvironment(t, cluster.URLs()[0])
 			values[envTenant] = "orders"
 
-			run := tokensWith(t, values, capturedStdout(t), tt.args...)
+			run := tokensWith(t, values, regularfiletest.Open(t), tt.args...)
 
 			grants := tokensruntest.BucketGrants(t, cluster.URLs()[0])
 			if run.Code != exitOK || len(grants) != 1 {
@@ -209,7 +193,7 @@ func TestTokensRefusesItsArgumentsWithCodeTwo(t *testing.T) {
 }
 
 func TestTokensNeedNATSConfig(t *testing.T) {
-	run := tokensWith(t, withIdentity(t, map[string]string{}, rights.TokensName), capturedStdout(t), actionList)
+	run := tokensWith(t, withIdentity(t, map[string]string{}, rights.TokensName), regularfiletest.Open(t), actionList)
 
 	difftest.Assert(t, "refusal", tokensRun{
 		Code:   exitConfig,
@@ -372,10 +356,7 @@ func TestTheTokenNeverAppearsInLogsErrorsOrStats(t *testing.T) {
 		exportOnce(t, otlpAddress, otlptest.WithToken(credential.Reveal(token))),
 		exportOnce(t, otlpAddress, otlptest.WithToken(tamperedSecret(t, token))),
 	}
-	path := filepath.Join(t.TempDir(), tokenFileName)
-	if err := os.WriteFile(path, []byte("taken\n"), ownerOnly); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
+	path := regularfiletest.Write(t, tokenFileName, []byte("taken\n"))
 	refused := tokensOn(t, url, actionIssue, "--output-file", path)
 	listed := tokensOn(t, url, actionList)
 	revoked := tokensOn(t, url, actionRevoke, string(token.ID))
@@ -420,9 +401,18 @@ func TestTheTokensPodNeedsOnlyTheURLAndTheCreds(t *testing.T) {
 		envNATSCredsFile: natsjstest.WriteCreds(t),
 	}
 
-	created := tokensHosted(t, tokensPodHostname, values, capturedStdout(t), actionInit)
-	issued := tokensHosted(t, tokensPodHostname, values, capturedStdout(t), actionIssue, "--tenant", "default", "--stdout")
-	listed := tokensHosted(t, tokensPodHostname, values, capturedStdout(t), actionList)
+	created := tokensHosted(t, tokensPodHostname, values, regularfiletest.Open(t), actionInit)
+	issued := tokensHosted(
+		t,
+		tokensPodHostname,
+		values,
+		regularfiletest.Open(t),
+		actionIssue,
+		"--tenant",
+		"default",
+		"--stdout",
+	)
+	listed := tokensHosted(t, tokensPodHostname, values, regularfiletest.Open(t), actionList)
 	config, _ := natsjstest.StreamInfo(t, url, tokenStream)
 	grants := tokensruntest.BucketGrants(t, url)
 
@@ -447,7 +437,7 @@ func TestIssueRefusesAnEnvironmentTenantTheRecordsCannotCarryNamingItsVariable(t
 	values := tokensEnvironment(t, natsjstest.RefusedURL(t))
 	values[envTenant] = brokenTenant
 
-	run := tokensWith(t, values, capturedStdout(t), actionIssue, "--stdout")
+	run := tokensWith(t, values, regularfiletest.Open(t), actionIssue, "--stdout")
 
 	difftest.Assert(t, "refusal", tokensRun{
 		Code:   exitConfig,
@@ -477,7 +467,7 @@ func TestIssueRefusesAnEmptyVariableItReadsWithCodeTwo(t *testing.T) {
 			values := tokensEnvironment(t, natsjstest.RefusedURL(t))
 			values[tt.args] = ""
 
-			run := tokensWith(t, values, capturedStdout(t), actionIssue, "--stdout")
+			run := tokensWith(t, values, regularfiletest.Open(t), actionIssue, "--stdout")
 
 			difftest.Assert(t, "refusal", tokensRun{
 				Code:   exitConfig,
@@ -487,18 +477,27 @@ func TestIssueRefusesAnEmptyVariableItReadsWithCodeTwo(t *testing.T) {
 	}
 }
 
-func TestIssueToAnExistingOutputFileExitsTwoWithTheOwnersLine(t *testing.T) {
-	path := filepath.Join(t.TempDir(), tokenFileName)
-	if err := os.WriteFile(path, []byte("taken\n"), ownerOnly); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
+func TestIssueToAnExistingOutputFileExitsTwoWithOneLineNamingItAndKeepsIt(t *testing.T) {
+	path := regularfiletest.Write(t, tokenFileName, []byte("taken\n"))
 
 	run := tokensOn(t, natsjstest.RefusedURL(t), actionIssue, "--output-file", path)
 
-	difftest.Assert(t, "refusal", tokensRun{
-		Code:   exitConfig,
-		Stderr: "create " + path + ": open " + path + ": file exists; remove " + path + " if it is empty\n",
-	}, run)
+	kept, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	lines := strings.Split(strings.TrimSuffix(run.Stderr, "\n"), "\n")
+	difftest.Assert(t, "exit code, one line naming the file, the file kept", []any{
+		exitConfig,
+		1,
+		true,
+		"taken\n",
+	}, []any{
+		run.Code,
+		len(lines),
+		strings.Contains(lines[0], path),
+		string(kept),
+	})
 }
 
 func TestIssueToAStdoutItCannotStatExitsWithOne(t *testing.T) {

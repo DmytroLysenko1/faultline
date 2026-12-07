@@ -23,6 +23,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
+	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
 const (
@@ -153,13 +154,9 @@ func TestRealMain(t *testing.T) {
 			Want: outcome{
 				Code: exitConfig,
 				Limits: []int64{
-					1 << 30,
+					size.GiB,
 				},
-				Stderr: "worst-case memory exceeds the budget: 1341.2 MiB > 85% of GOMEMLIMIT 1024.0 MiB " +
-					"(otlp requests 440.0 MiB, pairing, graph and traffic 402.1 MiB, api responses 256.0 MiB, " +
-					"feed credit and pull 88.0 MiB, records before pubAck 60.0 MiB, batch apply 27.8 MiB, " +
-					"snapshots 23.5 MiB, otlp connections 20.3 MiB, nats connections 16.1 MiB, " +
-					"checkpoint 6.2 MiB, token directory 0.8 MiB, admission tokens 0.4 MiB)\n",
+				Stderr: budgetRefusal(t, allContributions(t, map[string]string{}), size.GiB) + "\n",
 			},
 		},
 	}

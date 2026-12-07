@@ -15,7 +15,10 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
 )
 
-const servingName = "otlp"
+const (
+	servingName    = "otlp"
+	missingKeyFile = "missing-key.pem"
+)
 
 type listenWant struct {
 	Refusals []string
@@ -123,6 +126,17 @@ func TestAListenerOffLoopbackNeedsAReadableTLSPair(t *testing.T) {
 			},
 			want: listenWant{
 				Subject: servingName,
+			},
+		},
+		{
+			name: "a key file that does not exist is named on the key field",
+			args: otlp.Listen{
+				Address:  ":4317",
+				CertFile: issued.CertFile,
+				KeyFile:  missingKeyFile,
+			},
+			want: listenWant{
+				Refusals: []string{"otlp.TLSKeyFile: invalid key pair: stat " + missingKeyFile + ": no such file or directory"},
 			},
 		},
 		{

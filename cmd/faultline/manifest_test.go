@@ -21,6 +21,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
+	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
@@ -285,8 +286,8 @@ func manifestAll(t *testing.T, pod *manifestPod, overrides manifesttest.Env) all
 	values := pod.env()
 	pair := issuedOTLPPair(t)
 	standIns := map[string]string{
-		envNATSCredsFile:   standInFile(t, envNATSCredsFile),
-		envNATSTLSCAFile:   standInFile(t, envNATSTLSCAFile),
+		envNATSCredsFile:   regularfiletest.Write(t, envNATSCredsFile, nil),
+		envNATSTLSCAFile:   regularfiletest.Write(t, envNATSTLSCAFile, nil),
 		envOTLPTLSCertFile: pair.CertFile,
 		envOTLPTLSKeyFile:  pair.KeyFile,
 	}
@@ -303,15 +304,6 @@ func manifestAll(t *testing.T, pod *manifestPod, overrides manifesttest.Env) all
 		t.Fatalf("loadAll on the manifest environment: %v", err)
 	}
 	return setup
-}
-
-func standInFile(t *testing.T, name string) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(path, nil, credsFileMode); err != nil {
-		t.Fatalf("write the %s stand-in: %v", name, err)
-	}
-	return path
 }
 
 func TestStopBudgetOfEveryRoleFitsItsGracePeriod(t *testing.T) {
