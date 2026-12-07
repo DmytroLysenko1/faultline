@@ -215,6 +215,7 @@ func TestTheIngesterCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 				SetMemoryLimit: limits.setLimit,
 				Stderr:         &stderr,
 				Hostname:       podHostname,
+				Notify:         stoppedNotify,
 			})
 
 			difftest.Assert(t, "code", exitConfig, code)
@@ -382,6 +383,7 @@ func TestARoleWiredWithoutWritesExitsAsAFailureNotAsAConfigError(t *testing.T) {
 				SetMemoryLimit: (&recordedLimit{}).setLimit,
 				Stderr:         stderr,
 				Hostname:       podHostname,
+				Notify:         stoppedNotify,
 			})
 
 			difftest.Assert(t, "exit and stderr", tt.want, outcome{

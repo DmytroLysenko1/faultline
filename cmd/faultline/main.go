@@ -16,5 +16,6 @@ func main() {
 		Stdout:         os.Stdout,
 		Stderr:         os.Stderr,
 		Hostname:       os.Hostname,
+		Notify:         signalNotify,
 	}))
 }

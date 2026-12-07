@@ -41,6 +41,7 @@ func startWith(t *testing.T, values map[string]string) (int, []map[string]any) {
 		SetMemoryLimit: limits.setLimit,
 		Stderr:         &stderr,
 		Hostname:       podHostname,
+		Notify:         signalNotify,
 	}
 	assertTheHTTPLayerRefusesTheBusyPort(t, *current)
 	code := realMain(current)

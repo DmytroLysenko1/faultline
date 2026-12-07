@@ -220,8 +220,8 @@ func checksum(record []byte) uint32 {
 }
 
 func ValidateTenant(tenant string) error {
-	if !dnslabel.Valid(tenant) {
-		return fmt.Errorf("%w: %q is not a DNS label of at most %d bytes", ErrInvalidTenant, tenant, MaxTenantBytes)
+	if err := dnslabel.Check(tenant); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidTenant, err)
 	}
 	return nil
 }

@@ -33,6 +33,7 @@ type process struct {
 	Stdout         *os.File
 	Stderr         io.Writer
 	Hostname       func() (string, error)
+	Notify         rolestack.Notify
 }
 
 func fail(stderr io.Writer, reason error) int {

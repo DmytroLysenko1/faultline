@@ -28,7 +28,7 @@ const (
 	componentConn       = "conn"
 	componentWriteProbe = "write_probe"
 
-	eventUnreachable = "nats.unreachable"
+	EventUnreachable = "nats.unreachable"
 
 	dialPause       = 2 * time.Second
 	connectionsHeap = size.MiB
@@ -347,7 +347,7 @@ func (u *Conns) warnOnce(
 		return
 	}
 	wait.warned[reason] = true
-	u.logger.WarnContext(ctx, eventUnreachable, "reason", string(reason), "last_error", err)
+	u.logger.WarnContext(ctx, EventUnreachable, "reason", string(reason), "last_error", err)
 }
 
 func closedCause(link *natsjs.Link) error {

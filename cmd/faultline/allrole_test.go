@@ -163,6 +163,7 @@ func TestTheAllCommandRefusesToStartWithoutNATS(t *testing.T) {
 				SetMemoryLimit: (&recordedLimit{}).setLimit,
 				Stderr:         &stderr,
 				Hostname:       podHostname,
+				Notify:         stoppedNotify,
 			})
 
 			difftest.Assert(t, "code", exitConfig, code)

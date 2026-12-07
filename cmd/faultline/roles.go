@@ -175,7 +175,7 @@ func (r roleRecipe[S]) run(current *process) int {
 	if err != nil {
 		return fail(current.Stderr, err)
 	}
-	return int(rolestack.Launch(context.Background(), signalNotify, role))
+	return int(rolestack.Launch(context.Background(), current.Notify, role))
 }
 
 func prepareRole[S any](current *process, recipe roleRecipe[S]) (*rolestack.Stack, error) {

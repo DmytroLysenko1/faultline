@@ -164,6 +164,19 @@ func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 			want: []string{"natsjs.TLSCertFile: required with natsjs.TLSKeyFile"},
 		},
 		{
+			name: "a name that is no DNS label",
+			args: func(_ *testing.T, o *natsjs.ConnOptions) {
+				o.Name = "Ingester_A"
+			},
+			want: []string{`natsjs.Name: "Ingester_A" is not a DNS label of at most 63 bytes`},
+		},
+		{
+			name: "a name of a lowercase label",
+			args: func(_ *testing.T, o *natsjs.ConnOptions) {
+				o.Name = "ingester-7f9c"
+			},
+		},
+		{
 			name: "no urls",
 			args: func(_ *testing.T, o *natsjs.ConnOptions) {
 				o.URLs = nil

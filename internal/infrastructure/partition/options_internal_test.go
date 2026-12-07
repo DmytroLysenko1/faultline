@@ -24,7 +24,7 @@ import (
 
 const (
 	testRecoveryEnv     = "RECOVERY_VARIABLE"
-	testInstance        = "processor-test/1"
+	testInstance        = "processor-test-1"
 	testFeedBytes       = 64 << 20
 	testFootprint       = 38_008_532
 	testSpansPerRequest = 100

@@ -9,7 +9,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
-	"github.com/DmytroLysenko1/faultline/pkg/dnslabel"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/regularfile"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
@@ -46,7 +45,6 @@ const (
 )
 
 var (
-	errNotDNSLabel   = errors.New("is not a DNS label of at most 63 bytes")
 	errUnknownChoice = errors.New("unknown value")
 	errNoHostname    = errors.New("hostname unavailable, set " + envInstance)
 )
@@ -171,7 +169,7 @@ func (r *envReader) file(name string) string {
 func (r *envReader) instance(name string, hostname func() (string, error)) string {
 	raw, set := r.value(name)
 	if set {
-		return r.label(name, raw)
+		return raw
 	}
 	if r.failed[name] {
 		return ""
@@ -186,15 +184,7 @@ func (r *envReader) instance(name string, hostname func() (string, error)) strin
 		return ""
 	}
 	first, _, _ := strings.Cut(host, hostDot)
-	return r.label(name, strings.ToLower(first))
-}
-
-func (r *envReader) label(name, value string) string {
-	if !dnslabel.Valid(value) {
-		r.fail(name, fmt.Errorf("%q %w", value, errNotDNSLabel))
-		return ""
-	}
-	return value
+	return strings.ToLower(first)
 }
 
 func (r *envReader) tenant(name string) string {

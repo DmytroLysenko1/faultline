@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"log/slog"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules/routerulestest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
@@ -171,19 +173,16 @@ func builtRole[S any](values map[string]string, recipe roleRecipe[S]) error {
 	return err
 }
 
+func stoppedNotify(parent context.Context) (context.Context, context.CancelFunc) {
+	stopped, stop := context.WithCancel(parent)
+	stop()
+	return stopped, stop
+}
+
 func assertRefusedWithTheLine(t *testing.T, command string, values map[string]string, want string) {
 	t.Helper()
 	var stderr bytes.Buffer
-	code := realMain(&process{
-		Args: []string{
-			command,
-		},
-		Lookup:         environment(values),
-		ReadCgroup:     membudgettest.NoCgroup,
-		SetMemoryLimit: (&recordedLimit{}).setLimit,
-		Stderr:         &stderr,
-		Hostname:       podHostname,
-	})
+	code := realMain(refusalProcess(t, command, values, &stderr))
 	difftest.Assert(t, "refusal", refusalOutcome{
 		Code:    exitConfig,
 		Refusal: want + "\n",
@@ -196,19 +195,74 @@ func assertRefusedWithTheLine(t *testing.T, command string, values map[string]st
 func assertRefused(t *testing.T, command string, values map[string]string, want string) {
 	t.Helper()
 	var stderr bytes.Buffer
-	code := realMain(&process{
+	code := realMain(refusalProcess(t, command, values, &stderr))
+	difftest.Assert(t, "code", exitConfig, code)
+	if !strings.Contains(stderr.String(), want) {
+		t.Errorf("stderr = %q, want it to contain %q", stderr.String(), want)
+	}
+}
+
+func refusalProcess(t *testing.T, command string, values map[string]string, stderr io.Writer) *process {
+	t.Helper()
+	passed, pass := context.WithCancel(t.Context())
+	t.Cleanup(pass)
+	watch := &pastRefusalWatch{
+		Out:  stderr,
+		Pass: pass,
+	}
+	return &process{
 		Args: []string{
 			command,
 		},
 		Lookup:         environment(values),
 		ReadCgroup:     membudgettest.NoCgroup,
 		SetMemoryLimit: (&recordedLimit{}).setLimit,
-		Stderr:         &stderr,
+		Stderr:         watch,
 		Hostname:       podHostname,
-	})
-	difftest.Assert(t, "code", exitConfig, code)
-	if !strings.Contains(stderr.String(), want) {
-		t.Errorf("stderr = %q, want it to contain %q", stderr.String(), want)
+		Notify: func(parent context.Context) (context.Context, context.CancelFunc) {
+			return stopWhenPassed(parent, passed)
+		},
+	}
+}
+
+type pastRefusalWatch struct {
+	Out  io.Writer
+	Pass context.CancelFunc
+}
+
+func (w *pastRefusalWatch) Write(line []byte) (int, error) {
+	if passesTheRefusals(line) {
+		w.Pass()
+	}
+	return w.Out.Write(line)
+}
+
+func passesTheRefusals(line []byte) bool {
+	if bytes.Contains(line, []byte(`"msg":"`+natsunit.EventUnreachable+`"`)) {
+		return true
+	}
+	return bytes.Contains(line, []byte(`"msg":"`+rolestack.EventState+`"`)) &&
+		slices.ContainsFunc(statesPastTheRefusals(), func(state rolestack.State) bool {
+			return bytes.Contains(line, []byte(`"state":"`+string(state)+`"`))
+		})
+}
+
+func statesPastTheRefusals() []rolestack.State {
+	return []rolestack.State{
+		rolestack.StateWaitingStreams,
+		rolestack.StateWaitingLease,
+		rolestack.StateWaitingTokens,
+		rolestack.StateRestoring,
+		rolestack.StateServing,
+	}
+}
+
+func stopWhenPassed(parent, passed context.Context) (context.Context, context.CancelFunc) {
+	stopped, stop := context.WithCancel(parent)
+	unwatch := context.AfterFunc(passed, stop)
+	return stopped, func() {
+		unwatch()
+		stop()
 	}
 }
 

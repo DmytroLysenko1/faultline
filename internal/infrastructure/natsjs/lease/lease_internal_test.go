@@ -17,6 +17,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/dnslabel"
 )
 
 const (
@@ -291,6 +292,20 @@ func TestOptionsRefuseTimingsThatCannotKeepOneHolder(t *testing.T) {
 	}{
 		{Name: "production timings", Args: func(*Options) {}},
 		{Name: "no instance", Args: func(o *Options) { o.Instance = "" }, WantErr: ErrInvalidOptions},
+		{
+			Name: "an instance that would break the token",
+			Args: func(o *Options) {
+				o.Instance = "a/b"
+			},
+			WantErr: dnslabel.ErrInvalid,
+		},
+		{
+			Name: "no logger",
+			Args: func(o *Options) {
+				o.Logger = nil
+			},
+			WantErr: ErrInvalidOptions,
+		},
 		{Name: "invalid topology", Args: func(o *Options) { o.Topology.Replicas = 2 }, WantErr: ErrInvalidOptions},
 		{Name: "partition outside the topology", Args: func(o *Options) { o.Partition = onePartition },
 			WantErr: ErrInvalidOptions},

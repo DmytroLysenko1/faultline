@@ -161,6 +161,7 @@ func TestTheProcessorCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 				SetMemoryLimit: (&recordedLimit{}).setLimit,
 				Stderr:         &stderr,
 				Hostname:       podHostname,
+				Notify:         stoppedNotify,
 			})
 			difftest.Assert(t, "code", exitConfig, code)
 			if !strings.Contains(stderr.String(), tt.want) {

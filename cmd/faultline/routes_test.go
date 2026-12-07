@@ -20,6 +20,7 @@ func TestStartRefusesABrokenRouteRulesFile(t *testing.T) {
 		ReadCgroup:     membudgettest.NoCgroup,
 		SetMemoryLimit: limits.setLimit,
 		Stderr:         &stderr,
+		Notify:         stoppedNotify,
 	})
 	if code != exitConfig || !strings.Contains(stderr.String(), path) {
 		t.Errorf("realMain = %d, %q; want exit %d naming %s", code, stderr.String(), exitConfig, path)

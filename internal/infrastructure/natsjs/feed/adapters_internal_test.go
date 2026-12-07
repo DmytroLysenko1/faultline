@@ -39,7 +39,7 @@ func ensured(t *testing.T) (*natsjstest.Cluster, *Options) {
 	conn := natsunittest.Dial(t, &natsjs.ConnOptions{
 		URLs:           cluster.URLs(),
 		CredsFile:      natsjstest.WriteCreds(t),
-		Name:           t.Name(),
+		Name:           "feed-test",
 		ConnectTimeout: time.Second,
 		Clock:          wallclock.System{},
 	})

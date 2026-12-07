@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/dnslabel"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 )
@@ -152,13 +153,23 @@ func (o *ConnOptions) checkWiring() error {
 }
 
 func (o *ConnOptions) checkName() error {
-	if o.Name != "" {
-		return nil
+	if o.Name == "" {
+		return &fielderr.Error{
+			Field: FieldName,
+			Err:   errMissing,
+		}
 	}
-	return &fielderr.Error{
-		Field: FieldName,
-		Err:   errMissing,
+	return ValidateName(o.Name)
+}
+
+func ValidateName(name string) error {
+	if err := dnslabel.Check(name); err != nil {
+		return &fielderr.Error{
+			Field: FieldName,
+			Err:   err,
+		}
 	}
+	return nil
 }
 
 func (o *ConnOptions) checkClock() error {

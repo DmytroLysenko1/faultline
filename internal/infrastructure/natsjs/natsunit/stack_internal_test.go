@@ -139,7 +139,7 @@ func TestAlternatingDialClassesWarnOncePerClass(t *testing.T) {
 		if err := <-started; !errors.Is(err, context.Canceled) {
 			t.Fatalf("start = %v, want the cancel", err)
 		}
-		reasons := logtest.Values(logs.All(t, eventUnreachable), "reason")
+		reasons := logtest.Values(logs.All(t, EventUnreachable), "reason")
 		difftest.Assert(t, "warned classes", []any{"no_nats_greeting", "network"}, reasons)
 		reminders := logs.All(t, rolestack.EventStillWaiting)
 		difftest.Assert(t, "reminders", []any{30.0, 60.0}, logtest.Values(reminders, "elapsed_seconds"))
@@ -175,7 +175,7 @@ func TestAConnUnitOfAnUnknownRoleFailsBeforeItDials(t *testing.T) {
 
 	rolestacktest.AssertCode(t, <-done, rolestack.ExitFailure, logs)
 	difftest.Assert(t, "error", `unknown role "admin"`, logs.Event(t, rolestack.EventStartFailed)["error"])
-	logtest.AssertNoLine(t, logs, eventUnreachable)
+	logtest.AssertNoLine(t, logs, EventUnreachable)
 }
 
 func TestTheIngesterWaitsForTheProcessorToCreateTheStreams(t *testing.T) {

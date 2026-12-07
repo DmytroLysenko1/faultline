@@ -85,7 +85,7 @@ func dial(t *testing.T, cluster *natsjstest.Cluster) *natsjs.Conn {
 	conn := natsunittest.Dial(t, &natsjs.ConnOptions{
 		URLs:           cluster.URLs(),
 		CredsFile:      natsjstest.WriteCreds(t),
-		Name:           t.Name(),
+		Name:           "lease-test",
 		ConnectTimeout: connectTimeout,
 		Clock:          clock.System{},
 	})

@@ -1,6 +1,7 @@
 package dnslabel_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -62,6 +63,40 @@ func TestValidAcceptsOnlyLowercaseDNSLabels(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if diff := cmp.Diff(tt.want, dnslabel.Valid(tt.args)); diff != "" {
 				t.Errorf("Valid(%q) (-want +got):\n%s", tt.args, diff)
+			}
+		})
+	}
+}
+
+func TestCheckNamesTheValueThatIsNoLabel(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    string
+		want    string
+		wantErr error
+	}{
+		{
+			name: "a label",
+			args: "ingester-7f9c",
+		},
+		{
+			name:    "an uppercase letter",
+			args:    "Ingester",
+			want:    `"Ingester" is not a DNS label of at most 63 bytes`,
+			wantErr: dnslabel.ErrInvalid,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := dnslabel.Check(tt.args)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Check(%q) = %v, want %v", tt.args, err, tt.wantErr)
+			}
+			if err == nil {
+				return
+			}
+			if diff := cmp.Diff(tt.want, err.Error()); diff != "" {
+				t.Errorf("Check(%q) (-want +got):\n%s", tt.args, diff)
 			}
 		})
 	}

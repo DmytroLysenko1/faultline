@@ -79,8 +79,11 @@ func (o *Options) validate() error {
 }
 
 func (o *Options) validateOwner() error {
-	if o.Instance == "" || o.Logger == nil {
-		return fmt.Errorf("%w: an instance and a logger are required", ErrInvalidOptions)
+	if o.Logger == nil {
+		return fmt.Errorf("%w: a logger is required", ErrInvalidOptions)
+	}
+	if err := natsjs.ValidateName(o.Instance); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidOptions, err)
 	}
 	if err := o.Topology.Validate(); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidOptions, err)

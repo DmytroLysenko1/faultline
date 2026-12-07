@@ -22,6 +22,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/dnslabel"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
@@ -156,7 +157,7 @@ func TestLoadNATSRefusesWhatItCannotDial(t *testing.T) {
 				envInstance: "Ingester_A",
 			},
 			want:    `INSTANCE: "Ingester_A" is not a DNS label of at most 63 bytes`,
-			wantErr: errNotDNSLabel,
+			wantErr: dnslabel.ErrInvalid,
 		},
 	}
 	for _, tt := range tests {
@@ -208,8 +209,9 @@ func TestTheInstanceComesFromTheHostname(t *testing.T) {
 		},
 		{
 			name:    "a hostname that is no label",
-			args:    func() (string, error) { return "under_score", nil },
-			wantErr: errNotDNSLabel,
+			args:    func() (string, error) { return "Under_Score.local", nil },
+			want:    "under_score",
+			wantErr: dnslabel.ErrInvalid,
 		},
 	}
 	for _, tt := range tests {
@@ -553,6 +555,7 @@ func TestEveryCommandExitsTwoWithoutANATSIdentity(t *testing.T) {
 				Stdout:         stdout,
 				Stderr:         &stderr,
 				Hostname:       podHostname,
+				Notify:         stoppedNotify,
 			})
 
 			difftest.Assert(t, "refusal", tokensRun{

@@ -60,7 +60,7 @@ func startLive(t *testing.T, nodes int) *live {
 	conn := natsunittest.Dial(t, &natsjs.ConnOptions{
 		URLs:           cluster.URLs(),
 		CredsFile:      natsjstest.WriteCreds(t),
-		Name:           t.Name(),
+		Name:           "checkpoint-test",
 		ConnectTimeout: connectTimeout,
 		Clock:          clock.System{},
 	})
