@@ -19,6 +19,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
 )
@@ -81,19 +82,19 @@ func TestAPublishTimeoutIsRefusedOutsideItsBounds(t *testing.T) {
 		{
 			name:    "no publish timeout",
 			args:    0,
-			want:    []string{"journal.PublishTimeout: 0s must not be below 200ms"},
+			want:    []string{"journal.PublishTimeout: invalid journal options: 0s must not be below 200ms"},
 			wantErr: fielderr.ErrBelow,
 		},
 		{
 			name:    "a publish timeout that leaves no attempt after the reserve",
 			args:    doomedAt,
-			want:    []string{"journal.PublishTimeout: 150ms must not be below 200ms"},
+			want:    []string{"journal.PublishTimeout: invalid journal options: 150ms must not be below 200ms"},
 			wantErr: fielderr.ErrBelow,
 		},
 		{
 			name:    "just below the floor",
 			args:    200*time.Millisecond - time.Nanosecond,
-			want:    []string{"journal.PublishTimeout: 199.999999ms must not be below 200ms"},
+			want:    []string{"journal.PublishTimeout: invalid journal options: 199.999999ms must not be below 200ms"},
 			wantErr: fielderr.ErrBelow,
 		},
 		{
@@ -107,18 +108,21 @@ func TestAPublishTimeoutIsRefusedOutsideItsBounds(t *testing.T) {
 		{
 			name:    "just above the ceiling",
 			args:    3*time.Second + time.Nanosecond,
-			want:    []string{"journal.PublishTimeout: 3.000000001s must not be above 3s"},
+			want:    []string{"journal.PublishTimeout: invalid journal options: 3.000000001s must not be above 3s"},
 			wantErr: fielderr.ErrAbove,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := journal.ValidatePublishTimeout(tt.args)
+			options := optionsOf(topologyOf(fourPartitions, oneReplica))
+			options.PublishTimeout = tt.args
+
+			err := options.Validate()
 
 			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("ValidatePublishTimeout = %v, want %v", err, tt.wantErr)
+				t.Fatalf("Validate = %v, want %v", err, tt.wantErr)
 			}
-			if diff := cmp.Diff(tt.want, fielderrtest.Render(err, nil)); diff != "" {
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(err)); diff != "" {
 				t.Errorf("refusals (-want +got):\n%s", diff)
 			}
 		})
@@ -759,4 +763,19 @@ func TestConcurrentAppendsAreEachAnsweredOnTheirOwn(t *testing.T) {
 			t.Errorf("partition %d got an empty record", made.partition)
 		}
 	}
+}
+
+func TestATenantTheRecordsCannotCarryIsRefusedNamingItsField(t *testing.T) {
+	options := optionsOf(topologyOf(fourPartitions, oneReplica))
+	options.Tenant = "Tenant_A"
+
+	err := options.Validate()
+
+	if !errors.Is(err, record.ErrInvalidTenant) {
+		t.Fatalf("Validate = %v, want %v", err, record.ErrInvalidTenant)
+	}
+	difftest.Assert(t, "refusals", []string{
+		`journal.Tenant: invalid journal options: journal record tenant invalid: ` +
+			`"Tenant_A" is not a DNS label of at most 63 bytes`,
+	}, fielderrtest.Render(err))
 }

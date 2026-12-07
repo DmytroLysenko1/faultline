@@ -22,7 +22,6 @@ const (
 var (
 	errEmpty        = errors.New("empty value, unset the variable to use the default")
 	errInvalid      = errors.New("invalid")
-	errSameAddress  = errors.New("must differ from")
 	errAddress      = errors.New("invalid address")
 	errUnknownLevel = errors.New("unknown log level")
 	errRemoved      = errors.New("removed")
@@ -225,13 +224,6 @@ func (r *envReader) refuseRemoved(removed []removedVariable) {
 			r.fail(variable.name, fmt.Errorf("%w, %s", errRemoved, variable.hint))
 		}
 	}
-}
-
-func (r *envReader) distinct(name, value, otherName, other string) {
-	if r.failed[name] || r.failed[otherName] || value != other {
-		return
-	}
-	r.fail(name, fmt.Errorf("%q %w %s", value, errSameAddress, otherName))
 }
 
 func levels() map[string]slog.Level {

@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	testRecoveryEnv     = "CHECKPOINT_RECOVERY"
+	testRecoveryEnv     = "RECOVERY_VARIABLE"
 	testInstance        = "processor-test/1"
 	testFeedBytes       = 64 << 20
 	testFootprint       = 38_008_532
@@ -155,11 +155,11 @@ func TestAnIdleAdvanceOutsideItsRangeIsRefused(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := ValidateIdleAfter(tt.args, 100*time.Millisecond)
+			err := validateIdleAfter(tt.args, 100*time.Millisecond)
 			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("ValidateIdleAfter = %v, want %v", err, tt.wantErr)
+				t.Fatalf("validateIdleAfter = %v, want %v", err, tt.wantErr)
 			}
-			if diff := cmp.Diff(tt.want, fielderrtest.Render(err, nil)); diff != "" {
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(err)); diff != "" {
 				t.Errorf("refusals (-want +got):\n%s", diff)
 			}
 		})
@@ -255,11 +255,11 @@ func TestTheFeedAndCheckpointCadenceAreRefusedOutsideTheirRanges(t *testing.T) {
 				FeedMaxBytes:       tt.args.feedMaxBytes,
 				CheckpointInterval: tt.args.checkpointInterval,
 			}
-			err := options.ValidateFeedAndCheckpoint()
+			err := options.validateFeedAndCheckpoint()
 			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("ValidateFeedAndCheckpoint = %v, want %v", err, tt.wantErr)
+				t.Fatalf("validateFeedAndCheckpoint = %v, want %v", err, tt.wantErr)
 			}
-			if diff := cmp.Diff(tt.want, fielderrtest.Render(err, nil)); diff != "" {
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(err)); diff != "" {
 				t.Errorf("refusals (-want +got):\n%s", diff)
 			}
 		})

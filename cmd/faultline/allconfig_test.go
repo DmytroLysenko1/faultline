@@ -34,7 +34,6 @@ const (
 	removedJournalBatchs = "JOURNAL_MAX_BATCHES: removed"
 	oldWriteProbe        = "warn"
 	removedWriteProbe    = "NATS_WRITE_PROBE: removed, the write probe always enforces"
-	sameAsOTLP           = "SELF_TRACING_ENDPOINT: "
 )
 
 func roleConfigRows() []struct {
@@ -61,13 +60,6 @@ func roleConfigRows() []struct {
 				envAPIResponseBudget: belowWorstResponse,
 			},
 			want: envAPIResponseBudget + ": ",
-		},
-		{
-			name: "self-tracing to its own otlp port",
-			args: map[string]string{
-				envSelfTracing: defaultOTLPAddr,
-			},
-			want: sameAsOTLP,
 		},
 		{
 			name: "the old journal byte limit points to the feed",
@@ -106,13 +98,6 @@ func TestTheAllCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 			},
 			want: envPublishTimeout + ": ",
 		},
-		{
-			name: "a tenant the records cannot carry",
-			args: map[string]string{
-				envTenant: brokenTenant,
-			},
-			want: envTenant + ": ",
-		},
 	}...)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -143,13 +128,6 @@ func TestTheIngesterRefusesTheSharedChecksWithCodeTwo(t *testing.T) {
 		args map[string]string
 		want string
 	}{
-		{
-			name: "self-tracing to its own otlp port",
-			args: map[string]string{
-				envSelfTracing: defaultOTLPAddr,
-			},
-			want: sameAsOTLP,
-		},
 		{
 			name: "the old journal byte limit points to the feed",
 			args: map[string]string{
@@ -191,6 +169,28 @@ func builtRole[S any](values map[string]string, recipe roleRecipe[S]) error {
 	logger := slog.New(slog.DiscardHandler)
 	_, err = recipe.Build(&setup, rolestack.NewLifecycle(logger), logger)
 	return err
+}
+
+func assertRefusedWithTheLine(t *testing.T, command string, values map[string]string, want string) {
+	t.Helper()
+	var stderr bytes.Buffer
+	code := realMain(&process{
+		Args: []string{
+			command,
+		},
+		Lookup:         environment(values),
+		ReadCgroup:     membudgettest.NoCgroup,
+		SetMemoryLimit: (&recordedLimit{}).setLimit,
+		Stderr:         &stderr,
+		Hostname:       podHostname,
+	})
+	difftest.Assert(t, "refusal", refusalOutcome{
+		Code:    exitConfig,
+		Refusal: want + "\n",
+	}, refusalOutcome{
+		Code:    code,
+		Refusal: stderr.String(),
+	})
 }
 
 func assertRefused(t *testing.T, command string, values map[string]string, want string) {

@@ -17,7 +17,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
@@ -288,14 +287,6 @@ func TestLoadStreamsRefusesWhatTheStreamsCannotKeep(t *testing.T) {
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
-			name: "seven replicas",
-			args: map[string]string{
-				envStreamReplicas: "7",
-			},
-			want:    "STREAM_REPLICAS: invalid journal topology: 7 replicas, want 1, 3 or 5",
-			wantErr: natsjs.ErrInvalidTopology,
-		},
-		{
 			name: "a stream below one GiB",
 			args: map[string]string{
 				envStreamMaxBytes: "512MiB",
@@ -304,27 +295,11 @@ func TestLoadStreamsRefusesWhatTheStreamsCannotKeep(t *testing.T) {
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
-			name: "a stream above 256 GiB",
-			args: map[string]string{
-				envStreamMaxBytes: "257GiB",
-			},
-			want:    "STREAM_MAX_BYTES: invalid journal topology: 257GiB must not be above 256GiB",
-			wantErr: natsjs.ErrInvalidTopology,
-		},
-		{
 			name: "a dedup window shorter than the client retries",
 			args: map[string]string{
 				envDuplicateWindow: "1m",
 			},
 			want:    "STREAM_DUPLICATE_WINDOW: invalid journal topology: 1m0s must not be below 5m0s",
-			wantErr: natsjs.ErrInvalidTopology,
-		},
-		{
-			name: "a dedup window above fifteen minutes",
-			args: map[string]string{
-				envDuplicateWindow: "16m",
-			},
-			want:    "STREAM_DUPLICATE_WINDOW: invalid journal topology: 16m0s must not be above 15m0s",
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
@@ -402,28 +377,6 @@ func TestLoadPublish(t *testing.T) {
 				PublishTimeout: 3 * time.Second,
 			},
 		},
-		{
-			name: "a tenant that is not a label",
-			args: map[string]string{
-				envTenant: "Team A",
-			},
-			want: publishConfig{
-				Tenant:         "default",
-				PublishTimeout: 2 * time.Second,
-			},
-			wantErr: record.ErrInvalidTenant,
-		},
-		{
-			name: "a timeout above the client deadline",
-			args: map[string]string{
-				envPublishTimeout: "5s",
-			},
-			want: publishConfig{
-				Tenant:         "default",
-				PublishTimeout: 5 * time.Second,
-			},
-			wantErr: fielderr.ErrAbove,
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -432,6 +385,9 @@ func TestLoadPublish(t *testing.T) {
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("loadPublish = %v, want %v", err, tt.wantErr)
 			}
+			if err != nil {
+				return
+			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("loadPublish (-want +got):\n%s", diff)
 			}
@@ -439,15 +395,15 @@ func TestLoadPublish(t *testing.T) {
 	}
 }
 
-func TestAPublishTimeoutAboveItsCeilingNamesItsVariable(t *testing.T) {
-	_, err := loadPublish(environment(map[string]string{
-		envPublishTimeout: "5s",
-	}))
-
-	if !errors.Is(err, fielderr.ErrAbove) {
-		t.Fatalf("loadPublish = %v, want %v", err, fielderr.ErrAbove)
+func TestAPublishTimeoutOutsideItsRangeRefusesToStartNamingItsVariable(t *testing.T) {
+	for _, command := range []string{commandIngester, commandAll} {
+		t.Run(command, func(t *testing.T) {
+			values := processorEnvironment(t, map[string]string{
+				envPublishTimeout: "5s",
+			})
+			assertRefusedWithTheLine(t, command, values, "PUBLISH_TIMEOUT: invalid journal options: 5s must not be above 3s")
+		})
 	}
-	difftest.Assert(t, "refusal", "PUBLISH_TIMEOUT: 5s must not be above 3s", err.Error())
 }
 
 func TestTheNATSClientCertificateReachesTheConnection(t *testing.T) {
@@ -717,7 +673,7 @@ func TestEveryRoleRequiresBothPrefixes(t *testing.T) {
 	}
 }
 
-type provisionOutcome struct {
+type refusalOutcome struct {
 	Code    int
 	Refusal string
 }
@@ -733,14 +689,14 @@ func TestProvisionRequiresOnlyTheInboxPrefix(t *testing.T) {
 	tests := []struct {
 		name string
 		args map[string]string
-		want provisionOutcome
+		want refusalOutcome
 	}{
 		{
 			name: "no tokens api prefix passes the config and fails on the refused NATS",
 			args: map[string]string{
 				envNATSInboxPrefix: natsjs.RoleInboxPrefix(rights.ProvisionerName),
 			},
-			want: provisionOutcome{
+			want: refusalOutcome{
 				Code: exitFailure,
 			},
 		},
@@ -749,7 +705,7 @@ func TestProvisionRequiresOnlyTheInboxPrefix(t *testing.T) {
 			args: map[string]string{
 				envDirectoryAPIPrefix: string(tokens.IsolatedAPIPrefix),
 			},
-			want: provisionOutcome{
+			want: refusalOutcome{
 				Code:    exitConfig,
 				Refusal: envNATSInboxPrefix + ": required\n",
 			},
@@ -768,7 +724,7 @@ func TestProvisionRequiresOnlyTheInboxPrefix(t *testing.T) {
 				Hostname: podHostname,
 			})
 
-			got := provisionOutcome{
+			got := refusalOutcome{
 				Code:    code,
 				Refusal: refusalOf(code, stderr.String()),
 			}
@@ -888,5 +844,18 @@ func urlsOnly(urls string) func(*testing.T) map[string]string {
 		return map[string]string{
 			envNATSURL: urls,
 		}
+	}
+}
+
+func TestATenantTheRecordsCannotCarryRefusesToStartNamingItsVariable(t *testing.T) {
+	for _, command := range []string{commandIngester, commandAll} {
+		t.Run(command, func(t *testing.T) {
+			values := processorEnvironment(t, map[string]string{
+				envTenant: brokenTenant,
+			})
+			want := `TENANT: invalid journal options: journal record tenant invalid: ` +
+				`"not a tenant!" is not a DNS label of at most 63 bytes`
+			assertRefusedWithTheLine(t, command, values, want)
+		})
 	}
 }

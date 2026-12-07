@@ -4,24 +4,18 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
 
-type Names map[fielderr.Name]fielderr.Name
-
-func Render(err error, names Names) []string {
+func Render(err error) []string {
 	leaves := fielderr.Leaves(err)
 	if leaves == nil {
 		return nil
 	}
 	text := make([]string, 0, len(leaves))
 	for _, leaf := range leaves {
-		text = append(text, leaf.Render(names.rename))
+		text = append(text, leaf.Render(asNamed))
 	}
 	return text
 }
 
-func (n Names) rename(name fielderr.Name) fielderr.Name {
-	renamed, known := n[name]
-	if !known {
-		return name
-	}
-	return renamed
+func asNamed(name fielderr.Name) fielderr.Name {
+	return name
 }

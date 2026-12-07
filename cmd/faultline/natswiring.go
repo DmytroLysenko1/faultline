@@ -43,7 +43,7 @@ func journalLayer(
 	options *journal.Options,
 	phases rolestack.PhaseLog,
 	logger *slog.Logger,
-) (rolestack.Layer, *natsunit.Journals) {
+) (rolestack.Layer, *natsunit.Journals, error) {
 	return natsunit.JournalLayer(conns, &natsunit.JournalConfig{
 		Options:      *options,
 		RequestSlots: otlp.RequestSlots,

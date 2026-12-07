@@ -16,9 +16,11 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/tokenscli"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
 	"github.com/DmytroLysenko1/faultline/pkg/sketch"
 	"github.com/DmytroLysenko1/faultline/pkg/stream"
@@ -102,7 +104,6 @@ func loadIngest(lookup lookupFunc, address string) (ingestConfig, error) {
 	reader := newEnvReader(lookup)
 	requestsPerSecond := reader.rawCount(envIngestRequestRate, otlp.DefaultRequestsPerSecond)
 	maxConnections := reader.rawCount(envOTLPConnections, otlp.DefaultMaxConnections)
-	reader.fields(otlp.ValidateAdmission(requestsPerSecond, maxConnections))
 	files := reader.tlsFiles(envOTLPTLSCertFile, envOTLPTLSKeyFile)
 	reader.fields(otlp.ValidateKeyPair(files.CertFile, files.KeyFile))
 	cfg := ingestConfig{
@@ -158,8 +159,6 @@ func loadGraph(lookup lookupFunc) (graphConfig, error) {
 		IdleAfter:         reader.rawDuration(envIdleAdvanceAfter, defaultIdleAdvanceAfter),
 	}
 	reader.fields(cfg.Topology.ValidateServed())
-	reader.fields(graphservice.ValidateServedResponseBudget(cfg.APIResponseBudget))
-	reader.fields(partition.ValidateIdleAfter(cfg.IdleAfter, cfg.Topology.EarlyFirePeriod))
 	return cfg, errors.Join(reader.errs...)
 }
 
@@ -171,7 +170,6 @@ func sharedConfig(reader *envReader) Config {
 		LogLevel:            reader.level(envLogLevel, slog.LevelInfo),
 		SelfTracingEndpoint: reader.endpoint(envSelfTracing),
 	}
-	reader.distinct(envSelfTracing, cfg.SelfTracingEndpoint, envOTLPAddr, cfg.OTLPAddr)
 	return cfg
 }
 
@@ -207,23 +205,27 @@ func graphFieldEnv() fieldNames {
 
 func ingestFieldEnv() fieldNames {
 	return fieldNames{
-		natsjs.FieldURLs:            envNATSURL,
-		natsjs.FieldPartitions:      envPartitions,
-		natsjs.FieldReplicas:        envStreamReplicas,
-		natsjs.FieldStreamSize:      envStreamMaxBytes,
-		natsjs.FieldDuplicateWindow: envDuplicateWindow,
-		natsjs.FieldName:            envInstance,
-		natsjs.FieldCredsFile:       envNATSCredsFile,
-		natsjs.FieldTLSCAFile:       envNATSTLSCAFile,
-		natsjs.FieldTLSCertFile:     envNATSTLSCertFile,
-		natsjs.FieldTLSKeyFile:      envNATSTLSKeyFile,
-		natsjs.FieldTimeouts:        envNATSConnectTimeout,
-		journal.FieldPublishTimeout: envPublishTimeout,
-		otlp.FieldAddress:           envOTLPAddr,
-		otlp.FieldTLSCertFile:       envOTLPTLSCertFile,
-		otlp.FieldTLSKeyFile:        envOTLPTLSKeyFile,
-		otlp.FieldRequestsPerSecond: envIngestRequestRate,
-		otlp.FieldMaxConnections:    envOTLPConnections,
+		natsjs.FieldURLs:                 envNATSURL,
+		natsjs.FieldName:                 envInstance,
+		natsjs.FieldPartitions:           envPartitions,
+		natsjs.FieldReplicas:             envStreamReplicas,
+		natsjs.FieldStreamSize:           envStreamMaxBytes,
+		natsjs.FieldDuplicateWindow:      envDuplicateWindow,
+		natsjs.FieldCredsFile:            envNATSCredsFile,
+		natsjs.FieldTLSCAFile:            envNATSTLSCAFile,
+		natsjs.FieldTLSCertFile:          envNATSTLSCertFile,
+		natsjs.FieldTLSKeyFile:           envNATSTLSKeyFile,
+		natsjs.FieldTimeouts:             envNATSConnectTimeout,
+		journal.FieldPublishTimeout:      envPublishTimeout,
+		journal.FieldTenant:              envTenant,
+		tokenscli.FieldTenant:            envTenant,
+		otlp.FieldAddress:                envOTLPAddr,
+		otlp.FieldTLSCertFile:            envOTLPTLSCertFile,
+		otlp.FieldTLSKeyFile:             envOTLPTLSKeyFile,
+		otlp.FieldRequestsPerSecond:      envIngestRequestRate,
+		otlp.FieldMaxConnections:         envOTLPConnections,
+		selftraceunit.FieldEndpoint:      envSelfTracing,
+		selftraceunit.FieldIngestAddress: envOTLPAddr,
 	}
 }
 

@@ -93,7 +93,7 @@ func TestAnIngesterWithCredsWaitsWithTheProvisionHint(t *testing.T) {
 		life,
 		logtest.Logger(logs),
 	))
-	published, _ := journalLayer(conns, options, life, logtest.Logger(logs))
+	published, _ := journalsOf(t)(journalLayer(conns, options, life, logtest.Logger(logs)))
 	done := rolestacktest.Start(t, rolestacktest.With(&rolestack.Stack{
 		Layers: []rolestack.Layer{conn, published},
 	}, life, logtest.Logger(logs)), notify.Context)

@@ -34,10 +34,21 @@ func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m)
 }
 
-func stuckLayer(logs *logtest.Buffer, server grpcServer) rolestack.Layer {
-	current := Layer(&Config{
-		MaxGrants: maxGrants,
-		Logger:    logtest.Logger(logs),
+func layerOf(tb testing.TB, config *Config, auth AuthSource) rolestack.Layer {
+	tb.Helper()
+	current, err := Layer(config, auth)
+	if err != nil {
+		tb.Fatalf("Layer: %v", err)
+	}
+	return current
+}
+
+func stuckLayer(tb testing.TB, logs *logtest.Buffer, server grpcServer) rolestack.Layer {
+	current := layerOf(tb, &Config{
+		RequestsPerSecond: requestsPerSecond,
+		MaxConnections:    maxConnections,
+		MaxGrants:         maxGrants,
+		Logger:            logtest.Logger(logs),
 	}, nil)
 	unit := current.Unit.(*receiver)
 	unit.server = server
@@ -59,7 +70,7 @@ func TestAHangingGracefulStopFallsBackToStopWithAForcedStopWarning(t *testing.T)
 		server := httpstoptest.NewServer(&logtest.EventLog{}, component, grpc.ErrServerStopped)
 		server.HangGraceful = true
 		role := &rolestack.Stack{
-			Layers: []rolestack.Layer{stuckLayer(logs, server)},
+			Layers: []rolestack.Layer{stuckLayer(t, logs, server)},
 		}
 
 		code := rolestacktest.SignalServed(t, role, logs)
@@ -79,7 +90,7 @@ func TestTheOTLPLayerReturnsItsServersStopError(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := &logtest.Buffer{}
 		server := httpstoptest.NewServer(&logtest.EventLog{}, component, errServe)
-		running := rolestacktest.Run(t, logs, stuckLayer(logs, server))
+		running := rolestacktest.Run(t, logs, stuckLayer(t, logs, server))
 
 		rolestacktest.AssertCode(t, running.Stop(), rolestack.ExitFailure, logs)
 
@@ -92,8 +103,10 @@ func TestTheOTLPLayerReturnsItsServersStopError(t *testing.T) {
 
 func TestAStopBeforeServingStopsNothing(t *testing.T) {
 	logs := &logtest.Buffer{}
-	current := Layer(&Config{
-		Logger: logtest.Logger(logs),
+	current := layerOf(t, &Config{
+		RequestsPerSecond: requestsPerSecond,
+		MaxConnections:    maxConnections,
+		Logger:            logtest.Logger(logs),
 	}, nil)
 	if err := current.Unit.Stop(t.Context()); err != nil {
 		t.Fatalf("stop = %v, want nil", err)
@@ -102,8 +115,10 @@ func TestAStopBeforeServingStopsNothing(t *testing.T) {
 }
 
 func TestTheLayerBudgetCoversTheDrainGraceAndTheCloseWait(t *testing.T) {
-	current := Layer(&Config{
-		Logger: logtest.Logger(&logtest.Buffer{}),
+	current := layerOf(t, &Config{
+		RequestsPerSecond: requestsPerSecond,
+		MaxConnections:    maxConnections,
+		Logger:            logtest.Logger(&logtest.Buffer{}),
 	}, nil)
 	difftest.Assert(t, "stop budget", 3500*time.Millisecond+httpstop.CloseWait, current.StopBudget)
 }
@@ -113,9 +128,11 @@ func TestTheDrainGraceIsTheHandshakeTimeoutAndHalfASecond(t *testing.T) {
 }
 
 func TestTheAdmissionTokensReserveTwoEntriesPerGrant(t *testing.T) {
-	current := Layer(&Config{
-		MaxGrants: maxGrants,
-		Logger:    logtest.Logger(&logtest.Buffer{}),
+	current := layerOf(t, &Config{
+		RequestsPerSecond: requestsPerSecond,
+		MaxConnections:    maxConnections,
+		MaxGrants:         maxGrants,
+		Logger:            logtest.Logger(&logtest.Buffer{}),
 	}, nil)
 	got := map[string]int64{}
 	for _, part := range current.Contributions() {
@@ -126,10 +143,12 @@ func TestTheAdmissionTokensReserveTwoEntriesPerGrant(t *testing.T) {
 
 func TestTheLayerKeepsTheConfigItWasBuiltWith(t *testing.T) {
 	config := &Config{
-		Address: "127.0.0.1:4317",
-		Logger:  logtest.Logger(&logtest.Buffer{}),
+		RequestsPerSecond: requestsPerSecond,
+		MaxConnections:    maxConnections,
+		Address:           "127.0.0.1:4317",
+		Logger:            logtest.Logger(&logtest.Buffer{}),
 	}
-	current := Layer(config, nil)
+	current := layerOf(t, config, nil)
 	config.Address = "127.0.0.1:4318"
 	difftest.Assert(t, "address", "127.0.0.1:4317", current.Unit.(*receiver).config.Address)
 }
@@ -145,9 +164,11 @@ func (failingSource) TokensGroup(context.Context) slog.Attr {
 }
 
 func TestAnAuthenticatorTheSourceCannotGiveFailsTheTapStage(t *testing.T) {
-	current := Layer(&Config{
-		Clock:  clocktest.NewManual(time.Unix(0, 0)),
-		Logger: logtest.Logger(&logtest.Buffer{}),
+	current := layerOf(t, &Config{
+		RequestsPerSecond: requestsPerSecond,
+		MaxConnections:    maxConnections,
+		Clock:             clocktest.NewManual(time.Unix(0, 0)),
+		Logger:            logtest.Logger(&logtest.Buffer{}),
 	}, failingSource{})
 
 	err := current.Unit.Start(t.Context(), rolestacktest.Idle())

@@ -25,6 +25,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/streamwait"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
 	"github.com/DmytroLysenko1/faultline/pkg/waittest"
@@ -44,7 +45,6 @@ const (
 	streamsNotReady   = "nats.streams_not_ready"
 	testTenant        = "default"
 	testPublishBudget = 2 * time.Second
-	maxPublishBudget  = 3 * time.Second
 	testRequestSlots  = 10
 )
 
@@ -80,16 +80,26 @@ func journalOptions() *journal.Options {
 }
 
 func journalLayerOf(
+	tb testing.TB,
 	conns *Conns,
 	options *journal.Options,
 	phases rolestack.PhaseLog,
 	logger *slog.Logger,
 ) (rolestack.Layer, *Journals) {
-	return JournalLayer(conns, &JournalConfig{
+	tb.Helper()
+	layer, journals, err := JournalLayer(conns, journalConfig(options, logger), phases)
+	if err != nil {
+		tb.Fatalf("JournalLayer: %v", err)
+	}
+	return layer, journals
+}
+
+func journalConfig(options *journal.Options, logger *slog.Logger) *JournalConfig {
+	return &JournalConfig{
 		Options:      *options,
 		RequestSlots: testRequestSlots,
 		Logger:       logger,
-	}, phases)
+	}
 }
 
 func publishingLayers(
@@ -100,7 +110,7 @@ func publishingLayers(
 ) []rolestack.Layer {
 	tb.Helper()
 	conn, conns := connLayerOf(tb, options, rights.ProcessorName, life, logtest.Logger(logs))
-	published, _ := journalLayerOf(conns, journalOptions(), life, logtest.Logger(logs))
+	published, _ := journalLayerOf(tb, conns, journalOptions(), life, logtest.Logger(logs))
 	return []rolestack.Layer{conn, published}
 }
 
@@ -238,7 +248,7 @@ func TestAStreamNoteIsAWarningNotAWait(t *testing.T) {
 		life,
 		logtest.Logger(logs),
 	)
-	published, _ := journalLayerOf(conns, options, life, logtest.Logger(logs))
+	published, _ := journalLayerOf(t, conns, options, life, logtest.Logger(logs))
 	notify := signaltest.NewNotify()
 	done := rolestacktest.Start(t, rolestacktest.With(&rolestack.Stack{
 		Layers: []rolestack.Layer{conn, published},
@@ -425,13 +435,26 @@ func TestAServerWithoutJetStreamIsAVisibleWait(t *testing.T) {
 
 func TestTheJournalBudgetFollowsThePublishTimeout(t *testing.T) {
 	options := journalOptions()
-	options.PublishTimeout = maxPublishBudget
+	options.PublishTimeout = journal.MaxPublishTimeout
 
 	logger := logtest.Logger(&logtest.Buffer{})
 	_, conns := connLayerOf(t, rightstest.ConnOptions(t, rights.IngesterName, loopbackURL), rights.IngesterName, nil, logger)
-	current, _ := journalLayerOf(conns, options, rolestack.NewLifecycle(logger), logger)
+	current, _ := journalLayerOf(t, conns, options, rolestack.NewLifecycle(logger), logger)
 
-	difftest.Assert(t, "stop budget", maxPublishBudget, current.StopBudget)
+	difftest.Assert(t, "stop budget", journal.MaxPublishTimeout, current.StopBudget)
+}
+
+func TestTheJournalLayerRefusesAPublishTimeoutOutsideItsRangeBeforeItStarts(t *testing.T) {
+	options := journalOptions()
+	options.PublishTimeout = journal.MaxPublishTimeout + time.Nanosecond
+
+	_, _, err := JournalLayer(nil, journalConfig(options, logtest.Logger(&logtest.Buffer{})), nil)
+
+	refused, ok := errors.AsType[*fielderr.Error](err)
+	if !ok {
+		t.Fatalf("JournalLayer = %v, want a field error", err)
+	}
+	difftest.Assert(t, "refused field", journal.FieldPublishTimeout, refused.Field)
 }
 
 func stopWithin(t *testing.T, current *rolestack.Layer) error {

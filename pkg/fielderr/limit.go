@@ -10,18 +10,32 @@ import (
 
 type Limit[T ~int | ~int64] struct {
 	Field  Name
-	Low    T
-	High   T
+	Low    *T
+	High   *T
 	Format func(value T) string
 	Kind   error
 }
 
+func (l Limit[T]) AtLeast(low T) Limit[T] {
+	l.Low = new(low)
+	return l
+}
+
+func (l Limit[T]) AtMost(high T) Limit[T] {
+	l.High = new(high)
+	return l
+}
+
+func (l Limit[T]) Between(low, high T) Limit[T] {
+	return l.AtLeast(low).AtMost(high)
+}
+
 func (l Limit[T]) Check(value T) error {
-	if value < l.Low {
-		return l.refuse(value, ErrBelow, l.Low)
+	if l.Low != nil && value < *l.Low {
+		return l.refuse(value, ErrBelow, *l.Low)
 	}
-	if value > l.High {
-		return l.refuse(value, ErrAbove, l.High)
+	if l.High != nil && value > *l.High {
+		return l.refuse(value, ErrAbove, *l.High)
 	}
 	return nil
 }
@@ -40,29 +54,23 @@ func (l Limit[T]) kind(err error) error {
 	return fmt.Errorf("%w: %w", l.Kind, err)
 }
 
-func Durations(field Name, low, high time.Duration) Limit[time.Duration] {
+func Durations(field Name) Limit[time.Duration] {
 	return Limit[time.Duration]{
 		Field:  field,
-		Low:    low,
-		High:   high,
 		Format: time.Duration.String,
 	}
 }
 
-func Counts(field Name, low, high int) Limit[int] {
+func Counts(field Name) Limit[int] {
 	return Limit[int]{
 		Field:  field,
-		Low:    low,
-		High:   high,
 		Format: strconv.Itoa,
 	}
 }
 
-func Sizes(field Name, low, high int64) Limit[int64] {
+func Sizes(field Name) Limit[int64] {
 	return Limit[int64]{
 		Field:  field,
-		Low:    low,
-		High:   high,
 		Format: size.Format,
 	}
 }

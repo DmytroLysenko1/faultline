@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 )
@@ -19,10 +21,9 @@ const (
 )
 
 func ValidateAdmission(requestsPerSecond, maxConnections int) error {
-	return errors.Join(
-		fielderr.Counts(FieldRequestsPerSecond, 1, MaxRequestsPerSecond).Check(requestsPerSecond),
-		fielderr.Counts(FieldMaxConnections, 1, MaxMaxConnections).Check(maxConnections),
-	)
+	rate := fielderr.Counts(FieldRequestsPerSecond).Between(admission.MinRequestsPerSecond, MaxRequestsPerSecond)
+	connections := fielderr.Counts(FieldMaxConnections).Between(connlimit.MinConnections, MaxMaxConnections)
+	return errors.Join(rate.Check(requestsPerSecond), connections.Check(maxConnections))
 }
 
 func ValidateKeyPair(certFile, keyFile string) error {

@@ -41,7 +41,7 @@ func readAtMost(path string, limit int64) ([]byte, error) {
 	if err := regularfile.Check(path); err != nil {
 		return nil, err
 	}
-	file, err := os.Open(path) //nolint:gosec // G304: the operator names this file in ROUTE_RULES_FILE
+	file, err := os.Open(path) //nolint:gosec // G304: the operator names this file
 	if err != nil {
 		return nil, err
 	}

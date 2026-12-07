@@ -13,84 +13,99 @@ const (
 	limitNodes         = 10_000
 	limitEdges         = 50_000
 	worstAtGraphLimits = 257_762_560
+	smallNodes         = 1
+	smallEdges         = 1
 )
 
-var budgetEnv = fielderrtest.Names{
-	graphservice.FieldResponseBudget: "API_RESPONSE_BUDGET",
-}
-
-func TestTheResponseBudgetMustHoldTheWorstResponseAtTheGraphLimits(t *testing.T) {
+func TestTheResponseBudgetStaysInItsRangeAndHoldsTheWorstResponseAtTheGraphLimits(t *testing.T) {
+	type args struct {
+		budget   int64
+		maxNodes int
+		maxEdges int
+	}
 	tests := []struct {
 		name string
-		args int64
+		args args
 		want []string
 	}{
 		{
 			name: "exactly the worst response",
-			args: worstAtGraphLimits,
-			want: nil,
+			args: args{
+				budget:   worstAtGraphLimits,
+				maxNodes: limitNodes,
+				maxEdges: limitEdges,
+			},
 		},
 		{
 			name: "one byte short",
-			args: worstAtGraphLimits - 1,
+			args: args{
+				budget:   worstAtGraphLimits - 1,
+				maxNodes: limitNodes,
+				maxEdges: limitEdges,
+			},
 			want: []string{
-				"API_RESPONSE_BUDGET: 257762559 must not be below the worst response at the graph limits (257762560)",
+				"graphservice.ResponseBudget: 257762559 must not be below the worst response at the graph limits (257762560)",
 			},
 		},
 		{
-			name: "below renders as the config check does",
-			args: 128 << 20,
+			name: "a budget above the range floor but below the worst response",
+			args: args{
+				budget:   128 << 20,
+				maxNodes: limitNodes,
+				maxEdges: limitEdges,
+			},
 			want: []string{
-				"API_RESPONSE_BUDGET: 134217728 must not be below the worst response at the graph limits (257762560)",
+				"graphservice.ResponseBudget: 134217728 must not be below the worst response at the graph limits (257762560)",
 			},
 		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := graphservice.ValidateResponseBudget(tt.args, limitNodes, limitEdges)
-			if diff := cmp.Diff(tt.want, fielderrtest.Render(err, budgetEnv)); diff != "" {
-				t.Errorf("leaves mismatch (-want +got):\n%s", diff)
-			}
-		})
-	}
-}
-
-func TestTheServedResponseBudgetStaysBetweenAMebibyteAndAGibibyte(t *testing.T) {
-	tests := []struct {
-		name string
-		args int64
-		want []string
-	}{
 		{
 			name: "one byte short of a mebibyte",
-			args: 1<<20 - 1,
-			want: []string{"API_RESPONSE_BUDGET: 1048575B must not be below 1MiB"},
+			args: args{
+				budget:   1<<20 - 1,
+				maxNodes: smallNodes,
+				maxEdges: smallEdges,
+			},
+			want: []string{"graphservice.ResponseBudget: 1048575B must not be below 1MiB"},
 		},
 		{
 			name: "a mebibyte",
-			args: 1 << 20,
-			want: nil,
+			args: args{
+				budget:   1 << 20,
+				maxNodes: smallNodes,
+				maxEdges: smallEdges,
+			},
 		},
 		{
 			name: "a gibibyte",
-			args: 1 << 30,
-			want: nil,
+			args: args{
+				budget:   1 << 30,
+				maxNodes: limitNodes,
+				maxEdges: limitEdges,
+			},
 		},
 		{
 			name: "one byte above a gibibyte",
-			args: 1<<30 + 1,
-			want: []string{"API_RESPONSE_BUDGET: 1073741825B must not be above 1GiB"},
+			args: args{
+				budget:   1<<30 + 1,
+				maxNodes: smallNodes,
+				maxEdges: smallEdges,
+			},
+			want: []string{"graphservice.ResponseBudget: 1073741825B must not be above 1GiB"},
 		},
 		{
 			name: "two gibibytes",
-			args: 2 << 30,
-			want: []string{"API_RESPONSE_BUDGET: 2GiB must not be above 1GiB"},
+			args: args{
+				budget:   2 << 30,
+				maxNodes: smallNodes,
+				maxEdges: smallEdges,
+			},
+			want: []string{"graphservice.ResponseBudget: 2GiB must not be above 1GiB"},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := graphservice.ValidateServedResponseBudget(tt.args)
-			if diff := cmp.Diff(tt.want, fielderrtest.Render(err, budgetEnv)); diff != "" {
+			err := graphservice.ValidateResponseBudget(tt.args.budget, tt.args.maxNodes, tt.args.maxEdges)
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(err)); diff != "" {
 				t.Errorf("leaves mismatch (-want +got):\n%s", diff)
 			}
 		})

@@ -3,7 +3,6 @@ package natsjs
 import (
 	"errors"
 	"fmt"
-	"math"
 	"strconv"
 	"time"
 
@@ -46,9 +45,9 @@ const (
 	DeadLetterStream        = "DLQ"
 	deadLetterSubjects      = "dlq.>"
 	deadLetterFormat        = "dlq.p%d"
-	DeadLetterMaxAge        = 7 * 24 * time.Hour
+	deadLetterMaxAge        = 7 * 24 * time.Hour
 	DeadLetterMaxBytes      = 1 << 30
-	DeadLetterMinDuplicates = 5 * time.Minute
+	deadLetterMinDuplicates = 5 * time.Minute
 
 	metaVersion    = "config_version"
 	metaPartitions = "partitions"
@@ -103,16 +102,16 @@ func (t Topology) validate(bounds *topologyBounds) error {
 func structuralBounds() *topologyBounds {
 	return &topologyBounds{
 		partitions:      checkPartitions,
-		maxBytes:        streamSize(MaxMessageBytes, math.MaxInt64),
-		duplicateWindow: duplicateWindow(time.Nanosecond, math.MaxInt64),
+		maxBytes:        streamSize().AtLeast(MaxMessageBytes),
+		duplicateWindow: duplicateWindow().AtLeast(time.Nanosecond),
 	}
 }
 
 func servedBounds() *topologyBounds {
 	return &topologyBounds{
 		partitions:      checkServedPartitions,
-		maxBytes:        streamSize(MinServedMaxBytes, MaxServedMaxBytes),
-		duplicateWindow: duplicateWindow(MinServedDuplicateWindow, MaxServedDuplicateWindow),
+		maxBytes:        streamSize().Between(MinServedMaxBytes, MaxServedMaxBytes),
+		duplicateWindow: duplicateWindow().Between(MinServedDuplicateWindow, MaxServedDuplicateWindow),
 	}
 }
 
@@ -165,24 +164,16 @@ func (t Topology) checkCompression() error {
 	return nil
 }
 
-func streamSize(low, high int64) fielderr.Limit[int64] {
-	return fielderr.Limit[int64]{
-		Field:  FieldStreamSize,
-		Low:    low,
-		High:   high,
-		Format: size.Format,
-		Kind:   ErrInvalidTopology,
-	}
+func streamSize() fielderr.Limit[int64] {
+	limit := fielderr.Sizes(FieldStreamSize)
+	limit.Kind = ErrInvalidTopology
+	return limit
 }
 
-func duplicateWindow(low, high time.Duration) fielderr.Limit[time.Duration] {
-	return fielderr.Limit[time.Duration]{
-		Field:  FieldDuplicateWindow,
-		Low:    low,
-		High:   high,
-		Format: time.Duration.String,
-		Kind:   ErrInvalidTopology,
-	}
+func duplicateWindow() fielderr.Limit[time.Duration] {
+	limit := fielderr.Durations(FieldDuplicateWindow)
+	limit.Kind = ErrInvalidTopology
+	return limit
 }
 
 func (t Topology) Stream(partition uint16) string {
@@ -205,10 +196,10 @@ func (t Topology) deadLetterConfig() jetstream.StreamConfig {
 		Discard:     jetstream.DiscardNew,
 		Storage:     jetstream.FileStorage,
 		Replicas:    t.Replicas,
-		MaxAge:      DeadLetterMaxAge,
+		MaxAge:      deadLetterMaxAge,
 		MaxMsgSize:  payloadNeedBytes,
 		MaxBytes:    DeadLetterMaxBytes,
-		Duplicates:  max(t.DuplicateWindow, DeadLetterMinDuplicates),
+		Duplicates:  max(t.DuplicateWindow, deadLetterMinDuplicates),
 		Compression: jetstream.NoCompression,
 		AllowDirect: false,
 		Metadata: map[string]string{

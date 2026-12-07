@@ -94,7 +94,6 @@ func loadPartition(lookup lookupFunc) (partition.Options, error) {
 		CheckpointDir:      reader.path(envCheckpointDir),
 		RecoveryEnv:        envRecovery,
 	}
-	reader.fields(cfg.ValidateFeedAndCheckpoint())
 	cfg.Recovery = reader.recovery(envRecovery, cfg.ParseRecovery)
 	return cfg, errors.Join(reader.errs...)
 }
@@ -134,7 +133,10 @@ func processingStack(
 ) (*rolestack.Stack, *natsunit.Conns, error) {
 	role := newStack(life, setup.Clock, logger)
 	graph := &memgraph.Store{}
-	tracing, tracer := selfTracing(&setup.Config, logger)
+	tracing, tracer, err := selfTracing(&setup.Config, logger)
+	if err != nil {
+		return nil, nil, fieldRefusal(err)
+	}
 	conn, conns, err := connLayer(&setup.NATS, kind.Name, kind.Writes, setup.Clock, life, logger)
 	if err != nil {
 		return nil, nil, err

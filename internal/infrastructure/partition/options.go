@@ -61,21 +61,20 @@ type Options struct {
 func (cfg *Options) Validate() error {
 	return errors.Join(
 		cfg.Limits.Validate(),
-		ValidateIdleAfter(cfg.IdleAfter, cfg.Limits.EarlyFirePeriod),
-		cfg.ValidateFeedAndCheckpoint(),
+		validateIdleAfter(cfg.IdleAfter, cfg.Limits.EarlyFirePeriod),
+		cfg.validateFeedAndCheckpoint(),
 		validateCheckpointDir(cfg.CheckpointDir),
 	)
 }
 
-func (cfg *Options) ValidateFeedAndCheckpoint() error {
-	return errors.Join(
-		fielderr.Sizes(FieldFeedMaxBytes, MinFeedMaxBytes, MaxFeedMaxBytes).Check(cfg.FeedMaxBytes),
-		fielderr.Durations(FieldCheckpointInterval, MinCheckpointInterval, MaxCheckpointInterval).Check(cfg.CheckpointInterval),
-	)
+func (cfg *Options) validateFeedAndCheckpoint() error {
+	feed := fielderr.Sizes(FieldFeedMaxBytes).Between(MinFeedMaxBytes, MaxFeedMaxBytes)
+	interval := fielderr.Durations(FieldCheckpointInterval).Between(MinCheckpointInterval, MaxCheckpointInterval)
+	return errors.Join(feed.Check(cfg.FeedMaxBytes), interval.Check(cfg.CheckpointInterval))
 }
 
-func ValidateIdleAfter(idleAfter, earlyFirePeriod time.Duration) error {
-	if err := fielderr.Durations(FieldIdleAfter, MinIdleAfter, MaxIdleAfter).Check(idleAfter); err != nil {
+func validateIdleAfter(idleAfter, earlyFirePeriod time.Duration) error {
+	if err := fielderr.Durations(FieldIdleAfter).Between(MinIdleAfter, MaxIdleAfter).Check(idleAfter); err != nil {
 		return err
 	}
 	if idleAfter >= earlyFirePeriod {

@@ -23,11 +23,13 @@ var (
 const (
 	publishReserve = 100 * time.Millisecond
 	minAttempt     = 50 * time.Millisecond
+	publishMargin  = 50 * time.Millisecond
 
-	MinPublishTimeout = 200 * time.Millisecond
+	MinPublishTimeout = publishReserve + minAttempt + publishMargin
 	MaxPublishTimeout = 3 * time.Second
 
 	FieldPublishTimeout fielderr.Name = "journal.PublishTimeout"
+	FieldTenant         fielderr.Name = "journal.Tenant"
 )
 
 type recordPublisher interface {
@@ -46,7 +48,7 @@ type Options struct {
 	Clock          clock
 }
 
-func (o *Options) validate() error {
+func (o *Options) Validate() error {
 	if o == nil {
 		return fmt.Errorf("%w: no options", ErrInvalidOptions)
 	}
@@ -63,7 +65,10 @@ func (o *Options) validateIdentity() error {
 		return fmt.Errorf("%w: no clock", ErrInvalidOptions)
 	}
 	if err := record.ValidateTenant(o.Tenant); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidOptions, err)
+		return &fielderr.Error{
+			Field: FieldTenant,
+			Err:   fmt.Errorf("%w: %w", ErrInvalidOptions, err),
+		}
 	}
 	return nil
 }
@@ -76,14 +81,9 @@ func (o *Options) validateTopology() error {
 }
 
 func (o *Options) validateTimeout() error {
-	if err := ValidatePublishTimeout(o.PublishTimeout); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidOptions, err)
-	}
-	return nil
-}
-
-func ValidatePublishTimeout(timeout time.Duration) error {
-	return fielderr.Durations(FieldPublishTimeout, MinPublishTimeout, MaxPublishTimeout).Check(timeout)
+	limit := fielderr.Durations(FieldPublishTimeout).Between(MinPublishTimeout, MaxPublishTimeout)
+	limit.Kind = ErrInvalidOptions
+	return limit.Check(o.PublishTimeout)
 }
 
 type Journal struct {
@@ -101,7 +101,7 @@ func New(publisher recordPublisher, options *Options) (*Journal, error) {
 	if publisher == nil {
 		return nil, fmt.Errorf("%w: no publisher", ErrInvalidOptions)
 	}
-	if err := options.validate(); err != nil {
+	if err := options.Validate(); err != nil {
 		return nil, err
 	}
 	journal := &Journal{

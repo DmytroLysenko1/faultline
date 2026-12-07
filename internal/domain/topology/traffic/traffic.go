@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"math"
 	"strconv"
 	"time"
 
@@ -68,38 +67,23 @@ type bounds struct {
 	sketch     fielderr.Limit[int]
 }
 
-func structuralBounds() *bounds {
-	return &bounds{
-		window:     fielderr.Durations(FieldWindowSize, math.MinInt64, math.MaxInt64),
-		delay:      fielderr.Durations(FieldWatermarkDelay, math.MinInt64, math.MaxInt64),
-		lateness:   fielderr.Durations(FieldAllowedLateness, math.MinInt64, math.MaxInt64),
-		slack:      fielderr.Counts(FieldSlackWindows, math.MinInt, math.MaxInt),
-		earlyFire:  fielderr.Durations(FieldEarlyFirePeriod, math.MinInt64, math.MaxInt64),
-		nodes:      fielderr.Counts(FieldMaxNodes, math.MinInt, math.MaxInt),
-		edges:      fielderr.Counts(FieldMaxEdges, math.MinInt, math.MaxInt),
-		series:     fielderr.Counts(FieldMaxSeries, math.MinInt, math.MaxInt),
-		perService: fielderr.Counts(cardinality.FieldMaxPerService, math.MinInt, math.MaxInt),
-		sketch:     fielderr.Counts(sketch.FieldMaxEntries, math.MinInt, math.MaxInt),
-	}
-}
-
 func servedBounds() *bounds {
 	return &bounds{
-		window:     fielderr.Durations(FieldWindowSize, MinServedWindowSize, MaxServedWindowSize),
-		delay:      fielderr.Durations(FieldWatermarkDelay, 0, MaxServedWatermarkDelay),
-		lateness:   fielderr.Durations(FieldAllowedLateness, 0, MaxServedAllowedLateness),
-		slack:      fielderr.Counts(FieldSlackWindows, 1, MaxServedSlackWindows),
-		earlyFire:  fielderr.Durations(FieldEarlyFirePeriod, MinServedEarlyFirePeriod, MaxServedWindowSize),
-		nodes:      fielderr.Counts(FieldMaxNodes, math.MinInt, MaxServedNodes),
-		edges:      fielderr.Counts(FieldMaxEdges, math.MinInt, MaxServedEdges),
-		series:     fielderr.Counts(FieldMaxSeries, math.MinInt, MaxServedSeries),
-		perService: fielderr.Counts(cardinality.FieldMaxPerService, math.MinInt, cardinality.MaxServedPerService),
-		sketch:     fielderr.Counts(sketch.FieldMaxEntries, sketch.MinServedEntries, math.MaxInt),
+		window:     fielderr.Durations(FieldWindowSize).Between(MinServedWindowSize, MaxServedWindowSize),
+		delay:      fielderr.Durations(FieldWatermarkDelay).Between(0, MaxServedWatermarkDelay),
+		lateness:   fielderr.Durations(FieldAllowedLateness).Between(0, MaxServedAllowedLateness),
+		slack:      fielderr.Counts(FieldSlackWindows).Between(1, MaxServedSlackWindows),
+		earlyFire:  fielderr.Durations(FieldEarlyFirePeriod).Between(MinServedEarlyFirePeriod, MaxServedWindowSize),
+		nodes:      fielderr.Counts(FieldMaxNodes).AtMost(MaxServedNodes),
+		edges:      fielderr.Counts(FieldMaxEdges).AtMost(MaxServedEdges),
+		series:     fielderr.Counts(FieldMaxSeries).AtMost(MaxServedSeries),
+		perService: fielderr.Counts(cardinality.FieldMaxPerService).AtMost(cardinality.MaxServedPerService),
+		sketch:     fielderr.Counts(sketch.FieldMaxEntries).AtLeast(sketch.MinServedEntries),
 	}
 }
 
 func (l *Limits) Validate() error {
-	return l.validate(structuralBounds())
+	return l.validate(&bounds{})
 }
 
 func (l *Limits) ValidateServed() error {

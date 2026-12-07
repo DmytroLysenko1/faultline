@@ -1,6 +1,7 @@
 package tokenscli
 
 import (
+	"cmp"
 	"errors"
 	"io/fs"
 	"os"
@@ -26,9 +27,9 @@ const (
 	wantUsage      = "usage: faultline tokens init | issue [--tenant <tenant>] (--output-file <path> | --stdout) | " +
 		"revoke <id> | list"
 	unknownFlag    = wantUsage + "\nflag provided but not defined: -ttl"
-	replicasRefuse = "STREAM_REPLICAS: not a number"
-	tenantRefuse   = "TENANT: not a DNS label"
-	natsRefuse     = "NATS_URL: required"
+	replicasRefuse = "REPLICAS_VARIABLE: not a number"
+	tenantRefuse   = "TENANT_VARIABLE: not a DNS label"
+	natsRefuse     = "URL_VARIABLE: required"
 )
 
 var (
@@ -42,6 +43,7 @@ type parseArgs struct {
 	Command     []string
 	StdoutMode  fs.FileMode
 	ReplicasErr error
+	EnvTenant   string
 	TenantErr   error
 	NATSErr     error
 }
@@ -79,7 +81,7 @@ func parseEnv(t *testing.T, args *parseArgs) *Env {
 			return oneReplica, args.ReplicasErr
 		},
 		Tenant: func() (string, error) {
-			return envTenant, args.TenantErr
+			return cmp.Or(args.EnvTenant, envTenant), args.TenantErr
 		},
 		CheckTenant: func(tenant string) error {
 			if tenant == rejectedTenant {
@@ -250,6 +252,20 @@ func TestParseReadsEachActionAndRefusesWhatItCannotRun(t *testing.T) {
 				Tenant:   rejectedTenant,
 				Dials:    true,
 				Refusal:  invalidTenant,
+			},
+			wantErr: errRejected,
+		},
+		{
+			name: "issue for an environment tenant the records cannot carry",
+			args: parseArgs{
+				Command:   []string{"issue", "--stdout"},
+				EnvTenant: rejectedTenant,
+			},
+			want: parsed{
+				Replicas: oneReplica,
+				Tenant:   rejectedTenant,
+				Dials:    true,
+				Refusal:  "tokenscli.Tenant: " + tenantRefused,
 			},
 			wantErr: errRejected,
 		},

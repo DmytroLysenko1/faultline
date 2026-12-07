@@ -36,7 +36,10 @@ type Journals struct {
 	journal *journal.Journal
 }
 
-func JournalLayer(conns *Conns, config *JournalConfig, phases rolestack.PhaseLog) (rolestack.Layer, *Journals) {
+func JournalLayer(conns *Conns, config *JournalConfig, phases rolestack.PhaseLog) (rolestack.Layer, *Journals, error) {
+	if err := config.Options.Validate(); err != nil {
+		return rolestack.Layer{}, nil, err
+	}
 	writer := &Journals{
 		source:  conns,
 		slots:   config.RequestSlots,
@@ -50,7 +53,7 @@ func JournalLayer(conns *Conns, config *JournalConfig, phases rolestack.PhaseLog
 		StopBudget:    config.Options.PublishTimeout,
 		Contributions: writer.contributions,
 		Ready:         writer.ready,
-	}, writer
+	}, writer, nil
 }
 
 func (u *Journals) contributions() []membudget.Contribution {

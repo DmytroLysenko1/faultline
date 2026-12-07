@@ -73,7 +73,10 @@ type published struct {
 	connections *connlimit.Listener
 }
 
-func Layer(config *Config, auth AuthSource) rolestack.Layer {
+func Layer(config *Config, auth AuthSource) (rolestack.Layer, error) {
+	if err := otlp.ValidateAdmission(config.RequestsPerSecond, config.MaxConnections); err != nil {
+		return rolestack.Layer{}, err
+	}
 	unit := &receiver{
 		config: *config,
 		auth:   auth,
@@ -88,7 +91,7 @@ func Layer(config *Config, auth AuthSource) rolestack.Layer {
 		Contributions: func() []membudget.Contribution {
 			return contributions
 		},
-	}
+	}, nil
 }
 
 func contributionsOf(config *Config) []membudget.Contribution {

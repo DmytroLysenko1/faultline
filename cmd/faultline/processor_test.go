@@ -119,34 +119,6 @@ func TestTheProcessorCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 			checkpointDirRefusal,
 		},
 		{
-			"a feed past its ceiling",
-			map[string]string{
-				envFeedMaxBytes: "1GiB",
-			},
-			"FEED_MAX_BYTES: ",
-		},
-		{
-			"a checkpoint interval below a second",
-			map[string]string{
-				envCheckpointInterval: "500ms",
-			},
-			"CHECKPOINT_INTERVAL: ",
-		},
-		{
-			"a feed below its floor",
-			map[string]string{
-				envFeedMaxBytes: "32MiB",
-			},
-			"FEED_MAX_BYTES: ",
-		},
-		{
-			"a checkpoint interval past a minute",
-			map[string]string{
-				envCheckpointInterval: "2m",
-			},
-			"CHECKPOINT_INTERVAL: ",
-		},
-		{
 			"a recovery of another partition",
 			map[string]string{
 				envRecovery: "discard:p1:none@0",

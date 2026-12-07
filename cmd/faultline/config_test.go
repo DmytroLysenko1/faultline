@@ -422,14 +422,6 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 			WantErr: netaddr.ErrPort,
 		},
 		{
-			Name: "self-tracing endpoint equal to the otlp address",
-			Args: map[string]string{
-				envSelfTracing: defaultOTLPAddr,
-			},
-			Want:    `SELF_TRACING_ENDPOINT: "127.0.0.1:4317" must differ from OTLP_GRPC_ADDR`,
-			WantErr: errSameAddress,
-		},
-		{
 			Name: "unknown log level",
 			Args: map[string]string{
 				envLogLevel: "Info",
@@ -588,14 +580,6 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 			WantErr: fielderr.ErrAbove,
 		},
 		{
-			Name: "connect timeout below a second",
-			Args: map[string]string{
-				envNATSConnectTimeout: "500ms",
-			},
-			Want:    "NATS_CONNECT_TIMEOUT: 500ms must not be below 1s",
-			WantErr: fielderr.ErrBelow,
-		},
-		{
 			Name: "empty route rules path",
 			Args: map[string]string{
 				envRouteRulesFile: "",
@@ -655,21 +639,18 @@ func TestLoadReportsEveryErrorAtOnce(t *testing.T) {
 
 func TestLoadReportsEveryDomainRuleThatFails(t *testing.T) {
 	err := builtRole(processorEnvironment(t, map[string]string{
-		envPairingTTL:        "30s",
-		envTombstoneTTL:      "20s",
-		envWindowSize:        "7s",
-		envSketchEntries:     "3000000",
-		envAPIResponseBudget: "128MiB",
-		envIdleAdvanceAfter:  "500ms",
+		envPairingTTL:    "30s",
+		envTombstoneTTL:  "20s",
+		envWindowSize:    "7s",
+		envSketchEntries: "3000000",
 	}), processorRole())
 	want := []string{
 		"TOMBSTONE_TTL: 20s must not be below PAIRING_TTL (30s)",
 		"WINDOW_SIZE: 7s must divide 1h0m0s without a remainder",
 		"SKETCH_MAX_ENTRIES: 3000000 must be a power of two",
-		"IDLE_ADVANCE_AFTER: 500ms must not be below EARLY_FIRE_PERIOD (1s)",
 	}
 	if err == nil {
-		t.Fatal("Load accepted four broken domain rules")
+		t.Fatal("Load accepted three broken domain rules")
 	}
 	if diff := cmp.Diff(want, strings.Split(err.Error(), "\n")); diff != "" {
 		t.Errorf("messages (-want +got):\n%s", diff)
@@ -699,5 +680,17 @@ func TestCrossCheckIsSkippedWhenAnInputFailed(t *testing.T) {
 	}
 	if !errors.Is(err, fielderr.ErrAbove) {
 		t.Errorf("Load = %v, want only the pairing ttl range error", err)
+	}
+}
+
+func TestASelfTracingEndpointAtTheIngestAddressRefusesToStartNamingBothVariables(t *testing.T) {
+	for _, command := range []string{commandIngester, commandProcessor, commandAll} {
+		t.Run(command, func(t *testing.T) {
+			values := processorEnvironment(t, map[string]string{
+				envSelfTracing: defaultOTLPAddr,
+			})
+			want := `SELF_TRACING_ENDPOINT: "127.0.0.1:4317" must differ from OTLP_GRPC_ADDR`
+			assertRefusedWithTheLine(t, command, values, want)
+		})
 	}
 }

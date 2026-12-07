@@ -15,26 +15,13 @@ import (
 const (
 	loopbackURL     = "nats://127.0.0.1:4222"
 	remoteURL       = "nats://10.0.0.1:4222"
-	notLoopbackOne  = "NATS_URL: url 1 is not a loopback IP literal and needs TLS, use tls:// or set NATS_TLS_CA_FILE"
-	urlShapeOne     = "NATS_URL: url 1 must be nats://host:port or tls://host:port"
-	userinfoOne     = "NATS_URL: url 1 carries credentials, keep them out of the url and set NATS_CREDS_FILE"
+	notLoopbackOne  = "natsjs.URLs: url 1 is not a loopback IP literal and needs TLS, use tls:// or set natsjs.TLSCAFile"
+	urlShapeOne     = "natsjs.URLs: url 1 must be nats://host:port or tls://host:port"
+	userinfoOne     = "natsjs.URLs: url 1 carries credentials, keep them out of the url and set natsjs.CredsFile"
 	secretMarker    = "s3cr3t-marker"
 	missingCertFile = "missing-client.pem"
 	missingKeyFile  = "missing-client-key.pem"
 )
-
-var natsEnv = fielderrtest.Names{
-	natsjs.FieldURLs:            "NATS_URL",
-	natsjs.FieldName:            "INSTANCE",
-	natsjs.FieldCredsFile:       "NATS_CREDS_FILE",
-	natsjs.FieldTLSCAFile:       "NATS_TLS_CA_FILE",
-	natsjs.FieldTLSCertFile:     "NATS_TLS_CERT_FILE",
-	natsjs.FieldTLSKeyFile:      "NATS_TLS_KEY_FILE",
-	natsjs.FieldPartitions:      "PARTITIONS",
-	natsjs.FieldReplicas:        "STREAM_REPLICAS",
-	natsjs.FieldStreamSize:      "STREAM_MAX_BYTES",
-	natsjs.FieldDuplicateWindow: "STREAM_DUPLICATE_WINDOW",
-}
 
 func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 	tests := []struct {
@@ -60,8 +47,8 @@ func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 				o.URLs = []string{loopbackURL, "nats://localhost:4222", remoteURL}
 			},
 			want: []string{
-				"NATS_URL: url 2 is not a loopback IP literal and needs TLS, use tls:// or set NATS_TLS_CA_FILE",
-				"NATS_URL: url 3 is not a loopback IP literal and needs TLS, use tls:// or set NATS_TLS_CA_FILE",
+				"natsjs.URLs: url 2 is not a loopback IP literal and needs TLS, use tls:// or set natsjs.TLSCAFile",
+				"natsjs.URLs: url 3 is not a loopback IP literal and needs TLS, use tls:// or set natsjs.TLSCAFile",
 			},
 		},
 		{
@@ -69,7 +56,7 @@ func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 			args: func(_ *testing.T, o *natsjs.ConnOptions) {
 				o.URLs = []string{loopbackURL, "nats://%zz"}
 			},
-			want: []string{"NATS_URL: url 2 must be nats://host:port or tls://host:port"},
+			want: []string{"natsjs.URLs: url 2 must be nats://host:port or tls://host:port"},
 		},
 		{
 			name: "credentials in a url name the creds file and never echo",
@@ -83,7 +70,7 @@ func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 			args: func(_ *testing.T, o *natsjs.ConnOptions) {
 				o.URLs = []string{loopbackURL, loopbackURL}
 			},
-			want: []string{"NATS_URL: url 2 repeats an earlier url"},
+			want: []string{"natsjs.URLs: url 2 repeats an earlier url"},
 		},
 		{
 			name: "a scheme other than nats or tls",
@@ -143,7 +130,7 @@ func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 			args: func(_ *testing.T, o *natsjs.ConnOptions) {
 				o.CredsFile = ""
 			},
-			want: []string{"NATS_CREDS_FILE: required, or set NATS_TLS_CERT_FILE and NATS_TLS_KEY_FILE"},
+			want: []string{"natsjs.CredsFile: required, or set natsjs.TLSCertFile and natsjs.TLSKeyFile"},
 		},
 		{
 			name: "a client certificate pair that does not load",
@@ -151,7 +138,7 @@ func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 				o.TLSCertFile = missingCertFile
 				o.TLSKeyFile = missingKeyFile
 			},
-			want: []string{"NATS_TLS_CERT_FILE: invalid key pair: open " + missingCertFile + ": no such file or directory"},
+			want: []string{"natsjs.TLSCertFile: invalid key pair: open " + missingCertFile + ": no such file or directory"},
 		},
 		{
 			name: "creds do not excuse a client certificate pair that does not load",
@@ -160,28 +147,28 @@ func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 				o.TLSCertFile = missingCertFile
 				o.TLSKeyFile = missingKeyFile
 			},
-			want: []string{"NATS_TLS_CERT_FILE: invalid key pair: open " + missingCertFile + ": no such file or directory"},
+			want: []string{"natsjs.TLSCertFile: invalid key pair: open " + missingCertFile + ": no such file or directory"},
 		},
 		{
 			name: "a client certificate without its key renders as the config check does",
 			args: func(_ *testing.T, o *natsjs.ConnOptions) {
 				o.TLSCertFile = "client.pem"
 			},
-			want: []string{"NATS_TLS_KEY_FILE: required with NATS_TLS_CERT_FILE"},
+			want: []string{"natsjs.TLSKeyFile: required with natsjs.TLSCertFile"},
 		},
 		{
 			name: "a client key without its certificate renders as the config check does",
 			args: func(_ *testing.T, o *natsjs.ConnOptions) {
 				o.TLSKeyFile = "client-key.pem"
 			},
-			want: []string{"NATS_TLS_CERT_FILE: required with NATS_TLS_KEY_FILE"},
+			want: []string{"natsjs.TLSCertFile: required with natsjs.TLSKeyFile"},
 		},
 		{
 			name: "no urls",
 			args: func(_ *testing.T, o *natsjs.ConnOptions) {
 				o.URLs = nil
 			},
-			want: []string{"NATS_URL: must be set"},
+			want: []string{"natsjs.URLs: must be set"},
 		},
 		{
 			name: "a connect timeout just below a second",
@@ -219,9 +206,9 @@ func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 				o.ConnectTimeout = 0
 			},
 			want: []string{
-				"INSTANCE: must be set",
+				"natsjs.Name: must be set",
 				"a clock is required",
-				"NATS_TLS_CERT_FILE: required with NATS_TLS_KEY_FILE",
+				"natsjs.TLSCertFile: required with natsjs.TLSKeyFile",
 				"natsjs.Timeouts: 0s must not be below 1s",
 				notLoopbackOne,
 			},
@@ -232,7 +219,7 @@ func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 			options := optionsFor(t, []string{loopbackURL})
 			tt.args(t, options)
 			_, err := natsjs.NewConnSettings(options)
-			if diff := cmp.Diff(tt.want, fielderrtest.Render(err, natsEnv)); diff != "" {
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(err)); diff != "" {
 				t.Errorf("leaves mismatch (-want +got):\n%s", diff)
 			}
 		})

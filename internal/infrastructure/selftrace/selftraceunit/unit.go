@@ -2,6 +2,7 @@ package selftraceunit
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 )
 
@@ -17,11 +19,30 @@ const (
 	LayerName  = "tracing"
 	stageStart = "tracing/start"
 	traceFlush = 200 * time.Millisecond
+
+	FieldEndpoint      fielderr.Name = "selftraceunit.Endpoint"
+	FieldIngestAddress fielderr.Name = "selftraceunit.IngestAddress"
 )
 
+var ErrSameAddress = errors.New("must differ from")
+
 type Config struct {
-	Endpoint string
-	Logger   *slog.Logger
+	Endpoint      string
+	IngestAddress string
+	Logger        *slog.Logger
+}
+
+func (c *Config) Validate() error {
+	if c.Endpoint == "" || c.Endpoint != c.IngestAddress {
+		return nil
+	}
+	return &fielderr.Error{
+		Field: FieldEndpoint,
+		Err:   fmt.Errorf("%q %w", c.Endpoint, ErrSameAddress),
+		Bound: fielderr.Bound{
+			Field: FieldIngestAddress,
+		},
+	}
 }
 
 type Tracing interface {
@@ -38,7 +59,10 @@ type Unit struct {
 	tracing  Tracing
 }
 
-func Layer(config Config) (rolestack.Layer, *Unit) {
+func Layer(config Config) (rolestack.Layer, *Unit, error) {
+	if err := config.Validate(); err != nil {
+		return rolestack.Layer{}, nil, err
+	}
 	traced := &Unit{
 		Endpoint: config.Endpoint,
 		Logger:   config.Logger,
@@ -51,7 +75,7 @@ func Layer(config Config) (rolestack.Layer, *Unit) {
 		Contributions: func() []membudget.Contribution {
 			return contribution(config.Endpoint)
 		},
-	}, traced
+	}, traced, nil
 }
 
 func contribution(endpoint string) []membudget.Contribution {

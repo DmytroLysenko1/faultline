@@ -10,13 +10,18 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 
+	"github.com/samber/lo"
+
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
@@ -52,7 +57,7 @@ func servingConfig(address string, connections int, logs *logtest.Buffer) *Confi
 
 func servingLayer(t *testing.T, address string, connections int, logs *logtest.Buffer) rolestack.Layer {
 	t.Helper()
-	return Layer(servingConfig(address, connections, logs), tokensSource{
+	return layerOf(t, servingConfig(address, connections, logs), tokensSource{
 		AuthSource: otlptest.AdmittingSource(t),
 	})
 }
@@ -72,6 +77,18 @@ func export(t *testing.T, client ptraceotlp.GRPCClient) {
 	}
 }
 
+func TestTheOTLPLayerRefusesLimitsOutsideTheirRangeBeforeItStarts(t *testing.T) {
+	config := servingConfig(porttest.Free(t), otlp.MaxMaxConnections+1, &logtest.Buffer{})
+	config.RequestsPerSecond = admission.MinRequestsPerSecond - 1
+
+	_, err := Layer(config, otlptest.AdmittingSource(t))
+
+	refused := lo.Map(fielderr.Leaves(err), func(leaf *fielderr.Error, _ int) fielderr.Name {
+		return leaf.Field
+	})
+	difftest.Assert(t, "refused fields", []fielderr.Name{otlp.FieldRequestsPerSecond, otlp.FieldMaxConnections}, refused)
+}
+
 func assertListenable(t *testing.T, address string) {
 	t.Helper()
 	again, err := new(net.ListenConfig).Listen(t.Context(), porttest.Network, address)
@@ -83,12 +100,11 @@ func assertListenable(t *testing.T, address string) {
 	}
 }
 
-func TestTheOTLPLayerRefusesLimitsThatCannotAdmit(t *testing.T) {
+func TestTheOTLPUnitRefusesLimitsThatCannotAdmitWhenItStarts(t *testing.T) {
 	logs := &logtest.Buffer{}
 	address := porttest.Free(t)
-	config := servingConfig(address, maxConnections, logs)
-	config.RequestsPerSecond = 0
-	current := Layer(config, otlptest.AdmittingSource(t))
+	current := servingLayer(t, address, maxConnections, logs)
+	current.Unit.(*receiver).config.RequestsPerSecond = 0
 
 	rolestacktest.AssertCode(t, rolestacktest.Run(t, logs, current).Stop(), rolestack.ExitFailure, logs)
 
@@ -96,10 +112,11 @@ func TestTheOTLPLayerRefusesLimitsThatCannotAdmit(t *testing.T) {
 	assertListenable(t, address)
 }
 
-func TestTheOTLPLayerRefusesAConnectionLimitThatHoldsNoConnection(t *testing.T) {
+func TestTheOTLPUnitRefusesAConnectionLimitThatHoldsNoConnectionWhenItStarts(t *testing.T) {
 	logs := &logtest.Buffer{}
 	address := porttest.Free(t)
-	current := servingLayer(t, address, 0, logs)
+	current := servingLayer(t, address, maxConnections, logs)
+	current.Unit.(*receiver).config.MaxConnections = 0
 
 	rolestacktest.AssertCode(t, rolestacktest.Run(t, logs, current).Stop(), rolestack.ExitFailure, logs)
 

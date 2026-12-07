@@ -22,8 +22,8 @@ const (
 func deadLetterShape(replicas int, duplicates time.Duration) streamShape {
 	return streamShape{
 		Subjects: []string{deadLetterSubject}, Retention: jetstream.LimitsPolicy, Discard: jetstream.DiscardNew,
-		Storage: jetstream.FileStorage, Replicas: replicas, MaxAge: natsjs.DeadLetterMaxAge,
-		MaxMsgSize: record.MaxRecordBytes + natsjs.HeaderBudget, MaxBytes: natsjs.DeadLetterMaxBytes, Duplicates: duplicates,
+		Storage: jetstream.FileStorage, Replicas: replicas, MaxAge: 7 * 24 * time.Hour,
+		MaxMsgSize: record.MaxRecordBytes + natsjs.HeaderBudget, MaxBytes: 1 << 30, Duplicates: duplicates,
 		Compression: jetstream.NoCompression, Version: "1",
 	}
 }
@@ -34,7 +34,7 @@ func TestEnsureTopologyCreatesTheDeadLetterQueue(t *testing.T) {
 	ensured(t, cluster, topologyOf(twoPartitions, threeReplicas))
 
 	js := rawJetStream(t, cluster)
-	want := deadLetterShape(threeReplicas, natsjs.DeadLetterMinDuplicates)
+	want := deadLetterShape(threeReplicas, 5*time.Minute)
 	if diff := cmp.Diff(want, shapeOf(t, js, natsjs.DeadLetterStream)); diff != "" {
 		t.Errorf("dead letter stream (-want +got):\n%s", diff)
 	}
@@ -53,7 +53,7 @@ func TestDeadLetterDedupWindowHasAFloor(t *testing.T) {
 		{
 			name:   "a journal window below the floor",
 			window: shortDedup,
-			want:   natsjs.DeadLetterMinDuplicates,
+			want:   5 * time.Minute,
 		},
 		{
 			name:   "a journal window above it",
@@ -79,6 +79,7 @@ func TestDeadLetterDedupWindowHasAFloor(t *testing.T) {
 func TestAHandShortenedDeadLetterDedupWindowIsPutBack(t *testing.T) {
 	cluster := natsjstest.Start(t, singleNode)
 	topology := topologyOf(onePartition, oneReplica)
+	topology.DuplicateWindow = shortDedup
 	conn := ensured(t, cluster, topology)
 	js := rawJetStream(t, cluster)
 	stream, err := js.Stream(t.Context(), natsjs.DeadLetterStream)
@@ -86,7 +87,7 @@ func TestAHandShortenedDeadLetterDedupWindowIsPutBack(t *testing.T) {
 		t.Fatalf("Stream: %v", err)
 	}
 	shortened := stream.CachedInfo().Config
-	shortened.Duplicates = shortDedup
+	shortened.Duplicates = time.Minute
 	if _, err := js.UpdateStream(t.Context(), shortened); err != nil {
 		t.Fatalf("hand edit: %v", err)
 	}
@@ -95,8 +96,8 @@ func TestAHandShortenedDeadLetterDedupWindowIsPutBack(t *testing.T) {
 		t.Fatalf("EnsureTopology: %v", err)
 	}
 
-	if got := shapeOf(t, js, natsjs.DeadLetterStream).Duplicates; got != natsjs.DeadLetterMinDuplicates {
-		t.Errorf("dead letter duplicate window %s after EnsureTopology, want %s back", got, natsjs.DeadLetterMinDuplicates)
+	if got := shapeOf(t, js, natsjs.DeadLetterStream).Duplicates; got != 5*time.Minute {
+		t.Errorf("dead letter duplicate window %s after EnsureTopology, want %s back", got, 5*time.Minute)
 	}
 }
 

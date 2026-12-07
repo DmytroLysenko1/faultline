@@ -10,46 +10,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 )
 
-func TestTheConnectionLimitComesFromTheEnvironment(t *testing.T) {
-	tests := []struct {
-		name    string
-		args    map[string]string
-		want    int
-		wantErr error
-	}{
-		{
-			name: "the default",
-			args: map[string]string{},
-			want: 64,
-		},
-		{
-			name: "the lowest",
-			args: map[string]string{
-				envOTLPConnections: "1",
-			},
-			want: 1,
-		},
-		{
-			name: "the highest",
-			args: map[string]string{
-				envOTLPConnections: "1024",
-			},
-			want: 1024,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := loadIngest(environment(tt.args), defaultOTLPAddr)
-			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("err = %v, want %v", err, tt.wantErr)
-			}
-			if err == nil {
-				difftest.Assert(t, "max connections", tt.want, got.MaxConnections)
-			}
-		})
-	}
-}
-
 func TestEachIngestRoleHasItsConnectionLimit(t *testing.T) {
 	tests := []struct {
 		name string

@@ -7,19 +7,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology/matcher"
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
 	"github.com/DmytroLysenko1/faultline/pkg/sketch"
 )
-
-var topologyEnv = fielderrtest.Names{
-	matcher.FieldTTL:             "PAIRING_TTL",
-	matcher.FieldTombstoneTTL:    "TOMBSTONE_TTL",
-	traffic.FieldWindowSize:      "WINDOW_SIZE",
-	traffic.FieldEarlyFirePeriod: "EARLY_FIRE_PERIOD",
-	sketch.FieldMaxEntries:       "SKETCH_MAX_ENTRIES",
-}
 
 func TestTopologyLimitsReportTheRulesOfEveryOwner(t *testing.T) {
 	tests := []struct {
@@ -38,21 +28,21 @@ func TestTopologyLimitsReportTheRulesOfEveryOwner(t *testing.T) {
 				l.PairingTTL = 30 * time.Second
 				l.TombstoneTTL = 20 * time.Second
 			},
-			want: []string{"TOMBSTONE_TTL: 20s must not be below PAIRING_TTL (30s)"},
+			want: []string{"matcher.TombstoneTTL: 20s must not be below matcher.TTL (30s)"},
 		},
 		{
 			name: "traffic rule",
 			args: func(l *topology.Limits) {
 				l.Windows.Size = 7 * time.Second
 			},
-			want: []string{"WINDOW_SIZE: 7s must divide 1h0m0s without a remainder"},
+			want: []string{"traffic.WindowSize: 7s must divide 1h0m0s without a remainder"},
 		},
 		{
 			name: "sketch rule",
 			args: func(l *topology.Limits) {
 				l.SketchEntries = 3000000
 			},
-			want: []string{"SKETCH_MAX_ENTRIES: 3000000 must be a power of two"},
+			want: []string{"sketch.MaxEntries: 3000000 must be a power of two"},
 		},
 		{
 			name: "one rule of each owner at once",
@@ -63,9 +53,9 @@ func TestTopologyLimitsReportTheRulesOfEveryOwner(t *testing.T) {
 				l.SketchEntries = 3000000
 			},
 			want: []string{
-				"TOMBSTONE_TTL: 20s must not be below PAIRING_TTL (30s)",
-				"WINDOW_SIZE: 7s must divide 1h0m0s without a remainder",
-				"SKETCH_MAX_ENTRIES: 3000000 must be a power of two",
+				"matcher.TombstoneTTL: 20s must not be below matcher.TTL (30s)",
+				"traffic.WindowSize: 7s must divide 1h0m0s without a remainder",
+				"sketch.MaxEntries: 3000000 must be a power of two",
 			},
 		},
 	}
@@ -73,7 +63,7 @@ func TestTopologyLimitsReportTheRulesOfEveryOwner(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			limits := builderLimits()
 			tt.args(limits)
-			if diff := cmp.Diff(tt.want, fielderrtest.Render(limits.Validate(), topologyEnv)); diff != "" {
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(limits.Validate())); diff != "" {
 				t.Errorf("leaves mismatch (-want +got):\n%s", diff)
 			}
 		})
@@ -99,8 +89,8 @@ func TestServedTopologyLimitsReportTheServedRangeOfEveryOwner(t *testing.T) {
 				l.Windows.Size = 10 * time.Minute
 			},
 			want: []string{
-				"PAIRING_TTL: 6m0s must not be above 5m0s",
-				"WINDOW_SIZE: 10m0s must not be above 5m0s",
+				"matcher.TTL: 6m0s must not be above 5m0s",
+				"traffic.WindowSize: 10m0s must not be above 5m0s",
 			},
 		},
 	}
@@ -109,7 +99,7 @@ func TestServedTopologyLimitsReportTheServedRangeOfEveryOwner(t *testing.T) {
 			limits := builderLimits()
 			limits.SketchEntries = sketch.MinServedEntries
 			tt.args(limits)
-			if diff := cmp.Diff(tt.want, fielderrtest.Render(limits.ValidateServed(), topologyEnv)); diff != "" {
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(limits.ValidateServed())); diff != "" {
 				t.Errorf("leaves mismatch (-want +got):\n%s", diff)
 			}
 		})

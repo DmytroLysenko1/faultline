@@ -8,7 +8,6 @@ cmd/faultline TestAMappedCertificateWithRoleRightsServesAndIsReady 0.26
 cmd/faultline TestANonLoopbackOTLPAddressWithoutTLSExitsWithTwo 0.01
 cmd/faultline TestAPairingTTLAboveTheAllTombstoneDefaultIsRefusedOnlyByAll 0
 cmd/faultline TestAPlaintextNATSURLOffLoopbackExitsWithTwo 0.01
-cmd/faultline TestARequestRateOutOfRangeRefusesToStartWithCodeTwo 0
 cmd/faultline TestARoleThatCanDeleteTheTokenBucketExitsWithTwo 0.06
 cmd/faultline TestASecondSignalIsLeftToTheSystem 0.03
 cmd/faultline TestASecondSignalReachesTheSystemThroughTheIngesterWiring 0.1
@@ -86,7 +85,6 @@ cmd/faultline TestTheAllDefaultsKeepEverySampleOfAHundredThousandSeries 21.53
 cmd/faultline TestTheAllDefaultsYieldToTheEnvironment 0
 cmd/faultline TestTheAllHeadroomIsPinned 0
 cmd/faultline TestTheAllRoleFitsTheDefaultMemoryLimit 0
-cmd/faultline TestTheConnectionLimitComesFromTheEnvironment 0
 cmd/faultline TestTheIngestLimitsComeFromTheEnvironment 0
 cmd/faultline TestTheIngesterCommandRefusesItsConfigWithCodeTwo 0
 cmd/faultline TestTheIngesterDoesNotReadTheProcessorVariables 0

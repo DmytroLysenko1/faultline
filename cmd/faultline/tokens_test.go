@@ -441,3 +441,15 @@ func TestTheTokensPodNeedsOnlyTheURLAndTheCreds(t *testing.T) {
 		[]string{grants[0].Tenant},
 	})
 }
+
+func TestIssueRefusesAnEnvironmentTenantTheRecordsCannotCarryNamingItsVariable(t *testing.T) {
+	values := tokensEnvironment(t, natsjstest.RefusedURL(t))
+	values[envTenant] = brokenTenant
+
+	run := tokensWith(t, values, capturedStdout(t), actionIssue, "--stdout")
+
+	difftest.Assert(t, "refusal", tokensRun{
+		Code:   exitConfig,
+		Stderr: "TENANT: journal record tenant invalid: \"not a tenant!\" is not a DNS label of at most 63 bytes\n",
+	}, run)
+}

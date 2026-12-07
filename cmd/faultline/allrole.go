@@ -75,7 +75,11 @@ func allStack(setup *allSetup, life *rolestack.Lifecycle, logger *slog.Logger) (
 	if err != nil {
 		return nil, err
 	}
-	role.Layers = append(role.Layers, ingestLayers(setup.ingester(), conns, life, logger)...)
+	ingest, err := ingestLayers(setup.ingester(), conns, life, logger)
+	if err != nil {
+		return nil, err
+	}
+	role.Layers = append(role.Layers, ingest...)
 	return role, nil
 }
 

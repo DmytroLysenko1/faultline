@@ -21,7 +21,7 @@ func tokensCommand(current *process) int {
 	signal.Ignore(syscall.SIGPIPE)
 	admin, request, err := parseTokens(current, clock.System{})
 	if err != nil {
-		return fail(current.Stderr, asConfigError(err))
+		return fail(current.Stderr, asConfigError(fieldRefusal(err)))
 	}
 	ctx, stopSignals := signalNotify(context.Background())
 	defer stopSignals()

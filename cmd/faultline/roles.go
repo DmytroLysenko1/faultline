@@ -99,7 +99,10 @@ func loadRoleConfig(lookup lookupFunc) (Config, routerules.Loaded, error) {
 
 func ingesterStack(setup *ingesterSetup, life *rolestack.Lifecycle, logger *slog.Logger) (*rolestack.Stack, error) {
 	role := newStack(life, setup.Clock, logger)
-	tracing, tracer := selfTracing(&setup.Config, logger)
+	tracing, tracer, err := selfTracing(&setup.Config, logger)
+	if err != nil {
+		return nil, fieldRefusal(err)
+	}
 	conn, conns, err := connLayer(&setup.NATS, rights.IngesterName, natsunit.JournalWrites(), setup.Clock, life, logger)
 	if err != nil {
 		return nil, err
@@ -116,7 +119,11 @@ func ingesterStack(setup *ingesterSetup, life *rolestack.Lifecycle, logger *slog
 		API:     api,
 		Conn:    conn,
 	}
-	role.Layers = roleLayers(role, front, ingestLayers(setup, conns, life, logger)...)
+	ingest, err := ingestLayers(setup, conns, life, logger)
+	if err != nil {
+		return nil, err
+	}
+	role.Layers = roleLayers(role, front, ingest...)
 	return role, nil
 }
 
@@ -140,14 +147,21 @@ func ingestLayers(
 	conns *natsunit.Conns,
 	life *rolestack.Lifecycle,
 	logger *slog.Logger,
-) []rolestack.Layer {
-	publishing, journals := journalLayer(conns, &setup.Journal, life, logger)
+) ([]rolestack.Layer, error) {
+	publishing, journals, err := journalLayer(conns, &setup.Journal, life, logger)
+	if err != nil {
+		return nil, fieldRefusal(err)
+	}
 	guard, taps := directoryLayer(conns, setup.Journal.Tenant, setup.NATS.APIPrefix, setup.Clock, life, logger)
+	receiver, err := otlpLayer(&setup.Config, setup.Ingest, journals.Opened, taps, setup.Clock, logger)
+	if err != nil {
+		return nil, fieldRefusal(err)
+	}
 	return []rolestack.Layer{
 		guard,
 		publishing,
-		otlpLayer(&setup.Config, setup.Ingest, journals.Opened, taps, setup.Clock, logger),
-	}
+		receiver,
+	}, nil
 }
 
 type roleRecipe[S any] struct {
@@ -221,9 +235,10 @@ func roleLogger(stderr io.Writer, level slog.Level) *slog.Logger {
 	}))
 }
 
-func selfTracing(cfg *Config, logger *slog.Logger) (rolestack.Layer, *selftraceunit.Unit) {
+func selfTracing(cfg *Config, logger *slog.Logger) (rolestack.Layer, *selftraceunit.Unit, error) {
 	return selftraceunit.Layer(selftraceunit.Config{
-		Endpoint: cfg.SelfTracingEndpoint,
-		Logger:   logger,
+		Endpoint:      cfg.SelfTracingEndpoint,
+		IngestAddress: cfg.OTLPAddr,
+		Logger:        logger,
 	})
 }

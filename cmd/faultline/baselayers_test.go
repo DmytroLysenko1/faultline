@@ -50,13 +50,16 @@ func TestTheRealLayersStopWithoutALateExit(t *testing.T) {
 	}
 }
 
-func baseStack(_ *testing.T, life *rolestack.Lifecycle, logs *logtest.Buffer) *rolestack.Stack {
+func baseStack(t *testing.T, life *rolestack.Lifecycle, logs *logtest.Buffer) *rolestack.Stack {
 	logger := logtest.Logger(logs)
 	cfg := &Config{
 		APIAddr: porttest.Loopback,
 	}
 	role := rolestacktest.With(&rolestack.Stack{}, life, logger)
-	tracing, traced := selfTracing(cfg, logger)
+	tracing, traced, err := selfTracing(cfg, logger)
+	if err != nil {
+		t.Fatalf("selfTracing = %v", err)
+	}
 	role.Layers = []rolestack.Layer{
 		tracing,
 		apiLayer(cfg.APIAddr, traced, logger),

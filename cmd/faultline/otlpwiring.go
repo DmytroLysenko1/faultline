@@ -16,7 +16,7 @@ func otlpLayer(
 	auth otlpunit.AuthSource,
 	roleClock rolestack.Clock,
 	logger *slog.Logger,
-) rolestack.Layer {
+) (rolestack.Layer, error) {
 	return otlpunit.Layer(&otlpunit.Config{
 		Address:           cfg.OTLPAddr,
 		RequestsPerSecond: limits.RequestsPerSecond,

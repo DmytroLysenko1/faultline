@@ -42,15 +42,18 @@ func ResponseWeight(nodes, edges int) int64 {
 }
 
 const (
-	MinServedResponseBudget = size.MiB
-	MaxServedResponseBudget = size.GiB
+	MinResponseBudget = size.MiB
+	MaxResponseBudget = size.GiB
 )
 
-func ValidateServedResponseBudget(budget int64) error {
-	return fielderr.Sizes(FieldResponseBudget, MinServedResponseBudget, MaxServedResponseBudget).Check(budget)
+func ValidateResponseBudget(budget int64, maxNodes, maxEdges int) error {
+	if err := fielderr.Sizes(FieldResponseBudget).Between(MinResponseBudget, MaxResponseBudget).Check(budget); err != nil {
+		return err
+	}
+	return checkWorstResponse(budget, maxNodes, maxEdges)
 }
 
-func ValidateResponseBudget(budget int64, maxNodes, maxEdges int) error {
+func checkWorstResponse(budget int64, maxNodes, maxEdges int) error {
 	worst := ResponseWeight(maxNodes, maxEdges)
 	if budget >= worst {
 		return nil

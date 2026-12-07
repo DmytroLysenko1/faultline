@@ -142,12 +142,12 @@ func TestTheIngesterNamesOperationsWithItsRouteRules(t *testing.T) {
 				t.Fatalf("journal: %v", err)
 			}
 			logs, address := &logtest.Buffer{}, porttest.Free(t)
-			current := otlpLayer(&Config{
+			current := layerOf(t)(otlpLayer(&Config{
 				OTLPAddr:   address,
 				RouteRules: rules.Rules,
 			}, testIngest(), openedJournal{
 				journal: opened,
-			}.Opened, otlptest.AdmittingSource(t), clock.System{}, logtest.Logger(logs))
+			}.Opened, otlptest.AdmittingSource(t), clock.System{}, logtest.Logger(logs)))
 			running := rolestacktest.Run(t, logs, current)
 			response, err := ptraceotlp.NewGRPCClient(otlptest.Dial(t, address)).Export(t.Context(), routedRequest())
 			if err != nil {

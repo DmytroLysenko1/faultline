@@ -230,7 +230,7 @@ func TestAStrippedDialIsARefusalOnlyAfterTheServerIsReached(t *testing.T) {
 					serverName: rightServerName,
 					secure:     true,
 				},
-				connectTimeout: dialWithin / 4,
+				connectTimeout: MinConnectTimeout,
 			},
 		},
 		{

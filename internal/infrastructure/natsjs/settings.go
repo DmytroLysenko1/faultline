@@ -173,7 +173,7 @@ func (o *ConnOptions) checkClientCertificate() error {
 }
 
 func (o *ConnOptions) checkTimeouts() error {
-	return fielderr.Durations(FieldTimeouts, MinConnectTimeout, MaxConnectTimeout).Check(o.ConnectTimeout)
+	return fielderr.Durations(FieldTimeouts).Between(MinConnectTimeout, MaxConnectTimeout).Check(o.ConnectTimeout)
 }
 
 func (o *ConnOptions) checkURLs() error {

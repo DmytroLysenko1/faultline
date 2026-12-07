@@ -42,7 +42,7 @@ func startTLSLayer(t *testing.T, connections int) tlsServing {
 	logs, address := &logtest.Buffer{}, porttest.Free(t)
 	config := servingConfig(address, connections, logs)
 	config.Certificate = &certificate
-	current := Layer(config, tokensSource{
+	current := layerOf(t, config, tokensSource{
 		AuthSource: otlptest.AdmittingSource(t),
 	})
 	return tlsServing{

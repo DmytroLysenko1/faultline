@@ -62,6 +62,26 @@ func stackOf(tb testing.TB) func(*rolestack.Stack, error) *rolestack.Stack {
 	}
 }
 
+func layerOf(tb testing.TB) func(rolestack.Layer, error) rolestack.Layer {
+	return func(layer rolestack.Layer, err error) rolestack.Layer {
+		tb.Helper()
+		if err != nil {
+			tb.Fatalf("layer: %v", err)
+		}
+		return layer
+	}
+}
+
+func journalsOf(tb testing.TB) func(rolestack.Layer, *natsunit.Journals, error) (rolestack.Layer, *natsunit.Journals) {
+	return func(layer rolestack.Layer, journals *natsunit.Journals, err error) (rolestack.Layer, *natsunit.Journals) {
+		tb.Helper()
+		if err != nil {
+			tb.Fatalf("journalLayer: %v", err)
+		}
+		return layer, journals
+	}
+}
+
 func connsOf(tb testing.TB) func(rolestack.Layer, *natsunit.Conns, error) (rolestack.Layer, *natsunit.Conns) {
 	return func(layer rolestack.Layer, conns *natsunit.Conns, err error) (rolestack.Layer, *natsunit.Conns) {
 		tb.Helper()

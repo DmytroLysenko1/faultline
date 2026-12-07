@@ -8,8 +8,6 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/pkg/dnslabel"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
@@ -120,7 +118,6 @@ func loadPublish(lookup lookupFunc) (publishConfig, error) {
 		Tenant:         reader.tenant(envTenant),
 		PublishTimeout: reader.rawDuration(envPublishTimeout, defaultPublishTimeout),
 	}
-	reader.fields(journal.ValidatePublishTimeout(cfg.PublishTimeout))
 	return cfg, errors.Join(reader.errs...)
 }
 
@@ -203,10 +200,6 @@ func (r *envReader) label(name, value string) string {
 func (r *envReader) tenant(name string) string {
 	raw, set := r.value(name)
 	if !set {
-		return defaultTenant
-	}
-	if err := record.ValidateTenant(raw); err != nil {
-		r.fail(name, err)
 		return defaultTenant
 	}
 	return raw

@@ -21,7 +21,7 @@ import (
 
 const (
 	stage                    = "provision"
-	inboxPrefixEnv           = "NATS_INBOX_PREFIX"
+	inboxPrefixEnv           = "INBOX_VARIABLE"
 	eventAuthNotRequired     = "nats.auth_not_required"
 	eventAuthProbeUnresolved = "nats.auth_probe_unresolved"
 	eventWriteNotDenied      = "nats.write_not_denied"
@@ -415,7 +415,7 @@ type renderedLines struct {
 }
 
 func TestAnInboxPrefixOutsideTheRightsExitsAsAConfigErrorNamingWhere(t *testing.T) {
-	hintInboxPrefixDenied := "NATS_INBOX_PREFIX is outside the sub.allow of the creds or under their sub.deny; " +
+	hintInboxPrefixDenied := "INBOX_VARIABLE is outside the sub.allow of the creds or under their sub.deny; " +
 		"take the value from the generator output"
 	tests := []struct {
 		name string
@@ -539,7 +539,7 @@ func TestEachAuthProofVerdictNamesItsReasonHintAndStep(t *testing.T) {
 						"level": logtest.LevelError,
 						"msg":   "nats.inbox_prefix_denied",
 						"at":    "publish",
-						"hint": "NATS_INBOX_PREFIX is outside the sub.allow of the creds or under their sub.deny; " +
+						"hint": "INBOX_VARIABLE is outside the sub.allow of the creds or under their sub.deny; " +
 							"take the value from the generator output",
 					},
 				},

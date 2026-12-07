@@ -16,6 +16,8 @@ import (
 const (
 	eventRefused     = "otlp.connections.refused"
 	eventCloseFailed = "otlp.connections.close_failed"
+
+	MinConnections = 1
 )
 
 var ErrInvalidLimits = errors.New("invalid connection limits")
@@ -37,7 +39,7 @@ type Limits struct {
 }
 
 func (l Limits) validate() error {
-	if l.MaxConnections < 1 || l.MarkLifetime <= 0 || l.RefusalLogInterval <= 0 {
+	if l.MaxConnections < MinConnections || l.MarkLifetime <= 0 || l.RefusalLogInterval <= 0 {
 		return fmt.Errorf("max connections %d, mark lifetime %s, refusal log interval %s: %w",
 			l.MaxConnections, l.MarkLifetime, l.RefusalLogInterval, ErrInvalidLimits)
 	}

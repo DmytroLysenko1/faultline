@@ -10,6 +10,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
 
 type actionName string
@@ -23,6 +24,8 @@ const (
 	flagTenant     = "tenant"
 	flagOutputFile = "output-file"
 	flagStdout     = "stdout"
+
+	FieldTenant fielderr.Name = "tokenscli.Tenant"
 )
 
 var (
@@ -142,12 +145,25 @@ func terminalOutput(stdout *os.File) error {
 
 func issueTenant(env *Env, request *Request, flagged bool) error {
 	if !flagged {
-		tenant, err := env.Tenant()
-		request.Tenant = tenant
-		return err
+		return environmentTenant(env, request)
 	}
 	if err := env.CheckTenant(request.Tenant); err != nil {
 		return fmt.Errorf("--%s: %w", flagTenant, err)
+	}
+	return nil
+}
+
+func environmentTenant(env *Env, request *Request) error {
+	tenant, err := env.Tenant()
+	request.Tenant = tenant
+	if err != nil {
+		return err
+	}
+	if err := env.CheckTenant(tenant); err != nil {
+		return &fielderr.Error{
+			Field: FieldTenant,
+			Err:   err,
+		}
 	}
 	return nil
 }

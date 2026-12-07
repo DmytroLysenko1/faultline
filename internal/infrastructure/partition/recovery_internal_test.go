@@ -224,7 +224,7 @@ func TestTheDiscardHintNamesTheCheckpointOrTheFirstSequence(t *testing.T) {
 					Checkpoint: "N",
 				},
 			},
-			want: "CHECKPOINT_RECOVERY=discard:p0:N",
+			want: "RECOVERY_VARIABLE=discard:p0:N",
 		},
 		{
 			name: "no checkpoint",
@@ -233,7 +233,7 @@ func TestTheDiscardHintNamesTheCheckpointOrTheFirstSequence(t *testing.T) {
 					FirstSeq: answeredFirstSeq,
 				},
 			},
-			want: "CHECKPOINT_RECOVERY=discard:p0:none@42",
+			want: "RECOVERY_VARIABLE=discard:p0:none@42",
 		},
 		{
 			name: "a later partition",
@@ -243,7 +243,7 @@ func TestTheDiscardHintNamesTheCheckpointOrTheFirstSequence(t *testing.T) {
 					Checkpoint: testCheckpointName,
 				},
 			},
-			want: "CHECKPOINT_RECOVERY=discard:p7:" + testCheckpointName,
+			want: "RECOVERY_VARIABLE=discard:p7:" + testCheckpointName,
 		},
 		{
 			name: "no target",

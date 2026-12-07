@@ -10,12 +10,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
 )
 
-var listenEnv = fielderrtest.Names{
-	otlp.FieldAddress:     "OTLP_ADDR",
-	otlp.FieldTLSCertFile: "OTLP_TLS_CERT_FILE",
-	otlp.FieldTLSKeyFile:  "OTLP_TLS_KEY_FILE",
-}
-
 type listenArgs struct {
 	address     string
 	certificate *tls.Certificate
@@ -40,7 +34,7 @@ func TestAListenerOffLoopbackNeedsTLS(t *testing.T) {
 				address: ":4317",
 			},
 			want: []string{
-				`OTLP_ADDR: ":4317" is not a loopback IP literal and needs TLS, set OTLP_TLS_CERT_FILE and OTLP_TLS_KEY_FILE`,
+				`otlp.Address: ":4317" is not a loopback IP literal and needs TLS, set otlp.TLSCertFile and otlp.TLSKeyFile`,
 			},
 		},
 		{
@@ -49,8 +43,8 @@ func TestAListenerOffLoopbackNeedsTLS(t *testing.T) {
 				address: "localhost:4317",
 			},
 			want: []string{
-				`OTLP_ADDR: "localhost:4317" is not a loopback IP literal and needs TLS, ` +
-					"set OTLP_TLS_CERT_FILE and OTLP_TLS_KEY_FILE",
+				`otlp.Address: "localhost:4317" is not a loopback IP literal and needs TLS, ` +
+					"set otlp.TLSCertFile and otlp.TLSKeyFile",
 			},
 		},
 		{
@@ -65,7 +59,7 @@ func TestAListenerOffLoopbackNeedsTLS(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := otlp.ValidateListen(tt.args.address, tt.args.certificate)
-			if diff := cmp.Diff(tt.want, fielderrtest.Render(err, listenEnv)); diff != "" {
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(err)); diff != "" {
 				t.Errorf("leaves mismatch (-want +got):\n%s", diff)
 			}
 		})
@@ -151,7 +145,7 @@ func TestAdmissionLimitsAreRefusedOutsideTheirRanges(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := otlp.ValidateAdmission(tt.args.requestsPerSecond, tt.args.maxConnections)
-			if diff := cmp.Diff(tt.want, fielderrtest.Render(err, nil)); diff != "" {
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(err)); diff != "" {
 				t.Errorf("refusals (-want +got):\n%s", diff)
 			}
 		})

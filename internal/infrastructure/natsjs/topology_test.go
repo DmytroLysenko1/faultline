@@ -51,7 +51,7 @@ func TestTopologyRefusesWhatTheStreamsCannotCarry(t *testing.T) {
 			args: func(t *natsjs.Topology) {
 				t.Partitions = 0
 			},
-			want:    []string{"PARTITIONS: invalid journal topology: 0 partitions, want 1..256"},
+			want:    []string{"natsjs.Partitions: invalid journal topology: 0 partitions, want 1..256"},
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
@@ -59,7 +59,7 @@ func TestTopologyRefusesWhatTheStreamsCannotCarry(t *testing.T) {
 			args: func(t *natsjs.Topology) {
 				t.Partitions = natsjs.MaxPartitions + 1
 			},
-			want:    []string{"PARTITIONS: invalid journal topology: 257 partitions, want 1..256"},
+			want:    []string{"natsjs.Partitions: invalid journal topology: 257 partitions, want 1..256"},
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
@@ -74,7 +74,7 @@ func TestTopologyRefusesWhatTheStreamsCannotCarry(t *testing.T) {
 				t.MaxBytesPerPartition = 8<<20 - 1
 			},
 			want: []string{
-				"STREAM_MAX_BYTES: invalid journal topology: 8388607B must not be below 8MiB",
+				"natsjs.MaxBytesPerPartition: invalid journal topology: 8388607B must not be below 8MiB",
 			},
 			wantErr: natsjs.ErrInvalidTopology,
 		},
@@ -89,7 +89,7 @@ func TestTopologyRefusesWhatTheStreamsCannotCarry(t *testing.T) {
 			args: func(t *natsjs.Topology) {
 				t.DuplicateWindow = 0
 			},
-			want:    []string{"STREAM_DUPLICATE_WINDOW: invalid journal topology: 0s must not be below 1ns"},
+			want:    []string{"natsjs.DuplicateWindow: invalid journal topology: 0s must not be below 1ns"},
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
@@ -115,8 +115,8 @@ func TestTopologyRefusesWhatTheStreamsCannotCarry(t *testing.T) {
 				t.Replicas = evenReplicas
 			},
 			want: []string{
-				"PARTITIONS: invalid journal topology: 0 partitions, want 1..256",
-				"STREAM_REPLICAS: invalid journal topology: 2 replicas, want 1, 3 or 5",
+				"natsjs.Partitions: invalid journal topology: 0 partitions, want 1..256",
+				"natsjs.Replicas: invalid journal topology: 2 replicas, want 1, 3 or 5",
 			},
 			wantErr: natsjs.ErrInvalidTopology,
 		},
@@ -131,7 +131,7 @@ func TestTopologyRefusesWhatTheStreamsCannotCarry(t *testing.T) {
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Validate = %v, want %v", err, tt.wantErr)
 			}
-			if diff := cmp.Diff(tt.want, fielderrtest.Render(err, natsEnv)); diff != "" {
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(err)); diff != "" {
 				t.Errorf("refusals (-want +got):\n%s", diff)
 			}
 		})
@@ -154,7 +154,9 @@ func TestTheServedTopologyKeepsEveryFieldInItsRange(t *testing.T) {
 			args: func(t *natsjs.Topology) {
 				t.Partitions = twoPartitions
 			},
-			want:    []string{"PARTITIONS: invalid journal topology: 2 partitions, want 1 until the processor serves more"},
+			want: []string{
+				"natsjs.Partitions: invalid journal topology: 2 partitions, want 1 until the processor serves more",
+			},
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
@@ -162,7 +164,9 @@ func TestTheServedTopologyKeepsEveryFieldInItsRange(t *testing.T) {
 			args: func(t *natsjs.Topology) {
 				t.Partitions = 0
 			},
-			want:    []string{"PARTITIONS: invalid journal topology: 0 partitions, want 1 until the processor serves more"},
+			want: []string{
+				"natsjs.Partitions: invalid journal topology: 0 partitions, want 1 until the processor serves more",
+			},
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
@@ -170,7 +174,7 @@ func TestTheServedTopologyKeepsEveryFieldInItsRange(t *testing.T) {
 			args: func(t *natsjs.Topology) {
 				t.Replicas = evenReplicas
 			},
-			want:    []string{"STREAM_REPLICAS: invalid journal topology: 2 replicas, want 1, 3 or 5"},
+			want:    []string{"natsjs.Replicas: invalid journal topology: 2 replicas, want 1, 3 or 5"},
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
@@ -178,7 +182,7 @@ func TestTheServedTopologyKeepsEveryFieldInItsRange(t *testing.T) {
 			args: func(t *natsjs.Topology) {
 				t.MaxBytesPerPartition = 1<<30 - 1
 			},
-			want:    []string{"STREAM_MAX_BYTES: invalid journal topology: 1073741823B must not be below 1GiB"},
+			want:    []string{"natsjs.MaxBytesPerPartition: invalid journal topology: 1073741823B must not be below 1GiB"},
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
@@ -198,7 +202,7 @@ func TestTheServedTopologyKeepsEveryFieldInItsRange(t *testing.T) {
 			args: func(t *natsjs.Topology) {
 				t.MaxBytesPerPartition = 256<<30 + 1
 			},
-			want:    []string{"STREAM_MAX_BYTES: invalid journal topology: 274877906945B must not be above 256GiB"},
+			want:    []string{"natsjs.MaxBytesPerPartition: invalid journal topology: 274877906945B must not be above 256GiB"},
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
@@ -207,7 +211,7 @@ func TestTheServedTopologyKeepsEveryFieldInItsRange(t *testing.T) {
 				t.DuplicateWindow = 5*time.Minute - time.Nanosecond
 			},
 			want: []string{
-				"STREAM_DUPLICATE_WINDOW: invalid journal topology: 4m59.999999999s must not be below 5m0s",
+				"natsjs.DuplicateWindow: invalid journal topology: 4m59.999999999s must not be below 5m0s",
 			},
 			wantErr: natsjs.ErrInvalidTopology,
 		},
@@ -229,7 +233,7 @@ func TestTheServedTopologyKeepsEveryFieldInItsRange(t *testing.T) {
 				t.DuplicateWindow = 15*time.Minute + time.Nanosecond
 			},
 			want: []string{
-				"STREAM_DUPLICATE_WINDOW: invalid journal topology: 15m0.000000001s must not be above 15m0s",
+				"natsjs.DuplicateWindow: invalid journal topology: 15m0.000000001s must not be above 15m0s",
 			},
 			wantErr: natsjs.ErrInvalidTopology,
 		},
@@ -258,10 +262,10 @@ func TestTheServedTopologyKeepsEveryFieldInItsRange(t *testing.T) {
 				t.DuplicateWindow = time.Minute
 			},
 			want: []string{
-				"PARTITIONS: invalid journal topology: 2 partitions, want 1 until the processor serves more",
-				"STREAM_REPLICAS: invalid journal topology: 2 replicas, want 1, 3 or 5",
-				"STREAM_MAX_BYTES: invalid journal topology: 8MiB must not be below 1GiB",
-				"STREAM_DUPLICATE_WINDOW: invalid journal topology: 1m0s must not be below 5m0s",
+				"natsjs.Partitions: invalid journal topology: 2 partitions, want 1 until the processor serves more",
+				"natsjs.Replicas: invalid journal topology: 2 replicas, want 1, 3 or 5",
+				"natsjs.MaxBytesPerPartition: invalid journal topology: 8MiB must not be below 1GiB",
+				"natsjs.DuplicateWindow: invalid journal topology: 1m0s must not be below 5m0s",
 			},
 			wantErr: natsjs.ErrInvalidTopology,
 		},
@@ -276,7 +280,7 @@ func TestTheServedTopologyKeepsEveryFieldInItsRange(t *testing.T) {
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("ValidateServed = %v, want %v", err, tt.wantErr)
 			}
-			if diff := cmp.Diff(tt.want, fielderrtest.Render(err, natsEnv)); diff != "" {
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(err)); diff != "" {
 				t.Errorf("refusals (-want +got):\n%s", diff)
 			}
 		})
@@ -293,13 +297,13 @@ func TestReplicaCountsFormAQuorum(t *testing.T) {
 		{
 			name:    "a negative count",
 			args:    -1,
-			want:    []string{"STREAM_REPLICAS: invalid journal topology: -1 replicas, want 1, 3 or 5"},
+			want:    []string{"natsjs.Replicas: invalid journal topology: -1 replicas, want 1, 3 or 5"},
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
 			name:    "no replicas",
 			args:    0,
-			want:    []string{"STREAM_REPLICAS: invalid journal topology: 0 replicas, want 1, 3 or 5"},
+			want:    []string{"natsjs.Replicas: invalid journal topology: 0 replicas, want 1, 3 or 5"},
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
@@ -309,13 +313,13 @@ func TestReplicaCountsFormAQuorum(t *testing.T) {
 		{
 			name:    "two replicas",
 			args:    2,
-			want:    []string{"STREAM_REPLICAS: invalid journal topology: 2 replicas, want 1, 3 or 5"},
+			want:    []string{"natsjs.Replicas: invalid journal topology: 2 replicas, want 1, 3 or 5"},
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
 			name:    "four replicas",
 			args:    4,
-			want:    []string{"STREAM_REPLICAS: invalid journal topology: 4 replicas, want 1, 3 or 5"},
+			want:    []string{"natsjs.Replicas: invalid journal topology: 4 replicas, want 1, 3 or 5"},
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
@@ -325,13 +329,13 @@ func TestReplicaCountsFormAQuorum(t *testing.T) {
 		{
 			name:    "six replicas",
 			args:    6,
-			want:    []string{"STREAM_REPLICAS: invalid journal topology: 6 replicas, want 1, 3 or 5"},
+			want:    []string{"natsjs.Replicas: invalid journal topology: 6 replicas, want 1, 3 or 5"},
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
 			name:    "seven replicas",
 			args:    7,
-			want:    []string{"STREAM_REPLICAS: invalid journal topology: 7 replicas, want 1, 3 or 5"},
+			want:    []string{"natsjs.Replicas: invalid journal topology: 7 replicas, want 1, 3 or 5"},
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 	}
@@ -342,7 +346,7 @@ func TestReplicaCountsFormAQuorum(t *testing.T) {
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("ValidateReplicas = %v, want %v", err, tt.wantErr)
 			}
-			if diff := cmp.Diff(tt.want, fielderrtest.Render(err, natsEnv)); diff != "" {
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(err)); diff != "" {
 				t.Errorf("refusals (-want +got):\n%s", diff)
 			}
 		})

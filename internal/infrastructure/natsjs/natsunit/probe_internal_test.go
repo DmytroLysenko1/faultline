@@ -32,12 +32,12 @@ const (
 	streamAPIPrefix    = "$JS.API.STREAM."
 	tokenKeyPrefix     = "$KV.ingest_tokens."
 	clusterNodes       = 3
-	inboxPrefixEnv     = "NATS_INBOX_PREFIX"
+	inboxPrefixEnv     = "INBOX_VARIABLE"
 	notDeniedText      = "write to a guarded stream is not denied"
 	hintWriteNotDenied = "the NATS user of this link may call the listed subjects; its rights must deny them " +
 		"(JetStream API calls that change or destroy streams, consumers, messages or the token bucket, " +
 		"and server monitoring); take the rights from the generator output (hack/natsaccounts)"
-	hintInboxPrefixDenied = "NATS_INBOX_PREFIX is outside the sub.allow of the creds or under their sub.deny; " +
+	hintInboxPrefixDenied = "INBOX_VARIABLE is outside the sub.allow of the creds or under their sub.deny; " +
 		"take the value from the generator output"
 	unreadScopeHint = "NATS did not name the account of the user of this link; " +
 		"the user needs publish on $SYS.REQ.USER.INFO and a subscription on its own inbox; " +

@@ -68,7 +68,7 @@ func TestARestoreFailureExitsWithOneAndNamesWhatToDo(t *testing.T) {
 						Err:         processing.ErrCheckpointUnusable,
 						Attempts:    1,
 						Discardable: true,
-						Hint:        "CHECKPOINT_RECOVERY=discard:p0:" + testCheckpointName,
+						Hint:        "RECOVERY_VARIABLE=discard:p0:" + testCheckpointName,
 					}),
 					Stage: unitStage,
 				},
@@ -83,7 +83,7 @@ func TestARestoreFailureExitsWithOneAndNamesWhatToDo(t *testing.T) {
 					"discardable": true,
 					"attempts":    int64(1),
 				},
-				Hint: "CHECKPOINT_RECOVERY=discard:p0:" + testCheckpointName,
+				Hint: "RECOVERY_VARIABLE=discard:p0:" + testCheckpointName,
 			},
 		},
 		{

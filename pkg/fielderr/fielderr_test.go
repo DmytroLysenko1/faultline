@@ -21,23 +21,23 @@ const (
 
 var errRule = errors.New("rule broken")
 
-var envNames = map[fielderr.Name]fielderr.Name{
-	fieldPairing:   "PAIRING_TTL",
-	fieldTombstone: "TOMBSTONE_TTL",
-	fieldCAFile:    "CA_FILE",
-	fieldCertFile:  "CERT_FILE",
+var renames = map[fielderr.Name]fielderr.Name{
+	fieldPairing:   "renamed.Pairing",
+	fieldTombstone: "renamed.Tombstone",
+	fieldCAFile:    "renamed.CAFile",
+	fieldCertFile:  "renamed.CertFile",
 }
 
-func toEnv(name fielderr.Name) fielderr.Name {
-	return envNames[name]
+func renamed(name fielderr.Name) fielderr.Name {
+	return renames[name]
 }
 
 func TestAFieldErrorRendersItsFieldItsBoundAndWhatToSetInstead(t *testing.T) {
 	tests := []struct {
-		name    string
-		args    *fielderr.Error
-		want    string
-		wantEnv string
+		name        string
+		args        *fielderr.Error
+		want        string
+		wantRenamed string
 	}{
 		{
 			name: "field only",
@@ -45,8 +45,8 @@ func TestAFieldErrorRendersItsFieldItsBoundAndWhatToSetInstead(t *testing.T) {
 				Field: fieldTombstone,
 				Err:   errRule,
 			},
-			want:    "owner.Tombstone: rule broken",
-			wantEnv: "TOMBSTONE_TTL: rule broken",
+			want:        "owner.Tombstone: rule broken",
+			wantRenamed: "renamed.Tombstone: rule broken",
 		},
 		{
 			name: "bound",
@@ -58,8 +58,8 @@ func TestAFieldErrorRendersItsFieldItsBoundAndWhatToSetInstead(t *testing.T) {
 					Value: "30s",
 				},
 			},
-			want:    "owner.Tombstone: rule broken owner.Pairing (30s)",
-			wantEnv: "TOMBSTONE_TTL: rule broken PAIRING_TTL (30s)",
+			want:        "owner.Tombstone: rule broken owner.Pairing (30s)",
+			wantRenamed: "renamed.Tombstone: rule broken renamed.Pairing (30s)",
 		},
 		{
 			name: "bound without a value names only the field",
@@ -70,8 +70,8 @@ func TestAFieldErrorRendersItsFieldItsBoundAndWhatToSetInstead(t *testing.T) {
 					Field: fieldCAFile,
 				},
 			},
-			want:    "owner.CertFile: rule broken owner.CAFile",
-			wantEnv: "CERT_FILE: rule broken CA_FILE",
+			want:        "owner.CertFile: rule broken owner.CAFile",
+			wantRenamed: "renamed.CertFile: rule broken renamed.CAFile",
 		},
 		{
 			name: "one field to set instead",
@@ -80,8 +80,8 @@ func TestAFieldErrorRendersItsFieldItsBoundAndWhatToSetInstead(t *testing.T) {
 				Err:        errRule,
 				SetInstead: []fielderr.Name{fieldCAFile},
 			},
-			want:    "owner.Pairing: rule broken set owner.CAFile",
-			wantEnv: "PAIRING_TTL: rule broken set CA_FILE",
+			want:        "owner.Pairing: rule broken set owner.CAFile",
+			wantRenamed: "renamed.Pairing: rule broken set renamed.CAFile",
 		},
 		{
 			name: "two fields to set instead",
@@ -90,30 +90,30 @@ func TestAFieldErrorRendersItsFieldItsBoundAndWhatToSetInstead(t *testing.T) {
 				Err:        errRule,
 				SetInstead: []fielderr.Name{fieldCAFile, fieldCertFile},
 			},
-			want:    "owner.Pairing: rule broken set owner.CAFile and owner.CertFile",
-			wantEnv: "PAIRING_TTL: rule broken set CA_FILE and CERT_FILE",
+			want:        "owner.Pairing: rule broken set owner.CAFile and owner.CertFile",
+			wantRenamed: "renamed.Pairing: rule broken set renamed.CAFile and renamed.CertFile",
 		},
 		{
 			name: "no field",
 			args: &fielderr.Error{
 				Err: errRule,
 			},
-			want:    "rule broken",
-			wantEnv: "rule broken",
+			want:        "rule broken",
+			wantRenamed: "rule broken",
 		},
 		{
 			name: "a field without a rule",
 			args: &fielderr.Error{
 				Field: fieldPairing,
 			},
-			want:    "owner.Pairing: invalid",
-			wantEnv: "PAIRING_TTL: invalid",
+			want:        "owner.Pairing: invalid",
+			wantRenamed: "renamed.Pairing: invalid",
 		},
 		{
-			name:    "neither a field nor a rule",
-			args:    &fielderr.Error{},
-			want:    "invalid",
-			wantEnv: "invalid",
+			name:        "neither a field nor a rule",
+			args:        &fielderr.Error{},
+			want:        "invalid",
+			wantRenamed: "invalid",
 		},
 	}
 	for _, tt := range tests {
@@ -121,7 +121,7 @@ func TestAFieldErrorRendersItsFieldItsBoundAndWhatToSetInstead(t *testing.T) {
 			if diff := cmp.Diff(tt.want, tt.args.Error()); diff != "" {
 				t.Errorf("Error mismatch (-want +got):\n%s", diff)
 			}
-			if diff := cmp.Diff(tt.wantEnv, tt.args.Render(toEnv)); diff != "" {
+			if diff := cmp.Diff(tt.wantRenamed, tt.args.Render(renamed)); diff != "" {
 				t.Errorf("Render mismatch (-want +got):\n%s", diff)
 			}
 		})
@@ -223,7 +223,7 @@ func TestLeavesWalkEveryBranchOfAJoinedTree(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if diff := cmp.Diff(tt.want, fielderrtest.Render(tt.args, nil)); diff != "" {
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(tt.args)); diff != "" {
 				t.Errorf("leaves mismatch (-want +got):\n%s", diff)
 			}
 		})

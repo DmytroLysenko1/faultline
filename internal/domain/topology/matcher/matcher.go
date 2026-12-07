@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"math"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/eventtime"
@@ -49,26 +48,17 @@ type bounds struct {
 	maxTombstones fielderr.Limit[int]
 }
 
-func structuralBounds() *bounds {
-	return &bounds{
-		ttl:           fielderr.Durations(FieldTTL, math.MinInt64, math.MaxInt64),
-		maxPending:    fielderr.Counts(FieldMaxPending, math.MinInt, math.MaxInt),
-		tombstoneTTL:  fielderr.Durations(FieldTombstoneTTL, math.MinInt64, math.MaxInt64),
-		maxTombstones: fielderr.Counts(tombstone.FieldMaxTombstones, math.MinInt, math.MaxInt),
-	}
-}
-
 func servedBounds() *bounds {
 	return &bounds{
-		ttl:           fielderr.Durations(FieldTTL, MinServedTTL, MaxServedTTL),
-		maxPending:    fielderr.Counts(FieldMaxPending, math.MinInt, MaxServedPending),
-		tombstoneTTL:  fielderr.Durations(FieldTombstoneTTL, MinServedTombstoneTTL, MaxServedTombstoneTTL),
-		maxTombstones: fielderr.Counts(tombstone.FieldMaxTombstones, math.MinInt, tombstone.MaxServedTombstones),
+		ttl:           fielderr.Durations(FieldTTL).Between(MinServedTTL, MaxServedTTL),
+		maxPending:    fielderr.Counts(FieldMaxPending).AtMost(MaxServedPending),
+		tombstoneTTL:  fielderr.Durations(FieldTombstoneTTL).Between(MinServedTombstoneTTL, MaxServedTombstoneTTL),
+		maxTombstones: fielderr.Counts(tombstone.FieldMaxTombstones).AtMost(tombstone.MaxServedTombstones),
 	}
 }
 
 func (l Limits) Validate() error {
-	return l.validate(structuralBounds())
+	return l.validate(&bounds{})
 }
 
 func (l Limits) ValidateServed() error {

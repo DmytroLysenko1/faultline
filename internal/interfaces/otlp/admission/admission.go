@@ -13,6 +13,8 @@ import (
 const (
 	EntryHeapBytes  = 224
 	entriesPerGrant = 2
+
+	MinRequestsPerSecond = 1
 )
 
 func GrantsHeapBytes(grants int) int64 {
@@ -97,7 +99,7 @@ type Limits struct {
 }
 
 func (l Limits) validate() error {
-	if min(l.Slots, l.MinShare, l.RequestsPerSecond) < 1 {
+	if min(l.Slots, l.MinShare) < 1 || l.RequestsPerSecond < MinRequestsPerSecond {
 		return fmt.Errorf("slots %d, min share %d, requests per second %d: %w",
 			l.Slots, l.MinShare, l.RequestsPerSecond, ErrInvalidLimits)
 	}

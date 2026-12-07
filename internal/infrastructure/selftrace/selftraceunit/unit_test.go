@@ -18,6 +18,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit/selftraceunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
@@ -66,7 +67,7 @@ func (o ownTracing) Shutdown(context.Context) error {
 }
 
 func TestABrokenTracingEndpointFailsItsStage(t *testing.T) {
-	current, _ := selftraceunit.Layer(selftraceunit.Config{
+	current, _ := layerOf(t, selftraceunit.Config{
 		Endpoint: brokenEndpoint,
 		Logger:   logtest.Logger(&logtest.Buffer{}),
 	})
@@ -82,7 +83,7 @@ func TestABrokenTracingEndpointFailsItsStage(t *testing.T) {
 
 func TestATracingFlushFailureIsAWarning(t *testing.T) {
 	logs := &logtest.Buffer{}
-	_, traced := selftraceunit.Layer(selftraceunit.Config{
+	_, traced := layerOf(t, selftraceunit.Config{
 		Logger: logtest.Logger(logs),
 	})
 	traced.Open = selftraceunittest.Opened(flushTracing{
@@ -108,7 +109,7 @@ func TestATracingFlushFailureIsAWarning(t *testing.T) {
 func TestAFailedTracingFlushIsCodeZero(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := &logtest.Buffer{}
-		current, traced := selftraceunit.Layer(selftraceunit.Config{
+		current, traced := layerOf(t, selftraceunit.Config{
 			Logger: logtest.Logger(logs),
 		})
 		traced.Open = selftraceunittest.Opened(flushTracing{
@@ -131,7 +132,7 @@ func TestAFailedTracingFlushIsCodeZero(t *testing.T) {
 }
 
 func TestTheTracingLayerFlushesWithinTraceFlush(t *testing.T) {
-	current, _ := selftraceunit.Layer(selftraceunit.Config{})
+	current, _ := layerOf(t, selftraceunit.Config{})
 	difftest.Assert(t, "tracing stop budget", traceFlush, current.StopBudget)
 }
 
@@ -152,7 +153,7 @@ func TestTheTracingContributionFollowsTheEndpoint(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
-			current, _ := selftraceunit.Layer(selftraceunit.Config{
+			current, _ := layerOf(t, selftraceunit.Config{
 				Endpoint: tt.Args,
 			})
 			difftest.Assert(t, "self-tracing contribution", tt.Want, membudget.Total(current.Contributions()))
@@ -162,7 +163,7 @@ func TestTheTracingContributionFollowsTheEndpoint(t *testing.T) {
 
 func TestTheTracerProviderIsTheOneOpenedAtStart(t *testing.T) {
 	own := sdktrace.NewTracerProvider()
-	_, traced := selftraceunit.Layer(selftraceunit.Config{
+	_, traced := layerOf(t, selftraceunit.Config{
 		Endpoint: enabledEndpoint,
 		Logger:   logtest.Logger(&logtest.Buffer{}),
 	})
@@ -176,7 +177,7 @@ func TestTheTracerProviderIsTheOneOpenedAtStart(t *testing.T) {
 }
 
 func TestTheTracerProviderBeforeStartPanics(t *testing.T) {
-	_, traced := selftraceunit.Layer(selftraceunit.Config{
+	_, traced := layerOf(t, selftraceunit.Config{
 		Endpoint: enabledEndpoint,
 		Logger:   logtest.Logger(&logtest.Buffer{}),
 	})
@@ -191,7 +192,7 @@ func TestTheTracerProviderBeforeStartPanics(t *testing.T) {
 func TestTheTracingLayerKeepsASignalDuringItsStart(t *testing.T) {
 	logs, notify := &logtest.Buffer{}, signaltest.NewNotify()
 	notify.Send()
-	tracing, _ := selftraceunit.Layer(selftraceunit.Config{
+	tracing, _ := layerOf(t, selftraceunit.Config{
 		Logger: logtest.Logger(logs),
 	})
 	role := &rolestack.Stack{
@@ -202,4 +203,52 @@ func TestTheTracingLayerKeepsASignalDuringItsStart(t *testing.T) {
 
 	rolestacktest.AssertCode(t, code, rolestack.ExitOK, logs)
 	logtest.AssertNoLine(t, logs, rolestack.EventLayerStopFailed)
+}
+
+func layerOf(tb testing.TB, config selftraceunit.Config) (rolestack.Layer, *selftraceunit.Unit) {
+	tb.Helper()
+	current, traced, err := selftraceunit.Layer(config)
+	if err != nil {
+		tb.Fatalf("Layer = %v", err)
+	}
+	return current, traced
+}
+
+func TestTracingRefusesAnEndpointThatIsTheIngestAddress(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    selftraceunit.Config
+		want    []string
+		wantErr error
+	}{
+		{
+			name: "the ingest address",
+			args: selftraceunit.Config{
+				Endpoint:      enabledEndpoint,
+				IngestAddress: enabledEndpoint,
+			},
+			want:    []string{`selftraceunit.Endpoint: "collector:4317" must differ from selftraceunit.IngestAddress`},
+			wantErr: selftraceunit.ErrSameAddress,
+		},
+		{
+			name: "another address",
+			args: selftraceunit.Config{
+				Endpoint:      enabledEndpoint,
+				IngestAddress: "127.0.0.1:4317",
+			},
+		},
+		{
+			name: "no endpoint and no ingest address",
+			args: selftraceunit.Config{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, err := selftraceunit.Layer(tt.args)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Layer = %v, want %v", err, tt.wantErr)
+			}
+			difftest.Assert(t, "refusals", tt.want, fielderrtest.Render(err))
+		})
+	}
 }

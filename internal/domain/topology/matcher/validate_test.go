@@ -7,16 +7,8 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/matcher"
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology/tombstone"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
 )
-
-var matcherEnv = fielderrtest.Names{
-	matcher.FieldTTL:             "PAIRING_TTL",
-	matcher.FieldMaxPending:      "PAIRING_MAX_PENDING",
-	matcher.FieldTombstoneTTL:    "TOMBSTONE_TTL",
-	tombstone.FieldMaxTombstones: "TOMBSTONE_MAX",
-}
 
 func TestLimitsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 	tests := []struct {
@@ -42,28 +34,28 @@ func TestLimitsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 				l.TTL = 30 * time.Second
 				l.TombstoneTTL = 20 * time.Second
 			},
-			want: []string{"TOMBSTONE_TTL: 20s must not be below PAIRING_TTL (30s)"},
+			want: []string{"matcher.TombstoneTTL: 20s must not be below matcher.TTL (30s)"},
 		},
 		{
 			name: "zero pairing ttl",
 			args: func(l *matcher.Limits) {
 				l.TTL = 0
 			},
-			want: []string{"PAIRING_TTL: 0s must be positive"},
+			want: []string{"matcher.TTL: 0s must be positive"},
 		},
 		{
 			name: "zero max pending",
 			args: func(l *matcher.Limits) {
 				l.MaxPending = 0
 			},
-			want: []string{"PAIRING_MAX_PENDING: 0 must be positive"},
+			want: []string{"matcher.MaxPending: 0 must be positive"},
 		},
 		{
 			name: "zero max tombstones",
 			args: func(l *matcher.Limits) {
 				l.MaxTombstones = 0
 			},
-			want: []string{"TOMBSTONE_MAX: 0 must be positive"},
+			want: []string{"tombstone.MaxTombstones: 0 must be positive"},
 		},
 		{
 			name: "every broken rule at once",
@@ -74,10 +66,10 @@ func TestLimitsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 				l.MaxTombstones = -1
 			},
 			want: []string{
-				"PAIRING_TTL: -1s must be positive",
-				"PAIRING_MAX_PENDING: -1 must be positive",
-				"TOMBSTONE_TTL: -2s must not be below PAIRING_TTL (-1s)",
-				"TOMBSTONE_MAX: -1 must be positive",
+				"matcher.TTL: -1s must be positive",
+				"matcher.MaxPending: -1 must be positive",
+				"matcher.TombstoneTTL: -2s must not be below matcher.TTL (-1s)",
+				"tombstone.MaxTombstones: -1 must be positive",
 			},
 		},
 	}
@@ -85,7 +77,7 @@ func TestLimitsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			limits := testLimits()
 			tt.args(&limits)
-			if diff := cmp.Diff(tt.want, fielderrtest.Render(limits.Validate(), matcherEnv)); diff != "" {
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(limits.Validate())); diff != "" {
 				t.Errorf("leaves mismatch (-want +got):\n%s", diff)
 			}
 		})
@@ -103,7 +95,7 @@ func TestServedLimitsRefuseEveryValueOutsideTheServedRange(t *testing.T) {
 			args: func(l *matcher.Limits) {
 				l.TTL = time.Second - time.Nanosecond
 			},
-			want: []string{"PAIRING_TTL: 999.999999ms must not be below 1s"},
+			want: []string{"matcher.TTL: 999.999999ms must not be below 1s"},
 		},
 		{
 			name: "pairing ttl of a second",
@@ -126,14 +118,14 @@ func TestServedLimitsRefuseEveryValueOutsideTheServedRange(t *testing.T) {
 				l.TTL = 5*time.Minute + time.Nanosecond
 				l.TombstoneTTL = 10 * time.Minute
 			},
-			want: []string{"PAIRING_TTL: 5m0.000000001s must not be above 5m0s"},
+			want: []string{"matcher.TTL: 5m0.000000001s must not be above 5m0s"},
 		},
 		{
 			name: "zero pending halves",
 			args: func(l *matcher.Limits) {
 				l.MaxPending = 0
 			},
-			want: []string{"PAIRING_MAX_PENDING: 0 must be positive"},
+			want: []string{"matcher.MaxPending: 0 must be positive"},
 		},
 		{
 			name: "one pending half",
@@ -154,7 +146,7 @@ func TestServedLimitsRefuseEveryValueOutsideTheServedRange(t *testing.T) {
 			args: func(l *matcher.Limits) {
 				l.MaxPending = 1_000_001
 			},
-			want: []string{"PAIRING_MAX_PENDING: 1000001 must not be above 1000000"},
+			want: []string{"matcher.MaxPending: 1000001 must not be above 1000000"},
 		},
 		{
 			name: "tombstone ttl just below a second",
@@ -162,7 +154,7 @@ func TestServedLimitsRefuseEveryValueOutsideTheServedRange(t *testing.T) {
 				l.TTL = time.Second
 				l.TombstoneTTL = time.Second - time.Nanosecond
 			},
-			want: []string{"TOMBSTONE_TTL: 999.999999ms must not be below 1s"},
+			want: []string{"matcher.TombstoneTTL: 999.999999ms must not be below 1s"},
 		},
 		{
 			name: "tombstone ttl of a second",
@@ -184,14 +176,14 @@ func TestServedLimitsRefuseEveryValueOutsideTheServedRange(t *testing.T) {
 			args: func(l *matcher.Limits) {
 				l.TombstoneTTL = 10*time.Minute + time.Nanosecond
 			},
-			want: []string{"TOMBSTONE_TTL: 10m0.000000001s must not be above 10m0s"},
+			want: []string{"matcher.TombstoneTTL: 10m0.000000001s must not be above 10m0s"},
 		},
 		{
 			name: "zero tombstones",
 			args: func(l *matcher.Limits) {
 				l.MaxTombstones = 0
 			},
-			want: []string{"TOMBSTONE_MAX: 0 must be positive"},
+			want: []string{"tombstone.MaxTombstones: 0 must be positive"},
 		},
 		{
 			name: "one tombstone",
@@ -212,7 +204,7 @@ func TestServedLimitsRefuseEveryValueOutsideTheServedRange(t *testing.T) {
 			args: func(l *matcher.Limits) {
 				l.MaxTombstones = 5_000_001
 			},
-			want: []string{"TOMBSTONE_MAX: 5000001 must not be above 5000000"},
+			want: []string{"tombstone.MaxTombstones: 5000001 must not be above 5000000"},
 		},
 		{
 			name: "a tombstone ttl below the pairing ttl inside both ranges",
@@ -220,14 +212,14 @@ func TestServedLimitsRefuseEveryValueOutsideTheServedRange(t *testing.T) {
 				l.TTL = 30 * time.Second
 				l.TombstoneTTL = 20 * time.Second
 			},
-			want: []string{"TOMBSTONE_TTL: 20s must not be below PAIRING_TTL (30s)"},
+			want: []string{"matcher.TombstoneTTL: 20s must not be below matcher.TTL (30s)"},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			limits := testLimits()
 			tt.args(&limits)
-			if diff := cmp.Diff(tt.want, fielderrtest.Render(limits.ValidateServed(), matcherEnv)); diff != "" {
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(limits.ValidateServed())); diff != "" {
 				t.Errorf("leaves mismatch (-want +got):\n%s", diff)
 			}
 		})
