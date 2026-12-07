@@ -82,19 +82,19 @@ func TestAPublishTimeoutIsRefusedOutsideItsBounds(t *testing.T) {
 		{
 			name:    "no publish timeout",
 			args:    0,
-			want:    []string{"journal.PublishTimeout: invalid journal options: 0s must not be below 200ms"},
+			want:    []string{"journal.PublishTimeout: 0s must not be below 200ms"},
 			wantErr: fielderr.ErrBelow,
 		},
 		{
 			name:    "a publish timeout that leaves no attempt after the reserve",
 			args:    doomedAt,
-			want:    []string{"journal.PublishTimeout: invalid journal options: 150ms must not be below 200ms"},
+			want:    []string{"journal.PublishTimeout: 150ms must not be below 200ms"},
 			wantErr: fielderr.ErrBelow,
 		},
 		{
 			name:    "just below the floor",
 			args:    200*time.Millisecond - time.Nanosecond,
-			want:    []string{"journal.PublishTimeout: invalid journal options: 199.999999ms must not be below 200ms"},
+			want:    []string{"journal.PublishTimeout: 199.999999ms must not be below 200ms"},
 			wantErr: fielderr.ErrBelow,
 		},
 		{
@@ -108,7 +108,7 @@ func TestAPublishTimeoutIsRefusedOutsideItsBounds(t *testing.T) {
 		{
 			name:    "just above the ceiling",
 			args:    3*time.Second + time.Nanosecond,
-			want:    []string{"journal.PublishTimeout: invalid journal options: 3.000000001s must not be above 3s"},
+			want:    []string{"journal.PublishTimeout: 3.000000001s must not be above 3s"},
 			wantErr: fielderr.ErrAbove,
 		},
 	}
@@ -775,7 +775,7 @@ func TestATenantTheRecordsCannotCarryIsRefusedNamingItsField(t *testing.T) {
 		t.Fatalf("Validate = %v, want %v", err, record.ErrInvalidTenant)
 	}
 	difftest.Assert(t, "refusals", []string{
-		`journal.Tenant: invalid journal options: journal record tenant invalid: ` +
+		`journal.Tenant: journal record tenant invalid: ` +
 			`"Tenant_A" is not a DNS label of at most 63 bytes`,
 	}, fielderrtest.Render(err))
 }

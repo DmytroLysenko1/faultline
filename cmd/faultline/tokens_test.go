@@ -26,6 +26,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
 	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
@@ -101,6 +102,7 @@ func tokensHosted(
 	t.Helper()
 	var stderr bytes.Buffer
 	code := realMain(&process{
+		Notify:   signaltest.NewNotify().Context,
 		Args:     append([]string{commandTokens}, args...),
 		Lookup:   environment(values),
 		Stdout:   stdout,
@@ -229,6 +231,7 @@ func TestIssueToAPipeWithStdoutFlagKeepsTheToken(t *testing.T) {
 	var stderr bytes.Buffer
 
 	code := realMain(&process{
+		Notify: signaltest.NewNotify().Context,
 		Args: []string{
 			commandTokens,
 			actionIssue,
@@ -451,5 +454,54 @@ func TestIssueRefusesAnEnvironmentTenantTheRecordsCannotCarryNamingItsVariable(t
 	difftest.Assert(t, "refusal", tokensRun{
 		Code:   exitConfig,
 		Stderr: "TENANT: journal record tenant invalid: \"not a tenant!\" is not a DNS label of at most 63 bytes\n",
+	}, run)
+}
+
+func TestIssueRefusesAnEmptyVariableItReadsWithCodeTwo(t *testing.T) {
+	tests := []struct {
+		name string
+		args string
+		want string
+	}{
+		{
+			name: "an empty tenant",
+			args: envTenant,
+			want: "TENANT: empty value, unset the variable to use the default\n",
+		},
+		{
+			name: "an empty stream replica count",
+			args: envStreamReplicas,
+			want: "STREAM_REPLICAS: empty value, unset the variable to use the default\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			values := tokensEnvironment(t, natsjstest.RefusedURL(t))
+			values[tt.args] = ""
+
+			run := tokensWith(t, values, capturedStdout(t), actionIssue, "--stdout")
+
+			difftest.Assert(t, "refusal", tokensRun{
+				Code:   exitConfig,
+				Stderr: tt.want,
+			}, run)
+		})
+	}
+}
+
+func TestIssueToAStdoutItCannotStatExitsWithOne(t *testing.T) {
+	stdout, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatalf("open %s: %v", os.DevNull, err)
+	}
+	if err := stdout.Close(); err != nil {
+		t.Fatalf("close stdout: %v", err)
+	}
+
+	run := tokensWith(t, tokensEnvironment(t, natsjstest.RefusedURL(t)), stdout, actionIssue, "--stdout")
+
+	difftest.Assert(t, "failure", tokensRun{
+		Code:   exitFailure,
+		Stderr: "stat stdout: stat " + os.DevNull + ": file already closed\n",
 	}, run)
 }

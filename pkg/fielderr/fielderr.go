@@ -11,6 +11,7 @@ var (
 	ErrNotPositive  = errors.New("must be positive")
 	ErrRequiredWith = errors.New("required with")
 	ErrRequired     = errors.New("required")
+	ErrConfig       = errors.New("invalid config")
 )
 
 const (
@@ -35,14 +36,22 @@ type Error struct {
 	Err        error
 	Bound      Bound
 	SetInstead []Name
+	Kind       error
 }
 
 func (e *Error) Error() string {
 	return e.Render(keepName)
 }
 
-func (e *Error) Unwrap() error {
-	return e.Err
+func (e *Error) Unwrap() []error {
+	marks := []error{ErrConfig}
+	if e.Kind != nil {
+		marks = append(marks, e.Kind)
+	}
+	if e.Err != nil {
+		marks = append(marks, e.Err)
+	}
+	return marks
 }
 
 func (e *Error) Render(rename func(name Name) Name) string {

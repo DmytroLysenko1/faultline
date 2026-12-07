@@ -390,6 +390,7 @@ linters:
             - "!**/internal/application/rolestack/rolestacktest/**"
           allow:
             - $gostd
+            - github.com/DmytroLysenko1/faultline/pkg/fielderr
             - github.com/DmytroLysenko1/faultline/internal/domain/ownership
             - github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource
             - github.com/DmytroLysenko1/faultline/internal/application/selfalert

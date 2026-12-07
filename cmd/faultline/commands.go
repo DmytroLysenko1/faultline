@@ -24,14 +24,8 @@ func commands() map[string]command {
 			arguments: true,
 		},
 		commandIdle: {
-			run: withoutProcess(idleCommand),
+			run: idleCommand,
 		},
-	}
-}
-
-func withoutProcess(run func() int) func(*process) int {
-	return func(_ *process) int {
-		return run()
 	}
 }
 

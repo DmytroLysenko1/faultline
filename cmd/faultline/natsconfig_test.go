@@ -27,6 +27,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
+	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
 	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
 )
 
@@ -122,7 +123,7 @@ func TestLoadNATSRefusesWhatItCannotDial(t *testing.T) {
 			args: map[string]string{
 				envNATSURL: "",
 			},
-			want:    "NATS_URL: empty value",
+			want:    "NATS_URL: empty value, unset the variable to use the default",
 			wantErr: errEmpty,
 		},
 		{
@@ -139,6 +140,8 @@ func TestLoadNATSRefusesWhatItCannotDial(t *testing.T) {
 				envNATSURL:       testNATSURL,
 				envNATSCredsFile: "/nonexistent/faultline.creds",
 			},
+			want: "NATS_CREDS_FILE: /nonexistent/faultline.creds: " +
+				"stat /nonexistent/faultline.creds: no such file or directory",
 			wantErr: os.ErrNotExist,
 		},
 		{
@@ -171,8 +174,8 @@ func TestLoadNATSRefusesWhatItCannotDial(t *testing.T) {
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("loadNATS = %v, want %v", err, tt.wantErr)
 			}
-			if !strings.Contains(err.Error(), tt.want) {
-				t.Errorf("loadNATS = %q, want it to contain %q", err, tt.want)
+			if diff := cmp.Diff(tt.want, err.Error()); diff != "" {
+				t.Errorf("loadNATS (-want +got):\n%s", diff)
 			}
 			if strings.Contains(err.Error(), secretMarker) {
 				t.Errorf("loadNATS = %q echoes the password", err)
@@ -210,7 +213,7 @@ func TestTheInstanceComesFromTheHostname(t *testing.T) {
 		{
 			name:    "a hostname that is no label",
 			args:    func() (string, error) { return "Under_Score.local", nil },
-			want:    "under_score",
+			want:    "",
 			wantErr: dnslabel.ErrInvalid,
 		},
 	}
@@ -223,6 +226,9 @@ func TestTheInstanceComesFromTheHostname(t *testing.T) {
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("loadNATS = %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr != nil {
+				return
 			}
 			if diff := cmp.Diff(tt.want, got.Instance); diff != "" {
 				t.Errorf("instance (-want +got):\n%s", diff)
@@ -277,7 +283,7 @@ func TestLoadStreamsRefusesWhatTheStreamsCannotKeep(t *testing.T) {
 			args: map[string]string{
 				envPartitions: "2",
 			},
-			want:    "PARTITIONS: invalid journal topology: 2 partitions, want 1 until the processor serves more",
+			want:    "PARTITIONS: 2 partitions, want 1 until the processor serves more",
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
@@ -285,7 +291,7 @@ func TestLoadStreamsRefusesWhatTheStreamsCannotKeep(t *testing.T) {
 			args: map[string]string{
 				envStreamReplicas: "2",
 			},
-			want:    "STREAM_REPLICAS: invalid journal topology: 2 replicas, want 1, 3 or 5",
+			want:    "STREAM_REPLICAS: 2 replicas, want 1, 3 or 5",
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
@@ -293,7 +299,7 @@ func TestLoadStreamsRefusesWhatTheStreamsCannotKeep(t *testing.T) {
 			args: map[string]string{
 				envStreamMaxBytes: "512MiB",
 			},
-			want:    "STREAM_MAX_BYTES: invalid journal topology: 512MiB must not be below 1GiB",
+			want:    "STREAM_MAX_BYTES: 512MiB must not be below 1GiB",
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
@@ -301,7 +307,7 @@ func TestLoadStreamsRefusesWhatTheStreamsCannotKeep(t *testing.T) {
 			args: map[string]string{
 				envDuplicateWindow: "1m",
 			},
-			want:    "STREAM_DUPLICATE_WINDOW: invalid journal topology: 1m0s must not be below 5m0s",
+			want:    "STREAM_DUPLICATE_WINDOW: 1m0s must not be below 5m0s",
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
@@ -403,7 +409,7 @@ func TestAPublishTimeoutOutsideItsRangeRefusesToStartNamingItsVariable(t *testin
 			values := processorEnvironment(t, map[string]string{
 				envPublishTimeout: "5s",
 			})
-			assertRefusedWithTheLine(t, command, values, "PUBLISH_TIMEOUT: invalid journal options: 5s must not be above 3s")
+			assertRefusedWithTheLine(t, command, values, "PUBLISH_TIMEOUT: 5s must not be above 3s")
 		})
 	}
 }
@@ -442,10 +448,11 @@ func TestAClientCertificateWithoutRolePrefixesExitsWithTwo(t *testing.T) {
 	authority := tlstest.NewAuthority(t)
 	client := authority.Issue(t, natsClientName, x509.ExtKeyUsageClientAuth)
 	values := anonymousEnvironment(t, map[string]string{
-		envNATSTLSCertFile: client.CertFile,
-		envNATSTLSKeyFile:  client.KeyFile,
+		envNATSTLSCertFile:    client.CertFile,
+		envNATSTLSKeyFile:     client.KeyFile,
+		envDirectoryAPIPrefix: string(natsjs.LocalAPIPrefix),
 	})
-	assertRefusedBeforeItsStack(t, commandIngester, values, envNATSInboxPrefix+": "+fielderr.ErrRequired.Error())
+	assertRefusedWithTheLine(t, commandIngester, values, "NATS_INBOX_PREFIX: required")
 }
 
 const (
@@ -555,7 +562,7 @@ func TestEveryCommandExitsTwoWithoutANATSIdentity(t *testing.T) {
 				Stdout:         stdout,
 				Stderr:         &stderr,
 				Hostname:       podHostname,
-				Notify:         stoppedNotify,
+				Notify:         signaltest.AlreadySignalled,
 			})
 
 			difftest.Assert(t, "refusal", tokensRun{
@@ -644,7 +651,8 @@ func TestEveryRoleRequiresBothPrefixes(t *testing.T) {
 				envNATSInboxPrefix:    "_REPLY.processor",
 				envDirectoryAPIPrefix: string(tokens.IsolatedAPIPrefix),
 			},
-			want:    envNATSInboxPrefix,
+			want: `NATS_INBOX_PREFIX: "_REPLY.processor": ` +
+				"inbox prefix must be _INBOX. followed by lowercase letters or digits",
 			wantErr: natsjs.ErrInvalidInboxPrefix,
 		},
 		{
@@ -653,7 +661,7 @@ func TestEveryRoleRequiresBothPrefixes(t *testing.T) {
 				envNATSInboxPrefix:    "_INBOX.processor",
 				envDirectoryAPIPrefix: "$JS.OTHER.",
 			},
-			want:    envDirectoryAPIPrefix,
+			want:    `TOKENS_API_PREFIX: unknown tokens API prefix "$JS.OTHER.", want $JS.API. or $JS.TOKENS.`,
 			wantErr: tokens.ErrUnknownAPIPrefix,
 		},
 	}
@@ -668,8 +676,8 @@ func TestEveryRoleRequiresBothPrefixes(t *testing.T) {
 				if !errors.Is(err, tt.wantErr) {
 					t.Fatalf("%s = %v, want %v", loader.name, err, tt.wantErr)
 				}
-				if !strings.Contains(err.Error(), tt.want) || strings.Contains(err.Error(), "\n") {
-					t.Errorf("%s = %q, want the one line naming %q", loader.name, err, tt.want)
+				if diff := cmp.Diff(tt.want, err.Error()); diff != "" {
+					t.Errorf("%s (-want +got):\n%s", loader.name, diff)
 				}
 			})
 		}
@@ -725,6 +733,7 @@ func TestProvisionRequiresOnlyTheInboxPrefix(t *testing.T) {
 				Lookup:   environment(values),
 				Stderr:   &stderr,
 				Hostname: podHostname,
+				Notify:   signaltest.NewNotify().Context,
 			})
 
 			got := refusalOutcome{
@@ -773,13 +782,13 @@ func TestAPlaintextNATSURLOffLoopbackExitsWithTwo(t *testing.T) {
 		{
 			name:    "localhost is a name and not a loopback literal",
 			args:    urlsOnly(localhostURL),
-			want:    "NATS_URL: url 1 is not a loopback IP literal",
+			want:    "NATS_URL: url 1 is not a loopback IP literal and needs TLS, use tls:// or set NATS_TLS_CA_FILE",
 			wantErr: netaddr.ErrNotLoopback,
 		},
 		{
 			name:    "one loopback and one remote plaintext url",
 			args:    urlsOnly(testNATSURL + "," + remotePlaintextURL),
-			want:    "NATS_URL: url 2 is not a loopback IP literal",
+			want:    "NATS_URL: url 2 is not a loopback IP literal and needs TLS, use tls:// or set NATS_TLS_CA_FILE",
 			wantErr: netaddr.ErrNotLoopback,
 		},
 		{
@@ -833,11 +842,8 @@ func TestAPlaintextNATSURLOffLoopbackExitsWithTwo(t *testing.T) {
 			if tt.wantErr == nil {
 				return
 			}
-			if !strings.Contains(err.Error(), tt.want) {
-				t.Errorf("loadNATS = %q, want it to contain %q", err, tt.want)
-			}
 			values[envCheckpointDir] = t.TempDir()
-			assertRefused(t, commandIngester, values, tt.want)
+			assertRefusedWithTheLine(t, commandIngester, values, tt.want)
 		})
 	}
 }
@@ -856,7 +862,7 @@ func TestATenantTheRecordsCannotCarryRefusesToStartNamingItsVariable(t *testing.
 			values := processorEnvironment(t, map[string]string{
 				envTenant: brokenTenant,
 			})
-			want := `TENANT: invalid journal options: journal record tenant invalid: ` +
+			want := `TENANT: journal record tenant invalid: ` +
 				`"not a tenant!" is not a DNS label of at most 63 bytes`
 			assertRefusedWithTheLine(t, command, values, want)
 		})

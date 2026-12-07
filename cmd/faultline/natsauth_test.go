@@ -121,10 +121,32 @@ func TestEveryRoleRefusesAServerThatAdmitsAnonymous(t *testing.T) {
 			t.Run(tt.name+" "+role.name, func(t *testing.T) {
 				values := anonymousRoleValues(t, tt.args.url(t))
 
-				assertRefused(t, role.name, values, `"reason":"`+tt.want+`"`)
+				assertRefusedWithTheReason(t, role.name, values, tt.want)
 			})
 		}
 	}
+}
+
+type reasonRefusal struct {
+	Code   int
+	Errors []map[string]any
+}
+
+func assertRefusedWithTheReason(t *testing.T, command string, values map[string]string, want string) {
+	t.Helper()
+	logs := &logtest.Buffer{}
+	code := realMain(refusalProcess(t, command, values, logs))
+	difftest.Assert(t, "refusal", reasonRefusal{
+		Code: exitConfig,
+		Errors: []map[string]any{
+			{
+				"reason": want,
+			},
+		},
+	}, reasonRefusal{
+		Code:   code,
+		Errors: logtest.Picked(logtest.ErrorLines(t, logs), "reason"),
+	})
 }
 
 func anonymousRoleValues(t *testing.T, url string) map[string]string {
@@ -145,7 +167,7 @@ func TestEveryRoleRefusesAServerThatAllowsPlaintext(t *testing.T) {
 			base := anonymousRoleValues(t, localhostURLOf(t, cluster.URLs()[0]))
 			values := mapped.values(t, base, rights.ProcessorName, mapped.role)
 
-			assertRefused(t, role.name, values, `"reason":"`+reasonPlaintextAllowed+`"`)
+			assertRefusedWithTheReason(t, role.name, values, reasonPlaintextAllowed)
 		})
 	}
 }

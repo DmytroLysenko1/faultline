@@ -1,14 +1,12 @@
 package main
 
 import (
-	"crypto/tls"
 	"crypto/x509"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
-	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
 )
 
@@ -19,8 +17,8 @@ const (
 	anyAddress       = "0.0.0.0:4317"
 	garbageFileName  = "garbage.pem"
 	garbageFileBytes = "not a pem block"
-	unreadablePair   = "OTLP_TLS_CERT_FILE: invalid key pair with OTLP_TLS_KEY_FILE: tls: failed to find any PEM data"
-	unreadableNATS   = "NATS_TLS_CERT_FILE: invalid key pair: tls: failed to find any PEM data"
+	unreadablePair   = "OTLP_TLS_CERT_FILE: invalid key pair: tls: failed to find any PEM data in certificate input"
+	unreadableNATS   = "NATS_TLS_CERT_FILE: invalid key pair: tls: failed to find any PEM data in certificate input"
 )
 
 func issuedOTLPPair(t *testing.T) tlsPair {
@@ -30,30 +28,6 @@ func issuedOTLPPair(t *testing.T) tlsPair {
 		CertFile: issued.CertFile,
 		KeyFile:  issued.KeyFile,
 	}
-}
-
-func subjectOf(certificate *tls.Certificate) string {
-	if certificate == nil {
-		return ""
-	}
-	return certificate.Leaf.Subject.CommonName
-}
-
-func loadIngestingRole(command string, values map[string]string) error {
-	if command == commandAll {
-		_, err := loadAll(processOf(values), clock.System{})
-		return err
-	}
-	_, err := loadIngester(processOf(values), clock.System{})
-	return err
-}
-
-func assertRefusedBeforeItsStack(t *testing.T, command string, values map[string]string, want string) {
-	t.Helper()
-	if err := loadIngestingRole(command, values); err == nil {
-		t.Fatalf("%s accepted the config, realMain would start its stack and dial NATS", command)
-	}
-	assertRefused(t, command, values, want)
 }
 
 func TestANonLoopbackOTLPAddressWithoutTLSExitsWithTwo(t *testing.T) {
@@ -85,7 +59,7 @@ func TestANonLoopbackOTLPAddressWithoutTLSExitsWithTwo(t *testing.T) {
 		{
 			name: "an empty host would listen on every address",
 			args: ":4317",
-			want: `OTLP_GRPC_ADDR: invalid address ":4317" (host is empty)`,
+			want: `OTLP_GRPC_ADDR: invalid address ":4317" (host is empty), want host:port`,
 		},
 	}
 	for _, tt := range tests {
@@ -94,7 +68,7 @@ func TestANonLoopbackOTLPAddressWithoutTLSExitsWithTwo(t *testing.T) {
 				values := processorEnvironment(t, map[string]string{
 					envOTLPAddr: tt.args,
 				})
-				assertRefusedBeforeItsStack(t, command, values, tt.want)
+				assertRefusedWithTheLine(t, command, values, tt.want)
 			})
 		}
 	}
@@ -109,7 +83,6 @@ func TestALoopbackLiteralOrATLSPairListensWithoutRefusal(t *testing.T) {
 	tests := []struct {
 		name string
 		args args
-		want string
 	}{
 		{
 			name: "the v4 loopback",
@@ -150,18 +123,26 @@ func TestALoopbackLiteralOrATLSPairListensWithoutRefusal(t *testing.T) {
 					envOTLPTLSKeyFile:  pair.KeyFile,
 				},
 			},
-			want: otlpServerName,
 		},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := loadIngest(environment(tt.args.values), tt.args.address)
-			if err != nil {
-				t.Fatalf("loadIngest(%q) = %v, want no error", tt.args.address, err)
-			}
-			difftest.Assert(t, "certificate subject", tt.want, subjectOf(got.Certificate))
-		})
+		for _, command := range []string{commandIngester, commandAll} {
+			t.Run(tt.name+"/"+command, func(t *testing.T) {
+				values := processorEnvironment(t, tt.args.values)
+				values[envOTLPAddr] = tt.args.address
+				if err := builtIngestingRole(command, values); err != nil {
+					t.Fatalf("build %s on %q = %v, want no refusal", command, tt.args.address, err)
+				}
+			})
+		}
 	}
+}
+
+func builtIngestingRole(command string, values map[string]string) error {
+	if command == commandAll {
+		return builtRole(values, allRole())
+	}
+	return builtRole(values, ingesterRole())
 }
 
 func TestTheProcessorTakesAnyOTLPAddressWithoutTLS(t *testing.T) {
@@ -212,7 +193,7 @@ func TestHalfATLSPairExitsWithTwo(t *testing.T) {
 	for _, tt := range tests {
 		for _, command := range []string{commandIngester, commandAll} {
 			t.Run(tt.name+"/"+command, func(t *testing.T) {
-				assertRefusedBeforeItsStack(t, command, processorEnvironment(t, tt.args), tt.want)
+				assertRefusedWithTheLine(t, command, processorEnvironment(t, tt.args), tt.want)
 			})
 		}
 	}
@@ -248,7 +229,7 @@ func TestAnUnreadableTLSPairExitsWithTwo(t *testing.T) {
 	for _, tt := range tests {
 		for _, command := range []string{commandIngester, commandAll} {
 			t.Run(tt.name+"/"+command, func(t *testing.T) {
-				assertRefusedBeforeItsStack(t, command, processorEnvironment(t, tt.args), tt.want)
+				assertRefusedWithTheLine(t, command, processorEnvironment(t, tt.args), tt.want)
 			})
 		}
 	}

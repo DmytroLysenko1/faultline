@@ -27,25 +27,26 @@ type JournalConfig struct {
 }
 
 type Journals struct {
-	source  *Conns
-	slots   int
-	options journal.Options
-	phases  rolestack.PhaseLog
-	logger  *slog.Logger
-	publish atomic.Pointer[natsjs.Link]
-	journal *journal.Journal
+	source   *Conns
+	slots    int
+	journals *journal.Prepared
+	phases   rolestack.PhaseLog
+	logger   *slog.Logger
+	publish  atomic.Pointer[natsjs.Link]
+	journal  *journal.Journal
 }
 
 func JournalLayer(conns *Conns, config *JournalConfig, phases rolestack.PhaseLog) (rolestack.Layer, *Journals, error) {
-	if err := config.Options.Validate(); err != nil {
+	prepared, err := journal.Prepare(&config.Options)
+	if err != nil {
 		return rolestack.Layer{}, nil, err
 	}
 	writer := &Journals{
-		source:  conns,
-		slots:   config.RequestSlots,
-		options: config.Options,
-		phases:  phases,
-		logger:  config.Logger,
+		source:   conns,
+		slots:    config.RequestSlots,
+		journals: prepared,
+		phases:   phases,
+		logger:   config.Logger,
 	}
 	return rolestack.Layer{
 		Name:          layerJournal,
@@ -86,11 +87,11 @@ func (u *Journals) Start(ctx context.Context, _ rolestack.Supervisor) error {
 }
 
 func (u *Journals) open(conn *natsjs.Conn) (*journal.Journal, error) {
-	publisher, err := conn.Publisher(u.options.Topology)
+	publisher, err := conn.Publisher(u.journals.Options.Topology)
 	if err != nil {
 		return nil, err
 	}
-	return journal.New(publisher, &u.options)
+	return u.journals.Open(publisher)
 }
 
 func (u *Journals) Stop(ctx context.Context) error {
@@ -110,6 +111,7 @@ func (u *Journals) Opened() *journal.Journal {
 }
 
 func (u *Journals) awaitStreams(ctx context.Context, conn *natsjs.Conn) error {
-	waits := streamwait.Waits(u.phases, u.logger, u.options.Clock)
-	return streamwait.AwaitProvisioned(ctx, waits, conn, u.options.Topology)
+	options := &u.journals.Options
+	waits := streamwait.Waits(u.phases, u.logger, options.Clock)
+	return streamwait.AwaitProvisioned(ctx, waits, conn, options.Topology)
 }

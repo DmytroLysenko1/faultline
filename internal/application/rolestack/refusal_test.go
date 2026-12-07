@@ -2,12 +2,16 @@ package rolestack_test
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
+
+const fieldRefused fielderr.Name = "owner.Refused"
 
 var errConfigRefused = errors.New("config refused")
 
@@ -25,6 +29,14 @@ func TestARefusalExitsWithTheConfigCodeOnlyWhenItIsAConfigRefusal(t *testing.T) 
 		{
 			name: "a wrapped config refusal",
 			args: errors.Join(errConfigRefused, rolestack.ConfigRefusal(errConfigRefused)),
+			want: rolestack.ExitConfig,
+		},
+		{
+			name: "a field error its owner refused",
+			args: fmt.Errorf("build: %w", &fielderr.Error{
+				Field: fieldRefused,
+				Err:   errConfigRefused,
+			}),
 			want: rolestack.ExitConfig,
 		},
 		{
@@ -49,5 +61,11 @@ func TestAConfigRefusalReadsAsItsCause(t *testing.T) {
 	}
 	if !errors.Is(refusal, errConfigRefused) {
 		t.Errorf("ConfigRefusal = %v, want it to wrap %v", refusal, errConfigRefused)
+	}
+}
+
+func TestNoErrorIsNoConfigRefusal(t *testing.T) {
+	if refusal := rolestack.ConfigRefusal(nil); refusal != nil {
+		t.Errorf("ConfigRefusal(nil) = %v, want nil", refusal)
 	}
 }

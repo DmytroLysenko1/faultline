@@ -51,7 +51,7 @@ func loadAll(current *process, roleClock rolestack.Clock) (allSetup, error) {
 	base, baseErr := loadBase(current, roleClock, rolePrefixes()...)
 	publish, publishErr := loadPublish(current.Lookup)
 	graph, partition, processingErr := loadProcessing(current.Lookup, allDefaults(current.Lookup), &base)
-	ingest, ingestErr := loadIngest(allDefaults(current.Lookup), base.Config.OTLPAddr)
+	ingest, ingestErr := loadIngest(allDefaults(current.Lookup))
 	if err := errors.Join(baseErr, publishErr, processingErr, ingestErr); err != nil {
 		return allSetup{}, err
 	}
@@ -67,16 +67,13 @@ func loadAll(current *process, roleClock rolestack.Clock) (allSetup, error) {
 }
 
 func allStack(setup *allSetup, life *rolestack.Lifecycle, logger *slog.Logger) (*rolestack.Stack, error) {
-	role, conns, err := processingStack(setup.processor(), processingRole{
+	role, conns, processingErr := processingStack(setup.processor(), processingRole{
 		Name:      rights.AllName,
 		Writes:    allWrites(),
 		OTLPProbe: setup.Config.OTLPAddr,
 	}, life, logger)
-	if err != nil {
-		return nil, err
-	}
-	ingest, err := ingestLayers(setup.ingester(), conns, life, logger)
-	if err != nil {
+	ingest, ingestErr := ingestLayers(setup.ingester(), conns, life, logger)
+	if err := errors.Join(processingErr, ingestErr); err != nil {
 		return nil, err
 	}
 	role.Layers = append(role.Layers, ingest...)

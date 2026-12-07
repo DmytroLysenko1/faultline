@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -15,7 +14,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
-	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
 	"github.com/DmytroLysenko1/faultline/pkg/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
 	"github.com/DmytroLysenko1/faultline/pkg/waittest"
@@ -147,32 +145,14 @@ func TestTheAllCommandRefusesToStartWithoutNATS(t *testing.T) {
 				envNATSURL:        testNATSURL,
 				envStreamReplicas: "2",
 			},
-			want: envStreamReplicas,
+			want: "STREAM_REPLICAS: 2 replicas, want 1, 3 or 5",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var stderr bytes.Buffer
 			tt.args[envMemoryLimit] = "1MiB"
 			tt.args[envCheckpointDir] = t.TempDir()
-
-			code := realMain(&process{
-				Args:           []string{commandAll},
-				Lookup:         environment(tt.args),
-				ReadCgroup:     membudgettest.NoCgroup,
-				SetMemoryLimit: (&recordedLimit{}).setLimit,
-				Stderr:         &stderr,
-				Hostname:       podHostname,
-				Notify:         stoppedNotify,
-			})
-
-			difftest.Assert(t, "code", exitConfig, code)
-			if !strings.Contains(stderr.String(), tt.want) {
-				t.Errorf("stderr = %q, want it to contain %q", stderr.String(), tt.want)
-			}
-			if strings.Contains(stderr.String(), secretMarker) {
-				t.Errorf("stderr = %q carries the password", stderr.String())
-			}
+			assertRefusedWithTheLine(t, commandAll, withIdentity(t, tt.args, rights.AllName), tt.want)
 		})
 	}
 }

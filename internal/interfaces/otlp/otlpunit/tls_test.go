@@ -35,13 +35,10 @@ func startTLSLayer(t *testing.T, connections int) tlsServing {
 	t.Helper()
 	authority := tlstest.NewAuthority(t)
 	issued := authority.Issue(t, otlpServerName, x509.ExtKeyUsageServerAuth)
-	certificate, err := tls.LoadX509KeyPair(issued.CertFile, issued.KeyFile)
-	if err != nil {
-		t.Fatalf("load the otlp pair: %v", err)
-	}
 	logs, address := &logtest.Buffer{}, porttest.Free(t)
 	config := servingConfig(address, connections, logs)
-	config.Certificate = &certificate
+	config.TLSCertFile = issued.CertFile
+	config.TLSKeyFile = issued.KeyFile
 	current := layerOf(t, config, tokensSource{
 		AuthSource: otlptest.AdmittingSource(t),
 	})

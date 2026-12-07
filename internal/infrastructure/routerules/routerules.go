@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"go.yaml.in/yaml/v3"
 
@@ -63,6 +64,29 @@ func Parse(data []byte) (*operation.Rules, error) {
 	return rules, err
 }
 
+var errTrailingContent = errors.New("more than one YAML document or trailing content")
+
+type decodeError struct {
+	Err error
+}
+
+func (e *decodeError) Error() string {
+	return strings.Join(strings.Fields(e.Err.Error()), " ")
+}
+
+func trailingContent(err error) error {
+	if err == nil {
+		return fmt.Errorf("%w: %w", operation.ErrInvalidRules, errTrailingContent)
+	}
+	return fmt.Errorf("%w: %w: %w", operation.ErrInvalidRules, errTrailingContent, oneLine(err))
+}
+
+func oneLine(err error) error {
+	return &decodeError{
+		Err: err,
+	}
+}
+
 func decodeStrict(data []byte) (document, error) {
 	var parsed document
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
@@ -72,11 +96,10 @@ func decodeStrict(data []byte) (document, error) {
 		return document{}, fmt.Errorf("%w: the file is empty", operation.ErrInvalidRules)
 	}
 	if err != nil {
-		return document{}, fmt.Errorf("%w: %w", operation.ErrInvalidRules, err)
+		return document{}, fmt.Errorf("%w: %w", operation.ErrInvalidRules, oneLine(err))
 	}
 	if err := decoder.Decode(&document{}); !errors.Is(err, io.EOF) {
-		return document{}, fmt.Errorf("%w: more than one YAML document or trailing content: %w",
-			operation.ErrInvalidRules, err)
+		return document{}, trailingContent(err)
 	}
 	if parsed.Version != supportedFormat {
 		return document{}, &LineError{

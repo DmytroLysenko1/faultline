@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/tls"
 	"errors"
 	"log/slog"
 	"maps"
@@ -97,29 +96,17 @@ type graphConfig struct {
 type ingestConfig struct {
 	RequestsPerSecond int
 	MaxConnections    int
-	Certificate       *tls.Certificate
+	TLS               tlsPair
 }
 
-func loadIngest(lookup lookupFunc, address string) (ingestConfig, error) {
+func loadIngest(lookup lookupFunc) (ingestConfig, error) {
 	reader := newEnvReader(lookup)
-	requestsPerSecond := reader.rawCount(envIngestRequestRate, otlp.DefaultRequestsPerSecond)
-	maxConnections := reader.rawCount(envOTLPConnections, otlp.DefaultMaxConnections)
-	files := reader.tlsFiles(envOTLPTLSCertFile, envOTLPTLSKeyFile)
-	reader.fields(otlp.ValidateKeyPair(files.CertFile, files.KeyFile))
 	cfg := ingestConfig{
-		RequestsPerSecond: requestsPerSecond,
-		MaxConnections:    maxConnections,
-		Certificate:       reader.load(envOTLPTLSCertFile, envOTLPTLSKeyFile, files),
+		RequestsPerSecond: reader.rawCount(envIngestRequestRate, otlp.DefaultRequestsPerSecond),
+		MaxConnections:    reader.rawCount(envOTLPConnections, otlp.DefaultMaxConnections),
+		TLS:               reader.tlsFiles(envOTLPTLSCertFile, envOTLPTLSKeyFile),
 	}
-	reader.listenSecurity(address, cfg.Certificate)
 	return cfg, errors.Join(reader.errs...)
-}
-
-func (r *envReader) listenSecurity(address string, certificate *tls.Certificate) {
-	if r.failed[envOTLPTLSCertFile] || r.failed[envOTLPTLSKeyFile] {
-		return
-	}
-	r.fields(otlp.ValidateListen(address, certificate))
 }
 
 type removedVariable struct {

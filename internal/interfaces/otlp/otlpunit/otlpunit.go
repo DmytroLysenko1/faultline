@@ -49,7 +49,8 @@ type Config struct {
 	Address           string
 	RequestsPerSecond int
 	MaxConnections    int
-	Certificate       *tls.Certificate
+	TLSCertFile       string
+	TLSKeyFile        string
 	MaxGrants         int
 	Rules             *operation.Rules
 	Journal           func() ingest.SpanJournal
@@ -58,11 +59,12 @@ type Config struct {
 }
 
 type receiver struct {
-	config    Config
-	auth      AuthSource
-	sup       rolestack.Supervisor
-	server    grpcServer
-	published atomic.Pointer[published]
+	config      Config
+	certificate *tls.Certificate
+	auth        AuthSource
+	sup         rolestack.Supervisor
+	server      grpcServer
+	published   atomic.Pointer[published]
 }
 
 type published struct {
@@ -74,12 +76,18 @@ type published struct {
 }
 
 func Layer(config *Config, auth AuthSource) (rolestack.Layer, error) {
-	if err := otlp.ValidateAdmission(config.RequestsPerSecond, config.MaxConnections); err != nil {
+	certificate, listenErr := otlp.ListenCertificate(otlp.Listen{
+		Address:  config.Address,
+		CertFile: config.TLSCertFile,
+		KeyFile:  config.TLSKeyFile,
+	})
+	if err := errors.Join(listenErr, otlp.ValidateAdmission(config.RequestsPerSecond, config.MaxConnections)); err != nil {
 		return rolestack.Layer{}, err
 	}
 	unit := &receiver{
-		config: *config,
-		auth:   auth,
+		config:      *config,
+		certificate: certificate,
+		auth:        auth,
 	}
 	contributions := contributionsOf(config)
 	return rolestack.Layer{
@@ -204,7 +212,7 @@ func (u *receiver) guards(
 			Admission: books,
 			Marks:     listener,
 		},
-		Certificate: u.config.Certificate,
+		Certificate: u.certificate,
 	}
 }
 

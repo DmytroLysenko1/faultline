@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 )
@@ -75,7 +76,8 @@ func privateStdout(stdout *os.File) error {
 		return fmt.Errorf("stat stdout: %w", err)
 	}
 	if info.Mode().IsRegular() && info.Mode().Perm()&sharedModeBits != 0 {
-		return fmt.Errorf("stdout is a file with mode %s that others can read: %w", info.Mode().Perm(), errSharedStdout)
+		shared := fmt.Errorf("stdout is a file with mode %s that others can read: %w", info.Mode().Perm(), errSharedStdout)
+		return rolestack.ConfigRefusal(shared)
 	}
 	return nil
 }

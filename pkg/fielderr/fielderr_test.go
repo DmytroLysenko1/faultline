@@ -19,7 +19,10 @@ const (
 	fieldCertFile  fielderr.Name = "owner.CertFile"
 )
 
-var errRule = errors.New("rule broken")
+var (
+	errRule = errors.New("rule broken")
+	errKind = errors.New("invalid owner")
+)
 
 var renames = map[fielderr.Name]fielderr.Name{
 	fieldPairing:   "renamed.Pairing",
@@ -128,13 +131,25 @@ func TestAFieldErrorRendersItsFieldItsBoundAndWhatToSetInstead(t *testing.T) {
 	}
 }
 
-func TestAFieldErrorUnwrapsToItsRule(t *testing.T) {
+func TestAFieldErrorUnwrapsToItsRuleItsKindAndTheConfigRefusal(t *testing.T) {
 	err := error(&fielderr.Error{
 		Field: fieldPairing,
 		Err:   errRule,
+		Kind:  errKind,
 	})
-	if !errors.Is(err, errRule) {
-		t.Fatalf("errors.Is(%v, errRule) = false", err)
+	for _, want := range []error{errRule, errKind, fielderr.ErrConfig} {
+		if !errors.Is(err, want) {
+			t.Errorf("errors.Is(%v, %v) = false", err, want)
+		}
+	}
+}
+
+func TestAFieldErrorWithoutARuleOrKindIsStillAConfigRefusal(t *testing.T) {
+	err := error(&fielderr.Error{
+		Field: fieldPairing,
+	})
+	if !errors.Is(err, fielderr.ErrConfig) {
+		t.Fatalf("errors.Is(%v, ErrConfig) = false", err)
 	}
 }
 

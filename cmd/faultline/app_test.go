@@ -19,6 +19,7 @@ import (
 	"go.uber.org/goleak"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
@@ -188,7 +189,8 @@ func TestRealMain(t *testing.T) {
 
 func TestProcessExitCodeIsTwoForAnInvalidVariable(t *testing.T) {
 	command := exec.CommandContext(t.Context(), os.Args[0], commandAll)
-	command.Env = append(os.Environ(), reexecFlag+"=1", envGraphMaxNodes+"=abc")
+	command.Env = append(os.Environ(), reexecFlag+"=1", envGraphMaxNodes+"=abc", envNATSURL+"="+natsjstest.RefusedURL(t))
+	command.Env = append(command.Env, identityEnv(t, rights.AllName)...)
 	var stderr bytes.Buffer
 	command.Stderr = &stderr
 	err := command.Run()
@@ -196,8 +198,9 @@ func TestProcessExitCodeIsTwoForAnInvalidVariable(t *testing.T) {
 	if !isExit || exit.ExitCode() != exitConfig {
 		t.Fatalf("process exit = %v, want code %d", err, exitConfig)
 	}
-	if !strings.Contains(stderr.String(), envGraphMaxNodes) {
-		t.Errorf("stderr %q does not name %s", stderr.String(), envGraphMaxNodes)
+	want := "GRAPH_MAX_NODES: invalid integer \"abc\" (not an unsigned decimal integer), want e.g. 10000\n"
+	if diff := cmp.Diff(want, stderr.String()); diff != "" {
+		t.Errorf("stderr mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -234,7 +237,7 @@ func runSignalledStack() rolestack.ExitCode {
 	role.Life = rolestack.NewLifecycle(logger)
 	role.Clock = clock.System{}
 	role.Logger = logger
-	return rolestack.Launch(context.Background(), signalNotify, role)
+	return rolestack.Launch(context.Background(), osProcess().Notify, role)
 }
 
 func TestASecondSignalIsLeftToTheSystem(t *testing.T) {
@@ -279,5 +282,18 @@ func signalChild(t *testing.T, command *exec.Cmd) {
 	t.Helper()
 	if err := command.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatalf("SIGTERM: %v", err)
+	}
+}
+
+func TestARefusalThatCannotBeWrittenExitsWithOne(t *testing.T) {
+	reader, writer := io.Pipe()
+	if err := reader.Close(); err != nil {
+		t.Fatalf("close reader: %v", err)
+	}
+
+	got := fail(writer, asConfigError(errUsage))
+
+	if got != exitFailure {
+		t.Errorf("exit = %d, want %d", got, exitFailure)
 	}
 }

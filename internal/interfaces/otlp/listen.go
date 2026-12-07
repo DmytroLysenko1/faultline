@@ -8,6 +8,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/keypair"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 )
 
@@ -26,12 +27,32 @@ func ValidateAdmission(requestsPerSecond, maxConnections int) error {
 	return errors.Join(rate.Check(requestsPerSecond), connections.Check(maxConnections))
 }
 
-func ValidateKeyPair(certFile, keyFile string) error {
-	return fielderr.RequiredTogether(FieldTLSCertFile, certFile, FieldTLSKeyFile, keyFile)
+type Listen struct {
+	Address  string
+	CertFile string
+	KeyFile  string
 }
 
-func ValidateListen(address string, certificate *tls.Certificate) error {
-	if certificate != nil || netaddr.LoopbackLiteral(address) {
+func ListenCertificate(listen Listen) (*tls.Certificate, error) {
+	if err := fielderr.RequiredTogether(FieldTLSCertFile, listen.CertFile, FieldTLSKeyFile, listen.KeyFile); err != nil {
+		return nil, err
+	}
+	if listen.CertFile == "" {
+		return nil, plaintextListen(listen.Address)
+	}
+	certificate, err := keypair.Load(keypair.Files{
+		CertField: FieldTLSCertFile,
+		CertFile:  listen.CertFile,
+		KeyFile:   listen.KeyFile,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &certificate, nil
+}
+
+func plaintextListen(address string) error {
+	if netaddr.LoopbackLiteral(address) {
 		return nil
 	}
 	return &fielderr.Error{

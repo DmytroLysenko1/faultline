@@ -637,7 +637,7 @@ func TestLoadReportsEveryErrorAtOnce(t *testing.T) {
 	}
 }
 
-func TestLoadReportsEveryDomainRuleThatFails(t *testing.T) {
+func TestTheProcessorBuildReportsEveryDomainRuleThatFails(t *testing.T) {
 	err := builtRole(processorEnvironment(t, map[string]string{
 		envPairingTTL:    "30s",
 		envTombstoneTTL:  "20s",
@@ -650,7 +650,26 @@ func TestLoadReportsEveryDomainRuleThatFails(t *testing.T) {
 		"SKETCH_MAX_ENTRIES: 3000000 must be a power of two",
 	}
 	if err == nil {
-		t.Fatal("Load accepted three broken domain rules")
+		t.Fatal("the processor build accepted three broken domain rules")
+	}
+	if diff := cmp.Diff(want, strings.Split(err.Error(), "\n")); diff != "" {
+		t.Errorf("messages (-want +got):\n%s", diff)
+	}
+}
+
+func TestTheProcessorBuildReportsEveryLayerRuleThatFails(t *testing.T) {
+	err := builtRole(processorEnvironment(t, map[string]string{
+		envIdleAdvanceAfter:  "500ms",
+		envAPIResponseBudget: "128MiB",
+		envSelfTracing:       defaultOTLPAddr,
+	}), processorRole())
+	want := []string{
+		`SELF_TRACING_ENDPOINT: "127.0.0.1:4317" must differ from OTLP_GRPC_ADDR`,
+		"IDLE_ADVANCE_AFTER: 500ms must not be below EARLY_FIRE_PERIOD (1s)",
+		"API_RESPONSE_BUDGET: 134217728 must not be below the worst response at the graph limits (257762560)",
+	}
+	if err == nil {
+		t.Fatal("the processor build accepted three broken layer rules")
 	}
 	if diff := cmp.Diff(want, strings.Split(err.Error(), "\n")); diff != "" {
 		t.Errorf("messages (-want +got):\n%s", diff)

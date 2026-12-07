@@ -14,6 +14,8 @@ import (
 
 var (
 	ErrInvalidTopology    = errors.New("invalid journal topology")
+	errPartitionCount     = errors.New("partitions, want")
+	errReplicaCount       = errors.New("replicas, want")
 	ErrStreamDrift        = errors.New("journal stream configuration drifted")
 	ErrPayloadLimit       = errors.New("nats max_payload is below the journal record limit")
 	ErrUnknownPartition   = errors.New("partition outside the journal topology")
@@ -119,12 +121,8 @@ func checkServedPartitions(partitions int) error {
 	if partitions != ServedPartitions {
 		return &fielderr.Error{
 			Field: FieldPartitions,
-			Err: fmt.Errorf(
-				"%w: %d partitions, want %d until the processor serves more",
-				ErrInvalidTopology,
-				partitions,
-				ServedPartitions,
-			),
+			Err:   fmt.Errorf("%d %w %d until the processor serves more", partitions, errPartitionCount, ServedPartitions),
+			Kind:  ErrInvalidTopology,
 		}
 	}
 	return nil
@@ -134,7 +132,8 @@ func checkPartitions(partitions int) error {
 	if partitions < 1 || partitions > MaxPartitions {
 		return &fielderr.Error{
 			Field: FieldPartitions,
-			Err:   fmt.Errorf("%w: %d partitions, want 1..%d", ErrInvalidTopology, partitions, MaxPartitions),
+			Err:   fmt.Errorf("%d %w 1..%d", partitions, errPartitionCount, MaxPartitions),
+			Kind:  ErrInvalidTopology,
 		}
 	}
 	return nil
@@ -144,7 +143,8 @@ func ValidateReplicas(replicas int) error {
 	if replicas < 1 || replicas > maxReplicas || replicas%2 == 0 {
 		return &fielderr.Error{
 			Field: FieldReplicas,
-			Err:   fmt.Errorf("%w: %d replicas, want 1, 3 or 5", ErrInvalidTopology, replicas),
+			Err:   fmt.Errorf("%d %w 1, 3 or 5", replicas, errReplicaCount),
+			Kind:  ErrInvalidTopology,
 		}
 	}
 	return nil
@@ -165,15 +165,11 @@ func (t Topology) checkCompression() error {
 }
 
 func streamSize() fielderr.Limit[int64] {
-	limit := fielderr.Sizes(FieldStreamSize)
-	limit.Kind = ErrInvalidTopology
-	return limit
+	return fielderr.Sizes(FieldStreamSize).Within(ErrInvalidTopology)
 }
 
 func duplicateWindow() fielderr.Limit[time.Duration] {
-	limit := fielderr.Durations(FieldDuplicateWindow)
-	limit.Kind = ErrInvalidTopology
-	return limit
+	return fielderr.Durations(FieldDuplicateWindow).Within(ErrInvalidTopology)
 }
 
 func (t Topology) Stream(partition uint16) string {

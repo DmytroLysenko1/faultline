@@ -117,3 +117,46 @@ func TestLineErrorWithoutALineKeepsTheCause(t *testing.T) {
 		t.Errorf("message of an error with an unknown line (-want +got):\n%s", diff)
 	}
 }
+
+func TestADecodeFailureIsOneLine(t *testing.T) {
+	tests := []struct {
+		name string
+		args string
+		want string
+	}{
+		{
+			name: "a file that is not a rules document",
+			args: "this is not a rules file",
+			want: "invalid route rules: yaml: unmarshal errors: line 1: cannot unmarshal !!str `this is...` " +
+				"into routerules.document",
+		},
+		{
+			name: "two fields of the wrong type",
+			args: "version: one\nservices: two\n",
+			want: "invalid route rules: yaml: unmarshal errors: line 1: cannot unmarshal !!str `one` into int " +
+				"line 2: cannot unmarshal !!str `two` into []routerules.service",
+		},
+		{
+			name: "a second document",
+			args: "version: 1\n---\nversion: 1\n",
+			want: "invalid route rules: more than one YAML document or trailing content",
+		},
+		{
+			name: "trailing content that does not parse",
+			args: "version: 1\n---\n[\n",
+			want: "invalid route rules: more than one YAML document or trailing content: " +
+				"yaml: line 3: did not find expected node content",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := routerules.Parse([]byte(tt.args))
+			if !errors.Is(err, operation.ErrInvalidRules) {
+				t.Fatalf("Parse() = %v, want %v", err, operation.ErrInvalidRules)
+			}
+			if diff := cmp.Diff(tt.want, err.Error()); diff != "" {
+				t.Errorf("message (-want +got):\n%s", diff)
+			}
+		})
+	}
+}

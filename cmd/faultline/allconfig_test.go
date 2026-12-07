@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"io"
-	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -20,7 +19,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules/routerulestest"
-	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
 )
@@ -33,7 +31,7 @@ const (
 	oldJournalBytes      = "256MiB"
 	oldJournalBatches    = "100"
 	removedJournalBytes  = "JOURNAL_MAX_BYTES: removed, use FEED_MAX_BYTES"
-	removedJournalBatchs = "JOURNAL_MAX_BATCHES: removed"
+	removedJournalBatchs = "JOURNAL_MAX_BATCHES: removed, the feed is bounded by FEED_MAX_BYTES alone"
 	oldWriteProbe        = "warn"
 	removedWriteProbe    = "NATS_WRITE_PROBE: removed, the write probe always enforces"
 )
@@ -54,14 +52,14 @@ func roleConfigRows() []struct {
 				envPairingTTL:   pairingAboveTomb,
 				envTombstoneTTL: tombstoneBelowPair,
 			},
-			want: envTombstoneTTL + ": ",
+			want: "TOMBSTONE_TTL: 1s must not be below PAIRING_TTL (2s)",
 		},
 		{
 			name: "an api response budget below the worst response",
 			args: map[string]string{
 				envAPIResponseBudget: belowWorstResponse,
 			},
-			want: envAPIResponseBudget + ": ",
+			want: "API_RESPONSE_BUDGET: 1048576 must not be below the worst response at the graph limits (257762560)",
 		},
 		{
 			name: "the old journal byte limit points to the feed",
@@ -98,16 +96,12 @@ func TestTheAllCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 			args: map[string]string{
 				envPublishTimeout: "abc",
 			},
-			want: envPublishTimeout + ": ",
+			want: `PUBLISH_TIMEOUT: invalid duration "abc", want e.g. 10s`,
 		},
 	}...)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			values := processorEnvironment(t, tt.args)
-			if err := builtRole(values, allRole()); err == nil {
-				t.Fatalf("the all role accepted the config, want an error containing %q", tt.want)
-			}
-			assertRefused(t, commandAll, values, tt.want)
+			assertRefusedWithTheLine(t, commandAll, processorEnvironment(t, tt.args), tt.want)
 		})
 	}
 }
@@ -115,11 +109,7 @@ func TestTheAllCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 func TestTheProcessorRefusesTheGraphAndSharedChecksWithCodeTwo(t *testing.T) {
 	for _, tt := range roleConfigRows() {
 		t.Run(tt.name, func(t *testing.T) {
-			values := processorEnvironment(t, tt.args)
-			if err := builtRole(values, processorRole()); err == nil {
-				t.Fatalf("the processor role accepted the config, want an error containing %q", tt.want)
-			}
-			assertRefused(t, commandProcessor, values, tt.want)
+			assertRefusedWithTheLine(t, commandProcessor, processorEnvironment(t, tt.args), tt.want)
 		})
 	}
 }
@@ -154,29 +144,18 @@ func TestTheIngesterRefusesTheSharedChecksWithCodeTwo(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tt.args[envNATSURL] = testNATSURL
-			if _, err := loadIngester(processOf(tt.args), clock.System{}); err == nil {
-				t.Fatalf("loadIngester accepted the config, want an error containing %q", tt.want)
-			}
-			assertRefused(t, commandIngester, tt.args, tt.want)
+			assertRefusedWithTheLine(t, commandIngester, processorEnvironment(t, tt.args), tt.want)
 		})
 	}
 }
 
 func builtRole[S any](values map[string]string, recipe roleRecipe[S]) error {
-	setup, err := recipe.Load(processOf(values), clock.System{})
-	if err != nil {
-		return err
-	}
-	logger := slog.New(slog.DiscardHandler)
-	_, err = recipe.Build(&setup, rolestack.NewLifecycle(logger), logger)
+	current := processOf(values)
+	current.Stderr = io.Discard
+	current.ReadCgroup = membudgettest.NoCgroup
+	current.SetMemoryLimit = (&recordedLimit{}).setLimit
+	_, err := prepareRole(current, recipe)
 	return err
-}
-
-func stoppedNotify(parent context.Context) (context.Context, context.CancelFunc) {
-	stopped, stop := context.WithCancel(parent)
-	stop()
-	return stopped, stop
 }
 
 func assertRefusedWithTheLine(t *testing.T, command string, values map[string]string, want string) {
@@ -190,16 +169,6 @@ func assertRefusedWithTheLine(t *testing.T, command string, values map[string]st
 		Code:    code,
 		Refusal: stderr.String(),
 	})
-}
-
-func assertRefused(t *testing.T, command string, values map[string]string, want string) {
-	t.Helper()
-	var stderr bytes.Buffer
-	code := realMain(refusalProcess(t, command, values, &stderr))
-	difftest.Assert(t, "code", exitConfig, code)
-	if !strings.Contains(stderr.String(), want) {
-		t.Errorf("stderr = %q, want it to contain %q", stderr.String(), want)
-	}
 }
 
 func refusalProcess(t *testing.T, command string, values map[string]string, stderr io.Writer) *process {

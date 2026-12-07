@@ -1,7 +1,6 @@
 package natsjs
 
 import (
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/pkg/dnslabel"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/keypair"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 )
 
@@ -22,7 +22,6 @@ var (
 	ErrURLUserinfo        = errors.New("carries credentials, keep them out of the url and")
 	ErrDuplicateURL       = errors.New("repeats an earlier url")
 	ErrNoIdentity         = errors.New("required, or")
-	ErrKeyPair            = errors.New("invalid key pair")
 )
 
 const (
@@ -104,12 +103,13 @@ func (o *ConnOptions) identity() (Identity, error) {
 }
 
 func (o *ConnOptions) certificateIdentity() (Identity, error) {
-	pair, err := tls.LoadX509KeyPair(o.TLSCertFile, o.TLSKeyFile)
+	pair, err := keypair.Load(keypair.Files{
+		CertField: FieldTLSCertFile,
+		CertFile:  o.TLSCertFile,
+		KeyFile:   o.TLSKeyFile,
+	})
 	if err != nil {
-		return Identity{}, &fielderr.Error{
-			Field: FieldTLSCertFile,
-			Err:   fmt.Errorf("%w: %w", ErrKeyPair, err),
-		}
+		return Identity{}, err
 	}
 	if o.CredsFile != "" {
 		return Identity{}, nil

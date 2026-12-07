@@ -9,6 +9,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
@@ -29,9 +30,9 @@ const (
 )
 
 var (
-	errUsage      error = usageError{}
-	errTwoOutputs       = errors.New("pass only one of --output-file and --stdout")
-	errNoOutput         = errors.New("stdout is not a terminal: pass --output-file <path> or --stdout")
+	errUsage      = rolestack.ConfigRefusal(usageError{})
+	errTwoOutputs = errors.New("pass only one of --output-file and --stdout")
+	errNoOutput   = errors.New("stdout is not a terminal: pass --output-file <path> or --stdout")
 )
 
 type usageError struct{}
@@ -89,7 +90,7 @@ func parseRevoke(_ *Env, args []string) (Request, error) {
 	}
 	id, err := credential.ParseID(args[0])
 	if err != nil {
-		return Request{}, fmt.Errorf("revoke %q: %w", args[0], err)
+		return Request{}, rolestack.ConfigRefusal(fmt.Errorf("revoke %q: %w", args[0], err))
 	}
 	return Request{
 		ID: id,
@@ -127,7 +128,7 @@ func isSet(flags *flag.FlagSet, name string) bool {
 func outputChoice(stdout *os.File, file string, toStdout bool) error {
 	switch {
 	case file != "" && toStdout:
-		return errTwoOutputs
+		return rolestack.ConfigRefusal(errTwoOutputs)
 	case file != "":
 		return nil
 	case toStdout:
@@ -138,7 +139,7 @@ func outputChoice(stdout *os.File, file string, toStdout bool) error {
 
 func terminalOutput(stdout *os.File) error {
 	if !term.IsTerminal(int(stdout.Fd())) { //nolint:gosec // G115: a file descriptor fits an int
-		return errNoOutput
+		return rolestack.ConfigRefusal(errNoOutput)
 	}
 	return nil
 }
@@ -148,7 +149,7 @@ func issueTenant(env *Env, request *Request, flagged bool) error {
 		return environmentTenant(env, request)
 	}
 	if err := env.CheckTenant(request.Tenant); err != nil {
-		return fmt.Errorf("--%s: %w", flagTenant, err)
+		return rolestack.ConfigRefusal(fmt.Errorf("--%s: %w", flagTenant, err))
 	}
 	return nil
 }

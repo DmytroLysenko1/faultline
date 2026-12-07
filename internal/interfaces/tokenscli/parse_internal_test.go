@@ -6,8 +6,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 )
@@ -371,4 +373,75 @@ func TestParseReadsEachActionAndRefusesWhatItCannotRun(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestEveryRefusalOfTheCommandLineIsAConfigRefusal(t *testing.T) {
+	tests := []struct {
+		name string
+		args parseArgs
+	}{
+		{
+			name: "no action",
+			args: parseArgs{
+				Command: []string{"rotate"},
+			},
+		},
+		{
+			name: "two outputs",
+			args: parseArgs{
+				Command: []string{"issue", "--stdout", "--output-file", tokenFileName},
+			},
+		},
+		{
+			name: "no output off a terminal",
+			args: parseArgs{
+				Command: []string{"issue"},
+			},
+		},
+		{
+			name: "a stdout file others read",
+			args: parseArgs{
+				Command:    []string{"issue", "--stdout"},
+				StdoutMode: worldReadable,
+			},
+		},
+		{
+			name: "a flagged tenant the record refuses",
+			args: parseArgs{
+				Command: []string{"issue", "--stdout", "--tenant", rejectedTenant},
+			},
+		},
+		{
+			name: "a malformed token id",
+			args: parseArgs{
+				Command: []string{"revoke", "NOT-AN-ID"},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Parse(tt.args.Command, parseEnv(t, &tt.args))
+			difftest.Assert(t, "exit code", rolestack.ExitConfig, rolestack.RefusalCode(err))
+		})
+	}
+}
+
+func TestAStdoutThatCannotBeStattedIsARuntimeFailure(t *testing.T) {
+	args := parseArgs{
+		Command: []string{"issue", "--stdout"},
+	}
+	env := parseEnv(t, &args)
+	closed, err := os.Open(env.Terminal.Name())
+	if err != nil {
+		t.Fatalf("open stdout: %v", err)
+	}
+	if err := closed.Close(); err != nil {
+		t.Fatalf("close stdout: %v", err)
+	}
+	env.Terminal = closed
+	_, err = Parse(args.Command, env)
+	difftest.Assert(t, "refusal", []any{rolestack.ExitFailure, true}, []any{
+		rolestack.RefusalCode(err),
+		strings.HasPrefix(difftest.ErrText(err), "stat stdout: "),
+	})
 }

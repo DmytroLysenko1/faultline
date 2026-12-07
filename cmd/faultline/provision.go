@@ -16,7 +16,7 @@ func provisionCommand(current *process) int {
 	if err != nil {
 		return fail(current.Stderr, asConfigError(err))
 	}
-	signalCtx, stopSignals := signalNotify(context.Background())
+	signalCtx, stopSignals := current.Notify(context.Background())
 	defer stopSignals()
 	logger := roleLogger(current.Stderr, slog.LevelInfo)
 	code, refusal := provision.Run(signalCtx, provisionConfig(&setup.NATS, &setup.Partition, logger))

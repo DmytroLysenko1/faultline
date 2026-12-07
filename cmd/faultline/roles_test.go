@@ -22,12 +22,14 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules/routerulestest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
@@ -138,6 +140,9 @@ func TestOTLPBeforeServingIsRefusedNotHung(t *testing.T) {
 	difftest.Assert(t, "canceled stage", natsunit.StageAwaitStreams, logs.Event(t, rolestack.EventStartCanceled)["stage"])
 }
 
+const ingesterBreakdown = "otlp requests 440.0 MiB, otlp connections 145.0 MiB, records before pubAck 60.0 MiB, " +
+	"nats connections 8.5 MiB, token directory 0.8 MiB, admission tokens 0.4 MiB"
+
 func TestEveryRoleFitsItsMemoryBudgetAtDefaults(t *testing.T) {
 	current := &process{
 		Lookup: environment(withIdentity(t, map[string]string{
@@ -158,9 +163,7 @@ func TestEveryRoleFitsItsMemoryBudgetAtDefaults(t *testing.T) {
 	if err := membudget.Check(parts, defaultMemoryLimit); err != nil {
 		t.Errorf("the ingester does not fit the default GOMEMLIMIT: %v", err)
 	}
-	want := "otlp requests 440.0 MiB, otlp connections 145.0 MiB, records before pubAck 60.0 MiB, nats connections 8.5 MiB, " +
-		"token directory 0.8 MiB, admission tokens 0.4 MiB"
-	difftest.Assert(t, "breakdown", want, membudget.Breakdown(parts))
+	difftest.Assert(t, "breakdown", ingesterBreakdown, membudget.Breakdown(parts))
 
 	everything := allContributions(t, map[string]string{})
 	difftest.Assert(t, "all bytes", int64(allWorstBytes), membudget.Total(everything))
@@ -200,31 +203,12 @@ func TestTheIngesterCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 				envNATSURL:     testNATSURL,
 				envMemoryLimit: "512MiB",
 			},
-			want: "worst-case memory exceeds the budget: 654.8 MiB > 85% of GOMEMLIMIT 512.0 MiB",
+			want: "worst-case memory exceeds the budget: 654.8 MiB > 85% of GOMEMLIMIT 512.0 MiB (" + ingesterBreakdown + ")",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var stderr bytes.Buffer
-			limits := &recordedLimit{}
-
-			code := realMain(&process{
-				Args:           []string{commandIngester},
-				Lookup:         environment(withIdentity(t, tt.args, rights.IngesterName)),
-				ReadCgroup:     membudgettest.NoCgroup,
-				SetMemoryLimit: limits.setLimit,
-				Stderr:         &stderr,
-				Hostname:       podHostname,
-				Notify:         stoppedNotify,
-			})
-
-			difftest.Assert(t, "code", exitConfig, code)
-			if !strings.Contains(stderr.String(), tt.want) {
-				t.Errorf("stderr = %q, want it to contain %q", stderr.String(), tt.want)
-			}
-			if strings.Contains(stderr.String(), secretMarker) {
-				t.Errorf("stderr = %q carries the password", stderr.String())
-			}
+			assertRefusedWithTheLine(t, commandIngester, withIdentity(t, tt.args, rights.IngesterName), tt.want)
 		})
 	}
 }
@@ -383,7 +367,7 @@ func TestARoleWiredWithoutWritesExitsAsAFailureNotAsAConfigError(t *testing.T) {
 				SetMemoryLimit: (&recordedLimit{}).setLimit,
 				Stderr:         stderr,
 				Hostname:       podHostname,
-				Notify:         stoppedNotify,
+				Notify:         signaltest.AlreadySignalled,
 			})
 
 			difftest.Assert(t, "exit and stderr", tt.want, outcome{
@@ -398,14 +382,22 @@ func TestTheIngesterRefusesRouteRulesItCannotRead(t *testing.T) {
 	tests := []struct {
 		name  string
 		rules string
+		want  func(path string) string
 	}{
 		{
 			name:  "a rules file that does not parse",
 			rules: "this is not a rules file",
+			want: func(path string) string {
+				return "ROUTE_RULES_FILE: " + path + ": invalid route rules: yaml: unmarshal errors: " +
+					"line 1: cannot unmarshal !!str `this is...` into routerules.document"
+			},
 		},
 		{
 			name:  "a rules file that is missing",
 			rules: "",
+			want: func(path string) string {
+				return "ROUTE_RULES_FILE: " + path + ": stat " + path + ": no such file or directory"
+			},
 		},
 	}
 	for _, tt := range tests {
@@ -414,18 +406,11 @@ func TestTheIngesterRefusesRouteRulesItCannotRead(t *testing.T) {
 			if tt.rules != "" {
 				path = routerulestest.Write(t, tt.rules)
 			}
-
-			_, err := loadIngester(&process{
-				Lookup: environment(map[string]string{
-					envNATSURL:        testNATSURL,
-					envRouteRulesFile: path,
-				}),
-				Hostname: podHostname,
-			}, clock.System{})
-
-			if err == nil || !strings.Contains(err.Error(), envRouteRulesFile) {
-				t.Errorf("loadIngester error = %v, want one naming %s", err, envRouteRulesFile)
-			}
+			values := withIdentity(t, map[string]string{
+				envNATSURL:        testNATSURL,
+				envRouteRulesFile: path,
+			}, rights.IngesterName)
+			assertRefusedWithTheLine(t, commandIngester, values, tt.want(path))
 		})
 	}
 }
@@ -499,4 +484,61 @@ func TestEveryRoleSetupTicksOnTheClockItsStartGave(t *testing.T) {
 		conn.Clock == want,
 		stack.Clock == want,
 	})
+}
+
+func TestARoleBuildFailureNoOwnerMarksExitsWithOne(t *testing.T) {
+	journalWithoutClock := func() error {
+		_, _, err := natsunit.JournalLayer(nil, &natsunit.JournalConfig{}, nil)
+		return err
+	}
+	tests := []struct {
+		name string
+		args func() error
+		want refusalOutcome
+	}{
+		{
+			name: "a journal built without a clock",
+			args: journalWithoutClock,
+			want: refusalOutcome{
+				Code:    exitFailure,
+				Refusal: "invalid journal options: no clock\n",
+			},
+		},
+		{
+			name: "a field error its owner refused",
+			args: func() error {
+				return &fielderr.Error{
+					Field: partition.FieldIdleAfter,
+					Err:   fielderr.ErrRequired,
+				}
+			},
+			want: refusalOutcome{
+				Code:    exitConfig,
+				Refusal: "IDLE_ADVANCE_AFTER: required\n",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var stderr bytes.Buffer
+			recipe := roleRecipe[struct{}]{
+				Load: func(*process, rolestack.Clock) (struct{}, error) {
+					return struct{}{}, nil
+				},
+				Level: func(*struct{}) slog.Level {
+					return slog.LevelInfo
+				},
+				Build: func(*struct{}, *rolestack.Lifecycle, *slog.Logger) (*rolestack.Stack, error) {
+					return nil, tt.args()
+				},
+			}
+			code := recipe.run(&process{
+				Stderr: &stderr,
+			})
+			difftest.Assert(t, "refusal", tt.want, refusalOutcome{
+				Code:    code,
+				Refusal: stderr.String(),
+			})
+		})
+	}
 }

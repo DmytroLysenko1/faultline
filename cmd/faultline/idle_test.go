@@ -21,7 +21,9 @@ func TestIdleExitsZeroOnlyAfterTheSignal(t *testing.T) {
 		}
 		exits := make(chan int, 1)
 		go func() {
-			exits <- idleUntil(notify)
+			exits <- idleCommand(&process{
+				Notify: notify,
+			})
 		}()
 
 		synctest.Wait()

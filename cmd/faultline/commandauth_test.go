@@ -16,6 +16,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
 )
 
 const (
@@ -86,6 +87,7 @@ func provisionReport(t *testing.T, values map[string]string, event string) comma
 	t.Helper()
 	logs := &logtest.Buffer{}
 	code := provisionCommand(&process{
+		Notify:   signaltest.NewNotify().Context,
 		Args:     []string{provisionArg},
 		Lookup:   environment(values),
 		Stderr:   logs,

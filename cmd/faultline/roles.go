@@ -49,7 +49,7 @@ func ingesterRole() roleRecipe[ingesterSetup] {
 func loadIngester(current *process, roleClock rolestack.Clock) (ingesterSetup, error) {
 	base, baseErr := loadBase(current, roleClock, rolePrefixes()...)
 	publish, publishErr := loadPublish(current.Lookup)
-	ingest, ingestErr := loadIngest(current.Lookup, base.Config.OTLPAddr)
+	ingest, ingestErr := loadIngest(current.Lookup)
 	if err := errors.Join(baseErr, publishErr, ingestErr); err != nil {
 		return ingesterSetup{}, err
 	}
@@ -92,39 +92,35 @@ func loadRoleConfig(lookup lookupFunc) (Config, routerules.Loaded, error) {
 	}
 	rules, err := routerules.LoadFile(cfg.RouteRulesFile)
 	if err != nil {
-		return Config{}, routerules.Loaded{}, fmt.Errorf("%s %w", envRouteRulesFile, err)
+		return Config{}, routerules.Loaded{}, fmt.Errorf("%s: %w", envRouteRulesFile, err)
 	}
 	return cfg, rules, nil
 }
 
 func ingesterStack(setup *ingesterSetup, life *rolestack.Lifecycle, logger *slog.Logger) (*rolestack.Stack, error) {
 	role := newStack(life, setup.Clock, logger)
-	tracing, tracer, err := selfTracing(&setup.Config, logger)
-	if err != nil {
-		return nil, fieldRefusal(err)
-	}
-	conn, conns, err := connLayer(&setup.NATS, rights.IngesterName, natsunit.JournalWrites(), setup.Clock, life, logger)
-	if err != nil {
-		return nil, err
-	}
-	routes := apiunit.WithProbes(role.Readiness(), apiunit.NoRoutes)
-	api := apiunit.Layer(&apiunit.Config{
-		Address:   setup.Config.APIAddr,
-		OTLPProbe: setup.Config.OTLPAddr,
-		Tracer:    tracer,
-		Logger:    logger,
-	}, routes)
+	tracing, tracer, tracingErr := selfTracing(&setup.Config, logger)
+	conn, conns, connErr := connLayer(&setup.NATS, rights.IngesterName, natsunit.JournalWrites(), setup.Clock, life, logger)
 	front := &frontLayers{
 		Tracing: tracing,
-		API:     api,
+		API:     probesLayer(&setup.Config, role, tracer, logger),
 		Conn:    conn,
 	}
-	ingest, err := ingestLayers(setup, conns, life, logger)
-	if err != nil {
+	ingest, ingestErr := ingestLayers(setup, conns, life, logger)
+	if err := errors.Join(tracingErr, connErr, ingestErr); err != nil {
 		return nil, err
 	}
 	role.Layers = roleLayers(role, front, ingest...)
 	return role, nil
+}
+
+func probesLayer(cfg *Config, role *rolestack.Stack, tracer apiunit.TracerSource, logger *slog.Logger) rolestack.Layer {
+	return apiunit.Layer(&apiunit.Config{
+		Address:   cfg.APIAddr,
+		OTLPProbe: cfg.OTLPAddr,
+		Tracer:    tracer,
+		Logger:    logger,
+	}, apiunit.WithProbes(role.Readiness(), apiunit.NoRoutes))
 }
 
 type frontLayers struct {
@@ -148,20 +144,14 @@ func ingestLayers(
 	life *rolestack.Lifecycle,
 	logger *slog.Logger,
 ) ([]rolestack.Layer, error) {
-	publishing, journals, err := journalLayer(conns, &setup.Journal, life, logger)
-	if err != nil {
-		return nil, fieldRefusal(err)
-	}
+	publishing, journals, journalErr := journalLayer(conns, &setup.Journal, life, logger)
 	guard, taps := directoryLayer(conns, setup.Journal.Tenant, setup.NATS.APIPrefix, setup.Clock, life, logger)
-	receiver, err := otlpLayer(&setup.Config, setup.Ingest, journals.Opened, taps, setup.Clock, logger)
-	if err != nil {
-		return nil, fieldRefusal(err)
-	}
+	receiver, receiverErr := otlpLayer(&setup.Config, setup.Ingest, journals.Opened, taps, setup.Clock, logger)
 	return []rolestack.Layer{
 		guard,
 		publishing,
 		receiver,
-	}, nil
+	}, errors.Join(journalErr, receiverErr)
 }
 
 type roleRecipe[S any] struct {
@@ -187,7 +177,7 @@ func prepareRole[S any](current *process, recipe roleRecipe[S]) (*rolestack.Stac
 	life := rolestack.NewLifecycle(logger)
 	role, err := recipe.Build(&setup, life, logger)
 	if err != nil {
-		return nil, err
+		return nil, fieldRefusal(err)
 	}
 	if err := role.EnforceMemory(roleMemory(current), memoryPolicy()); err != nil {
 		return nil, asConfigError(err)

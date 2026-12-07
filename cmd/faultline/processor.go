@@ -133,20 +133,14 @@ func processingStack(
 ) (*rolestack.Stack, *natsunit.Conns, error) {
 	role := newStack(life, setup.Clock, logger)
 	graph := &memgraph.Store{}
-	tracing, tracer, err := selfTracing(&setup.Config, logger)
-	if err != nil {
-		return nil, nil, fieldRefusal(err)
-	}
-	conn, conns, err := connLayer(&setup.NATS, kind.Name, kind.Writes, setup.Clock, life, logger)
-	if err != nil {
-		return nil, nil, err
-	}
-	ready := role.Readiness()
+	tracing, tracer, tracingErr := selfTracing(&setup.Config, logger)
+	conn, conns, connErr := connLayer(&setup.NATS, kind.Name, kind.Writes, setup.Clock, life, logger)
 	partitionOptions := partitionConfig(&setup.Partition, setup.Clock, logger)
 	processor, processorErr := partition.ObservedLayer(partitionOptions, conns, graph, life)
+	ready := role.Readiness()
 	api, apiErr := graphAPILayer(&setup.Config, &setup.Graph, tracer, graph, ready, kind.OTLPProbe, setup.Clock, logger)
-	if err := errors.Join(processorErr, apiErr); err != nil {
-		return nil, nil, fieldRefusal(err)
+	if err := errors.Join(tracingErr, connErr, processorErr, apiErr); err != nil {
+		return nil, nil, err
 	}
 	front := &frontLayers{
 		Tracing: tracing,

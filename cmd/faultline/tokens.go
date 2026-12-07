@@ -21,9 +21,9 @@ func tokensCommand(current *process) int {
 	signal.Ignore(syscall.SIGPIPE)
 	admin, request, err := parseTokens(current, clock.System{})
 	if err != nil {
-		return fail(current.Stderr, asConfigError(fieldRefusal(err)))
+		return fail(current.Stderr, fieldRefusal(err))
 	}
-	ctx, stopSignals := signalNotify(context.Background())
+	ctx, stopSignals := current.Notify(context.Background())
 	defer stopSignals()
 	return runTokens(ctx, current, admin, &request)
 }
@@ -48,18 +48,18 @@ func parseTokens(current *process, commandClock rolestack.Clock) (*tokensrun.Adm
 	request, err := tokenscli.Parse(current.Args[1:], &tokenscli.Env{
 		Replicas: func() (int, error) {
 			streams, err := loadStreams(current.Lookup)
-			return streams.Replicas, err
+			return streams.Replicas, asConfigError(err)
 		},
 		Tenant: func() (string, error) {
 			reader := newEnvReader(current.Lookup)
 			tenant := reader.tenant(envTenant)
-			return tenant, errors.Join(reader.errs...)
+			return tenant, asConfigError(errors.Join(reader.errs...))
 		},
 		CheckTenant: record.ValidateTenant,
 		Connection: func() error {
 			nats, err := loadNATS(current.Lookup, current.Hostname, commandClock)
 			admin.NATS = nats.Settings.WithLogger(roleLogger(current.Stderr, slog.LevelWarn))
-			return err
+			return asConfigError(err)
 		},
 		Terminal: current.Stdout,
 	})

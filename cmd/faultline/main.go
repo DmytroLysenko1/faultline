@@ -8,7 +8,11 @@ import (
 )
 
 func main() {
-	os.Exit(realMain(&process{
+	os.Exit(realMain(osProcess()))
+}
+
+func osProcess() *process {
+	return &process{
 		Args:           os.Args[1:],
 		Lookup:         os.LookupEnv,
 		ReadCgroup:     membudget.ReadCgroupMemoryMax,
@@ -17,5 +21,5 @@ func main() {
 		Stderr:         os.Stderr,
 		Hostname:       os.Hostname,
 		Notify:         signalNotify,
-	}))
+	}
 }

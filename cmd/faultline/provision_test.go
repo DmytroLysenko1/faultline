@@ -30,6 +30,7 @@ type provisionRun struct {
 func provisionWithValues(values map[string]string) provisionRun {
 	stderr := &logtest.Buffer{}
 	code := realMain(&process{
+		Notify:   signaltest.NewNotify().Context,
 		Args:     []string{provisionArg},
 		Lookup:   environment(values),
 		Stderr:   stderr,
@@ -53,6 +54,7 @@ func TestProvisionWithAnInboxPrefixTheCredsDoNotAllowExitsWithTwo(t *testing.T) 
 	values[envNATSInboxPrefix] = natsjs.RoleInboxPrefix(rights.ProcessorName)
 
 	code := provisionCommand(&process{
+		Notify:   signaltest.NewNotify().Context,
 		Args:     []string{provisionArg},
 		Lookup:   environment(values),
 		Stderr:   logs,

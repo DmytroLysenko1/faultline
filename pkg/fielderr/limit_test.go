@@ -121,13 +121,11 @@ func TestALimitRefusesAValueOnEitherSideOfItsRange(t *testing.T) {
 			wantErr: fielderr.ErrAbove,
 		},
 		{
-			name: "a limit with a kind wraps the refusal in it",
+			name: "a limit within a kind carries the kind without naming it",
 			args: func() error {
-				limit := fielderr.Counts(fieldLimited).Between(1, 16)
-				limit.Kind = errInvalidOwner
-				return limit.Check(17)
+				return fielderr.Counts(fieldLimited).Between(1, 16).Within(errInvalidOwner).Check(17)
 			},
-			want:    []string{"owner.Limited: invalid owner: 17 must not be above 16"},
+			want:    []string{"owner.Limited: 17 must not be above 16"},
 			wantErr: errInvalidOwner,
 		},
 	}

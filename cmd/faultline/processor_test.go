@@ -1,9 +1,7 @@
 package main
 
 import (
-	"bytes"
 	"maps"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,7 +11,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
-	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
 	"github.com/DmytroLysenko1/faultline/pkg/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
 	"github.com/DmytroLysenko1/faultline/pkg/waittest"
@@ -36,8 +33,6 @@ const (
 		"batch apply 27.8 MiB, snapshots 23.5 MiB, nats connections 11.1 MiB, checkpoint 6.2 MiB"
 	longerIdleAdvance = "5m"
 	longerIdleAfter   = 5 * time.Minute
-
-	checkpointDirRefusal = "CHECKPOINT_DIR: "
 )
 
 var finalStatsKeys = []string{
@@ -99,12 +94,6 @@ func TestLoadPartitionDefaultsAndRecovery(t *testing.T) {
 	}
 }
 
-const memoryOverBudget = "worst-case memory exceeds"
-
-func refusedByTheStack() []string {
-	return []string{memoryOverBudget, checkpointDirRefusal}
-}
-
 func TestTheProcessorCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 	tests := []struct {
 		name string
@@ -112,32 +101,32 @@ func TestTheProcessorCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 		want string
 	}{
 		{
-			"no checkpoint directory",
-			map[string]string{
+			name: "no checkpoint directory",
+			args: map[string]string{
 				envCheckpointDir: "",
 			},
-			checkpointDirRefusal,
+			want: "CHECKPOINT_DIR: required",
 		},
 		{
-			"a recovery of another partition",
-			map[string]string{
+			name: "a recovery of another partition",
+			args: map[string]string{
 				envRecovery: "discard:p1:none@0",
 			},
-			"another partition",
+			want: "CHECKPOINT_RECOVERY: p1 names another partition",
 		},
 		{
-			"a recovery in the wrong form",
-			map[string]string{
+			name: "a recovery in the wrong form",
+			args: map[string]string{
 				envRecovery: "discard",
 			},
-			"CHECKPOINT_RECOVERY: must be",
+			want: "CHECKPOINT_RECOVERY: must be discard:<partition>:<checkpoint> or discard:<partition>:none@<first_seq>",
 		},
 		{
-			"a memory limit below the worst case",
-			map[string]string{
+			name: "a memory limit below the worst case",
+			args: map[string]string{
 				envMemoryLimit: "1GiB",
 			},
-			memoryOverBudget,
+			want: "worst-case memory exceeds the budget: 964.1 MiB > 85% of GOMEMLIMIT 1024.0 MiB (" + processorBreakdown + ")",
 		},
 	}
 	for _, tt := range tests {
@@ -146,27 +135,7 @@ func TestTheProcessorCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 			if values[envCheckpointDir] == "" {
 				delete(values, envCheckpointDir)
 			}
-			_, loadErr := loadProcessor(&process{
-				Lookup:   environment(values),
-				Hostname: podHostname,
-			}, clock.System{})
-			if loadErr == nil && !slices.Contains(refusedByTheStack(), tt.want) {
-				t.Fatalf("loadProcessor accepted the config, want an error containing %q", tt.want)
-			}
-			var stderr bytes.Buffer
-			code := realMain(&process{
-				Args:           []string{commandProcessor},
-				Lookup:         environment(values),
-				ReadCgroup:     membudgettest.NoCgroup,
-				SetMemoryLimit: (&recordedLimit{}).setLimit,
-				Stderr:         &stderr,
-				Hostname:       podHostname,
-				Notify:         stoppedNotify,
-			})
-			difftest.Assert(t, "code", exitConfig, code)
-			if !strings.Contains(stderr.String(), tt.want) {
-				t.Errorf("stderr = %q, want it to contain %q", stderr.String(), tt.want)
-			}
+			assertRefusedWithTheLine(t, commandProcessor, values, tt.want)
 		})
 	}
 }

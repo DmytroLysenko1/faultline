@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -167,13 +166,26 @@ func (r *envReader) fields(err error) {
 	}
 }
 
+type renamedFieldsError struct {
+	Text  string
+	Cause error
+}
+
+func (r *renamedFieldsError) Error() string {
+	return r.Text
+}
+
+func (r *renamedFieldsError) Unwrap() error {
+	return r.Cause
+}
+
 func fieldRefusal(err error) error {
 	reader := newEnvReader(nil)
 	reader.fields(err)
-	if len(reader.errs) == 0 {
-		return err
+	return &renamedFieldsError{
+		Text:  errors.Join(reader.errs...).Error(),
+		Cause: err,
 	}
-	return asConfigError(errors.Join(reader.errs...))
 }
 
 func (r *envReader) failField(names fieldNames, invalid *fielderr.Error) {
@@ -204,18 +216,6 @@ func (r *envReader) tlsFiles(certName, keyName string) tlsPair {
 		CertFile: r.file(certName),
 		KeyFile:  r.file(keyName),
 	}
-}
-
-func (r *envReader) load(certName, keyName string, pair tlsPair) *tls.Certificate {
-	if pair.CertFile == "" || pair.KeyFile == "" {
-		return nil
-	}
-	certificate, err := tls.LoadX509KeyPair(pair.CertFile, pair.KeyFile)
-	if err != nil {
-		r.fail(certName, fmt.Errorf("%w key pair with %s: %w", errInvalid, keyName, err))
-		return nil
-	}
-	return &certificate
 }
 
 func (r *envReader) refuseRemoved(removed []removedVariable) {

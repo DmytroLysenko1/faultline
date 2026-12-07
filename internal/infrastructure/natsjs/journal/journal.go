@@ -67,7 +67,8 @@ func (o *Options) validateIdentity() error {
 	if err := record.ValidateTenant(o.Tenant); err != nil {
 		return &fielderr.Error{
 			Field: FieldTenant,
-			Err:   fmt.Errorf("%w: %w", ErrInvalidOptions, err),
+			Err:   err,
+			Kind:  ErrInvalidOptions,
 		}
 	}
 	return nil
@@ -82,8 +83,7 @@ func (o *Options) validateTopology() error {
 
 func (o *Options) validateTimeout() error {
 	limit := fielderr.Durations(FieldPublishTimeout).Between(MinPublishTimeout, MaxPublishTimeout)
-	limit.Kind = ErrInvalidOptions
-	return limit.Check(o.PublishTimeout)
+	return limit.Within(ErrInvalidOptions).Check(o.PublishTimeout)
 }
 
 type Journal struct {
@@ -97,16 +97,34 @@ type Journal struct {
 	counters  counters
 }
 
-func New(publisher recordPublisher, options *Options) (*Journal, error) {
-	if publisher == nil {
-		return nil, fmt.Errorf("%w: no publisher", ErrInvalidOptions)
-	}
+type Prepared struct {
+	Options Options
+}
+
+func Prepare(options *Options) (*Prepared, error) {
 	if err := options.Validate(); err != nil {
 		return nil, err
 	}
+	return &Prepared{
+		Options: *options,
+	}, nil
+}
+
+func New(publisher recordPublisher, options *Options) (*Journal, error) {
+	prepared, err := Prepare(options)
+	if err != nil {
+		return nil, err
+	}
+	return prepared.Open(publisher)
+}
+
+func (p *Prepared) Open(publisher recordPublisher) (*Journal, error) {
+	if publisher == nil {
+		return nil, fmt.Errorf("%w: no publisher", ErrInvalidOptions)
+	}
 	journal := &Journal{
 		publisher: publisher,
-		options:   *options,
+		options:   p.Options,
 	}
 	journal.drained = sync.OnceValue(journal.waitForAppends)
 	return journal, nil

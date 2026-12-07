@@ -30,6 +30,11 @@ func (l Limit[T]) Between(low, high T) Limit[T] {
 	return l.AtLeast(low).AtMost(high)
 }
 
+func (l Limit[T]) Within(kind error) Limit[T] {
+	l.Kind = kind
+	return l
+}
+
 func (l Limit[T]) Check(value T) error {
 	if l.Low != nil && value < *l.Low {
 		return l.refuse(value, ErrBelow, *l.Low)
@@ -43,15 +48,9 @@ func (l Limit[T]) Check(value T) error {
 func (l Limit[T]) refuse(value T, reason error, bound T) error {
 	return &Error{
 		Field: l.Field,
-		Err:   l.kind(fmt.Errorf("%s %w %s", l.Format(value), reason, l.Format(bound))),
+		Err:   fmt.Errorf("%s %w %s", l.Format(value), reason, l.Format(bound)),
+		Kind:  l.Kind,
 	}
-}
-
-func (l Limit[T]) kind(err error) error {
-	if l.Kind == nil {
-		return err
-	}
-	return fmt.Errorf("%w: %w", l.Kind, err)
 }
 
 func Durations(field Name) Limit[time.Duration] {
