@@ -421,7 +421,7 @@ func TestEveryRoleSetupTicksOnTheClockItsStartGave(t *testing.T) {
 	conn := connConfig(&processor.NATS, rights.ProcessorName, natsunit.PartitionWrites(), processor.Clock, logger)
 	stack := newStack(rolestack.NewLifecycle(logger), all.Clock, logger)
 
-	want := rolestack.Clock(roleClock)
+	want := timeSource(roleClock)
 	difftest.Assert(t, "the role clock everywhere", []bool{true, true, true, true, true, true, true}, []bool{
 		ingester.Clock == want,
 		ingester.Journal.Clock == want,
@@ -473,7 +473,7 @@ func TestARoleBuildFailureExitsByItsOwnersMark(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stderr bytes.Buffer
 			recipe := roleRecipe[struct{}]{
-				Load: func(*process, rolestack.Clock) (struct{}, error) {
+				Load: func(*process, timeSource) (struct{}, error) {
 					return struct{}{}, nil
 				},
 				Level: func(*struct{}) slog.Level {

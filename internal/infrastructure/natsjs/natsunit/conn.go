@@ -23,6 +23,10 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
+type timeSource interface {
+	Now() time.Time
+}
+
 const (
 	layerConn           = "conn"
 	componentConn       = "conn"
@@ -45,7 +49,7 @@ var (
 type ConnConfig struct {
 	NATS           natsjs.ConnSettings
 	InboxPrefixEnv string
-	Clock          rolestack.Clock
+	Clock          timeSource
 	Role           string
 	Writes         []Write
 	Logger         *slog.Logger
@@ -59,7 +63,7 @@ type Conns struct {
 	guards         func(natsjs.ProbeScope) []natsjs.ProbeTarget
 	phases         rolestack.PhaseLog
 	logger         *slog.Logger
-	clock          rolestack.Clock
+	clock          timeSource
 	conn           *natsjs.Conn
 	stopping       chan struct{}
 	claimed        atomic.Bool

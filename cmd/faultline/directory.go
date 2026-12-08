@@ -13,7 +13,7 @@ func directoryLayer(
 	conns *natsunit.Conns,
 	tenant string,
 	apiPrefix natsjs.APIPrefix,
-	roleClock rolestack.Clock,
+	roleClock timeSource,
 	phases rolestack.PhaseLog,
 	logger *slog.Logger,
 ) (rolestack.Layer, *tokensunit.Guard) {

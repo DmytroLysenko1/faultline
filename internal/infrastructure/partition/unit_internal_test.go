@@ -323,7 +323,7 @@ func TestAPartitionThatNeverStartedStopsWithNothingToDo(t *testing.T) {
 func TestAPartitionTimesItsLeaseStoreAndFeedOnAMonotonicClock(t *testing.T) {
 	partition := newUnit(testConfig(t), nil, nil, nil)
 	type args struct {
-		clock func() rolestack.Clock
+		clock func() timeSource
 	}
 	tests := []struct {
 		name    string
@@ -334,7 +334,7 @@ func TestAPartitionTimesItsLeaseStoreAndFeedOnAMonotonicClock(t *testing.T) {
 		{
 			name: "lease and checkpoint store",
 			args: args{
-				clock: func() rolestack.Clock {
+				clock: func() timeSource {
 					return partition.clock
 				},
 			},
@@ -343,7 +343,7 @@ func TestAPartitionTimesItsLeaseStoreAndFeedOnAMonotonicClock(t *testing.T) {
 		{
 			name: "feed",
 			args: args{
-				clock: func() rolestack.Clock {
+				clock: func() timeSource {
 					return partition.config.feed(resumedEpoch, partition.clock).Clock
 				},
 			},

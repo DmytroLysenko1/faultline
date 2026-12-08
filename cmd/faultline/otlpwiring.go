@@ -14,7 +14,7 @@ func otlpLayer(
 	limits ingestConfig,
 	opened func() *journal.Journal,
 	auth otlpunit.AuthSource,
-	roleClock rolestack.Clock,
+	roleClock timeSource,
 	logger *slog.Logger,
 ) (rolestack.Layer, error) {
 	return otlpunit.Layer(&otlpunit.Config{

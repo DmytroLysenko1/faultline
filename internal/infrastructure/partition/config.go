@@ -4,7 +4,6 @@ import (
 	"log/slog"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
-	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
@@ -18,7 +17,7 @@ type Config struct {
 	Options            Options
 	MaxFootprint       int64
 	MaxSpansPerRequest int
-	Clock              rolestack.Clock
+	Clock              timeSource
 	Logger             *slog.Logger
 }
 
@@ -49,7 +48,7 @@ func (c *Config) Contributions() []membudget.Contribution {
 	}
 }
 
-func (c *Config) feed(epoch uint64, clock rolestack.Clock) *feed.Options {
+func (c *Config) feed(epoch uint64, wallClock timeSource) *feed.Options {
 	return &feed.Options{
 		Topology:     c.Options.Streams,
 		Partition:    c.Options.Partition,
@@ -58,7 +57,7 @@ func (c *Config) feed(epoch uint64, clock rolestack.Clock) *feed.Options {
 		MaxFootprint: c.MaxFootprint,
 		PullMaxBytes: feedPullMaxBytes,
 		IdleAfter:    c.Options.IdleAfter,
-		Clock:        clock,
+		Clock:        wallClock,
 	}
 }
 

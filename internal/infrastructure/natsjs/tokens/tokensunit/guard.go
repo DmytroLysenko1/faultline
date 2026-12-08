@@ -17,6 +17,10 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 )
 
+type timeSource interface {
+	Now() time.Time
+}
+
 const (
 	LayerDirectory       = "directory"
 	StageAwaitTokens     = "directory/await_tokens"
@@ -39,7 +43,7 @@ type connSource interface {
 type Config struct {
 	Tenant    string
 	APIPrefix natsjs.APIPrefix
-	Clock     rolestack.Clock
+	Clock     timeSource
 	Logger    *slog.Logger
 }
 

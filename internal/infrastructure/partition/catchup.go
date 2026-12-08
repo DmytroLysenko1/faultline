@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
 )
 
@@ -27,7 +26,7 @@ type feedStats interface {
 type catchUpWatch struct {
 	Store  watchedStore
 	Feed   feedStats
-	Clock  rolestack.Clock
+	Clock  timeSource
 	Logger *slog.Logger
 	Label  string
 }

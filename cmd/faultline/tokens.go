@@ -7,7 +7,6 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensrun"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/tokenscli"
@@ -37,7 +36,7 @@ func runTokens(ctx context.Context, current *process, admin *tokensrun.Admin, re
 	return exitWith(current.Stderr, code, refusal)
 }
 
-func parseTokens(current *process, commandClock rolestack.Clock) (*tokensrun.Admin, tokenscli.Request, error) {
+func parseTokens(current *process, commandClock timeSource) (*tokensrun.Admin, tokenscli.Request, error) {
 	admin := &tokensrun.Admin{
 		Random:         rand.Reader,
 		Clock:          commandClock,

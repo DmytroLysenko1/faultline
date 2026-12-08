@@ -67,7 +67,7 @@ func (l *Layer) supervisedBy(sup *supervisor) layerSupervisor {
 	}
 }
 
-func (l *Layer) stopLogged(base context.Context, sup *supervisor, logger *slog.Logger, clock Clock) error {
+func (l *Layer) stopLogged(base context.Context, sup *supervisor, logger *slog.Logger, clock timeSource) error {
 	began := clock.Now()
 	err := l.stopWithin(base, sup)
 	elapsed := clock.Now().Sub(began)
@@ -115,7 +115,7 @@ func (l *Layer) stopWithin(base context.Context, sup *supervisor) error {
 type Stack struct {
 	Layers        []Layer
 	Life          *Lifecycle
-	Clock         Clock
+	Clock         timeSource
 	Logger        *slog.Logger
 	StatsInterval time.Duration
 	entered       int
