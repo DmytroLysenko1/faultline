@@ -37,7 +37,7 @@ type processorSetup struct {
 	NATS      natsConfig
 	Graph     graphConfig
 	Partition partition.Options
-	Clock     rolestack.Clock
+	Clock     timeSource
 }
 
 func processorRole() roleRecipe[processorSetup] {
@@ -50,11 +50,11 @@ func processorRole() roleRecipe[processorSetup] {
 	}
 }
 
-func loadProcessor(current *process, roleClock rolestack.Clock) (processorSetup, error) {
+func loadProcessor(current *process, roleClock timeSource) (processorSetup, error) {
 	return loadProcessorRequiring(current, roleClock, rolePrefixes()...)
 }
 
-func loadProcessorRequiring(current *process, roleClock rolestack.Clock, prefixes ...string) (processorSetup, error) {
+func loadProcessorRequiring(current *process, roleClock timeSource, prefixes ...string) (processorSetup, error) {
 	base, baseErr := loadBase(current, roleClock, prefixes...)
 	graph, partition, processingErr := loadProcessing(current.Lookup, processorDefaults(current.Lookup), &base)
 	return processorSetup{
@@ -155,7 +155,7 @@ func graphAPILayer(
 	graph *memgraph.Store,
 	ready func() bool,
 	otlpProbe string,
-	clock rolestack.Clock,
+	clock timeSource,
 	logger *slog.Logger,
 ) (rolestack.Layer, error) {
 	return apiunit.GraphLayer(&apiunit.Config{
@@ -173,7 +173,7 @@ func graphAPILayer(
 	})
 }
 
-func partitionConfig(options *partition.Options, clock rolestack.Clock, logger *slog.Logger) *partition.Config {
+func partitionConfig(options *partition.Options, clock timeSource, logger *slog.Logger) *partition.Config {
 	return &partition.Config{
 		Options:            *options,
 		MaxFootprint:       otlp.MaxBatchFootprint(),

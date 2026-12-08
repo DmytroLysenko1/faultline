@@ -19,6 +19,10 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/streamwait"
 )
 
+type timeSource interface {
+	Now() time.Time
+}
+
 const (
 	labelPrefix         = "p"
 	componentLease      = "lease"
@@ -64,8 +68,8 @@ type unit struct {
 	graph         *memgraph.Store
 	phases        rolestack.PhaseLog
 	logger        *slog.Logger
-	clock         rolestack.Clock
-	runtime       rolestack.Clock
+	clock         timeSource
+	runtime       timeSource
 	provision     *streamwait.ProvisionWait
 	label         string
 	restoreBudget time.Duration

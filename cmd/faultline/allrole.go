@@ -26,7 +26,7 @@ type allSetup struct {
 	Graph     graphConfig
 	Journal   journal.Options
 	Partition partition.Options
-	Clock     rolestack.Clock
+	Clock     timeSource
 }
 
 func allRole() roleRecipe[allSetup] {
@@ -47,7 +47,7 @@ func allDefaults(lookup lookupFunc) lookupFunc {
 	})
 }
 
-func loadAll(current *process, roleClock rolestack.Clock) (allSetup, error) {
+func loadAll(current *process, roleClock timeSource) (allSetup, error) {
 	base, baseErr := loadBase(current, roleClock, rolePrefixes()...)
 	publish, publishErr := loadPublish(current.Lookup)
 	graph, partition, processingErr := loadProcessing(current.Lookup, allDefaults(current.Lookup), &base)

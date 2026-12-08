@@ -3,6 +3,7 @@ package apiunit
 import (
 	"fmt"
 	"net/http"
+	"time"
 
 	"go.opentelemetry.io/otel/trace"
 
@@ -11,10 +12,14 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 )
 
+type timeSource interface {
+	Now() time.Time
+}
+
 type Graph struct {
 	Service  *graphservice.Handler
 	Ready    func() bool
-	Clock    rolestack.Clock
+	Clock    timeSource
 	MaxNodes int
 	MaxEdges int
 }

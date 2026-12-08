@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/pkg/dnslabel"
@@ -59,7 +58,7 @@ type natsConfig struct {
 	Settings       natsjs.ConnSettings
 }
 
-func loadNATS(lookup lookupFunc, hostname func() (string, error), roleClock rolestack.Clock) (natsConfig, error) {
+func loadNATS(lookup lookupFunc, hostname func() (string, error), roleClock timeSource) (natsConfig, error) {
 	reader := newEnvReader(lookup)
 	cfg := natsConfig{
 		URLs:           reader.natsURLs(envNATSURL),
@@ -114,7 +113,7 @@ func loadPublish(lookup lookupFunc) (publishConfig, error) {
 	return cfg, reader.err()
 }
 
-func (c *natsConfig) connOptions(roleClock rolestack.Clock) *natsjs.ConnOptions {
+func (c *natsConfig) connOptions(roleClock timeSource) *natsjs.ConnOptions {
 	return &natsjs.ConnOptions{
 		URLs:           c.URLs,
 		CredsFile:      c.CredsFile,

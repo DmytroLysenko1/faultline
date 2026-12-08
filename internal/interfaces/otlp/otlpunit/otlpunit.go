@@ -23,6 +23,10 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 )
 
+type timeSource interface {
+	Now() time.Time
+}
+
 const (
 	layerName      = "otlp"
 	stageListen    = "otlp/listen"
@@ -56,7 +60,7 @@ type Config struct {
 	MaxGrants         int
 	Rules             *operation.Rules
 	Journal           func() ingest.SpanJournal
-	Clock             rolestack.Clock
+	Clock             timeSource
 	Logger            *slog.Logger
 }
 

@@ -2,6 +2,6 @@ package rolestack
 
 import "time"
 
-type Clock interface {
+type timeSource interface {
 	Now() time.Time
 }

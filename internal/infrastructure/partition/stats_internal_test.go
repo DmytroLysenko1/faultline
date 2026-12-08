@@ -9,7 +9,6 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest"
-	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
@@ -28,7 +27,7 @@ func (droppedSnapshots) Publish(context.Context, *topology.Snapshot) error {
 	return nil
 }
 
-func statsUnit(logs *logtest.Buffer, wall rolestack.Clock) *unit {
+func statsUnit(logs *logtest.Buffer, wall timeSource) *unit {
 	return newUnit(&Config{
 		Options: Options{
 			Limits: topologytest.Limits(),

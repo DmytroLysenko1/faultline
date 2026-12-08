@@ -22,7 +22,7 @@ const (
 type statsConfig struct {
 	Layers   func() []Layer
 	Served   func() bool
-	Clock    Clock
+	Clock    timeSource
 	Logger   *slog.Logger
 	Interval time.Duration
 }
@@ -31,7 +31,7 @@ type statsUnit struct {
 	layers   func() []Layer
 	served   func() bool
 	alerts   *selfalert.Evaluator
-	clock    Clock
+	clock    timeSource
 	logger   *slog.Logger
 	interval time.Duration
 	sup      Supervisor

@@ -46,7 +46,7 @@ type WaitLog struct {
 	Prefix string
 	Phases PhaseLog
 	Logger *slog.Logger
-	Clock  Clock
+	Clock  timeSource
 }
 
 func (l WaitLog) Keep(ctx context.Context, wait *StreamWait, reason string, err error) {

@@ -13,7 +13,7 @@ func connLayer(
 	cfg *natsConfig,
 	role string,
 	writes []natsunit.Write,
-	clock rolestack.Clock,
+	clock timeSource,
 	phases rolestack.PhaseLog,
 	logger *slog.Logger,
 ) (rolestack.Layer, *natsunit.Conns, error) {
@@ -25,7 +25,7 @@ func connConfig(
 	cfg *natsConfig,
 	role string,
 	writes []natsunit.Write,
-	clock rolestack.Clock,
+	clock timeSource,
 	logger *slog.Logger,
 ) natsunit.ConnConfig {
 	return natsunit.ConnConfig{

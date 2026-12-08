@@ -13,6 +13,10 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/retry"
 )
 
+type timeSource interface {
+	Now() time.Time
+}
+
 const Hint rolestack.WaitHint = "run faultline provision"
 
 const (
@@ -143,13 +147,13 @@ func Bounded(ctx context.Context, step func(ctx context.Context) error) error {
 	return retry.Attempt(ctx, verifyBudget, step)
 }
 
-func Waits(phases rolestack.PhaseLog, logger *slog.Logger, clock rolestack.Clock) rolestack.WaitLog {
+func Waits(phases rolestack.PhaseLog, logger *slog.Logger, wallClock timeSource) rolestack.WaitLog {
 	return rolestack.WaitLog{
 		State:  rolestack.StateWaitingStreams,
 		Prefix: eventWaitPrefix,
 		Phases: phases,
 		Logger: logger,
-		Clock:  clock,
+		Clock:  wallClock,
 	}
 }
 

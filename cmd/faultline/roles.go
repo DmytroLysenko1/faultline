@@ -25,7 +25,7 @@ type ingesterSetup struct {
 	Ingest  ingestConfig
 	NATS    natsConfig
 	Journal journal.Options
-	Clock   rolestack.Clock
+	Clock   timeSource
 }
 
 type roleBase struct {
@@ -45,7 +45,7 @@ func ingesterRole() roleRecipe[ingesterSetup] {
 	}
 }
 
-func loadIngester(current *process, roleClock rolestack.Clock) (ingesterSetup, error) {
+func loadIngester(current *process, roleClock timeSource) (ingesterSetup, error) {
 	base, baseErr := loadBase(current, roleClock, rolePrefixes()...)
 	publish, publishErr := loadPublish(current.Lookup)
 	ingest, ingestErr := loadIngest(current.Lookup)
@@ -58,7 +58,7 @@ func loadIngester(current *process, roleClock rolestack.Clock) (ingesterSetup, e
 	}, errors.Join(baseErr, publishErr, ingestErr)
 }
 
-func loadBase(current *process, roleClock rolestack.Clock, prefixes ...string) (roleBase, error) {
+func loadBase(current *process, roleClock timeSource, prefixes ...string) (roleBase, error) {
 	cfg, rules, cfgErr := loadRoleConfig(current.Lookup)
 	nats, natsErr := loadNATS(current.Lookup, current.Hostname, roleClock)
 	streams, streamsErr := loadStreams(current.Lookup)
@@ -71,7 +71,7 @@ func loadBase(current *process, roleClock rolestack.Clock, prefixes ...string) (
 	}, errors.Join(cfgErr, natsErr, requirePrefixes(current.Lookup, prefixes...), streamsErr)
 }
 
-func journalOptions(base *roleBase, publish *publishConfig, roleClock rolestack.Clock) journal.Options {
+func journalOptions(base *roleBase, publish *publishConfig, roleClock timeSource) journal.Options {
 	return journal.Options{
 		Tenant:         publish.Tenant,
 		Topology:       base.Streams,
@@ -145,7 +145,7 @@ func ingestLayers(
 }
 
 type roleRecipe[S any] struct {
-	Load  func(current *process, roleClock rolestack.Clock) (S, error)
+	Load  func(current *process, roleClock timeSource) (S, error)
 	Level func(setup *S) slog.Level
 	Build func(setup *S, life *rolestack.Lifecycle, logger *slog.Logger) (*rolestack.Stack, error)
 }
