@@ -10,7 +10,6 @@ import (
 	"os"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats-server/v2/server"
@@ -18,12 +17,13 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 )
 
 const (
 	authUser     = "faultline"
 	authPassword = "secret"
-	shortConnect = 500 * time.Millisecond
+	shortConnect = natsjs.MinConnectTimeout
 )
 
 type classified struct {
@@ -163,8 +163,9 @@ func authServer(t *testing.T) string {
 	return cluster.URLs()[0]
 }
 
-func quickOptions(urls ...string) *natsjs.ConnOptions {
-	options := optionsFor(urls)
+func quickOptions(tb testing.TB, urls ...string) *natsjs.ConnOptions {
+	tb.Helper()
+	options := optionsFor(tb, urls)
 	options.ConnectTimeout = shortConnect
 	return options
 }
@@ -177,22 +178,30 @@ func TestUnreachableClassifiesWhatDialMeets(t *testing.T) {
 	}{
 		{
 			name: "a refused port",
-			args: func(t *testing.T) string { return natsjstest.RefusedURL(t) },
+			args: func(t *testing.T) string {
+				return natsjstest.RefusedURL(t)
+			},
 			want: reachableAs(natsjs.DialNoServers),
 		},
 		{
 			name: "a silent port",
-			args: func(t *testing.T) string { return natsjstest.SilentEndpoint(t).URL },
+			args: func(t *testing.T) string {
+				return natsjstest.SilentEndpoint(t).URL
+			},
 			want: reachableAs(natsjs.DialNoNATSGreeting),
 		},
 		{
 			name: "a port that closes at once",
-			args: func(t *testing.T) string { return natsjstest.ClosingEndpoint(t).URL },
+			args: func(t *testing.T) string {
+				return natsjstest.ClosingEndpoint(t).URL
+			},
 			want: reachableAs(natsjs.DialNoNATSGreeting),
 		},
 		{
 			name: "a port that resets at once",
-			args: func(t *testing.T) string { return natsjstest.ResettingEndpoint(t).URL },
+			args: func(t *testing.T) string {
+				return natsjstest.ResettingEndpoint(t).URL
+			},
 			want: reachableAs(natsjs.DialNetwork),
 		},
 		{
@@ -202,7 +211,7 @@ func TestUnreachableClassifiesWhatDialMeets(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := natsjs.Dial(t.Context(), quickOptions(tt.args(t)))
+			_, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, quickOptions(t, tt.args(t))))
 			if err == nil {
 				t.Fatal("Dial succeeded")
 			}
@@ -224,7 +233,7 @@ func TestUnreachableIsNotACanceledDial(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	_, err := natsjs.Dial(ctx, quickOptions(natsjstest.SilentEndpoint(t).URL))
+	_, err := natsjs.Dial(ctx, natsunittest.Settings(t, quickOptions(t, natsjstest.SilentEndpoint(t).URL)))
 
 	if _, unreachable := natsjs.Unreachable(err); unreachable || !errors.Is(err, context.Canceled) {
 		t.Errorf("Dial on a canceled context = %v, unreachable %t; want the cancel, not a class", err, unreachable)

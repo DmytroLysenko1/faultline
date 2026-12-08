@@ -24,6 +24,19 @@ var (
 	ErrNotAnnounced      = errors.New("ingest token id could not be announced; nothing was stored")
 )
 
+type LiveTokenError struct {
+	ID  credential.ID
+	Err error
+}
+
+func (e *LiveTokenError) Error() string {
+	return e.Err.Error()
+}
+
+func (e *LiveTokenError) Unwrap() error {
+	return e.Err
+}
+
 type Revocation uint8
 
 const (
@@ -38,7 +51,7 @@ type grantStore interface {
 	List(ctx context.Context) ([]credential.Grant, error)
 }
 
-type tokenOutput interface {
+type Output interface {
 	Announce(ctx context.Context, id credential.ID, tenant string) error
 	Show(ctx context.Context, token credential.IngestToken) error
 }
@@ -56,7 +69,7 @@ type Admin struct {
 	store  grantStore
 	random io.Reader
 	clock  clock
-	output tokenOutput
+	output Output
 	budget Budget
 }
 
@@ -64,7 +77,7 @@ func NewAdmin(
 	store grantStore,
 	random io.Reader,
 	clock clock,
-	output tokenOutput,
+	output Output,
 	budget Budget,
 ) (*Admin, error) {
 	admin := &Admin{
@@ -182,7 +195,8 @@ func provesNoRecord(err error) bool {
 }
 
 func liveNotShown(id credential.ID, cause, revokeErr error) error {
-	return fmt.Errorf("ingest token %s: %w: %s", id,
-		ErrLiveTokenNotShown, errors.Join(cause, revokeErr).Error(),
-	)
+	return &LiveTokenError{
+		ID:  id,
+		Err: fmt.Errorf("ingest token %s: %w: %s", id, ErrLiveTokenNotShown, errors.Join(cause, revokeErr).Error()),
+	}
 }

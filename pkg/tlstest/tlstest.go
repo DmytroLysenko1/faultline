@@ -10,10 +10,11 @@ import (
 	"math/big"
 	"net"
 	"net/url"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/DmytroLysenko1/faultline/pkg/filetest"
 )
 
 const (
@@ -23,13 +24,14 @@ const (
 	keySuffix         = "-key.pem"
 	pemCertificate    = "CERTIFICATE"
 	pemPrivateKey     = "PRIVATE KEY"
-	secretFileMode    = 0o600
 	firstValidYear    = 2000
 	lastValidYear     = 2100
 	serialBits        = 128
 	loopbackV4        = "127.0.0.1"
 	loopbackV6        = "::1"
 	localHostName     = "localhost"
+	garbageFile       = "garbage.pem"
+	garbageBytes      = "not a pem block"
 )
 
 type Authority struct {
@@ -159,8 +161,10 @@ func writePEM(tb testing.TB, path, kind string, der []byte) string {
 		Type:  kind,
 		Bytes: der,
 	})
-	if err := os.WriteFile(path, encoded, secretFileMode); err != nil {
-		tb.Fatalf("write %s: %v", path, err)
-	}
-	return path
+	return filetest.WriteAt(tb, path, encoded)
+}
+
+func GarbagePEM(tb testing.TB) string {
+	tb.Helper()
+	return filetest.Write(tb, garbageFile, []byte(garbageBytes))
 }

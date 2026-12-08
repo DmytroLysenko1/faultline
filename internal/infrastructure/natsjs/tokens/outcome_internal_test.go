@@ -14,6 +14,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/tokenadmin"
+	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -309,7 +310,7 @@ func TestASpentBudgetEndsWithoutAnotherRequest(t *testing.T) {
 		script := &scripted{steps: []next{{move: moveRetry}}, sent: []bool{false}, start: time.Now()}
 		ctx, cancel := context.WithTimeout(t.Context(), budget)
 		defer cancel()
-		err := untilSettled(ctx, script.try)
+		err := untilSettled(ctx, wallclock.System{}, script.try)
 		want := []time.Duration{0, deliveryPause, 2 * deliveryPause, 3 * deliveryPause, 4 * deliveryPause, 5 * deliveryPause}
 		if diff := cmp.Diff(want, script.calledAt); diff != "" {
 			t.Errorf("attempt times (-want +got):\n%s", diff)
@@ -332,7 +333,7 @@ func TestASentAttemptNeverEndsAsStoreUnavailable(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), budget)
 		defer cancel()
-		err := untilSettled(ctx, script.try)
+		err := untilSettled(ctx, wallclock.System{}, script.try)
 		if !errors.Is(err, tokenadmin.ErrOutcomeUnknown) || errors.Is(err, tokenadmin.ErrStoreUnavailable) {
 			t.Errorf("err = %v, want only ErrOutcomeUnknown once an attempt was sent", err)
 		}
@@ -341,7 +342,7 @@ func TestASentAttemptNeverEndsAsStoreUnavailable(t *testing.T) {
 
 func TestAFailureKeepsItsCause(t *testing.T) {
 	cause := errors.New("server said no")
-	err := untilSettled(contextWithBudget(t), func(context.Context, bool) (next, bool, error) {
+	err := untilSettled(contextWithBudget(t), wallclock.System{}, func(context.Context, bool) (next, bool, error) {
 		return fail(tokenadmin.ErrIDTaken), true, cause
 	})
 	if !errors.Is(err, tokenadmin.ErrIDTaken) || !errors.Is(err, cause) {
@@ -353,7 +354,7 @@ func TestACanceledCallerStartsNoAttempt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), budget)
 	cancel()
 	calls := 0
-	err := untilSettled(ctx, func(context.Context, bool) (next, bool, error) {
+	err := untilSettled(ctx, wallclock.System{}, func(context.Context, bool) (next, bool, error) {
 		calls++
 		return done(), true, nil
 	})
@@ -367,8 +368,8 @@ func TestBoundedGivesADeadlineOnlyWhenMissing(t *testing.T) {
 		unbounded, cancel := bounded(t.Context())
 		defer cancel()
 		deadline, _ := unbounded.Deadline()
-		if got := time.Until(deadline); got != defaultBudget {
-			t.Errorf("default budget = %s, want %s", got, defaultBudget)
+		if got := time.Until(deadline); got != settleTime {
+			t.Errorf("default budget = %s, want %s", got, settleTime)
 		}
 		limited, cancelLimited := context.WithTimeout(t.Context(), time.Second)
 		defer cancelLimited()
@@ -467,7 +468,7 @@ func TestAFirstAttemptRunsEvenOnAShortBudget(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), writeAttempt/2)
 		defer cancel()
 		calls := 0
-		err := untilSettled(ctx, func(context.Context, bool) (next, bool, error) {
+		err := untilSettled(ctx, wallclock.System{}, func(context.Context, bool) (next, bool, error) {
 			calls++
 			return retryLater(), true, nil
 		})
@@ -484,7 +485,7 @@ func TestACompensationBudgetFitsTwoAttempts(t *testing.T) {
 		defer cancel()
 		var started []time.Duration
 		begin := time.Now()
-		err := untilSettled(ctx, func(ctx context.Context, _ bool) (next, bool, error) {
+		err := untilSettled(ctx, wallclock.System{}, func(ctx context.Context, _ bool) (next, bool, error) {
 			started = append(started, time.Since(begin))
 			attempt, cancelAttempt := context.WithTimeout(ctx, writeAttempt+settleRead+attemptOverhead)
 			defer cancelAttempt()

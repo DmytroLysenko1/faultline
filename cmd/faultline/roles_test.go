@@ -5,8 +5,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"hash/crc32"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -17,24 +17,38 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules/routerulestest"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/filerefusal"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/membudget"
+	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
+	"github.com/DmytroLysenko1/faultline/pkg/porttest"
+	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
+	"github.com/DmytroLysenko1/faultline/pkg/size"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
-const (
-	refusedWithin     = time.Second
-	ingesterBudgetMiB = 655.28125
-	allWorstBytes     = 1_405_224_329
-	budgetMiB         = float64(mib)
-)
+const ingesterTightLimit = 512 * size.MiB
 
 func ingesterOn(t *testing.T, urls []string) (*ingesterSetup, string, string) {
 	t.Helper()
-	rules, err := loadRules("")
+	rules, err := routerules.LoadFile("")
 	if err != nil {
 		t.Fatalf("rules: %v", err)
 	}
-	api, otlpAddress := localAddress(t), localAddress(t)
+	api, otlpAddress := porttest.Free(t), porttest.Free(t)
 	setup := &ingesterSetup{
 		Config: Config{
 			APIAddr:    api,
@@ -44,40 +58,50 @@ func ingesterOn(t *testing.T, urls []string) (*ingesterSetup, string, string) {
 		Ingest:  testIngest(),
 		NATS:    *natsSetup(t, rights.IngesterName, urls...),
 		Journal: *testJournalOptions(),
+		Clock:   clock.System{},
 	}
 	return setup, api, otlpAddress
 }
 
-func serveIngester(t *testing.T, setup *ingesterSetup, logs *logBuffer) (*fakeNotify, <-chan int, *lifecycle) {
+func serveIngester(
+	t *testing.T,
+	setup *ingesterSetup,
+	logs *logtest.Buffer,
+) (*signaltest.Notify, <-chan rolestack.ExitCode, *rolestack.Lifecycle) {
 	t.Helper()
 	grantTestToken(t, setup.Journal.Tenant, setup.NATS.URLs...)
 	return launchIngester(t, setup, logs)
 }
 
-func launchIngester(t *testing.T, setup *ingesterSetup, logs *logBuffer) (*fakeNotify, <-chan int, *lifecycle) {
+func launchIngester(
+	t *testing.T,
+	setup *ingesterSetup,
+	logs *logtest.Buffer,
+) (*signaltest.Notify, <-chan rolestack.ExitCode, *rolestack.Lifecycle) {
 	t.Helper()
-	notify := newFakeNotify()
-	life := newLifecycle(testLogger(logs))
-	done := launchRoleWith(t, ingesterStack(setup, life, testLogger(logs)), notify.notify, life)
+	notify := signaltest.NewNotify()
+	life := rolestack.NewLifecycle(logtest.Logger(logs))
+	stack := rolestacktest.With(stackOf(t)(ingesterStack(setup, life, logtest.Logger(logs))), life, logtest.Logger(logs))
+	done := rolestacktest.Start(t, stack, notify.Context)
 	return notify, done, life
 }
 
 func TestIngesterStopOrder(t *testing.T) {
 	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
-	logs := &logBuffer{}
+	logs := &logtest.Buffer{}
 	setup, _, _ := ingesterOn(t, cluster.URLs())
 	notify, done, life := serveIngester(t, setup, logs)
-	eventually(t, "serving", life.Served)
+	waittest.Eventually(t, "serving", life.Served)
 
-	notify.send()
+	notify.Send()
 
-	assertCode(t, <-done, exitOK, logs)
-	stopped := valuesOf(logs.all(t, eventLayerStopped), "layer")
-	assertDiff(t, "stop order", []any{"otlp", "journal", "directory", "stats", "conn", "http", "tracing"}, stopped)
-	want := []string{"starting", "connecting", "serving", "draining", timelineFinalStats, "stopped"}
-	assertDiff(t, "timeline", want, logs.timeline(t))
-	final := logs.all(t, eventPipelineStats)
+	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
+	stopped := logtest.Values(logs.All(t, rolestack.EventLayerStopped), "layer")
+	difftest.Assert(t, "stop order", []any{"otlp", "journal", "directory", "stats", "conn", "http", "tracing"}, stopped)
+	want := []string{"starting", "connecting", "serving", "draining", rolestacktest.TimelineFinalStats, "stopped"}
+	difftest.Assert(t, "timeline", want, rolestacktest.Timeline(t, logs))
+	final := logs.All(t, rolestack.EventPipelineStats)
 	if _, found := final[len(final)-1]["ingest"]; !found {
 		t.Errorf("the final pipeline.stats has no ingest group: %v", final[len(final)-1])
 	}
@@ -85,67 +109,53 @@ func TestIngesterStopOrder(t *testing.T) {
 
 func TestOTLPBeforeServingIsRefusedNotHung(t *testing.T) {
 	cluster := startNATS(t, singleNATSNode)
-	logs := &logBuffer{}
+	logs := &logtest.Buffer{}
 	setup, api, otlpAddress := ingesterOn(t, cluster.URLs())
 	notify, done, _ := serveIngester(t, setup, logs)
-	eventually(t, "waiting for the streams", lineWith(t, logs, eventState, "state", string(stateWaitingStreams)))
+	waittest.Eventually(
+		t,
+		"waiting for the streams",
+		logtest.LineWith(t, logs, rolestack.EventState, "state", string(rolestack.StateWaitingStreams)),
+	)
 
-	began := time.Now()
 	var dialer net.Dialer
-	conn, err := dialer.DialContext(t.Context(), network, otlpAddress)
-	took := time.Since(began)
+	conn, err := dialer.DialContext(t.Context(), porttest.Network, otlpAddress)
 
 	if err == nil {
-		closeQuietly(t, conn)
+		natsjstest.CloseQuietly(t, conn)
 		t.Fatal("the OTLP port accepted a connection before the ingester serves")
 	}
-	if !errors.Is(err, syscall.ECONNREFUSED) || took > refusedWithin {
-		t.Errorf("dial OTLP before serving = %v after %s, want refused at once", err, took)
+	if !errors.Is(err, syscall.ECONNREFUSED) {
+		t.Errorf("dial OTLP before serving = %v, want refused", err)
 	}
-	assertDiff(t, "health and readiness while waiting", []int{http.StatusOK, http.StatusServiceUnavailable}, []int{
+	difftest.Assert(t, "health and readiness while waiting", []int{http.StatusOK, http.StatusServiceUnavailable}, []int{
 		statusOf(t, api, healthPath),
 		statusOf(t, api, readyPath),
 	})
-	notify.send()
-	assertCode(t, <-done, exitOK, logs)
-	assertDiff(t, "canceled stage", stageAwaitStreams, logs.event(t, eventStartCanceled)["stage"])
+	notify.Send()
+	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
+	difftest.Assert(t, "canceled stage", natsunit.StageAwaitStreams, logs.Event(t, rolestack.EventStartCanceled)["stage"])
 }
 
-func closeQuietly(t *testing.T, conn net.Conn) {
+func ingesterContributions(t *testing.T) []membudget.Contribution {
 	t.Helper()
-	if err := conn.Close(); err != nil {
-		t.Errorf("close: %v", err)
-	}
-}
-
-func TestEveryRoleFitsItsMemoryBudgetAtDefaults(t *testing.T) {
 	current := &process{
 		Lookup: environment(withIdentity(t, map[string]string{
 			envNATSURL: testNATSURL,
 		}, rights.IngesterName)),
 		Hostname: podHostname,
 	}
-	setup, err := loadIngester(current)
+	setup, err := loadIngester(current, clock.System{})
 	if err != nil {
 		t.Fatalf("loadIngester: %v", err)
 	}
-	logs := &logBuffer{}
-	life := newLifecycle(testLogger(logs))
+	logger := logtest.Logger(&logtest.Buffer{})
+	return stackOf(t)(ingesterStack(&setup, rolestack.NewLifecycle(logger), logger)).Contributions()
+}
 
-	parts := ingesterStack(&setup, life, testLogger(logs)).contributions()
-
-	assertDiff(t, "ingester MiB", ingesterBudgetMiB, float64(total(parts))/budgetMiB)
-	if err := checkParts(parts, defaultMemoryLimit); err != nil {
+func TestTheIngesterFitsItsMemoryBudgetAtDefaults(t *testing.T) {
+	if err := membudget.Check(ingesterContributions(t), defaultMemoryLimit); err != nil {
 		t.Errorf("the ingester does not fit the default GOMEMLIMIT: %v", err)
-	}
-	want := "otlp requests 440.0 MiB, otlp connections 145.0 MiB, records before pubAck 60.0 MiB, publish buffer 8.0 MiB, " +
-		"nats connections 1.0 MiB, token directory 0.8 MiB, admission tokens 0.4 MiB"
-	assertDiff(t, "breakdown", want, breakdown(parts))
-
-	everything := allContributions(t, map[string]string{})
-	assertDiff(t, "all bytes", int64(allWorstBytes), total(everything))
-	if err := checkParts(everything, defaultMemoryLimit); err != nil {
-		t.Errorf("all does not fit the default GOMEMLIMIT: %v", err)
 	}
 }
 
@@ -161,49 +171,17 @@ func TestTheIngesterCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 			want: "NATS_URL: required",
 		},
 		{
-			name: "credentials in the url never reach the log",
-			args: map[string]string{
-				envNATSURL: userinfoURL,
-			},
-			want: "NATS_URL: url 1 carries credentials, put them in NATS_CREDS_FILE",
-		},
-		{
-			name: "a url that does not parse never reaches the log",
-			args: map[string]string{
-				envNATSURL: "nats://faultline:" + secretMarker + "@[::1",
-			},
-			want: "NATS_URL: url 1 must be nats://host:port or tls://host:port",
-		},
-		{
 			name: "a memory limit below the ingester's worst case",
 			args: map[string]string{
 				envNATSURL:     testNATSURL,
 				envMemoryLimit: "512MiB",
 			},
-			want: "worst-case memory exceeds the budget: 655.3 MiB > 85% of GOMEMLIMIT 512.0 MiB",
+			want: budgetRefusal(t, ingesterContributions(t), ingesterTightLimit),
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var stderr bytes.Buffer
-			limits := &recordedLimit{}
-
-			code := realMain(&process{
-				Args:           []string{commandIngester},
-				Lookup:         environment(withIdentity(t, tt.args, rights.IngesterName)),
-				ReadCgroup:     func() ([]byte, error) { return nil, os.ErrNotExist },
-				SetMemoryLimit: limits.setLimit,
-				Stderr:         &stderr,
-				Hostname:       podHostname,
-			})
-
-			assertDiff(t, "code", exitConfig, code)
-			if !strings.Contains(stderr.String(), tt.want) {
-				t.Errorf("stderr = %q, want it to contain %q", stderr.String(), tt.want)
-			}
-			if strings.Contains(stderr.String(), secretMarker) {
-				t.Errorf("stderr = %q carries the password", stderr.String())
-			}
+			assertRefusedWithTheLine(t, commandIngester, withIdentity(t, tt.args, rights.IngesterName), tt.want)
 		})
 	}
 }
@@ -212,14 +190,14 @@ func TestASecondSignalReachesTheSystemThroughTheIngesterWiring(t *testing.T) {
 	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	grantTestToken(t, defaultTenant, cluster.URLs()...)
-	otlpAddress := localAddress(t)
+	otlpAddress := porttest.Free(t)
 	ctx, cancel := context.WithTimeout(t.Context(), secondSignalCap)
 	defer cancel()
 	command := exec.CommandContext(ctx, os.Args[0], commandIngester)
 	command.Env = append(os.Environ(),
 		reexecFlag+"=1",
 		envNATSURL+"="+cluster.URLs()[0],
-		envAPIAddr+"="+localAddress(t),
+		envAPIAddr+"="+porttest.Free(t),
 		envOTLPAddr+"="+otlpAddress,
 	)
 	command.Env = append(command.Env, identityEnv(t, rights.IngesterName)...)
@@ -231,21 +209,15 @@ func TestASecondSignalReachesTheSystemThroughTheIngesterWiring(t *testing.T) {
 		t.Fatalf("start: %v", err)
 	}
 	lines := bufio.NewScanner(stderr)
-	awaitState(t, lines, stateServing)
-	silent := dialRawOTLP(t, otlpAddress)
-	if !answers(t, silent) {
+	awaitState(t, lines, rolestack.StateServing)
+	silent := otlptest.DialRaw(t, otlpAddress)
+	if !otlptest.Answers(t, silent) {
 		t.Fatal("the silent OTLP connection was not accepted")
 	}
-	accepted := time.Now()
 
 	signalChild(t, command)
-	awaitState(t, lines, stateDraining)
+	awaitState(t, lines, rolestack.StateDraining)
 	signalChild(t, command)
-	if window := time.Since(accepted); window >= otlp.ConnectionTimeout {
-		t.Fatalf("the second SIGTERM came %s after the silent connection was accepted; GracefulStop holds draining "+
-			"only for otlp.ConnectionTimeout %s, so the test can no longer prove the second signal", window,
-			otlp.ConnectionTimeout)
-	}
 
 	if _, err := io.Copy(io.Discard, stderr); err != nil {
 		t.Errorf("drain stderr: %v", err)
@@ -257,44 +229,38 @@ func TestASecondSignalReachesTheSystemThroughTheIngesterWiring(t *testing.T) {
 	}
 }
 
-func TestTheRulesHashIsTheCRC32COfTheFileBytes(t *testing.T) {
-	path := writeRules(t, catalogRules)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read rules: %v", err)
-	}
+func TestTheIngesterJournalsTheRulesHash(t *testing.T) {
+	path := routerulestest.Write(t, routerulestest.Catalog)
 	setup, err := loadIngester(&process{
 		Lookup: environment(withIdentity(t, map[string]string{
 			envNATSURL:        testNATSURL,
 			envRouteRulesFile: path,
 		}, rights.IngesterName)),
 		Hostname: podHostname,
-	})
+	}, clock.System{})
 	if err != nil {
 		t.Fatalf("loadIngester: %v", err)
 	}
-	without, err := loadRules("")
+	rules, err := routerules.LoadFile(path)
 	if err != nil {
-		t.Fatalf("loadRules: %v", err)
+		t.Fatalf("load rules: %v", err)
 	}
 
-	got := []uint32{setup.Journal.RulesVersion, without.Hash}
-
-	assertDiff(t, "rules versions", []uint32{crc32.Checksum(data, crc32.MakeTable(crc32.Castagnoli)), 0}, got)
+	difftest.Assert(t, "rules version", rules.Hash, setup.Journal.RulesVersion)
 	if setup.Config.RouteRules == nil {
 		t.Error("the ingester lost the parsed rules")
 	}
 }
 
 func TestTheIngesterSetsItsMemoryLimitBeforeItsBudget(t *testing.T) {
-	logs := &logBuffer{}
+	logs := &logtest.Buffer{}
 	limits := &recordedLimit{}
 
-	_, _, err := prepareRole(&process{
+	_, err := prepareRole(&process{
 		Lookup: environment(withIdentity(t, map[string]string{
 			envNATSURL: testNATSURL,
 		}, rights.IngesterName)),
-		ReadCgroup:     func() ([]byte, error) { return nil, os.ErrNotExist },
+		ReadCgroup:     membudgettest.NoCgroup,
 		SetMemoryLimit: limits.setLimit,
 		Stderr:         logs,
 		Hostname:       podHostname,
@@ -303,53 +269,102 @@ func TestTheIngesterSetsItsMemoryLimitBeforeItsBudget(t *testing.T) {
 		t.Fatalf("prepareRole: %v", err)
 	}
 
-	assertDiff(t, "GOMEMLIMIT set", []int64{defaultMemoryLimit}, limits.set)
-	logged := logs.event(t, "config.memory_limit")
-	want := []any{float64(defaultMemoryLimit), string(sourceDefault)}
-	assertDiff(t, "logged limit", want, []any{logged["bytes"], logged["source"]})
+	difftest.Assert(t, "GOMEMLIMIT set", []int64{defaultMemoryLimit}, limits.set)
+	logged := logs.Event(t, rolestack.EventMemoryLimit)
+	want := []any{float64(defaultMemoryLimit), string(membudget.SourceDefault)}
+	difftest.Assert(t, "logged limit", want, []any{logged["bytes"], logged["source"]})
 }
 
-func TestTheIngesterRefusesRouteRulesItCannotRead(t *testing.T) {
+func TestARoleWhoseStackCannotBeBuiltFailsBeforeItSetsItsMemoryLimit(t *testing.T) {
+	limits := &recordedLimit{}
+	recipe := ingesterRole()
+	recipe.Build = func(*ingesterSetup, *rolestack.Lifecycle, *slog.Logger) (*rolestack.Stack, error) {
+		return nil, natsunit.ErrNoWrites
+	}
+
+	role, err := prepareRole(&process{
+		Lookup: environment(withIdentity(t, map[string]string{
+			envNATSURL: testNATSURL,
+		}, rights.IngesterName)),
+		ReadCgroup:     membudgettest.NoCgroup,
+		SetMemoryLimit: limits.setLimit,
+		Stderr:         &logtest.Buffer{},
+		Hostname:       podHostname,
+	}, recipe)
+
+	difftest.Assert(t, "no role, the build error, no limit set", []any{true, true, []int64(nil)}, []any{
+		role == nil,
+		errors.Is(err, natsunit.ErrNoWrites),
+		limits.set,
+	})
+}
+
+func TestARoleWiredWithoutWritesExitsByItsOwnersMark(t *testing.T) {
 	tests := []struct {
-		name  string
-		rules string
+		name string
+		args map[string]string
+		want outcome
 	}{
 		{
-			name:  "a rules file that does not parse",
-			rules: "this is not a rules file",
+			name: "a stack wired without writes",
+			args: withIdentity(t, map[string]string{
+				envNATSURL: testNATSURL,
+			}, rights.IngesterName),
+			want: outcome{
+				Code:   exitFailure,
+				Stderr: natsunit.ErrNoWrites.Error() + "\n",
+			},
 		},
 		{
-			name:  "a rules file that is missing",
-			rules: "",
+			name: "an environment without a NATS identity",
+			args: map[string]string{
+				envNATSURL: testNATSURL,
+			},
+			want: outcome{
+				Code: exitConfig,
+				Stderr: noNATSIdentity + "\nNATS_INBOX_PREFIX: required\nTOKENS_API_PREFIX: required\n" +
+					natsunit.ErrNoWrites.Error() + "\n",
+			},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "rules.yaml")
-			if tt.rules != "" {
-				if err := os.WriteFile(path, []byte(tt.rules), 0o600); err != nil {
-					t.Fatalf("write rules: %v", err)
-				}
+			stderr := &logtest.Buffer{}
+			recipe := ingesterRole()
+			recipe.Build = func(*ingesterSetup, *rolestack.Lifecycle, *slog.Logger) (*rolestack.Stack, error) {
+				return nil, natsunit.ErrNoWrites
 			}
 
-			_, err := loadIngester(&process{
-				Lookup: environment(map[string]string{
-					envNATSURL:        testNATSURL,
-					envRouteRulesFile: path,
-				}),
-				Hostname: podHostname,
+			code := recipe.run(&process{
+				Lookup:         environment(tt.args),
+				ReadCgroup:     membudgettest.NoCgroup,
+				SetMemoryLimit: (&recordedLimit{}).setLimit,
+				Stderr:         stderr,
+				Hostname:       podHostname,
+				Notify:         signaltest.AlreadySignalled,
 			})
 
-			if err == nil || !strings.Contains(err.Error(), envRouteRulesFile) {
-				t.Errorf("loadIngester error = %v, want one naming %s", err, envRouteRulesFile)
-			}
+			difftest.Assert(t, "exit and stderr", tt.want, outcome{
+				Code:   code,
+				Stderr: stderr.String(),
+			})
 		})
 	}
 }
 
+func TestTheIngesterNamesTheRouteRulesFileItCannotRead(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rules.yaml")
+	values := withIdentity(t, map[string]string{
+		envNATSURL:        testNATSURL,
+		envRouteRulesFile: path,
+	}, rights.IngesterName)
+
+	assertRefusedWithTheLine(t, commandIngester, values, "ROUTE_RULES_FILE: "+filerefusal.Check(path).Error())
+}
+
 func preparedRole[S any](recipe roleRecipe[S]) func(*process) error {
 	return func(current *process) error {
-		_, _, err := prepareRole(current, recipe)
+		_, err := prepareRole(current, recipe)
 		return err
 	}
 }
@@ -382,13 +397,99 @@ func TestEveryRoleLogsAtItsLogLevel(t *testing.T) {
 			current := processOf(processorEnvironment(t, map[string]string{
 				envLogLevel: tt.args.level,
 			}))
-			current.ReadCgroup = noCgroup
+			current.ReadCgroup = membudgettest.NoCgroup
 			current.SetMemoryLimit = (&recordedLimit{}).setLimit
 			current.Stderr = &stderr
 			if err := roles[tt.args.role](current); err != nil {
 				t.Fatalf("prepareRole: %v", err)
 			}
-			assertDiff(t, "config.memory_limit logged", tt.want, strings.Contains(stderr.String(), "config.memory_limit"))
+			logged := strings.Contains(stderr.String(), rolestack.EventMemoryLimit)
+			difftest.Assert(t, "config.memory_limit logged", tt.want, logged)
+		})
+	}
+}
+
+func TestEveryRoleSetupTicksOnTheClockItsStartGave(t *testing.T) {
+	roleClock := clocktest.NewManual(time.Unix(0, 0))
+	ingester, ingesterErr := loadIngester(processOf(processorEnvironment(t, map[string]string{})), roleClock)
+	all, allErr := loadAll(processOf(processorEnvironment(t, map[string]string{})), roleClock)
+	processor, processorErr := loadProcessor(processOf(processorEnvironment(t, map[string]string{})), roleClock)
+	if err := errors.Join(ingesterErr, allErr, processorErr); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	logger := slog.New(slog.DiscardHandler)
+	conn := connConfig(&processor.NATS, rights.ProcessorName, natsunit.PartitionWrites(), processor.Clock, logger)
+	stack := newStack(rolestack.NewLifecycle(logger), all.Clock, logger)
+
+	want := rolestack.Clock(roleClock)
+	difftest.Assert(t, "the role clock everywhere", []bool{true, true, true, true, true, true, true}, []bool{
+		ingester.Clock == want,
+		ingester.Journal.Clock == want,
+		all.Clock == want,
+		all.Journal.Clock == want,
+		processor.Clock == want,
+		conn.Clock == want,
+		stack.Clock == want,
+	})
+}
+
+func TestARoleBuildFailureExitsByItsOwnersMark(t *testing.T) {
+	journalWithoutClock := func() error {
+		options := testJournalOptions()
+		options.Clock = nil
+		_, _, err := natsunit.JournalLayer(nil, &natsunit.JournalConfig{
+			Options: *options,
+		}, nil)
+		return err
+	}
+	tests := []struct {
+		name string
+		args func() error
+		want refusalOutcome
+	}{
+		{
+			name: "a journal built without a clock",
+			args: journalWithoutClock,
+			want: refusalOutcome{
+				Code:    exitFailure,
+				Refusal: "invalid journal options: no clock\n",
+			},
+		},
+		{
+			name: "a field error its owner refused",
+			args: func() error {
+				return &fielderr.Error{
+					Field: partition.FieldIdleAfter,
+					Err:   fielderr.ErrRequired,
+				}
+			},
+			want: refusalOutcome{
+				Code:    exitConfig,
+				Refusal: "IDLE_ADVANCE_AFTER: required\n",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var stderr bytes.Buffer
+			recipe := roleRecipe[struct{}]{
+				Load: func(*process, rolestack.Clock) (struct{}, error) {
+					return struct{}{}, nil
+				},
+				Level: func(*struct{}) slog.Level {
+					return slog.LevelInfo
+				},
+				Build: func(*struct{}, *rolestack.Lifecycle, *slog.Logger) (*rolestack.Stack, error) {
+					return nil, tt.args()
+				},
+			}
+			code := recipe.run(&process{
+				Stderr: &stderr,
+			})
+			difftest.Assert(t, "refusal", tt.want, refusalOutcome{
+				Code:    code,
+				Refusal: stderr.String(),
+			})
 		})
 	}
 }

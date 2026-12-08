@@ -107,3 +107,9 @@ func withoutDeadline(failure error) error {
 		cause:   fmt.Errorf("%w: %s", errPublishTimeout, failure.Error()),
 	}
 }
+
+func SpanSource(opened func() *Journal) func() ingest.SpanJournal {
+	return func() ingest.SpanJournal {
+		return opened()
+	}
+}

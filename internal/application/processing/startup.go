@@ -5,6 +5,8 @@ import (
 	"errors"
 	"slices"
 	"time"
+
+	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 )
 
 var (
@@ -14,7 +16,6 @@ var (
 	ErrCheckpointRefused     = errors.New("checkpoint store refused to start the partition")
 	ErrCheckpointUnavailable = errors.New("checkpoint store unavailable")
 	ErrDiscardRefused        = errors.New("checkpoint discard refused")
-	ErrLeaseLost             = errors.New("partition lease lost")
 )
 
 type Staked struct {
@@ -52,7 +53,10 @@ func startupFailures() []startupFailure {
 		{target: ErrCheckpointRefused, blocksDiscard: true},
 		{target: ErrCheckpointUnavailable, blocksDiscard: true},
 		{target: ErrDiscardRefused, blocksDiscard: true},
-		{target: ErrLeaseLost, blocksDiscard: true},
+		{
+			target:        ownership.ErrLeaseLost,
+			blocksDiscard: true,
+		},
 		{target: context.Canceled, blocksDiscard: true},
 		{target: context.DeadlineExceeded, blocksDiscard: true},
 	}

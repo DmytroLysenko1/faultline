@@ -1,36 +1,25 @@
 package main
 
 import (
-	"context"
-	"net"
 	"net/http"
-	"strconv"
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
-	testStreamBytes   = 64 << 20
-	testDedupWindow   = 5 * time.Minute
 	testPublishBudget = 2 * time.Second
-	closeWithin       = 5 * time.Second
 	readyPath         = "/readyz"
 )
 
 func testTopology() natsjs.Topology {
-	return natsjs.Topology{
-		Partitions:           1,
-		Replicas:             1,
-		MaxBytesPerPartition: testStreamBytes,
-		DuplicateWindow:      testDedupWindow,
-		Compression:          natsjs.CompressionNone,
-		ConfigVersion:        natsjs.StreamConfigVersion,
-	}
+	return rightstest.Topology()
 }
 
 func testJournalOptions() *journal.Options {
@@ -42,38 +31,9 @@ func testJournalOptions() *journal.Options {
 	}
 }
 
-func dialTest(t *testing.T, urls ...string) *natsjs.Conn {
-	t.Helper()
-	conn, err := natsjs.Dial(t.Context(), natsSetup(t, rights.ProvisionerName, urls...).connOptions(nil))
-	if err != nil {
-		t.Fatalf("Dial: %v", err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), closeWithin)
-		defer cancel()
-		if err := conn.Close(ctx); err != nil {
-			t.Errorf("close: %v", err)
-		}
-	})
-	return conn
-}
-
 func ensureStreams(t *testing.T, urls ...string) {
 	t.Helper()
-	if err := dialTest(t, urls...).EnsureTopology(t.Context(), testTopology()); err != nil {
-		t.Fatalf("EnsureTopology: %v", err)
-	}
-}
-
-func publishingLayers(cfg *natsConfig, life *lifecycle, logs *logBuffer) []layer {
-	conn, conns := connLayer(cfg, rights.ProcessorName, life, testLogger(logs))
-	published, _ := journalLayer(conns, testJournalOptions(), life, testLogger(logs))
-	return []layer{conn, published}
-}
-
-func localAddress(t *testing.T) string {
-	t.Helper()
-	return net.JoinHostPort("127.0.0.1", strconv.Itoa(freePort(t)))
+	rightstest.EnsureStreams(t, urls...)
 }
 
 func statusOf(t *testing.T, address, path string) int {
@@ -90,4 +50,44 @@ func statusOf(t *testing.T, address, path string) int {
 		t.Errorf("close body: %v", err)
 	}
 	return response.StatusCode
+}
+
+func stackOf(tb testing.TB) func(*rolestack.Stack, error) *rolestack.Stack {
+	return func(role *rolestack.Stack, err error) *rolestack.Stack {
+		tb.Helper()
+		if err != nil {
+			tb.Fatalf("build stack: %v", err)
+		}
+		return role
+	}
+}
+
+func layerOf(tb testing.TB) func(rolestack.Layer, error) rolestack.Layer {
+	return func(layer rolestack.Layer, err error) rolestack.Layer {
+		tb.Helper()
+		if err != nil {
+			tb.Fatalf("layer: %v", err)
+		}
+		return layer
+	}
+}
+
+func journalsOf(tb testing.TB) func(rolestack.Layer, *natsunit.Journals, error) (rolestack.Layer, *natsunit.Journals) {
+	return func(layer rolestack.Layer, journals *natsunit.Journals, err error) (rolestack.Layer, *natsunit.Journals) {
+		tb.Helper()
+		if err != nil {
+			tb.Fatalf("journalLayer: %v", err)
+		}
+		return layer, journals
+	}
+}
+
+func connsOf(tb testing.TB) func(rolestack.Layer, *natsunit.Conns, error) (rolestack.Layer, *natsunit.Conns) {
+	return func(layer rolestack.Layer, conns *natsunit.Conns, err error) (rolestack.Layer, *natsunit.Conns) {
+		tb.Helper()
+		if err != nil {
+			tb.Fatalf("connLayer: %v", err)
+		}
+		return layer, conns
+	}
 }

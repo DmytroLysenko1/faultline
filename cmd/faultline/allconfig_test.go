@@ -2,26 +2,28 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"io"
-	"os"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/samber/lo"
 
-	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules/routerulestest"
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
 )
 
 const (
-	lagReportsAtMost     = 10
-	watermarkFarBehind   = 24 * time.Hour
 	belowWorstResponse   = "1MiB"
 	pairingAboveTomb     = "2s"
 	tombstoneBelowPair   = "1s"
@@ -29,10 +31,9 @@ const (
 	oldJournalBytes      = "256MiB"
 	oldJournalBatches    = "100"
 	removedJournalBytes  = "JOURNAL_MAX_BYTES: removed, use FEED_MAX_BYTES"
-	removedJournalBatchs = "JOURNAL_MAX_BATCHES: removed"
+	removedJournalBatchs = "JOURNAL_MAX_BATCHES: removed, the feed is bounded by FEED_MAX_BYTES alone"
 	oldWriteProbe        = "warn"
 	removedWriteProbe    = "NATS_WRITE_PROBE: removed, the write probe always enforces"
-	sameAsOTLP           = "SELF_TRACING_ENDPOINT: "
 )
 
 func roleConfigRows() []struct {
@@ -51,21 +52,14 @@ func roleConfigRows() []struct {
 				envPairingTTL:   pairingAboveTomb,
 				envTombstoneTTL: tombstoneBelowPair,
 			},
-			want: envTombstoneTTL + ": ",
+			want: "TOMBSTONE_TTL: 1s must not be below PAIRING_TTL (2s)",
 		},
 		{
 			name: "an api response budget below the worst response",
 			args: map[string]string{
 				envAPIResponseBudget: belowWorstResponse,
 			},
-			want: envAPIResponseBudget + ": ",
-		},
-		{
-			name: "self-tracing to its own otlp port",
-			args: map[string]string{
-				envSelfTracing: defaultOTLPAddr,
-			},
-			want: sameAsOTLP,
+			want: "API_RESPONSE_BUDGET: 1048576 must not be below the worst response at the graph limits (257762560)",
 		},
 		{
 			name: "the old journal byte limit points to the feed",
@@ -102,23 +96,12 @@ func TestTheAllCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 			args: map[string]string{
 				envPublishTimeout: "abc",
 			},
-			want: envPublishTimeout + ": ",
-		},
-		{
-			name: "a tenant the records cannot carry",
-			args: map[string]string{
-				envTenant: brokenTenant,
-			},
-			want: envTenant + ": ",
+			want: `PUBLISH_TIMEOUT: invalid duration "abc", want e.g. 10s`,
 		},
 	}...)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			values := processorEnvironment(t, tt.args)
-			if _, err := loadAll(processOf(values)); err == nil {
-				t.Fatalf("loadAll accepted the config, want an error containing %q", tt.want)
-			}
-			assertRefused(t, commandAll, values, tt.want)
+			assertRefusedWithTheLine(t, commandAll, processorEnvironment(t, tt.args), tt.want)
 		})
 	}
 }
@@ -126,11 +109,7 @@ func TestTheAllCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 func TestTheProcessorRefusesTheGraphAndSharedChecksWithCodeTwo(t *testing.T) {
 	for _, tt := range roleConfigRows() {
 		t.Run(tt.name, func(t *testing.T) {
-			values := processorEnvironment(t, tt.args)
-			if _, err := loadProcessor(processOf(values)); err == nil {
-				t.Fatalf("loadProcessor accepted the config, want an error containing %q", tt.want)
-			}
-			assertRefused(t, commandProcessor, values, tt.want)
+			assertRefusedWithTheLine(t, commandProcessor, processorEnvironment(t, tt.args), tt.want)
 		})
 	}
 }
@@ -141,13 +120,6 @@ func TestTheIngesterRefusesTheSharedChecksWithCodeTwo(t *testing.T) {
 		args map[string]string
 		want string
 	}{
-		{
-			name: "self-tracing to its own otlp port",
-			args: map[string]string{
-				envSelfTracing: defaultOTLPAddr,
-			},
-			want: sameAsOTLP,
-		},
 		{
 			name: "the old journal byte limit points to the feed",
 			args: map[string]string{
@@ -172,31 +144,99 @@ func TestTheIngesterRefusesTheSharedChecksWithCodeTwo(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tt.args[envNATSURL] = testNATSURL
-			if _, err := loadIngester(processOf(tt.args)); err == nil {
-				t.Fatalf("loadIngester accepted the config, want an error containing %q", tt.want)
-			}
-			assertRefused(t, commandIngester, tt.args, tt.want)
+			assertRefusedWithTheLine(t, commandIngester, processorEnvironment(t, tt.args), tt.want)
 		})
 	}
 }
 
-func assertRefused(t *testing.T, command string, values map[string]string, want string) {
+func builtRole[S any](values map[string]string, recipe roleRecipe[S]) error {
+	current := processOf(values)
+	current.Stderr = io.Discard
+	current.ReadCgroup = membudgettest.NoCgroup
+	current.SetMemoryLimit = (&recordedLimit{}).setLimit
+	_, err := prepareRole(current, recipe)
+	return err
+}
+
+func assertRefusedWithTheLine(t *testing.T, command string, values map[string]string, want string) {
+	t.Helper()
+	assertRefusedWithTheLines(t, command, values, []string{want})
+}
+
+func assertRefusedWithTheLines(t *testing.T, command string, values map[string]string, want []string) {
 	t.Helper()
 	var stderr bytes.Buffer
-	code := realMain(&process{
+	code := realMain(refusalProcess(t, command, values, &stderr))
+	difftest.Assert(t, "refusal", refusalOutcome{
+		Code:    exitConfig,
+		Refusal: strings.Join(want, "\n") + "\n",
+	}, refusalOutcome{
+		Code:    code,
+		Refusal: stderr.String(),
+	})
+}
+
+func refusalProcess(t *testing.T, command string, values map[string]string, stderr io.Writer) *process {
+	t.Helper()
+	passed, pass := context.WithCancel(t.Context())
+	t.Cleanup(pass)
+	watch := &pastRefusalWatch{
+		Out:  stderr,
+		Pass: pass,
+	}
+	return &process{
 		Args: []string{
 			command,
 		},
 		Lookup:         environment(values),
-		ReadCgroup:     func() ([]byte, error) { return nil, os.ErrNotExist },
+		ReadCgroup:     membudgettest.NoCgroup,
 		SetMemoryLimit: (&recordedLimit{}).setLimit,
-		Stderr:         &stderr,
+		Stderr:         watch,
 		Hostname:       podHostname,
-	})
-	assertDiff(t, "code", exitConfig, code)
-	if !strings.Contains(stderr.String(), want) {
-		t.Errorf("stderr = %q, want it to contain %q", stderr.String(), want)
+		Notify: func(parent context.Context) (context.Context, context.CancelFunc) {
+			return stopWhenPassed(parent, passed)
+		},
+	}
+}
+
+type pastRefusalWatch struct {
+	Out  io.Writer
+	Pass context.CancelFunc
+}
+
+func (w *pastRefusalWatch) Write(line []byte) (int, error) {
+	if passesTheRefusals(line) {
+		w.Pass()
+	}
+	return w.Out.Write(line)
+}
+
+func passesTheRefusals(line []byte) bool {
+	if bytes.Contains(line, []byte(`"msg":"`+natsunit.EventUnreachable+`"`)) {
+		return true
+	}
+	return bytes.Contains(line, []byte(`"msg":"`+rolestack.EventState+`"`)) &&
+		slices.ContainsFunc(statesPastTheRefusals(), func(state rolestack.State) bool {
+			return bytes.Contains(line, []byte(`"state":"`+string(state)+`"`))
+		})
+}
+
+func statesPastTheRefusals() []rolestack.State {
+	return []rolestack.State{
+		rolestack.StateWaitingStreams,
+		rolestack.StateWaitingLease,
+		rolestack.StateWaitingTokens,
+		rolestack.StateRestoring,
+		rolestack.StateServing,
+	}
+}
+
+func stopWhenPassed(parent, passed context.Context) (context.Context, context.CancelFunc) {
+	stopped, stop := context.WithCancel(parent)
+	unwatch := context.AfterFunc(passed, stop)
+	return stopped, func() {
+		unwatch()
+		stop()
 	}
 }
 
@@ -207,54 +247,15 @@ func assertAllRefusedBeforeItsStack(t *testing.T, current process) {
 	}
 	current.SetMemoryLimit = (&recordedLimit{}).setLimit
 	current.Stderr = io.Discard
-	if _, _, err := prepareRole(&current, allRole()); err == nil {
+	if _, err := prepareRole(&current, allRole()); err == nil {
 		t.Fatalf("all accepted its config and memory budget, realMain would start its stack and dial NATS")
 	}
-}
-
-func TestTheAllLagThresholdFollowsTheIdleAdvance(t *testing.T) {
-	tests := []struct {
-		name string
-		idle string
-		want time.Duration
-	}{
-		{"the defaults", "", defaultLagSeconds * time.Second},
-		{"a longer idle advance", "5m", (defaultLagSeconds - 35 + 300) * time.Second},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			values := processorEnvironment(t, nil)
-			if tt.idle != "" {
-				values[envIdleAdvanceAfter] = tt.idle
-			}
-			run := buildAll(t, values)
-			stats := run.layer(t, layerStats).unit.(*statsUnit)
-			assertDiff(t, "lag threshold seconds", tt.want.Seconds(), raisedLagThreshold(stats.alerts))
-		})
-	}
-}
-
-func raisedLagThreshold(alerts *selfalert.Evaluator) float64 {
-	now := time.Now()
-	sample := selfalert.Sample{
-		Now:            now,
-		Watermark:      now.Add(-watermarkFarBehind),
-		WatermarkKnown: true,
-	}
-	for range lagReportsAtMost {
-		for _, moved := range alerts.Evaluate(&sample) {
-			if moved.Event == selfalert.WatermarkLagHigh {
-				return moved.Reading.Threshold
-			}
-		}
-	}
-	return 0
 }
 
 func TestAllNamesOperationsWithItsRouteRules(t *testing.T) {
 	cluster := provisionedNATS(t)
 	values := allEnvironment(t, cluster.URLs())
-	values[envRouteRulesFile] = writeRules(t, catalogRules)
+	values[envRouteRulesFile] = routerulestest.Write(t, routerulestest.Catalog)
 	run := startAll(t, values)
 
 	response, err := run.exporter(t).Export(t.Context(), routedRequest())
@@ -262,11 +263,11 @@ func TestAllNamesOperationsWithItsRouteRules(t *testing.T) {
 		t.Fatalf("Export: %v", err)
 	}
 
-	assertDiff(t, "rejected spans", int64(0), response.PartialSuccess().RejectedSpans())
+	difftest.Assert(t, "rejected spans", int64(0), response.PartialSuccess().RejectedSpans())
 	got := streamOperations(t, cluster.URLs()[0], run.setup.Journal.Topology)
-	assertDiff(t, "operations in the stream the graph reads", []string{routedTemplate}, got)
-	run.sig.send()
-	assertCode(t, <-run.done, exitOK, run.logs)
+	difftest.Assert(t, "operations in the stream the graph reads", []string{routedTemplate}, got)
+	run.sig.Send()
+	rolestacktest.AssertCode(t, <-run.done, rolestack.ExitOK, run.logs)
 }
 
 func streamOperations(t *testing.T, url string, streams natsjs.Topology) []string {
@@ -299,7 +300,9 @@ func recordOperations(t *testing.T, data []byte, partition uint16) []string {
 	if err != nil {
 		t.Fatalf("Decode: %v", err)
 	}
-	return lo.Map(spans, func(stored span.Span, _ int) string { return stored.Operation.Name })
+	return lo.Map(spans, func(stored span.Span, _ int) string {
+		return stored.Operation.Name
+	})
 }
 
 func TestAllServesOnOneNATSConnection(t *testing.T) {
@@ -311,30 +314,28 @@ func TestAllServesOnOneNATSConnection(t *testing.T) {
 		t.Fatalf("Connz: %v", err)
 	}
 
-	run.sig.send()
-	assertCode(t, <-run.done, exitOK, run.logs)
+	run.sig.Send()
+	rolestacktest.AssertCode(t, <-run.done, rolestack.ExitOK, run.logs)
 	instance := run.setup.NATS.Instance
 	want := []string{
 		instance + "-control",
 		instance + "-feed",
 		instance + "-publish",
 	}
-	names := lo.Map(connections.Conns, func(open *server.ConnInfo, _ int) string { return open.Name })
+	names := lo.Map(connections.Conns, func(open *server.ConnInfo, _ int) string {
+		return open.Name
+	})
 	got := slices.Sorted(slices.Values(names))
-	assertDiff(t, "client connections to NATS while serving, one natsjs connection", want, got)
+	difftest.Assert(t, "client connections to NATS while serving, one natsjs connection", want, got)
 }
 
 func TestAPairingTTLAboveTheAllTombstoneDefaultIsRefusedOnlyByAll(t *testing.T) {
 	values := processorEnvironment(t, map[string]string{
 		envPairingTTL: "20s",
 	})
-	want := "TOMBSTONE_TTL: 15s must not be below PAIRING_TTL (20s)"
 
-	_, allErr := loadAll(processOf(values))
-	if allErr == nil || !strings.Contains(allErr.Error(), want) {
-		t.Fatalf("loadAll: %v, want %q", allErr, want)
-	}
-	if _, err := loadProcessor(processOf(values)); err != nil {
+	assertRefusedWithTheLine(t, commandAll, values, "TOMBSTONE_TTL: 15s must not be below PAIRING_TTL (20s)")
+	if err := builtRole(values, processorRole()); err != nil {
 		t.Errorf("the processor refused PAIRING_TTL 20s under its own TOMBSTONE_TTL default: %v", err)
 	}
 }

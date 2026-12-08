@@ -3,6 +3,8 @@ package record
 import (
 	"errors"
 	"time"
+
+	"github.com/DmytroLysenko1/faultline/pkg/dnslabel"
 )
 
 type Kind uint8
@@ -16,7 +18,7 @@ const (
 	Version         uint8 = 1
 	HeaderBytes           = 32
 	MaxRecordBytes        = 6 << 20
-	MaxTenantBytes        = 63
+	MaxTenantBytes        = dnslabel.MaxBytes
 	MsgIDLength           = 32
 	HeartbeatTenant       = "heartbeat"
 	pooledBufferMax       = 1 << 20

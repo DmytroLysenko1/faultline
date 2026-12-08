@@ -17,6 +17,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 )
 
@@ -326,7 +327,7 @@ func TestALateCASOfAnEarlierHolderMeetsTheStakeOfTheNextOne(t *testing.T) {
 	next := w.laterHolder(t)
 	held.Release()
 
-	if err := w.ended(t); !errors.Is(err, processing.ErrLeaseLost) {
+	if err := w.ended(t); !errors.Is(err, ownership.ErrLeaseLost) {
 		t.Fatalf("Err() = %v, want the lease lost", err)
 	}
 	if answer := waitAnswered(t, held); !bytes.Contains(answer, []byte(wrongLastSequence)) {
@@ -737,7 +738,7 @@ func TestALaterEpochFoundWhileTheListIsSettledAtTheStopEndsTheStore(t *testing.T
 
 	idle.leave(t.Context(), t.Context())
 
-	if err := w.store.Err(); !errors.Is(err, processing.ErrLeaseLost) {
+	if err := w.store.Err(); !errors.Is(err, ownership.ErrLeaseLost) {
 		t.Errorf("Err() = %v, want the lease lost", err)
 	}
 	if stats := w.store.Stats(); stats.LeftAtStop != 0 {

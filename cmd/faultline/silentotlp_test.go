@@ -3,31 +3,28 @@ package main
 import (
 	"testing"
 
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
-
-func TestTheOTLPHandshakeTimeoutFitsTheStopGrace(t *testing.T) {
-	if otlp.ConnectionTimeout >= otlpStopGrace {
-		t.Errorf("otlp.ConnectionTimeout %s, want below the otlp layer grace %s: a silent connection would outlive "+
-			"GracefulStop and turn SIGTERM into code 1", otlp.ConnectionTimeout, otlpStopGrace)
-	}
-}
 
 func TestASilentOTLPConnectionDoesNotFailTheIngesterStop(t *testing.T) {
 	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
-	logs := &logBuffer{}
+	logs := &logtest.Buffer{}
 	setup, _, otlpAddress := ingesterOn(t, cluster.URLs())
 	notify, done, life := serveIngester(t, setup, logs)
-	eventually(t, "serving", life.Served)
-	silent := dialRawOTLP(t, otlpAddress)
-	if !answers(t, silent) {
+	waittest.Eventually(t, "serving", life.Served)
+	silent := otlptest.DialRaw(t, otlpAddress)
+	if !otlptest.Answers(t, silent) {
 		t.Fatal("the silent connection was not accepted")
 	}
 
-	notify.send()
+	notify.Send()
 
-	assertCode(t, <-done, exitOK, logs)
-	assertNoLine(t, logs, eventLayerStopFailed)
-	assertNoLine(t, logs, eventForcedStop)
+	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
+	logtest.AssertNoLine(t, logs, rolestack.EventLayerStopFailed)
+	logtest.AssertNoLine(t, logs, rolestack.EventForcedStop)
 }

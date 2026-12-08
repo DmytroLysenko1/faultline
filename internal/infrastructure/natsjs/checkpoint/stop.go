@@ -86,10 +86,9 @@ func (u *uploader) controlWithin(
 
 func (u *uploader) uploadWithin(
 	ctx context.Context,
-	own time.Duration,
 	call func(ctx context.Context) error,
 ) error {
-	return u.within(ctx, own, edgeUpload, call)
+	return u.within(ctx, sweepCallBudget, edgeUpload, call)
 }
 
 func (u *uploader) within(

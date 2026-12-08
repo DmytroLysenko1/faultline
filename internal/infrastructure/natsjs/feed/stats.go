@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 )
 
 type StopReason uint32
@@ -53,7 +54,7 @@ var stopRules = []stopRule{
 		reason: StopClosed,
 	},
 	{
-		target: processing.ErrLeaseLost,
+		target: ownership.ErrLeaseLost,
 		reason: StopLeaseLost,
 	},
 	{

@@ -7,6 +7,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
 
 func TestParseInboxPrefix(t *testing.T) {
@@ -53,6 +54,9 @@ func TestParseInboxPrefix(t *testing.T) {
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("ParseInboxPrefix = %v, want %v", err, tt.wantErr)
+			}
+			if errors.Is(err, fielderr.ErrConfig) != (tt.wantErr != nil) {
+				t.Errorf("ParseInboxPrefix = %v, want a config refusal exactly when the prefix is refused", err)
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("prefix (-want +got):\n%s", diff)

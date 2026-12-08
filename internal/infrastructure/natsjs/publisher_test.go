@@ -13,6 +13,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 )
 
@@ -191,12 +192,12 @@ func sealTheStream(t *testing.T, cluster *natsjstest.Cluster, conn *natsjs.Conn,
 
 func publishAfterClose(t *testing.T, cluster *natsjstest.Cluster, _ *natsjs.Conn, topology natsjs.Topology) error {
 	t.Helper()
-	conn, err := natsjs.Dial(t.Context(), optionsFor(cluster.URLs()))
+	conn, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, optionsFor(t, cluster.URLs())))
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
 	publisher := publisherOf(t, conn, topology)
-	closeConn(t, conn)
+	natsunittest.Close(t, conn)
 	_, err = publishOnce(t, publisher, firstPartition, make([]byte, smallRecordBytes), msgID(1))
 	return err
 }

@@ -7,9 +7,11 @@ import (
 	"net"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 
 	"github.com/google/go-cmp/cmp"
 	"google.golang.org/grpc"
@@ -36,6 +38,7 @@ const (
 	grantedTokenID      = "grantedid001"
 	admissionRefusals   = 1000
 	otherTokensForSlots = 10
+	clientDeadline      = 30 * time.Second
 )
 
 var errAcceptorFailed = errors.New("acceptor failed")
@@ -188,6 +191,7 @@ func TestEveryAdmissionRejectionIsResourceExhaustedWithRetryInfo(t *testing.T) {
 
 type slotProbe struct {
 	gate    *admission.Gate
+	entered chan struct{}
 	lock    sync.Mutex
 	insides []int
 }
@@ -210,7 +214,7 @@ func (p *slotProbe) seen() []int {
 type releaseCase struct {
 	name     string
 	acceptor func(probe *slotProbe) acceptorFunc
-	call     func(t *testing.T, h harness) codes.Code
+	call     func(t *testing.T, h harness, probe *slotProbe) codes.Code
 	want     releaseOutcome
 }
 
@@ -230,26 +234,41 @@ func recordingThen(answer func(ctx context.Context) (ingest.AcceptResult, error)
 	}
 }
 
-func exportOne(t *testing.T, h harness) codes.Code {
+func enteringThenWaiting(probe *slotProbe) acceptorFunc {
+	return func(ctx context.Context, _ ingest.AcceptCommand) (ingest.AcceptResult, error) {
+		probe.record()
+		close(probe.entered)
+		<-ctx.Done()
+		return ingest.AcceptResult{}, fmt.Errorf("append: %w", ctx.Err())
+	}
+}
+
+func exportOne(t *testing.T, h harness, _ *slotProbe) codes.Code {
 	t.Helper()
 	_, err := h.Client.Export(t.Context(), requestOf(1))
 	return status.Code(err)
 }
 
-func exportMalformed(t *testing.T, h harness) codes.Code {
+func exportMalformed(t *testing.T, h harness, _ *slotProbe) codes.Code {
 	t.Helper()
 	return status.Code(sendRaw(t.Context(), h.Conn, append(malformed(), 0xff)))
 }
 
-func exportThenCancel(t *testing.T, h harness) codes.Code {
+func exportCanceledOnceEntered(t *testing.T, h harness, probe *slotProbe) codes.Code {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		cancel()
-	}()
+	var canceling sync.WaitGroup
+	canceling.Go(func() {
+		select {
+		case <-probe.entered:
+			cancel()
+		case <-ctx.Done():
+		}
+	})
 	_, err := h.Client.Export(ctx, requestOf(1))
+	cancel()
+	canceling.Wait()
 	return status.Code(err)
 }
 
@@ -289,14 +308,22 @@ func releaseCases() []releaseCase {
 			},
 		},
 		{
-			name: "the client cancels",
-			acceptor: recordingThen(func(ctx context.Context) (ingest.AcceptResult, error) {
-				<-ctx.Done()
-				return ingest.AcceptResult{}, fmt.Errorf("append: %w", ctx.Err())
-			}),
-			call: exportThenCancel,
+			name:     "the client cancels inside the export",
+			acceptor: enteringThenWaiting,
+			call:     exportCanceledOnceEntered,
 			want: releaseOutcome{
 				Code:         codes.Canceled,
+				InsideExport: []int{1},
+			},
+		},
+		{
+			name: "the acceptor's deadline passes",
+			acceptor: recordingThen(func(context.Context) (ingest.AcceptResult, error) {
+				return ingest.AcceptResult{}, fmt.Errorf("append: %w", context.DeadlineExceeded)
+			}),
+			call: exportOne,
+			want: releaseOutcome{
+				Code:         codes.DeadlineExceeded,
 				InsideExport: []int{1},
 			},
 		},
@@ -318,7 +345,8 @@ func TestEveryAdmittedRPCReleasesItsSlot(t *testing.T) {
 	for _, tt := range releaseCases() {
 		t.Run(tt.name, func(t *testing.T) {
 			probe := &slotProbe{
-				gate: frozenGate(t, otlp.MaxRequestsPerSecond),
+				gate:    frozenGate(t, otlp.MaxRequestsPerSecond),
+				entered: make(chan struct{}),
 			}
 			h := startWith(t, setup{
 				acceptor:      tt.acceptor(probe),
@@ -326,8 +354,8 @@ func TestEveryAdmittedRPCReleasesItsSlot(t *testing.T) {
 				gate:          probe.gate,
 				credentials:   tokenCredentials(),
 			})
-			code := tt.call(t, h)
-			stats := settledStats(probe.gate)
+			code := tt.call(t, h, probe)
+			stats := settledStats(t, probe.gate)
 			got := releaseOutcome{
 				Code:         code,
 				InsideExport: probe.seen(),
@@ -343,15 +371,49 @@ func TestEveryAdmittedRPCReleasesItsSlot(t *testing.T) {
 	}
 }
 
-func settledStats(gate *admission.Gate) admission.Stats {
-	deadline := time.Now().Add(releaseWait)
-	for {
-		stats := gate.Admission.Stats()
-		if stats.InUse == 0 || time.Now().After(deadline) {
-			return stats
+func TestAClientDeadlinePassingInsideTheExportReleasesTheSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		probe := &slotProbe{
+			gate:    frozenGate(t, otlp.MaxRequestsPerSecond),
+			entered: make(chan struct{}),
 		}
-		time.Sleep(releasePoll)
-	}
+		h := startWith(t, setup{
+			acceptor:      enteringThenWaiting(probe),
+			authenticator: otlptest.Admitting(),
+			gate:          probe.gate,
+			credentials:   tokenCredentials(),
+		})
+		ctx, cancel := context.WithTimeout(t.Context(), clientDeadline)
+		defer cancel()
+
+		_, err := h.Client.Export(ctx, requestOf(1))
+
+		stats := settledStats(t, probe.gate)
+		got := releaseOutcome{
+			Code:         status.Code(err),
+			InsideExport: probe.seen(),
+			After:        stats.InUse,
+			Admitted:     stats.Admitted,
+		}
+		want := releaseOutcome{
+			Code:         codes.DeadlineExceeded,
+			InsideExport: []int{1},
+			Admitted:     1,
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("mismatch (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func settledStats(tb testing.TB, gate *admission.Gate) admission.Stats {
+	tb.Helper()
+	var stats admission.Stats
+	waittest.EventuallyEvery(tb, "an empty admission gate", releaseWait, releasePoll, func() bool {
+		stats = gate.Admission.Stats()
+		return stats.InUse == 0
+	})
+	return stats
 }
 
 type markRecorder struct {
@@ -620,7 +682,7 @@ func TestAdmissionRejectionsWriteOneWarnPerReasonPerInterval(t *testing.T) {
 		admissionWarn("slots", string(otherToken(0)), 1, admissionRefusals-1),
 		admissionWarn("rate", "", 0, admissionRefusals-1),
 	}
-	if diff := cmp.Diff(want, withoutTime(h.Logs.Events(t, eventAdmission))); diff != "" {
+	if diff := cmp.Diff(want, withoutTime(h.Logs.All(t, eventAdmission))); diff != "" {
 		t.Errorf("admission warnings (-want +got):\n%s", diff)
 	}
 }

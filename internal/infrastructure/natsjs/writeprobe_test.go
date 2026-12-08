@@ -14,6 +14,9 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
@@ -31,13 +34,12 @@ const (
 	unscopedMove     = "$JS.API.ACCOUNT.STREAM.MOVE.zz-probe." + guardedStream
 	unscopedCancel   = "$JS.API.ACCOUNT.STREAM.CANCEL_MOVE.zz-probe." + guardedStream
 	answeredResponse = "fine"
-	userInfoSubject  = "$SYS.REQ.USER.INFO"
 )
 
 type prober struct {
 	cluster *natsjstest.Cluster
 	link    *natsjs.Link
-	logs    *lockedBuffer
+	logs    *logtest.Buffer
 	admin   *nats.Conn
 }
 
@@ -60,17 +62,17 @@ func startProber(t *testing.T, nodes int, denied ...string) *prober {
 			},
 		}
 	})
-	logs := &lockedBuffer{}
-	options := optionsFor(userURLs(cluster, proberUser, proberPassword))
-	options.Logger = slog.New(slog.NewJSONHandler(logs, nil))
+	logs := &logtest.Buffer{}
+	options := optionsFor(t, userURLs(cluster, proberUser, proberPassword))
 	admin, err := nats.Connect(strings.Join(userURLs(cluster, permittedUser, permittedPassword), ","))
 	if err != nil {
 		t.Fatalf("connect admin: %v", err)
 	}
 	t.Cleanup(admin.Close)
+	logger := slog.New(slog.NewJSONHandler(logs, nil))
 	return &prober{
 		cluster: cluster,
-		link:    dialURLsWith(t, options).Publish,
+		link:    natsunittest.DialSettings(t, natsjs.UnvalidatedSettings(*options).WithLogger(logger)).Publish,
 		logs:    logs,
 		admin:   admin,
 	}
@@ -262,7 +264,7 @@ func TestAnUnreadableScopeIsAnUnresolvedRun(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p := startProber(t, threeNodes, userInfoSubject)
+			p := startProber(t, threeNodes, natsjs.UserInfoSubject)
 			link := p.linkAnswering(t, tt.userInfo)
 			budget, stop := context.WithTimeout(t.Context(), silentBudget)
 			defer stop()
@@ -287,13 +289,13 @@ func (p *prober) linkAnswering(t *testing.T, userInfo []byte) *natsjs.Link {
 	}
 	proxy := natsjstest.StartProxy(t, p.cluster.URLs()[0])
 	proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
-		if f.Subject == userInfoSubject {
+		if f.Subject == natsjs.UserInfoSubject {
 			return natsjstest.Answer(userInfo)
 		}
 		return natsjstest.Forward()
 	})
 	url := strings.Replace(proxy.URL(), "://", "://"+proberUser+":"+proberPassword+"@", 1)
-	return dialURLsWith(t, optionsFor([]string{url})).Publish
+	return natsunittest.DialSettings(t, natsjs.UnvalidatedSettings(*optionsFor(t, []string{url}))).Publish
 }
 
 func deniedGuard(_ natsjs.ProbeScope) []natsjs.ProbeTarget {
@@ -309,7 +311,7 @@ func TestExpectedViolationsAreNotLoggedOrCounted(t *testing.T) {
 		t.Fatalf("ProbeWriteDenied: %v", err)
 	}
 	assertDiff(t, "async errors after the probe", uint64(0), p.link.AsyncErrors.Load())
-	assertDiff(t, "nats.error lines after the probe", 0, p.logs.count(t, "nats.error"))
+	assertDiff(t, "nats.error lines after the probe", 0, len(p.logs.All(t, "nats.error")))
 
 	if err := p.link.NATS.Publish(foreignDenied, nil); err != nil {
 		t.Fatalf("publish: %v", err)
@@ -317,8 +319,8 @@ func TestExpectedViolationsAreNotLoggedOrCounted(t *testing.T) {
 	if err := p.link.NATS.Flush(); err != nil {
 		t.Fatalf("flush: %v", err)
 	}
-	eventually(t, "a foreign violation counted and logged", func() bool {
-		return p.link.AsyncErrors.Load() == 1 && p.logs.count(t, "nats.error") == 1
+	waittest.Eventually(t, "a foreign violation counted and logged", func() bool {
+		return p.link.AsyncErrors.Load() == 1 && len(p.logs.All(t, "nats.error")) == 1
 	})
 }
 

@@ -1,0 +1,385 @@
+package natsunit
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+	"github.com/samber/lo"
+	"go.uber.org/goleak"
+
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+)
+
+const (
+	testInstance   = "natsunit-test"
+	linksPerConn   = 3
+	stopRaceRounds = 200
+	connectWithin  = time.Second
+)
+
+func TestMain(m *testing.M) {
+	goleak.VerifyTestMain(m)
+}
+
+func dialTest(t *testing.T, url string) *natsjs.Conn {
+	t.Helper()
+	return natsunittest.Dial(t, &natsjs.ConnOptions{
+		URLs:           []string{url},
+		CredsFile:      natsjstest.WriteCreds(t),
+		Name:           testInstance,
+		ConnectTimeout: connectWithin,
+		Clock:          clock.System{},
+	})
+}
+
+func closedLinks(closedRole int) *natsjs.Conn {
+	channels := []chan struct{}{make(chan struct{}), make(chan struct{}), make(chan struct{})}
+	links := make([]*natsjs.Link, len(channels))
+	for index := range channels {
+		links[index] = &natsjs.Link{
+			NATS:   &nats.Conn{},
+			Closed: channels[index],
+		}
+	}
+	if closedRole >= 0 {
+		close(channels[closedRole])
+	}
+	return &natsjs.Conn{
+		Publish: links[0],
+		Feed:    links[1],
+		Control: links[2],
+	}
+}
+
+func TestAnyLinkClosedOutsideItsStopIsAnExit(t *testing.T) {
+	for role := range linksPerConn {
+		conn := closedLinks(role)
+		watched := &Conns{
+			conn:     conn,
+			stopping: make(chan struct{}),
+		}
+
+		err := watched.watch()
+
+		if !errors.Is(err, errConnectionClosed) {
+			t.Errorf("link %d closed: watch = %v, want errConnectionClosed", role, err)
+		}
+	}
+}
+
+func TestALinkClosedByItsStopIsNoExit(t *testing.T) {
+	for range stopRaceRounds {
+		conn := closedLinks(0)
+		watched := &Conns{
+			conn:     conn,
+			stopping: make(chan struct{}),
+		}
+		close(watched.stopping)
+
+		if err := watched.watch(); err != nil {
+			t.Fatalf("watch with stopping and a closed link both ready = %v, want nil", err)
+		}
+	}
+}
+
+func TestTheStopSeesALinkThatClosedBeforeIt(t *testing.T) {
+	url := natsjstest.StartWithoutJetStream(t)
+	conn := dialTest(t, url)
+	stopped := &Conns{
+		conn: conn,
+	}
+	before := stopped.closedBefore()
+
+	conn.Feed.NATS.Close()
+
+	after := stopped.closedBefore()
+	difftest.Assert(t, "no link closed, then the feed", []bool{true, true}, []bool{before == nil, after == conn.Feed})
+}
+
+func TestOnlyOneSideReportsAClosedConnection(t *testing.T) {
+	tests := []struct {
+		name string
+		args bool
+	}{
+		{
+			name: "the watcher sees it first, the stop stays clean",
+		},
+		{
+			name: "the stop sees it first, the watcher stays quiet",
+			args: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			url := natsjstest.StartWithoutJetStream(t)
+			watched := &Conns{
+				conn:     dialTest(t, url),
+				stopping: make(chan struct{}),
+			}
+			watched.conn.Feed.NATS.Close()
+			stopFirst := []error{}
+			if tt.args {
+				stopFirst = append(stopFirst, closedOrNil(watched.claimClosedBefore()))
+				close(watched.stopping)
+			}
+
+			watchErr := watched.watch()
+			claimed := closedOrNil(watched.claimClosedBefore())
+
+			reported := lo.Filter(append(stopFirst, watchErr, claimed), func(err error, _ int) bool {
+				return err != nil
+			})
+			difftest.Assert(t, "reports of one close", 1, len(reported))
+		})
+	}
+}
+
+func closedOrNil(link *natsjs.Link) error {
+	if link == nil {
+		return nil
+	}
+	return closedCause(link)
+}
+
+func TestTheStopReportsTheCauseOfALinkClosedBeforeIt(t *testing.T) {
+	url := natsjstest.StartWithoutJetStream(t)
+	stopped := &Conns{
+		conn:        dialTest(t, url),
+		stopping:    make(chan struct{}),
+		cancelProbe: func() {},
+		sup:         rolestacktest.Idle(),
+	}
+	stopped.conn.Feed.NATS.Close()
+
+	err := stopped.Stop(t.Context())
+
+	if !errors.Is(err, errConnectionClosed) || !strings.Contains(err.Error(), testInstance+"-feed") {
+		t.Errorf("stop = %v, want the closed feed link named", err)
+	}
+}
+func TestASeveredConnectionWaitsForItsStopInsteadOfExiting(t *testing.T) {
+	url := natsjstest.StartWithoutJetStream(t)
+	severed := &Conns{
+		conn:     dialTest(t, url),
+		stopping: make(chan struct{}),
+	}
+	watched := make(chan error, 1)
+	go func() {
+		watched <- severed.watch()
+	}()
+
+	if err := severed.Sever(t.Context()); err != nil {
+		t.Fatalf("sever: %v", err)
+	}
+	select {
+	case err := <-watched:
+		t.Fatalf("the watch exited with %v before the stop, want it waiting", err)
+	case <-time.After(rolestacktest.SettleTime * 10):
+	}
+	close(severed.stopping)
+	if err := <-watched; err != nil {
+		t.Errorf("watch after the stop = %v, want nil", err)
+	}
+	if closed := severed.claimClosedBefore(); closed != nil {
+		t.Errorf("the stop claims a close the sever already owns: %s", closed.NATS.Opts.Name)
+	}
+}
+
+func TestALinkClosedBeforeTheSeverIsReportedOnceByTheWatch(t *testing.T) {
+	url := natsjstest.StartWithoutJetStream(t)
+	severed := &Conns{
+		conn:     dialTest(t, url),
+		stopping: make(chan struct{}),
+	}
+	severed.conn.Feed.NATS.Close()
+	watched := severed.watch()
+
+	if err := severed.Sever(t.Context()); err != nil {
+		t.Fatalf("sever: %v", err)
+	}
+	close(severed.stopping)
+	if !errors.Is(watched, errConnectionClosed) {
+		t.Errorf("watch = %v, want the closed link reported", watched)
+	}
+	if closed := severed.claimClosedBefore(); closed != nil {
+		t.Errorf("the stop reports %s a second time", closed.NATS.Opts.Name)
+	}
+}
+
+func TestALinkClosedJustBeforeTheSeverKeepsItsCause(t *testing.T) {
+	url := natsjstest.StartWithoutJetStream(t)
+	severed := &Conns{
+		conn:     dialTest(t, url),
+		stopping: make(chan struct{}),
+	}
+	severed.conn.Feed.NATS.Close()
+	<-severed.conn.Feed.Closed
+
+	err := severed.Sever(t.Context())
+
+	if !errors.Is(err, errConnectionClosed) {
+		t.Errorf("sever = %v, want the link closed outside any stop named", err)
+	}
+}
+
+const (
+	jitterSamples = 1000
+	jitteredDelay = 10 * time.Second
+)
+
+func TestTheDialReminderWarnsAsConnecting(t *testing.T) {
+	logs := &logtest.Buffer{}
+	remindedAt := time.Date(2026, time.November, 1, 0, 0, 0, 0, time.UTC)
+	began := remindedAt.Add(-2 * rolestack.WaitReportPeriod)
+	dials := newDialWait(began)
+	dials.Next = began
+
+	dials.Remind(t.Context(), logtest.Logger(logs), remindedAt)
+
+	want := []map[string]any{
+		{
+			"state": string(rolestack.StateConnecting),
+			"level": logtest.LevelWarn,
+		},
+	}
+	difftest.Assert(t, "reminders", want, logtest.Picked(logs.All(t, rolestack.EventStillWaiting), "state", "level"))
+}
+
+func TestTheRetryJitterSpreadsBothWaysWithinAFifth(t *testing.T) {
+	lowest := jitteredDelay
+	highest := jitteredDelay
+
+	for range jitterSamples {
+		delay := jitter(jitteredDelay)
+		lowest = min(lowest, delay)
+		highest = max(highest, delay)
+	}
+
+	got := []bool{
+		lowest < jitteredDelay,
+		lowest >= jitteredDelay*4/5,
+		highest > jitteredDelay,
+		highest <= jitteredDelay*6/5,
+	}
+	if diff := cmp.Diff([]bool{true, true, true, true}, got); diff != "" {
+		t.Errorf("below, within the low bound, above, within the high bound (-want +got):\n%s; lowest %v, highest %v",
+			diff, lowest, highest)
+	}
+}
+
+const (
+	guardSubject = "guard.write"
+	guardEvent   = "nats.write_not_denied"
+	guardUser    = "guarded"
+)
+
+type guardArgs struct {
+	denied bool
+}
+
+type guardWant struct {
+	Ready  bool
+	Events int
+}
+
+func deniedGuard(denied bool) func(*server.Options) {
+	return func(options *server.Options) {
+		if !denied {
+			return
+		}
+		options.Users = []*server.User{
+			{
+				Username: guardUser,
+				Permissions: &server.Permissions{
+					Publish: &server.SubjectPermission{
+						Deny: []string{guardSubject},
+					},
+				},
+			},
+		}
+		options.NoAuthUser = guardUser
+	}
+}
+
+func TestTheLastWriteProbeSetsReadinessAndReportsAnOpenWrite(t *testing.T) {
+	tests := []struct {
+		name string
+		args guardArgs
+		want guardWant
+	}{
+		{
+			name: "an open write is reported and not ready",
+			want: guardWant{
+				Events: 1,
+			},
+		},
+		{
+			name: "a denied write is ready and silent",
+			args: guardArgs{
+				denied: true,
+			},
+			want: guardWant{
+				Ready: true,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			url := natsjstest.StartWithoutJetStream(t, deniedGuard(tt.args.denied))
+			logs := &logtest.Buffer{}
+			unit := newConns(&ConnConfig{
+				Clock:  clock.System{},
+				Logger: logtest.Logger(logs),
+			}, rolestack.NewLifecycle(logtest.Logger(logs)))
+			unit.conn = dialTest(t, url)
+			unit.guards = func(natsjs.ProbeScope) []natsjs.ProbeTarget {
+				return []natsjs.ProbeTarget{
+					natsjs.PublishGuard(guardSubject, nil, nil),
+				}
+			}
+
+			unit.guardLink(t.Context(), unit.conn.Feed)
+
+			got := guardWant{
+				Ready:  unit.ready(),
+				Events: len(logs.All(t, guardEvent)),
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("after the probe (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestADeniedWriteWithAnUnansweredProbeIsNotReady(t *testing.T) {
+	url := natsjstest.StartWithoutJetStream(t, deniedGuard(true))
+	logs := &logtest.Buffer{}
+	unit := newConns(&ConnConfig{
+		Clock:  clock.System{},
+		Logger: logtest.Logger(logs),
+	}, rolestack.NewLifecycle(logtest.Logger(logs)))
+	unit.conn = dialTest(t, url)
+	unit.guards = func(natsjs.ProbeScope) []natsjs.ProbeTarget {
+		return []natsjs.ProbeTarget{
+			natsjs.PublishGuard(guardSubject, nil, nil),
+		}
+	}
+	unit.guardLink(t.Context(), unit.conn.Feed)
+	answered := unit.ready()
+
+	unit.conn.Publish.UnresolvedStreak.Store(1)
+
+	difftest.Assert(t, "ready answered, then unanswered", []bool{true, false}, []bool{answered, unit.ready()})
+}

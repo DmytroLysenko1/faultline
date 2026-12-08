@@ -511,7 +511,7 @@ func TestNewBuilderRejectsInvalidLimits(t *testing.T) {
 			Args: func(l *topology.Limits) {
 				l.PairingTTL = 0
 			},
-			Want:    "invalid topology limits: invalid matcher limits: pairing ttl 0s must be positive",
+			Want:    "invalid topology limits: invalid matcher limits: matcher.TTL: 0s must be positive",
 			WantErr: topology.ErrInvalidLimits,
 		},
 	}

@@ -1,11 +1,8 @@
 package otlp_test
 
 import (
-	"bufio"
-	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net"
@@ -14,6 +11,7 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
@@ -41,44 +39,6 @@ func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m)
 }
 
-type logBuffer struct {
-	lock   sync.Mutex
-	buffer bytes.Buffer
-}
-
-func (l *logBuffer) Write(p []byte) (int, error) {
-	l.lock.Lock()
-	defer l.lock.Unlock()
-	return l.buffer.Write(p)
-}
-
-func (l *logBuffer) Records(t *testing.T) []map[string]any {
-	t.Helper()
-	l.lock.Lock()
-	defer l.lock.Unlock()
-	var records []map[string]any
-	scanner := bufio.NewScanner(bytes.NewReader(l.buffer.Bytes()))
-	for scanner.Scan() {
-		record := map[string]any{}
-		if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {
-			t.Fatalf("log line is not JSON: %v\n%s", err, scanner.Text())
-		}
-		records = append(records, record)
-	}
-	return records
-}
-
-func (l *logBuffer) Events(t *testing.T, name string) []map[string]any {
-	t.Helper()
-	var matched []map[string]any
-	for _, record := range l.Records(t) {
-		if record["msg"] == name {
-			matched = append(matched, record)
-		}
-	}
-	return matched
-}
-
 type acceptorFunc func(ctx context.Context, command ingest.AcceptCommand) (ingest.AcceptResult, error)
 
 func (f acceptorFunc) Execute(ctx context.Context, command ingest.AcceptCommand) (ingest.AcceptResult, error) {
@@ -88,7 +48,7 @@ func (f acceptorFunc) Execute(ctx context.Context, command ingest.AcceptCommand)
 type harness struct {
 	Client ptraceotlp.GRPCClient
 	Conn   *grpc.ClientConn
-	Logs   *logBuffer
+	Logs   *logtest.Buffer
 	Clock  *clocktest.Manual
 	Tap    *otlp.Tap
 	Gate   *admission.Gate
@@ -102,7 +62,7 @@ type setup struct {
 	credentials   []grpc.DialOption
 }
 
-func options(logs *logBuffer, clock *clocktest.Manual) otlp.Options {
+func options(logs *logtest.Buffer, clock *clocktest.Manual) otlp.Options {
 	return otlp.DefaultOptions(slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{
 		Level: slog.LevelDebug,
 	})), clock)
@@ -157,7 +117,7 @@ func startGuarded(
 
 func startWith(t *testing.T, chosen setup) harness {
 	t.Helper()
-	logs := &logBuffer{}
+	logs := &logtest.Buffer{}
 	clock := clocktest.NewManual(time.Unix(0, 0))
 	listener := bufconn.Listen(bufferBytes)
 	settings := options(logs, clock)

@@ -15,8 +15,6 @@ import (
 )
 
 const (
-	minReplicas    = 1
-	maxReplicas    = 5
 	attemptTimeout = time.Second
 	firstRetryWait = 100 * time.Millisecond
 	lastRetryWait  = time.Second
@@ -40,7 +38,7 @@ func CreateBucket(ctx context.Context, conn *natsjs.Conn, replicas int) error {
 	return create(ctx, js, replicas)
 }
 
-func ReconcileBucket(ctx context.Context, conn *natsjs.Conn, replicas int) error {
+func reconcileBucket(ctx context.Context, conn *natsjs.Conn, replicas int) error {
 	if err := validReplicas(replicas); err != nil {
 		return err
 	}
@@ -150,8 +148,8 @@ func retrying(ctx context.Context, call func(attempt context.Context) error) err
 }
 
 func validReplicas(replicas int) error {
-	if replicas < minReplicas || replicas > maxReplicas {
-		return fmt.Errorf("replicas %d outside %d..%d: %w", replicas, minReplicas, maxReplicas, ErrInvalidOptions)
+	if err := natsjs.ValidateReplicas(replicas); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidOptions, err)
 	}
 	return nil
 }

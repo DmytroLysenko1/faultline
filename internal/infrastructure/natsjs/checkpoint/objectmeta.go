@@ -71,7 +71,7 @@ func (u *uploader) sendMeta(ctx context.Context, written *object) error {
 
 func (u *uploader) ownMeta(ctx context.Context, written *object) error {
 	var last *jetstream.RawStreamMsg
-	err := u.uploadWithin(ctx, sweepCallBudget, func(read context.Context) error {
+	err := u.uploadWithin(ctx, func(read context.Context) error {
 		var err error
 		last, err = u.store.lastMessage(read, u.store.metaSubject(written.name))
 		return err

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+
+	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
@@ -67,9 +69,12 @@ func TestEachURLGetsItsShareOfTheCallersDeadlineCappedByTheConnectTimeout(t *tes
 			synctest.Test(t, func(t *testing.T) {
 				ctx, cancel := servingCaller(t.Context(), tt.args)
 				defer cancel()
-				got, err := serveTimeout(ctx, &ConnOptions{
-					URLs:           make([]string, threeURLs),
-					ConnectTimeout: urlConnectTimeout,
+				got, err := serveTimeout(ctx, &settled{
+					ConnOptions: ConnOptions{
+						URLs:           make([]string, threeURLs),
+						ConnectTimeout: urlConnectTimeout,
+						Clock:          wallclock.System{},
+					},
 				})
 				if !errors.Is(err, tt.wantErr) {
 					t.Fatalf("err = %v, want %v", err, tt.wantErr)

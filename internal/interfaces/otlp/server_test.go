@@ -77,7 +77,7 @@ func TestPanicInAcceptorIsInternalAndTheServerKeepsServing(t *testing.T) {
 	if _, err := h.Client.Export(t.Context(), requestOf(1)); err != nil {
 		t.Errorf("Export after a panic: %v", err)
 	}
-	if got := len(h.Logs.Events(t, "rpc.panic")); got != 1 {
+	if got := len(h.Logs.All(t, "rpc.panic")); got != 1 {
 		t.Errorf("%d rpc.panic events, want 1", got)
 	}
 }
@@ -188,7 +188,7 @@ func TestDecodeLimitRejectsBeforeTheAcceptor(t *testing.T) {
 			if acceptor.calls.Load() != 0 {
 				t.Errorf("acceptor called %d times for a rejected request", acceptor.calls.Load())
 			}
-			events := h.Logs.Events(t, "otlp.export.decode_rejected")
+			events := h.Logs.All(t, "otlp.export.decode_rejected")
 			if len(events) != 1 {
 				t.Fatalf("decode_rejected events = %v, want exactly one", events)
 			}
@@ -348,12 +348,6 @@ func waitForArrivals(t *testing.T, arrived <-chan struct{}, failed <-chan struct
 	}
 }
 
-type discardJournal struct{}
-
-func (discardJournal) Append(context.Context, []span.Span) error {
-	return nil
-}
-
 type namingJournal struct {
 	mu    sync.Mutex
 	names map[string]struct{}
@@ -413,7 +407,7 @@ func heldHeapPerRequest(t *testing.T, wire []byte) int64 {
 	t.Helper()
 	arrived := make(chan struct{}, heldRequests)
 	release := make(chan struct{})
-	accept := ingest.NewAcceptBatch(discardJournal{}, operation.NewNormalizer(nil))
+	accept := ingest.NewAcceptBatch(otlptest.DiscardJournal{}, operation.NewNormalizer(nil))
 	h := start(t, func(ctx context.Context, command ingest.AcceptCommand) (ingest.AcceptResult, error) {
 		return accept.Execute(ctx, holdingCommand{
 			inner:   command,

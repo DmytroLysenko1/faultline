@@ -17,6 +17,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal/natsjournaltest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
@@ -65,11 +66,7 @@ func optionsOf(topology natsjs.Topology) *journal.Options {
 
 func newJournal(t *testing.T, publisher *fakePublisher, partitions int) *journal.Journal {
 	t.Helper()
-	journalOf, err := journal.New(publisher, optionsOf(topologyOf(partitions, oneReplica)))
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	return journalOf
+	return natsjournaltest.Open(t, publisher, optionsOf(topologyOf(partitions, oneReplica)))
 }
 
 func traceOf(n uint64) ids.TraceID {
@@ -213,7 +210,9 @@ func (f *fakePublisher) published() []call {
 }
 
 func (f *fakePublisher) partitions() []uint16 {
-	return slices.Sorted(slices.Values(lo.Map(f.published(), func(made call, _ int) uint16 { return made.partition })))
+	return slices.Sorted(slices.Values(lo.Map(f.published(), func(made call, _ int) uint16 {
+		return made.partition
+	})))
 }
 
 func decode(t *testing.T, made call) (record.Header, []span.Span) {

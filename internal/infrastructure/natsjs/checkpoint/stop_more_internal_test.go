@@ -16,6 +16,8 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
+	"github.com/DmytroLysenko1/faultline/pkg/filetest"
 )
 
 const (
@@ -40,9 +42,7 @@ func closedStopping() chan struct{} {
 func spoolStore(t *testing.T) *Store {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, spoolName), []byte("image"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	filetest.WriteAt(t, filepath.Join(dir, spoolName), []byte("image"))
 	return &Store{
 		clock: wallclock.System{},
 		options: Options{
@@ -172,9 +172,7 @@ func TestOnlyOneStopCandidateHoldsASlotAndTheFinalWins(t *testing.T) {
 				if index > 0 && !final && !tt.order[0] {
 					name += "2"
 				}
-				if err := os.WriteFile(filepath.Join(dir, name), []byte("image"), 0o600); err != nil {
-					t.Fatal(err)
-				}
+				filetest.WriteAt(t, filepath.Join(dir, name), []byte("image"))
 				up.queueAtStop(&spool{
 					name:  name,
 					final: final,
@@ -342,8 +340,8 @@ func (w *world) closeAfter(t *testing.T, within time.Duration) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), within)
 	defer cancel()
-	w.store.Close(ctx)
-	if err := w.store.Wait(ctx); err != nil {
+	w.store.shut(ctx)
+	if err := w.store.awaitStop(ctx); err != nil {
 		t.Fatalf("Wait: %v", err)
 	}
 }
@@ -561,11 +559,11 @@ func TestWaitDuringAStakeWaitsForIt(t *testing.T) {
 
 	waiting, cancel := context.WithTimeout(t.Context(), waitStaysShut)
 	defer cancel()
-	err := w.store.Wait(waiting)
+	err := w.store.awaitStop(waiting)
 	held.release()
 
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("Wait during the stake = %v, want it to wait past its own deadline", err)
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, ctxtime.ErrStepAbandoned) {
+		t.Errorf("Wait during the stake = %v, want it to wait past its own deadline and abandon the step", err)
 	}
 	if err := <-staked; err != nil {
 		t.Errorf("stake after the release = %v, want it done", err)

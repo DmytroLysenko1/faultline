@@ -4,22 +4,23 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
-	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/filetest"
 )
 
 const (
@@ -31,14 +32,12 @@ const (
 	provisionedRatio = 4.0
 	leftSpool        = "left-by-a-crash.spool"
 	usedField        = "used"
-	spoolMode        = 0o600
 
 	cappedPointerBytes = 1 << 20
 	unlimitedBytes     = -1
 
 	provisionerUser = "provisioner"
 	noUpdateUser    = "no-update"
-	testPassword    = "secret"
 	streamUpdateAPI = "$JS.API.STREAM.UPDATE.>"
 	repeatBudget    = 3 * time.Second
 )
@@ -378,9 +377,7 @@ func TestAProvisionedOpenRemovesTheSpoolsAnEarlierRunLeft(t *testing.T) {
 	l := startLive(t, singleNode)
 	l.provision(t)
 	left := filepath.Join(l.options.SpoolDir, leftSpool)
-	if err := os.WriteFile(left, []byte(leftSpool), spoolMode); err != nil {
-		t.Fatalf("leave a spool: %v", err)
-	}
+	filetest.WriteAt(t, left, []byte(leftSpool))
 
 	if _, _, err := checkpoint.Open(t.Context(), l.conn, natsjstest.Held{}, l.options); err != nil {
 		t.Fatalf("Open: %v", err)
@@ -435,23 +432,9 @@ func deleteStream(t *testing.T, l *live, name string) {
 }
 
 func TestARepeatedProvisionLeavesAnOverusedBucketUntouched(t *testing.T) {
-	cluster := natsjstest.Start(t, singleNode, func(options *server.Options) {
-		options.Users = []*server.User{
-			{
-				Username: provisionerUser,
-				Password: testPassword,
-			},
-			{
-				Username: noUpdateUser,
-				Password: testPassword,
-				Permissions: &server.Permissions{
-					Publish: &server.SubjectPermission{
-						Deny: []string{streamUpdateAPI},
-					},
-				},
-			},
-		}
-	})
+	cluster := natsjstest.Start(t, singleNode, natsjstest.WithAuth(natsjstest.NamedAuth{
+		RightsOf: noUpdateRights,
+	}))
 	provisioner := dialAs(t, cluster, provisionerUser)
 	options := liveOptions(singleNode)
 	options.MaxBytes = oversizeFactor * bucketBytes
@@ -487,29 +470,22 @@ func fillBucket(t *testing.T, conn *natsjs.Conn) {
 	}
 }
 
+func noUpdateRights(clientName string) (natsjstest.Rights, bool) {
+	if strings.HasPrefix(clientName, noUpdateUser) {
+		return natsjstest.Rights{
+			PublishDeny: []string{streamUpdateAPI},
+		}, true
+	}
+	return natsjstest.Rights{}, strings.HasPrefix(clientName, provisionerUser)
+}
+
 func dialAs(t *testing.T, cluster *natsjstest.Cluster, user string) *natsjs.Conn {
 	t.Helper()
-	address, err := url.Parse(cluster.URLs()[0])
-	if err != nil {
-		t.Fatalf("parse url: %v", err)
-	}
-	address.User = url.UserPassword(user, testPassword)
-	conn, err := natsjs.Dial(t.Context(), &natsjs.ConnOptions{
-		URLs:           []string{address.String()},
+	return natsunittest.Dial(t, &natsjs.ConnOptions{
+		URLs:           cluster.URLs(),
+		CredsFile:      natsjstest.WriteCreds(t),
 		Name:           user,
 		ConnectTimeout: connectTimeout,
-		DrainTimeout:   drainTimeout,
 		Clock:          clock.System{},
 	})
-	if err != nil {
-		t.Fatalf("Dial as %s: %v", user, err)
-	}
-	t.Cleanup(func() {
-		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), closeTimeout)
-		defer cancel()
-		if err := conn.Close(closeCtx); err != nil {
-			t.Errorf("Close: %v", err)
-		}
-	})
-	return conn
 }

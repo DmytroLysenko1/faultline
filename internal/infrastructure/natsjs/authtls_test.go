@@ -19,12 +19,16 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
 	roleSubject      = "CN=role,OU=ops,O=acme"
 	proveAuthPrefix  = "prove NATS auth: "
+	anonymousText    = "the NATS server admits a client without this identity"
+	plaintextText    = "the NATS server accepts plaintext clients"
 	roleCommonName   = "role"
 	roleUnit         = "ops"
 	roleOrganization = "acme"
@@ -138,13 +142,12 @@ func appWithoutNoAuth(options *server.Options) {
 }
 
 func mappedRole(options *server.Options) {
-	options.TLSMap = true
-	options.Users = []*server.User{
-		{
-			Username:    roleSubject,
-			Permissions: restricted(),
+	natsjstest.MappedUsers(natsjstest.MappedUser{
+		Subject: roleSubject,
+		Rights: natsjstest.Rights{
+			PublishDeny: []string{forbiddenWrites},
 		},
-	}
+	})(options)
 }
 
 func nkeyAsNoAuth(public string) func(*server.Options) {
@@ -176,11 +179,10 @@ func (a *authTLS) start(t *testing.T, issued tlstest.Issued, verify bool,
 }
 
 func (a *authTLS) options(urls ...string) *natsjs.ConnOptions {
-	options := optionsFor(urls)
+	options := unidentifiedOptionsFor(urls)
 	options.TLSCAFile = a.authority.CAFile
 	options.TLSCertFile = a.role.CertFile
 	options.TLSKeyFile = a.role.KeyFile
-	options.Identity = a.identity
 	return options
 }
 
@@ -204,12 +206,12 @@ type proved struct {
 
 func (a *authTLS) proveDialled(t *testing.T, options *natsjs.ConnOptions, proveWith *natsjs.ConnOptions) error {
 	t.Helper()
-	conn, err := natsjs.Dial(t.Context(), options)
+	conn, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, options))
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
-	defer closeConn(t, conn)
-	return natsjs.ProveAuth(t.Context(), conn, proveWith)
+	defer natsunittest.Close(t, conn)
+	return natsjs.ProveAuth(t.Context(), conn, natsunittest.Settings(t, proveWith))
 }
 
 func (a *authTLS) proveOn(t *testing.T, issued tlstest.Issued, verify bool, configure ...func(*server.Options)) proved {
@@ -275,11 +277,11 @@ func (a *authTLS) proveRawLink(t *testing.T, scheme, host string, settings ...na
 func (a *authTLS) proveClosedLink(t *testing.T) proved {
 	t.Helper()
 	cluster := a.start(t, a.server, verified, mappedRole)
-	conn, err := natsjs.Dial(t.Context(), a.options(cluster.URLs()[0]))
+	conn, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, a.options(cluster.URLs()[0])))
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
-	closeConn(t, conn)
+	natsunittest.Close(t, conn)
 	return proved{
 		err: natsjs.ProveLink(t.Context(), &natsjs.Link{
 			Role: publishLink,
@@ -293,17 +295,17 @@ func (a *authTLS) proveReconnectedLink(t *testing.T) proved {
 	t.Helper()
 	cluster := a.start(t, a.server, verified, mappedRole)
 	options := a.options(cluster.URLs()[0])
-	conn, err := natsjs.Dial(t.Context(), options)
+	conn, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, options))
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
-	defer closeConn(t, conn)
+	defer natsunittest.Close(t, conn)
 	cluster.Stop(0)
 	cluster.Restart(0)
-	eventually(t, "every link reconnected", func() bool {
+	waittest.Eventually(t, "every link reconnected", func() bool {
 		return allReconnectedOnce(conn)
 	})
-	err = natsjs.ProveAuth(t.Context(), conn, options)
+	err = natsjs.ProveAuth(t.Context(), conn, natsunittest.Settings(t, options))
 	varz, varzErr := cluster.Servers[0].Varz(nil)
 	if varzErr != nil {
 		t.Fatalf("varz: %v", varzErr)
@@ -454,7 +456,7 @@ func TestProveAuthOnTLSConfigs(t *testing.T) {
 				},
 			},
 			want: want{
-				text: proveAuthPrefix + "publish: " + natsjs.ErrAnonymousAdmitted.Error(),
+				text: proveAuthPrefix + "publish: " + anonymousText,
 			},
 			wantErr: natsjs.ErrAnonymousAdmitted,
 		},
@@ -466,7 +468,7 @@ func TestProveAuthOnTLSConfigs(t *testing.T) {
 				},
 			},
 			want: want{
-				text: proveAuthPrefix + "publish: " + natsjs.ErrPlaintextAllowed.Error(),
+				text: proveAuthPrefix + "publish: " + plaintextText,
 			},
 			wantErr: natsjs.ErrPlaintextAllowed,
 		},
@@ -564,9 +566,9 @@ func TestAStrangerCertificateIsRefusedOnAMappedServer(t *testing.T) {
 	options.TLSCertFile = fixture.stranger.CertFile
 	options.TLSKeyFile = fixture.stranger.KeyFile
 
-	conn, err := natsjs.Dial(t.Context(), options)
+	conn, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, options))
 	if conn != nil {
-		closeConn(t, conn)
+		natsunittest.Close(t, conn)
 	}
 
 	if !errors.Is(err, nats.ErrAuthorization) {
@@ -642,15 +644,15 @@ func TestCertificateNamesListEverySANThenTheSubject(t *testing.T) {
 func TestTheMappedUserIsTheCertificateSubject(t *testing.T) {
 	fixture := newAuthTLS(t)
 	cluster := fixture.start(t, fixture.server, verified, mappedRole)
-	conn, err := natsjs.Dial(t.Context(), fixture.options(cluster.URLs()[0]))
+	conn, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, fixture.options(cluster.URLs()[0])))
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
-	defer closeConn(t, conn)
+	defer natsunittest.Close(t, conn)
 	ctx, cancel := context.WithTimeout(t.Context(), connectTimeout)
 	defer cancel()
 
-	reply, err := conn.Publish.NATS.RequestWithContext(ctx, userInfoSubject, nil)
+	reply, err := conn.Publish.NATS.RequestWithContext(ctx, natsjs.UserInfoSubject, nil)
 
 	if err != nil {
 		t.Fatalf("user info: %v", err)
@@ -664,17 +666,17 @@ func TestEveryReachedNodeIsDialledWithoutIdentityOnce(t *testing.T) {
 	fixture := newAuthTLS(t)
 	cluster := fixture.start(t, fixture.server, verified, mappedRole)
 	options := fixture.options(cluster.URLs()[0])
-	conn, err := natsjs.Dial(t.Context(), options)
+	conn, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, options))
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
-	defer closeConn(t, conn)
+	defer natsunittest.Close(t, conn)
 	before, err := cluster.Servers[0].Varz(nil)
 	if err != nil {
 		t.Fatalf("varz: %v", err)
 	}
 
-	if err := natsjs.ProveAuth(t.Context(), conn, options); err != nil {
+	if err := natsjs.ProveAuth(t.Context(), conn, natsunittest.Settings(t, options)); err != nil {
 		t.Fatalf("ProveAuth: %v", err)
 	}
 
@@ -693,14 +695,15 @@ func TestEveryReachedNodeIsDialledWithoutIdentityOnce(t *testing.T) {
 func TestARefusedCheckedDialLeavesNoConnectionOpen(t *testing.T) {
 	cluster := natsjstest.Start(t, singleNode)
 
-	_, err := natsjs.DialChecked(t.Context(), optionsFor(cluster.URLs()), func(natsjs.ProbeScope) []natsjs.ProbeTarget {
+	settings := natsunittest.Settings(t, optionsFor(t, cluster.URLs()))
+	_, err := natsjs.DialChecked(t.Context(), settings, func(natsjs.ProbeScope) []natsjs.ProbeTarget {
 		return nil
 	})
 
 	if !errors.Is(err, natsjs.ErrAnonymousAdmitted) {
 		t.Fatalf("DialChecked = %v, want %v", err, natsjs.ErrAnonymousAdmitted)
 	}
-	eventually(t, "no client left on the server", func() bool {
+	waittest.Eventually(t, "no client left on the server", func() bool {
 		connz, err := cluster.Servers[0].Connz(&server.ConnzOptions{})
 		return err == nil && connz.NumConns == 0
 	})

@@ -14,10 +14,11 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"go.uber.org/goleak"
 
-	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
@@ -27,8 +28,6 @@ const (
 	fastStep       = 200 * time.Millisecond
 	fastElection   = 400 * time.Millisecond
 	connectTimeout = 2 * time.Second
-	drainTimeout   = 500 * time.Millisecond
-	closeTimeout   = 5 * time.Second
 	expirySlack    = 500 * time.Millisecond
 	heldWindow     = 2 * time.Second
 	afterTheTTL    = fastTTL + time.Second
@@ -83,27 +82,14 @@ func provisionedFast(t *testing.T, conn *natsjs.Conn, instance string, replicas 
 
 func dial(t *testing.T, cluster *natsjstest.Cluster) *natsjs.Conn {
 	t.Helper()
-	conn, err := natsjs.Dial(t.Context(), &natsjs.ConnOptions{
+	conn := natsunittest.Dial(t, &natsjs.ConnOptions{
 		URLs:           cluster.URLs(),
-		Name:           t.Name(),
+		CredsFile:      natsjstest.WriteCreds(t),
+		Name:           "lease-test",
 		ConnectTimeout: connectTimeout,
-		DrainTimeout:   drainTimeout,
 		Clock:          clock.System{},
 	})
-	if err != nil {
-		t.Fatalf("Dial: %v", err)
-	}
-	t.Cleanup(func() { closeConn(t, conn) })
 	return conn
-}
-
-func closeConn(t *testing.T, conn *natsjs.Conn) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), closeTimeout)
-	defer cancel()
-	if err := conn.Close(ctx); err != nil {
-		t.Errorf("Close: %v", err)
-	}
 }
 
 func rawJetStream(t *testing.T, cluster *natsjstest.Cluster) jetstream.JetStream {
@@ -255,7 +241,7 @@ func TestARenewedKeyExpiresTheTTLAfterItsLastRenewal(t *testing.T) {
 		t.Errorf("taken over %s after renewals stopped with epoch %d over %d, want about the TTL %s", waited,
 			taken.Epoch, held.Epoch, fastTTL)
 	}
-	if err := <-returned; !errors.Is(err, processing.ErrLeaseLost) {
+	if err := <-returned; !errors.Is(err, ownership.ErrLeaseLost) {
 		t.Errorf("Run of the cut holder = %v, want ErrLeaseLost", err)
 	}
 }
@@ -272,7 +258,7 @@ func TestADeletedBucketLosesTheLeaseAtTheTTL(t *testing.T) {
 	err := <-returned
 
 	lostAfter := time.Since(deletedAt)
-	if !errors.Is(err, processing.ErrLeaseLost) || lostAfter > fastTTL+expirySlack || lostAfter < fastTTL-fastStep-expirySlack {
+	if !errors.Is(err, ownership.ErrLeaseLost) || lostAfter > fastTTL+expirySlack || lostAfter < fastTTL-fastStep-expirySlack {
 		t.Errorf("Run = %v after %s, want ErrLeaseLost within the TTL %s", err, lostAfter, fastTTL)
 	}
 	if held.Valid() {

@@ -196,6 +196,34 @@ func (p *Proxy) Intercept(inspect func(f *Frame) Verdict) {
 	p.inspect = inspect
 }
 
+func (p *Proxy) Silence(prefixes ...string) {
+	p.SilenceMatching(Prefixed(prefixes...))
+}
+
+func (p *Proxy) SilenceMatching(silenced func(f *Frame) bool) {
+	p.SilenceWhere(silenced, unnoticed)
+}
+
+func (p *Proxy) SilenceWhere(silenced func(f *Frame) bool, notice func()) {
+	p.Intercept(func(f *Frame) Verdict {
+		if !silenced(f) {
+			return Forward()
+		}
+		notice()
+		return Drop()
+	})
+}
+
+func Prefixed(prefixes ...string) func(f *Frame) bool {
+	return func(f *Frame) bool {
+		return slices.ContainsFunc(prefixes, func(prefix string) bool {
+			return strings.HasPrefix(f.Subject, prefix)
+		})
+	}
+}
+
+func unnoticed() {}
+
 func (p *Proxy) Withhold(withhold func(f *Frame) bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -524,4 +552,14 @@ func JetStream(tb testing.TB, url string) jetstream.JetStream {
 		tb.Fatalf("jetstream: %v", err)
 	}
 	return js
+}
+
+func OnceOn(prefix string, verdict func() Verdict) func(f *Frame) Verdict {
+	var spent atomic.Bool
+	return func(f *Frame) Verdict {
+		if !strings.HasPrefix(f.Subject, prefix) || !spent.CompareAndSwap(false, true) {
+			return Forward()
+		}
+		return verdict()
+	}
 }

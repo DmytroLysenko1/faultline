@@ -1,0 +1,155 @@
+package otlpunit
+
+import (
+	"log/slog"
+	"testing"
+	"time"
+
+	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
+	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+)
+
+func TestTheAdmissionGroupNamesEveryCounter(t *testing.T) {
+	stats := admission.Stats{
+		InUse:        1,
+		ActiveTokens: 2,
+		Admitted:     3,
+		Rejected: [admission.ReasonCount]uint64{
+			admission.ReasonShare: 4,
+			admission.ReasonSlots: 5,
+			admission.ReasonRate:  6,
+		},
+		TooSlow: 7,
+	}
+	want := map[string]any{
+		"in_use":        int64(1),
+		"active_tokens": int64(2),
+		"admitted":      uint64(3),
+		"rejected": map[string]any{
+			"share": uint64(4),
+			"slots": uint64(5),
+			"rate":  uint64(6),
+		},
+		"too_slow": uint64(7),
+	}
+	difftest.Assert(t, "admission group", want, logtest.AttrValues(admissionGroup(stats).Value.Group()))
+}
+
+func TestTheConnectionsGroupNamesEveryCounter(t *testing.T) {
+	stats := connlimit.Stats{
+		Open:                   1,
+		Accepted:               2,
+		EvictedUnauthenticated: 3,
+		EvictedLapsed:          4,
+		EvictedOverShare:       5,
+		Refused:                6,
+	}
+	want := map[string]any{
+		"open":                    int64(1),
+		"accepted":                uint64(2),
+		"evicted_unauthenticated": uint64(3),
+		"evicted_lapsed":          uint64(4),
+		"evicted_over_share":      uint64(5),
+		"refused":                 uint64(6),
+	}
+	difftest.Assert(t, "connections group", want, logtest.AttrValues(connectionsGroup(stats).Value.Group()))
+}
+
+func TestTheOTLPConnectionsContributionFollowsTheLimit(t *testing.T) {
+	tests := []struct {
+		name string
+		args int
+		want int64
+	}{
+		{
+			name: "one connection",
+			args: 1,
+			want: 14_761_984,
+		},
+		{
+			name: "the limit of all",
+			args: 4,
+			want: 21_299_200,
+		},
+		{
+			name: "the limit of the ingester",
+			args: 64,
+			want: 152_043_520,
+		},
+		{
+			name: "the highest limit",
+			args: 1024,
+			want: 2_243_952_640,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := map[string]int64{}
+			for _, part := range contributionsOf(&Config{
+				MaxConnections: tt.args,
+			}) {
+				got[part.Name] = part.Bytes
+			}
+			difftest.Assert(t, contributionConnections, tt.want, got[contributionConnections])
+		})
+	}
+}
+
+func TestTheAuthGroupNamesEveryCounter(t *testing.T) {
+	gate := otlp.TapStats{
+		Missing: 1,
+		Header:  2,
+		Failed:  3,
+	}
+	auth := ingestauth.Stats{
+		Accepted: 4,
+		Rejected: [ingestauth.ReasonCount]uint64{
+			ingestauth.ReasonMalformed: 5,
+			ingestauth.ReasonUnknown:   6,
+			ingestauth.ReasonMismatch:  7,
+			ingestauth.ReasonTenant:    8,
+		},
+		StaleRejections: 9,
+		Age:             1500 * time.Millisecond,
+	}
+	tokens := slog.Group("tokens", slog.Int("grants", 10))
+	want := map[string]any{
+		"accepted": uint64(4),
+		"missing":  uint64(1),
+		"header":   uint64(2),
+		"failed":   uint64(3),
+		"rejected": map[string]any{
+			"malformed": uint64(5),
+			"unknown":   uint64(6),
+			"mismatch":  uint64(7),
+			"tenant":    uint64(8),
+		},
+		"stale_rejections": uint64(9),
+		"age_seconds":      1.5,
+		"tokens": map[string]any{
+			"grants": int64(10),
+		},
+	}
+	difftest.Assert(t, "auth group", want, logtest.AttrValues(authGroup(gate, auth, tokens).Value.Group()))
+}
+
+func TestTheIngestGroupNamesEveryCounter(t *testing.T) {
+	stats := ingest.Stats{
+		AcceptedSpans:       1,
+		RejectedSpans:       2,
+		OverloadedResponses: 3,
+		TooLargeResponses:   4,
+	}
+	want := map[string]any{
+		"accepted_spans":       int64(1),
+		"rejected_spans":       int64(2),
+		"overloaded_responses": int64(3),
+		"too_large_responses":  int64(4),
+	}
+	difftest.Assert(t, "ingest group", want, logtest.AttrValues(ingestGroup(stats).Value.Group()))
+}

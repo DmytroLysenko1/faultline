@@ -1,10 +1,16 @@
 package graphservice
 
 import (
+	"fmt"
 	"unsafe"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
+
+const FieldResponseBudget fielderr.Name = "graphservice.ResponseBudget"
 
 const (
 	nodeResponseBytes      = 3_392
@@ -34,4 +40,28 @@ func ResponseWeight(nodes, edges int) int64 {
 	view := int64(nodes)*nodeViewBytes + int64(edges)*edgeViewBytes
 	return view + ResponseTreeBytes(nodes, edges) +
 		ResponseBytes(nodes, edges)*marshalPeakNumerator/marshalPeakDenominator
+}
+
+const (
+	MinResponseBudget = size.MiB
+	MaxResponseBudget = size.GiB
+)
+
+func ValidateResponseBudget(budget int64, maxNodes, maxEdges int) error {
+	if err := fielderr.Sizes(FieldResponseBudget).Between(MinResponseBudget, MaxResponseBudget).Check(budget); err != nil {
+		return err
+	}
+	return checkWorstResponse(budget, maxNodes, maxEdges)
+}
+
+func checkWorstResponse(budget int64, maxNodes, maxEdges int) error {
+	worst := ResponseWeight(maxNodes, maxEdges)
+	if budget >= worst {
+		return nil
+	}
+	return &fielderr.Error{
+		Field:  FieldResponseBudget,
+		Err:    fmt.Errorf("%d %w the worst response at the graph limits (%d)", budget, fielderr.ErrBelow, worst),
+		Inputs: []fielderr.Name{traffic.FieldMaxNodes, traffic.FieldMaxEdges},
+	}
 }

@@ -1,16 +1,22 @@
 package natsjstest
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
+
+	"github.com/DmytroLysenko1/faultline/pkg/filetest"
 )
 
 const (
-	Inspector = "natsjstest-inspector"
-	FakeJWT   = "a.b.c"
+	Inspector     = "natsjstest-inspector"
+	FakeJWT       = "a.b.c"
+	credsFileName = "faultline.creds"
+	credsTemplate = "-----BEGIN NATS USER JWT-----\n%s\n------END NATS USER JWT------\n\n" +
+		"-----BEGIN USER NKEY SEED-----\n%s\n------END USER NKEY SEED------\n"
 )
 
 type Rights struct {
@@ -40,12 +46,12 @@ func (a NamedAuth) Check(client server.ClientAuthentication) bool {
 	}
 	client.RegisterUser(&server.User{
 		Username:    options.Name,
-		Permissions: rights.permissions(),
+		Permissions: rights.Permissions(),
 	})
 	return true
 }
 
-func (r Rights) permissions() *server.Permissions {
+func (r Rights) Permissions() *server.Permissions {
 	return &server.Permissions{
 		Publish: &server.SubjectPermission{
 			Deny: r.PublishDeny,
@@ -65,6 +71,19 @@ func WithAuth(auth NamedAuth) func(*server.Options) {
 
 func InspectorIdentity(tb testing.TB) []nats.Option {
 	tb.Helper()
+	return []nats.Option{
+		nats.Name(Inspector),
+		nats.UserJWTAndSeed(FakeJWT, string(userSeed(tb))),
+	}
+}
+
+func WriteCreds(tb testing.TB) string {
+	tb.Helper()
+	return filetest.Write(tb, credsFileName, fmt.Appendf(nil, credsTemplate, FakeJWT, userSeed(tb)))
+}
+
+func userSeed(tb testing.TB) []byte {
+	tb.Helper()
 	user, err := nkeys.CreateUser()
 	if err != nil {
 		tb.Fatalf("create a user key: %v", err)
@@ -73,8 +92,5 @@ func InspectorIdentity(tb testing.TB) []nats.Option {
 	if err != nil {
 		tb.Fatalf("user seed: %v", err)
 	}
-	return []nats.Option{
-		nats.Name(Inspector),
-		nats.UserJWTAndSeed(FakeJWT, string(seed)),
-	}
+	return seed
 }

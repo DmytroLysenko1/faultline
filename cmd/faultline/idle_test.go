@@ -1,11 +1,12 @@
 package main
 
 import (
-	"context"
 	"testing"
 	"testing/synctest"
 
 	"github.com/google/go-cmp/cmp"
+
+	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
 )
 
 type idleOutcome struct {
@@ -15,20 +16,19 @@ type idleOutcome struct {
 
 func TestIdleExitsZeroOnlyAfterTheSignal(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		signalled, signal := context.WithCancel(t.Context())
-		notify := func(context.Context) (context.Context, context.CancelFunc) {
-			return signalled, signal
-		}
+		notify := signaltest.NewNotify()
 		exits := make(chan int, 1)
 		go func() {
-			exits <- idleUntil(notify)
+			exits <- idleCommand(&process{
+				Notify: notify.Context,
+			})
 		}()
 
 		synctest.Wait()
 		got := idleOutcome{
 			ExitedBeforeTheSignal: len(exits) > 0,
 		}
-		signal()
+		notify.Send()
 		got.Exit = <-exits
 
 		want := idleOutcome{

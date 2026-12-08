@@ -94,12 +94,12 @@ func check(paths []string) ([]finding, error) {
 func checkFile(path string) ([]finding, error) {
 	text, err := os.ReadFile(path) //nolint:gosec // G304: the paths are the repository's own Go files given by make
 	if err != nil {
-		return nil, fmt.Errorf("%w %s: %w", errUnreadable, path, err)
+		return nil, fmt.Errorf("%w: %w", errUnreadable, err)
 	}
 	files := token.NewFileSet()
 	parsed, err := parser.ParseFile(files, path, text, parser.ParseComments)
 	if err != nil {
-		return nil, fmt.Errorf("%w %s: %w", errUnreadable, path, err)
+		return nil, fmt.Errorf("%w: %w", errUnreadable, err)
 	}
 	src := &source{
 		path:  path,

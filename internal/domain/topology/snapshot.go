@@ -67,3 +67,19 @@ func later(first, second time.Time) time.Time {
 	}
 	return first
 }
+
+func (s *Snapshot) CallsTotal() uint64 {
+	var total uint64
+	for index := range s.Edges {
+		total += s.Edges[index].Calls
+	}
+	return total
+}
+
+func (s *Snapshot) ServedTotal() uint64 {
+	var total uint64
+	for index := range s.Nodes {
+		total += s.Nodes[index].Served
+	}
+	return total
+}

@@ -20,6 +20,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
@@ -34,7 +35,10 @@ const (
 	streamWindow     = 64 << 10
 )
 
-var errNotTCP = errors.New("not a TCP connection")
+var (
+	errNotTCP    = errors.New("not a TCP connection")
+	errStillHeld = errors.New("the server still holds the response weight")
+)
 
 type staticQuery struct {
 	snapshot *topology.Snapshot
@@ -154,14 +158,14 @@ func fixedReceiveBuffers(t *testing.T, server *httptest.Server) *http.Client {
 	return &http.Client{Transport: transport}
 }
 
-func waitForFree(admission *graphservice.Admission, want int64) int64 {
-	deadline := time.Now().Add(shrinkDeadline)
-	got := freeBytes(admission)
-	for got != want && time.Now().Before(deadline) {
-		time.Sleep(shrinkPoll)
-		got = freeBytes(admission)
-	}
-	return got
+func waitForFree(tb testing.TB, admission *graphservice.Admission, want int64) {
+	tb.Helper()
+	waittest.SettleEvery(tb, "the free budget while the client reads nothing", shrinkDeadline, shrinkPoll, func() error {
+		if got := freeBytes(admission); got != want {
+			return fmt.Errorf("free %d, want %d: %w", got, want, errStillHeld)
+		}
+		return nil
+	})
 }
 
 func staysFree(admission *graphservice.Admission, want int64) bool {
@@ -234,9 +238,7 @@ func TestASlowReaderKeepsOnlyTheWrittenWeightOnTheRealStack(t *testing.T) {
 			if response.StatusCode != http.StatusOK {
 				t.Fatalf("GetGraph status %d", response.StatusCode)
 			}
-			if got := waitForFree(admission, tt.Want); got != tt.Want {
-				t.Fatalf("free budget while the client reads nothing = %d, want %d (capacity %d)", got, tt.Want, weight)
-			}
+			waitForFree(t, admission, tt.Want)
 			if !staysFree(admission, tt.Want) {
 				t.Errorf("free budget left %d while the client reads nothing: the server finished its writes", tt.Want)
 			}

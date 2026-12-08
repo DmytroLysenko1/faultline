@@ -40,7 +40,7 @@ type EdgeSubject struct {
 }
 
 func Restore(limits *Limits, sink FinalSink, known *Subjects, r *checkpoint.Reader) (*Traffic, error) {
-	if err := limits.Validate(); err != nil {
+	if err := limits.admit(); err != nil {
 		return nil, err
 	}
 	restored := &Traffic{
@@ -91,9 +91,7 @@ func (t *Traffic) restoreState(r *checkpoint.Reader) (*sketch.ArenaRestore, erro
 		return nil, fmt.Errorf("sketch arena: %w", err)
 	}
 	t.arena = arena.Arena
-	perService := cardinality.Limits{
-		MaxPerService: t.limits.MaxPerService,
-	}
+	perService := t.limits.perService()
 	if t.registry, err = cardinality.RestoreRegistry(perService, t.limits.MaxNodes, t.limits.MaxSeries, r); err != nil {
 		return nil, fmt.Errorf("operation registry: %w", err)
 	}

@@ -46,7 +46,7 @@ func NotAttempted(cause error) error {
 	}
 }
 
-type spanJournal interface {
+type SpanJournal interface {
 	Append(ctx context.Context, spans []span.Span) error
 }
 
@@ -84,7 +84,7 @@ type Stats struct {
 }
 
 type AcceptBatch struct {
-	journal    spanJournal
+	journal    SpanJournal
 	normalizer *operation.Normalizer
 	accepted   atomic.Int64
 	rejected   atomic.Int64
@@ -92,7 +92,7 @@ type AcceptBatch struct {
 	tooLarge   atomic.Int64
 }
 
-func NewAcceptBatch(journal spanJournal, normalizer *operation.Normalizer) *AcceptBatch {
+func NewAcceptBatch(journal SpanJournal, normalizer *operation.Normalizer) *AcceptBatch {
 	if normalizer == nil {
 		panic("ingest: NewAcceptBatch needs an operation normalizer")
 	}

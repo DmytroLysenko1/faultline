@@ -9,11 +9,16 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 	"github.com/DmytroLysenko1/faultline/pkg/retry"
 )
 
-const releaseTimeout = 500 * time.Millisecond
+const (
+	releaseTimeout time.Duration = 500 * time.Millisecond
+	exitSlack      time.Duration = 100 * time.Millisecond
+	ReleaseBudget                = releaseTimeout + exitSlack
+	SeveredWait                  = exitSlack
+)
 
 func (l *Lease) Run(ctx context.Context) error {
 	if !l.running.CompareAndSwap(false, true) {
@@ -28,7 +33,7 @@ func (l *Lease) renew(ctx context.Context) error {
 	for l.reached(ctx, min(due, l.expiry())) {
 		if l.now() >= l.expiry() {
 			l.markLost()
-			return fmt.Errorf("lease %s: %w", l.key, processing.ErrLeaseLost)
+			return fmt.Errorf("lease %s: %w", l.key, ownership.ErrLeaseLost)
 		}
 		due = l.renewOnce(ctx)
 		l.noteSuspension(ctx)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/cli"
 	faultlinev1 "github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1"
+	"github.com/DmytroLysenko1/faultline/pkg/writetest"
 )
 
 var (
@@ -37,12 +38,6 @@ func answering(built *faultlinev1.Graph) clientFunc {
 			Graph: built,
 		}, nil
 	}
-}
-
-type failingWriter struct{}
-
-func (failingWriter) Write([]byte) (int, error) {
-	return 0, errDiskFull
 }
 
 func demoGraph() *faultlinev1.Graph {
@@ -168,7 +163,7 @@ func TestExportReportsAFailedWrite(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
-			err := cli.Export(t.Context(), answering(demoGraph()), tt.Args, failingWriter{})
+			err := cli.Export(t.Context(), answering(demoGraph()), tt.Args, writetest.Failing(errDiskFull))
 			if !errors.Is(err, cli.ErrWrite) || !errors.Is(err, errDiskFull) {
 				t.Errorf("Export = %v, want ErrWrite with the writer's error", err)
 			}

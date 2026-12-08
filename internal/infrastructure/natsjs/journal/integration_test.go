@@ -15,7 +15,9 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal/natsjournaltest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
@@ -24,8 +26,6 @@ const (
 	threeReplicas        = 3
 	streamBytes          = 64 << 20
 	connectTimeout       = 2 * time.Second
-	drainTimeout         = 500 * time.Millisecond
-	closeTimeout         = 5 * time.Second
 	fillRecordBytes      = 1 << 20
 	maxFillRecords       = 64
 	answerWithin         = publishTimeout + time.Second
@@ -49,18 +49,20 @@ type liveJournal struct {
 func startJournal(tb testing.TB, topology natsjs.Topology) *liveJournal {
 	tb.Helper()
 	cluster := natsjstest.Start(tb, threeNodes)
-	conn, err := natsjs.Dial(tb.Context(), &natsjs.ConnOptions{
+	conn, err := natsjs.Dial(tb.Context(), natsunittest.Settings(tb, &natsjs.ConnOptions{
 		URLs:           cluster.URLs(),
+		CredsFile:      natsjstest.WriteCreds(tb),
 		Name:           "faultline-journal-test",
 		ConnectTimeout: connectTimeout,
-		DrainTimeout:   drainTimeout,
 		Clock:          clock.System{},
-	})
+	}))
 	if err != nil {
 		tb.Fatalf("Dial: %v", err)
 	}
 	live := &liveJournal{cluster: cluster, conn: conn, topology: topology}
-	tb.Cleanup(func() { live.close(tb) })
+	tb.Cleanup(func() {
+		live.close(tb)
+	})
 	if err := conn.EnsureTopology(tb.Context(), topology); err != nil {
 		tb.Fatalf("EnsureTopology: %v", err)
 	}
@@ -72,16 +74,13 @@ func startJournal(tb testing.TB, topology natsjs.Topology) *liveJournal {
 	if err != nil {
 		tb.Fatalf("Publisher: %v", err)
 	}
-	live.journal, err = journal.New(publisher, optionsOf(topology))
-	if err != nil {
-		tb.Fatalf("New: %v", err)
-	}
+	live.journal = natsjournaltest.Open(tb, publisher, optionsOf(topology))
 	return live
 }
 
 func (l *liveJournal) close(tb testing.TB) {
 	tb.Helper()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(tb.Context()), closeTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(tb.Context()), natsunittest.CloseWithin)
 	defer cancel()
 	if l.journal != nil {
 		if err := l.journal.Close(ctx); err != nil {

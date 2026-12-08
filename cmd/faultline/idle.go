@@ -1,15 +1,13 @@
 package main
 
-import "context"
+import (
+	"context"
+)
 
 const commandIdle = "idle"
 
-func idleCommand() int {
-	return idleUntil(signalNotify)
-}
-
-func idleUntil(notify notifyFunc) int {
-	ctx, stop := notify(context.Background())
+func idleCommand(current *process) int {
+	ctx, stop := current.Notify(context.Background())
 	defer stop()
 	<-ctx.Done()
 	return exitOK

@@ -19,7 +19,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/porttest"
 
 	"connectrpc.com/connect"
 	"github.com/google/go-cmp/cmp"
@@ -37,10 +40,15 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal/natsjournaltest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease/leasetest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
 
 const (
@@ -56,7 +64,7 @@ const (
 	killHeartbeatID     = "kill-final-heartbeat"
 	killIdleAfter       = "5m"
 	killCheckpointEvery = time.Second
-	killReachDeadline   = leaseTTL + 30*time.Second
+	killReachSlack      = 30 * time.Second
 	killCatchUpDeadline = 60 * time.Second
 	killGraphPoll       = 100 * time.Millisecond
 	killRandomPoints    = 3
@@ -79,16 +87,21 @@ const (
 	killPointsVariable  = "TEST_KILL_RANDOM_POINTS"
 	killTTLVariable     = "TEST_KILL_REAL_TTL"
 	killPointerKey      = "p0"
+	eventFeedResumed    = "lifecycle.feed_resumed"
 	headersEnd          = "\r\n\r\n"
 	chunkSubjectFormat  = "$O.%s.C."
 	purgeSubjectPrefix  = "$JS.API.STREAM.PURGE."
-	writeProbeConsumer  = ".zz-probe/absent"
 	createSubjectPrefix = "$JS.API.CONSUMER.CREATE."
 	directGetPrefix     = "$JS.API.DIRECT.GET."
 	streamGetPrefix     = "$JS.API.STREAM.MSG.GET."
 	pointerSubject      = "$KV." + checkpoint.PointerBucket + "." + killPointerKey
 	objectStreamFormat  = "OBJ_%s"
 	objectBucketP0      = "checkpoints_p0"
+)
+
+var (
+	leaseTTL          = (&partition.Options{}).Lease(nil).TTL
+	killReachDeadline = leaseTTL + killReachSlack
 )
 
 type nodeView struct {
@@ -172,7 +185,7 @@ func newKillWorld(t *testing.T, proxied bool) *killWorld {
 		world.proxy = natsjstest.StartProxy(t, url)
 		url = world.proxy.URL()
 	}
-	apiAddress := localAddress(t)
+	apiAddress := porttest.Free(t)
 	world.values = withIdentity(t, map[string]string{
 		envNATSURL:            url,
 		envAPIAddr:            apiAddress,
@@ -183,7 +196,7 @@ func newKillWorld(t *testing.T, proxied bool) *killWorld {
 		envEarlyFirePeriod:    killWindowSize.String(),
 	}, rights.ProcessorName)
 	provisioned(t, world.values)
-	setup, err := loadProcessor(processOf(world.values))
+	setup, err := loadProcessor(processOf(world.values), clock.System{})
 	if err != nil {
 		t.Fatalf("loadProcessor: %v", err)
 	}
@@ -194,7 +207,7 @@ func newKillWorld(t *testing.T, proxied bool) *killWorld {
 
 func (w *killWorld) topology(t *testing.T) natsjs.Topology {
 	t.Helper()
-	setup, err := loadProcessor(processOf(w.values))
+	setup, err := loadProcessor(processOf(w.values), clock.System{})
 	if err != nil {
 		t.Fatalf("loadProcessor: %v", err)
 	}
@@ -315,11 +328,12 @@ func expectedCounts() countsView {
 
 func (w *killWorld) write(t *testing.T, batches [][]span.Span) {
 	t.Helper()
-	publisher, err := dialTest(t, w.cluster.URLs()...).Publisher(w.topology(t))
+	options := rightstest.ConnOptions(t, rights.ProvisionerName, w.cluster.URLs()...)
+	publisher, err := natsunittest.Dial(t, options).Publisher(w.topology(t))
 	if err != nil {
 		t.Fatalf("publisher: %v", err)
 	}
-	written, err := journal.New(publisher, &journal.Options{
+	written := natsjournaltest.Open(t, publisher, &journal.Options{
 		Tenant:         defaultTenant,
 		Topology:       w.topology(t),
 		PublishTimeout: testPublishBudget,
@@ -327,9 +341,6 @@ func (w *killWorld) write(t *testing.T, batches [][]span.Span) {
 			At: telemetrytest.Epoch().Add(killWrittenAfter),
 		},
 	})
-	if err != nil {
-		t.Fatalf("journal: %v", err)
-	}
 	for _, spans := range batches {
 		if err := written.Append(t.Context(), spans); err != nil {
 			t.Fatalf("append: %v", err)
@@ -364,7 +375,7 @@ func (w *killWorld) writeLast(t *testing.T, batches [][]span.Span) {
 
 type processorLife struct {
 	command *exec.Cmd
-	logs    *logBuffer
+	logs    *logtest.Buffer
 	exited  chan struct{}
 	waitErr error
 }
@@ -386,7 +397,7 @@ func startRole(t *testing.T, role string, values map[string]string) *processorLi
 	}
 	life := &processorLife{
 		command: command,
-		logs:    &logBuffer{},
+		logs:    &logtest.Buffer{},
 		exited:  make(chan struct{}),
 	}
 	command.Stderr = life.logs
@@ -488,18 +499,9 @@ func (l *processorLife) stop(t *testing.T) {
 
 func (l *processorLife) resumedOnce(t *testing.T, life string) {
 	t.Helper()
-	if resumed := len(l.logs.all(t, eventFeedResumed)); resumed != 1 {
+	if resumed := len(l.logs.All(t, eventFeedResumed)); resumed != 1 {
 		t.Errorf("the %s logged %s %d times, want once per start:\n%s", life, eventFeedResumed, resumed, l.tail())
 	}
-}
-
-func (w *killWorld) leases(t *testing.T) jetstream.KeyValue {
-	t.Helper()
-	kv, err := natsjstest.JetStream(t, w.cluster.URLs()[0]).KeyValue(t.Context(), lease.Bucket)
-	if err != nil {
-		t.Fatalf("lease bucket: %v", err)
-	}
-	return kv
 }
 
 func (w *killWorld) expireLease(t *testing.T) {
@@ -508,7 +510,8 @@ func (w *killWorld) expireLease(t *testing.T) {
 		t.Logf("%s: the next life waits for the lease to expire", killTTLVariable)
 		return
 	}
-	if err := w.leases(t).Delete(t.Context(), leaseKeyP0); err != nil {
+	leases := leasetest.Bucket(t, natsjstest.JetStream(t, w.cluster.URLs()[0]))
+	if err := leases.Delete(t.Context(), leasetest.FirstPartitionKey); err != nil {
 		t.Fatalf("delete the lease key: %v", err)
 	}
 }
@@ -958,8 +961,8 @@ func (w *killWorld) ingesterValues(t *testing.T) map[string]string {
 	t.Helper()
 	return withIdentity(t, map[string]string{
 		envNATSURL:  w.values[envNATSURL],
-		envAPIAddr:  localAddress(t),
-		envOTLPAddr: localAddress(t),
+		envAPIAddr:  porttest.Free(t),
+		envOTLPAddr: porttest.Free(t),
 	}, rights.IngesterName)
 }
 
@@ -1017,7 +1020,7 @@ func TestAKilledIngesterLosesNoAcknowledgedRequest(t *testing.T) {
 	ingester.reach(t, "ready ingester", func() bool {
 		return statusOf(t, values[envAPIAddr], readyPath) == http.StatusOK
 	})
-	exporter := ptraceotlp.NewGRPCClient(dialOTLP(t, values[envOTLPAddr]))
+	exporter := ptraceotlp.NewGRPCClient(otlptest.Dial(t, values[envOTLPAddr]))
 	acknowledged := world.exportUntilKilled(t, ingester, exporter)
 
 	processor := world.start(t)
@@ -1054,13 +1057,13 @@ func TestALeaseLostWhileServingStopsWithoutRelease(t *testing.T) {
 	world.write(t, killRecords(t).phases[0])
 	life := world.start(t)
 	life.reach(t, "first checkpoint", world.committed(t))
-	leases := world.leases(t)
-	watcher, err := leases.Watch(t.Context(), leaseKeyP0, jetstream.UpdatesOnly())
+	leases := leasetest.Bucket(t, natsjstest.JetStream(t, world.cluster.URLs()[0]))
+	watcher, err := leases.Watch(t.Context(), leasetest.FirstPartitionKey, jetstream.UpdatesOnly())
 	if err != nil {
 		t.Fatalf("watch the lease key: %v", err)
 	}
 	defer stopWatching(t, watcher)
-	if _, err := leases.Put(t.Context(), leaseKeyP0, []byte(killIntruder)); err != nil {
+	if _, err := leases.Put(t.Context(), leasetest.FirstPartitionKey, []byte(killIntruder)); err != nil {
 		t.Fatalf("take the lease key: %v", err)
 	}
 

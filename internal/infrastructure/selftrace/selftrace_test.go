@@ -1,10 +1,7 @@
 package selftrace_test
 
 import (
-	"bufio"
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net"
@@ -18,6 +15,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 )
 
 const (
@@ -33,35 +31,6 @@ const (
 
 func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m)
-}
-
-type logBuffer struct {
-	lock   sync.Mutex
-	buffer bytes.Buffer
-}
-
-func (b *logBuffer) Write(p []byte) (int, error) {
-	b.lock.Lock()
-	defer b.lock.Unlock()
-	return b.buffer.Write(p)
-}
-
-func (b *logBuffer) count(t *testing.T, name string) int {
-	t.Helper()
-	b.lock.Lock()
-	defer b.lock.Unlock()
-	matched := 0
-	scanner := bufio.NewScanner(bytes.NewReader(b.buffer.Bytes()))
-	for scanner.Scan() {
-		record := map[string]any{}
-		if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {
-			t.Fatalf("log line is not JSON: %v", err)
-		}
-		if record["msg"] == name {
-			matched++
-		}
-	}
-	return matched
 }
 
 type collector struct {
@@ -186,7 +155,7 @@ func TestShutdownFlushesSpansToTheCollector(t *testing.T) {
 }
 
 func TestUnreachableCollectorIsLoggedAndDoesNotHoldShutdown(t *testing.T) {
-	logs := &logBuffer{}
+	logs := &logtest.Buffer{}
 	tracing, err := selftrace.New(t.Context(), closedAddress(t), slog.New(slog.NewJSONHandler(logs, nil)))
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -195,7 +164,7 @@ func TestUnreachableCollectorIsLoggedAndDoesNotHoldShutdown(t *testing.T) {
 	if took := shutdownWithin(t, tracing); took > returnBudget {
 		t.Errorf("Shutdown took %v, want at most %v", took, returnBudget)
 	}
-	if got := logs.count(t, exportFailure); got == 0 {
+	if got := len(logs.All(t, exportFailure)); got == 0 {
 		t.Errorf("no %s record for an unreachable collector", exportFailure)
 	}
 	goleak.VerifyNone(t)

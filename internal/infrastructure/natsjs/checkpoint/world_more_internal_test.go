@@ -111,15 +111,6 @@ func (w *world) count(match func(f *natsjstest.Frame) bool) *atomic.Int32 {
 	return &seen
 }
 
-func (w *world) dropAll(match func(f *natsjstest.Frame) bool) {
-	w.proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
-		if match(f) {
-			return natsjstest.Drop()
-		}
-		return natsjstest.Forward()
-	})
-}
-
 func isPointerRead(f *natsjstest.Frame) bool {
 	return strings.HasPrefix(f.Subject, "$JS.API.STREAM.MSG.GET."+kvStreamPrefix+PointerBucket)
 }

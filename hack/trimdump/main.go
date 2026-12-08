@@ -86,7 +86,7 @@ func run(opts options) error {
 func readLines(path string) ([]map[string]any, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("open dump %s: %w", path, err)
+		return nil, err
 	}
 	defer file.Close()
 
@@ -150,7 +150,7 @@ func indexResource(spans map[spanRef]spanInfo, resourceSpans map[string]any) {
 func readEdges(path string) (map[string]bool, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("read edges %s: %w", path, err)
+		return nil, err
 	}
 	edges := make(map[string]bool)
 	for line := range strings.Lines(string(data)) {
@@ -238,7 +238,7 @@ func traceIDs(spans map[spanRef]spanInfo) map[string]bool {
 func writeTrimmed(path string, lines []map[string]any, keep map[string]bool) error {
 	file, err := os.Create(path)
 	if err != nil {
-		return fmt.Errorf("create %s: %w", path, err)
+		return err
 	}
 	written, err := encodeKept(file, lines, keep)
 	if err != nil {

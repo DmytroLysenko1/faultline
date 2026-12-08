@@ -10,7 +10,16 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 )
 
-const EntryHeapBytes = 224
+const (
+	EntryHeapBytes  = 224
+	entriesPerGrant = 2
+
+	MinRequestsPerSecond = 1
+)
+
+func GrantsHeapBytes(grants int) int64 {
+	return EntryHeapBytes * entriesPerGrant * int64(grants)
+}
 
 var (
 	ErrShareExceeded   = errors.New("ingest token holds its share of the request slots")
@@ -90,7 +99,7 @@ type Limits struct {
 }
 
 func (l Limits) validate() error {
-	if min(l.Slots, l.MinShare, l.RequestsPerSecond) < 1 {
+	if min(l.Slots, l.MinShare) < 1 || l.RequestsPerSecond < MinRequestsPerSecond {
 		return fmt.Errorf("slots %d, min share %d, requests per second %d: %w",
 			l.Slots, l.MinShare, l.RequestsPerSecond, ErrInvalidLimits)
 	}

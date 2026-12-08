@@ -16,7 +16,6 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
-	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 	"github.com/DmytroLysenko1/faultline/pkg/retry"
 )
 
@@ -207,8 +206,7 @@ func (u *uploader) publish(
 		if err := u.boundary(phaseUpload, left); err != nil {
 			return err
 		}
-		budget, _ := ctxtime.Remaining(attempt)
-		return u.uploadWithin(bounded, budget, func(sent context.Context) error {
+		return u.within(attempt, chunkAttempt, edgeUpload, func(sent context.Context) error {
 			var err error
 			ack, err = u.store.buckets.data.PublishMsg(sent, msg, options...)
 			return err

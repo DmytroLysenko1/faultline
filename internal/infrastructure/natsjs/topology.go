@@ -3,16 +3,23 @@ package natsjs
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
 var (
 	ErrInvalidTopology    = errors.New("invalid journal topology")
+	errPartitionCount     = errors.New("partitions, want")
+	errReplicaCount       = errors.New("replicas, want")
+	ErrUnknownCompression = errors.New("is not a known compression")
 	ErrStreamDrift        = errors.New("journal stream configuration drifted")
 	ErrPayloadLimit       = errors.New("nats max_payload is below the journal record limit")
 	ErrUnknownPartition   = errors.New("partition outside the journal topology")
@@ -24,6 +31,19 @@ const (
 	MaxMessageBytes = 8 << 20
 	MaxPartitions   = 256
 	maxReplicas     = 5
+
+	ServedPartitions         = 1
+	MinServedMaxBytes        = size.GiB
+	MaxServedMaxBytes        = 256 * size.GiB
+	MinServedDuplicateWindow = 5 * time.Minute
+	MaxServedDuplicateWindow = 15 * time.Minute
+
+	FieldPartitions      fielderr.Name = "natsjs.Partitions"
+	FieldReplicas        fielderr.Name = "natsjs.Replicas"
+	FieldStreamSize      fielderr.Name = "natsjs.MaxBytesPerPartition"
+	FieldDuplicateWindow fielderr.Name = "natsjs.DuplicateWindow"
+	FieldConfigVersion   fielderr.Name = "natsjs.ConfigVersion"
+	FieldCompression     fielderr.Name = "natsjs.Compression"
 
 	StreamConfigVersion = 1
 
@@ -39,6 +59,10 @@ const (
 
 	metaVersion    = "config_version"
 	metaPartitions = "partitions"
+
+	compressionNameNone = "none"
+	compressionNameS2   = "s2"
+	choiceBreak         = " or "
 )
 
 type Compression uint8
@@ -53,6 +77,22 @@ var compressions = map[Compression]jetstream.StoreCompression{
 	CompressionS2:   jetstream.S2Compression,
 }
 
+func compressionNames() map[string]Compression {
+	return map[string]Compression{
+		compressionNameNone: CompressionNone,
+		compressionNameS2:   CompressionS2,
+	}
+}
+
+func ParseCompression(raw string) (Compression, error) {
+	chosen, known := compressionNames()[raw]
+	if !known {
+		choices := strings.Join(slices.Sorted(maps.Keys(compressionNames())), choiceBreak)
+		return CompressionNone, fielderr.Refused(fmt.Errorf("%q %w, want %s", raw, ErrUnknownCompression, choices))
+	}
+	return chosen, nil
+}
+
 type Topology struct {
 	Partitions           int
 	Replicas             int
@@ -62,42 +102,108 @@ type Topology struct {
 	ConfigVersion        int
 }
 
+type topologyBounds struct {
+	partitions      func(partitions int) error
+	maxBytes        fielderr.Limit[int64]
+	duplicateWindow fielderr.Limit[time.Duration]
+}
+
 func (t Topology) Validate() error {
-	for _, check := range []func() error{t.checkPartitions, t.checkReplicas, t.checkLimits, t.checkCompression} {
-		if err := check(); err != nil {
-			return err
+	return t.validate(structuralBounds())
+}
+
+func (t Topology) ValidateServed() error {
+	return t.validate(servedBounds())
+}
+
+func (t Topology) validate(bounds *topologyBounds) error {
+	return errors.Join(
+		bounds.partitions(t.Partitions),
+		ValidateReplicas(t.Replicas),
+		bounds.maxBytes.Check(t.MaxBytesPerPartition),
+		bounds.duplicateWindow.Check(t.DuplicateWindow),
+		t.checkVersion(),
+		t.checkCompression(),
+	)
+}
+
+func structuralBounds() *topologyBounds {
+	return &topologyBounds{
+		partitions:      checkPartitions,
+		maxBytes:        streamSize().AtLeast(MaxMessageBytes),
+		duplicateWindow: duplicateWindow().AtLeast(time.Nanosecond),
+	}
+}
+
+func servedBounds() *topologyBounds {
+	return &topologyBounds{
+		partitions:      checkServedPartitions,
+		maxBytes:        streamSize().Between(MinServedMaxBytes, MaxServedMaxBytes),
+		duplicateWindow: duplicateWindow().Between(MinServedDuplicateWindow, MaxServedDuplicateWindow),
+	}
+}
+
+func checkServedPartitions(partitions int) error {
+	if partitions != ServedPartitions {
+		return &fielderr.Error{
+			Field: FieldPartitions,
+			Err:   fmt.Errorf("%d %w %d until the processor serves more", partitions, errPartitionCount, ServedPartitions),
+			Kind:  ErrInvalidTopology,
 		}
 	}
 	return nil
 }
 
-func (t Topology) checkPartitions() error {
-	if t.Partitions < 1 || t.Partitions > MaxPartitions {
-		return fmt.Errorf("%w: %d partitions, want 1..%d", ErrInvalidTopology, t.Partitions, MaxPartitions)
+func checkPartitions(partitions int) error {
+	if partitions < 1 || partitions > MaxPartitions {
+		return &fielderr.Error{
+			Field: FieldPartitions,
+			Err:   fmt.Errorf("%d %w 1..%d", partitions, errPartitionCount, MaxPartitions),
+			Kind:  ErrInvalidTopology,
+		}
 	}
 	return nil
 }
 
-func (t Topology) checkReplicas() error {
-	if t.Replicas < 1 || t.Replicas > maxReplicas || t.Replicas%2 == 0 {
-		return fmt.Errorf("%w: %d replicas, want 1, 3 or 5", ErrInvalidTopology, t.Replicas)
+func ValidateReplicas(replicas int) error {
+	if replicas < 1 || replicas > maxReplicas || replicas%2 == 0 {
+		return &fielderr.Error{
+			Field: FieldReplicas,
+			Err:   fmt.Errorf("%d %w 1, 3 or 5", replicas, errReplicaCount),
+			Kind:  ErrInvalidTopology,
+		}
 	}
 	return nil
 }
 
-func (t Topology) checkLimits() error {
-	if t.MaxBytesPerPartition < MaxMessageBytes || t.DuplicateWindow <= 0 || t.ConfigVersion < 1 {
-		return fmt.Errorf("%w: max bytes %d (at least %d), duplicate window %s and config version %d must be positive",
-			ErrInvalidTopology, t.MaxBytesPerPartition, MaxMessageBytes, t.DuplicateWindow, t.ConfigVersion)
+func (t Topology) checkVersion() error {
+	if t.ConfigVersion < 1 {
+		return &fielderr.Error{
+			Field: FieldConfigVersion,
+			Err:   fmt.Errorf("%d %w", t.ConfigVersion, fielderr.ErrNotPositive),
+			Kind:  ErrInvalidTopology,
+		}
 	}
 	return nil
 }
 
 func (t Topology) checkCompression() error {
 	if _, known := compressions[t.Compression]; !known {
-		return fmt.Errorf("%w: compression %d", ErrInvalidTopology, t.Compression)
+		return &fielderr.Error{
+			Field: FieldCompression,
+			Err:   fmt.Errorf("%d %w", t.Compression, ErrUnknownCompression),
+			Kind:  ErrInvalidTopology,
+		}
 	}
 	return nil
+}
+
+func streamSize() fielderr.Limit[int64] {
+	return fielderr.Sizes(FieldStreamSize).Within(ErrInvalidTopology)
+}
+
+func duplicateWindow() fielderr.Limit[time.Duration] {
+	return fielderr.Durations(FieldDuplicateWindow).Within(ErrInvalidTopology)
 }
 
 func (t Topology) Stream(partition uint16) string {
@@ -121,7 +227,7 @@ func (t Topology) deadLetterConfig() jetstream.StreamConfig {
 		Storage:     jetstream.FileStorage,
 		Replicas:    t.Replicas,
 		MaxAge:      deadLetterMaxAge,
-		MaxMsgSize:  record.MaxRecordBytes + HeaderBudget,
+		MaxMsgSize:  payloadNeedBytes,
 		MaxBytes:    DeadLetterMaxBytes,
 		Duplicates:  max(t.DuplicateWindow, deadLetterMinDuplicates),
 		Compression: jetstream.NoCompression,

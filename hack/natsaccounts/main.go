@@ -101,14 +101,14 @@ func writeUser(dir string, issued *user, stdout io.Writer) error {
 func writeDirectory(dir string) error {
 	parent := filepath.Dir(dir)
 	if err := os.MkdirAll(parent, directoryMode); err != nil {
-		return fmt.Errorf("create %s: %w", parent, err)
+		return err
 	}
 	err := os.Mkdir(dir, directoryMode)
 	if err == nil {
 		return nil
 	}
 	if !errors.Is(err, fs.ErrExist) {
-		return fmt.Errorf("create %s: %w", dir, err)
+		return err
 	}
 	return checkDirectory(dir)
 }
@@ -116,7 +116,7 @@ func writeDirectory(dir string) error {
 func checkDirectory(dir string) error {
 	info, err := os.Lstat(dir)
 	if err != nil {
-		return fmt.Errorf("inspect %s: %w", dir, err)
+		return err
 	}
 	if !info.IsDir() || info.Mode().Perm()&^directoryMode != 0 {
 		return fmt.Errorf("%s %s: %w", dir, info.Mode(), errLooseOutputDir)
@@ -126,10 +126,10 @@ func checkDirectory(dir string) error {
 
 func writeFile(path string, data []byte) error {
 	if err := os.WriteFile(path, data, fileMode); err != nil {
-		return fmt.Errorf("write %s: %w", path, err)
+		return err
 	}
 	if err := os.Chmod(path, fileMode); err != nil {
-		return fmt.Errorf("restrict %s: %w", path, err)
+		return err
 	}
 	return nil
 }

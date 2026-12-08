@@ -13,6 +13,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
@@ -39,7 +40,7 @@ type streamShape struct {
 func shapeOf(t *testing.T, js jetstream.JetStream, name string) streamShape {
 	t.Helper()
 	var stream jetstream.Stream
-	eventually(t, "stream "+name+" answers", func() bool {
+	waittest.Eventually(t, "stream "+name+" answers", func() bool {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		found, err := js.Stream(ctx, name)
@@ -86,7 +87,9 @@ func TestTwoProcessorsEnsuringTheSameTopologyAgree(t *testing.T) {
 	var processors sync.WaitGroup
 
 	for index, conn := range conns {
-		processors.Go(func() { errs[index] = conn.EnsureTopology(t.Context(), topology) })
+		processors.Go(func() {
+			errs[index] = conn.EnsureTopology(t.Context(), topology)
+		})
 	}
 	processors.Wait()
 
@@ -187,19 +190,48 @@ func TestVerifyTopologyStopsOnlyWhatTheIngesterDependsOn(t *testing.T) {
 		wantBlocking string
 		wantNote     string
 	}{
-		{name: "partition count", args: func(t *natsjs.Topology) { t.Partitions = onePartition },
-			wantBlocking: "partitions"},
-		{name: "a missing stream", args: func(t *natsjs.Topology) { t.Partitions = twoPartitions + 1 },
-			wantBlocking: "stream"},
-		{name: "a dedup window shorter than the ingester's", args: func(t *natsjs.Topology) {
-			t.DuplicateWindow = 2 * testWindow
-		}, wantBlocking: "duplicate_window"},
-		{name: "a longer dedup window", args: func(t *natsjs.Topology) { t.DuplicateWindow = testWindow / 2 },
-			wantNote: "duplicate_window"},
-		{name: "max bytes", args: func(t *natsjs.Topology) { t.MaxBytesPerPartition = grownMaxBytes },
-			wantNote: "max_bytes"},
-		{name: "compression", args: func(t *natsjs.Topology) { t.Compression = natsjs.CompressionS2 },
-			wantNote: "compression"},
+		{
+			name: "partition count",
+			args: func(t *natsjs.Topology) {
+				t.Partitions = onePartition
+			},
+			wantBlocking: "partitions",
+		},
+		{
+			name: "a missing stream",
+			args: func(t *natsjs.Topology) {
+				t.Partitions = twoPartitions + 1
+			},
+			wantBlocking: "stream",
+		},
+		{
+			name: "a dedup window shorter than the ingester's",
+			args: func(t *natsjs.Topology) {
+				t.DuplicateWindow = 2 * testWindow
+			},
+			wantBlocking: "duplicate_window",
+		},
+		{
+			name: "a longer dedup window",
+			args: func(t *natsjs.Topology) {
+				t.DuplicateWindow = testWindow / 2
+			},
+			wantNote: "duplicate_window",
+		},
+		{
+			name: "max bytes",
+			args: func(t *natsjs.Topology) {
+				t.MaxBytesPerPartition = grownMaxBytes
+			},
+			wantNote: "max_bytes",
+		},
+		{
+			name: "compression",
+			args: func(t *natsjs.Topology) {
+				t.Compression = natsjs.CompressionS2
+			},
+			wantNote: "compression",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -292,7 +324,9 @@ func TestEnsureTopologyWaitsForTheClusterToElectALeader(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), electionWithin)
 	defer cancel()
 
-	go func() { ensuredErr <- conn.EnsureTopology(ctx, topology) }()
+	go func() {
+		ensuredErr <- conn.EnsureTopology(ctx, topology)
+	}()
 	for _, node := range stopped {
 		cluster.Restart(node)
 	}
@@ -364,20 +398,12 @@ func TestADriftOnOneStreamLeavesEveryStreamAsItWas(t *testing.T) {
 	cluster := natsjstest.Start(t, singleNode)
 	current := topologyOf(twoPartitions, oneReplica)
 	ensured(t, cluster, current)
+	natsjstest.DriftMaxAge(t, cluster.URLs()[0], current.Stream(secondPartition))
 	js := rawJetStream(t, cluster)
-	stream, err := js.Stream(t.Context(), current.Stream(secondPartition))
-	if err != nil {
-		t.Fatalf("stream: %v", err)
-	}
-	changed := stream.CachedInfo().Config
-	changed.MaxAge = time.Hour
-	if _, err := js.UpdateStream(t.Context(), changed); err != nil {
-		t.Fatalf("hand edit: %v", err)
-	}
 	next := current
 	next.ConfigVersion, next.MaxBytesPerPartition = secondVersion, grownMaxBytes
 
-	err = dial(t, cluster).EnsureTopology(t.Context(), next)
+	err := dial(t, cluster).EnsureTopology(t.Context(), next)
 
 	assertDrift(t, err, "max_age")
 	first := shapeOf(t, js, current.Stream(firstPartition))

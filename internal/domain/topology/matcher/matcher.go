@@ -1,6 +1,7 @@
 package matcher
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"time"
@@ -14,9 +15,16 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/role"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/tombstone"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
 
 var ErrInvalidLimits = errors.New("invalid matcher limits")
+
+const (
+	FieldTTL          fielderr.Name = "matcher.TTL"
+	FieldMaxPending   fielderr.Name = "matcher.MaxPending"
+	FieldTombstoneTTL fielderr.Name = "matcher.TombstoneTTL"
+)
 
 type Limits struct {
 	TTL           time.Duration
@@ -25,16 +33,79 @@ type Limits struct {
 	MaxTombstones int
 }
 
-func (l Limits) validate() error {
-	switch {
-	case l.TTL <= 0:
-		return fmt.Errorf("%w: pairing ttl %s must be positive", ErrInvalidLimits, l.TTL)
-	case l.MaxPending <= 0:
-		return fmt.Errorf("%w: max pending %d must be positive", ErrInvalidLimits, l.MaxPending)
-	case l.TombstoneTTL < l.TTL:
-		return fmt.Errorf("%w: tombstone ttl %s is below pairing ttl %s", ErrInvalidLimits, l.TombstoneTTL, l.TTL)
+const (
+	MinServedTTL          = time.Second
+	MaxServedTTL          = 5 * time.Minute
+	MaxServedPending      = 1_000_000
+	MinServedTombstoneTTL = time.Second
+	MaxServedTombstoneTTL = 10 * time.Minute
+)
+
+type bounds struct {
+	ttl           fielderr.Limit[time.Duration]
+	maxPending    fielderr.Limit[int]
+	tombstoneTTL  fielderr.Limit[time.Duration]
+	maxTombstones fielderr.Limit[int]
+}
+
+func servedBounds() *bounds {
+	return &bounds{
+		ttl:           fielderr.Durations(FieldTTL).Between(MinServedTTL, MaxServedTTL),
+		maxPending:    fielderr.Counts(FieldMaxPending).AtMost(MaxServedPending),
+		tombstoneTTL:  fielderr.Durations(FieldTombstoneTTL).Between(MinServedTombstoneTTL, MaxServedTombstoneTTL),
+		maxTombstones: fielderr.Counts(tombstone.FieldMaxTombstones).AtMost(tombstone.MaxServedTombstones),
 	}
-	return nil
+}
+
+func (l Limits) Validate() error {
+	return l.validate(&bounds{})
+}
+
+func (l Limits) ValidateServed() error {
+	return l.validate(servedBounds())
+}
+
+func (l Limits) validate(limits *bounds) error {
+	return errors.Join(
+		cmp.Or(l.checkTTL(), limits.ttl.Check(l.TTL)),
+		cmp.Or(l.checkMaxPending(), limits.maxPending.Check(l.MaxPending)),
+		cmp.Or(limits.tombstoneTTL.Check(l.TombstoneTTL), l.checkTombstoneTTL()),
+		cmp.Or(tombstone.ValidateLimit(l.MaxTombstones), limits.maxTombstones.Check(l.MaxTombstones)),
+	)
+}
+
+func (l Limits) checkTTL() error {
+	if l.TTL > 0 {
+		return nil
+	}
+	return &fielderr.Error{
+		Field: FieldTTL,
+		Err:   fmt.Errorf("%s %w", l.TTL, fielderr.ErrNotPositive),
+	}
+}
+
+func (l Limits) checkMaxPending() error {
+	if l.MaxPending > 0 {
+		return nil
+	}
+	return &fielderr.Error{
+		Field: FieldMaxPending,
+		Err:   fmt.Errorf("%d %w", l.MaxPending, fielderr.ErrNotPositive),
+	}
+}
+
+func (l Limits) checkTombstoneTTL() error {
+	if l.TombstoneTTL >= l.TTL {
+		return nil
+	}
+	return &fielderr.Error{
+		Field: FieldTombstoneTTL,
+		Err:   fmt.Errorf("%s %w", l.TombstoneTTL, fielderr.ErrBelow),
+		Bound: fielderr.Bound{
+			Field: FieldTTL,
+			Value: l.TTL.String(),
+		},
+	}
 }
 
 type pendingHalf struct {
@@ -57,8 +128,8 @@ type Matcher struct {
 }
 
 func New(limits Limits) (*Matcher, error) {
-	if err := limits.validate(); err != nil {
-		return nil, err
+	if err := limits.Validate(); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidLimits, err)
 	}
 	tombstones, err := tombstone.New(limits.MaxTombstones)
 	if err != nil {

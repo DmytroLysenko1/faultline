@@ -9,6 +9,7 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 )
 
 type translation struct {
@@ -37,8 +38,14 @@ func translations() []translation {
 		{cause: errStoreState, layer: processing.ErrCheckpointRefused},
 		{cause: errStoreClosed, layer: processing.ErrCheckpointRefused},
 		{cause: errDiscardTarget, layer: processing.ErrDiscardRefused},
-		{cause: errLeaseLost, layer: processing.ErrLeaseLost},
-		{cause: errSweepLeaseLost, layer: processing.ErrLeaseLost},
+		{
+			cause: errLeaseLost,
+			layer: ownership.ErrLeaseLost,
+		},
+		{
+			cause: errSweepLeaseLost,
+			layer: ownership.ErrLeaseLost,
+		},
 		{cause: errFenced, layer: processing.ErrCheckpointRefused},
 		{cause: errCASUnknown, layer: processing.ErrCheckpointRefused},
 		{cause: errUnresolved, layer: processing.ErrCheckpointRefused},

@@ -3,9 +3,7 @@ package natsjs_test
 import (
 	"context"
 	"errors"
-	"net"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 
@@ -14,7 +12,11 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 func TestDialOpensThreeNamedConnectionsWithoutAReconnectBuffer(t *testing.T) {
@@ -52,55 +54,90 @@ func TestDialRefusesAServerThatCannotTakeTheLargestRecordWithItsHeaders(t *testi
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cluster := natsjstest.Start(t, singleNode, func(options *server.Options) { options.MaxPayload = tt.args })
+			cluster := natsjstest.Start(t, singleNode, func(options *server.Options) {
+				options.MaxPayload = tt.args
+			})
 
-			conn, err := natsjs.Dial(t.Context(), optionsFor(cluster.URLs()))
+			conn, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, optionsFor(t, cluster.URLs())))
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Dial = %v, want %v", err, tt.wantErr)
 			}
 			if conn != nil {
-				closeConn(t, conn)
+				natsunittest.Close(t, conn)
 			}
 		})
 	}
 }
 
-func TestDialRefusesOptionsItCannotKeep(t *testing.T) {
+func TestConnSettingsRefuseOptionsDialCannotKeep(t *testing.T) {
 	tests := []struct {
-		name string
-		args func(*natsjs.ConnOptions)
+		name    string
+		args    func(*natsjs.ConnOptions)
+		wantErr error
 	}{
-		{name: "no urls", args: func(o *natsjs.ConnOptions) { o.URLs = nil }},
-		{name: "no name", args: func(o *natsjs.ConnOptions) { o.Name = "" }},
-		{name: "no connect timeout", args: func(o *natsjs.ConnOptions) { o.ConnectTimeout = 0 }},
-		{name: "no drain timeout — in-flight answers would be cut at once", args: func(o *natsjs.ConnOptions) {
-			o.DrainTimeout = 0
-		}},
-		{name: "no clock — async errors could not be throttled", args: func(o *natsjs.ConnOptions) {
-			o.Clock = nil
-		}},
-		{name: "a client certificate without its key", args: func(o *natsjs.ConnOptions) {
-			o.TLSCertFile = "client.pem"
-		}},
-		{name: "a client key without its certificate", args: func(o *natsjs.ConnOptions) {
-			o.TLSKeyFile = "client-key.pem"
-		}},
+		{
+			name: "no urls",
+			args: func(o *natsjs.ConnOptions) {
+				o.URLs = nil
+			},
+		},
+		{
+			name: "no name",
+			args: func(o *natsjs.ConnOptions) {
+				o.Name = ""
+			},
+		},
+		{
+			name: "no connect timeout",
+			args: func(o *natsjs.ConnOptions) {
+				o.ConnectTimeout = 0
+			},
+			wantErr: fielderr.ErrBelow,
+		},
+		{
+			name: "no clock — async errors could not be throttled",
+			args: func(o *natsjs.ConnOptions) {
+				o.Clock = nil
+			},
+		},
+		{
+			name: "a client certificate without its key",
+			args: func(o *natsjs.ConnOptions) {
+				o.TLSCertFile = "client.pem"
+			},
+		},
+		{
+			name: "a client key without its certificate",
+			args: func(o *natsjs.ConnOptions) {
+				o.TLSKeyFile = "client-key.pem"
+			},
+		},
+		{
+			name: "a plaintext url off loopback",
+			args: func(o *natsjs.ConnOptions) {
+				o.URLs = []string{remoteURL}
+			},
+			wantErr: netaddr.ErrNotLoopback,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			options := optionsFor([]string{"nats://127.0.0.1:1"})
+			options := optionsFor(t, []string{"nats://127.0.0.1:1"})
 			tt.args(options)
 
-			_, err := natsjs.Dial(t.Context(), options)
+			_, err := natsjs.NewConnSettings(options)
 
-			if !errors.Is(err, natsjs.ErrInvalidConnOptions) {
-				t.Errorf("Dial = %v, want ErrInvalidConnOptions", err)
+			if err == nil {
+				t.Fatal("NewConnSettings accepted the options")
+			}
+			if tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
+				t.Errorf("NewConnSettings = %v, want %v", err, tt.wantErr)
 			}
 		})
 	}
-	if _, err := natsjs.Dial(t.Context(), nil); !errors.Is(err, natsjs.ErrInvalidConnOptions) {
-		t.Errorf("Dial(nil) = %v, want ErrInvalidConnOptions", err)
+	if _, err := natsjs.Dial(t.Context(), natsjs.ConnSettings{}); !errors.Is(err, natsjs.ErrInvalidConnOptions) {
+		t.Errorf("Dial(zero settings) = %v, want ErrInvalidConnOptions", err)
 	}
 }
 
@@ -109,7 +146,7 @@ func TestDialToNobodyFails(t *testing.T) {
 	urls := cluster.URLs()
 	cluster.Stop(0)
 
-	_, err := natsjs.Dial(t.Context(), optionsFor(urls))
+	_, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, optionsFor(t, urls)))
 
 	if err == nil {
 		t.Error("Dial to a stopped server succeeded")
@@ -120,34 +157,35 @@ func TestDialStaysWithinItsDeadline(t *testing.T) {
 	cluster := natsjstest.Start(t, singleNode)
 	urls := cluster.URLs()
 	cluster.Stop(0)
-	dead := []string{urls[0], urls[0], urls[0]}
-	ctx, cancel := context.WithTimeout(t.Context(), drainTimeout)
+	dead := []string{urls[0], natsjstest.RefusedURL(t), natsjstest.RefusedURL(t)}
+	ctx, cancel := context.WithTimeout(t.Context(), dialDeadline)
 	defer cancel()
 	started := time.Now()
 
-	_, err := natsjs.Dial(ctx, optionsFor(dead))
+	_, err := natsjs.Dial(ctx, natsunittest.Settings(t, optionsFor(t, dead)))
 
 	if err == nil {
 		t.Fatal("Dial to a dead list succeeded")
 	}
-	if took := time.Since(started); took > drainTimeout+connectTimeout/2 {
-		t.Errorf("Dial took %s with a %s deadline", took, drainTimeout)
+	if took := time.Since(started); took > dialDeadline+connectTimeout/2 {
+		t.Errorf("Dial took %s with a %s deadline", took, dialDeadline)
 	}
 	expired, cancelExpired := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer cancelExpired()
-	if _, err := natsjs.Dial(expired, optionsFor(urls)); !errors.Is(err, context.DeadlineExceeded) {
+	expiredSettings := natsunittest.Settings(t, optionsFor(t, urls))
+	if _, err := natsjs.Dial(expired, expiredSettings); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("Dial with an expired deadline = %v, want DeadlineExceeded", err)
 	}
 }
 
 func TestCloseEndsEveryConnectionWithoutCountingAnOutage(t *testing.T) {
 	cluster := natsjstest.Start(t, singleNode)
-	conn, err := natsjs.Dial(t.Context(), optionsFor(cluster.URLs()))
+	conn, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, optionsFor(t, cluster.URLs())))
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
 
-	closeConn(t, conn)
+	natsunittest.Close(t, conn)
 
 	for _, link := range []*natsjs.Link{conn.Publish, conn.Feed, conn.Control} {
 		if !link.NATS.IsClosed() || link.Disconnects.Load() != 0 {
@@ -165,12 +203,12 @@ func TestALostServerIsCountedAsADisconnectAndItsReturnAsAReconnect(t *testing.T)
 	conn := dial(t, cluster)
 
 	cluster.Stop(0)
-	eventually(t, "the publish connection counts the lost server", func() bool {
+	waittest.Eventually(t, "the publish connection counts the lost server", func() bool {
 		return conn.Publish.Disconnects.Load() > 0
 	})
 	cluster.Restart(0)
 
-	eventually(t, "the publish connection counts its return", func() bool {
+	waittest.Eventually(t, "the publish connection counts its return", func() bool {
 		return conn.Publish.Reconnects.Load() > 0 && conn.Connected()
 	})
 }
@@ -178,13 +216,12 @@ func TestALostServerIsCountedAsADisconnectAndItsReturnAsAReconnect(t *testing.T)
 func TestAReconnectAsksForAReprobeOfItsLink(t *testing.T) {
 	cluster := natsjstest.Start(t, singleNode)
 	reprobe := make(chan *natsjs.Link, reprobeRoom)
-	options := optionsFor(cluster.URLs())
-	options.Reprobe = reprobe
-	conn := dialURLsWith(t, options)
+	options := optionsFor(t, cluster.URLs())
+	conn := natsunittest.DialSettings(t, natsunittest.Settings(t, options).WithReprobe(reprobe))
 
 	cluster.Stop(0)
 	cluster.Restart(0)
-	eventually(t, "every link reconnects", func() bool {
+	waittest.Eventually(t, "every link reconnects", func() bool {
 		return len(reprobe) == reprobeRoom
 	})
 
@@ -205,70 +242,40 @@ func TestAReconnectAsksForAReprobeOfItsLink(t *testing.T) {
 
 const reprobeRoom = 3
 
-func silentServer(t *testing.T) string {
-	t.Helper()
-	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	var held sync.WaitGroup
-	held.Go(func() { holdConnections(t, listener) })
-	t.Cleanup(func() {
-		if err := listener.Close(); err != nil {
-			t.Errorf("close listener: %v", err)
-		}
-		held.Wait()
-	})
-	return "nats://" + listener.Addr().String()
-}
-
-func holdConnections(t *testing.T, listener net.Listener) {
-	var accepted []net.Conn
-	defer func() {
-		for _, conn := range accepted {
-			if err := conn.Close(); err != nil {
-				t.Errorf("close a held connection: %v", err)
-			}
-		}
-	}()
-	for {
-		conn, err := listener.Accept()
-		if err != nil {
-			return
-		}
-		accepted = append(accepted, conn)
-	}
-}
-
 func TestDialSharesItsDeadlineAmongSilentServers(t *testing.T) {
-	silent := silentServer(t)
-	ctx, cancel := context.WithTimeout(t.Context(), drainTimeout)
+	silent := []string{
+		natsjstest.SilentEndpoint(t).URL,
+		natsjstest.SilentEndpoint(t).URL,
+		natsjstest.SilentEndpoint(t).URL,
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), dialDeadline)
 	defer cancel()
 	started := time.Now()
 
-	_, err := natsjs.Dial(ctx, optionsFor([]string{silent, silent, silent}))
+	_, err := natsjs.Dial(ctx, natsunittest.Settings(t, optionsFor(t, silent)))
 
 	if err == nil {
 		t.Fatal("Dial to silent servers succeeded")
 	}
-	if took := time.Since(started); took > 2*drainTimeout {
-		t.Errorf("Dial took %s with a %s deadline", took, drainTimeout)
+	if took := time.Since(started); took > 2*dialDeadline {
+		t.Errorf("Dial took %s with a %s deadline", took, dialDeadline)
 	}
 }
 
 func TestDialGivesUpWhenItsCallerCancels(t *testing.T) {
-	silent := silentServer(t)
+	silent := natsjstest.SilentEndpoint(t).URL
 	ctx, cancel := context.WithCancel(t.Context())
-	stop := time.AfterFunc(drainTimeout/2, cancel)
+	stop := time.AfterFunc(dialDeadline/2, cancel)
 	defer stop.Stop()
 	started := time.Now()
 
-	_, err := natsjs.Dial(ctx, optionsFor([]string{silent}))
+	_, err := natsjs.Dial(ctx, natsunittest.Settings(t, optionsFor(t, []string{silent})))
 
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Dial = %v, want the cancel", err)
 	}
-	if took := time.Since(started); took > drainTimeout {
-		t.Errorf("Dial returned %s after a cancel at %s", took, drainTimeout/2)
+	if took := time.Since(started); took >= connectTimeout {
+		t.Errorf("Dial returned %s after a cancel at %s, not before its %s connect timeout",
+			took, dialDeadline/2, connectTimeout)
 	}
 }

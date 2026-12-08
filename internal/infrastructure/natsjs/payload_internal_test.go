@@ -25,7 +25,9 @@ func linkTo(t *testing.T, cluster *natsjstest.Cluster) *Link {
 
 func TestEveryConnectionMustCarryARecord(t *testing.T) {
 	roomy := linkTo(t, natsjstest.Start(t, 1))
-	small := linkTo(t, natsjstest.Start(t, 1, func(options *server.Options) { options.MaxPayload = smallPayload }))
+	small := linkTo(t, natsjstest.Start(t, 1, func(options *server.Options) {
+		options.MaxPayload = smallPayload
+	}))
 	for index, role := range roles {
 		t.Run(role, func(t *testing.T) {
 			links := []*Link{roomy, roomy, roomy}

@@ -149,7 +149,7 @@ func TestAnUnauthenticatedRequestIsRejectedBeforeDecoding(t *testing.T) {
 			err := sendRaw(tt.args.context(t.Context()), h.Conn, append(malformed(), 0xff))
 			got := want{
 				Code:          status.Code(err),
-				DecodeEvents:  len(h.Logs.Events(t, "otlp.export.decode_rejected")),
+				DecodeEvents:  len(h.Logs.All(t, "otlp.export.decode_rejected")),
 				AcceptorCalls: acceptor.calls.Load(),
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
@@ -265,7 +265,7 @@ func TestAnUnexpectedErrorIsCountedAsFailed(t *testing.T) {
 			"suppressed_requests": float64(0),
 		},
 	}
-	if diff := cmp.Diff(want, withoutTime(h.Logs.Events(t, eventAuthFailed))); diff != "" {
+	if diff := cmp.Diff(want, withoutTime(h.Logs.All(t, eventAuthFailed))); diff != "" {
 		t.Errorf("auth failure log (-want +got):\n%s", diff)
 	}
 	failed := otlp.TapStats{
@@ -338,7 +338,7 @@ func TestRejectionFloodWritesOneWarnPerReasonPerInterval(t *testing.T) {
 		mismatch,
 		warned("missing", floodedRequests-1),
 	}
-	if diff := cmp.Diff(want, withoutPeer(withoutTime(h.Logs.Events(t, eventAuthRejected)))); diff != "" {
+	if diff := cmp.Diff(want, withoutPeer(withoutTime(h.Logs.All(t, eventAuthRejected)))); diff != "" {
 		t.Errorf("rejection log (-want +got):\n%s", diff)
 	}
 }
@@ -346,7 +346,7 @@ func TestRejectionFloodWritesOneWarnPerReasonPerInterval(t *testing.T) {
 func TestARejectionLogNamesItsPeer(t *testing.T) {
 	h := startByToken(t, returning(ingest.AcceptResult{}, nil))
 	carrying().export(t, h)
-	events := h.Logs.Events(t, eventAuthRejected)
+	events := h.Logs.All(t, eventAuthRejected)
 	if len(events) != expectedRejections || events[0]["peer"] != "bufconn" {
 		t.Errorf("rejection events %v, want one naming the peer bufconn", events)
 	}
@@ -438,8 +438,8 @@ func TestAnUnclassifiedRejectionIsUnauthenticatedAndCountedAsFailed(t *testing.T
 			RetryDelay: retryDelay(st),
 		},
 		Stats:    h.Tap.Stats(),
-		Failures: len(h.Logs.Events(t, eventAuthFailed)),
-		Warnings: len(h.Logs.Events(t, eventAuthRejected)),
+		Failures: len(h.Logs.All(t, eventAuthFailed)),
+		Warnings: len(h.Logs.All(t, eventAuthRejected)),
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("mismatch (-want +got):\n%s", diff)

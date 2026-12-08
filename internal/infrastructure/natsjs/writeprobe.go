@@ -50,7 +50,7 @@ const (
 const ProbeBudget = 2 * time.Second
 
 const (
-	userInfoSubject     = "$SYS.REQ.USER.INFO"
+	UserInfoSubject     = "$SYS.REQ.USER.INFO"
 	probeName           = "zz-probe"
 	publishViolation    = `for Publish to "`
 	subscribeViolation  = `for Subscription to "`
@@ -192,10 +192,10 @@ func ScopeOf(ctx context.Context, link *Link) (ProbeScope, error) {
 func accountOf(data []byte) (string, error) {
 	var info userInfo
 	if err := json.Unmarshal(data, &info); err != nil {
-		return "", fmt.Errorf("decode %s: %w", userInfoSubject, err)
+		return "", fmt.Errorf("decode %s: %w", UserInfoSubject, err)
 	}
 	if info.Data.Account == "" {
-		return "", fmt.Errorf("%s: %w", userInfoSubject, errNoAccount)
+		return "", fmt.Errorf("%s: %w", UserInfoSubject, errNoAccount)
 	}
 	return info.Data.Account, nil
 }

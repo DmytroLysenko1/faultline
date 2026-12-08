@@ -1,6 +1,7 @@
 package topology
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -62,6 +63,14 @@ func NewBuilder(limits *Limits, startedAt time.Time, options ...Option) (*Builde
 		return nil, fmt.Errorf("%w: %w", ErrInvalidLimits, err)
 	}
 	return built, nil
+}
+
+func (l *Limits) Validate() error {
+	return errors.Join(l.matcherLimits().Validate(), l.trafficLimits().Validate())
+}
+
+func (l *Limits) ValidateServed() error {
+	return errors.Join(l.matcherLimits().ValidateServed(), l.trafficLimits().ValidateServed())
 }
 
 func (l *Limits) matcherLimits() matcher.Limits {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
 )
 
@@ -52,19 +53,19 @@ func TestNATSMutualTLS(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			options := quickOptions(address)
+			options := quickOptions(t, address)
 			options.TLSCAFile = authority.CAFile
 			options.TLSCertFile = tt.args.CertFile
 			options.TLSKeyFile = tt.args.KeyFile
 
-			conn, err := natsjs.Dial(t.Context(), options)
+			conn, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, options))
 
 			got := mutualTLSDial{
 				Connected:           err == nil,
 				CertificateRequired: refusedForCertificate(err),
 			}
 			if conn != nil {
-				closeConn(t, conn)
+				natsunittest.Close(t, conn)
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("dial (-want +got):\n%s; err = %v", diff, err)

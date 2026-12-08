@@ -9,6 +9,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
@@ -84,16 +85,12 @@ func TestEveryPullAsksForAHeartbeatEvenAfterTheConsumerIsRecreated(t *testing.T)
 
 func dialAt(t *testing.T, url string) *natsjs.Conn {
 	t.Helper()
-	conn, err := natsjs.Dial(t.Context(), &natsjs.ConnOptions{
+	conn := natsunittest.Dial(t, &natsjs.ConnOptions{
 		URLs:           []string{url},
-		Name:           t.Name(),
+		CredsFile:      natsjstest.WriteCreds(t),
+		Name:           "feed-test",
 		ConnectTimeout: connectTimeout,
-		DrainTimeout:   drainTimeout,
 		Clock:          clock.System{},
 	})
-	if err != nil {
-		t.Fatalf("Dial: %v", err)
-	}
-	t.Cleanup(func() { closeConn(t, conn) })
 	return conn
 }

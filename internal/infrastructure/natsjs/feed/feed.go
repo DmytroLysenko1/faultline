@@ -11,7 +11,9 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 )
 
 var (
@@ -31,6 +33,7 @@ const (
 	maxResetAttempts = 7
 	pullWindows      = 2
 	discardTimeout   = 500 * time.Millisecond
+	StopBudget       = 500 * time.Millisecond
 	consumerTimeout  = 10 * time.Second
 	infoTimeout      = 2 * time.Second
 	queuedDeliveries = 64
@@ -224,7 +227,7 @@ func (f *Feed) watch() {
 	defer close(f.watched)
 	select {
 	case <-f.lease.Lost():
-		f.halt(processing.ErrLeaseLost)
+		f.halt(ownership.ErrLeaseLost)
 	case <-f.halted:
 	}
 }
@@ -255,6 +258,6 @@ func (f *Feed) Wait(ctx context.Context) error {
 	case <-f.done:
 		return nil
 	case <-ctx.Done():
-		return fmt.Errorf("wait for the feed to stop: %w", ctx.Err())
+		return fmt.Errorf("%w: wait for the feed to stop: %w", ctxtime.ErrStepAbandoned, ctx.Err())
 	}
 }

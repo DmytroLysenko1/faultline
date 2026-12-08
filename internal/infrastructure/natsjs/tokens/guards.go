@@ -8,6 +8,7 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
 
 const (
@@ -23,7 +24,8 @@ var ErrUnknownAPIPrefix = errors.New("unknown tokens API prefix")
 func ParseAPIPrefix(raw string) (natsjs.APIPrefix, error) {
 	prefix := natsjs.APIPrefix(raw)
 	if !slices.Contains([]natsjs.APIPrefix{natsjs.LocalAPIPrefix, IsolatedAPIPrefix}, prefix) {
-		return "", fmt.Errorf("%w %q, want %s or %s", ErrUnknownAPIPrefix, raw, natsjs.LocalAPIPrefix, IsolatedAPIPrefix)
+		unknown := fmt.Errorf("%w %q, want %s or %s", ErrUnknownAPIPrefix, raw, natsjs.LocalAPIPrefix, IsolatedAPIPrefix)
+		return "", fielderr.Refused(unknown)
 	}
 	return prefix, nil
 }

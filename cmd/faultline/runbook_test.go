@@ -10,10 +10,13 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/samber/lo"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/tokenadmin"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
+
+const hintTopologyDrift = "run faultline provision; immutable fields — runbook streams: changing partitions or replicas"
 
 const (
 	runbookMarker        = "runbook "
@@ -52,11 +55,20 @@ func headingTitle(line string) (string, bool) {
 
 func printedHints() []string {
 	hints := []string{
-		tokenStartHint(tokens.ErrBucketDrift),
 		hintTopologyDrift,
+		tokens.Hint(&tokenadmin.LiveTokenError{
+			ID:  "announced12",
+			Err: tokenadmin.ErrLiveTokenNotShown,
+		}),
 	}
-	for _, rule := range (&tokenOutput{}).hints() {
-		hints = append(hints, rule.text)
+	refusals := []error{
+		tokens.ErrBucketMissing,
+		tokens.ErrNeedsRecreate,
+		tokens.ErrIrreversible,
+		tokens.ErrBucketDrift,
+	}
+	for _, err := range refusals {
+		hints = append(hints, tokens.Hint(err))
 	}
 	return hints
 }

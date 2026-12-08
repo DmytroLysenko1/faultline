@@ -56,7 +56,7 @@ func TestRejectedSpansAreLoggedWithTheCallerTraceID(t *testing.T) {
 			"trace_id":            validTraceID,
 		},
 	}
-	got := h.Logs.Events(t, "otlp.export.rejected")
+	got := h.Logs.All(t, "otlp.export.rejected")
 	if diff := cmp.Diff(want, withoutTime(got)); diff != "" {
 		t.Errorf("rejected events (-want +got):\n%s", diff)
 	}
@@ -74,12 +74,12 @@ func TestRejectedLogIsThrottledAndCarriesWhatItSkipped(t *testing.T) {
 	exportOK(t, h, t.Context())
 	exportOK(t, h, t.Context())
 	exportOK(t, h, t.Context())
-	if got := len(h.Logs.Events(t, "otlp.export.rejected")); got != 1 {
+	if got := len(h.Logs.All(t, "otlp.export.rejected")); got != 1 {
 		t.Fatalf("%d rejected events inside one interval, want 1", got)
 	}
 	h.Clock.Advance(otlp.LogInterval)
 	exportOK(t, h, t.Context())
-	events := h.Logs.Events(t, "otlp.export.rejected")
+	events := h.Logs.All(t, "otlp.export.rejected")
 	last := events[len(events)-1]
 	if last["suppressed_requests"] != float64(2) || last["suppressed_spans"] != float64(2*rejectedSpans) {
 		t.Errorf("record after the interval = %v, want 2 suppressed requests with %d spans", last, 2*rejectedSpans)
@@ -91,12 +91,12 @@ func TestALostWriteLogReopensAndCountsWhatItSkipped(t *testing.T) {
 	for range 3 {
 		exportUnavailable(t, h)
 	}
-	if got := len(h.Logs.Events(t, "otlp.export.unavailable")); got != 1 {
+	if got := len(h.Logs.All(t, "otlp.export.unavailable")); got != 1 {
 		t.Fatalf("%d lost-write errors inside one interval, want 1", got)
 	}
 	h.Clock.Advance(otlp.LogInterval)
 	exportUnavailable(t, h)
-	events := h.Logs.Events(t, "otlp.export.unavailable")
+	events := h.Logs.All(t, "otlp.export.unavailable")
 	if len(events) != 2 || events[1]["level"] != "ERROR" || events[1]["suppressed_requests"] != float64(2) {
 		t.Errorf("records after the interval = %v, want a second ERROR with 2 suppressed requests", events)
 	}
@@ -122,7 +122,7 @@ func TestInvalidTraceparentAddsNoTraceID(t *testing.T) {
 		t.Run(fmt.Sprintf("%q", header), func(t *testing.T) {
 			h := start(t, rejecting(1))
 			exportOK(t, h, withTraceparent(t.Context(), header))
-			for _, record := range h.Logs.Events(t, "otlp.export.rejected") {
+			for _, record := range h.Logs.All(t, "otlp.export.rejected") {
 				if _, found := record["trace_id"]; found {
 					t.Errorf("invalid traceparent produced trace_id %v", record["trace_id"])
 				}
@@ -237,10 +237,10 @@ func TestRejectedAndOverloadedAreThrottledIndependently(t *testing.T) {
 	h.Clock.Advance(otlp.LogInterval)
 	exportAllowingOverload(t, h)
 	exportAllowingOverload(t, h)
-	overloads := h.Logs.Events(t, "otlp.export.overloaded")
-	if len(h.Logs.Events(t, "otlp.export.rejected")) != 2 || len(overloads) != 2 {
+	overloads := h.Logs.All(t, "otlp.export.overloaded")
+	if len(h.Logs.All(t, "otlp.export.rejected")) != 2 || len(overloads) != 2 {
 		t.Fatalf("rejected %d, overloaded %d events, want 2 of each: one throttle must not mute the other",
-			len(h.Logs.Events(t, "otlp.export.rejected")), len(overloads))
+			len(h.Logs.All(t, "otlp.export.rejected")), len(overloads))
 	}
 	if got := overloads[1]["suppressed_requests"]; got != float64(overloadRounds/2-1) {
 		t.Errorf("second overloaded record suppressed_requests = %v, want %d", got, overloadRounds/2-1)
@@ -274,7 +274,7 @@ func TestEveryFailureHasItsOwnThrottle(t *testing.T) {
 		t.Errorf("logged events (-want +got):\n%s", diff)
 	}
 	for _, message := range []string{"otlp.export.unavailable", "otlp.export.too_large", "otlp.export.failed"} {
-		if reopened := h.Logs.Events(t, message)[1]; reopened["suppressed_requests"] != float64(1) {
+		if reopened := h.Logs.All(t, message)[1]; reopened["suppressed_requests"] != float64(1) {
 			t.Errorf("the reopened %s line = %v, want 1 suppressed request", message, reopened)
 		}
 	}

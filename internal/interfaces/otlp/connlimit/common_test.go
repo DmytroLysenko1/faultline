@@ -1,19 +1,16 @@
 package connlimit_test
 
 import (
-	"bufio"
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
@@ -85,38 +82,17 @@ func (q *queuedListener) Addr() net.Addr {
 	return fakeAddr("127.0.0.1:4317")
 }
 
-type lockedBuffer struct {
-	lock   sync.Mutex
-	buffer bytes.Buffer
+type probedLogs struct {
+	logtest.Buffer
 	probe  func() bool
 	locked int
 }
 
-func (b *lockedBuffer) Write(p []byte) (int, error) {
+func (b *probedLogs) Write(p []byte) (int, error) {
 	if b.probe != nil && !b.probe() {
 		b.locked++
 	}
-	b.lock.Lock()
-	defer b.lock.Unlock()
-	return b.buffer.Write(p)
-}
-
-func (b *lockedBuffer) events(t *testing.T, name string) []map[string]any {
-	t.Helper()
-	b.lock.Lock()
-	defer b.lock.Unlock()
-	var matched []map[string]any
-	scanner := bufio.NewScanner(bytes.NewReader(b.buffer.Bytes()))
-	for scanner.Scan() {
-		record := map[string]any{}
-		if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {
-			t.Fatalf("log line is not JSON: %v\n%s", err, scanner.Text())
-		}
-		if record["msg"] == name {
-			matched = append(matched, record)
-		}
-	}
-	return matched
+	return b.Buffer.Write(p)
 }
 
 type fixture struct {
@@ -124,7 +100,7 @@ type fixture struct {
 	clock    *clocktest.Manual
 	base     time.Time
 	inner    *queuedListener
-	logs     *lockedBuffer
+	logs     *probedLogs
 	listener *connlimit.Listener
 	offered  int
 	conns    map[string]*fakeConn
@@ -138,7 +114,7 @@ func newFixture(t *testing.T, maxConnections int) *fixture {
 		t:        t,
 		clock:    clocktest.NewManual(time.Unix(startSeconds, 0)),
 		inner:    &queuedListener{},
-		logs:     &lockedBuffer{},
+		logs:     &probedLogs{},
 		conns:    map[string]*fakeConn{},
 		accepted: map[string]net.Conn{},
 	}

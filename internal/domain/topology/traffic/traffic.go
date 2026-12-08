@@ -1,17 +1,48 @@
 package traffic
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/cardinality"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/red"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/sketch"
 	"github.com/DmytroLysenko1/faultline/pkg/stream"
 )
 
-var ErrInvalidLimits = errors.New("invalid traffic limits")
+var (
+	ErrInvalidLimits = errors.New("invalid traffic limits")
+	ErrNotDivisor    = errors.New("must divide")
+)
+
+const windowsDivide = time.Hour
+
+const (
+	FieldWindowSize      fielderr.Name = "traffic.WindowSize"
+	FieldWatermarkDelay  fielderr.Name = "traffic.WatermarkDelay"
+	FieldAllowedLateness fielderr.Name = "traffic.AllowedLateness"
+	FieldSlackWindows    fielderr.Name = "traffic.SlackWindows"
+	FieldEarlyFirePeriod fielderr.Name = "traffic.EarlyFirePeriod"
+	FieldMaxNodes        fielderr.Name = "traffic.MaxNodes"
+	FieldMaxEdges        fielderr.Name = "traffic.MaxEdges"
+	FieldMaxSeries       fielderr.Name = "traffic.MaxSeries"
+)
+
+const (
+	MinServedWindowSize      = time.Second
+	MaxServedWindowSize      = 5 * time.Minute
+	MaxServedWatermarkDelay  = 5 * time.Minute
+	MaxServedAllowedLateness = 10 * time.Minute
+	MaxServedSlackWindows    = 16
+	MinServedEarlyFirePeriod = 100 * time.Millisecond
+	MaxServedNodes           = 20_000
+	MaxServedEdges           = 100_000
+	MaxServedSeries          = 1_000_000
+)
 
 type Limits struct {
 	Windows         stream.Config
@@ -23,32 +54,163 @@ type Limits struct {
 	SketchEntries   int
 }
 
-func (l *Limits) Validate() error {
-	if err := l.Windows.Validate(); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidLimits, err)
-	}
-	if l.EarlyFirePeriod <= 0 || l.EarlyFirePeriod > l.Windows.Size {
-		return fmt.Errorf("%w: early fire period %s must be in (0, %s]", ErrInvalidLimits, l.EarlyFirePeriod,
-			l.Windows.Size)
-	}
-	return l.validateCapacities()
+type bounds struct {
+	window     fielderr.Limit[time.Duration]
+	delay      fielderr.Limit[time.Duration]
+	lateness   fielderr.Limit[time.Duration]
+	slack      fielderr.Limit[int]
+	earlyFire  fielderr.Limit[time.Duration]
+	nodes      fielderr.Limit[int]
+	edges      fielderr.Limit[int]
+	series     fielderr.Limit[int]
+	perService fielderr.Limit[int]
+	sketch     fielderr.Limit[int]
 }
 
-func (l *Limits) validateCapacities() error {
-	if l.MaxNodes < 1 || l.MaxEdges < 1 || l.MaxSeries < 1 {
-		return fmt.Errorf("%w: max nodes %d, edges %d and series %d must be positive", ErrInvalidLimits, l.MaxNodes,
-			l.MaxEdges, l.MaxSeries)
+func servedBounds() *bounds {
+	return &bounds{
+		window:     fielderr.Durations(FieldWindowSize).Between(MinServedWindowSize, MaxServedWindowSize),
+		delay:      fielderr.Durations(FieldWatermarkDelay).Between(0, MaxServedWatermarkDelay),
+		lateness:   fielderr.Durations(FieldAllowedLateness).Between(0, MaxServedAllowedLateness),
+		slack:      fielderr.Counts(FieldSlackWindows).Between(1, MaxServedSlackWindows),
+		earlyFire:  fielderr.Durations(FieldEarlyFirePeriod).Between(MinServedEarlyFirePeriod, MaxServedWindowSize),
+		nodes:      fielderr.Counts(FieldMaxNodes).AtMost(MaxServedNodes),
+		edges:      fielderr.Counts(FieldMaxEdges).AtMost(MaxServedEdges),
+		series:     fielderr.Counts(FieldMaxSeries).AtMost(MaxServedSeries),
+		perService: fielderr.Counts(cardinality.FieldMaxPerService).AtMost(cardinality.MaxServedPerService),
+		sketch:     fielderr.Counts(sketch.FieldMaxEntries).AtLeast(sketch.MinServedEntries),
 	}
-	if !l.fitEngines() {
-		return fmt.Errorf("%w: nodes %d, edges %d (and their sum) and series %d must not pass %d", ErrInvalidLimits,
-			l.MaxNodes, l.MaxEdges, l.MaxSeries, stream.MaxCapacity)
+}
+
+func (l *Limits) Validate() error {
+	return l.validate(&bounds{})
+}
+
+func (l *Limits) ValidateServed() error {
+	return l.validate(servedBounds())
+}
+
+func (l *Limits) validate(limits *bounds) error {
+	window := l.checkWindows(limits)
+	return errors.Join(
+		window,
+		l.checkEarlyFire(limits, window != nil),
+		l.checkCapacities(limits),
+		cmp.Or(sketch.ValidateBudget(l.SketchEntries), limits.sketch.Check(l.SketchEntries)),
+	)
+}
+
+func (l *Limits) admit() error {
+	if err := l.Validate(); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidLimits, err)
 	}
 	return nil
 }
 
-func (l *Limits) fitEngines() bool {
-	return l.MaxNodes <= stream.MaxCapacity && l.MaxEdges <= stream.MaxCapacity &&
-		l.MaxNodes+l.MaxEdges <= stream.MaxCapacity && l.MaxSeries <= stream.MaxCapacity
+func (l *Limits) checkWindows(limits *bounds) error {
+	served := errors.Join(
+		limits.window.Check(l.Windows.Size),
+		limits.delay.Check(l.Windows.Delay),
+		limits.lateness.Check(l.Windows.AllowedLateness),
+		limits.slack.Check(l.Windows.SlackWindows),
+	)
+	if served != nil {
+		return served
+	}
+	return l.checkWindow()
+}
+
+func (l *Limits) checkWindow() error {
+	if l.Windows.Size > 0 && windowsDivide%l.Windows.Size != 0 {
+		return &fielderr.Error{
+			Field: FieldWindowSize,
+			Err:   fmt.Errorf("%s %w %s without a remainder", l.Windows.Size, ErrNotDivisor, windowsDivide),
+		}
+	}
+	if err := l.Windows.Validate(); err != nil {
+		return &fielderr.Error{
+			Field: FieldWindowSize,
+			Err:   err,
+		}
+	}
+	return nil
+}
+
+func (l *Limits) checkEarlyFire(limits *bounds, windowFailed bool) error {
+	if err := l.checkEarlyFirePositive(); err != nil {
+		return err
+	}
+	if err := limits.earlyFire.Check(l.EarlyFirePeriod); err != nil {
+		return err
+	}
+	if windowFailed || l.EarlyFirePeriod <= l.Windows.Size {
+		return nil
+	}
+	return &fielderr.Error{
+		Field: FieldEarlyFirePeriod,
+		Err:   fmt.Errorf("%s %w", l.EarlyFirePeriod, fielderr.ErrAbove),
+		Bound: fielderr.Bound{
+			Field: FieldWindowSize,
+			Value: l.Windows.Size.String(),
+		},
+	}
+}
+
+func (l *Limits) checkEarlyFirePositive() error {
+	if l.EarlyFirePeriod > 0 {
+		return nil
+	}
+	return &fielderr.Error{
+		Field: FieldEarlyFirePeriod,
+		Err:   fmt.Errorf("%s %w", l.EarlyFirePeriod, fielderr.ErrNotPositive),
+	}
+}
+
+func (l *Limits) checkCapacities(limits *bounds) error {
+	nodes := cmp.Or(checkCapacity(FieldMaxNodes, l.MaxNodes), limits.nodes.Check(l.MaxNodes))
+	edges := cmp.Or(checkCapacity(FieldMaxEdges, l.MaxEdges), limits.edges.Check(l.MaxEdges))
+	series := cmp.Or(checkCapacity(FieldMaxSeries, l.MaxSeries), limits.series.Check(l.MaxSeries))
+	if nodes != nil || edges != nil {
+		return errors.Join(nodes, edges, series)
+	}
+	perService := cmp.Or(l.perService().Validate(l.MaxNodes), limits.perService.Check(l.MaxPerService))
+	return errors.Join(l.checkSubjects(), series, perService)
+}
+
+func (l *Limits) perService() cardinality.Limits {
+	return cardinality.Limits{
+		MaxPerService: l.MaxPerService,
+	}
+}
+
+func checkCapacity(field fielderr.Name, capacity int) error {
+	if capacity < 1 {
+		return &fielderr.Error{
+			Field: field,
+			Err:   fmt.Errorf("%d %w", capacity, fielderr.ErrNotPositive),
+		}
+	}
+	if capacity > stream.MaxCapacity {
+		return &fielderr.Error{
+			Field: field,
+			Err:   fmt.Errorf("%d %w the engine capacity %d", capacity, fielderr.ErrAbove, stream.MaxCapacity),
+		}
+	}
+	return nil
+}
+
+func (l *Limits) checkSubjects() error {
+	if l.subjects() <= stream.MaxCapacity {
+		return nil
+	}
+	return &fielderr.Error{
+		Field: FieldMaxEdges,
+		Err:   fmt.Errorf("%d %w the engine capacity %d left by", l.MaxEdges, fielderr.ErrAbove, stream.MaxCapacity),
+		Bound: fielderr.Bound{
+			Field: FieldMaxNodes,
+			Value: strconv.Itoa(l.MaxNodes),
+		},
+	}
 }
 
 func (l *Limits) subjects() int {
@@ -72,7 +234,7 @@ type Traffic struct {
 }
 
 func New(limits *Limits, sink FinalSink) (*Traffic, error) {
-	if err := limits.Validate(); err != nil {
+	if err := limits.admit(); err != nil {
 		return nil, err
 	}
 	built := &Traffic{
@@ -101,10 +263,7 @@ func (t *Traffic) buildState() error {
 	if t.arena, err = sketch.NewArena(t.limits.SketchEntries); err != nil {
 		return fmt.Errorf("sketch arena: %w", err)
 	}
-	perService := cardinality.Limits{
-		MaxPerService: t.limits.MaxPerService,
-	}
-	if t.registry, err = cardinality.NewRegistry(perService, t.limits.MaxNodes); err != nil {
+	if t.registry, err = cardinality.NewRegistry(t.limits.perService(), t.limits.MaxNodes); err != nil {
 		return fmt.Errorf("operation registry: %w", err)
 	}
 	return nil

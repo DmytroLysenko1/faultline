@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -162,8 +161,9 @@ func TestARoleWithTheRoleDenyPassesTheProbe(t *testing.T) {
 						},
 					},
 				}
+				options.NoAuthUser = roleUser
 			})
-			conn := dial(t, roleURLs(cluster))
+			conn := dial(t, cluster.URLs())
 
 			probe, err := probeGuards(t, conn.Publish)
 
@@ -175,14 +175,6 @@ func TestARoleWithTheRoleDenyPassesTheProbe(t *testing.T) {
 			}
 		})
 	}
-}
-
-func roleURLs(cluster *natsjstest.Cluster) []string {
-	urls := make([]string, 0, len(cluster.URLs()))
-	for _, url := range cluster.URLs() {
-		urls = append(urls, "nats://"+roleUser+":"+rolePassword+"@"+strings.TrimPrefix(url, "nats://"))
-	}
-	return urls
 }
 
 type bucketSnapshot struct {

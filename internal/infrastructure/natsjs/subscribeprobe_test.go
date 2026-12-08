@@ -14,6 +14,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 )
 
 const (
@@ -65,9 +66,9 @@ func startSubscriber(t *testing.T, args *subscribeArgs) *natsjs.Link {
 			},
 		}
 	})
-	options := optionsFor(userURLs(cluster, proberUser, proberPassword))
+	options := optionsFor(t, userURLs(cluster, proberUser, proberPassword))
 	options.InboxPrefix = args.inboxPrefix
-	return dialURLsWith(t, options).Publish
+	return natsunittest.DialSettings(t, natsjs.UnvalidatedSettings(*options)).Publish
 }
 
 func errorKind(err error) string {
@@ -348,10 +349,9 @@ func TestAReconnectWithCredsThatStillDenyTheInboxPrefixKeepsTheDenial(t *testing
 		}
 	})
 	reprobe := make(chan *natsjs.Link, reprobeRoom)
-	options := optionsFor(userURLs(cluster, proberUser, proberPassword))
+	options := optionsFor(t, userURLs(cluster, proberUser, proberPassword))
 	options.InboxPrefix = ownInbox
-	options.Reprobe = reprobe
-	link := dialURLsWith(t, options).Publish
+	link := natsunittest.DialSettings(t, natsjs.UnvalidatedSettings(*options).WithReprobe(reprobe)).Publish
 	before := runSteps(t, link, []linkStep{probeStep})
 
 	if err := link.NATS.ForceReconnect(); err != nil {
@@ -390,10 +390,9 @@ func TestAReconnectWithAnAllowedInboxPrefixClearsTheDenial(t *testing.T) {
 		settings = options
 	})
 	reprobe := make(chan *natsjs.Link, reprobeRoom)
-	options := optionsFor(userURLs(cluster, proberUser, proberPassword))
+	options := optionsFor(t, userURLs(cluster, proberUser, proberPassword))
 	options.InboxPrefix = ownInbox
-	options.Reprobe = reprobe
-	link := dialURLsWith(t, options).Publish
+	link := natsunittest.DialSettings(t, natsjs.UnvalidatedSettings(*options).WithReprobe(reprobe)).Publish
 	denied := runSteps(t, link, []linkStep{probeStep})
 
 	settings.Port = cluster.Servers[0].Addr().(*net.TCPAddr).Port

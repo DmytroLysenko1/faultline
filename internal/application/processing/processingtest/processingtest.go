@@ -158,14 +158,6 @@ func CallerHalvesAfterPrefill(tb testing.TB, first uint64, count int) batch.Batc
 	return callerHalves(tb, prefilledTraces+first, count)
 }
 
-func TotalCalls(snapshot *topology.Snapshot) uint64 {
-	var total uint64
-	for i := range snapshot.Edges {
-		total += snapshot.Edges[i].Calls
-	}
-	return total
-}
-
 func pair(tb testing.TB, trace uint64, caller, callee string) []span.Span {
 	tb.Helper()
 	return []span.Span{

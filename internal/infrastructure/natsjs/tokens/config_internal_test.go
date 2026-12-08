@@ -1,6 +1,7 @@
 package tokens
 
 import (
+	"errors"
 	"reflect"
 	"slices"
 	"testing"
@@ -9,6 +10,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/samber/lo"
+
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 )
 
 const (
@@ -93,9 +97,14 @@ func TestCheckConfigTable(t *testing.T) {
 			want:   want{BlocksReading: []string{"MaxMsgs"}, Drifted: true},
 		},
 		{
-			name:   "an age limit hides grants",
-			change: func(c *jetstream.StreamConfig) { c.MaxAge = time.Hour },
-			want:   want{BlocksReading: []string{"MaxAge"}, Drifted: true},
+			name: "an age limit hides grants",
+			change: func(c *jetstream.StreamConfig) {
+				c.MaxAge = natsjstest.DriftedMaxAge
+			},
+			want: want{
+				BlocksReading: []string{"MaxAge"},
+				Drifted:       true,
+			},
 		},
 		{
 			name:   "interest retention hides grants",
@@ -198,10 +207,32 @@ func TestRepairedNeverLowersReplicas(t *testing.T) {
 	}
 }
 
-func TestValidReplicas(t *testing.T) {
-	for replicas, wantValid := range map[int]bool{0: false, 1: true, 3: true, 5: true, 6: false, -1: false} {
-		if got := validReplicas(replicas) == nil; got != wantValid {
-			t.Errorf("validReplicas(%d) valid = %v, want %v", replicas, got, wantValid)
-		}
+func TestTheBucketRefusesTheReplicaCountsItsStreamsRefuse(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    int
+		wantErr error
+	}{
+		{
+			name: "the stream count",
+			args: 3,
+		},
+		{
+			name:    "an even count",
+			args:    2,
+			wantErr: natsjs.ErrInvalidTopology,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validReplicas(tt.args)
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("validReplicas = %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr != nil && !errors.Is(err, ErrInvalidOptions) {
+				t.Errorf("validReplicas = %v, want %v", err, ErrInvalidOptions)
+			}
+		})
 	}
 }

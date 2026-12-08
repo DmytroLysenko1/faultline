@@ -11,6 +11,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
 
 var (
@@ -22,6 +23,13 @@ var (
 const (
 	publishReserve = 100 * time.Millisecond
 	minAttempt     = 50 * time.Millisecond
+	publishMargin  = 50 * time.Millisecond
+
+	MinPublishTimeout = publishReserve + minAttempt + publishMargin
+	MaxPublishTimeout = 3 * time.Second
+
+	FieldPublishTimeout fielderr.Name = "journal.PublishTimeout"
+	FieldTenant         fielderr.Name = "journal.Tenant"
 )
 
 type recordPublisher interface {
@@ -40,16 +48,11 @@ type Options struct {
 	Clock          clock
 }
 
-func (o *Options) validate() error {
+func (o *Options) Validate() error {
 	if o == nil {
 		return fmt.Errorf("%w: no options", ErrInvalidOptions)
 	}
-	for _, check := range []func() error{o.validateIdentity, o.validateTopology, o.validateTimeout} {
-		if err := check(); err != nil {
-			return err
-		}
-	}
-	return nil
+	return errors.Join(o.validateIdentity(), o.validateTopology(), o.validateTimeout())
 }
 
 func (o *Options) validateIdentity() error {
@@ -57,24 +60,22 @@ func (o *Options) validateIdentity() error {
 		return fmt.Errorf("%w: no clock", ErrInvalidOptions)
 	}
 	if err := record.ValidateTenant(o.Tenant); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidOptions, err)
+		return &fielderr.Error{
+			Field: FieldTenant,
+			Err:   err,
+			Kind:  ErrInvalidOptions,
+		}
 	}
 	return nil
 }
 
 func (o *Options) validateTopology() error {
-	if err := o.Topology.Validate(); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidOptions, err)
-	}
-	return nil
+	return fielderr.Within(o.Topology.Validate(), ErrInvalidOptions)
 }
 
 func (o *Options) validateTimeout() error {
-	if o.PublishTimeout <= publishReserve+minAttempt {
-		return fmt.Errorf("%w: publish timeout %s must exceed %s", ErrInvalidOptions, o.PublishTimeout,
-			publishReserve+minAttempt)
-	}
-	return nil
+	limit := fielderr.Durations(FieldPublishTimeout).Between(MinPublishTimeout, MaxPublishTimeout)
+	return limit.Within(ErrInvalidOptions).Check(o.PublishTimeout)
 }
 
 type Journal struct {
@@ -88,16 +89,26 @@ type Journal struct {
 	counters  counters
 }
 
-func New(publisher recordPublisher, options *Options) (*Journal, error) {
+type Prepared struct {
+	Options Options
+}
+
+func Prepare(options *Options) (*Prepared, error) {
+	if err := options.Validate(); err != nil {
+		return nil, err
+	}
+	return &Prepared{
+		Options: *options,
+	}, nil
+}
+
+func (p *Prepared) Open(publisher recordPublisher) (*Journal, error) {
 	if publisher == nil {
 		return nil, fmt.Errorf("%w: no publisher", ErrInvalidOptions)
 	}
-	if err := options.validate(); err != nil {
-		return nil, err
-	}
 	journal := &Journal{
 		publisher: publisher,
-		options:   *options,
+		options:   p.Options,
 	}
 	journal.drained = sync.OnceValue(journal.waitForAppends)
 	return journal, nil
@@ -116,7 +127,9 @@ func (j *Journal) Append(ctx context.Context, spans []span.Span) error {
 		return err
 	}
 	started := j.options.Clock.Now()
-	defer func() { j.counters.observeAppend(j.options.Clock.Now().Sub(started)) }()
+	defer func() {
+		j.counters.observeAppend(j.options.Clock.Now().Sub(started))
+	}()
 	publishCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	return j.outcome(ctx, j.publishAll(publishCtx, groupByPartition(spans, j.options.Topology.Partitions)))
@@ -169,7 +182,7 @@ func (j *Journal) budget(ctx context.Context) (time.Duration, error) {
 		j.counters.interrupted.Add(1)
 		return 0, fmt.Errorf("append: %w", err)
 	}
-	remaining, bounded := ctxtime.Remaining(ctx)
+	remaining, bounded := ctxtime.Remaining(ctx, j.options.Clock)
 	if !bounded {
 		return j.options.PublishTimeout, nil
 	}

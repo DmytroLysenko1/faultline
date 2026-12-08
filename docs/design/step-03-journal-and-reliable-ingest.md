@@ -408,7 +408,7 @@ OK на `Export` отдаётся **только** после того, как `
 - `Acquire(ctx, conn, *Options)` ждёт до ctx процесса (readiness 503 — забота `cmd`): `Create` с токеном `instance/nonce` (nonce — `crypto/rand.Text`, один на вызов) не чаще раза в `RetryEvery`; `ErrKeyExists` → `Get`: свой токен (ответ прошлой попытки потерян) → `Update(R)`, эпоха — ревизия своей записи. Захват, прерванный ctx, удаляет ключ, который успел записать (оптимизация: запись, ещё летящая, доживёт до TTL).
 - Бакет — стандартный `CreateKeyValue` (File, история 1); сверка Storage и R (`ErrBucketDrift`); `MaxAge` только растёт до своего TTL (`UpdateKeyValue` из `Status().Config()`, перечитывание); после захвата `MaxAge` перечитывается ещё раз — упал (процессор другой версии) → ключ отдаётся, `ErrBucketDrift`. Уменьшать TTL — только по runbook при процессорах в 0: новый `MaxAge` действует на живые ключи задним числом.
 - `Valid() = !released ∧ since(отправка последнего успешного CAS) < LostAfter`; потеря (`Lost()`, `ErrLeaseLost` из `Run`) — когда прошёл фактический `MaxAge` бакета. Чтение ничего не продлевает: `Get` даёт лишь ревизию для следующего `Update`. Тайминги по умолчанию: TTL 25 s, `LostAfter` 20 s, продление раз в 2,5 s, попытка 1 s, повтор через 1 s от начала попытки; `validate` требует `TTL − LostAfter ≥ 5 s` и `LostAfter − RenewEvery − RetryEvery − AttemptTime ≥ MeasuredElection` (15 s; сократить можно только из тестов пакета).
-- `Run(ctx)` запускается один раз (`ErrAlreadyRunning`); отмена ctx → `released`, затем `Delete(LastRevision)` (несовпадение → свой токен → повтор), `Run` → nil, неудача — `Stats.ReleaseFailures` и TTL; отмена всегда побеждает одновременно наступивший срок. Warn `lease.suspended` / Info `lease.resumed` на переходах `Valid()`; Error `lease.lost` — у `cmd`, финального обработчика `ErrLeaseLost`.
+- `Run(ctx)` запускается один раз (`ErrAlreadyRunning`); отмена ctx → `released`, затем `Delete(LastRevision)` (несовпадение → свой токен → повтор), `Run` → nil, неудача — `Stats.ReleaseFailures` и TTL; отмена всегда побеждает одновременно наступивший срок. Warn `lease.suspended` / Info `lease.resumed` на переходах `Valid()`; Error `lease.lost` — у `cmd`, финального обработчика `ownership.ErrLeaseLost` (`internal/domain/ownership`).
 - `EnsureTopology(ctx, topology, holder)` проверяет `Valid()` перед каждым `CreateStream`/`UpdateStream`; без аренды — `ErrNotHolder` без повтора, чтения выполняются. Что аренда — именно `p0`, обеспечивает wiring `cmd` (срез 4).
 - Отличия от текста ред. 5: в `Options` нет `Clock` — время монотонное (`time.Since`), тесты на `testing/synctest`; `Options` берёт `natsjs.Topology` (R и границы партиции из одного источника); `natsjs.Temporary` экспортирован для повторов бакета.
 - Тесты: fake KV с настоящими ревизиями, истечением и сбоями (ответ потерян, нет ответа, медленный ответ, нет бакета, устаревшее чтение) на synctest; встроенный NATS R1/R3 — два держателя, SIGKILL без освобождения, поздний `Delete` зомби, обрыв продлений, удалённый бакет, форма и рост бакета, R бакета. Мутации: 25/25 убиты. Не покрыты (LOW): провал `UpdateKeyValue` при росте и падение `MaxAge` после захвата — на встроенном NATS их не вызвать.
@@ -703,7 +703,7 @@ waitCtx := WithTimeout(ctx, min(publish_timeout (2 s), remaining − publish_res
 - **I13 — нет OK без durability.** Каждый OK по запросу с валидными спанами ⇒ PubAck (или `Duplicate` — только на закоммиченную запись) **каждой** записи запроса. Запрос без валидных спанов — OK с `partial_success` без записи. Ни один путь (под-дедлайн, отмена, разрыв, буфер переподключения — выключен, скрытый повтор, 10158, частично подтверждённый запрос, `GracefulStop`) не даёт OK раньше. Тесты: `TestNoPathAnswersOKWithoutAPubAck`, `TestTwoOfThreeReplicasDownGivesRetryableErrorNotOK`, `TestEveryAcknowledgedKeyIsInAStreamOrACheckpoint`.
 - **I14 — финалы — функция журнала, в том числе через рестарт.** (а) Два прочтения партиции с одной позиции в новых процессах дают байт-в-байт одинаковые финалы; (б) **восстановление из чекпоинта на позиции k + повтор с k + 1 даёт те же финалы, что непрерывный прогон** (kill-тест `TestKilledProcessorProducesTheSameFinalsAsAnUninterruptedRun`: `SIGKILL` в случайный момент 100 раз, включая момент записи spool и загрузки). **Сделано в 3c/3c-app:** домен — `topology.TestKilledProcessorProducesTheSameFinalsAsAnUninterruptedRun` (300 сценариев); через `Pipeline` и `Restore` — `test/restart.TestARestartedPipelinePublishesTheSameFinalsAsAnUninterruptedOne` (100 сценариев: убит на случайном `Receive` или посреди записи spool, ранние панели в половине; финалы привязаны к числу выданных записей, а не к позиции из meta); момент загрузки и CAS — в срезе natsjs/checkpoint на настоящем Object Store. Golden шага 2 — тест ядра на синтетических часах.
 - **I15 — нет потери подтверждённого из-за удержания.** Запись удаляется из стрима только после фиксации чекпоинта (CAS указателя) с позицией ≥ её позиции; `MaxAge = 0`, `DiscardNew`; смена личности стрима — стоп без удержания. Тесты: `TestAFullStreamRejectsNewRecordsAndKeepsEveryAcknowledgedOne`, `TestRetentionNeverPassesTheCommittedCheckpoint` (property), `TestAStaleLeaseHolderCannotMoveTheCheckpointPointer`, `TestARecreatedStreamStopsTheFeedWithoutRetention`.
-- **I16 — изоляция типов и честный счёт правок ядра.** Типы NATS — только `natsjs/**`, `cmd/`, тесты NATS (depguard). **Правки ядра из-за замены журнала = 0 строк** (`hack/core-diff-check.sh`). Правки ядра как новые возможности перечислены поимённо: D-26 (чекпоинт домена, `Delivery.Position`, порты `checkpointSink`/`checkpointSource`, `Restore`, каденс), D-10 (3b: `credential`, `ingestauth`), D-12 (строки `selfalert`), D-30 (дефолты `tombstoneTTL`, `max_pending` — `cmd`). Метрика-заместитель, а не цель (ревью pstack): шаги 4, 5, 18 тоже правят порты.
+- **I16 — изоляция типов и честный счёт правок ядра.** Типы NATS — только `natsjs/**`, `cmd/`, тесты NATS (depguard). **Правки ядра из-за замены журнала = 0 строк** (проверялось `hack/core-diff-check.sh` до закрытия шага 3; инвариант выполнен, проверка удалена — раскладку по слоям держат depguard и проверки размещения). Правки ядра как новые возможности перечислены поимённо: D-26 (чекпоинт домена, `Delivery.Position`, порты `checkpointSink`/`checkpointSource`, `Restore`, каденс), D-10 (3b: `credential`, `ingestauth`), D-12 (строки `selfalert`), D-30 (дефолты `tombstoneTTL`, `max_pending` — `cmd`). Метрика-заместитель, а не цель (ревью pstack): шаги 4, 5, 18 тоже правят порты.
 - **I17 — учёт приёма.** `RPC/запросов, прошедших тап = подтверждено + дубли + пустые + отказано(стрим полон / бюджет ожидания) + отказано(недоступно, по причинам) + отказано(слишком велик) + прервано(ctx) + отказано(декодирование)`; [3b] `проверено тапом = пропущено + отказано(слоты, доля токена, скорость, аутентификация по причинам)`.
 - **I18 — учёт чтения и чекпоинтов.** `прочитано = доставлено пакетов + пульсов + завершено через DLQ + удерживается до стопа`; `доставлено = освобождено + удерживается Pipeline`; `зафиксированная позиция чекпоинта ≤ последняя применённая ≤ последняя прочитанная`; пропущенное пробелом — отдельно.
 
@@ -750,7 +750,7 @@ waitCtx := WithTimeout(ctx, min(publish_timeout (2 s), remaining − publish_res
 
 **Требование к шагу 4 (ревью pstack 3c-app).** Финалы уходят в `FinalSink` синхронно из `Apply`; буферизованный sink ClickHouse обязан сделать финалы до позиции k долговечными **до** `Close` чекпоинта k (барьер flush в порядке «Publish → Release → flush финалов → Begin»), иначе удержание удалит записи, финалы которых ещё в буфере, и `SIGKILL` потеряет их без возможности пересчёта.
 
-**Проверка архитектуры.** `hack/core-diff-check.sh <v0.1.2>`: правки существующих файлов `internal/domain`, `internal/application`, `pkg/` — только в списке D-26 (сериализация агрегатов, `Delivery.Position`, `checkpointSink`/`checkpointSource`, `Restore`, каденс), D-12, [3b] D-10; иначе — провал DoD.
+**Проверка архитектуры (шаг 3, выполнена; скрипт удалён после шага 3).** `hack/core-diff-check.sh <v0.1.2>`: правки существующих файлов `internal/domain`, `internal/application`, `pkg/` — только в списке D-26 (сериализация агрегатов, `Delivery.Position`, `checkpointSink`/`checkpointSource`, `Restore`, каденс), D-12, [3b] D-10; иначе — провал DoD.
 
 ## 4. Бюджет дедлайнов
 
@@ -933,7 +933,7 @@ FSM ингестера — как в ред. 2 (приложение А) с за
 
 | Цель | Команда |
 |---|---|
-| Всё, что гоняет CI | `make verify` (+ `test/natsjs`, fuzz-корпуса, `hack/core-diff-check.sh`) |
+| Всё, что гоняет CI | `make verify` (+ `test/natsjs`, fuzz-корпуса) |
 | Интеграция R3 | `make test-integration` |
 | Лаборатория нагрузки | протокол E0 в разделе «E0: результаты» (код стенда вне репозитория) |
 | Бенчмарки / профиль | `make bench` / `make profile` |
@@ -1063,7 +1063,7 @@ FSM ингестера — как в ред. 2 (приложение А) с за
   по `MaxAge` — по часам каждой реплики, `filestore.go:7406`; метка — `time.Now()` лидера, `stream.go:7924`; шаг
   `ats` 100 ms сдвигает истечение только позже). Проба pstack: метка сервера − отправка успешного CAS = 0 ms,
   ключ исчез через 3310 ms при TTL 3000 — `Valid()` не переживает ключ.
-- **Потеря** — тоже по времени: `clock.Since(renewedAt) ≥ TTL` → `Lost()` закрыт, `Run` → `ErrLeaseLost`. К этому
+- **Потеря** — тоже по времени: `clock.Since(renewedAt) ≥ TTL` → `Lost()` закрыт, `Run` → `ownership.ErrLeaseLost`. К этому
   моменту истекла последняя запись, о которой процесс знает (продление, легшее после таймаута, может прожить дольше —
   на безопасность не влияет: `Valid()` уже ложно, а новый захват того же процесса после рестарта подождёт). Покрывает
   и захват другим, и
@@ -1950,7 +1950,7 @@ stateDiagram-v2
 | `DESIGN_EVENTS_PER_SEC` | `50000` | 1 000 … 10 000 000 — расчётная скорость тенанта; только для валидатора и README-формулы размеров |
 | `STREAM_DUPLICATE_WINDOW` | `5m` | **5 min** … 15 min (ред. 1 допускала 1 min < 300 s повторов Collector — ревью pstack) |
 | `STREAM_COMPRESSION` | `none` | `none`, `s2` |
-| `PUBLISH_TIMEOUT` | `2s` | 100 ms … 10 s; `< otlp_grace − 0,5 s` |
+| `PUBLISH_TIMEOUT` | `2s` | 200 ms … 3 s; `< otlp_grace − 0,5 s` |
 | `INGEST_MAX_REQUESTS_PER_SEC` | `2000` | 1 … 100 000 |
 | `OTLP_GRPC_MAX_CONNECTIONS` | `64` (`ingester`); `4` (`all`) | 1 … 1 024; бюджет памяти проверяется на старте |
 | `RECORD_WRITE_VERSION` | `1` | версии, которые знает бинарник |
@@ -2193,7 +2193,7 @@ type Grants map[ID]Grant
 func Parse(raw string) (IngestToken, error)
 func ParseID(raw string) (ID, error)
 func Generate(random io.Reader, tenant string, issuedAt time.Time) (IngestToken, Grant, error)
-func Reveal(token IngestToken) string // forbidigo: только cmd/faultline/tokenoutput.go
+func Reveal(token IngestToken) string // forbidigo: только internal/infrastructure/natsjs/tokens/tokensrun/output.go
 func (g Grants) Admit(token IngestToken, tenant string) (Grant, error) // фиктивное сравнение при промахе (A7)
 ```
 

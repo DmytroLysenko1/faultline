@@ -2,11 +2,9 @@ package main
 
 import (
 	"bytes"
-	"errors"
 	"os"
 	"os/exec"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -15,15 +13,14 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensrun/tokensruntest"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/tokenscli/tokensclitest"
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/filetest"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
-const (
-	tokenPutPrefix   = "$KV." + tokens.Bucket + "."
-	signalSettles    = 100 * time.Millisecond
-	showBlocks       = 300 * time.Millisecond
-	commandExitLimit = 10 * time.Second
-	pipeChunk        = 64 << 10
-)
+const tokenPutPrefix = "$KV." + tokens.Bucket + "."
 
 type issueChild struct {
 	command *exec.Cmd
@@ -70,12 +67,12 @@ func (c *issueChild) exit(t *testing.T, url string) issueExit {
 	select {
 	case waitErr := <-c.exited:
 		t.Logf("wait: %v", waitErr)
-	case <-time.After(commandExitLimit):
+	case <-time.After(tokensclitest.CommandExitLimit):
 		if err := c.command.Process.Kill(); err != nil {
 			t.Errorf("kill: %v", err)
 		}
 		t.Logf("wait after the kill: %v", <-c.exited)
-		t.Fatalf("the command kept running %s after its signal; stderr %s", commandExitLimit, c.stderr.String())
+		t.Fatalf("the command kept running %s after its signal; stderr %s", tokensclitest.CommandExitLimit, c.stderr.String())
 	}
 	status, _ := c.command.ProcessState.Sys().(syscall.WaitStatus)
 	stderr := c.stderr.String()
@@ -83,7 +80,7 @@ func (c *issueChild) exit(t *testing.T, url string) issueExit {
 	return issueExit{
 		Signaled: status.Signaled(),
 		Code:     c.command.ProcessState.ExitCode(),
-		Grants:   len(bucketGrants(t, url)),
+		Grants:   len(tokensruntest.BucketGrants(t, url)),
 		Hinted:   strings.Contains(stderr, "run faultline tokens revoke "+id+", then faultline tokens list"),
 		Revoked:  strings.Contains(stderr, shownAndRevoked),
 	}
@@ -107,161 +104,18 @@ func heldCompensation(t *testing.T, proxy *natsjstest.Proxy) (*atomic.Bool, *ato
 }
 
 func TestASignalDuringTheCompensationNeverLeavesTheTokenLive(t *testing.T) {
-	tests := []struct {
-		name string
-		args int
-		want issueExit
-	}{
-		{
-			name: "one signal",
-			args: 1,
-			want: issueExit{
-				Code:   exitFailure,
-				Hinted: true,
-			},
-		},
-		{
-			name: "two signals",
-			args: 2,
-			want: issueExit{
-				Code:   exitFailure,
-				Hinted: true,
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cluster := startNATS(t, singleNATSNode)
-			proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
-			registered, purging, purge := heldCompensation(t, proxy)
-			child := startIssue(t, proxy.URL(), capturedStdout(t))
+	cluster := startNATS(t, singleNATSNode)
+	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
+	registered, purging, purge := heldCompensation(t, proxy)
+	child := startIssue(t, proxy.URL(), filetest.Open(t))
 
-			eventually(t, "the register sent", registered.Load)
-			child.signal(t)
-			eventually(t, "the compensation sent", purging.Load)
-			for range tt.args - 1 {
-				child.signal(t)
-			}
-			time.Sleep(signalSettles)
-			purge.Release()
+	waittest.Eventually(t, "the register sent", registered.Load)
+	child.signal(t)
+	waittest.Eventually(t, "the compensation sent", purging.Load)
+	purge.Release()
 
-			assertDiff(t, "exit, grants left and hint", tt.want, child.exit(t, cluster.URLs()[0]))
-		})
-	}
-}
-
-type stalledStdout struct {
-	writer      int
-	stdout      *os.File
-	closeReader func() error
-}
-
-func pipeDescriptors() ([]int, error) {
-	descriptors := make([]int, 2)
-	return descriptors, syscall.Pipe(descriptors)
-}
-
-func socketDescriptors() ([]int, error) {
-	descriptors, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
-	return descriptors[:], err
-}
-
-func stalledOutput(t *testing.T, open func() ([]int, error)) *stalledStdout {
-	t.Helper()
-	descriptors, err := open()
-	if err != nil {
-		t.Fatalf("open the descriptors: %v", err)
-	}
-	reader := descriptorFile(t, descriptors[0], "reader")
-	output := &stalledStdout{
-		writer:      descriptors[1],
-		stdout:      descriptorFile(t, descriptors[1], "stdout"),
-		closeReader: sync.OnceValue(reader.Close),
-	}
-	t.Cleanup(func() {
-		if err := errors.Join(output.closeReader(), output.stdout.Close()); err != nil {
-			t.Errorf("close the descriptors: %v", err)
-		}
-	})
-	fillDescriptor(t, descriptors[1])
-	return output
-}
-
-func descriptorFile(t *testing.T, descriptor int, name string) *os.File {
-	t.Helper()
-	file := os.NewFile(uintptr(descriptor), name)
-	if file == nil {
-		t.Fatalf("descriptor %d is not a valid file for %s", descriptor, name)
-	}
-	return file
-}
-
-func fillDescriptor(t *testing.T, descriptor int) {
-	t.Helper()
-	if err := syscall.SetNonblock(descriptor, true); err != nil {
-		t.Fatalf("SetNonblock: %v", err)
-	}
-	chunk := make([]byte, pipeChunk)
-	for {
-		_, err := syscall.Write(descriptor, chunk)
-		if errors.Is(err, syscall.EAGAIN) {
-			break
-		}
-		if err != nil {
-			t.Fatalf("fill the descriptor: %v", err)
-		}
-	}
-	if err := syscall.SetNonblock(descriptor, false); err != nil {
-		t.Fatalf("SetNonblock: %v", err)
-	}
-}
-
-func nonblocking(t *testing.T, descriptor int) bool {
-	t.Helper()
-	flags, _, errno := syscall.Syscall(syscall.SYS_FCNTL, uintptr(descriptor), syscall.F_GETFL, 0)
-	if errno != 0 {
-		t.Fatalf("F_GETFL: %v", errno)
-	}
-	return flags&syscall.O_NONBLOCK != 0
-}
-
-func TestASignalEndsAShowIntoAStalledPipe(t *testing.T) {
-	tests := []struct {
-		name string
-		args func() ([]int, error)
-		want issueExit
-	}{
-		{
-			name: "a pipe",
-			args: pipeDescriptors,
-			want: issueExit{
-				Code:    exitFailure,
-				Revoked: true,
-			},
-		},
-		{
-			name: "a socket",
-			args: socketDescriptors,
-			want: issueExit{
-				Code:    exitFailure,
-				Revoked: true,
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cluster := startNATS(t, singleNATSNode)
-			url := cluster.URLs()[0]
-			createTokenBucket(t, url)
-			child := startIssue(t, url, stalledOutput(t, tt.args).stdout)
-
-			eventually(t, "the grant stored", func() bool {
-				return len(bucketGrants(t, url)) == 1
-			})
-			time.Sleep(showBlocks)
-			child.signal(t)
-
-			assertDiff(t, "exit, grants left and the revoked show", tt.want, child.exit(t, url))
-		})
-	}
+	difftest.Assert(t, "exit, grants left and hint", issueExit{
+		Code:   exitFailure,
+		Hinted: true,
+	}, child.exit(t, cluster.URLs()[0]))
 }

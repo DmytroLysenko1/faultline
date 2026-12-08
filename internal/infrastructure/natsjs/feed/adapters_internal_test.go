@@ -1,7 +1,6 @@
 package feed
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -12,11 +11,11 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
-	closeWithin      = 5 * time.Second
 	streamField      = "stream"
 	secondPulseAfter = 1
 )
@@ -37,22 +36,12 @@ func onNATSBehind(t *testing.T) (jetstream.JetStream, *Options, *natsjstest.Prox
 func ensured(t *testing.T) (*natsjstest.Cluster, *Options) {
 	t.Helper()
 	cluster := natsjstest.Start(t, 1)
-	conn, err := natsjs.Dial(t.Context(), &natsjs.ConnOptions{
+	conn := natsunittest.Dial(t, &natsjs.ConnOptions{
 		URLs:           cluster.URLs(),
-		Name:           t.Name(),
+		CredsFile:      natsjstest.WriteCreds(t),
+		Name:           "feed-test",
 		ConnectTimeout: time.Second,
-		DrainTimeout:   time.Second,
 		Clock:          wallclock.System{},
-	})
-	if err != nil {
-		t.Fatalf("Dial: %v", err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), closeWithin)
-		defer cancel()
-		if err := conn.Close(ctx); err != nil {
-			t.Errorf("Close: %v", err)
-		}
 	})
 	options := testOptions()
 	if err := conn.EnsureTopology(t.Context(), options.Topology); err != nil {

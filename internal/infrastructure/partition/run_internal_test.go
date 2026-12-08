@@ -1,0 +1,259 @@
+package partition
+
+import (
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal/natsjournaltest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/provision"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition/partitiontest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/waittest"
+)
+
+const (
+	singleNode          = 1
+	partitionP0         = "p0"
+	holderSeparator     = "/"
+	takeoverDeadline    = 15 * time.Second
+	checkpointDeadline  = 15 * time.Second
+	finalOnlyInterval   = time.Minute
+	shortLeaseAttempt   = 2 * leaseRetryEvery
+	shortRestoreBudget  = 2 * time.Second
+	firstTrace          = 1
+	secondTrace         = 2
+	spanID              = 1
+	spanName            = "GET /"
+	journalTenant       = "default"
+	journalPublishLimit = 2 * time.Second
+	streamInfoPrefix    = "$JS.API.STREAM.INFO."
+	purgeSubjectPrefix  = "$JS.API.STREAM.PURGE."
+	writeProbeConsumer  = ".zz-probe/absent"
+)
+
+type partitionRun struct {
+	*partitiontest.Run
+	graph *memgraph.Store
+	unit  *unit
+}
+
+type tuning func(u *unit)
+
+func integrationConfig(t *testing.T) *Config {
+	t.Helper()
+	config := testConfig(t)
+	config.Options.Instance = rightstest.Instance(rights.ProcessorName)
+	return config
+}
+
+func finalOnlyConfig(t *testing.T) *Config {
+	t.Helper()
+	config := integrationConfig(t)
+	config.Options.CheckpointInterval = finalOnlyInterval
+	return config
+}
+
+func remindingEveryAttempt(u *unit) {
+	u.clock = &clocktest.Shifted{
+		Step: rolestack.WaitReportPeriod,
+	}
+	u.provision = u.provisionWait()
+	u.leaseAttempt = shortLeaseAttempt
+}
+
+func restoringWithin(budget time.Duration) tuning {
+	return func(u *unit) {
+		u.restoreBudget = budget
+	}
+}
+
+func provisionPartition(t *testing.T, config *Config, urls ...string) {
+	t.Helper()
+	logger := slog.New(slog.DiscardHandler)
+	code, err := provision.Run(t.Context(), &provision.Config{
+		NATS:       natsunittest.Settings(t, rightstest.ConnOptions(t, rights.ProvisionerName, urls...)),
+		Topology:   config.Options.Streams,
+		Checkpoint: config.Options.ProvisionCheckpoint(),
+		Lease:      config.Options.Lease(logger),
+		Logger:     logger,
+	})
+	if code != rolestack.ExitOK || err != nil {
+		t.Fatalf("provision = %d, %v; want %d", code, err, rolestack.ExitOK)
+	}
+}
+
+func startPartition(t *testing.T, config *Config, urls []string, tunings ...tuning) *partitionRun {
+	t.Helper()
+	provisionPartition(t, config, urls...)
+	return launchPartition(t, config, urls, tunings...)
+}
+
+func startPartitionThrough(
+	t *testing.T,
+	config *Config,
+	cluster *natsjstest.Cluster,
+	proxy *natsjstest.Proxy,
+	tunings ...tuning,
+) *partitionRun {
+	t.Helper()
+	provisionPartition(t, config, cluster.URLs()...)
+	return launchPartition(t, config, []string{proxy.URL()}, tunings...)
+}
+
+func newRun() *partitionRun {
+	return &partitionRun{
+		Run:   partitiontest.NewRun(),
+		graph: &memgraph.Store{},
+	}
+}
+
+func launchPartition(t *testing.T, config *Config, urls []string, tunings ...tuning) *partitionRun {
+	t.Helper()
+	run := newRun()
+	conn, conns := connLayer(t, run, urls...)
+	run.unit = run.newUnit(config, conns)
+	for _, tune := range tunings {
+		tune(run.unit)
+	}
+	run.launch(t, conn, run.unit.layer())
+	return run
+}
+
+func connLayer(t *testing.T, run *partitionRun, urls ...string) (rolestack.Layer, *natsunit.Conns) {
+	t.Helper()
+	logger := logtest.Logger(run.Logs)
+	options := rightstest.ConnOptions(t, rights.ProcessorName, urls...)
+	layer, conns, err := natsunit.ConnLayer(&natsunit.ConnConfig{
+		NATS:   natsunittest.Settings(t, options),
+		Clock:  options.Clock,
+		Role:   rights.ProcessorName,
+		Writes: natsunit.PartitionWrites(),
+		Logger: logger,
+	}, run.Life)
+	if err != nil {
+		t.Fatalf("ConnLayer: %v", err)
+	}
+	return layer, conns
+}
+
+func (r *partitionRun) newUnit(config *Config, source connSource) *unit {
+	launched := *config
+	launched.Logger = logtest.Logger(r.Logs)
+	return newUnit(&launched, source, r.graph, r.Life)
+}
+
+func (r *partitionRun) launch(t *testing.T, layers ...rolestack.Layer) {
+	t.Helper()
+	r.Launch(t, &rolestack.Stack{
+		Layers: layers,
+	})
+}
+
+func (r *partitionRun) reminded(t *testing.T, state rolestack.State, times int) func() bool {
+	t.Helper()
+	return func() bool {
+		lines := r.Logs.All(t, rolestack.EventStillWaiting)
+		matching := 0
+		for _, line := range lines {
+			if line["state"] == string(state) {
+				matching++
+			}
+		}
+		return matching >= times
+	}
+}
+
+func appendSpan(t *testing.T, trace byte, urls ...string) {
+	t.Helper()
+	conn := natsunittest.Dial(t, rightstest.ConnOptions(t, rights.ProvisionerName, urls...))
+	publisher, err := conn.Publisher(rightstest.Topology())
+	if err != nil {
+		t.Fatalf("publisher: %v", err)
+	}
+	written := natsjournaltest.Open(t, publisher, &journal.Options{
+		Tenant:         journalTenant,
+		Topology:       rightstest.Topology(),
+		PublishTimeout: journalPublishLimit,
+		Clock:          clock.System{},
+	})
+	if err := written.Append(t.Context(), []span.Span{telemetrytest.Client(t, trace, spanID, spanName, nil)}); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	if err := written.Close(t.Context()); err != nil {
+		t.Fatalf("close journal: %v", err)
+	}
+}
+
+func servedWithRecords(t *testing.T, run *partitionRun, trace byte, urls ...string) {
+	t.Helper()
+	waittest.Eventually(t, "serving", run.Life.Served)
+	appendSpan(t, trace, urls...)
+	waittest.EventuallyWithin(
+		t,
+		"caught up",
+		checkpointDeadline,
+		logtest.LineWith(t, run.Logs, eventFeedCaughtUp, "partition", partitionP0),
+	)
+}
+
+func holderInstance(line map[string]any) string {
+	holder, _ := line["holder"].(string)
+	instance, _, _ := strings.Cut(holder, holderSeparator)
+	return instance
+}
+
+func holdFirstSubject(proxy *natsjstest.Proxy, part string) (*natsjstest.HeldFrame, <-chan struct{}) {
+	verdict, held := natsjstest.Hold()
+	fired := make(chan struct{})
+	var once sync.Once
+	proxy.Intercept(func(frame *natsjstest.Frame) natsjstest.Verdict {
+		if !touchesBeyondVerify(frame, part) {
+			return natsjstest.Forward()
+		}
+		taken := false
+		once.Do(func() {
+			taken = true
+			close(fired)
+		})
+		if taken {
+			return verdict
+		}
+		return natsjstest.Forward()
+	})
+	return held, fired
+}
+
+func dropEverySubject(proxy *natsjstest.Proxy, part string) <-chan struct{} {
+	fired := make(chan struct{})
+	touched := func(frame *natsjstest.Frame) bool {
+		return touchesBeyondVerify(frame, part)
+	}
+	proxy.SilenceWhere(touched, sync.OnceFunc(func() {
+		close(fired)
+	}))
+	return fired
+}
+
+func touchesBeyondVerify(frame *natsjstest.Frame, part string) bool {
+	verifies := strings.HasPrefix(frame.Subject, streamInfoPrefix)
+	return strings.Contains(frame.Subject, part) && !verifies && !writeProbeFrame(frame)
+}
+
+func writeProbeFrame(frame *natsjstest.Frame) bool {
+	return strings.HasPrefix(frame.Subject, purgeSubjectPrefix) || strings.HasSuffix(frame.Subject, writeProbeConsumer)
+}

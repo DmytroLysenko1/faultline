@@ -2,28 +2,21 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"log/slog"
-	"net/http"
-	"os"
 	"strconv"
 	"time"
 
-	"go.opentelemetry.io/otel/trace"
-
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/application/query"
-	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
-	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
 const (
@@ -32,22 +25,19 @@ const (
 	envFeedMaxBytes       = "FEED_MAX_BYTES"
 	envCheckpointInterval = "CHECKPOINT_INTERVAL"
 	envCheckpointDir      = "CHECKPOINT_DIR"
+	envRecovery           = "CHECKPOINT_RECOVERY"
 
-	defaultFeedMaxBytes       = 64 * mib
-	minFeedMaxBytes           = 48 * mib
-	maxFeedMaxBytes           = 512 * mib
+	defaultFeedMaxBytes       = 64 * size.MiB
 	defaultCheckpointInterval = 10 * time.Second
-	minCheckpointInterval     = time.Second
-	maxCheckpointInterval     = time.Minute
 	processorMaxPending       = 200_000
-	lagSlack                  = 30 * time.Second
 )
 
 type processorSetup struct {
 	Config    Config
 	NATS      natsConfig
 	Graph     graphConfig
-	Partition partitionConfig
+	Partition partition.Options
+	Clock     rolestack.Clock
 }
 
 func processorRole() roleRecipe[processorSetup] {
@@ -60,34 +50,31 @@ func processorRole() roleRecipe[processorSetup] {
 	}
 }
 
-func loadProcessor(current *process) (processorSetup, error) {
-	return loadProcessorRequiring(current, rolePrefixes()...)
+func loadProcessor(current *process, roleClock rolestack.Clock) (processorSetup, error) {
+	return loadProcessorRequiring(current, roleClock, rolePrefixes()...)
 }
 
-func loadProcessorRequiring(current *process, prefixes ...string) (processorSetup, error) {
-	base, baseErr := loadBase(current, prefixes...)
+func loadProcessorRequiring(current *process, roleClock rolestack.Clock, prefixes ...string) (processorSetup, error) {
+	base, baseErr := loadBase(current, roleClock, prefixes...)
 	graph, partition, processingErr := loadProcessing(current.Lookup, processorDefaults(current.Lookup), &base)
-	if err := errors.Join(baseErr, processingErr); err != nil {
-		return processorSetup{}, err
-	}
 	return processorSetup{
 		Config:    base.Config,
 		NATS:      base.NATS,
 		Graph:     graph,
 		Partition: partition,
-	}, nil
+		Clock:     roleClock,
+	}, errors.Join(baseErr, processingErr)
 }
 
-func loadProcessing(lookup, graphLookup lookupFunc, base *roleBase) (graphConfig, partitionConfig, error) {
+func loadProcessing(lookup, graphLookup lookupFunc, base *roleBase) (graphConfig, partition.Options, error) {
 	graph, graphErr := loadGraph(graphLookup)
-	partition, partitionErr := loadPartition(lookup)
-	partition.Instance = base.NATS.Instance
-	partition.Streams = base.Streams
-	partition.Limits = graph.Topology
-	partition.RulesHash = base.Rules.Hash
-	partition.IdleAfter = graph.IdleAfter
-	partition.RestoreBudget = restoreBudget(graph.Topology.WorstCheckpointBytes())
-	return graph, partition, errors.Join(graphErr, partitionErr)
+	options, partitionErr := loadPartition(lookup)
+	options.Instance = base.NATS.Instance
+	options.Streams = base.Streams
+	options.Limits = graph.Topology
+	options.RulesHash = base.Rules.Hash
+	options.IdleAfter = graph.IdleAfter
+	return graph, options, errors.Join(graphErr, partitionErr)
 }
 
 func processorDefaults(lookup lookupFunc) lookupFunc {
@@ -96,47 +83,24 @@ func processorDefaults(lookup lookupFunc) lookupFunc {
 	})
 }
 
-func loadPartition(lookup lookupFunc) (partitionConfig, error) {
+func loadPartition(lookup lookupFunc) (partition.Options, error) {
 	reader := newEnvReader(lookup)
-	cfg := partitionConfig{
-		FeedMaxBytes: reader.size(envFeedMaxBytes, defaultFeedMaxBytes, minFeedMaxBytes, maxFeedMaxBytes),
-		CheckpointInterval: reader.duration(
-			envCheckpointInterval,
-			defaultCheckpointInterval,
-			minCheckpointInterval,
-			maxCheckpointInterval,
-		),
-		CheckpointDir: reader.path(envCheckpointDir),
-		Recovery:      reader.recovery(envCheckpointRecovery),
+	cfg := partition.Options{
+		FeedMaxBytes:       reader.rawSize(envFeedMaxBytes, defaultFeedMaxBytes),
+		CheckpointInterval: reader.rawDuration(envCheckpointInterval, defaultCheckpointInterval),
+		CheckpointDir:      reader.path(envCheckpointDir),
+		RecoveryEnv:        envRecovery,
 	}
-	reader.writableDir(envCheckpointDir, cfg.CheckpointDir)
-	return cfg, errors.Join(reader.errs...)
+	cfg.Recovery = reader.recovery(envRecovery, cfg.ParseRecovery)
+	return cfg, reader.err()
 }
 
-func (r *envReader) writableDir(name, dir string) {
-	if dir == "" {
-		r.require(name)
-		return
-	}
-	if err := probeWritable(dir); err != nil {
-		r.fail(name, err)
-	}
-}
-
-func probeWritable(dir string) error {
-	probe, err := os.CreateTemp(dir, ".writable-*")
-	if err != nil {
-		return fmt.Errorf("probe write: %w", err)
-	}
-	return errors.Join(probe.Close(), os.Remove(probe.Name()))
-}
-
-func (r *envReader) recovery(name string) *processing.DiscardTarget {
+func (r *envReader) recovery(name string, parse func(raw string) (*processing.DiscardTarget, error)) *processing.DiscardTarget {
 	raw, set := r.value(name)
 	if !set {
 		return nil
 	}
-	target, err := parseRecovery(raw, 0)
+	target, err := parse(raw)
 	if err != nil {
 		r.fail(name, err)
 		return nil
@@ -144,106 +108,77 @@ func (r *envReader) recovery(name string) *processing.DiscardTarget {
 	return target
 }
 
-func processorStack(setup *processorSetup, life *lifecycle, logger *slog.Logger) *stack {
-	role := &stack{}
+type processingRole struct {
+	Name      string
+	Writes    []natsunit.Write
+	OTLPProbe string
+}
+
+func processorStack(setup *processorSetup, life *rolestack.Lifecycle, logger *slog.Logger) (*rolestack.Stack, error) {
+	role, _, err := processingStack(setup, processingRole{
+		Name:   rights.ProcessorName,
+		Writes: natsunit.PartitionWrites(),
+	}, life, logger)
+	return role, err
+}
+
+func processingStack(
+	setup *processorSetup,
+	kind processingRole,
+	life *rolestack.Lifecycle,
+	logger *slog.Logger,
+) (*rolestack.Stack, *natsunit.Conns, error) {
+	role := newStack(life, setup.Clock, logger)
 	graph := &memgraph.Store{}
-	tracing, tracer := tracingLayer(&setup.Config, logger)
-	conn, conns := connLayer(&setup.NATS, rights.ProcessorName, life, logger)
-	conn.contributions = connContributions(record.MaxRecordBytes, checkpoint.ChunkBytes())
-	ready := readiness{
-		life:   life,
-		layers: role.hooks,
+	tracing, tracer, tracingErr := selfTracing(&setup.Config, logger)
+	conn, conns, connErr := connLayer(&setup.NATS, kind.Name, kind.Writes, setup.Clock, life, logger)
+	partitionOptions := partitionConfig(&setup.Partition, setup.Clock, logger)
+	processor, processorErr := partition.ObservedLayer(partitionOptions, conns, graph, life)
+	ready := role.Readiness()
+	api, apiErr := graphAPILayer(&setup.Config, &setup.Graph, tracer, graph, ready, kind.OTLPProbe, setup.Clock, logger)
+	if err := errors.Join(tracingErr, connErr, processorErr, apiErr); err != nil {
+		return nil, nil, err
 	}
-	role.layers = []layer{
-		tracing,
-		graphAPILayer(&setup.Config, setup.Graph.APIResponseBudget, tracer, graph, ready, "", logger),
-		conn,
-		statsLayer(role.hooks, life.Served, processorThresholds(&setup.Partition), logger),
-		observedPartition(&setup.Partition, conns, graph, life, logger),
+	front := &frontLayers{
+		Tracing: tracing,
+		API:     api,
+		Conn:    conn,
 	}
-	return role
+	role.Layers = roleLayers(role, front, processor)
+	return role, conns, nil
 }
 
 func graphAPILayer(
 	cfg *Config,
-	responseBudget int64,
-	tracer tracerSource,
+	limits *graphConfig,
+	tracer apiunit.TracerSource,
 	graph *memgraph.Store,
-	ready readiness,
+	ready func() bool,
 	otlpProbe string,
+	clock rolestack.Clock,
 	logger *slog.Logger,
-) layer {
-	api := httpLayer(cfg, tracer, graphRoutes(graph, ready, responseBudget, logger), otlpProbe, logger)
-	api.contributions = apiContributions(responseBudget)
-	return api
+) (rolestack.Layer, error) {
+	return apiunit.GraphLayer(&apiunit.Config{
+		Address:        cfg.APIAddr,
+		OTLPProbe:      otlpProbe,
+		ResponseBudget: limits.APIResponseBudget,
+		Tracer:         tracer,
+		Logger:         logger,
+	}, &apiunit.Graph{
+		Service:  graphservice.NewHandler(query.NewGetGraph(graph), logger),
+		Ready:    ready,
+		Clock:    clock,
+		MaxNodes: limits.Topology.MaxNodes,
+		MaxEdges: limits.Topology.MaxEdges,
+	})
 }
 
-func observedPartition(
-	cfg *partitionConfig,
-	source severableConns,
-	graph *memgraph.Store,
-	phases phaseLog,
-	logger *slog.Logger,
-) layer {
-	observed, part := partitionLayer(cfg, source, graph, phases, logger)
-	observed.contributions = partitionContributions(cfg)
-	observed.statsGroups = part.statsGroups
-	observed.sample = part.sample
-	return observed
-}
-
-func graphRoutes(graph *memgraph.Store, ready readiness, responseBudget int64, logger *slog.Logger) apiRoutes {
-	return func(tracer trace.TracerProvider) (http.Handler, error) {
-		options := connectapi.DefaultOptions(logger, clock.System{})
-		options.TracerProvider = tracer
-		options.ResponseBudget = responseBudget
-		mux, err := connectapi.NewMux(graphservice.NewHandler(query.NewGetGraph(graph), logger), &options)
-		if err != nil {
-			return nil, fmt.Errorf("build api: %w", err)
-		}
-		mux.Handle(healthPattern, connectapi.Health(alive{}))
-		mux.Handle(readyPattern, connectapi.Health(ready))
-		return mux, nil
-	}
-}
-
-func apiContributions(responseBudget int64) []contribution {
-	return []contribution{
-		{
-			name:  "api responses",
-			bytes: responseBudget,
-		},
-	}
-}
-
-func processorThresholds(cfg *partitionConfig) selfalert.Thresholds {
-	return selfalert.Thresholds{
-		WatermarkLag: cfg.Limits.Windows.Delay + cfg.IdleAfter + cfg.Limits.EarlyFirePeriod + lagSlack,
-	}
-}
-
-func partitionContributions(cfg *partitionConfig) []contribution {
-	view := cfg.Limits.ViewHeapBytes()
-	return []contribution{
-		{
-			name:  "feed credit and pull",
-			bytes: cfg.FeedMaxBytes + feedPullMaxBytes + natsjs.MaxMessageBytes,
-		},
-		{
-			name:  "pairing, graph and traffic",
-			bytes: cfg.Limits.WorstCaseHeapBytes(),
-		},
-		{
-			name:  "snapshots",
-			bytes: (memgraph.HeldSnapshots + processing.HeldSnapshots) * view,
-		},
-		{
-			name:  "batch apply",
-			bytes: topology.ApplyHeapBytes(otlp.MaxSpansPerRequest),
-		},
-		{
-			name:  "checkpoint",
-			bytes: checkpoint.WorstHeapBytes() + cfg.Limits.CheckpointIndexBytes(),
-		},
+func partitionConfig(options *partition.Options, clock rolestack.Clock, logger *slog.Logger) *partition.Config {
+	return &partition.Config{
+		Options:            *options,
+		MaxFootprint:       otlp.MaxBatchFootprint(),
+		MaxSpansPerRequest: otlp.MaxSpansPerRequest,
+		Clock:              clock,
+		Logger:             logger,
 	}
 }

@@ -161,7 +161,7 @@ func (s *scenario) uninterrupted(t *testing.T) outcome {
 func observed(finals []traffic.Final, publisher *lastPublisher) outcome {
 	return outcome{
 		Finals: finals,
-		Calls:  processingtest.TotalCalls(publisher.last),
+		Calls:  publisher.last.CallsTotal(),
 		Nodes:  len(publisher.last.Nodes),
 		Edges:  len(publisher.last.Edges),
 	}

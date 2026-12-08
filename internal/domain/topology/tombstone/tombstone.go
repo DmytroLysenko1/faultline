@@ -7,6 +7,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/ids"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/role"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
 
 const (
@@ -15,6 +16,12 @@ const (
 )
 
 var ErrInvalidLimit = errors.New("invalid tombstone limit")
+
+const (
+	FieldMaxTombstones fielderr.Name = "tombstone.MaxTombstones"
+
+	MaxServedTombstones = 5_000_000
+)
 
 type Scope uint8
 
@@ -40,9 +47,19 @@ type Set struct {
 	Limit      int
 }
 
+func ValidateLimit(limit int) error {
+	if limit > 0 {
+		return nil
+	}
+	return &fielderr.Error{
+		Field: FieldMaxTombstones,
+		Err:   fmt.Errorf("%d %w", limit, fielderr.ErrNotPositive),
+	}
+}
+
 func New(limit int) (Set, error) {
-	if limit <= 0 {
-		return Set{}, fmt.Errorf("%w: max tombstones %d must be positive", ErrInvalidLimit, limit)
+	if err := ValidateLimit(limit); err != nil {
+		return Set{}, fmt.Errorf("%w: %w", ErrInvalidLimit, err)
 	}
 	return Set{
 		ScopeByKey: make(map[ids.CallKey]Scope),

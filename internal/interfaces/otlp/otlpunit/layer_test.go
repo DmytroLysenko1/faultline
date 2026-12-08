@@ -1,0 +1,342 @@
+package otlpunit
+
+import (
+	"context"
+	"crypto/x509"
+	"log/slog"
+	"net"
+	"strings"
+	"testing"
+
+	"go.opentelemetry.io/collector/pdata/ptrace"
+	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
+
+	"github.com/samber/lo"
+
+	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/porttest"
+	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
+	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
+)
+
+const (
+	everyInterface    = ":4317"
+	requestsPerSecond = 2000
+	maxConnections    = 64
+	tokenGrants       = 3
+)
+
+type tokensSource struct {
+	otlptest.AuthSource
+}
+
+func (tokensSource) TokensGroup(context.Context) slog.Attr {
+	return slog.Group("tokens", slog.Int("grants", tokenGrants))
+}
+
+func servingConfig(address string, connections int, logs *logtest.Buffer) *Config {
+	return &Config{
+		Address:           address,
+		RequestsPerSecond: requestsPerSecond,
+		MaxConnections:    connections,
+		MaxGrants:         maxGrants,
+		Journal: func() ingest.SpanJournal {
+			return otlptest.DiscardJournal{}
+		},
+		Clock:  clock.System{},
+		Logger: logtest.Logger(logs),
+	}
+}
+
+func servingLayer(t *testing.T, address string, connections int, logs *logtest.Buffer) rolestack.Layer {
+	t.Helper()
+	return layerOf(t, servingConfig(address, connections, logs), tokensSource{
+		AuthSource: otlptest.AdmittingSource(t),
+	})
+}
+
+func oneSpanRequest() ptraceotlp.ExportRequest {
+	traces := ptrace.NewTraces()
+	resourceSpans := traces.ResourceSpans().AppendEmpty()
+	resourceSpans.Resource().Attributes().PutStr("service.name", "catalog")
+	otlptest.AppendNumberedSpan(resourceSpans.ScopeSpans().AppendEmpty().Spans(), 1)
+	return ptraceotlp.NewExportRequestFromTraces(traces)
+}
+
+func export(t *testing.T, client ptraceotlp.GRPCClient) {
+	t.Helper()
+	if _, err := client.Export(t.Context(), oneSpanRequest()); err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+}
+
+func TestTheOTLPLayerRefusesLimitsOutsideTheirRangeBeforeItStarts(t *testing.T) {
+	config := servingConfig(porttest.Free(t), otlp.MaxMaxConnections+1, &logtest.Buffer{})
+	config.RequestsPerSecond = admission.MinRequestsPerSecond - 1
+
+	_, err := Layer(config, otlptest.AdmittingSource(t))
+
+	refused := lo.Map(fielderr.Leaves(err), func(leaf *fielderr.Error, _ int) fielderr.Name {
+		return leaf.Field
+	})
+	difftest.Assert(t, "refused fields", []fielderr.Name{otlp.FieldRequestsPerSecond, otlp.FieldMaxConnections}, refused)
+}
+
+func TestTheOTLPLayerRefusesAPlaintextListenerOffLoopbackOrAnUnusablePair(t *testing.T) {
+	issued := tlstest.NewAuthority(t).Issue(t, otlpServerName, x509.ExtKeyUsageServerAuth)
+	garbage := tlstest.GarbagePEM(t)
+	type args struct {
+		certFile string
+		keyFile  string
+	}
+	tests := []struct {
+		name string
+		args args
+		want []fielderr.Name
+	}{
+		{
+			name: "every interface without a pair",
+			want: []fielderr.Name{otlp.FieldAddress},
+		},
+		{
+			name: "a certificate without its key",
+			args: args{
+				certFile: issued.CertFile,
+			},
+			want: []fielderr.Name{otlp.FieldTLSKeyFile},
+		},
+		{
+			name: "a key without its certificate",
+			args: args{
+				keyFile: issued.KeyFile,
+			},
+			want: []fielderr.Name{otlp.FieldTLSCertFile},
+		},
+		{
+			name: "a pair without pem data",
+			args: args{
+				certFile: garbage,
+				keyFile:  garbage,
+			},
+			want: []fielderr.Name{otlp.FieldTLSCertFile},
+		},
+		{
+			name: "a readable pair",
+			args: args{
+				certFile: issued.CertFile,
+				keyFile:  issued.KeyFile,
+			},
+			want: []fielderr.Name{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config := servingConfig(everyInterface, maxConnections, &logtest.Buffer{})
+			config.TLSCertFile = tt.args.certFile
+			config.TLSKeyFile = tt.args.keyFile
+
+			_, err := Layer(config, otlptest.AdmittingSource(t))
+
+			refused := lo.Map(fielderr.Leaves(err), func(leaf *fielderr.Error, _ int) fielderr.Name {
+				return leaf.Field
+			})
+			difftest.Assert(t, "refused fields", tt.want, refused)
+		})
+	}
+}
+
+func assertListenable(t *testing.T, address string) {
+	t.Helper()
+	again, err := new(net.ListenConfig).Listen(t.Context(), porttest.Network, address)
+	if err != nil {
+		t.Fatalf("the refused layer kept %s: %v", address, err)
+	}
+	if err := again.Close(); err != nil {
+		t.Errorf("close: %v", err)
+	}
+}
+
+func TestTheOTLPUnitRefusesLimitsThatCannotAdmitWhenItStarts(t *testing.T) {
+	logs := &logtest.Buffer{}
+	address := porttest.Free(t)
+	current := servingLayer(t, address, maxConnections, logs)
+	current.Unit.(*receiver).config.RequestsPerSecond = 0
+
+	rolestacktest.AssertCode(t, rolestacktest.Run(t, logs, current).Stop(), rolestack.ExitFailure, logs)
+
+	difftest.Assert(t, "stage", stageAdmission, logs.Event(t, rolestack.EventStartFailed)["stage"])
+	assertListenable(t, address)
+}
+
+func TestTheOTLPUnitRefusesAConnectionLimitThatHoldsNoConnectionWhenItStarts(t *testing.T) {
+	logs := &logtest.Buffer{}
+	address := porttest.Free(t)
+	current := servingLayer(t, address, maxConnections, logs)
+	current.Unit.(*receiver).config.MaxConnections = 0
+
+	rolestacktest.AssertCode(t, rolestacktest.Run(t, logs, current).Stop(), rolestack.ExitFailure, logs)
+
+	failed := logs.Event(t, rolestack.EventStartFailed)
+	difftest.Assert(t, "stage", stageListen, failed["stage"])
+	if !strings.Contains(failed["error"].(string), connlimit.ErrInvalidLimits.Error()) {
+		t.Errorf("start failure %v, want %v", failed, connlimit.ErrInvalidLimits)
+	}
+	assertListenable(t, address)
+}
+
+func TestTheOTLPLayerNamesTheAddressItCannotListenOn(t *testing.T) {
+	logs := &logtest.Buffer{}
+	busy := porttest.Occupy(t)
+	current := servingLayer(t, busy, maxConnections, logs)
+
+	rolestacktest.AssertCode(t, rolestacktest.Run(t, logs, current).Stop(), rolestack.ExitFailure, logs)
+
+	failed := logs.Event(t, rolestack.EventStartFailed)
+	difftest.Assert(t, "stage", stageListen, failed["stage"])
+	if !strings.Contains(failed["error"].(string), "listen otlp "+busy+": ") {
+		t.Errorf("start failure %v, want it to name %s", failed, busy)
+	}
+}
+
+func TestTheOTLPLayerReportsEveryGroupAfterAnExport(t *testing.T) {
+	logs := &logtest.Buffer{}
+	address := porttest.Free(t)
+	current := servingLayer(t, address, maxConnections, logs)
+	running := rolestacktest.Run(t, logs, current)
+	export(t, ptraceotlp.NewGRPCClient(otlptest.Dial(t, address)))
+
+	groups := current.StatsGroups(t.Context())
+	rolestacktest.AssertCode(t, running.Stop(), rolestack.ExitOK, logs)
+
+	want := map[string]any{
+		"auth": map[string]any{
+			"accepted": uint64(1),
+			"missing":  uint64(0),
+			"header":   uint64(0),
+			"failed":   uint64(0),
+			"rejected": map[string]any{
+				"malformed": uint64(0),
+				"unknown":   uint64(0),
+				"mismatch":  uint64(0),
+				"tenant":    uint64(0),
+			},
+			"stale_rejections": uint64(0),
+			"age_seconds":      float64(0),
+			"tokens": map[string]any{
+				"grants": int64(tokenGrants),
+			},
+		},
+		"ingest": map[string]any{
+			"accepted_spans":       int64(1),
+			"rejected_spans":       int64(0),
+			"overloaded_responses": int64(0),
+			"too_large_responses":  int64(0),
+		},
+		"admission": map[string]any{
+			"in_use":        int64(0),
+			"active_tokens": int64(1),
+			"admitted":      uint64(1),
+			"rejected": map[string]any{
+				"share": uint64(0),
+				"slots": uint64(0),
+				"rate":  uint64(0),
+			},
+			"too_slow": uint64(0),
+		},
+		"connections": map[string]any{
+			"open":                    int64(1),
+			"accepted":                uint64(1),
+			"evicted_unauthenticated": uint64(0),
+			"evicted_lapsed":          uint64(0),
+			"evicted_over_share":      uint64(0),
+			"refused":                 uint64(0),
+		},
+	}
+	difftest.Assert(t, "stats groups after one export", want, logtest.AttrValues(groups))
+}
+
+func TestTheOTLPLayerServesWithinItsConnectionLimit(t *testing.T) {
+	logs := &logtest.Buffer{}
+	address := porttest.Free(t)
+	current := servingLayer(t, address, 1, logs)
+	running := rolestacktest.Run(t, logs, current)
+	first := otlptest.DialRaw(t, address)
+	if !otlptest.Answers(t, first) {
+		t.Fatal("the first connection got no server preface")
+	}
+	second := otlptest.DialRaw(t, address)
+	type want struct {
+		SecondServed bool
+		FirstClosed  bool
+		Connections  map[string]any
+	}
+	got := want{
+		SecondServed: otlptest.Answers(t, second),
+		FirstClosed:  otlptest.ClosedByThePeer(t, first),
+		Connections:  otlptest.Group(t, current.StatsGroups(t.Context()), "connections"),
+	}
+	rolestacktest.AssertCode(t, running.Stop(), rolestack.ExitOK, logs)
+	difftest.Assert(t, "a silent second connection at the limit of one", want{
+		SecondServed: true,
+		FirstClosed:  true,
+		Connections: map[string]any{
+			"open":                    int64(1),
+			"accepted":                uint64(2),
+			"evicted_unauthenticated": uint64(1),
+			"evicted_lapsed":          uint64(0),
+			"evicted_over_share":      uint64(0),
+			"refused":                 uint64(0),
+		},
+	}, got)
+}
+
+func TestTheOTLPLayerKeepsAnAuthenticatedConnectionAgainstANewcomer(t *testing.T) {
+	logs := &logtest.Buffer{}
+	address := porttest.Free(t)
+	current := servingLayer(t, address, 1, logs)
+	running := rolestacktest.Run(t, logs, current)
+	client := ptraceotlp.NewGRPCClient(otlptest.Dial(t, address))
+	export(t, client)
+	type want struct {
+		NewcomerClosed bool
+		Exported       bool
+		Refused        any
+	}
+	newcomerClosed := otlptest.ClosedByThePeer(t, otlptest.DialRaw(t, address))
+	_, err := client.Export(t.Context(), oneSpanRequest())
+	got := want{
+		NewcomerClosed: newcomerClosed,
+		Exported:       err == nil,
+		Refused:        otlptest.Group(t, current.StatsGroups(t.Context()), "connections")["refused"],
+	}
+	rolestacktest.AssertCode(t, running.Stop(), rolestack.ExitOK, logs)
+	difftest.Assert(t, "a newcomer next to the only authenticated connection", want{
+		NewcomerClosed: true,
+		Exported:       true,
+		Refused:        uint64(1),
+	}, got)
+}
+
+func TestTheOTLPLayerKeepsASignalDuringItsStart(t *testing.T) {
+	logs := &logtest.Buffer{}
+	current := servingLayer(t, porttest.Loopback, maxConnections, logs)
+	notify := signaltest.NewNotify()
+	notify.Send()
+	role := &rolestack.Stack{
+		Layers: []rolestack.Layer{current},
+	}
+
+	code := <-rolestacktest.Launch(t, role, notify.Context, logs)
+
+	rolestacktest.AssertCode(t, code, rolestack.ExitOK, logs)
+}

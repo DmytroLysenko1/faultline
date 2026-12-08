@@ -176,7 +176,7 @@ func summariesHoldTheirRules(snapshot *topology.Snapshot) bool {
 
 func (c *snapshotChecker) check(t *testing.T, snapshot *topology.Snapshot) bool {
 	t.Helper()
-	calls := processingtest.TotalCalls(snapshot)
+	calls := snapshot.CallsTotal()
 	if !c.totals[calls] {
 		t.Errorf("revision %d shows %d calls, not the total of any whole iteration", snapshot.Revision, calls)
 		return false
@@ -257,7 +257,7 @@ func TestSnapshotAtomicity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Latest: %v", err)
 	}
-	if calls := processingtest.TotalCalls(final); calls != scenario.finalCalls {
+	if calls := final.CallsTotal(); calls != scenario.finalCalls {
 		t.Errorf("final snapshot has %d calls, want %d", calls, scenario.finalCalls)
 	}
 	if len(final.Edges) == 0 || final.Edges[0].Final.Requests == 0 || final.Edges[0].Live.Requests == 0 {

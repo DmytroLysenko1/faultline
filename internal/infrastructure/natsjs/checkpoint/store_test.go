@@ -20,13 +20,12 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
 const (
 	connectTimeout  = 2 * time.Second
-	drainTimeout    = time.Second
-	closeTimeout    = 5 * time.Second
 	singleNode      = 1
 	threeNodes      = 3
 	cliChunk        = 128 << 10
@@ -58,22 +57,12 @@ type live struct {
 func startLive(t *testing.T, nodes int) *live {
 	t.Helper()
 	cluster := natsjstest.Start(t, nodes)
-	conn, err := natsjs.Dial(t.Context(), &natsjs.ConnOptions{
+	conn := natsunittest.Dial(t, &natsjs.ConnOptions{
 		URLs:           cluster.URLs(),
-		Name:           t.Name(),
+		CredsFile:      natsjstest.WriteCreds(t),
+		Name:           "checkpoint-test",
 		ConnectTimeout: connectTimeout,
-		DrainTimeout:   drainTimeout,
 		Clock:          clock.System{},
-	})
-	if err != nil {
-		t.Fatalf("Dial: %v", err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), closeTimeout)
-		defer cancel()
-		if err := conn.Close(ctx); err != nil {
-			t.Errorf("Close: %v", err)
-		}
 	})
 	raw, err := nats.Connect(strings.Join(cluster.URLs(), ","))
 	if err != nil {
@@ -284,7 +273,9 @@ func TestAnObjectBucketThatCouldLoseChunksDrifted(t *testing.T) {
 		{name: "old chunks discarded when full", args: streamChange{stream: objectStream,
 			change: func(c *jetstream.StreamConfig) { c.Discard = jetstream.DiscardOld }}, wantErr: checkpoint.ErrBucketDrift},
 		{name: "chunks that age out", args: streamChange{stream: objectStream,
-			change: func(c *jetstream.StreamConfig) { c.MaxAge = time.Hour }}, wantErr: checkpoint.ErrBucketDrift},
+			change: func(c *jetstream.StreamConfig) {
+				c.MaxAge = natsjstest.DriftedMaxAge
+			}}, wantErr: checkpoint.ErrBucketDrift},
 		{name: "one chunk kept per subject", args: streamChange{stream: objectStream,
 			change: func(c *jetstream.StreamConfig) { c.MaxMsgsPerSubject = 1 }}, wantErr: checkpoint.ErrBucketDrift},
 	}

@@ -33,7 +33,7 @@ func (u *uploader) check(budgeted, ctx context.Context, written *object) error {
 func (u *uploader) reconcile(budgeted context.Context, written *object) error {
 	subject := u.store.chunkSubject(written.nuid)
 	var held uint64
-	err := u.uploadWithin(budgeted, sweepCallBudget, func(ctx context.Context) error {
+	err := u.uploadWithin(budgeted, func(ctx context.Context) error {
 		var err error
 		held, err = u.subjectCount(ctx, subject)
 		return err
@@ -127,7 +127,7 @@ func (u *uploader) subjectCount(ctx context.Context, subject string) (uint64, er
 
 func (u *uploader) bucketBytes(ctx context.Context) (uint64, error) {
 	var used uint64
-	err := u.uploadWithin(ctx, sweepCallBudget, func(ctx context.Context) error {
+	err := u.uploadWithin(ctx, func(ctx context.Context) error {
 		return retrying(ctx, func(attempt context.Context) error {
 			info, err := u.store.buckets.bucket.Info(attempt)
 			if err == nil {

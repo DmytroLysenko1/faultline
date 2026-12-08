@@ -21,9 +21,15 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 )
 
-var ErrInvalidConnOptions = errors.New("invalid nats connection options")
+const (
+	CloseBudget  = 500 * time.Millisecond
+	drainTimeout = 300 * time.Millisecond
+)
 
-var errLinksUnsettled = errors.New("nats links did not report closed within the settle wait")
+var (
+	errLinksUnsettled = errors.New("nats links did not report closed within the settle wait")
+	errDialUnsettled  = errors.New("an abandoned nats dial did not end within the settle wait")
+)
 
 const (
 	rolePublish = "publish"
@@ -43,71 +49,6 @@ const (
 )
 
 var roles = [...]string{rolePublish, roleFeed, roleControl}
-
-type clock interface {
-	Now() time.Time
-}
-
-type ConnOptions struct {
-	URLs           []string
-	CredsFile      string
-	TLSCAFile      string
-	TLSCertFile    string
-	TLSKeyFile     string
-	Name           string
-	ConnectTimeout time.Duration
-	DrainTimeout   time.Duration
-	Logger         *slog.Logger
-	Clock          clock
-	Reprobe        chan<- *Link
-	InboxPrefix    string
-	Identity       Identity
-}
-
-func (o *ConnOptions) validate() error {
-	if o == nil {
-		return fmt.Errorf("%w: none given", ErrInvalidConnOptions)
-	}
-	if err := o.checkTargets(); err != nil {
-		return err
-	}
-	if err := o.checkClock(); err != nil {
-		return err
-	}
-	if err := o.checkClientCertificate(); err != nil {
-		return err
-	}
-	return o.checkTimeouts()
-}
-
-func (o *ConnOptions) checkClientCertificate() error {
-	if (o.TLSCertFile == "") != (o.TLSKeyFile == "") {
-		return fmt.Errorf("%w: a client certificate and its key go together", ErrInvalidConnOptions)
-	}
-	return nil
-}
-
-func (o *ConnOptions) checkClock() error {
-	if o.Clock == nil {
-		return fmt.Errorf("%w: a clock is required", ErrInvalidConnOptions)
-	}
-	return nil
-}
-
-func (o *ConnOptions) checkTargets() error {
-	if len(o.URLs) == 0 || o.Name == "" {
-		return fmt.Errorf("%w: urls and a name are required", ErrInvalidConnOptions)
-	}
-	return nil
-}
-
-func (o *ConnOptions) checkTimeouts() error {
-	if o.ConnectTimeout <= 0 || o.DrainTimeout <= 0 {
-		return fmt.Errorf("%w: connect timeout %s and drain timeout %s must be positive", ErrInvalidConnOptions,
-			o.ConnectTimeout, o.DrainTimeout)
-	}
-	return nil
-}
 
 type Link struct {
 	Role                 string
@@ -130,8 +71,9 @@ type Conn struct {
 	Control *Link
 }
 
-func Dial(ctx context.Context, options *ConnOptions) (*Conn, error) {
-	if err := options.validate(); err != nil {
+func Dial(ctx context.Context, settings ConnSettings) (*Conn, error) {
+	options, err := settings.admitted()
+	if err != nil {
 		return nil, err
 	}
 	budget, cancel := context.WithTimeout(ctx, options.dialBudget())
@@ -155,7 +97,7 @@ func Dial(ctx context.Context, options *ConnOptions) (*Conn, error) {
 	return conn, nil
 }
 
-func (o *ConnOptions) dialBudget() time.Duration {
+func (o *settled) dialBudget() time.Duration {
 	return time.Duration(len(roles)) * o.ConnectTimeout * time.Duration(len(o.URLs))
 }
 
@@ -165,22 +107,32 @@ type URLFailure struct {
 	Err    error
 }
 
-func DialEach(ctx context.Context, options *ConnOptions) ([]URLFailure, error) {
-	if err := options.validate(); err != nil {
-		return nil, err
+type DialReport struct {
+	Failures []URLFailure
+	Reached  bool
+}
+
+func DialEach(ctx context.Context, settings ConnSettings) (DialReport, error) {
+	options, err := settings.admitted()
+	if err != nil {
+		return DialReport{}, err
 	}
 	probed := make([]URLFailure, 0, len(options.URLs))
 	for _, raw := range options.URLs {
 		result, err := probe(ctx, options, raw)
 		if err != nil {
-			return nil, err
+			return DialReport{}, err
 		}
 		probed = append(probed, result)
 	}
-	return lo.Filter(probed, failed), nil
+	failures := lo.Filter(probed, failed)
+	return DialReport{
+		Failures: failures,
+		Reached:  len(failures) < len(probed),
+	}, nil
 }
 
-func probe(ctx context.Context, options *ConnOptions, raw string) (URLFailure, error) {
+func probe(ctx context.Context, options *settled, raw string) (URLFailure, error) {
 	err := connectOnce(ctx, options, raw)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return URLFailure{}, ctxErr
@@ -193,7 +145,7 @@ func probe(ctx context.Context, options *ConnOptions, raw string) (URLFailure, e
 	}, nil
 }
 
-func connectOnce(ctx context.Context, options *ConnOptions, raw string, extra ...nats.Option) error {
+func connectOnce(ctx context.Context, options *settled, raw string, extra ...nats.Option) error {
 	settings := slices.Concat(
 		baseOptions(options, roleProbe, options.ConnectTimeout),
 		[]nats.Option{
@@ -246,13 +198,15 @@ func (l *Link) Connected() bool {
 }
 
 func (c *Conn) Close(ctx context.Context) error {
+	bounded, cancel := ctxtime.Detached(ctx, CloseBudget)
+	defer cancel()
 	if err := c.Publish.NATS.Drain(); err != nil {
 		c.Publish.NATS.Close()
 	}
 	c.Feed.NATS.Close()
 	c.Control.NATS.Close()
 	for _, link := range c.Links() {
-		if err := awaitClosed(ctx, link); err != nil {
+		if err := awaitClosed(bounded, link); err != nil {
 			c.Publish.NATS.Close()
 			return err
 		}
@@ -282,7 +236,7 @@ func awaitClosed(ctx context.Context, link *Link) error {
 	}
 }
 
-func connect(ctx context.Context, options *ConnOptions, role string) (*Link, error) {
+func connect(ctx context.Context, options *settled, role string) (*Link, error) {
 	timeout, err := serveTimeout(ctx, options)
 	if err != nil {
 		return nil, fmt.Errorf("connect %s: %w", role, err)
@@ -315,39 +269,42 @@ type dialed struct {
 }
 
 func connectWith(ctx context.Context, urls string, settings []nats.Option, closed <-chan struct{}) (*nats.Conn, error) {
-	result := make(chan dialed, 1)
+	result := make(chan dialed)
+	abandoned := make(chan struct{})
+	settled := make(chan struct{})
 	go func() {
+		defer close(settled)
 		nc, err := nats.Connect(urls, settings...)
-		result <- dialed{
+		select {
+		case result <- dialed{
 			nc:  nc,
 			err: err,
+		}:
+		case <-abandoned:
+			closeLate(nc, closed)
 		}
 	}()
 	select {
 	case got := <-result:
 		return got.nc, got.err
 	case <-ctx.Done():
-		settleLate(ctx, result, closed)
-		return nil, ctx.Err()
+		close(abandoned)
+		return nil, awaitAbandoned(ctx, settled)
 	}
 }
 
-func settleLate(ctx context.Context, result <-chan dialed, closed <-chan struct{}) {
-	if errors.Is(ctx.Err(), context.Canceled) {
-		go closeLate(result)
-		return
-	}
-	settle, cancel := context.WithTimeout(context.WithoutCancel(ctx), closedCallbackWait)
-	defer cancel()
+func awaitAbandoned(ctx context.Context, settled <-chan struct{}) error {
+	wait := time.NewTimer(closedCallbackWait)
+	defer wait.Stop()
 	select {
-	case late := <-result:
-		awaitLateClose(settle, late.nc, closed)
-	case <-settle.Done():
-		go closeLate(result)
+	case <-settled:
+		return ctx.Err()
+	case <-wait.C:
+		return errors.Join(ctx.Err(), errDialUnsettled)
 	}
 }
 
-func awaitLateClose(settle context.Context, nc *nats.Conn, closed <-chan struct{}) {
+func closeLate(nc *nats.Conn, closed <-chan struct{}) {
 	if nc == nil {
 		return
 	}
@@ -355,23 +312,19 @@ func awaitLateClose(settle context.Context, nc *nats.Conn, closed <-chan struct{
 	if closed == nil {
 		return
 	}
+	wait := time.NewTimer(closedCallbackWait)
+	defer wait.Stop()
 	select {
 	case <-closed:
-	case <-settle.Done():
+	case <-wait.C:
 	}
 }
 
-func closeLate(result <-chan dialed) {
-	if late := <-result; late.nc != nil {
-		late.nc.Close()
-	}
-}
-
-func serveTimeout(ctx context.Context, options *ConnOptions) (time.Duration, error) {
+func serveTimeout(ctx context.Context, options *settled) (time.Duration, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	left, bounded := ctxtime.Remaining(ctx)
+	left, bounded := ctxtime.Remaining(ctx, options.Clock)
 	if !bounded {
 		return options.ConnectTimeout, nil
 	}
@@ -382,18 +335,18 @@ func serveTimeout(ctx context.Context, options *ConnOptions) (time.Duration, err
 	return min(options.ConnectTimeout, share), nil
 }
 
-func baseOptions(options *ConnOptions, role string, timeout time.Duration) []nats.Option {
+func baseOptions(options *settled, role string, timeout time.Duration) []nats.Option {
 	required := []nats.Option{
 		nats.Name(options.Name + "-" + role),
 		nats.ReconnectBufSize(noReconnectBuffer),
 		nats.MaxReconnects(reconnectForever),
 		nats.Timeout(timeout),
-		nats.DrainTimeout(options.DrainTimeout),
+		nats.DrainTimeout(drainTimeout),
 	}
 	return slices.Concat(required, optionalSettings(options))
 }
 
-func optionalSettings(options *ConnOptions) []nats.Option {
+func optionalSettings(options *settled) []nats.Option {
 	var settings []nats.Option
 	if options.CredsFile != "" {
 		settings = append(settings, nats.UserCredentials(options.CredsFile))
@@ -417,11 +370,11 @@ type linkEvents struct {
 	closed  chan<- struct{}
 }
 
-func handlers(options *ConnOptions, link *Link, closed chan<- struct{}) []nats.Option {
+func handlers(options *settled, link *Link, closed chan<- struct{}) []nats.Option {
 	events := &linkEvents{
 		link:    link,
-		logger:  loggerOf(options),
-		reprobe: options.Reprobe,
+		logger:  options.logger,
+		reprobe: options.reprobe,
 		closed:  closed,
 	}
 	return []nats.Option{
@@ -589,17 +542,12 @@ func closeAll(ctx context.Context, links []*Link) error {
 	return nil
 }
 
-func loggerOf(options *ConnOptions) *slog.Logger {
-	if options.Logger == nil {
-		return slog.New(slog.DiscardHandler)
-	}
-	return options.Logger
-}
-
 func payloadFits(maxPayload int64) bool {
 	return maxPayload >= PayloadNeed()
 }
 
+const payloadNeedBytes = record.MaxRecordBytes + HeaderBudget
+
 func PayloadNeed() int64 {
-	return record.MaxRecordBytes + HeaderBudget
+	return payloadNeedBytes
 }

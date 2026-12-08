@@ -141,7 +141,7 @@ func totalCalls(p *processor) uint64 {
 	if p.publisher.last == nil {
 		return 0
 	}
-	return processingtest.TotalCalls(p.publisher.last)
+	return p.publisher.last.CallsTotal()
 }
 
 func TestACheckpointCoversExactlyWhatWasPublished(t *testing.T) {
