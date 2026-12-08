@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DmytroLysenko1/faultline/pkg/filetest"
+
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/cli"
@@ -23,7 +25,6 @@ const (
 	flagd       = "svc:otel-demo/flagd"
 	frontend    = "svc:otel-demo/frontend"
 	bareCart    = "svc:/cart"
-	fileMode    = 0o600
 	revision    = 7
 	callsEach   = 3
 	required    = "# required\n" + frontend + " " + checkout + "\n" + checkout + " " + cart + "\n"
@@ -89,15 +90,6 @@ func balancedStats(t *testing.T, matched uint64, statsRevision uint64) string {
 	})
 }
 
-func writeFile(t *testing.T, dir, name, content string) string {
-	t.Helper()
-	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, []byte(content), fileMode); err != nil {
-		t.Fatalf("write %s: %v", path, err)
-	}
-	return path
-}
-
 func renderGraph(t *testing.T, built *faultlinev1.Graph) string {
 	t.Helper()
 	var out bytes.Buffer
@@ -114,12 +106,11 @@ type outcome struct {
 
 func runFixture(t *testing.T, given *fixture) (outcome, string) {
 	t.Helper()
-	dir := t.TempDir()
 	graph := cmpOr(given.graph, renderGraph(t, graphOfEdges(given.edges, callsEach)))
 	args := append([]string{
-		"-graph", writeFile(t, dir, "graph.json", graph),
-		"-required", writeFile(t, dir, "required.txt", cmpOr(given.required, required)),
-		"-optional", writeFile(t, dir, "optional.txt", cmpOr(given.optional, optional)),
+		"-graph", filetest.Write(t, "graph.json", []byte(graph)),
+		"-required", filetest.Write(t, "required.txt", []byte(cmpOr(given.required, required))),
+		"-optional", filetest.Write(t, "optional.txt", []byte(cmpOr(given.optional, optional))),
 	}, given.extra...)
 	var stdout, stderr bytes.Buffer
 	code := run(args, strings.NewReader(given.stats), &stdout, &stderr)
@@ -352,10 +343,9 @@ func TestReplayOfTheDemoDumpPassesTheDemoCheck(t *testing.T) {
 		"pairing":  lowerKeys(golden.Pairing),
 		"graph":    map[string]uint64{"graph_overflow": golden.Graph["GraphOverflow"]},
 	})
-	dir := t.TempDir()
 	var stdout, stderr bytes.Buffer
 	code := run([]string{
-		"-graph", writeFile(t, dir, "graph.json", renderGraph(t, built)),
+		"-graph", filetest.Write(t, "graph.json", []byte(renderGraph(t, built))),
 		"-required", filepath.Join(root, defaultRequired),
 		"-optional", filepath.Join(root, defaultOptional),
 	}, strings.NewReader(stats), &stdout, &stderr)

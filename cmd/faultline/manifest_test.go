@@ -18,10 +18,10 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/internal/manifesttest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/filetest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
-	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
@@ -286,8 +286,8 @@ func manifestAll(t *testing.T, pod *manifestPod, overrides manifesttest.Env) all
 	values := pod.env()
 	pair := issuedOTLPPair(t)
 	standIns := map[string]string{
-		envNATSCredsFile:   regularfiletest.Write(t, envNATSCredsFile, nil),
-		envNATSTLSCAFile:   regularfiletest.Write(t, envNATSTLSCAFile, nil),
+		envNATSCredsFile:   filetest.Write(t, envNATSCredsFile, nil),
+		envNATSTLSCAFile:   filetest.Write(t, envNATSTLSCAFile, nil),
 		envOTLPTLSCertFile: pair.CertFile,
 		envOTLPTLSKeyFile:  pair.KeyFile,
 	}

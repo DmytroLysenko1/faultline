@@ -10,6 +10,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
+	"github.com/DmytroLysenko1/faultline/pkg/cliusage"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
 
@@ -34,7 +35,7 @@ var (
 )
 
 func errUsage() error {
-	return fielderr.Refused(fielderr.UsageError(usage()))
+	return cliusage.Refused(Usage())
 }
 
 type Env struct {

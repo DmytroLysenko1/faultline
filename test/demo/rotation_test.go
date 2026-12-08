@@ -15,7 +15,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
-	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
+	"github.com/DmytroLysenko1/faultline/pkg/filetest"
 )
 
 const (
@@ -88,7 +88,7 @@ func newDemoShell(t *testing.T) demoShell {
 
 func (s demoShell) writeState(t *testing.T, name, content string) {
 	t.Helper()
-	regularfiletest.WriteAt(t, filepath.Join(s.state, name), []byte(content))
+	filetest.WriteAt(t, filepath.Join(s.state, name), []byte(content))
 }
 
 func (s demoShell) readState(t *testing.T, name string) string {

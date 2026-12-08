@@ -22,6 +22,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
@@ -136,7 +137,7 @@ func TestRealMain(t *testing.T) {
 			},
 			Want: outcome{
 				Code:   exitConfig,
-				Stderr: "GOMEMLIMIT=off disables the memory budget\n",
+				Stderr: membudget.ErrMemoryLimitOff.Error() + "\n",
 			},
 		},
 		{

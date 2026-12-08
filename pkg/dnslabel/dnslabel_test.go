@@ -101,3 +101,39 @@ func TestCheckNamesTheValueThatIsNoLabel(t *testing.T) {
 		})
 	}
 }
+
+func TestTheFirstLabelOfAHostnameIsLowered(t *testing.T) {
+	tests := []struct {
+		name string
+		args string
+		want string
+	}{
+		{
+			name: "the first label of a pod hostname",
+			args: "ingester-7f9c.faultline.svc",
+			want: "ingester-7f9c",
+		},
+		{
+			name: "a developer hostname, lowered",
+			args: "Dev-MacBook.local",
+			want: "dev-macbook",
+		},
+		{
+			name: "a hostname of one label",
+			args: "ingester",
+			want: "ingester",
+		},
+		{
+			name: "a hostname that starts with a dot has an empty first label",
+			args: ".local",
+			want: "",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if diff := cmp.Diff(tt.want, dnslabel.First(tt.args)); diff != "" {
+				t.Errorf("First (-want +got):\n%s", diff)
+			}
+		})
+	}
+}

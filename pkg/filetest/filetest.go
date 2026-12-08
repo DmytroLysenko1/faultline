@@ -1,9 +1,10 @@
-package regularfiletest
+package filetest
 
 import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -15,7 +16,13 @@ const (
 	unreadableMode fs.FileMode = 0o000
 	tempPattern                = "file-*"
 	linkName                   = "link"
+	loopName                   = "loop"
+	longNameFill               = "n"
+	nameMax                    = 255
 	rootUID                    = 0
+
+	OpenOp = "open"
+	ReadOp = "read"
 )
 
 func Write(tb testing.TB, name string, contents []byte) string {
@@ -57,6 +64,18 @@ func LinkAt(tb testing.TB, link, target string) {
 	if err := os.Symlink(target, link); err != nil {
 		tb.Fatalf("link %s to %s: %v", link, target, err)
 	}
+}
+
+func Loop(tb testing.TB) string {
+	tb.Helper()
+	loop := filepath.Join(tb.TempDir(), loopName)
+	LinkAt(tb, loop, loop)
+	return loop
+}
+
+func TooLongName(tb testing.TB) string {
+	tb.Helper()
+	return filepath.Join(tb.TempDir(), strings.Repeat(longNameFill, nameMax+1))
 }
 
 func ReadOnlyDir(tb testing.TB) string {

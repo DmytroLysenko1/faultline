@@ -9,6 +9,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
+	"github.com/DmytroLysenko1/faultline/pkg/dnslabel"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
@@ -40,12 +41,10 @@ const (
 	defaultPublishTimeout  = 2 * time.Second
 
 	urlSeparator = ","
-	hostDot      = "."
 )
 
 var (
-	errUnknownChoice = errors.New("unknown value")
-	errNoHostname    = errors.New("hostname unavailable, set " + envInstance)
+	errNoHostname = errors.New("hostname unavailable, set " + envInstance)
 )
 
 type natsConfig struct {
@@ -99,7 +98,7 @@ func loadStreams(lookup lookupFunc) (natsjs.Topology, error) {
 		Replicas:             reader.rawCount(envStreamReplicas, defaultReplicas),
 		MaxBytesPerPartition: reader.rawSize(envStreamMaxBytes, defaultStreamMaxBytes),
 		DuplicateWindow:      reader.rawDuration(envDuplicateWindow, defaultDuplicateWindow),
-		Compression:          reader.compression(envStreamCompression),
+		Compression:          parsedEnv(reader, envStreamCompression, natsjs.CompressionNone, natsjs.ParseCompression),
 		ConfigVersion:        natsjs.StreamConfigVersion,
 	}
 	reader.fields(topology.ValidateServed())
@@ -167,8 +166,7 @@ func (r *envReader) instance(name string, hostname func() (string, error)) strin
 		r.refuse(name, fmt.Errorf("%w: %w", errNoHostname, err))
 		return ""
 	}
-	first, _, _ := strings.Cut(host, hostDot)
-	return strings.ToLower(first)
+	return dnslabel.First(host)
 }
 
 func (r *envReader) tenant(name string) string {
@@ -177,19 +175,6 @@ func (r *envReader) tenant(name string) string {
 		return defaultTenant
 	}
 	return raw
-}
-
-func (r *envReader) compression(name string) natsjs.Compression {
-	raw, set := r.value(name)
-	if !set {
-		return natsjs.CompressionNone
-	}
-	chosen, known := compressions()[raw]
-	if !known {
-		r.refuse(name, fmt.Errorf("%w %q, want none or s2", errUnknownChoice, raw))
-		return natsjs.CompressionNone
-	}
-	return chosen
 }
 
 func parsedEnv[T any](
@@ -207,13 +192,6 @@ func parsedEnv[T any](
 		r.fail(name, err)
 	}
 	return parsed
-}
-
-func compressions() map[string]natsjs.Compression {
-	return map[string]natsjs.Compression{
-		"none": natsjs.CompressionNone,
-		"s2":   natsjs.CompressionS2,
-	}
 }
 
 func splitURLs(raw string) []string {

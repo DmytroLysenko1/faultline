@@ -13,7 +13,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
-	"github.com/DmytroLysenko1/faultline/pkg/regularfile"
+	"github.com/DmytroLysenko1/faultline/pkg/filerefusal"
 )
 
 const (
@@ -72,7 +72,7 @@ func createTokenFile(path string) (tokenFile, error) {
 		tokenFileMode,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("create %s: %w", path, err)
+		return nil, fmt.Errorf("create the token file: %w", err)
 	}
 	return file, nil
 }
@@ -82,7 +82,7 @@ func createError(path string, err error) error {
 	if errors.Is(err, fs.ErrExist) {
 		created = fmt.Errorf("%w; "+hintRemoveFile, created, path)
 	}
-	return regularfile.OperatorRefusal(created)
+	return filerefusal.OperatorRefusal(created)
 }
 
 func privateStdout(stdout *os.File) error {
@@ -100,10 +100,10 @@ func privateStdout(stdout *os.File) error {
 func syncDirectory(path string) error {
 	directory, err := os.Open(path) //nolint:gosec // G304: the directory of the token file the operator named
 	if err != nil {
-		return fmt.Errorf("open %s: %w", path, err)
+		return err
 	}
 	if err := errors.Join(directory.Sync(), directory.Close()); err != nil {
-		return fmt.Errorf("sync %s: %w", path, err)
+		return err
 	}
 	return nil
 }
@@ -130,7 +130,7 @@ func (o *output) showInFile(shown string) error {
 	file := o.file
 	o.file = nil
 	if err := o.storeDurably(file, shown); err != nil {
-		return errors.Join(fmt.Errorf("write %s: %w", o.path, err), os.Remove(o.path))
+		return errors.Join(fmt.Errorf("write the token file: %w", err), os.Remove(o.path))
 	}
 	return nil
 }
@@ -159,7 +159,7 @@ func (o *output) release() error {
 	file := o.file
 	o.file = nil
 	if err := errors.Join(file.Close(), os.Remove(o.path)); err != nil {
-		return fmt.Errorf("remove the unused %s: %w", o.path, err)
+		return fmt.Errorf("remove the unused token file: %w", err)
 	}
 	return nil
 }

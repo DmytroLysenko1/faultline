@@ -10,12 +10,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules/routerulestest"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
-	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
-)
-
-const (
-	openOp = "open"
-	readOp = "read"
+	"github.com/DmytroLysenko1/faultline/pkg/filetest"
 )
 
 type failingFile struct {
@@ -23,7 +18,7 @@ type failingFile struct {
 }
 
 func (f failingFile) Read([]byte) (int, error) {
-	return 0, regularfiletest.SystemFailure(readOp, f.Path)
+	return 0, filetest.SystemFailure(filetest.ReadOp, f.Path)
 }
 
 func (failingFile) Close() error {
@@ -40,9 +35,9 @@ func TestAFileTheSystemFailsOnIsNoConfigError(t *testing.T) {
 		{
 			name: "the open fails",
 			args: func(path string) (io.ReadCloser, error) {
-				return nil, regularfiletest.SystemFailure(openOp, path)
+				return nil, filetest.SystemFailure(filetest.OpenOp, path)
 			},
-			want: path + ": open " + path + ": input/output error",
+			want: string(FieldFile) + ": " + filetest.SystemFailure(filetest.OpenOp, path).Error(),
 		},
 		{
 			name: "the read fails",
@@ -51,7 +46,7 @@ func TestAFileTheSystemFailsOnIsNoConfigError(t *testing.T) {
 					Path: path,
 				}, nil
 			},
-			want: path + ": read: read " + path + ": input/output error",
+			want: string(FieldFile) + ": read: " + filetest.SystemFailure(filetest.ReadOp, path).Error(),
 		},
 	}
 	for _, tt := range tests {

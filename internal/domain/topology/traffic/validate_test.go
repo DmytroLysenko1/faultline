@@ -52,6 +52,40 @@ func TestLimitsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 			},
 		},
 		{
+			name: "a negative window",
+			args: func(l *traffic.Limits) {
+				l.Windows.Size = -10 * time.Second
+			},
+			want: []string{"traffic.WindowSize: invalid window config: window size -10s must be positive"},
+		},
+		{
+			name: "a negative watermark delay",
+			args: func(l *traffic.Limits) {
+				l.Windows.Delay = -10 * time.Second
+			},
+			want: []string{
+				"traffic.WindowSize: invalid window config: " +
+					"delay -10s and allowed lateness 30s must not be negative or overflow",
+			},
+		},
+		{
+			name: "a negative allowed lateness",
+			args: func(l *traffic.Limits) {
+				l.Windows.AllowedLateness = -10 * time.Second
+			},
+			want: []string{
+				"traffic.WindowSize: invalid window config: " +
+					"delay 30s and allowed lateness -10s must not be negative or overflow",
+			},
+		},
+		{
+			name: "a negative early fire period",
+			args: func(l *traffic.Limits) {
+				l.EarlyFirePeriod = -10 * time.Second
+			},
+			want: []string{"traffic.EarlyFirePeriod: -10s must be positive"},
+		},
+		{
 			name: "zero window",
 			args: func(l *traffic.Limits) {
 				l.Windows.Size = 0

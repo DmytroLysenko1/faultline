@@ -10,11 +10,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
-	"github.com/DmytroLysenko1/faultline/pkg/sketch"
 	"github.com/DmytroLysenko1/faultline/pkg/stream"
 )
 
@@ -243,12 +241,12 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 			WantErr: errInvalid,
 		},
 		{
-			Name: "duration with a sign",
+			Name: "a negative duration reaches its owner",
 			Args: map[string]string{
-				envPairingTTL: "+10s",
+				envPairingTTL: "-10s",
 			},
-			Want:    `PAIRING_TTL: invalid duration "+10s", want e.g. 10s`,
-			WantErr: errInvalid,
+			Want:    "PAIRING_TTL: -10s must be positive",
+			WantErr: fielderr.ErrNotPositive,
 		},
 		{
 			Name: "duration with a space",
@@ -265,38 +263,6 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 			},
 			Want:    `PAIRING_TTL: invalid duration "10S", want e.g. 10s`,
 			WantErr: errInvalid,
-		},
-		{
-			Name: "duration below range",
-			Args: map[string]string{
-				envPairingTTL: "999ms",
-			},
-			Want:    "PAIRING_TTL: 999ms must not be below 1s",
-			WantErr: fielderr.ErrBelow,
-		},
-		{
-			Name: "duration above range",
-			Args: map[string]string{
-				envTombstoneTTL: "11m",
-			},
-			Want:    "TOMBSTONE_TTL: 11m0s must not be above 10m0s",
-			WantErr: fielderr.ErrAbove,
-		},
-		{
-			Name: "idle advance below range",
-			Args: map[string]string{
-				envIdleAdvanceAfter: "50ms",
-			},
-			Want:    "IDLE_ADVANCE_AFTER: 50ms must not be below 100ms",
-			WantErr: fielderr.ErrBelow,
-		},
-		{
-			Name: "idle advance above range",
-			Args: map[string]string{
-				envIdleAdvanceAfter: "6m",
-			},
-			Want:    "IDLE_ADVANCE_AFTER: 6m0s must not be above 5m0s",
-			WantErr: fielderr.ErrAbove,
 		},
 		{
 			Name: "count above range",
@@ -346,14 +312,6 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 			},
 			Want:    `FEED_MAX_BYTES: invalid size "64mib" (unknown size unit), want e.g. 64MiB`,
 			WantErr: size.ErrUnknownUnit,
-		},
-		{
-			Name: "size below range",
-			Args: map[string]string{
-				envFeedMaxBytes: "32MiB",
-			},
-			Want:    "FEED_MAX_BYTES: 32MiB must not be below 48MiB",
-			WantErr: fielderr.ErrBelow,
 		},
 		{
 			Name: "size above range",
@@ -439,14 +397,6 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 			WantErr: fielderr.ErrBelow,
 		},
 		{
-			Name: "window that does not divide an hour",
-			Args: map[string]string{
-				envWindowSize: "7s",
-			},
-			Want:    "WINDOW_SIZE: 7s must divide 1h0m0s without a remainder",
-			WantErr: traffic.ErrNotDivisor,
-		},
-		{
 			Name: "window above five minutes",
 			Args: map[string]string{
 				envWindowSize: "10m",
@@ -471,37 +421,9 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 			WantErr: fielderr.ErrAbove,
 		},
 		{
-			Name: "delay and lateness that need too many live windows",
-			Args: map[string]string{
-				envWindowSize:      "1s",
-				envWatermarkDelay:  "5m",
-				envAllowedLateness: "10m",
-			},
-			Want: "WINDOW_SIZE: invalid window config: delay 5m0s and lateness 10m0s need more than 256 " +
-				"live windows of 1s per series",
-			WantErr: stream.ErrInvalidConfig,
-		},
-		{
-			Name: "early fire period below 100ms",
-			Args: map[string]string{
-				envEarlyFirePeriod: "50ms",
-			},
-			Want:    "EARLY_FIRE_PERIOD: 50ms must not be below 100ms",
-			WantErr: fielderr.ErrBelow,
-		},
-		{
 			Name: "early fire period above the window",
 			Args: map[string]string{
 				envEarlyFirePeriod: "15s",
-			},
-			Want:    "EARLY_FIRE_PERIOD: 15s must not be above WINDOW_SIZE (10s)",
-			WantErr: fielderr.ErrAbove,
-		},
-		{
-			Name: "a broken early fire period hides the idle rule it bounds",
-			Args: map[string]string{
-				envEarlyFirePeriod:  "15s",
-				envIdleAdvanceAfter: "1s",
 			},
 			Want:    "EARLY_FIRE_PERIOD: 15s must not be above WINDOW_SIZE (10s)",
 			WantErr: fielderr.ErrAbove,
@@ -530,14 +452,6 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 			},
 			Want:    "MAX_SERIES: 1000001 must not be above 1000000",
 			WantErr: fielderr.ErrAbove,
-		},
-		{
-			Name: "sketch arena that is not a power of two",
-			Args: map[string]string{
-				envSketchEntries: "3000000",
-			},
-			Want:    "SKETCH_MAX_ENTRIES: 3000000 must be a power of two",
-			WantErr: sketch.ErrNotPowerOfTwo,
 		},
 		{
 			Name: "sketch arena below one Mi entries",
@@ -586,15 +500,6 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 			},
 			Want:    "ROUTE_RULES_FILE: empty value, unset the variable to use the default",
 			WantErr: errEmpty,
-		},
-		{
-			Name: "response budget below the worst response at the graph limits",
-			Args: map[string]string{
-				envAPIResponseBudget: "128MiB",
-			},
-			Want: "API_RESPONSE_BUDGET: 134217728 must not be below the worst response at the graph limits " +
-				"(257762560)",
-			WantErr: fielderr.ErrBelow,
 		},
 		{
 			Name: "response budget above 1 GiB",

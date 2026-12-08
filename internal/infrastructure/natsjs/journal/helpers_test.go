@@ -17,7 +17,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal/journaltest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal/natsjournaltest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
@@ -66,7 +66,7 @@ func optionsOf(topology natsjs.Topology) *journal.Options {
 
 func newJournal(t *testing.T, publisher *fakePublisher, partitions int) *journal.Journal {
 	t.Helper()
-	return journaltest.Open(t, publisher, optionsOf(topologyOf(partitions, oneReplica)))
+	return natsjournaltest.Open(t, publisher, optionsOf(topologyOf(partitions, oneReplica)))
 }
 
 func traceOf(n uint64) ids.TraceID {

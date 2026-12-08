@@ -3,7 +3,7 @@ package routerulestest
 import (
 	"testing"
 
-	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
+	"github.com/DmytroLysenko1/faultline/pkg/filetest"
 )
 
 const (
@@ -27,5 +27,5 @@ services:
 
 func Write(tb testing.TB, content string) string {
 	tb.Helper()
-	return regularfiletest.Write(tb, fileName, []byte(content))
+	return filetest.Write(tb, fileName, []byte(content))
 }

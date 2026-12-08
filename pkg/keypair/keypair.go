@@ -6,7 +6,7 @@ import (
 	"fmt"
 
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
-	"github.com/DmytroLysenko1/faultline/pkg/regularfile"
+	"github.com/DmytroLysenko1/faultline/pkg/filerefusal"
 )
 
 var ErrInvalid = errors.New("invalid key pair")
@@ -25,10 +25,10 @@ func Load(files Files) (tls.Certificate, error) {
 }
 
 func load(files Files, parse parseFunc) (tls.Certificate, error) {
-	if err := refusal(files.CertField, regularfile.Check(files.CertFile)); err != nil {
+	if err := refusal(files.CertField, filerefusal.Check(files.CertFile)); err != nil {
 		return tls.Certificate{}, err
 	}
-	if err := refusal(files.KeyField, regularfile.Check(files.KeyFile)); err != nil {
+	if err := refusal(files.KeyField, filerefusal.Check(files.KeyFile)); err != nil {
 		return tls.Certificate{}, err
 	}
 	pair, err := parse(files.CertFile, files.KeyFile)
@@ -42,5 +42,5 @@ func refusal(field fielderr.Name, err error) error {
 	if err == nil {
 		return nil
 	}
-	return regularfile.FieldRefusal(field, fmt.Errorf("%w: %w", ErrInvalid, err))
+	return filerefusal.FieldRefusal(field, fmt.Errorf("%w: %w", ErrInvalid, err))
 }

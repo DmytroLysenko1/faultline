@@ -119,6 +119,45 @@ func TestAnIdleAdvanceShorterThanTheEarlyFireIsRefused(t *testing.T) {
 	}
 }
 
+func TestABrokenEarlyFirePeriodHidesTheIdleRuleItBounds(t *testing.T) {
+	type args struct {
+		earlyFirePeriod time.Duration
+		idleAfter       time.Duration
+	}
+	tests := []struct {
+		name string
+		args args
+		want []string
+	}{
+		{
+			name: "an early fire period above the window hides the idle rule it bounds",
+			args: args{
+				earlyFirePeriod: 15 * time.Second,
+				idleAfter:       time.Second,
+			},
+			want: []string{"traffic.EarlyFirePeriod: 15s must not be above traffic.WindowSize (10s)"},
+		},
+		{
+			name: "an idle pulse sooner than a valid early fire period names the period",
+			args: args{
+				earlyFirePeriod: 2 * time.Second,
+				idleAfter:       time.Second,
+			},
+			want: []string{"partition.IdleAfter: 1s must not be below traffic.EarlyFirePeriod (2s)"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			options := testOptions(t)
+			options.Limits.EarlyFirePeriod = tt.args.earlyFirePeriod
+			options.IdleAfter = tt.args.idleAfter
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(options.Validate())); diff != "" {
+				t.Errorf("Validate (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 func TestAnIdleAdvanceOutsideItsRangeIsRefused(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -145,6 +184,12 @@ func TestAnIdleAdvanceOutsideItsRangeIsRefused(t *testing.T) {
 			args:    5*time.Minute + time.Nanosecond,
 			want:    []string{"partition.IdleAfter: 5m0.000000001s must not be above 5m0s"},
 			wantErr: fielderr.ErrAbove,
+		},
+		{
+			name:    "a negative idle advance",
+			args:    -10 * time.Second,
+			want:    []string{"partition.IdleAfter: -10s must not be below 100ms"},
+			wantErr: fielderr.ErrBelow,
 		},
 		{
 			name:    "below the range and below the early fire reports the range alone",
@@ -217,6 +262,15 @@ func TestTheFeedAndCheckpointCadenceAreRefusedOutsideTheirRanges(t *testing.T) {
 			},
 			want:    []string{"partition.FeedMaxBytes: 536870913B must not be above 512MiB"},
 			wantErr: fielderr.ErrAbove,
+		},
+		{
+			name: "a negative checkpoint interval",
+			args: args{
+				feedMaxBytes:       64 << 20,
+				checkpointInterval: -10 * time.Second,
+			},
+			want:    []string{"partition.CheckpointInterval: -10s must not be below 1s"},
+			wantErr: fielderr.ErrBelow,
 		},
 		{
 			name: "a checkpoint interval just below a second",

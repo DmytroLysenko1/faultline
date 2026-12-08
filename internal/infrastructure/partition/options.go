@@ -13,7 +13,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
-	"github.com/DmytroLysenko1/faultline/pkg/regularfile"
+	"github.com/DmytroLysenko1/faultline/pkg/filerefusal"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
@@ -101,7 +101,7 @@ func validateCheckpointDir(dir string, probe probeFunc) error {
 		}
 	}
 	if err := probe(dir); err != nil {
-		return regularfile.FieldRefusal(FieldCheckpointDir, err)
+		return filerefusal.FieldRefusal(FieldCheckpointDir, err)
 	}
 	return nil
 }

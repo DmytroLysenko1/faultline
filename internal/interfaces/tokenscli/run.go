@@ -83,7 +83,7 @@ func lookup(name actionName) (command, bool) {
 	return known[index], true
 }
 
-func usage() string {
+func Usage() string {
 	synopses := make([]string, 0, len(actions()))
 	for _, action := range actions() {
 		synopses = append(synopses, action.synopsis)

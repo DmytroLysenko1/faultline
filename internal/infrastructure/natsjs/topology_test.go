@@ -8,6 +8,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
 )
 
@@ -206,6 +207,16 @@ func TestTheServedTopologyKeepsEveryFieldInItsRange(t *testing.T) {
 			wantErr: natsjs.ErrInvalidTopology,
 		},
 		{
+			name: "a negative dedup window",
+			args: func(t *natsjs.Topology) {
+				t.DuplicateWindow = -10 * time.Second
+			},
+			want: []string{
+				"natsjs.DuplicateWindow: -10s must not be below 5m0s",
+			},
+			wantErr: natsjs.ErrInvalidTopology,
+		},
+		{
 			name: "a dedup window just below five minutes",
 			args: func(t *natsjs.Topology) {
 				t.DuplicateWindow = 5*time.Minute - time.Nanosecond
@@ -370,5 +381,68 @@ func TestEveryPartitionHasItsOwnStreamAndSubject(t *testing.T) {
 	want := []string{"SPANS_P0", "spans.p0", "SPANS_P1", "spans.p1"}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("names (-want +got):\n%s", diff)
+	}
+}
+
+func TestACompressionIsParsedFromItsName(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    string
+		want    natsjs.Compression
+		wantErr error
+	}{
+		{
+			name: "none",
+			args: "none",
+			want: natsjs.CompressionNone,
+		},
+		{
+			name: "s2",
+			args: "s2",
+			want: natsjs.CompressionS2,
+		},
+		{
+			name:    "a name the stream does not know",
+			args:    "zstd",
+			want:    natsjs.CompressionNone,
+			wantErr: natsjs.ErrUnknownCompression,
+		},
+		{
+			name:    "a known name in the wrong case",
+			args:    "S2",
+			want:    natsjs.CompressionNone,
+			wantErr: natsjs.ErrUnknownCompression,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := natsjs.ParseCompression(tt.args)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("ParseCompression = %v, want %v", err, tt.wantErr)
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("ParseCompression (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestAnUnknownCompressionNamesTheKnownOnes(t *testing.T) {
+	_, err := natsjs.ParseCompression("zstd")
+
+	type refusal struct {
+		Line    string
+		Refused bool
+	}
+	_, refused := errors.AsType[*fielderr.Error](err)
+	want := refusal{
+		Line:    `"zstd" is not a known compression, want none or s2`,
+		Refused: true,
+	}
+	if diff := cmp.Diff(want, refusal{
+		Line:    err.Error(),
+		Refused: refused,
+	}); diff != "" {
+		t.Errorf("refusal (-want +got):\n%s", diff)
 	}
 }

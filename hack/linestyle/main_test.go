@@ -2,15 +2,14 @@ package main
 
 import (
 	"bytes"
-	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/DmytroLysenko1/faultline/pkg/filetest"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/samber/lo"
 )
-
-const fileMode = 0o600
 
 func TestOnlyWhatFitsOnOneLineIsReported(t *testing.T) {
 	tests := []struct {
@@ -122,11 +121,7 @@ func TestTheExitCodeSaysWhetherAnythingWasFound(t *testing.T) {
 func sourceFile(t *testing.T, body string) string {
 	t.Helper()
 	text := "package sample\n\nfunc sample() {\n" + body + "}\n"
-	path := filepath.Join(t.TempDir(), "sample.go")
-	if err := os.WriteFile(path, []byte(text), fileMode); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	return path
+	return filetest.Write(t, "sample.go", []byte(text))
 }
 
 func linesOf(found []finding) []int {

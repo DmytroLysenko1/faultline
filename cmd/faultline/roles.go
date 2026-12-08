@@ -15,7 +15,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
-	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 )
 
@@ -85,13 +84,7 @@ func journalOptions(base *roleBase, publish *publishConfig, roleClock rolestack.
 func loadRoleConfig(lookup lookupFunc) (Config, routerules.Loaded, error) {
 	cfg, cfgErr := Load(lookup)
 	rules, err := routerules.LoadFile(cfg.RouteRulesFile)
-	if err != nil {
-		return cfg, rules, errors.Join(cfgErr, &fielderr.UnmarkedError{
-			Field: envRouteRulesFile,
-			Err:   err,
-		})
-	}
-	return cfg, rules, cfgErr
+	return cfg, rules, errors.Join(cfgErr, err)
 }
 
 func ingesterStack(setup *ingesterSetup, life *rolestack.Lifecycle, logger *slog.Logger) (*rolestack.Stack, error) {

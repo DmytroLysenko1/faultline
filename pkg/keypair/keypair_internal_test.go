@@ -13,8 +13,8 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
-	"github.com/DmytroLysenko1/faultline/pkg/regularfile"
-	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
+	"github.com/DmytroLysenko1/faultline/pkg/filerefusal"
+	"github.com/DmytroLysenko1/faultline/pkg/filetest"
 	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
 )
 
@@ -26,7 +26,6 @@ const (
 const (
 	issuedName  = "served"
 	missingFile = "missing.pem"
-	readOp      = "read"
 	pemName     = "pair.pem"
 )
 
@@ -36,13 +35,12 @@ type loaded struct {
 	Config   bool
 }
 
-func TestAKeyPairLoadsOrIsRefusedOnItsCertificateField(t *testing.T) {
+func TestAKeyPairLoadsOrIsRefusedOnTheFieldOfTheFileThatFailed(t *testing.T) {
 	issued := tlstest.NewAuthority(t).Issue(t, issuedName, x509.ExtKeyUsageServerAuth)
 	garbage := tlstest.GarbagePEM(t)
 	missing := filepath.Join(t.TempDir(), missingFile)
 	directory := t.TempDir()
-	loop := filepath.Join(t.TempDir(), missingFile)
-	regularfiletest.LinkAt(t, loop, loop)
+	loop := filetest.Loop(t)
 	tests := []struct {
 		name    string
 		args    Files
@@ -98,7 +96,7 @@ func TestAKeyPairLoadsOrIsRefusedOnItsCertificateField(t *testing.T) {
 				KeyFile:   issued.KeyFile,
 			},
 			want: loaded{
-				Refusals: []string{"owner.CertFile: invalid key pair: stat " + missing + ": no such file or directory"},
+				Refusals: []string{"owner.CertFile: invalid key pair: " + filerefusal.Check(missing).Error()},
 				Config:   true,
 			},
 			wantErr: os.ErrNotExist,
@@ -112,10 +110,10 @@ func TestAKeyPairLoadsOrIsRefusedOnItsCertificateField(t *testing.T) {
 				KeyFile:   directory,
 			},
 			want: loaded{
-				Refusals: []string{"owner.KeyFile: invalid key pair: stat " + directory + ": not a regular file (d---------)"},
+				Refusals: []string{"owner.KeyFile: invalid key pair: " + filerefusal.Check(directory).Error()},
 				Config:   true,
 			},
-			wantErr: regularfile.ErrNotRegular,
+			wantErr: filerefusal.ErrNotRegular,
 		},
 		{
 			name: "a missing certificate and a key directory name the certificate",
@@ -126,7 +124,7 @@ func TestAKeyPairLoadsOrIsRefusedOnItsCertificateField(t *testing.T) {
 				KeyFile:   directory,
 			},
 			want: loaded{
-				Refusals: []string{"owner.CertFile: invalid key pair: stat " + missing + ": no such file or directory"},
+				Refusals: []string{"owner.CertFile: invalid key pair: " + filerefusal.Check(missing).Error()},
 				Config:   true,
 			},
 			wantErr: os.ErrNotExist,
@@ -140,7 +138,7 @@ func TestAKeyPairLoadsOrIsRefusedOnItsCertificateField(t *testing.T) {
 				KeyFile:   issued.KeyFile,
 			},
 			want: loaded{
-				Refusals: []string{"owner.CertFile: invalid key pair: stat " + loop + ": too many levels of symbolic links"},
+				Refusals: []string{"owner.CertFile: invalid key pair: " + filerefusal.Check(loop).Error()},
 				Config:   true,
 			},
 			wantErr: syscall.ELOOP,
@@ -170,7 +168,7 @@ func TestAKeyPairLoadsOrIsRefusedOnItsCertificateField(t *testing.T) {
 }
 
 func TestAPairTheSystemFailsToReadIsNoConfigRefusal(t *testing.T) {
-	path := regularfiletest.Write(t, pemName, nil)
+	path := filetest.Write(t, pemName, nil)
 	files := Files{
 		CertField: fieldCertFile,
 		KeyField:  fieldKeyFile,
@@ -179,7 +177,7 @@ func TestAPairTheSystemFailsToReadIsNoConfigRefusal(t *testing.T) {
 	}
 
 	_, err := load(files, func(certFile, _ string) (tls.Certificate, error) {
-		return tls.Certificate{}, regularfiletest.SystemFailure(readOp, certFile)
+		return tls.Certificate{}, filetest.SystemFailure(filetest.ReadOp, certFile)
 	})
 
 	if !errors.Is(err, syscall.EIO) || !errors.Is(err, ErrInvalid) {

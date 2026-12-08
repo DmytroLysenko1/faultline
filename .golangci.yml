@@ -159,6 +159,14 @@ linters:
           deny:
             - pkg: github.com/DmytroLysenko1/faultline/pkg/tlstest
               desc: the in-test certificate authority is for tests only
+        filetest-in-tests:
+          files:
+            - $all
+            - "!$test"
+            - "!**/*test/**"
+          deny:
+            - pkg: github.com/DmytroLysenko1/faultline/pkg/filetest
+              desc: temp files, links and permission fixtures are for tests only
         routerulestest-in-tests:
           files:
             - $all

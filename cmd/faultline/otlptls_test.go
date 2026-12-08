@@ -55,7 +55,7 @@ func TestANonLoopbackOTLPAddressWithoutTLSExitsWithTwo(t *testing.T) {
 	}
 }
 
-func TestAMissingOTLPPairBesideANonLoopbackAddressPrintsOnlyThePairLine(t *testing.T) {
+func TestAMissingOTLPPairIsRefusedOnItsField(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), missingPEM)
 	pair := tlsPair{
 		CertFile: missing,

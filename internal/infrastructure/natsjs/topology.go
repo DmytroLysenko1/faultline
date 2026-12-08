@@ -3,7 +3,10 @@ package natsjs
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -16,7 +19,7 @@ var (
 	ErrInvalidTopology    = errors.New("invalid journal topology")
 	errPartitionCount     = errors.New("partitions, want")
 	errReplicaCount       = errors.New("replicas, want")
-	errUnknownCompression = errors.New("is not a known compression")
+	ErrUnknownCompression = errors.New("is not a known compression")
 	ErrStreamDrift        = errors.New("journal stream configuration drifted")
 	ErrPayloadLimit       = errors.New("nats max_payload is below the journal record limit")
 	ErrUnknownPartition   = errors.New("partition outside the journal topology")
@@ -56,6 +59,10 @@ const (
 
 	metaVersion    = "config_version"
 	metaPartitions = "partitions"
+
+	compressionNameNone = "none"
+	compressionNameS2   = "s2"
+	choiceBreak         = " or "
 )
 
 type Compression uint8
@@ -68,6 +75,22 @@ const (
 var compressions = map[Compression]jetstream.StoreCompression{
 	CompressionNone: jetstream.NoCompression,
 	CompressionS2:   jetstream.S2Compression,
+}
+
+func compressionNames() map[string]Compression {
+	return map[string]Compression{
+		compressionNameNone: CompressionNone,
+		compressionNameS2:   CompressionS2,
+	}
+}
+
+func ParseCompression(raw string) (Compression, error) {
+	chosen, known := compressionNames()[raw]
+	if !known {
+		choices := strings.Join(slices.Sorted(maps.Keys(compressionNames())), choiceBreak)
+		return CompressionNone, fielderr.Refused(fmt.Errorf("%q %w, want %s", raw, ErrUnknownCompression, choices))
+	}
+	return chosen, nil
 }
 
 type Topology struct {
@@ -168,7 +191,7 @@ func (t Topology) checkCompression() error {
 	if _, known := compressions[t.Compression]; !known {
 		return &fielderr.Error{
 			Field: FieldCompression,
-			Err:   fmt.Errorf("%d %w", t.Compression, errUnknownCompression),
+			Err:   fmt.Errorf("%d %w", t.Compression, ErrUnknownCompression),
 			Kind:  ErrInvalidTopology,
 		}
 	}

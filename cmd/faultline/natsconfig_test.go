@@ -7,7 +7,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -24,20 +23,19 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/dnslabel"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/filerefusal"
+	"github.com/DmytroLysenko1/faultline/pkg/filetest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
-	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
-	"github.com/DmytroLysenko1/faultline/pkg/regularfile"
-	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
 	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
 	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
 )
 
 const (
-	testNATSURL   = "nats://127.0.0.1:4222"
-	testHostname  = "ingester-7f9c.faultline.svc"
-	secretMarker  = "hunter2"
-	userinfoURL   = "nats://faultline:" + secretMarker + "@127.0.0.1:4222"
+	testNATSURL  = "nats://127.0.0.1:4222"
+	testHostname = "ingester-7f9c.faultline.svc"
+
+	userinfoURL   = "nats://faultline:hunter2@127.0.0.1:4222"
 	remoteNATSURL = "nats://10.0.0.1:4222"
 	credsFileName = "faultline.creds"
 )
@@ -74,7 +72,7 @@ func TestLoadNATSDefaults(t *testing.T) {
 }
 
 func TestLoadNATSTakesEveryURLAndFile(t *testing.T) {
-	creds := regularfiletest.Write(t, credsFileName, []byte("creds"))
+	creds := filetest.Write(t, credsFileName, []byte("creds"))
 	lookup := environment(map[string]string{
 		envNATSURL:            "nats://nats-0:4222, tls://nats-1.nats:4222",
 		envNATSCredsFile:      creds,
@@ -126,20 +124,12 @@ func TestLoadNATSRefusesWhatItCannotDial(t *testing.T) {
 			wantErr: errEmpty,
 		},
 		{
-			name: "credentials in the url name the creds file and never echo",
-			args: map[string]string{
-				envNATSURL: testNATSURL + "," + userinfoURL,
-			},
-			want:    "NATS_URL: url 2 carries credentials, keep them out of the url and set NATS_CREDS_FILE",
-			wantErr: natsjs.ErrURLUserinfo,
-		},
-		{
 			name: "a missing creds file",
 			args: map[string]string{
 				envNATSURL:       testNATSURL,
 				envNATSCredsFile: "/nonexistent/faultline.creds",
 			},
-			want:    "NATS_CREDS_FILE: " + regularfile.Check("/nonexistent/faultline.creds").Error(),
+			want:    "NATS_CREDS_FILE: " + filerefusal.Check("/nonexistent/faultline.creds").Error(),
 			wantErr: os.ErrNotExist,
 		},
 		{
@@ -175,9 +165,6 @@ func TestLoadNATSRefusesWhatItCannotDial(t *testing.T) {
 			if diff := cmp.Diff(tt.want, err.Error()); diff != "" {
 				t.Errorf("loadNATS (-want +got):\n%s", diff)
 			}
-			if strings.Contains(err.Error(), secretMarker) {
-				t.Errorf("loadNATS = %q echoes the password", err)
-			}
 		})
 	}
 }
@@ -193,13 +180,6 @@ func TestTheInstanceComesFromTheHostname(t *testing.T) {
 			name: "the first label of a pod hostname",
 			args: podHostname,
 			want: "ingester-7f9c",
-		},
-		{
-			name: "a developer hostname, lowered",
-			args: func() (string, error) {
-				return "Dev-MacBook.local", nil
-			},
-			want: "dev-macbook",
 		},
 		{
 			name:    "no hostname",
@@ -316,8 +296,8 @@ func TestLoadStreamsRefusesWhatTheStreamsCannotKeep(t *testing.T) {
 			args: map[string]string{
 				envStreamCompression: "zstd",
 			},
-			want:    `STREAM_COMPRESSION: unknown value "zstd", want none or s2`,
-			wantErr: errUnknownChoice,
+			want:    `STREAM_COMPRESSION: "zstd" is not a known compression, want none or s2`,
+			wantErr: natsjs.ErrUnknownCompression,
 		},
 	}
 	for _, tt := range tests {
@@ -456,14 +436,6 @@ func TestAClientCertificateWithoutRolePrefixesExitsWithTwo(t *testing.T) {
 	assertRefusedWithTheLine(t, commandIngester, values, "NATS_INBOX_PREFIX: required")
 }
 
-const (
-	remotePlaintextURL = "nats://10.0.0.1:4222"
-	remoteTLSURL       = "tls://10.0.0.1:4222"
-	localhostURL       = "nats://localhost:4222"
-	loopbackV6URL      = "nats://[::1]:4222"
-	unparsedURL        = "nats://[::1"
-)
-
 type commandLoader struct {
 	name string
 	load func(current *process) error
@@ -553,7 +525,7 @@ func TestEveryCommandExitsTwoWithoutANATSIdentity(t *testing.T) {
 				t.Fatalf("loadNATS = %v, want %v before realMain starts a stack", err, natsjs.ErrNoIdentity)
 			}
 			var stderr bytes.Buffer
-			stdout := regularfiletest.Open(t)
+			stdout := filetest.Open(t)
 
 			code := realMain(&process{
 				Args:           tt.args,
@@ -703,7 +675,6 @@ func TestEveryRoleRequiresBothPrefixes(t *testing.T) {
 func TestTheIngesterExitsWithTwoOnAnIdentityItsOwnersRefuse(t *testing.T) {
 	directory := t.TempDir()
 	missingCA := filepath.Join(directory, "ca.pem")
-	missingCreds := filepath.Join(directory, "role.creds")
 	tests := []struct {
 		name string
 		args map[string]string
@@ -714,23 +685,14 @@ func TestTheIngesterExitsWithTwoOnAnIdentityItsOwnersRefuse(t *testing.T) {
 			args: map[string]string{
 				envNATSCredsFile: directory,
 			},
-			want: "NATS_CREDS_FILE: " + regularfile.Check(directory).Error(),
+			want: "NATS_CREDS_FILE: " + filerefusal.Check(directory).Error(),
 		},
 		{
-			name: "a missing CA file beside a plaintext url off loopback names only the CA file",
+			name: "a missing CA file",
 			args: map[string]string{
 				envNATSTLSCAFile: missingCA,
-				envNATSURL:       remoteNATSURL,
 			},
-			want: "NATS_TLS_CA_FILE: " + regularfile.Check(missingCA).Error(),
-		},
-		{
-			name: "a missing creds file beside credentials in the url names only the creds file",
-			args: map[string]string{
-				envNATSCredsFile: missingCreds,
-				envNATSURL:       userinfoURL,
-			},
-			want: "NATS_CREDS_FILE: " + regularfile.Check(missingCreds).Error(),
+			want: "NATS_TLS_CA_FILE: " + filerefusal.Check(missingCA).Error(),
 		},
 		{
 			name: "an inbox prefix outside _INBOX",
@@ -754,6 +716,92 @@ func TestTheIngesterExitsWithTwoOnAnIdentityItsOwnersRefuse(t *testing.T) {
 			}, rights.IngesterName)
 			maps.Copy(values, tt.args)
 			assertRefusedWithTheLine(t, commandIngester, values, tt.want)
+		})
+	}
+}
+
+func emptyLine(name string) string {
+	return name + ": " + errEmpty.Error()
+}
+
+func TestAnEmptyVariablePrintsOnlyTheRefusalsThatDoNotWaitForIt(t *testing.T) {
+	type args struct {
+		set   map[string]string
+		unset []string
+	}
+	tests := []struct {
+		name string
+		args args
+		want []string
+	}{
+		{
+			name: "an empty OTLP pair beside a non-loopback address hides the address refusal it would lift",
+			args: args{
+				set: map[string]string{
+					envOTLPAddr:        anyAddress,
+					envOTLPTLSCertFile: "",
+					envOTLPTLSKeyFile:  "",
+				},
+			},
+			want: []string{
+				emptyLine(envOTLPTLSCertFile),
+				emptyLine(envOTLPTLSKeyFile),
+			},
+		},
+		{
+			name: "an empty CA file beside a plaintext remote url hides the url refusal it would lift",
+			args: args{
+				set: map[string]string{
+					envNATSURL:       remoteNATSURL,
+					envNATSTLSCAFile: "",
+				},
+			},
+			want: []string{
+				emptyLine(envNATSTLSCAFile),
+			},
+		},
+		{
+			name: "an empty client pair without creds hides the missing identity it would lift",
+			args: args{
+				unset: []string{
+					envNATSCredsFile,
+				},
+				set: map[string]string{
+					envNATSTLSCertFile: "",
+					envNATSTLSKeyFile:  "",
+				},
+			},
+			want: []string{
+				emptyLine(envNATSTLSCertFile),
+				emptyLine(envNATSTLSKeyFile),
+			},
+		},
+		{
+			name: "credentials in the url print beside the missing creds file",
+			args: args{
+				unset: []string{
+					envNATSCredsFile,
+				},
+				set: map[string]string{
+					envNATSURL: userinfoURL,
+				},
+			},
+			want: []string{
+				"NATS_CREDS_FILE: required, or set NATS_TLS_CERT_FILE and NATS_TLS_KEY_FILE",
+				"NATS_URL: url 1 carries credentials, keep them out of the url",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			values := withIdentity(t, map[string]string{
+				envNATSURL: testNATSURL,
+			}, rights.IngesterName)
+			maps.Copy(values, tt.args.set)
+			for _, name := range tt.args.unset {
+				delete(values, name)
+			}
+			assertRefusedWithTheLines(t, commandIngester, values, tt.want)
 		})
 	}
 }
@@ -850,94 +898,12 @@ func TestTheTokensCommandNeedsNoPrefixes(t *testing.T) {
 	}
 }
 
-func TestAPlaintextNATSURLOffLoopbackExitsWithTwo(t *testing.T) {
-	tests := []struct {
-		name    string
-		args    func(t *testing.T) map[string]string
-		want    string
-		wantErr error
-	}{
-		{
-			name:    "a remote IP over nats://",
-			args:    urlsOnly(remotePlaintextURL),
-			want:    "NATS_URL: url 1 is not a loopback IP literal and needs TLS, use tls:// or set NATS_TLS_CA_FILE",
-			wantErr: netaddr.ErrNotLoopback,
-		},
-		{
-			name:    "localhost is a name and not a loopback literal",
-			args:    urlsOnly(localhostURL),
-			want:    "NATS_URL: url 1 is not a loopback IP literal and needs TLS, use tls:// or set NATS_TLS_CA_FILE",
-			wantErr: netaddr.ErrNotLoopback,
-		},
-		{
-			name:    "one loopback and one remote plaintext url",
-			args:    urlsOnly(testNATSURL + "," + remotePlaintextURL),
-			want:    "NATS_URL: url 2 is not a loopback IP literal and needs TLS, use tls:// or set NATS_TLS_CA_FILE",
-			wantErr: netaddr.ErrNotLoopback,
-		},
-		{
-			name:    "a url that does not parse fails closed on its shape alone",
-			args:    urlsOnly(unparsedURL),
-			want:    "NATS_URL: url 1 must be nats://host:port or tls://host:port",
-			wantErr: natsjs.ErrURLShape,
-		},
-		{
-			name: "a remote IP over tls://",
-			args: urlsOnly(remoteTLSURL),
-		},
-		{
-			name: "a remote IP over nats:// with a CA file",
-			args: func(t *testing.T) map[string]string {
-				return map[string]string{
-					envNATSURL:       remotePlaintextURL,
-					envNATSTLSCAFile: tlstest.NewAuthority(t).CAFile,
-				}
-			},
-		},
-		{
-			name: "a remote IP over nats:// with a client certificate",
-			args: func(t *testing.T) map[string]string {
-				client := tlstest.NewAuthority(t).Issue(t, natsClientName, x509.ExtKeyUsageClientAuth)
-				return map[string]string{
-					envNATSURL:         remotePlaintextURL,
-					envNATSTLSCertFile: client.CertFile,
-					envNATSTLSKeyFile:  client.KeyFile,
-				}
-			},
-		},
-		{
-			name: "the v4 loopback over nats://",
-			args: urlsOnly(testNATSURL),
-		},
-		{
-			name: "the v6 loopback over nats://",
-			args: urlsOnly(loopbackV6URL),
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			values := withIdentity(t, tt.args(t), rights.IngesterName)
-
-			_, err := loadNATS(environment(values), podHostname, clock.System{})
-
-			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("loadNATS = %v, want %v", err, tt.wantErr)
-			}
-			if tt.wantErr == nil {
-				return
-			}
-			values[envCheckpointDir] = t.TempDir()
-			assertRefusedWithTheLine(t, commandIngester, values, tt.want)
-		})
-	}
-}
-
-func urlsOnly(urls string) func(*testing.T) map[string]string {
-	return func(*testing.T) map[string]string {
-		return map[string]string{
-			envNATSURL: urls,
-		}
-	}
+func TestAPlaintextNATSURLOffLoopbackNamesBothVariablesThatLiftIt(t *testing.T) {
+	values := withIdentity(t, map[string]string{
+		envNATSURL: remoteNATSURL,
+	}, rights.IngesterName)
+	want := "NATS_URL: url 1 is not a loopback IP literal and needs TLS, use tls:// or set NATS_TLS_CA_FILE"
+	assertRefusedWithTheLine(t, commandIngester, values, want)
 }
 
 func TestATenantTheRecordsCannotCarryRefusesToStartNamingItsVariable(t *testing.T) {

@@ -17,7 +17,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal/journaltest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal/natsjournaltest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
@@ -186,6 +186,12 @@ func TestAPublishTimeoutIsRefusedOutsideItsBounds(t *testing.T) {
 		want    []string
 		wantErr error
 	}{
+		{
+			name:    "a negative publish timeout",
+			args:    -10 * time.Second,
+			want:    []string{"journal.PublishTimeout: -10s must not be below 200ms"},
+			wantErr: fielderr.ErrBelow,
+		},
 		{
 			name:    "no publish timeout",
 			args:    0,
@@ -519,7 +525,7 @@ func TestThePublishDeadlineLeavesTheCallerTimeToHearTheAnswer(t *testing.T) {
 				defer cancel()
 				options := optionsOf(topologyOf(onePartition, oneReplica))
 				options.Clock = clock.System{}
-				journalOf := journaltest.Open(t, publisher, options)
+				journalOf := natsjournaltest.Open(t, publisher, options)
 
 				if err := journalOf.Append(ctx, spansAcross(1, 1)); err != nil {
 					t.Fatalf("Append: %v", err)

@@ -1,4 +1,4 @@
-package journaltest
+package natsjournaltest
 
 import (
 	"context"

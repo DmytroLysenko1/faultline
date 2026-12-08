@@ -1,4 +1,4 @@
-package regularfile
+package filerefusal
 
 import (
 	"errors"

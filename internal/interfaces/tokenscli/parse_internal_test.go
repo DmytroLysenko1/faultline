@@ -10,9 +10,9 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
+	"github.com/DmytroLysenko1/faultline/pkg/cliusage"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
-	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
-	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
+	"github.com/DmytroLysenko1/faultline/pkg/filetest"
 )
 
 const (
@@ -26,7 +26,6 @@ const (
 	rejectedTenant = "Shop_1"
 	tenantRefused  = "tenant refused"
 	invalidTenant  = "--tenant: " + tenantRefused
-	malformedID    = "revoke \"NOT-AN-ID\": malformed ingest token"
 	wantUsage      = "usage: faultline tokens init | issue [--tenant <tenant>] (--output-file <path> | --stdout) | " +
 		"revoke <id> | list"
 	unknownFlag    = wantUsage + "\nflag provided but not defined: -ttl"
@@ -62,7 +61,7 @@ type parsed struct {
 
 func stdoutFile(t *testing.T, mode fs.FileMode) *os.File {
 	t.Helper()
-	file := regularfiletest.Open(t)
+	file := filetest.Open(t)
 	if err := file.Chmod(mode); err != nil {
 		t.Fatalf("Chmod: %v", err)
 	}
@@ -93,7 +92,7 @@ func parseEnv(t *testing.T, args *parseArgs) *Env {
 
 func stdoutMode(mode fs.FileMode) fs.FileMode {
 	if mode == 0 {
-		return regularfiletest.FileMode
+		return filetest.FileMode
 	}
 	return mode
 }
@@ -179,7 +178,7 @@ func TestParseReadsEachActionAndRefusesWhatItCannotRun(t *testing.T) {
 				Dials:   true,
 				Refusal: wantUsage,
 			},
-			wantErr: fielderr.UsageError(usage()),
+			wantErr: cliusage.Error(Usage()),
 		},
 		{
 			name: "init with an argument still reads the replicas",
@@ -191,7 +190,7 @@ func TestParseReadsEachActionAndRefusesWhatItCannotRun(t *testing.T) {
 				Dials:    true,
 				Refusal:  wantUsage,
 			},
-			wantErr: fielderr.UsageError(usage()),
+			wantErr: cliusage.Error(Usage()),
 		},
 		{
 			name: "revoke without an id",
@@ -202,7 +201,7 @@ func TestParseReadsEachActionAndRefusesWhatItCannotRun(t *testing.T) {
 				Dials:   true,
 				Refusal: wantUsage,
 			},
-			wantErr: fielderr.UsageError(usage()),
+			wantErr: cliusage.Error(Usage()),
 		},
 		{
 			name: "revoke of a malformed id",
@@ -211,7 +210,7 @@ func TestParseReadsEachActionAndRefusesWhatItCannotRun(t *testing.T) {
 			},
 			want: parsed{
 				Dials:   true,
-				Refusal: malformedID,
+				Refusal: "revoke \"NOT-AN-ID\": " + credential.ErrMalformed.Error(),
 			},
 			wantErr: credential.ErrMalformed,
 		},
@@ -224,7 +223,7 @@ func TestParseReadsEachActionAndRefusesWhatItCannotRun(t *testing.T) {
 				Dials:   true,
 				Refusal: unknownFlag,
 			},
-			wantErr: fielderr.UsageError(usage()),
+			wantErr: cliusage.Error(Usage()),
 		},
 		{
 			name: "issue with a stray argument",
@@ -235,7 +234,7 @@ func TestParseReadsEachActionAndRefusesWhatItCannotRun(t *testing.T) {
 				Dials:   true,
 				Refusal: wantUsage,
 			},
-			wantErr: fielderr.UsageError(usage()),
+			wantErr: cliusage.Error(Usage()),
 		},
 		{
 			name: "issue for an invalid tenant",
@@ -379,7 +378,7 @@ func TestEveryRefusalOfTheCommandLineIsAConfigRefusal(t *testing.T) {
 			args: parseArgs{
 				Command: []string{"rotate"},
 			},
-			wantErr: fielderr.UsageError(usage()),
+			wantErr: cliusage.Error(Usage()),
 		},
 		{
 			name: "two outputs",

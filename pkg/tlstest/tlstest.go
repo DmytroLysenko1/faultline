@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
+	"github.com/DmytroLysenko1/faultline/pkg/filetest"
 )
 
 const (
@@ -161,10 +161,10 @@ func writePEM(tb testing.TB, path, kind string, der []byte) string {
 		Type:  kind,
 		Bytes: der,
 	})
-	return regularfiletest.WriteAt(tb, path, encoded)
+	return filetest.WriteAt(tb, path, encoded)
 }
 
 func GarbagePEM(tb testing.TB) string {
 	tb.Helper()
-	return regularfiletest.Write(tb, garbageFile, []byte(garbageBytes))
+	return filetest.Write(tb, garbageFile, []byte(garbageBytes))
 }

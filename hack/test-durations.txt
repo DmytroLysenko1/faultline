@@ -7,7 +7,7 @@ cmd/faultline TestALostLeaseWhileAllWaitsForStreamsStopsWithCodeOne 25.16
 cmd/faultline TestAMappedCertificateWithRoleRightsServesAndIsReady 0.26
 cmd/faultline TestANonLoopbackOTLPAddressWithoutTLSExitsWithTwo 0.01
 cmd/faultline TestAPairingTTLAboveTheAllTombstoneDefaultIsRefusedOnlyByAll 0
-cmd/faultline TestAPlaintextNATSURLOffLoopbackExitsWithTwo 0.01
+cmd/faultline TestAPlaintextNATSURLOffLoopbackNamesBothVariablesThatLiftIt 0.01
 cmd/faultline TestARoleThatCanDeleteTheTokenBucketExitsWithTwo 0.06
 cmd/faultline TestASecondSignalIsLeftToTheSystem 0.03
 cmd/faultline TestASecondSignalReachesTheSystemThroughTheIngesterWiring 0.1
@@ -76,7 +76,6 @@ cmd/faultline TestProcessorStopOrderAndReadiness 0.16
 cmd/faultline TestProvisionRequiresOnlyTheInboxPrefix 0
 cmd/faultline TestProvisionWithAnInboxPrefixTheCredsDoNotAllowExitsWithTwo 0.02
 cmd/faultline TestRealMain 0
-cmd/faultline TestStartRefusesABrokenRouteRulesFile 0
 cmd/faultline TestStopBudgetOfEveryRoleFitsItsGracePeriod 0.01
 cmd/faultline TestTheAllCommandRefusesItsConfigWithCodeTwo 0.01
 cmd/faultline TestTheAllCommandRefusesToStartWithoutNATS 0
@@ -89,7 +88,7 @@ cmd/faultline TestTheIngesterCommandRefusesItsConfigWithCodeTwo 0
 cmd/faultline TestTheIngesterDoesNotReadTheProcessorVariables 0
 cmd/faultline TestTheIngesterJournalsTheRulesHash 0
 cmd/faultline TestTheIngesterNamesOperationsWithItsRouteRules 0.02
-cmd/faultline TestTheIngesterRefusesRouteRulesItCannotRead 0
+cmd/faultline TestTheIngesterNamesTheRouteRulesFileItCannotRead 0
 cmd/faultline TestTheIngesterRefusesTheSharedChecksWithCodeTwo 0
 cmd/faultline TestTheIngesterSetsItsMemoryLimitBeforeItsBudget 0
 cmd/faultline TestTheIngesterStopFitsTenSeconds 0.02

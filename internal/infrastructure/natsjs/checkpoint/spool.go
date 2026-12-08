@@ -74,7 +74,7 @@ func (s *Store) createSpool(meta *processing.CheckpointMeta) (*os.File, spool, e
 	}
 	file, err := root.Create(name)
 	if err = errors.Join(err, root.Close()); err != nil {
-		return nil, spool{}, fmt.Errorf("create spool %s: %w", name, errors.Join(err, s.abandon(file, name)))
+		return nil, spool{}, fmt.Errorf("create spool: %w", errors.Join(err, s.abandon(file, name)))
 	}
 	return file, spool{
 		name: name,
@@ -89,7 +89,7 @@ func (s *Store) openSpool(name string) (*os.File, error) {
 	}
 	file, err := root.Open(name)
 	if err = errors.Join(err, root.Close()); err != nil {
-		return nil, fmt.Errorf("open spool %s: %w", name, err)
+		return nil, fmt.Errorf("open spool: %w", err)
 	}
 	return file, nil
 }

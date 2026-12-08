@@ -14,6 +14,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
@@ -186,6 +187,7 @@ func graphFieldEnv() fieldNames {
 		partition.FieldCheckpointDir:      envCheckpointDir,
 		partition.FieldFeedMaxBytes:       envFeedMaxBytes,
 		partition.FieldCheckpointInterval: envCheckpointInterval,
+		routerules.FieldFile:              envRouteRulesFile,
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
+	"github.com/DmytroLysenko1/faultline/pkg/filerefusal"
 	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
 )
 
@@ -19,7 +20,7 @@ const (
 	remoteURL        = "nats://10.0.0.1:4222"
 	notLoopbackOne   = "natsjs.URLs: url 1 is not a loopback IP literal and needs TLS, use tls:// or set natsjs.TLSCAFile"
 	urlShapeOne      = "natsjs.URLs: url 1 must be nats://host:port or tls://host:port"
-	userinfoOne      = "natsjs.URLs: url 1 carries credentials, keep them out of the url and set natsjs.CredsFile"
+	userinfoOne      = "natsjs.URLs: url 1 carries credentials, keep them out of the url"
 	secretMarker     = "s3cr3t-marker"
 	missingCertFile  = "missing-client.pem"
 	missingKeyFile   = "missing-client-key.pem"
@@ -45,6 +46,27 @@ func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 			want: []string{notLoopbackOne},
 		},
 		{
+			name: "localhost is a name and not a loopback literal",
+			args: func(_ *testing.T, o *natsjs.ConnOptions) {
+				o.URLs = []string{"nats://localhost:4222"}
+			},
+			want: []string{notLoopbackOne},
+		},
+		{
+			name: "the v6 loopback over nats://",
+			args: func(_ *testing.T, o *natsjs.ConnOptions) {
+				o.URLs = []string{"nats://[::1]:4222"}
+			},
+			want: nil,
+		},
+		{
+			name: "a url that does not parse fails closed on its shape alone",
+			args: func(_ *testing.T, o *natsjs.ConnOptions) {
+				o.URLs = []string{"nats://[::1"}
+			},
+			want: []string{urlShapeOne},
+		},
+		{
 			name: "a plaintext url off loopback is named by its position, the next one of the same field is not printed",
 			args: func(_ *testing.T, o *natsjs.ConnOptions) {
 				o.URLs = []string{loopbackURL, "nats://localhost:4222", remoteURL}
@@ -67,15 +89,18 @@ func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 			args: func(_ *testing.T, o *natsjs.ConnOptions) {
 				o.CredsFile = missingCredsFile
 			},
-			want: []string{"natsjs.CredsFile: stat " + missingCredsFile + ": no such file or directory"},
+			want: []string{"natsjs.CredsFile: " + filerefusal.Check(missingCredsFile).Error()},
 		},
 		{
-			name: "a missing creds file is not suggested again for credentials in a url",
+			name: "credentials in a url are refused beside a missing creds file",
 			args: func(_ *testing.T, o *natsjs.ConnOptions) {
 				o.CredsFile = missingCredsFile
 				o.URLs = []string{"nats://faultline:" + secretMarker + "@10.0.0.1:4222"}
 			},
-			want: []string{"natsjs.CredsFile: stat " + missingCredsFile + ": no such file or directory"},
+			want: []string{
+				"natsjs.CredsFile: " + filerefusal.Check(missingCredsFile).Error(),
+				userinfoOne,
+			},
 		},
 		{
 			name: "an unparsable url fails closed",
@@ -165,7 +190,7 @@ func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 				o.TLSCertFile = missingCertFile
 				o.TLSKeyFile = missingKeyFile
 			},
-			want: []string{"natsjs.TLSCertFile: invalid key pair: stat " + missingCertFile + ": no such file or directory"},
+			want: []string{"natsjs.TLSCertFile: invalid key pair: " + filerefusal.Check(missingCertFile).Error()},
 		},
 		{
 			name: "creds do not excuse a client certificate pair that does not load",
@@ -173,7 +198,7 @@ func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 				o.TLSCertFile = missingCertFile
 				o.TLSKeyFile = missingKeyFile
 			},
-			want: []string{"natsjs.TLSCertFile: invalid key pair: stat " + missingCertFile + ": no such file or directory"},
+			want: []string{"natsjs.TLSCertFile: invalid key pair: " + filerefusal.Check(missingCertFile).Error()},
 		},
 		{
 			name: "a client key that does not exist is named on the key field",
@@ -181,7 +206,7 @@ func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 				o.TLSCertFile = tlstest.NewAuthority(t).Issue(t, clientName, x509.ExtKeyUsageClientAuth).CertFile
 				o.TLSKeyFile = missingKeyFile
 			},
-			want: []string{"natsjs.TLSKeyFile: invalid key pair: stat " + missingKeyFile + ": no such file or directory"},
+			want: []string{"natsjs.TLSKeyFile: invalid key pair: " + filerefusal.Check(missingKeyFile).Error()},
 		},
 		{
 			name: "a client certificate without its key renders as the config check does",
@@ -216,6 +241,13 @@ func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 				o.URLs = nil
 			},
 			want: []string{"natsjs.URLs: must be set"},
+		},
+		{
+			name: "a negative connect timeout",
+			args: func(_ *testing.T, o *natsjs.ConnOptions) {
+				o.ConnectTimeout = -10 * time.Second
+			},
+			want: []string{"natsjs.Timeouts: -10s must not be below 1s"},
 		},
 		{
 			name: "a connect timeout just below a second",
@@ -279,7 +311,7 @@ func TestACAFileThatIsADirectoryIsRefusedOnItsField(t *testing.T) {
 
 	_, err := natsjs.NewConnSettings(options)
 
-	want := []string{"natsjs.TLSCAFile: stat " + options.TLSCAFile + ": not a regular file (d---------)"}
+	want := []string{"natsjs.TLSCAFile: " + filerefusal.Check(options.TLSCAFile).Error()}
 	if diff := cmp.Diff(want, fielderrtest.Render(err)); diff != "" {
 		t.Errorf("leaves mismatch (-want +got):\n%s", diff)
 	}

@@ -15,14 +15,11 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules/routerulestest"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
-	"github.com/DmytroLysenko1/faultline/pkg/regularfile"
-	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
+	"github.com/DmytroLysenko1/faultline/pkg/filerefusal"
+	"github.com/DmytroLysenko1/faultline/pkg/filetest"
 )
 
-const (
-	catalogHash = 0xd62d3df8
-	nameMax     = 255
-)
+const catalogHash = 0xd62d3df8
 
 func relativeLink(t *testing.T, target string) string {
 	t.Helper()
@@ -31,14 +28,14 @@ func relativeLink(t *testing.T, target string) string {
 	if err != nil {
 		t.Fatalf("relative target: %v", err)
 	}
-	regularfiletest.LinkAt(t, link, relative)
+	filetest.LinkAt(t, link, relative)
 	return link
 }
 
 func fifo(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "routes.fifo")
-	if err := syscall.Mkfifo(path, uint32(regularfiletest.FileMode)); err != nil {
+	if err := syscall.Mkfifo(path, uint32(filetest.FileMode)); err != nil {
 		t.Fatalf("mkfifo: %v", err)
 	}
 	return path
@@ -47,8 +44,12 @@ func fifo(t *testing.T) string {
 func unreadable(t *testing.T) string {
 	t.Helper()
 	path := routerulestest.Write(t, routerulestest.Catalog)
-	regularfiletest.Unreadable(t, path)
+	filetest.Unreadable(t, path)
 	return path
+}
+
+func fileLine(path string) string {
+	return string(routerules.FieldFile) + ": " + filerefusal.Check(path).Error()
 }
 
 func normalizedReview(rules *operation.Rules) operation.Operation {
@@ -89,7 +90,7 @@ func TestTheRouteRulesFileReachesTheNormalizer(t *testing.T) {
 		},
 		{
 			name: "an absolute symlink to a file in another directory",
-			args: regularfiletest.Link(t, routerulestest.Write(t, routerulestest.Catalog)),
+			args: filetest.Link(t, routerulestest.Write(t, routerulestest.Catalog)),
 			want: want{
 				Operation: "GET /products/{sku}/reviews",
 				Hash:      catalogHash,
@@ -145,7 +146,10 @@ func TestABrokenRouteRulesFileIsAConfigError(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "absent.yaml")
 	dir := t.TempDir()
 	pipe := fifo(t)
-	tooLong := filepath.Join(t.TempDir(), strings.Repeat("r", nameMax+1))
+	tooLong := filetest.TooLongName(t)
+	clashing := routerulestest.Write(t, routerulestest.Clashing)
+	oversized := routerulestest.Write(t, strings.Repeat("#", routerules.MaxFileBytes+1))
+	loop := filetest.Loop(t)
 	tests := []struct {
 		name    string
 		args    string
@@ -155,37 +159,45 @@ func TestABrokenRouteRulesFileIsAConfigError(t *testing.T) {
 		{
 			name:    "missing file",
 			args:    missing,
-			want:    missing + ": stat " + missing + ": no such file",
+			want:    fileLine(missing),
 			wantErr: os.ErrNotExist,
 		},
 		{
 			name:    "a directory",
 			args:    dir,
-			want:    dir + ": stat " + dir + ": not a regular file (d",
-			wantErr: regularfile.ErrNotRegular,
+			want:    fileLine(dir),
+			wantErr: filerefusal.ErrNotRegular,
 		},
 		{
 			name:    "a named pipe does not block startup",
 			args:    pipe,
-			want:    pipe + ": stat " + pipe + ": not a regular file (p",
-			wantErr: regularfile.ErrNotRegular,
+			want:    fileLine(pipe),
+			wantErr: filerefusal.ErrNotRegular,
 		},
 		{
 			name:    "a name longer than the system allows",
 			args:    tooLong,
-			want:    tooLong + ": stat " + tooLong + ": file name too long",
+			want:    fileLine(tooLong),
 			wantErr: syscall.ENAMETOOLONG,
 		},
 		{
-			name:    "a rule that clashes with another names its line",
-			args:    routerulestest.Write(t, routerulestest.Clashing),
-			want:    "line 7:",
+			name:    "a link that points at itself",
+			args:    loop,
+			want:    fileLine(loop),
+			wantErr: syscall.ELOOP,
+		},
+		{
+			name: "a rule that clashes with another names its line",
+			args: clashing,
+			want: string(routerules.FieldFile) + ": " + clashing + ": line 7: invalid route rules: " +
+				`service 0, route 1: duplicates "/products/{sku}/reviews"`,
 			wantErr: operation.ErrInvalidRules,
 		},
 		{
-			name:    "a file above the size limit",
-			args:    routerulestest.Write(t, strings.Repeat("#", routerules.MaxFileBytes+1)),
-			want:    "at most 1048576",
+			name: "a file above the size limit",
+			args: oversized,
+			want: string(routerules.FieldFile) + ": " + oversized + ": invalid route rules: " +
+				"file is 1048577 bytes, at most 1048576",
 			wantErr: operation.ErrInvalidRules,
 		},
 	}
@@ -198,8 +210,8 @@ func TestABrokenRouteRulesFileIsAConfigError(t *testing.T) {
 			if !errors.Is(err, fielderr.ErrConfig) {
 				t.Errorf("LoadFile = %v, want a config refusal", err)
 			}
-			if !strings.Contains(err.Error(), tt.want) {
-				t.Errorf("error %q does not say %q", err, tt.want)
+			if diff := cmp.Diff(tt.want, err.Error()); diff != "" {
+				t.Errorf("refusal (-want +got):\n%s", diff)
 			}
 			if loaded != (routerules.Loaded{}) {
 				t.Errorf("LoadFile = %+v with an error, want nothing loaded", loaded)
@@ -222,7 +234,7 @@ func TestARouteRulesFileTheProcessCannotOpenIsAConfigError(t *testing.T) {
 	}
 	want := []any{
 		true,
-		locked + ": open " + locked + ": permission denied",
+		string(routerules.FieldFile) + ": open " + locked + ": permission denied",
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("refusal (-want +got):\n%s", diff)

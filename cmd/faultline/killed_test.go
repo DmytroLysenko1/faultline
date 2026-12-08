@@ -40,7 +40,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal/journaltest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal/natsjournaltest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease/leasetest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
@@ -333,7 +333,7 @@ func (w *killWorld) write(t *testing.T, batches [][]span.Span) {
 	if err != nil {
 		t.Fatalf("publisher: %v", err)
 	}
-	written := journaltest.Open(t, publisher, &journal.Options{
+	written := natsjournaltest.Open(t, publisher, &journal.Options{
 		Tenant:         defaultTenant,
 		Topology:       w.topology(t),
 		PublishTimeout: testPublishBudget,

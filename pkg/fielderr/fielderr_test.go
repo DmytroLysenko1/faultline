@@ -398,24 +398,6 @@ func TestARefusalReadsAsItsCauseAndCarriesTheConfigMark(t *testing.T) {
 	}
 }
 
-func TestAUsageRefusalReadsAsItsTextAndMatchesTheSameText(t *testing.T) {
-	const usage = "usage: tool <action>"
-
-	refusal := fielderr.Refused(fielderr.UsageError(usage))
-
-	difftest.Assert(t, "line, same text, other text, config mark", []any{
-		[]string{usage},
-		true,
-		false,
-		true,
-	}, []any{
-		fielderrtest.Render(refusal),
-		errors.Is(refusal, fielderr.UsageError(usage)),
-		errors.Is(refusal, fielderr.UsageError(usage+" ")),
-		errors.Is(refusal, fielderr.ErrConfig),
-	})
-}
-
 func TestWithinAddsTheKindToEveryFieldRefusalAndKeepsItsOwn(t *testing.T) {
 	errOuter := errors.New("invalid outer options")
 	pairing := &fielderr.Error{
@@ -447,11 +429,94 @@ func TestWithinAddsTheKindToEveryFieldRefusalAndKeepsItsOwn(t *testing.T) {
 		{true, false, true},
 	}
 	difftest.Assert(t, "outer kind, own kind and config mark of each refusal", wantMarks, marks)
+	if diff := cmp.Diff("wrapped: owner.Tombstone: rule broken", fielderr.Nodes(err)[1].Error()); diff != "" {
+		t.Errorf("wrapper text (-want +got):\n%s", diff)
+	}
 	if errors.Is(pairing, errOuter) || errors.Is(tombstone, errOuter) {
 		t.Errorf("Within changed the caller's errors: %v, %v", pairing.Kind, tombstone.Kind)
 	}
 	if got := fielderr.Within(nil, errOuter); got != nil {
 		t.Errorf("Within(nil) = %v, want nil", got)
+	}
+}
+
+func TestWithinKeepsEveryWrapperAroundTheKindedRefusal(t *testing.T) {
+	errOuter := errors.New("invalid outer options")
+	errMark := errors.New("wrapper mark")
+	plain := errors.New("stream lookup failed")
+	tombstone := &fielderr.Error{
+		Field: fieldTombstone,
+		Err:   errRule,
+	}
+	pairing := &fielderr.Error{
+		Field: fieldPairing,
+		Err:   errRule,
+	}
+	type want struct {
+		Texts  []string
+		Marked []bool
+		Kinded []bool
+	}
+	tests := []struct {
+		name string
+		args error
+		want want
+	}{
+		{
+			name: "a fmt.Errorf wrapper keeps its text",
+			args: fmt.Errorf("context: %w", tombstone),
+			want: want{
+				Texts:  []string{"context: owner.Tombstone: rule broken"},
+				Marked: []bool{false},
+				Kinded: []bool{true},
+			},
+		},
+		{
+			name: "a marked wrapper keeps its mark and its text",
+			args: mark(tombstone, errMark),
+			want: want{
+				Texts:  []string{"marked: owner.Tombstone: rule broken"},
+				Marked: []bool{true},
+				Kinded: []bool{true},
+			},
+		},
+		{
+			name: "a join keeps every branch",
+			args: errors.Join(wrap(tombstone), plain, mark(pairing, errMark)),
+			want: want{
+				Texts: []string{
+					"wrapped: owner.Tombstone: rule broken",
+					"stream lookup failed",
+					"marked: owner.Pairing: rule broken",
+				},
+				Marked: []bool{false, false, true},
+				Kinded: []bool{true, false, true},
+			},
+		},
+		{
+			name: "a second Within keeps the first kind and the wrapper",
+			args: fielderr.Within(wrap(tombstone), errKind),
+			want: want{
+				Texts:  []string{"wrapped: owner.Tombstone: rule broken"},
+				Marked: []bool{false},
+				Kinded: []bool{true},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			nodes := fielderr.Nodes(fielderr.Within(tt.args, errOuter))
+
+			got := want{}
+			for _, node := range nodes {
+				got.Texts = append(got.Texts, node.Error())
+				got.Marked = append(got.Marked, errors.Is(node, errMark))
+				got.Kinded = append(got.Kinded, errors.Is(node, errOuter))
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("nodes (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 
@@ -621,6 +686,30 @@ func (w *wrapped) Error() string {
 
 func (w *wrapped) Unwrap() error {
 	return w.err
+}
+
+func mark(err, mark error) error {
+	return &marked{
+		err:  err,
+		mark: mark,
+	}
+}
+
+type marked struct {
+	err  error
+	mark error
+}
+
+func (m *marked) Error() string {
+	return "marked: " + m.err.Error()
+}
+
+func (m *marked) Unwrap() error {
+	return m.err
+}
+
+func (m *marked) Is(target error) bool {
+	return target == m.mark
 }
 
 type rendering struct {

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
@@ -14,7 +13,6 @@ import (
 
 const (
 	durationExample = "10s"
-	signs           = "+-"
 	addressFormat   = "host:port"
 )
 
@@ -118,7 +116,7 @@ func (r *envReader) rawDuration(name string, fallback time.Duration) time.Durati
 		return fallback
 	}
 	parsed, err := time.ParseDuration(raw)
-	if err != nil || strings.ContainsAny(raw[:1], signs) {
+	if err != nil {
 		r.refuse(name, fmt.Errorf("%w duration %q, want e.g. %s", errInvalid, raw, durationExample))
 		return fallback
 	}

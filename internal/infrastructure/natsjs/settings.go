@@ -10,9 +10,9 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/pkg/dnslabel"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/filerefusal"
 	"github.com/DmytroLysenko1/faultline/pkg/keypair"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
-	"github.com/DmytroLysenko1/faultline/pkg/regularfile"
 )
 
 var (
@@ -20,7 +20,7 @@ var (
 	errMissing            = errors.New("must be set")
 	errNoClock            = errors.New("a clock is required")
 	ErrURLShape           = errors.New("must be nats://host:port or tls://host:port")
-	ErrURLUserinfo        = errors.New("carries credentials, keep them out of the url and")
+	ErrURLUserinfo        = errors.New("carries credentials, keep them out of the url")
 	ErrDuplicateURL       = errors.New("repeats an earlier url")
 	ErrNoIdentity         = errors.New("required, or")
 )
@@ -158,7 +158,7 @@ func checkFile(field fielderr.Name, path string) error {
 	if path == "" {
 		return nil
 	}
-	return regularfile.FieldRefusal(field, regularfile.Check(path))
+	return filerefusal.FieldRefusal(field, filerefusal.Check(path))
 }
 
 func (o *ConnOptions) checkWiring() error {
@@ -264,14 +264,10 @@ func checkShape(raw string, parsed *url.URL) error {
 }
 
 func urlError(index int, err error) error {
-	failure := &fielderr.Error{
+	return &fielderr.Error{
 		Field: FieldURLs,
 		Err:   fmt.Errorf("url %d %w", index+1, err),
 	}
-	if errors.Is(err, ErrURLUserinfo) {
-		failure.SetInstead = []fielderr.Name{FieldCredsFile}
-	}
-	return failure
 }
 
 func schemes() []scheme {

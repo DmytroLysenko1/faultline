@@ -37,6 +37,20 @@ func TestLimitsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 			want: []string{"matcher.TombstoneTTL: 20s must not be below matcher.TTL (30s)"},
 		},
 		{
+			name: "a negative pairing ttl",
+			args: func(l *matcher.Limits) {
+				l.TTL = -10 * time.Second
+			},
+			want: []string{"matcher.TTL: -10s must be positive"},
+		},
+		{
+			name: "a negative tombstone ttl",
+			args: func(l *matcher.Limits) {
+				l.TombstoneTTL = -10 * time.Second
+			},
+			want: []string{"matcher.TombstoneTTL: -10s must not be below matcher.TTL (10s)"},
+		},
+		{
 			name: "zero pairing ttl",
 			args: func(l *matcher.Limits) {
 				l.TTL = 0

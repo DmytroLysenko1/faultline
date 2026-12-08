@@ -20,7 +20,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
-	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
+	"github.com/DmytroLysenko1/faultline/pkg/filetest"
 )
 
 const (
@@ -377,7 +377,7 @@ func TestAProvisionedOpenRemovesTheSpoolsAnEarlierRunLeft(t *testing.T) {
 	l := startLive(t, singleNode)
 	l.provision(t)
 	left := filepath.Join(l.options.SpoolDir, leftSpool)
-	regularfiletest.WriteAt(t, left, []byte(leftSpool))
+	filetest.WriteAt(t, left, []byte(leftSpool))
 
 	if _, _, err := checkpoint.Open(t.Context(), l.conn, natsjstest.Held{}, l.options); err != nil {
 		t.Fatalf("Open: %v", err)

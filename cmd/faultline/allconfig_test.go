@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nats-io/nats-server/v2/server"
@@ -159,11 +160,16 @@ func builtRole[S any](values map[string]string, recipe roleRecipe[S]) error {
 
 func assertRefusedWithTheLine(t *testing.T, command string, values map[string]string, want string) {
 	t.Helper()
+	assertRefusedWithTheLines(t, command, values, []string{want})
+}
+
+func assertRefusedWithTheLines(t *testing.T, command string, values map[string]string, want []string) {
+	t.Helper()
 	var stderr bytes.Buffer
 	code := realMain(refusalProcess(t, command, values, &stderr))
 	difftest.Assert(t, "refusal", refusalOutcome{
 		Code:    exitConfig,
-		Refusal: want + "\n",
+		Refusal: strings.Join(want, "\n") + "\n",
 	}, refusalOutcome{
 		Code:    code,
 		Refusal: stderr.String(),

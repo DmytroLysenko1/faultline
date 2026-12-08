@@ -12,7 +12,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal/journaltest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal/natsjournaltest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
@@ -185,7 +185,7 @@ func appendSpan(t *testing.T, trace byte, urls ...string) {
 	if err != nil {
 		t.Fatalf("publisher: %v", err)
 	}
-	written := journaltest.Open(t, publisher, &journal.Options{
+	written := natsjournaltest.Open(t, publisher, &journal.Options{
 		Tenant:         journalTenant,
 		Topology:       rightstest.Topology(),
 		PublishTimeout: journalPublishLimit,

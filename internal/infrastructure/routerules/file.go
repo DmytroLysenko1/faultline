@@ -9,8 +9,10 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
-	"github.com/DmytroLysenko1/faultline/pkg/regularfile"
+	"github.com/DmytroLysenko1/faultline/pkg/filerefusal"
 )
+
+const FieldFile fielderr.Name = "routerules.File"
 
 type openFunc func(path string) (io.ReadCloser, error)
 
@@ -32,11 +34,11 @@ func loadFile(path string, open openFunc) (Loaded, error) {
 	}
 	data, err := readAtMost(path, MaxFileBytes, open)
 	if err != nil {
-		return Loaded{}, regularfile.OperatorRefusal(fmt.Errorf("%s: %w", path, err))
+		return Loaded{}, filerefusal.FieldRefusal(FieldFile, err)
 	}
 	rules, err := Parse(data)
 	if err != nil {
-		return Loaded{}, refused(path, err)
+		return Loaded{}, unparsable(path, err)
 	}
 	return Loaded{
 		Rules: rules,
@@ -44,12 +46,15 @@ func loadFile(path string, open openFunc) (Loaded, error) {
 	}, nil
 }
 
-func refused(path string, err error) error {
-	return fielderr.Refused(fmt.Errorf("%s: %w", path, err))
+func unparsable(path string, err error) error {
+	return &fielderr.Error{
+		Field: FieldFile,
+		Err:   fmt.Errorf("%s: %w", path, err),
+	}
 }
 
 func readAtMost(path string, limit int64, open openFunc) ([]byte, error) {
-	if err := regularfile.Check(path); err != nil {
+	if err := filerefusal.Check(path); err != nil {
 		return nil, err
 	}
 	file, err := open(path)

@@ -8,7 +8,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
 
-	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
+	"github.com/DmytroLysenko1/faultline/pkg/filetest"
 )
 
 const (
@@ -79,7 +79,7 @@ func InspectorIdentity(tb testing.TB) []nats.Option {
 
 func WriteCreds(tb testing.TB) string {
 	tb.Helper()
-	return regularfiletest.Write(tb, credsFileName, fmt.Appendf(nil, credsTemplate, FakeJWT, userSeed(tb)))
+	return filetest.Write(tb, credsFileName, fmt.Appendf(nil, credsTemplate, FakeJWT, userSeed(tb)))
 }
 
 func userSeed(tb testing.TB) []byte {

@@ -45,6 +45,8 @@ func (e *Error) Error() string {
 	return e.Render(keepName)
 }
 
+func (*Error) fieldNode() {}
+
 func (e *Error) leaf() *Error {
 	return e
 }
@@ -137,6 +139,8 @@ func (u *UnmarkedError) message(rename func(name Name) Name) string {
 	return string(rename(u.Field)) + fieldSeparator + reasonOf(u.Err)
 }
 
+func (*UnmarkedError) fieldNode() {}
+
 func (u *UnmarkedError) leaf() *Error {
 	return &Error{
 		Field: u.Field,
@@ -152,12 +156,6 @@ func Leaves(err error) []*Error {
 		}
 	}
 	return leaves
-}
-
-type UsageError string
-
-func (u UsageError) Error() string {
-	return string(u)
 }
 
 func Refused(err error) error {
@@ -185,7 +183,25 @@ func withKind(node error, kind error) error {
 	}
 	kinded := *refusal
 	kinded.Kind = errors.Join(refusal.Kind, kind)
-	return &kinded
+	return &rekinded{
+		Chain: node,
+		Leaf:  &kinded,
+	}
+}
+
+type rekinded struct {
+	Chain error
+	Leaf  *Error
+}
+
+func (*rekinded) fieldNode() {}
+
+func (r *rekinded) Error() string {
+	return r.Chain.Error()
+}
+
+func (r *rekinded) Unwrap() []error {
+	return []error{r.Leaf, r.Chain}
 }
 
 func refusalAt(node error) (*Error, bool) {
@@ -227,7 +243,7 @@ func branchesBelow(err error) []error {
 }
 
 type fieldNode interface {
-	message(rename func(name Name) Name) string
+	fieldNode()
 }
 
 type leafError interface {

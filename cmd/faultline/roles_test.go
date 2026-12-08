@@ -30,6 +30,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/filerefusal"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
@@ -168,20 +169,6 @@ func TestTheIngesterCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 			name: "no NATS url",
 			args: map[string]string{},
 			want: "NATS_URL: required",
-		},
-		{
-			name: "credentials in the url never reach the log",
-			args: map[string]string{
-				envNATSURL: userinfoURL,
-			},
-			want: "NATS_URL: url 1 carries credentials, keep them out of the url and set NATS_CREDS_FILE",
-		},
-		{
-			name: "a url that does not parse never reaches the log",
-			args: map[string]string{
-				envNATSURL: "nats://faultline:" + secretMarker + "@[::1",
-			},
-			want: "NATS_URL: url 1 must be nats://host:port or tls://host:port",
 		},
 		{
 			name: "a memory limit below the ingester's worst case",
@@ -365,41 +352,14 @@ func TestARoleWiredWithoutWritesExitsByItsOwnersMark(t *testing.T) {
 	}
 }
 
-func TestTheIngesterRefusesRouteRulesItCannotRead(t *testing.T) {
-	tests := []struct {
-		name  string
-		rules string
-		want  func(path string) string
-	}{
-		{
-			name:  "a rules file that does not parse",
-			rules: "this is not a rules file",
-			want: func(path string) string {
-				return "ROUTE_RULES_FILE: " + path + ": invalid route rules: yaml: unmarshal errors: " +
-					"line 1: cannot unmarshal !!str `this is...` into routerules.document"
-			},
-		},
-		{
-			name:  "a rules file that is missing",
-			rules: "",
-			want: func(path string) string {
-				return "ROUTE_RULES_FILE: " + path + ": stat " + path + ": no such file or directory"
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "rules.yaml")
-			if tt.rules != "" {
-				path = routerulestest.Write(t, tt.rules)
-			}
-			values := withIdentity(t, map[string]string{
-				envNATSURL:        testNATSURL,
-				envRouteRulesFile: path,
-			}, rights.IngesterName)
-			assertRefusedWithTheLine(t, commandIngester, values, tt.want(path))
-		})
-	}
+func TestTheIngesterNamesTheRouteRulesFileItCannotRead(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rules.yaml")
+	values := withIdentity(t, map[string]string{
+		envNATSURL:        testNATSURL,
+		envRouteRulesFile: path,
+	}, rights.IngesterName)
+
+	assertRefusedWithTheLine(t, commandIngester, values, "ROUTE_RULES_FILE: "+filerefusal.Check(path).Error())
 }
 
 func preparedRole[S any](recipe roleRecipe[S]) func(*process) error {

@@ -11,13 +11,12 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
-	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
+	"github.com/DmytroLysenko1/faultline/pkg/filetest"
 )
 
 const (
 	regularFileName = "not-a-directory"
 	missingDirName  = "missing"
-	loopingDirName  = "loop"
 )
 
 func TestTheLayerRefusesACheckpointDirUnderItsOwnFieldWhenItIsUnsetOrCannotBeWritten(t *testing.T) {
@@ -74,7 +73,7 @@ func TestTheLayerRefusesACheckpointDirUnderItsOwnFieldWhenItIsUnsetOrCannotBeWri
 		{
 			name: "a read-only directory is refused as the checkpoint dir",
 			args: func(t *testing.T) string {
-				return regularfiletest.ReadOnlyDir(t)
+				return filetest.ReadOnlyDir(t)
 			},
 			want: &fielderr.Error{
 				Field: FieldCheckpointDir,
@@ -84,9 +83,7 @@ func TestTheLayerRefusesACheckpointDirUnderItsOwnFieldWhenItIsUnsetOrCannotBeWri
 		{
 			name: "a directory link that points at itself is refused as the checkpoint dir",
 			args: func(t *testing.T) string {
-				loop := filepath.Join(t.TempDir(), loopingDirName)
-				regularfiletest.LinkAt(t, loop, loop)
-				return loop
+				return filetest.Loop(t)
 			},
 			want: &fielderr.Error{
 				Field: FieldCheckpointDir,
@@ -115,13 +112,13 @@ func TestTheLayerRefusesACheckpointDirUnderItsOwnFieldWhenItIsUnsetOrCannotBeWri
 
 func regularFile(t *testing.T) string {
 	t.Helper()
-	return regularfiletest.Write(t, regularFileName, nil)
+	return filetest.Write(t, regularFileName, nil)
 }
 
 func TestACheckpointDirTheSystemFailsToProbeIsNamedButNotRefusedAsConfig(t *testing.T) {
 	dir := t.TempDir()
 	probe := func(dir string) error {
-		return regularfiletest.SystemFailure("open", dir)
+		return filetest.SystemFailure(filetest.OpenOp, dir)
 	}
 
 	err := validateCheckpointDir(dir, probe)

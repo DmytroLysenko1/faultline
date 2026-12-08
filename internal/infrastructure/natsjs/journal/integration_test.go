@@ -15,7 +15,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal/journaltest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal/natsjournaltest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
@@ -74,7 +74,7 @@ func startJournal(tb testing.TB, topology natsjs.Topology) *liveJournal {
 	if err != nil {
 		tb.Fatalf("Publisher: %v", err)
 	}
-	live.journal = journaltest.Open(tb, publisher, optionsOf(topology))
+	live.journal = natsjournaltest.Open(tb, publisher, optionsOf(topology))
 	return live
 }
 

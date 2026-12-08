@@ -7,7 +7,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/tokenscli"
-	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/cliusage"
 )
 
 const (
@@ -18,7 +18,7 @@ const (
 	exitFailure = int(rolestack.ExitFailure)
 )
 
-var errUsage = fielderr.Refused(fielderr.UsageError(usage()))
+var errUsage = cliusage.Refused(usage())
 
 func usage() string {
 	return usageHead + commandTokens + " " + tokenscli.ActionNames() + usageTail

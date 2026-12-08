@@ -22,21 +22,20 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensrun/tokensruntest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/tokenscli"
 	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/filetest"
 	"github.com/DmytroLysenko1/faultline/pkg/logtest"
-	"github.com/DmytroLysenko1/faultline/pkg/regularfile/regularfiletest"
 	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
 	"github.com/DmytroLysenko1/faultline/pkg/waittest"
 )
 
 const (
-	actionInit    = "init"
-	actionIssue   = "issue"
-	actionRevoke  = "revoke"
-	actionList    = "list"
-	failurePrefix = "faultline tokens: "
-	tokensUsage   = "usage: faultline tokens init | issue [--tenant <tenant>] (--output-file <path> | --stdout) | " +
-		"revoke <id> | list"
+	actionInit         = "init"
+	actionIssue        = "issue"
+	actionRevoke       = "revoke"
+	actionList         = "list"
+	failurePrefix      = "faultline tokens: "
 	tokenFileName      = "token"
 	visibleOnIngesters = 22*time.Second + time.Second
 	exportPoll         = 250 * time.Millisecond
@@ -102,7 +101,7 @@ func tokensHosted(
 
 func tokensOn(t *testing.T, url string, args ...string) tokensRun {
 	t.Helper()
-	return tokensWith(t, tokensEnvironment(t, url), regularfiletest.Open(t), args...)
+	return tokensWith(t, tokensEnvironment(t, url), filetest.Open(t), args...)
 }
 
 func shownToken(t *testing.T, stdout string) credential.IngestToken {
@@ -143,7 +142,7 @@ func TestIssueTakesItsTenantFromTheEnvironment(t *testing.T) {
 			values := tokensEnvironment(t, cluster.URLs()[0])
 			values[envTenant] = "orders"
 
-			run := tokensWith(t, values, regularfiletest.Open(t), tt.args...)
+			run := tokensWith(t, values, filetest.Open(t), tt.args...)
 
 			grants := tokensruntest.BucketGrants(t, cluster.URLs()[0])
 			if run.Code != exitOK || len(grants) != 1 {
@@ -169,7 +168,7 @@ func TestTokensRefusesItsArgumentsWithCodeTwo(t *testing.T) {
 			args: []string{
 				"rotate",
 			},
-			want: tokensUsage + "\n",
+			want: tokenscli.Usage() + "\n",
 		},
 		{
 			name: "revoke of a malformed id",
@@ -177,7 +176,7 @@ func TestTokensRefusesItsArgumentsWithCodeTwo(t *testing.T) {
 				actionRevoke,
 				"NOT-AN-ID",
 			},
-			want: "revoke \"NOT-AN-ID\": malformed ingest token\n",
+			want: "revoke \"NOT-AN-ID\": " + credential.ErrMalformed.Error() + "\n",
 		},
 	}
 	for _, tt := range tests {
@@ -193,7 +192,7 @@ func TestTokensRefusesItsArgumentsWithCodeTwo(t *testing.T) {
 }
 
 func TestTokensNeedNATSConfig(t *testing.T) {
-	run := tokensWith(t, withIdentity(t, map[string]string{}, rights.TokensName), regularfiletest.Open(t), actionList)
+	run := tokensWith(t, withIdentity(t, map[string]string{}, rights.TokensName), filetest.Open(t), actionList)
 
 	difftest.Assert(t, "refusal", tokensRun{
 		Code:   exitConfig,
@@ -356,7 +355,7 @@ func TestTheTokenNeverAppearsInLogsErrorsOrStats(t *testing.T) {
 		exportOnce(t, otlpAddress, otlptest.WithToken(credential.Reveal(token))),
 		exportOnce(t, otlpAddress, otlptest.WithToken(tamperedSecret(t, token))),
 	}
-	path := regularfiletest.Write(t, tokenFileName, []byte("taken\n"))
+	path := filetest.Write(t, tokenFileName, []byte("taken\n"))
 	refused := tokensOn(t, url, actionIssue, "--output-file", path)
 	listed := tokensOn(t, url, actionList)
 	revoked := tokensOn(t, url, actionRevoke, string(token.ID))
@@ -401,18 +400,18 @@ func TestTheTokensPodNeedsOnlyTheURLAndTheCreds(t *testing.T) {
 		envNATSCredsFile: natsjstest.WriteCreds(t),
 	}
 
-	created := tokensHosted(t, tokensPodHostname, values, regularfiletest.Open(t), actionInit)
+	created := tokensHosted(t, tokensPodHostname, values, filetest.Open(t), actionInit)
 	issued := tokensHosted(
 		t,
 		tokensPodHostname,
 		values,
-		regularfiletest.Open(t),
+		filetest.Open(t),
 		actionIssue,
 		"--tenant",
 		"default",
 		"--stdout",
 	)
-	listed := tokensHosted(t, tokensPodHostname, values, regularfiletest.Open(t), actionList)
+	listed := tokensHosted(t, tokensPodHostname, values, filetest.Open(t), actionList)
 	config, _ := natsjstest.StreamInfo(t, url, tokenStream)
 	grants := tokensruntest.BucketGrants(t, url)
 
@@ -437,7 +436,7 @@ func TestIssueRefusesAnEnvironmentTenantTheRecordsCannotCarryNamingItsVariable(t
 	values := tokensEnvironment(t, natsjstest.RefusedURL(t))
 	values[envTenant] = brokenTenant
 
-	run := tokensWith(t, values, regularfiletest.Open(t), actionIssue, "--stdout")
+	run := tokensWith(t, values, filetest.Open(t), actionIssue, "--stdout")
 
 	difftest.Assert(t, "refusal", tokensRun{
 		Code:   exitConfig,
@@ -467,7 +466,7 @@ func TestIssueRefusesAnEmptyVariableItReadsWithCodeTwo(t *testing.T) {
 			values := tokensEnvironment(t, natsjstest.RefusedURL(t))
 			values[tt.args] = ""
 
-			run := tokensWith(t, values, regularfiletest.Open(t), actionIssue, "--stdout")
+			run := tokensWith(t, values, filetest.Open(t), actionIssue, "--stdout")
 
 			difftest.Assert(t, "refusal", tokensRun{
 				Code:   exitConfig,
@@ -478,7 +477,7 @@ func TestIssueRefusesAnEmptyVariableItReadsWithCodeTwo(t *testing.T) {
 }
 
 func TestIssueToAnExistingOutputFileExitsTwoWithOneLineNamingItAndKeepsIt(t *testing.T) {
-	path := regularfiletest.Write(t, tokenFileName, []byte("taken\n"))
+	path := filetest.Write(t, tokenFileName, []byte("taken\n"))
 
 	run := tokensOn(t, natsjstest.RefusedURL(t), actionIssue, "--output-file", path)
 

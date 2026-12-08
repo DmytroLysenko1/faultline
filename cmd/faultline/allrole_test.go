@@ -131,13 +131,6 @@ func TestTheAllCommandRefusesToStartWithoutNATS(t *testing.T) {
 			want: "NATS_URL: required",
 		},
 		{
-			name: "credentials in the url",
-			args: map[string]string{
-				envNATSURL: userinfoURL,
-			},
-			want: "NATS_URL: url 1 carries credentials, keep them out of the url and set NATS_CREDS_FILE",
-		},
-		{
 			name: "a stream replica count NATS does not allow",
 			args: map[string]string{
 				envNATSURL:        testNATSURL,
@@ -354,14 +347,15 @@ func TestTheAllRoleFitsTheDefaultMemoryLimitWithEveryProcessorAndIngesterContrib
 	if err := membudget.Check(parts, defaultMemoryLimit); err != nil {
 		t.Errorf("all does not fit the default GOMEMLIMIT: %v", err)
 	}
-	want := contributionNames(append(processorContributions(t), ingesterContributions(t)...))
-	difftest.Assert(t, "all contributions by name", want, contributionNames(parts))
+	want := slices.Compact(contributionNames(append(processorContributions(t), ingesterContributions(t)...)))
+	difftest.Assert(t, "all contributions by name, each once", want, contributionNames(parts))
 }
 
 func contributionNames(parts []membudget.Contribution) []string {
-	names := lo.Map(parts, func(part membudget.Contribution, _ int) string {
-		return part.Name
-	})
+	names := make([]string, 0, len(parts))
+	for _, part := range parts {
+		names = append(names, part.Name)
+	}
 	slices.Sort(names)
-	return slices.Compact(names)
+	return names
 }

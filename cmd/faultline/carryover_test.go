@@ -20,7 +20,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal/journaltest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal/natsjournaltest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition/partitiontest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules"
@@ -137,7 +137,7 @@ func TestTheIngesterNamesOperationsWithItsRouteRules(t *testing.T) {
 				t.Fatalf("rules: %v", err)
 			}
 			publisher := &capturingPublisher{}
-			opened := journaltest.Open(t, publisher, testJournalOptions())
+			opened := natsjournaltest.Open(t, publisher, testJournalOptions())
 			logs, address := &logtest.Buffer{}, porttest.Free(t)
 			current := layerOf(t)(otlpLayer(&Config{
 				OTLPAddr:   address,
