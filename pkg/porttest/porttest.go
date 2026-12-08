@@ -1,15 +1,23 @@
 package porttest
 
 import (
+	"crypto/rand"
 	"errors"
+	"math/big"
 	"net"
 	"net/netip"
+	"strconv"
+	"syscall"
 	"testing"
 )
 
 const (
-	Network  = "tcp"
-	Loopback = "127.0.0.1:0"
+	Network         = "tcp"
+	Loopback        = "127.0.0.1:0"
+	LoopbackHost    = "127.0.0.1"
+	FirstHandedPort = 20000
+	HandedPorts     = 10000
+	pickAttempts    = 64
 )
 
 func Occupy(t *testing.T) string {
@@ -29,16 +37,39 @@ func Occupy(t *testing.T) string {
 
 func Free(t testing.TB) string {
 	t.Helper()
-	var config net.ListenConfig
-	probe, err := config.Listen(t.Context(), Network, Loopback)
-	if err != nil {
-		t.Fatalf("Listen: %v", err)
+	for range pickAttempts {
+		address := net.JoinHostPort(LoopbackHost, strconv.FormatInt(FirstHandedPort+randomOffset(t), 10))
+		if listenable(t, address) {
+			return address
+		}
 	}
-	address := probe.Addr().String()
+	t.Fatalf("no free port among %d picks from %d on", pickAttempts, FirstHandedPort)
+	return ""
+}
+
+func randomOffset(t testing.TB) int64 {
+	t.Helper()
+	offset, err := rand.Int(rand.Reader, big.NewInt(HandedPorts))
+	if err != nil {
+		t.Fatalf("pick a port: %v", err)
+	}
+	return offset.Int64()
+}
+
+func listenable(t testing.TB, address string) bool {
+	t.Helper()
+	var config net.ListenConfig
+	probe, err := config.Listen(t.Context(), Network, address)
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return false
+	}
+	if err != nil {
+		t.Fatalf("Listen %s: %v", address, err)
+	}
 	if err := probe.Close(); err != nil {
 		t.Fatalf("close probe: %v", err)
 	}
-	return address
+	return true
 }
 
 func FreePort(t testing.TB) int {
