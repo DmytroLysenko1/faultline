@@ -27,6 +27,10 @@ type timeSource interface {
 	Now() time.Time
 }
 
+type phaseLog interface {
+	Transition(next rolestack.State, reason string)
+}
+
 const (
 	layerConn           = "conn"
 	componentConn       = "conn"
@@ -61,7 +65,7 @@ type Conns struct {
 	role           string
 	writes         linkWrites
 	guards         func(natsjs.ProbeScope) []natsjs.ProbeTarget
-	phases         rolestack.PhaseLog
+	phases         phaseLog
 	logger         *slog.Logger
 	clock          timeSource
 	conn           *natsjs.Conn
@@ -72,7 +76,7 @@ type Conns struct {
 	sup            rolestack.Supervisor
 }
 
-func ConnLayer(config *ConnConfig, phases rolestack.PhaseLog) (rolestack.Layer, *Conns, error) {
+func ConnLayer(config *ConnConfig, phases phaseLog) (rolestack.Layer, *Conns, error) {
 	if len(config.Writes) == 0 {
 		return rolestack.Layer{}, nil, ErrNoWrites
 	}
@@ -81,7 +85,7 @@ func ConnLayer(config *ConnConfig, phases rolestack.PhaseLog) (rolestack.Layer, 
 	return unitLayer, connector, nil
 }
 
-func newConns(config *ConnConfig, phases rolestack.PhaseLog) *Conns {
+func newConns(config *ConnConfig, phases phaseLog) *Conns {
 	reprobe := make(chan *natsjs.Link, reprobeQueue)
 	return &Conns{
 		settings:       config.NATS.WithLogger(config.Logger).WithReprobe(reprobe),

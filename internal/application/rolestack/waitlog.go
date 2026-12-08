@@ -44,7 +44,7 @@ func (w *StreamWait) withHint(details ...any) []any {
 type WaitLog struct {
 	State  State
 	Prefix string
-	Phases PhaseLog
+	Phases phaseLog
 	Logger *slog.Logger
 	Clock  timeSource
 }

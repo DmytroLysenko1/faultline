@@ -14,7 +14,7 @@ func connLayer(
 	role string,
 	writes []natsunit.Write,
 	clock timeSource,
-	phases rolestack.PhaseLog,
+	phases phaseLog,
 	logger *slog.Logger,
 ) (rolestack.Layer, *natsunit.Conns, error) {
 	config := connConfig(cfg, role, writes, clock, logger)
@@ -41,7 +41,7 @@ func connConfig(
 func journalLayer(
 	conns *natsunit.Conns,
 	options *journal.Options,
-	phases rolestack.PhaseLog,
+	phases phaseLog,
 	logger *slog.Logger,
 ) (rolestack.Layer, *natsunit.Journals, error) {
 	return natsunit.JournalLayer(conns, &natsunit.JournalConfig{

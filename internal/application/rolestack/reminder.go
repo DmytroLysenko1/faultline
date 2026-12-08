@@ -12,7 +12,7 @@ const (
 	WaitReportPeriod  = 30 * time.Second
 )
 
-type PhaseLog interface {
+type phaseLog interface {
 	Transition(next State, reason string)
 }
 

@@ -14,7 +14,7 @@ func directoryLayer(
 	tenant string,
 	apiPrefix natsjs.APIPrefix,
 	roleClock timeSource,
-	phases rolestack.PhaseLog,
+	phases phaseLog,
 	logger *slog.Logger,
 ) (rolestack.Layer, *tokensunit.Guard) {
 	return tokensunit.DirectoryLayer(conns, &tokensunit.Config{

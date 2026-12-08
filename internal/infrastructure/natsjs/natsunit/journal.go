@@ -30,13 +30,13 @@ type Journals struct {
 	source   *Conns
 	slots    int
 	journals *journal.Prepared
-	phases   rolestack.PhaseLog
+	phases   phaseLog
 	logger   *slog.Logger
 	publish  atomic.Pointer[natsjs.Link]
 	journal  *journal.Journal
 }
 
-func JournalLayer(conns *Conns, config *JournalConfig, phases rolestack.PhaseLog) (rolestack.Layer, *Journals, error) {
+func JournalLayer(conns *Conns, config *JournalConfig, phases phaseLog) (rolestack.Layer, *Journals, error) {
 	prepared, err := journal.Prepare(&config.Options)
 	if err != nil {
 		return rolestack.Layer{}, nil, err

@@ -23,6 +23,10 @@ type timeSource interface {
 	Now() time.Time
 }
 
+type phaseLog interface {
+	Transition(next rolestack.State, reason string)
+}
+
 const (
 	labelPrefix         = "p"
 	componentLease      = "lease"
@@ -66,7 +70,7 @@ type unit struct {
 	config        *Config
 	source        connSource
 	graph         *memgraph.Store
-	phases        rolestack.PhaseLog
+	phases        phaseLog
 	logger        *slog.Logger
 	clock         timeSource
 	runtime       timeSource
@@ -91,7 +95,7 @@ func ObservedLayer(
 	config *Config,
 	source connSource,
 	graph *memgraph.Store,
-	phases rolestack.PhaseLog,
+	phases phaseLog,
 ) (rolestack.Layer, error) {
 	if err := config.Options.Validate(); err != nil {
 		return rolestack.Layer{}, err
@@ -99,7 +103,7 @@ func ObservedLayer(
 	return newUnit(config, source, graph, phases).layer(), nil
 }
 
-func newUnit(config *Config, source connSource, graph *memgraph.Store, phases rolestack.PhaseLog) *unit {
+func newUnit(config *Config, source connSource, graph *memgraph.Store, phases phaseLog) *unit {
 	created := &unit{
 		config:        config,
 		source:        source,

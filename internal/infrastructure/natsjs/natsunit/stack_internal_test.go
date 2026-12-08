@@ -52,7 +52,7 @@ func connLayerOf(
 	tb testing.TB,
 	options *natsjs.ConnOptions,
 	role string,
-	phases rolestack.PhaseLog,
+	phases phaseLog,
 	logger *slog.Logger,
 ) (rolestack.Layer, *Conns) {
 	tb.Helper()
@@ -83,7 +83,7 @@ func journalLayerOf(
 	tb testing.TB,
 	conns *Conns,
 	options *journal.Options,
-	phases rolestack.PhaseLog,
+	phases phaseLog,
 	logger *slog.Logger,
 ) (rolestack.Layer, *Journals) {
 	tb.Helper()

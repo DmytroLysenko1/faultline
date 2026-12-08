@@ -21,6 +21,10 @@ type timeSource interface {
 	Now() time.Time
 }
 
+type phaseLog interface {
+	Transition(next rolestack.State, reason string)
+}
+
 const (
 	LayerDirectory       = "directory"
 	StageAwaitTokens     = "directory/await_tokens"
@@ -56,7 +60,7 @@ type Guard struct {
 	Options tokens.DirectoryOptions
 	tenant  string
 	source  connSource
-	phases  rolestack.PhaseLog
+	phases  phaseLog
 	refresh refresh
 	started atomic.Pointer[guarded]
 }
@@ -66,7 +70,7 @@ type refresh struct {
 	cancel context.CancelFunc
 }
 
-func DirectoryLayer(source connSource, config *Config, phases rolestack.PhaseLog) (rolestack.Layer, *Guard) {
+func DirectoryLayer(source connSource, config *Config, phases phaseLog) (rolestack.Layer, *Guard) {
 	guard := &Guard{
 		Options: directoryOptions(config),
 		tenant:  config.Tenant,

@@ -15,6 +15,10 @@ type timeSource interface {
 	Now() time.Time
 }
 
+type phaseLog interface {
+	Transition(next rolestack.State, reason string)
+}
+
 func signalNotify(parent context.Context) (context.Context, context.CancelFunc) {
 	return signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 }
