@@ -401,16 +401,7 @@ func TestTheTokensPodNeedsOnlyTheURLAndTheCreds(t *testing.T) {
 	}
 
 	created := tokensHosted(t, tokensPodHostname, values, filetest.Open(t), actionInit)
-	issued := tokensHosted(
-		t,
-		tokensPodHostname,
-		values,
-		filetest.Open(t),
-		actionIssue,
-		"--tenant",
-		"default",
-		"--stdout",
-	)
+	issued := tokensHosted(t, tokensPodHostname, values, filetest.Open(t), actionIssue, "--tenant", "default", "--stdout")
 	listed := tokensHosted(t, tokensPodHostname, values, filetest.Open(t), actionList)
 	config, _ := natsjstest.StreamInfo(t, url, tokenStream)
 	grants := tokensruntest.BucketGrants(t, url)
