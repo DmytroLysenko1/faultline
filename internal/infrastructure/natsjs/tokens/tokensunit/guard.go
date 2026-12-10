@@ -187,8 +187,7 @@ func (g *Guard) openOnce(ctx context.Context, conn *natsjs.Conn, wait *rolestack
 func (g *Guard) open(ctx context.Context, conn *natsjs.Conn) (*tokens.Directory, error) {
 	openCtx, cancel := context.WithTimeout(ctx, openBudget)
 	defer cancel()
-	options := g.Options
-	return tokens.OpenDirectory(openCtx, conn, &options)
+	return tokens.OpenDirectory(openCtx, conn, new(g.Options))
 }
 
 func (g *Guard) waits() rolestack.WaitLog {
