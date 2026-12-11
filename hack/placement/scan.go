@@ -116,7 +116,7 @@ func binaryMain(name string, file *ast.File) bool {
 }
 
 func skipped(name string, file *ast.File) bool {
-	return strings.HasSuffix(name, testFileSuffix) || load.Generated(name, file)
+	return !placementmap.NeedsRow(name, load.Generated(name, file))
 }
 
 func (t *tree) packageOf(dir string) *packageInfo {

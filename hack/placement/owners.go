@@ -2,6 +2,10 @@ package main
 
 import (
 	"fmt"
+	"go/ast"
+	"go/build"
+	"go/parser"
+	"go/token"
 	"io"
 	"os"
 	"path"
@@ -11,6 +15,7 @@ import (
 
 	"github.com/samber/lo"
 
+	"github.com/DmytroLysenko1/faultline/hack/internal/load"
 	"github.com/DmytroLysenko1/faultline/hack/internal/placementmap"
 	"github.com/DmytroLysenko1/faultline/hack/internal/report"
 )
@@ -43,7 +48,7 @@ func readOwners(parsed *options) (ownerPackages, error) {
 	if err != nil {
 		return ownerPackages{}, err
 	}
-	return ownersOf(strings.Fields(string(content)), mapped.Rows, parsed.mapName), nil
+	return ownersOf(parsed.root, strings.Fields(string(content)), mapped.Rows, parsed.mapName), nil
 }
 
 func printOwners(stdout io.Writer, packages []string) error {
@@ -55,27 +60,37 @@ func printOwners(stdout io.Writer, packages []string) error {
 	return nil
 }
 
-func ownersOf(files []string, rows map[string]*placementmap.Row, mapName string) ownerPackages {
+func ownersOf(root string, files []string, rows map[string]*placementmap.Row, mapName string) ownerPackages {
 	var owners ownerPackages
 	for _, dir := range changedDirs(files) {
 		mapped, ok := rows[dir]
-		if !ok {
-			owners.missing = append(owners.missing, unmappedOwner(dir, mapName)...)
-			continue
-		}
-		if mapped.Layer != placementmap.LayerHarness {
+		if mapped != nil && mapped.Layer != placementmap.LayerHarness {
 			owners.packages = append(owners.packages, dir)
+		}
+		if !ok && slices.ContainsFunc(files, rowSource(root, dir)) {
+			owners.missing = append(owners.missing, missingRow(dir, mapName))
 		}
 	}
 	return owners
 }
 
-func unmappedOwner(dir, mapName string) []string {
-	kind := placementmap.LayerOf(dir)
-	if kind == placementmap.LayerHarness || kind == placementmap.LayerUnknown {
-		return nil
+func rowSource(root, dir string) func(string) bool {
+	return func(name string) bool {
+		return path.Dir(name) == dir && placementmap.NeedsRow(name, outsideScan(root, name))
 	}
-	return []string{missingRow(dir, mapName)}
+}
+
+func outsideScan(root, name string) bool {
+	if load.GeneratedPath(name) {
+		return true
+	}
+	full := filepath.Join(root, name)
+	matched, err := build.Default.MatchFile(filepath.Dir(full), filepath.Base(full))
+	if err != nil {
+		return false
+	}
+	file, err := parser.ParseFile(token.NewFileSet(), full, nil, parser.PackageClauseOnly|parser.ParseComments)
+	return !matched || err == nil && ast.IsGenerated(file)
 }
 
 func changedDirs(files []string) []string {

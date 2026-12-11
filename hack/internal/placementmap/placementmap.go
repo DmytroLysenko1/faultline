@@ -44,6 +44,8 @@ const (
 	Path          = "hack/placement.map"
 )
 
+const testFileSuffix = "_test.go"
+
 var (
 	ErrConcernRow = errors.New("concern row needs concern=, owner=, check= and reviewer=")
 	ErrNoDir      = errors.New("row without dir")
@@ -82,6 +84,10 @@ func LayerOf(dir string) Layer {
 		return knownLayer(parts[1], internalLayers())
 	}
 	return knownLayer(parts[0], topLayers())
+}
+
+func NeedsRow(name string, generated bool) bool {
+	return !strings.HasSuffix(name, testFileSuffix) && !generated
 }
 
 func topLayers() []Layer {
