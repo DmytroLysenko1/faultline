@@ -6,8 +6,15 @@ found="$(git ls-files -co --exclude-standard -- '*.go' |
 	xargs grep -HE '^func \([A-Za-z]* ?\*?[A-Za-z]+\) Now\(\) time\.Time' |
 	sed -E 's/^([^:]+):func \(([A-Za-z]* )?\*?([A-Za-z]+)\).*/\1 \3/' |
 	sort)"
-unlisted="$(comm -23 <(printf '%s\n' "$found") <(sort "$allow"))"
-stale="$(comm -13 <(printf '%s\n' "$found") <(sort "$allow"))"
+reason=' — [^ ]'
+unreasoned="$(grep -vE -- "$reason" "$allow" || true)"
+listed="$(sed -E 's/ — .*//' "$allow" | sort)"
+unlisted="$(comm -23 <(printf '%s\n' "$found") <(printf '%s\n' "$listed"))"
+stale="$(comm -13 <(printf '%s\n' "$found") <(printf '%s\n' "$listed"))"
+if [ -n "$unreasoned" ]; then
+	echo "hack/clock-twins.allow lines without « — <reason>»:"
+	printf '  %s\n' "$unreasoned"
+fi
 if [ -n "$unlisted" ]; then
 	echo "a clock outside pkg/clock — use clock.System or a clocktest fake, or justify it in hack/clock-twins.allow:"
 	printf '  %s\n' "$unlisted"
@@ -16,4 +23,4 @@ if [ -n "$stale" ]; then
 	echo "hack/clock-twins.allow lists clocks that no longer exist:"
 	printf '  %s\n' "$stale"
 fi
-[ -z "$unlisted" ] && [ -z "$stale" ]
+[ -z "$unreasoned" ] && [ -z "$unlisted" ] && [ -z "$stale" ]

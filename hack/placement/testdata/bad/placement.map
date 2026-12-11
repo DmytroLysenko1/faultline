@@ -1,0 +1,14 @@
+cmd/app layer=cmd concerns=env-read,wiring
+internal/domain/order layer=domain concerns=rule,retry
+internal/domain/gone layer=domain concerns=rule
+concern=budget owner=owner-pending check=judgement reviewer=clean-arch
+concern=render owner=owner-pending check=judgement reviewer=clean-arch
+concern=exit-event owner=owner-pending check=judgement reviewer=clean-arch
+concern=hint owner=owner-pending check=judgement reviewer=clean-arch
+concern=readiness owner=owner-pending check=judgement reviewer=clean-arch
+concern=bounds owner=owner-pending check=judgement reviewer=clean-arch
+concern=restore-order owner=owner-pending check=judgement reviewer=clean-arch
+concern=stop-order owner=owner-pending check=judgement reviewer=clean-arch
+concern=grammar owner=owner-pending check=judgement reviewer=clean-arch
+concern=sizing owner=owner-pending check=judgement reviewer=clean-arch
+concern=budget owner=cmd/app check=judgement reviewer=clean-arch

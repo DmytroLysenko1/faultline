@@ -1,0 +1,18 @@
+cmd/app layer=cmd concerns=env-read,exit-map,signal,wiring
+internal/cli/quitter layer=cli concerns=cli
+internal/cli/reader layer=cli concerns=cli
+internal/domain/order layer=domain concerns=rule
+internal/domain/quitter layer=domain concerns=rule
+internal/domain/reader layer=domain concerns=rule
+pkg/quitter layer=pkg concerns=rule
+pkg/reader layer=pkg concerns=rule
+concern=budget owner=internal/domain/order check=judgement reviewer=clean-arch
+concern=render owner=value-owner check=judgement reviewer=clean-arch
+concern=exit-event owner=internal/domain/order check=judgement reviewer=clean-arch
+concern=hint owner=value-owner check=judgement reviewer=clean-arch
+concern=readiness owner=internal/domain/order check=judgement reviewer=clean-arch
+concern=bounds owner=value-owner check=judgement reviewer=clean-arch
+concern=restore-order owner=internal/domain/order check=judgement reviewer=clean-arch
+concern=stop-order owner=internal/domain/order check=judgement reviewer=clean-arch
+concern=grammar owner=value-owner check=judgement reviewer=clean-arch
+concern=sizing owner=internal/domain/order check=judgement reviewer=clean-arch

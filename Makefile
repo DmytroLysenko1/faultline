@@ -69,7 +69,7 @@ endif
 verify: verify-static verify-tests-group verify-coverage verify-probes ## Everything CI runs
 
 .PHONY: verify-static
-verify-static: mod-check lint thincmd-check vuln proto-lint gen-check shutdown-tests-check clock-twins-check ci-verify-check ## Static checks, one CI job
+verify-static: mod-check lint thincmd-check vuln proto-lint gen-check shutdown-tests-check clock-twins-check ci-verify-check $(GUARD_TARGETS) docsdrift guard-probes ## Static checks, one CI job
 
 .PHONY: verify-tests
 verify-tests: verify-tests-group verify-coverage ## Race tests and coverage thresholds on one machine
@@ -79,6 +79,37 @@ verify-tests-group: test-race ## Race tests of RACE_GROUP of RACE_GROUPS (all of
 
 .PHONY: verify-probes
 verify-probes: test-probes ## Heap and time probes, one CI job
+
+GUARD_TARGETS := $(shell cat hack/tools.list)
+
+.PHONY: $(GUARD_TARGETS)
+$(GUARD_TARGETS): ## Guard detector over the tree with its counted allow file (hack/<tool>, design §3)
+	go run ./hack/$@ -allow hack/$$(go run ./hack/$@ -allow-name) .
+
+.PHONY: docsdrift
+docsdrift: ## Fail when a doc changed since CHANGE_BASE names a path that is gone or missing
+	source hack/guard-lib.sh && base=$$(change_base "$(CHANGE_BASE)" docsdrift) && go run ./hack/docsdrift -repo . -base "$$base"
+
+.PHONY: guard-probes
+guard-probes: ## Scenario probes of the guard shell scripts: required-tests and handover-check
+	bash hack/required-tests-probes.sh
+	bash hack/handover-probes.sh
+
+.PHONY: allowgrowth-pr
+allowgrowth-pr: ## D6: judge allow growth CHANGE_BASE..HEAD against hack/owner-decisions and the C1 baselines
+	bash hack/allowgrowth-pr.sh "$(CHANGE_BASE)" HEAD
+
+.PHONY: handover-check
+handover-check: ## Handover gate of SLICE against BASE: fresh outputs, every commit builds, checklist, required tests
+	bash hack/handover-check.sh "$(SLICE)" "$(BASE)"
+
+.PHONY: dup-sweep
+dup-sweep: ## Duplicate sweep of SLICE against BASE into work/SLICE/dup-sweep.out
+	bash hack/dup-sweep.sh "$(SLICE)" "$(BASE)"
+
+.PHONY: mutate-owner
+mutate-owner: ## Owner-test mutants of every placement.map owner touched since BASE, for SLICE
+	bash hack/mutate-owner.sh "$(SLICE)" "$(BASE)"
 
 .PHONY: clock-twins-check
 clock-twins-check: ## Fail when a type with Now() time.Time lives outside pkg/clock and is not justified in hack/clock-twins.allow
@@ -102,7 +133,7 @@ define selects-every-name
 endef
 
 .PHONY: thincmd-check
-thincmd-check: ## Fail when cmd/faultline holds a statement, loop, duration or budget arithmetic the unit packages own, or a unit package spawns an unlisted goroutine
+thincmd-check: ## Fail when cmd/faultline holds a duration constant or budget arithmetic the unit packages own, or a unit package spawns a goroutine outside its supervisor
 	./hack/thincmd-check.sh
 
 .PHONY: nilaway
@@ -114,12 +145,12 @@ mod-check: ## Fail if go.mod/go.sum are not tidy
 	go mod tidy -diff
 
 .PHONY: lint
-LINESTYLE_BASE ?= $(shell git rev-parse --quiet --verify '@{upstream}' >/dev/null 2>&1 && echo '@{upstream}' || echo HEAD)
+CHANGE_BASE ?= $(shell git rev-parse --quiet --verify '@{upstream}' >/dev/null 2>&1 && echo '@{upstream}' || echo HEAD)
 
 lint: $(GOLANGCI_LINT) ## Run golangci-lint and the one-line style check on changed lines
 ifneq ($(GO_PACKAGES),)
 	$(GOLANGCI_LINT) run ./...
-	./hack/linestyle-check.sh "$(LINESTYLE_BASE)"
+	./hack/linestyle-check.sh "$(CHANGE_BASE)"
 	@if command -v shellcheck >/dev/null; then shellcheck -x hack/*.sh; else echo "lint: shellcheck not installed, skipping hack/*.sh"; fi
 else
 	@echo "lint: no Go packages yet, skipping"

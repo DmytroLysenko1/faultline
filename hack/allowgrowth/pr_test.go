@@ -1,0 +1,286 @@
+package main
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/DmytroLysenko1/faultline/hack/internal/gitx"
+	"github.com/DmytroLysenko1/faultline/hack/internal/tooltest"
+)
+
+const (
+	judgeMain     = judgeTool + "/main.go"
+	baselineFile  = "hack/sleep.allow"
+	renamedFile   = "b.go"
+	movedSource   = "package moved\n\nfunc Moved() int {\n\treturn 1\n}\n"
+	changedSource = "package a\n\nvar y = 2\n"
+)
+
+type repository struct {
+	t   *testing.T
+	dir string
+}
+
+func newRepository(t *testing.T, withJudge bool) *repository {
+	t.Helper()
+	r := &repository{
+		t:   t,
+		dir: t.TempDir(),
+	}
+	r.git("init", "-q", "-b", "main")
+	r.write(tree{
+		plainSource: plainSource,
+	})
+	if withJudge {
+		r.write(tree{
+			judgeMain: mainSource,
+		})
+	}
+	r.commit("base")
+	return r
+}
+
+func (r *repository) git(arguments ...string) string {
+	r.t.Helper()
+	output, err := gitx.Output(r.t.Context(), r.dir, "", arguments...)
+	if err != nil {
+		r.t.Fatalf("%v", err)
+	}
+	return strings.TrimSpace(string(output))
+}
+
+func (r *repository) write(files tree) {
+	r.t.Helper()
+	writeTree(r.t, r.dir, files)
+}
+
+func (r *repository) remove(name string) {
+	r.t.Helper()
+	if err := os.Remove(filepath.Join(r.dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		r.t.Fatalf("remove %s: %v", name, err)
+	}
+}
+
+func (r *repository) commit(message string) string {
+	r.t.Helper()
+	r.git("add", "-A")
+	r.git("-c", "user.name=c", "-c", "user.email=c@c", "commit", "--allow-empty", "-qm", message)
+	return r.git("rev-parse", "HEAD")
+}
+
+func (r *repository) decide() string {
+	r.t.Helper()
+	r.write(tree{
+		decisionsPath: gosecDecision,
+	})
+	return r.commit("decisions")
+}
+
+func (r *repository) loosen(message string) string {
+	r.t.Helper()
+	r.write(tree{
+		sourceFile: gosecNolint,
+	})
+	return r.commit(message)
+}
+
+func (r *repository) judgePullRequest(base string) want {
+	judged := tooltest.Exited(run, "-pr", "-repo", r.dir, "-base", base, "-head", "HEAD")
+	judged.Stdout = stated(judged.Stdout, anyCommit)
+	return judged
+}
+
+func (r *repository) judgeRange(base string) want {
+	judged := tooltest.Exited(run, "-repo", r.dir, "-base", base)
+	judged.Stdout = stated(judged.Stdout, anyCommit)
+	return judged
+}
+
+func assertWant(t *testing.T, wanted, got want) {
+	t.Helper()
+	if diff := cmp.Diff(wanted, got); diff != "" {
+		t.Errorf("mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestAPullRequestWithoutDecisionsPassesOnlyWhenItTightens(t *testing.T) {
+	tightened := newRepository(t, true)
+	tightened.loosen("loosen")
+	base := tightened.git("rev-parse", "HEAD")
+	tightened.write(tree{
+		sourceFile: plainSource,
+	})
+	tightened.commit("tighten")
+	assertWant(t, want{
+		Exit: 0,
+	}, tightened.judgePullRequest(base))
+
+	loosened := newRepository(t, true)
+	base = loosened.git("rev-parse", "HEAD")
+	loosened.loosen("loosen")
+	assertWant(t, failing(short(base)+rangeMark+"HEAD: "+gosecChange), loosened.judgePullRequest(base))
+}
+
+func TestADecisionsOnlyCommitApprovesTheRolloutAfterIt(t *testing.T) {
+	r := newRepository(t, true)
+	base := r.git("rev-parse", "HEAD")
+	r.decide()
+	r.loosen("rollout")
+	assertWant(t, want{
+		Exit: 0,
+	}, r.judgePullRequest(base))
+}
+
+func TestABrokenDecisionsCommitFails(t *testing.T) {
+	mixed := newRepository(t, true)
+	base := mixed.git("rev-parse", "HEAD")
+	mixed.write(tree{
+		decisionsPath: gosecDecision,
+		sourceFile:    gosecNolint,
+	})
+	commit := mixed.commit("mixed")
+	finding := "commit " + short(commit) + " touches hack/owner-decisions and 1 other files (first: a.go); " +
+		"the decisions commit holds only decisions, in bootstrap also new hack/*.allow baselines\n"
+	assertWant(t, failing(finding), mixed.judgePullRequest(base))
+
+	twice := newRepository(t, true)
+	base = twice.git("rev-parse", "HEAD")
+	twice.decide()
+	twice.write(tree{
+		decisionsPath: gosecDecision + "D2 nolint b.go gosec - 1\n",
+	})
+	twice.commit("decisions again")
+	assertWant(t, failing("2 commits touch hack/owner-decisions; exactly one decisions-only commit is allowed\n"),
+		twice.judgePullRequest(base))
+}
+
+func TestALooseningBeforeTheDecisionsCommitFails(t *testing.T) {
+	r := newRepository(t, true)
+	base := r.git("rev-parse", "HEAD")
+	r.loosen("loosen")
+	decisions := r.decide()
+	assertWant(t, failing(short(base)+rangeMark+short(decisions)+": "+gosecChange), r.judgePullRequest(base))
+}
+
+func TestBootstrapNeedsTheDecisionsCommitFirst(t *testing.T) {
+	ready := newRepository(t, false)
+	base := ready.git("rev-parse", "HEAD")
+	ready.write(tree{
+		decisionsPath: gosecDecision,
+		baselineFile:  "k 1 — baseline\n",
+	})
+	ready.commit("decisions")
+	ready.write(tree{
+		judgeMain: mainSource,
+	})
+	ready.loosen("rollout")
+	assertWant(t, want{
+		Exit: 0,
+	}, ready.judgePullRequest(base))
+
+	missing := newRepository(t, false)
+	base = missing.git("rev-parse", "HEAD")
+	missing.write(tree{
+		judgeMain: mainSource,
+	})
+	missing.loosen("rollout")
+	assertWant(t, failing("bootstrap: no hack/allowgrowth at "+base+" and no decisions-only first commit\n"),
+		missing.judgePullRequest(base))
+
+	late := newRepository(t, false)
+	base = late.git("rev-parse", "HEAD")
+	late.write(tree{
+		judgeMain: mainSource,
+	})
+	late.commit("judge")
+	decisions := late.decide()
+	late.loosen("rollout")
+	finding := "bootstrap: the owner-decisions commit " + short(decisions) + " must be the first commit after " + base + "\n"
+	assertWant(t, failing(finding), late.judgePullRequest(base))
+}
+
+func TestARangeIsJudgedAcrossRenames(t *testing.T) {
+	renamed := newRepository(t, true)
+	base := renamed.loosen("loosen")
+	renamed.remove(sourceFile)
+	renamed.write(tree{
+		renamedFile: gosecNolint,
+	})
+	renamed.commit("rename")
+	assertWant(t, want{
+		Exit: 0,
+	}, renamed.judgeRange(base))
+
+	loosened := newRepository(t, true)
+	base = loosened.git("rev-parse", "HEAD")
+	loosened.loosen("loosen")
+	assertWant(t, failing(gosecChange), loosened.judgeRange(base))
+}
+
+func TestAMovedFileKeepsItsDepguardVerdict(t *testing.T) {
+	moved := newRepository(t, false)
+	moved.write(withFile(depguardTree(ruleFiles+"            - \"!**/old/**\"\n"+denyLive), "old/a.go", movedSource))
+	base := moved.commit("base")
+	moved.remove("old/a.go")
+	moved.write(withFile(depguardTree(ruleFiles+"            - \"!**/new/**\"\n"+denyLive), "new/a.go", movedSource))
+	moved.commit("move")
+	assertWant(t, want{
+		Exit: 0,
+	}, moved.judgeRange(base))
+}
+
+func TestADecisionApprovesOnlyWhenCommittedAfterTheSourceLastChanged(t *testing.T) {
+	together := newRepository(t, false)
+	together.write(tree{
+		decisionsPath: gosecDecision,
+		sourceFile:    changedSource,
+	})
+	base := together.commit("decision with the source")
+	together.loosen("loosen")
+	assertWant(t, failing(gosecChange), together.judgeRange(base))
+
+	stale := newRepository(t, false)
+	stale.decide()
+	stale.write(tree{
+		sourceFile: changedSource,
+	})
+	base = stale.commit("source after the decision")
+	stale.loosen("loosen")
+	assertWant(t, failing(gosecChange), stale.judgeRange(base))
+
+	fresh := newRepository(t, false)
+	base = fresh.decide()
+	fresh.loosen("loosen")
+	assertWant(t, want{
+		Exit: 0,
+	}, fresh.judgeRange(base))
+}
+
+func TestAnUndecidedChangeNamesTheLineToAppendAndTheCommitItPrecedes(t *testing.T) {
+	r := newRepository(t, false)
+	r.write(tree{
+		decisionsPath: "d13 nolint b.go gosec - 1\n",
+	})
+	base := r.commit("decisions")
+	r.write(tree{
+		"c.go": "package a\n",
+	})
+	added := r.commit("add c.go")
+	loosening := r.loosen("loosen")
+	r.write(tree{
+		"c.go": "package a\n\nvar z = 1 //nolint:lll\n",
+	})
+	r.commit("widen")
+	got := tooltest.Exited(run, "-repo", r.dir, "-base", base)
+	assertWant(t, failing(
+		"change nolint a.go gosec - -> 1 needs a one-shot owner decision: "+
+			"append \"d14 nolint a.go gosec - 1\" to hack/owner-decisions in a commit before "+short(loosening)+"\n"+
+			"change nolint c.go lll - -> 1 needs a one-shot owner decision: "+
+			"append \"d15 nolint c.go lll - 1\" to hack/owner-decisions in a commit before "+short(added)+"\n"), got)
+}
