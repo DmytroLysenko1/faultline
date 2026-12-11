@@ -1,9 +1,9 @@
-pkg/clock/clock.go System
-pkg/clock/clocktest/clocktest.go Fixed
-pkg/clock/clocktest/clocktest.go Ticking
-pkg/clock/clocktest/clocktest.go Stepping
-pkg/clock/clocktest/clocktest.go Manual
-pkg/clock/clocktest/clocktest.go Shifted
-internal/domain/topology/clock/clock.go Monotonic
-test/replay/replay_test.go monotonicClock
-internal/infrastructure/journaltest/wait_test.go steppedClock
+pkg/clock/clock.go System — the production clock every package injects
+pkg/clock/clocktest/clocktest.go Fixed — shared test fake: a clock that never moves
+pkg/clock/clocktest/clocktest.go Ticking — shared test fake: a clock that advances on every reading
+pkg/clock/clocktest/clocktest.go Stepping — shared test fake: a clock that advances by a set step
+pkg/clock/clocktest/clocktest.go Manual — shared test fake: a clock the test moves by hand
+pkg/clock/clocktest/clocktest.go Shifted — shared test fake: a real clock shifted by an offset
+internal/domain/topology/clock/clock.go Monotonic — domain clock: a monotonic reading over elapsed time, owner pending
+test/replay/replay_test.go monotonicClock — replay test clock driven by recorded timestamps, owner pending
+internal/infrastructure/journaltest/wait_test.go steppedClock — test clock recording its readings, owner pending

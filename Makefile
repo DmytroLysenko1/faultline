@@ -102,7 +102,7 @@ define selects-every-name
 endef
 
 .PHONY: thincmd-check
-thincmd-check: ## Fail when cmd/faultline holds a statement, loop, duration or budget arithmetic the unit packages own, or a unit package spawns an unlisted goroutine
+thincmd-check: ## Fail when cmd/faultline holds a duration constant or budget arithmetic the unit packages own, or a unit package spawns a goroutine outside its supervisor
 	./hack/thincmd-check.sh
 
 .PHONY: nilaway
