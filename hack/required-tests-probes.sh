@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
 check=$(cd "$(dirname "$0")" && pwd)/required-tests.sh
+list=$("$check" --list)
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 pinLine='cmd/app TestEveryEnvVariableReportsUnderItsOwnName cmd/app/env_test.go'
@@ -14,7 +15,7 @@ rows() {
 	printf 'package main\n\nfunc envRows() []string {\n\treturn []string{\n%b\t}\n}\n' "$2" >"$1/cmd/app/envrows_test.go"
 }
 pin() {
-	printf '%s %s\n' "$pinLine" "$("$check" --digest "$1" cmd/app cmd/app/env_test.go)" >"$1/hack/required-tests"
+	printf '%s %s\n' "$pinLine" "$("$check" --digest "$1" cmd/app cmd/app/env_test.go)" >"$1/$list"
 }
 fixture() {
 	local repo=$scratch/$1
@@ -88,10 +89,10 @@ stray=$(fixture stray)
 printf 'package envcheck\n\nimport "testing"\n\nfunc TestEveryEnvVariableReportsUnderItsOwnName(t *testing.T) {\n}\n' \
 	>"$stray/pkg/envcheck/env_test.go"
 printf 'pkg/envcheck TestEveryEnvVariableReportsUnderItsOwnName pkg/envcheck/env_test.go %s\n' \
-	"$("$check" --digest "$stray" pkg/envcheck pkg/envcheck/env_test.go)" >>"$stray/hack/required-tests"
+	"$("$check" --digest "$stray" pkg/envcheck pkg/envcheck/env_test.go)" >>"$stray/$list"
 expect "required env-table test outside a binary, pinned and green" "$stray" 1
 unlisted=$(fixture unlisted)
-rm "$unlisted/hack/required-tests"
+rm "$unlisted/$list"
 expect "no required-tests list yet: binaries wait for J1" "$unlisted" 0
 if [ "$("$check" "$unlisted")" != "no env-table binaries yet (J1)" ]; then
 	echo "MISMATCH no required-tests list: the J1 note is missing"

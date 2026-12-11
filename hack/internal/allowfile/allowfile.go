@@ -101,10 +101,6 @@ func policies() map[string]policy {
 	}
 }
 
-func Counted(path string) bool {
-	return policies()[filepath.Base(path)].counted
-}
-
 func Register(set *flag.FlagSet, lineShape string) *Flags {
 	flags := &Flags{}
 	set.StringVar(&flags.Path, allowFlag, "", "allow file: "+lineShape)

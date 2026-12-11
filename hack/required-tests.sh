@@ -23,6 +23,10 @@ digest() {
 		cat "$file"
 	done) | shasum -a 256 | cut -c1-12
 }
+if [ "${1:-}" = "--list" ]; then
+	echo "$list"
+	exit 0
+fi
 if [ "${1:-}" = "--digest" ]; then
 	repo=$2
 	digest "$3" "$4"

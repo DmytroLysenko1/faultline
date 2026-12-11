@@ -868,7 +868,7 @@ func TestMapAndRequiredChangesNeedADecisionUnlessTheyTighten(t *testing.T) {
 					requiredPath: "internal/a TestX\n",
 				},
 			},
-			want: failing("change required hack/required-tests internal/a TestX 1 -> -" + needs),
+			want: failing("change required " + requiredPath + " internal/a TestX 1 -> -" + needs),
 		},
 	})
 }
