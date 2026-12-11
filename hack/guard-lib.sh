@@ -33,8 +33,19 @@ changed_go_files() {
 	} | go_files
 }
 
+deleted_go_files() {
+	git diff --name-only --diff-filter=D "$1" | go_files | while read -r name; do
+		if [ -d "$(dirname "$name")" ]; then
+			printf '%s\n' "$name"
+		fi
+	done
+}
+
 owner_packages() {
-	changed_go_files "$1" | run_tool placement -owners /dev/stdin .
+	{
+		changed_go_files "$1"
+		deleted_go_files "$1"
+	} | run_tool placement -owners /dev/stdin .
 }
 
 slice_dir() {

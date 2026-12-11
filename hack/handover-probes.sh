@@ -309,6 +309,17 @@ ownerDeletedPackage() {
 	[ "$(sed -n 's/^# package //p' "$scratch/got")" = ./one ] || return 9
 }
 
+ownerDeletedTest() {
+	fixture
+	printf 'package one\n' >"$scratch/repo/one/one_test.go"
+	commit "one with a test"
+	base=$(git -C "$scratch/repo" rev-parse HEAD)
+	git -C "$scratch/repo" rm -q one/one_test.go
+	commit "the test of one deleted"
+	owner s "$base" || return $?
+	[ "$(sed -n 's/^# package //p' "$scratch/got")" = ./one ] || return 9
+}
+
 unmappedOwner() {
 	fixture
 	mkdir -p "$scratch/repo/internal/domain/fresh"
@@ -406,6 +417,7 @@ ownerProbes() {
 	probe "mutate-owner: nothing touched records it and passes" 0 ownerNothingTouched
 	probe "mutate-owner: a row with its layer after another field keeps its package" 0 ownerReorderedRow
 	probe "mutate-owner: a deleted package with a stale row is not listed" 0 ownerDeletedPackage
+	probe "mutate-owner: a deleted test of a package that stays lists its owner" 0 ownerDeletedTest
 	expect "mutate-owner: an owner package without a row fails" 1 ownerUnmapped
 	probe "handover: an owner package without a row fails" 1 handoverUnmapped
 	probe "mutate-owner: each package gets a section" 0 ownerRuns "# package ./two"
