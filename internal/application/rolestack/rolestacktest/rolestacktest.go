@@ -18,8 +18,8 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
-	"github.com/DmytroLysenko1/faultline/pkg/logtest"
-	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/signaltest"
 )
 
 const (

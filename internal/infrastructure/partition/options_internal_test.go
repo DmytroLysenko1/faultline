@@ -16,10 +16,10 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
-	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
 
 const (

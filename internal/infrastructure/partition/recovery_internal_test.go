@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
-	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
 
 const (

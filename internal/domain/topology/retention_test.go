@@ -14,7 +14,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
-	"github.com/DmytroLysenko1/faultline/pkg/waittest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
 const (

@@ -9,7 +9,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/tokenscli"
-	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
 
 func TestARequestNotParsedIsAUsageErrorBeforeAnyOutputOrDial(t *testing.T) {

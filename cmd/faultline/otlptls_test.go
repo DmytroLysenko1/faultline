@@ -9,7 +9,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
 	"github.com/DmytroLysenko1/faultline/pkg/keypair"
-	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tlstest"
 )
 
 const (

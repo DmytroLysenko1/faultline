@@ -8,13 +8,13 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
-	"github.com/DmytroLysenko1/faultline/pkg/difftest"
-	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
-	"github.com/DmytroLysenko1/faultline/pkg/porttest"
-	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
-	"github.com/DmytroLysenko1/faultline/pkg/waittest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/signaltest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"

@@ -6,7 +6,7 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/DmytroLysenko1/faultline/pkg/waittest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
 const (

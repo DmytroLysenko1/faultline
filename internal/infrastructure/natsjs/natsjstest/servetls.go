@@ -5,7 +5,7 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 
-	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tlstest"
 )
 
 const tlsHandshakeSecond = 2

@@ -11,8 +11,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
-	"github.com/DmytroLysenko1/faultline/pkg/logtest"
-	"github.com/DmytroLysenko1/faultline/pkg/porttest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 )
 
 const (

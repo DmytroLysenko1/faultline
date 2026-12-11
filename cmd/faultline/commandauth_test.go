@@ -14,10 +14,10 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
-	"github.com/DmytroLysenko1/faultline/pkg/difftest"
-	"github.com/DmytroLysenko1/faultline/pkg/filetest"
-	"github.com/DmytroLysenko1/faultline/pkg/logtest"
-	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/signaltest"
 )
 
 const (

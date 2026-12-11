@@ -7,7 +7,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/DmytroLysenko1/faultline/pkg/porttest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 )
 
 type handedPort struct {

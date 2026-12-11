@@ -11,7 +11,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/cli"
 	faultlinev1 "github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1"
-	"github.com/DmytroLysenko1/faultline/pkg/writetest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/writetest"
 )
 
 var (

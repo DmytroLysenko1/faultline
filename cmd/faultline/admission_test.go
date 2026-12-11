@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
-	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
 
 func testIngest() ingestConfig {

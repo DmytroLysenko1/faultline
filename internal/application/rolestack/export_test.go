@@ -9,7 +9,7 @@ import (
 	"go.uber.org/goleak"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
-	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
 const testBudget = time.Second

@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
-	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 
 	"github.com/google/go-cmp/cmp"
 	"golang.org/x/net/http2"

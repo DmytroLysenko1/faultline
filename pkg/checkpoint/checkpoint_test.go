@@ -14,7 +14,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
-	"github.com/DmytroLysenko1/faultline/pkg/writetest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/writetest"
 )
 
 const (

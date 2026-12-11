@@ -15,7 +15,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace"
-	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
 const (

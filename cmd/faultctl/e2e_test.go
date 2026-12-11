@@ -18,8 +18,8 @@ import (
 	faultlinev1 "github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
-	"github.com/DmytroLysenko1/faultline/pkg/porttest"
-	"github.com/DmytroLysenko1/faultline/pkg/writetest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/writetest"
 )
 
 const (

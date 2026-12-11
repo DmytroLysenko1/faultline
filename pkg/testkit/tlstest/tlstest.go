@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DmytroLysenko1/faultline/pkg/filetest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
 )
 
 const (
