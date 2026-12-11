@@ -29,8 +29,14 @@ var errBatchHeader = errors.New("git cat-file: header without size")
 
 type gitRepository func(input string, arguments ...string) ([]byte, error)
 
+type sourceRepository struct {
+	git  gitRepository
+	make makeRunner
+}
+
 type revision struct {
 	repo  gitRepository
+	make  makeRunner
 	ref   string
 	files map[string][]byte
 }
@@ -40,9 +46,12 @@ type blobListing struct {
 	ids   []string
 }
 
-func repositoryAt(ctx context.Context, dir string) gitRepository {
-	return func(input string, arguments ...string) ([]byte, error) {
-		return gitx.Output(ctx, dir, input, arguments...)
+func repositoryAt(ctx context.Context, dir string) sourceRepository {
+	return sourceRepository{
+		git: func(input string, arguments ...string) ([]byte, error) {
+			return gitx.Output(ctx, dir, input, arguments...)
+		},
+		make: makeAt(ctx),
 	}
 }
 
@@ -51,9 +60,10 @@ func (g gitRepository) text(arguments ...string) (string, error) {
 	return string(output), err
 }
 
-func (g gitRepository) at(ref string) *revision {
+func (r sourceRepository) at(ref string) *revision {
 	return &revision{
-		repo: g,
+		repo: r.git,
+		make: r.make,
 		ref:  ref,
 	}
 }

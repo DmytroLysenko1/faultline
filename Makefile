@@ -95,6 +95,7 @@ guard-probes: ## Scenario probes of the guard shell scripts and go test ./hack/.
 	bash hack/required-tests-probes.sh
 	bash hack/handover-probes.sh
 	bash hack/verify-static-probes.sh
+	bash hack/allowgrowth-probes.sh
 	bash hack/archive-tests-probe.sh
 
 .PHONY: allowgrowth-pr

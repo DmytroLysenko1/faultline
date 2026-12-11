@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	goModPath = "go.mod"
-	recursive = "/..."
+	goModPath   = "go.mod"
+	recursive   = "/..."
+	shellSuffix = ".sh"
 )
 
 type guardTools struct {
@@ -52,6 +53,10 @@ func (b *builder) guarded(tokens, files []string) (guardTools, error) {
 		packages: map[string]bool{},
 	}
 	packages := packagesOf(files)
+	tokens, err := b.withSourcedScripts(tokens, packages)
+	if err != nil {
+		return guardTools{}, err
+	}
 	roots := make([]string, 0, len(tokens))
 	for _, each := range tokens {
 		roots = append(roots, packages.roots(each)...)
@@ -64,6 +69,31 @@ func (b *builder) guarded(tokens, files []string) (guardTools, error) {
 		return guardTools{}, err
 	}
 	return tools, b.closeOver(tools, packages, module, roots)
+}
+
+func (b *builder) withSourcedScripts(tokens []string, packages packageFiles) ([]string, error) {
+	seen := map[string]bool{}
+	var called []string
+	for pending := slices.Clone(tokens); len(pending) > 0; pending = pending[1:] {
+		script := pending[0]
+		if seen[script] || !strings.HasSuffix(script, shellSuffix) {
+			continue
+		}
+		seen[script] = true
+		content, err := b.read(script)
+		if err != nil {
+			return nil, err
+		}
+		for _, each := range hackTokensOf(string(content)) {
+			if strings.HasSuffix(each, shellSuffix) {
+				pending = append(pending, each)
+			}
+			if len(packages.roots(each)) > 0 {
+				called = append(called, each)
+			}
+		}
+	}
+	return slices.Concat(tokens, slices.Sorted(maps.Keys(seen)), called), nil
 }
 
 func (p packageFiles) roots(tokenText string) []string {

@@ -53,61 +53,61 @@ func nolintLine() *regexp.Regexp {
 	return regexp.MustCompile(`^nolint( |:|$)`)
 }
 
-func (b *builder) addMakefile(files []string) (guardTools, error) {
-	content, found, err := b.tree.read(makefilePath)
-	if err != nil || !found {
-		return guardTools{}, err
+func (b *builder) addMakefile() ([]string, error) {
+	if _, found, err := b.tree.read(makefilePath); err != nil || !found {
+		return nil, err
 	}
-	targets, err := parseMakefile(string(content), b.read)
+	plan, err := b.tree.plan()
 	if err != nil {
-		return guardTools{}, err
+		return nil, err
 	}
-	return b.guarded(b.addRecipes(targets), files)
+	b.entries[key(familyMake, makefilePath, executionKey)] = digest([]byte(strings.Join(plan.execution, lineBreak)))
+	for _, name := range plan.order {
+		b.entries[key(familyMake, makefilePath, escape(name))] = plan.targets[name].digest()
+	}
+	return plan.tokens(), nil
 }
 
-func (b *builder) addRecipes(targets map[string]target) []string {
-	var tokens []string
-	hackTokens := hackToken()
-	for _, name := range guardClosure(targets) {
-		current := targets[name]
-		recipe := strings.Join(append(slices.Clone(current.prerequisites), current.recipe...), lineBreak)
-		b.entries[key(familyMake, makefilePath, name)] = digest([]byte(recipe))
-		for _, each := range hackTokens.FindAllString(recipe, allMatches) {
-			tokens = append(tokens, path.Clean(each))
-		}
-	}
-	return tokens
-}
-
-func (b *builder) addWorkflow(name string) error {
+func (b *builder) addWorkflow(name string) ([]string, error) {
 	content, err := b.read(name)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var parsed workflow
 	if err := yaml.Unmarshal(content, &parsed); err != nil {
-		return fmt.Errorf("%s: %w", name, err)
+		return nil, fmt.Errorf("%s: %w", name, err)
 	}
+	var tokens []string
 	for job, definition := range parsed.Jobs {
-		if err := b.addSteps(name, job, definition.Steps); err != nil {
-			return err
+		stepTokens, err := b.addSteps(name, job, definition.Steps)
+		if err != nil {
+			return nil, err
 		}
+		tokens = append(tokens, stepTokens...)
 	}
-	return nil
+	return tokens, nil
 }
 
-func (b *builder) addSteps(name, job string, steps []map[string]any) error {
+func (b *builder) addSteps(name, job string, steps []map[string]any) ([]string, error) {
+	var tokens []string
 	for index, step := range steps {
 		if !guardStep(step) {
 			continue
 		}
 		encoded, err := json.Marshal(step)
 		if err != nil {
-			return fmt.Errorf("%s %s step %d: %w", name, job, index, err)
+			return nil, fmt.Errorf("%s %s step %d: %w", name, job, index, err)
 		}
 		b.entries[key(familyCI, name, job, stepLabel(step[stepName], index))] = digest(encoded)
+		tokens = append(tokens, hackTokensOf(fmt.Sprint(step[stepRun]))...)
 	}
-	return nil
+	return tokens, nil
+}
+
+func hackTokensOf(text string) []string {
+	return lo.Map(hackToken().FindAllString(text, allMatches), func(each string, _ int) string {
+		return path.Clean(each)
+	})
 }
 
 func stepLabel(name any, index int) string {

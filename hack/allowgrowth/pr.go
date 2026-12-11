@@ -20,7 +20,7 @@ const (
 )
 
 type pullRequest struct {
-	repo gitRepository
+	repo sourceRepository
 	base string
 	head string
 }
@@ -91,7 +91,7 @@ func (p pullRequest) compare(base, head string) ([]string, error) {
 }
 
 func (p pullRequest) bootstrap() (bool, error) {
-	listing, err := p.repo.text("ls-tree", "-d", p.base, judgeTool)
+	listing, err := p.repo.git.text("ls-tree", "-d", p.base, judgeTool)
 	if err != nil {
 		return false, err
 	}
@@ -99,7 +99,7 @@ func (p pullRequest) bootstrap() (bool, error) {
 }
 
 func (p pullRequest) anchor(bootstrap bool) (anchorSearch, error) {
-	listing, err := p.repo.text("rev-list", "--reverse", "--no-merges", p.base+rangeMark+p.head)
+	listing, err := p.repo.git.text("rev-list", "--reverse", "--no-merges", p.base+rangeMark+p.head)
 	if err != nil {
 		return anchorSearch{}, err
 	}
@@ -156,7 +156,7 @@ func isDecisions(change fileChange) bool {
 }
 
 func (p pullRequest) changes(commit string) ([]fileChange, error) {
-	listing, err := p.repo.text("diff-tree", "--no-commit-id", "--name-status", "--no-renames", "-r", commit)
+	listing, err := p.repo.git.text("diff-tree", "--no-commit-id", "--name-status", "--no-renames", "-r", commit)
 	if err != nil {
 		return nil, err
 	}

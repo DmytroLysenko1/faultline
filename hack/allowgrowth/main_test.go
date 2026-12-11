@@ -119,6 +119,18 @@ func orderedTools(makefile, source string) tree {
 	}
 }
 
+func calledMakefile(failure string) string {
+	return "verify: lint\nlint:\n\t$(call check,x)\ndefine check\n\t@test -n $(1) || " + failure + "\nendef\n"
+}
+
+func sourcedScript(library string) tree {
+	return tree{
+		workflowPath:  "jobs:\n  static:\n    steps:\n      - run: bash hack/c1.sh\n",
+		"hack/c1.sh":  "source hack/lib.sh\n",
+		"hack/lib.sh": library,
+	}
+}
+
 func conditionalMakefile(command string) string {
 	return "verify: lint\nlint:\nifneq ($(CI),)\n\t" + command + "\nendif\n"
 }
@@ -663,7 +675,6 @@ func TestGuardRecipesAndToolsNeedADecisionWhenChanged(t *testing.T) {
 				head: withFile(listedTools(plainSource), toolsList, ""),
 			},
 			want: failing("change make Makefile sleeps " + digest([]byte("go run ./hack/sleeps")) + " -> -" + needs +
-				"change make Makefile verify " + digest([]byte("sleeps")) + " -> " + digest(nil) + needs +
 				"change tool hack/sleeps/main.go " + digest([]byte(plainSource)) + " -> -" + needs),
 		},
 		{
@@ -705,9 +716,83 @@ func TestGuardRecipesAndToolsNeedADecisionWhenChanged(t *testing.T) {
 					makefilePath: conditionalMakefile("true"),
 				},
 			},
-			want: failing("change make Makefile lint " +
-				digest([]byte("ifneq ($(CI),)\ngo vet ./...\nendif")) + " -> " +
-				digest([]byte("ifneq ($(CI),)\ntrue\nendif")) + needs),
+			want: failing("change make Makefile lint " + digest([]byte("go vet ./...")) + " -> " + digest([]byte("true")) + needs),
+		},
+		{
+			name: "an ignore-errors prefix needs a decision",
+			args: args{
+				base: tree{
+					makefilePath: lintMakefile,
+				},
+				head: tree{
+					makefilePath: "verify: lint\nlint:\n\t-go vet ./...\n",
+				},
+			},
+			want: failing("change make Makefile lint " + digest([]byte("go vet ./...")) + " -> " +
+				digest([]byte("go vet ./...\n"+ignoredLine+"0")) + needs),
+		},
+		{
+			name: "a target-specific shell needs a decision",
+			args: args{
+				base: tree{
+					makefilePath: lintMakefile,
+				},
+				head: tree{
+					makefilePath: lintMakefile + "lint: SHELL := /usr/bin/true\n",
+				},
+			},
+			want: failing("change make Makefile lint " + digest([]byte("go vet ./...")) + " -> " +
+				digest([]byte("go vet ./...\n# SHELL := /usr/bin/true")) + needs),
+		},
+		{
+			name: "a weakened define body behind a call needs a decision",
+			args: args{
+				base: tree{
+					makefilePath: calledMakefile("exit 1"),
+				},
+				head: tree{
+					makefilePath: calledMakefile("exit 0"),
+				},
+			},
+			want: failing("change make Makefile lint " + digest([]byte("test -n x || exit 1")) + " -> " +
+				digest([]byte("test -n x || exit 0")) + needs),
+		},
+		{
+			name: "a prerequisite list wrapped with a backslash still guards the tool",
+			args: args{
+				base: tree{
+					makefilePath: toolMakefile,
+					toolSource:   plainSource,
+				},
+				head: tree{
+					makefilePath: "verify: \\\n\tlint\nlint:\n\tgo run ./hack/sleeps\n",
+					toolSource:   mainSource,
+				},
+			},
+			want: failing("change tool hack/sleeps/main.go " + digest([]byte(plainSource)) +
+				" -> " + digest([]byte(mainSource)) + needs),
+		},
+		{
+			name: "a repeated rule line that changes nothing is free",
+			args: args{
+				base: tree{
+					makefilePath: lintMakefile,
+				},
+				head: tree{
+					makefilePath: lintMakefile + "verify: lint\n",
+				},
+			},
+			want: want{
+				Exit: 0,
+			},
+		},
+		{
+			name: "a script sourced by a script a CI step runs is guarded",
+			args: args{
+				base: sourcedScript("x=1\n"),
+				head: sourcedScript("x=2\n"),
+			},
+			want: failing("change tool hack/lib.sh " + digest([]byte("x=1\n")) + " -> " + digest([]byte("x=2\n")) + needs),
 		},
 		{
 			name: "a module package the tool imports through another is guarded",

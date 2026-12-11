@@ -152,7 +152,7 @@ func ledgerOf(tree *revision, scope depguardScope) (ledger, []string, error) {
 		entries: ledger{},
 		scope:   scope,
 	}
-	guarded, err := work.addMakefile(files)
+	guarded, err := work.guardedTools(files)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -182,10 +182,31 @@ func (b *builder) handlers(guarded guardTools) []handler {
 		on(equals(placementmap.Path), b.addPlacement),
 		on(equals(requiredPath), b.addRequired),
 		on(isAcceptedFile, b.addAccepted),
-		on(isWorkflow, b.addWorkflow),
+		on(isWorkflow, skip),
 		on(guarded.covers, b.addTool),
 		on(isGoFile, b.addGo),
 	}
+}
+
+func (b *builder) guardedTools(files []string) (guardTools, error) {
+	tokens, err := b.addMakefile()
+	if err != nil {
+		return guardTools{}, err
+	}
+	for _, name := range slices.DeleteFunc(slices.Clone(files), func(name string) bool {
+		return !isWorkflow(name)
+	}) {
+		stepTokens, err := b.addWorkflow(name)
+		if err != nil {
+			return guardTools{}, err
+		}
+		tokens = append(tokens, stepTokens...)
+	}
+	return b.guarded(tokens, files)
+}
+
+func skip(string) error {
+	return nil
 }
 
 func on(matches func(name string) bool, add func(name string) error) handler {
