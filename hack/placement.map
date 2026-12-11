@@ -13,6 +13,7 @@ hack/internal/symbols layer=hack concerns=cli,env-read,os-exit
 hack/internal/tooltest layer=test concerns=harness
 hack/internal/typesx layer=hack concerns=cli,env-read,os-exit
 hack/internal/wrapf layer=hack concerns=cli,env-read,os-exit
+hack/leakguard layer=hack concerns=cli,env-read,os-exit
 hack/linestyle layer=hack concerns=cli,env-read,os-exit
 hack/natsaccounts layer=hack concerns=classification,cli,env-read,os-exit
 hack/placement layer=hack concerns=cli,env-read,os-exit,timer
