@@ -304,8 +304,7 @@ func TestAFullBucketRefusesIssueButAlwaysRevokes(t *testing.T) {
 	store := b.store(t)
 	ctx := settleContext(t, time.Minute)
 	for seed := range MaxGrants {
-		grant := uniqueGrant(t, seed)
-		if err := store.Register(ctx, &grant); err != nil {
+		if err := store.Register(ctx, new(uniqueGrant(t, seed))); err != nil {
 			t.Fatalf("Register %d: %v", seed, err)
 		}
 	}
@@ -370,8 +369,7 @@ func TestReconcileFixesDriftAndReadsItBack(t *testing.T) {
 	if err := reconcileBucket(t.Context(), b.conn, singleNode); err != nil {
 		t.Fatalf("reconcileBucket: %v", err)
 	}
-	actual := b.config(t)
-	if verdict := verdictOf(&actual); verdict.drifted() {
+	if verdict := verdictOf(new(b.config(t))); verdict.drifted() {
 		t.Errorf("drift left after reconcile: %v", verdict.notes())
 	}
 }
@@ -440,8 +438,7 @@ func TestAnIrreversibleBucketRefusesWritesButLists(t *testing.T) {
 		t.Fatalf("UpdateStream: %v", err)
 	}
 	store := b.store(t)
-	other := testGrant(t, 7)
-	if err := store.Register(settleContext(t, settleBudget), &other); !errors.Is(err, tokenadmin.ErrStoreUnavailable) ||
+	if err := store.Register(settleContext(t, settleBudget), new(testGrant(t, 7))); !errors.Is(err, tokenadmin.ErrStoreUnavailable) ||
 		!errors.Is(err, ErrIrreversible) {
 		t.Errorf("Register = %v, want ErrStoreUnavailable and ErrIrreversible", err)
 	}
@@ -475,8 +472,7 @@ func TestADriftedBucketStillRevokesAndLists(t *testing.T) {
 	if diff := cmp.Diff([]string{"MaxAge", "NoAck"}, store.ConfigNotes()); diff != "" {
 		t.Errorf("notes (-want +got):\n%s", diff)
 	}
-	other := testGrant(t, 9)
-	if err := store.Register(settleContext(t, settleBudget), &other); !errors.Is(err, ErrBucketDrift) {
+	if err := store.Register(settleContext(t, settleBudget), new(testGrant(t, 9))); !errors.Is(err, ErrBucketDrift) {
 		t.Errorf("Register = %v, want ErrBucketDrift", err)
 	}
 	if listed, err := store.List(t.Context()); err != nil || len(listed) != 1 {
@@ -589,8 +585,7 @@ func TestRegisterSettlesALostReply(t *testing.T) {
 	l := startLossy(t)
 	store := openStore(t, l.conn)
 	l.proxy.Intercept(once(subjectPrefix, natsjstest.LoseReply))
-	grant := testGrant(t, 11)
-	if err := store.Register(settleContext(t, settleBudget), &grant); err != nil {
+	if err := store.Register(settleContext(t, settleBudget), new(testGrant(t, 11))); err != nil {
 		t.Fatalf("Register after a lost reply = %v, want the settle to find its own record", err)
 	}
 	if l.proxy.AnswersAltered() != 1 {
@@ -603,8 +598,7 @@ func TestRegisterSettlesAnInProcessReply(t *testing.T) {
 	store := openStore(t, l.conn)
 	inProcess := []byte(`{"error":{"code":503,"err_code":10158,"description":"duplicate message id is in process"}}`)
 	l.proxy.Intercept(once(subjectPrefix, func() natsjstest.Verdict { return natsjstest.Answer(inProcess) }))
-	grant := testGrant(t, 12)
-	if err := store.Register(settleContext(t, settleBudget), &grant); err != nil {
+	if err := store.Register(settleContext(t, settleBudget), new(testGrant(t, 12))); err != nil {
 		t.Fatalf("Register after a 10158 = %v", err)
 	}
 }
@@ -624,9 +618,8 @@ func TestADuplicateWithoutTheKeyIsUnknown(t *testing.T) {
 			return natsjstest.Forward()
 		}
 	})
-	grant := testGrant(t, 13)
 	started := time.Now()
-	err := store.Register(settleContext(t, settleBudget), &grant)
+	err := store.Register(settleContext(t, settleBudget), new(testGrant(t, 13)))
 	if !errors.Is(err, tokenadmin.ErrOutcomeUnknown) || time.Since(started) > writeAttempt+settleRead {
 		t.Errorf("Register = %v after %s; want unknown at once, without retrying a duplicate", err, time.Since(started))
 	}
@@ -641,9 +634,8 @@ func TestRegisterWithLostRepliesEndsUnknownWithinTheBudget(t *testing.T) {
 		}
 		return natsjstest.Forward()
 	})
-	grant := testGrant(t, 14)
 	started := time.Now()
-	err := store.Register(settleContext(t, lostBudget), &grant)
+	err := store.Register(settleContext(t, lostBudget), new(testGrant(t, 14)))
 	if !errors.Is(err, tokenadmin.ErrOutcomeUnknown) || time.Since(started) > lostBudget+deadlineSlack {
 		t.Errorf("Register = %v after %s; want ErrOutcomeUnknown within %s", err, time.Since(started), lostBudget)
 	}
@@ -720,8 +712,7 @@ func TestWritesDuringAReconnectEndUnavailable(t *testing.T) {
 
 func TestAFailedKeyReadFailsTheRereadInsteadOfDroppingTheGrant(t *testing.T) {
 	l := startLossy(t)
-	grant := testGrant(t, 17)
-	if err := l.store(t).Register(settleContext(t, settleBudget), &grant); err != nil {
+	if err := l.store(t).Register(settleContext(t, settleBudget), new(testGrant(t, 17))); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	unavailable := []byte(`{"error":{"code":503,"err_code":10008,"description":"jetstream cluster not available"}}`)
@@ -816,8 +807,7 @@ func TestAReadFailureAfterAFreshPublishIsASuccess(t *testing.T) {
 	l := startLossy(t)
 	store := openStore(t, l.conn)
 	l.proxy.Intercept(once(localMsgGet, natsjstest.LoseReply))
-	grant := testGrant(t, 25)
-	if err := store.Register(settleContext(t, settleBudget), &grant); err != nil {
+	if err := store.Register(settleContext(t, settleBudget), new(testGrant(t, 25))); err != nil {
 		t.Errorf("Register = %v; an acknowledged publish stays a success when the read-back is lost", err)
 	}
 }
@@ -825,8 +815,8 @@ func TestAReadFailureAfterAFreshPublishIsASuccess(t *testing.T) {
 func TestAKVDeleteMarkerIsNeitherAGrantNorInvalid(t *testing.T) {
 	b := startBed(t, singleNode)
 	mustCreate(t, b.conn, singleNode)
-	kept, deleted := testGrant(t, 21), testGrant(t, 22)
-	if err := b.store(t).Register(settleContext(t, settleBudget), &kept); err != nil {
+	deleted := testGrant(t, 22)
+	if err := b.store(t).Register(settleContext(t, settleBudget), new(testGrant(t, 21))); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	marker := &nats.Msg{Subject: keyOf(deleted.ID), Header: nats.Header{operationHeader: []string{operationDelete}}}
@@ -848,14 +838,12 @@ func TestAFullBucketAfterALostPublishIsUnknown(t *testing.T) {
 	filler := l.store(t)
 	ctx := settleContext(t, time.Minute)
 	for index := range MaxGrants {
-		grant := uniqueGrant(t, index)
-		if err := filler.Register(ctx, &grant); err != nil {
+		if err := filler.Register(ctx, new(uniqueGrant(t, index))); err != nil {
 			t.Fatalf("Register %d: %v", index, err)
 		}
 	}
 	l.proxy.Intercept(once(subjectPrefix, natsjstest.Drop))
-	extra := uniqueGrant(t, MaxGrants)
-	err := store.Register(settleContext(t, settleBudget), &extra)
+	err := store.Register(settleContext(t, settleBudget), new(uniqueGrant(t, MaxGrants)))
 	if !errors.Is(err, tokenadmin.ErrOutcomeUnknown) || errors.Is(err, tokenadmin.ErrTokenLimit) {
 		t.Errorf("Register = %v; a full bucket after a publish that may have landed proves nothing", err)
 	}
@@ -1045,21 +1033,37 @@ func rawPublish(t *testing.T, url, subject, header, payload string) {
 	if _, err := reader.ReadString('\n'); err != nil {
 		t.Fatalf("INFO: %v", err)
 	}
-	frame := fmt.Sprintf("CONNECT {\"headers\":true,\"verbose\":false,\"protocol\":1}\r\nHPUB %s %d %d\r\n%s%s\r\nPING\r\n",
-		subject, len(header), len(header)+len(payload), header, payload)
+	const connect = "CONNECT {\"headers\":true,\"verbose\":false,\"protocol\":1}\r\n"
+	frame := fmt.Sprintf("%sSUB %s 1\r\nHPUB %s %s %d %d\r\n%s%s\r\n",
+		connect, rawAckSubject, subject, rawAckSubject, len(header), len(header)+len(payload), header, payload)
 	if _, err := conn.Write([]byte(frame)); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	if line, err := reader.ReadString('\n'); err != nil || !strings.HasPrefix(line, "PONG") {
-		t.Fatalf("server answered %q, %v", line, err)
+	awaitStreamReply(t, reader)
+}
+
+const rawAckSubject = "raw.ack"
+
+func awaitStreamReply(t *testing.T, reader *bufio.Reader) {
+	t.Helper()
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("await the stream reply: %v", err)
+		}
+		if strings.HasPrefix(line, "MSG "+rawAckSubject+" ") {
+			return
+		}
+		if strings.HasPrefix(line, "-ERR") {
+			t.Fatalf("server answered %q", line)
+		}
 	}
 }
 
 func TestAnUndecodableHeaderDisablesOnlyItsKey(t *testing.T) {
 	b := startBed(t, singleNode)
 	mustCreate(t, b.conn, singleNode)
-	good := testGrant(t, 33)
-	if err := b.store(t).Register(settleContext(t, settleBudget), &good); err != nil {
+	if err := b.store(t).Register(settleContext(t, settleBudget), new(testGrant(t, 33))); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	rawPublish(t, b.cluster.URLs()[0], keyOf(uniqueGrant(t, 950).ID), "NATS/1.0\r\nbogus line without a colon\r\n\r\n", "x")
