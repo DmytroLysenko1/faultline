@@ -118,3 +118,19 @@ func TestOwnersListsTheMappedOwnerPackagesOfTheChangedFiles(t *testing.T) {
 		})
 	}
 }
+
+func TestMapNamePrintsTheMapTheShellScriptsRead(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	exit := run([]string{"-map-name"}, &stdout, &stderr)
+	got := ownersWant{
+		Exit:   exit,
+		Stdout: stdout.String(),
+		Stderr: stderr.String(),
+	}
+	want := ownersWant{
+		Stdout: "hack/placement.map\n",
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("mismatch (-want +got):\n%s", diff)
+	}
+}

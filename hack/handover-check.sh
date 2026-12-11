@@ -46,7 +46,7 @@ if fresh dup-sweep.out; then
 	done < <(unanswered)
 fi
 if fresh mutate-owner.out; then
-	owners=$(owner_packages "$base") || fail "placement -owners: a touched owner package has no row in $placement_map"
+	owners=$(owner_packages "$base") || fail "placement -owners: a touched owner package has no row in $(run_tool placement -map-name)"
 	[ "$(sed -n 's/^# package //p' "$dir/mutate-owner.out")" = "$owners" ] ||
 		fail "mutate-owner.out: its packages are not the owners touched since $base"
 	if grep -qE '^# exit [1-9]' "$dir/mutate-owner.out"; then
@@ -54,7 +54,7 @@ if fresh mutate-owner.out; then
 	fi
 fi
 if fresh checklist.out; then
-	run_tool placement -map "$placement_map" -checklist "$dir/checklist.out" . || fail "placement -checklist: findings"
+	run_tool placement -checklist "$dir/checklist.out" . || fail "placement -checklist: findings"
 fi
 run_tool required-tests.sh . || fail "hack/required-tests.sh: failed"
 rebaseEveryCommit || fail "a commit after $base does not build or vet"

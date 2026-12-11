@@ -17,7 +17,7 @@ for tool in "${tools[@]}"; do
 	fi
 	arguments=(-exact -allow "$tree/hack/$allow")
 	if [ "$tool" = placement ]; then
-		git -C "$repo" show "$head:hack/placement.map" > "$tree/head-placement.map"
+		git -C "$repo" show "$head:$("$bin/placement" -map-name)" > "$tree/head-placement.map"
 		arguments+=(-map "$tree/head-placement.map")
 	fi
 	got=0

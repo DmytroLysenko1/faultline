@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2034
-placement_map=hack/placement.map
 
 change_base() {
 	local wanted=$1 tool=$2
@@ -36,7 +34,7 @@ changed_go_files() {
 }
 
 owner_packages() {
-	changed_go_files "$1" | run_tool placement -map "$placement_map" -owners /dev/stdin .
+	changed_go_files "$1" | run_tool placement -owners /dev/stdin .
 }
 
 slice_dir() {

@@ -14,7 +14,7 @@ stubs() {
 #!/usr/bin/env bash
 name=$(basename "$0")
 key=$(printf '%s' "${name%.sh}" | tr -c 'A-Za-z0-9' '_')
-if [ "$name" = placement ] && [ "${3:-}" = -owners ]; then
+if [ "$name" = placement ] && { [ "${1:-}" = -owners ] || [ "${1:-}" = -map-name ]; }; then
 	exec "$PLACEMENT_BIN" "$@"
 fi
 if [ "${1:-}" = -allow-name ]; then
@@ -44,7 +44,7 @@ fixture() {
 	mkdir -p "$scratch/repo/hack" "$scratch/repo/one" "$scratch/repo/two"
 	cp "$hack/guard-lib.sh" "$hack/handover-check.sh" "$hack/dup-sweep.sh" "$hack/mutate-owner.sh" "$scratch/repo/hack/"
 	printf 'module fixture\n\ngo 1.27\n' >"$scratch/repo/go.mod"
-	printf 'one layer=domain concerns=rule\nthree layer=test concerns=harness\ntwo layer=domain concerns=rule\n' >"$scratch/repo/hack/placement.map"
+	printf 'one layer=domain concerns=rule\nthree layer=test concerns=harness\ntwo layer=domain concerns=rule\n' >"$scratch/repo/$("$PLACEMENT_BIN" -map-name)"
 	printf 'package one\n\nfunc Shared() int {\n\treturn 1\n}\n\nfunc Old() int {\n\treturn 1\n}\n' >"$scratch/repo/one/one.go"
 	printf 'package two\n\nfunc Old() int {\n\treturn 2\n}\n' >"$scratch/repo/two/two.go"
 	git -C "$scratch/repo" init -q
@@ -181,7 +181,7 @@ placementGetsChecklist() {
 	change
 	allFresh
 	handover s "$base" || return $?
-	grep -qxF "placement -map hack/placement.map -checklist $WORK_ROOT/s/checklist.out ." "$STUB_LOG"
+	grep -qxF "placement -checklist $WORK_ROOT/s/checklist.out ." "$STUB_LOG"
 }
 
 brokenCommit() {
@@ -293,7 +293,7 @@ ownerOnlyTouched() {
 
 ownerReorderedRow() {
 	fixture
-	printf 'one concerns=rule layer=domain\nthree layer=test concerns=harness\ntwo layer=domain concerns=rule\n' >"$scratch/repo/hack/placement.map"
+	printf 'one concerns=rule layer=domain\nthree layer=test concerns=harness\ntwo layer=domain concerns=rule\n' >"$scratch/repo/$("$PLACEMENT_BIN" -map-name)"
 	printf 'package one\n\nfunc Later() int {\n\treturn 5\n}\n' >"$scratch/repo/one/later.go"
 	commit "one with its row reordered"
 	owner s "$base" || return $?
@@ -324,7 +324,7 @@ ownerUnmapped() {
 handoverUnmapped() {
 	unmappedOwner
 	fresh mutate-owner.out
-	failingSaying "placement -owners: a touched owner package has no row in hack/placement.map" s "$base"
+	failingSaying "placement -owners: a touched owner package has no row in $("$PLACEMENT_BIN" -map-name)" s "$base"
 }
 
 ownerNothingTouched() {

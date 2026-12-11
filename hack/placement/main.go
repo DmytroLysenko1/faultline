@@ -36,6 +36,7 @@ type options struct {
 	mapPath       string
 	mapName       string
 	generate      bool
+	printMap      bool
 	root          string
 }
 
@@ -47,6 +48,9 @@ func run(arguments []string, stdout, stderr io.Writer) int {
 	parsed, err := parse(arguments, stderr)
 	if err != nil {
 		return report.Usage(stderr, err)
+	}
+	if parsed.printMap {
+		return printMapName(stdout, stderr)
 	}
 	if parsed.ownersPath != "" {
 		return ownersMode(&parsed, stdout, stderr)
@@ -70,6 +74,13 @@ func run(arguments []string, stdout, stderr io.Writer) int {
 	}.Run(stdout, stderr)
 }
 
+func printMapName(stdout, stderr io.Writer) int {
+	if _, err := fmt.Fprintln(stdout, placementmap.Path); err != nil {
+		return report.Usage(stderr, err)
+	}
+	return 0
+}
+
 func parse(arguments []string, stderr io.Writer) (options, error) {
 	set := flag.NewFlagSet(toolName, flag.ContinueOnError)
 	set.SetOutput(stderr)
@@ -79,12 +90,18 @@ func parse(arguments []string, stderr io.Writer) (options, error) {
 	allow := allowfile.Register(set, "<finding key> <count> — <reason>")
 	checklistPath := set.String("checklist", "", "checklist.out: check only the reviewer answers against the map")
 	ownersPath := set.String("owners", "", "file of changed Go paths: print the owner packages they touch")
+	mapName := set.Bool("map-name", false, "print the default map path and exit")
 	if err := set.Parse(arguments); err != nil {
 		return options{}, fmt.Errorf("placement flags: %w", err)
 	}
 	if allow.Named {
 		return options{
 			allow: allow,
+		}, nil
+	}
+	if *mapName {
+		return options{
+			printMap: true,
 		}, nil
 	}
 	if set.NArg() != 1 {
