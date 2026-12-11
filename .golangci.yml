@@ -160,6 +160,16 @@ linters:
           deny:
             - pkg: github.com/DmytroLysenko1/faultline/pkg/testkit
               desc: pkg/testkit holds test helpers only
+        hacktest-in-tests:
+          files:
+            - $all
+            - "!$test"
+            - "!**/*test/**"
+          deny:
+            - pkg: github.com/DmytroLysenko1/faultline/hack/internal/tooltest
+              desc: running a guard tool against a corpus is for tests only
+            - pkg: github.com/DmytroLysenko1/faultline/hack/internal/load/loadtest
+              desc: loading a corpus package is for tests only
         routerulestest-in-tests:
           files:
             - $all

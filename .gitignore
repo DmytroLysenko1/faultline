@@ -58,3 +58,7 @@ Thumbs.db
 .claude/settings.local.json
 
 /docs/performance_optimisation/
+
+/hack/*/*
+!/hack/*/*/
+!/hack/*/*.*

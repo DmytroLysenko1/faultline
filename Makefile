@@ -80,6 +80,10 @@ verify-tests-group: test-race ## Race tests of RACE_GROUP of RACE_GROUPS (all of
 .PHONY: verify-probes
 verify-probes: test-probes ## Heap and time probes, one CI job
 
+.PHONY: allowgrowth-pr
+allowgrowth-pr: ## D6: judge allow growth CHANGE_BASE..HEAD against hack/owner-decisions and the C1 baselines
+	bash hack/allowgrowth-pr.sh "$(CHANGE_BASE)" HEAD
+
 .PHONY: clock-twins-check
 clock-twins-check: ## Fail when a type with Now() time.Time lives outside pkg/clock and is not justified in hack/clock-twins.allow
 	@hack/clock-twins-check.sh
@@ -114,12 +118,12 @@ mod-check: ## Fail if go.mod/go.sum are not tidy
 	go mod tidy -diff
 
 .PHONY: lint
-LINESTYLE_BASE ?= $(shell git rev-parse --quiet --verify '@{upstream}' >/dev/null 2>&1 && echo '@{upstream}' || echo HEAD)
+CHANGE_BASE ?= $(shell git rev-parse --quiet --verify '@{upstream}' >/dev/null 2>&1 && echo '@{upstream}' || echo HEAD)
 
 lint: $(GOLANGCI_LINT) ## Run golangci-lint and the one-line style check on changed lines
 ifneq ($(GO_PACKAGES),)
 	$(GOLANGCI_LINT) run ./...
-	./hack/linestyle-check.sh "$(LINESTYLE_BASE)"
+	./hack/linestyle-check.sh "$(CHANGE_BASE)"
 	@if command -v shellcheck >/dev/null; then shellcheck -x hack/*.sh; else echo "lint: shellcheck not installed, skipping hack/*.sh"; fi
 else
 	@echo "lint: no Go packages yet, skipping"
