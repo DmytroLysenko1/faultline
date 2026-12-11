@@ -438,8 +438,8 @@ func TestAnIrreversibleBucketRefusesWritesButLists(t *testing.T) {
 		t.Fatalf("UpdateStream: %v", err)
 	}
 	store := b.store(t)
-	if err := store.Register(settleContext(t, settleBudget), new(testGrant(t, 7))); !errors.Is(err, tokenadmin.ErrStoreUnavailable) ||
-		!errors.Is(err, ErrIrreversible) {
+	err := store.Register(settleContext(t, settleBudget), new(testGrant(t, 7)))
+	if !errors.Is(err, tokenadmin.ErrStoreUnavailable) || !errors.Is(err, ErrIrreversible) {
 		t.Errorf("Register = %v, want ErrStoreUnavailable and ErrIrreversible", err)
 	}
 	if _, err := store.Revoke(settleContext(t, settleBudget), grant.ID); !errors.Is(err, tokenadmin.ErrRevokeBlocked) ||
