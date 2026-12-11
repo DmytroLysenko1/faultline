@@ -19,7 +19,7 @@ if [ -n "$missing" ]; then
 	exit 1
 fi
 
-definition='GUARD_TARGETS := $(shell cat hack/tools.list)'
+definition="GUARD_TARGETS := \$(shell cat hack/tools.list)"
 grep -vF "$definition" "$root/Makefile" >"$scratch/Makefile"
 printf '%s\n' "$definition" >>"$scratch/Makefile"
 if [ -z "$(missing_detectors "$scratch/Makefile")" ]; then
