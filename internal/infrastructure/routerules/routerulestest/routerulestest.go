@@ -3,7 +3,7 @@ package routerulestest
 import (
 	"testing"
 
-	"github.com/DmytroLysenko1/faultline/pkg/filetest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
 )
 
 const (

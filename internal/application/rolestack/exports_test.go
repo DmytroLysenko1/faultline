@@ -8,8 +8,8 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
-	"github.com/DmytroLysenko1/faultline/pkg/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
 var (

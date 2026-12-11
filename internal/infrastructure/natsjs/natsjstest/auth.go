@@ -8,7 +8,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
 
-	"github.com/DmytroLysenko1/faultline/pkg/filetest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
 )
 
 const (

@@ -12,7 +12,7 @@ import (
 
 	"github.com/samber/lo"
 
-	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
 
 const (

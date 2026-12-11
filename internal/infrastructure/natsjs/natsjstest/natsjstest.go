@@ -12,8 +12,8 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 
-	"github.com/DmytroLysenko1/faultline/pkg/porttest"
-	"github.com/DmytroLysenko1/faultline/pkg/waittest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
 const (

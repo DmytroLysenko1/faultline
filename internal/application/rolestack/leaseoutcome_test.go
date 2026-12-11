@@ -10,9 +10,9 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
-	"github.com/DmytroLysenko1/faultline/pkg/difftest"
-	"github.com/DmytroLysenko1/faultline/pkg/logtest"
-	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/signaltest"
 )
 
 type leaseUnit struct {

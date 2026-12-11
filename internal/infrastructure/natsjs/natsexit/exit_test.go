@@ -15,8 +15,8 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsexit"
-	"github.com/DmytroLysenko1/faultline/pkg/difftest"
-	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
 const (

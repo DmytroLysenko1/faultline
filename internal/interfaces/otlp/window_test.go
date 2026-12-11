@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
-	"github.com/DmytroLysenko1/faultline/pkg/logtest"
-	"github.com/DmytroLysenko1/faultline/pkg/waittest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"

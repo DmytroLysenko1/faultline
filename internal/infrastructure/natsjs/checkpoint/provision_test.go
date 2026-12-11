@@ -20,7 +20,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
-	"github.com/DmytroLysenko1/faultline/pkg/filetest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
 )
 
 const (

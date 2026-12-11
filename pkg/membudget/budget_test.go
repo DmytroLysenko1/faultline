@@ -8,10 +8,10 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
 
 const overBudgetMessage = "worst-case memory exceeds the budget: 90.0 MiB > 85% of GOMEMLIMIT 100.0 MiB " +

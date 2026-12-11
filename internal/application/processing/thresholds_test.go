@@ -7,7 +7,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
-	"github.com/DmytroLysenko1/faultline/pkg/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
 
 func TestTheLagThresholdAllowsTheDelayTheIdleGapAndOneFire(t *testing.T) {

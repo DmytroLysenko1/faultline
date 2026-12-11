@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/DmytroLysenko1/faultline/pkg/filetest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/samber/lo"

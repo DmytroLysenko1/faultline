@@ -16,7 +16,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
-	"github.com/DmytroLysenko1/faultline/pkg/tlstest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tlstest"
 )
 
 const (

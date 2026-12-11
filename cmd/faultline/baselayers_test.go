@@ -8,10 +8,10 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
-	"github.com/DmytroLysenko1/faultline/pkg/logtest"
-	"github.com/DmytroLysenko1/faultline/pkg/porttest"
-	"github.com/DmytroLysenko1/faultline/pkg/signaltest"
-	"github.com/DmytroLysenko1/faultline/pkg/waittest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/signaltest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
 func TestTheRealLayersStopWithoutALateExit(t *testing.T) {

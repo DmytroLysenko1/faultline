@@ -6,7 +6,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/DmytroLysenko1/faultline/pkg/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
 type exit struct {

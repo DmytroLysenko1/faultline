@@ -151,22 +151,15 @@ linters:
           deny:
             - pkg: github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest
               desc: rendering field errors with test names is for tests only
-        tlstest-in-tests:
+        testkit-in-tests:
           files:
             - $all
             - "!$test"
             - "!**/*test/**"
+            - "!**/pkg/testkit/**"
           deny:
-            - pkg: github.com/DmytroLysenko1/faultline/pkg/tlstest
-              desc: the in-test certificate authority is for tests only
-        filetest-in-tests:
-          files:
-            - $all
-            - "!$test"
-            - "!**/*test/**"
-          deny:
-            - pkg: github.com/DmytroLysenko1/faultline/pkg/filetest
-              desc: temp files, links and permission fixtures are for tests only
+            - pkg: github.com/DmytroLysenko1/faultline/pkg/testkit
+              desc: pkg/testkit holds test helpers only
         routerulestest-in-tests:
           files:
             - $all
@@ -304,6 +297,7 @@ linters:
             - "!$test"
             - "!**/internal/**/*test/**"
             - "!**/pkg/*test/**"
+            - "!**/pkg/testkit/**"
             - "!**/test/**"
           deny:
             - pkg: github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest
@@ -334,19 +328,7 @@ linters:
               desc: test harnesses stay in tests
             - pkg: github.com/DmytroLysenko1/faultline/internal/interfaces/tokenscli/tokensclitest
               desc: test harnesses stay in tests
-            - pkg: github.com/DmytroLysenko1/faultline/pkg/logtest
-              desc: test harnesses stay in tests
-            - pkg: github.com/DmytroLysenko1/faultline/pkg/waittest
-              desc: test harnesses stay in tests
-            - pkg: github.com/DmytroLysenko1/faultline/pkg/signaltest
-              desc: test harnesses stay in tests
-            - pkg: github.com/DmytroLysenko1/faultline/pkg/difftest
-              desc: test harnesses stay in tests
-            - pkg: github.com/DmytroLysenko1/faultline/pkg/writetest
-              desc: test harnesses stay in tests
             - pkg: github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest
-              desc: test harnesses stay in tests
-            - pkg: github.com/DmytroLysenko1/faultline/pkg/porttest
               desc: test harnesses stay in tests
             - pkg: github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit/selftraceunittest
               desc: test harnesses stay in tests
@@ -564,7 +546,7 @@ linters:
         - pattern: ^(selfalert|selftrace|sketch|cardinality|tombstone|graphservice|decodelimit|tokens|otlp|admission|topology|checkpoint|natsjs|partition|membudget|connectapi|tokenadmin|processing|rolestack|natsunit|otlpunit|apiunit|tokensunit|record|feed|journal|routerules)\.[A-Za-z]*(Budget|Bytes|Thresholds)$
           msg: "thin cmd: sizing and thresholds are contributed by the layer that holds them"
         - pattern: ^time\.Sleep$
-          msg: "tests wait through pkg/waittest: a bare sleep is a second poll loop or a guess at a delay"
+          msg: "tests wait through pkg/testkit/waittest: a bare sleep is a second poll loop or a guess at a delay"
         - pattern: ^fmt\.Print(|f|ln)$
           msg: no stdout printing — use slog/zap (observability doctrine)
         - pattern: ^log\.(Print|Fatal|Panic)(|f|ln)$
@@ -705,25 +687,25 @@ linters:
       - path-except: (_test\.go$|/[a-z]+test/)
         linters:
           - forbidigo
-        text: "tests wait through pkg/waittest"
+        text: "tests wait through pkg/testkit/waittest"
       - path: ^(internal/application/processing/resume_test|internal/application/rolestack/leaseorder_test|internal/application/rolestack/leaseoutcome_test|internal/application/rolestack/stack_test|internal/application/rolestack/statsunit_test|internal/application/rolestack/supervisor_test|internal/application/rolestack/waitlog_test|internal/infrastructure/journaltest/heartbeat_test|internal/infrastructure/journaltest/position_test|internal/infrastructure/journaltest/wait_test|internal/infrastructure/natsjs/asynclog_internal_test|internal/infrastructure/natsjs/feed/corrupt_internal_test|internal/infrastructure/natsjs/feed/idle_internal_test|internal/infrastructure/natsjs/journal/journal_test|internal/infrastructure/natsjs/lease/lease_internal_test|internal/infrastructure/natsjs/natsunit/conn_dial_test|internal/infrastructure/natsjs/natsunit/stack_internal_test|internal/infrastructure/natsjs/tokens/checklog_internal_test|internal/infrastructure/natsjs/tokens/run_internal_test|internal/infrastructure/natsjs/writeguard_test|internal/infrastructure/natsjs/writeguardretry_test|internal/interfaces/httpstop/httpstop_test|internal/interfaces/otlp/service_internal_test|pkg/ctxtime/ctxtime_test)\.go$
         linters:
           - forbidigo
-        text: "tests wait through pkg/waittest"
+        text: "tests wait through pkg/testkit/waittest"
       - path: ^(cmd/faultline/killed_test|cmd/faultline/tokenssignal_test|internal/application/rolestack/leasestress_test|internal/infrastructure/natsjs/checkpoint/stop_more_internal_test|internal/infrastructure/natsjs/checkpoint/stop_world_internal_test|internal/infrastructure/natsjs/feed/fake_internal_test|internal/infrastructure/natsjs/lease/fake_internal_test|internal/infrastructure/natsjs/lease/lease_test|internal/infrastructure/natsjs/natsjstest/dedup_internal_test|internal/infrastructure/natsjs/tokens/nats_internal_test|internal/interfaces/tokenscli/output_internal_test|internal/interfaces/connectapi/graphservice/slowreader_test|internal/interfaces/connectapi/heap_probe_test|internal/interfaces/otlp/connflood_test|internal/interfaces/otlp/stall_test|internal/interfaces/otlp/window_test)\.go$
         linters:
           - forbidigo
-        text: "tests wait through pkg/waittest"
+        text: "tests wait through pkg/testkit/waittest"
       - path: ^internal/application/processing/partition_test\.go$
         source: '^\s*time\.Sleep\((lateRelease|f\.rig\.args\.feedClose)\)$'
         linters:
           - forbidigo
-        text: "tests wait through pkg/waittest"
+        text: "tests wait through pkg/testkit/waittest"
       - path: ^internal/application/rolestack/rolestacktest/rolestacktest\.go$
         source: '^\s*time\.Sleep\((f\.StartDelay|current\.Delay)\)$'
         linters:
           - forbidigo
-        text: "tests wait through pkg/waittest"
+        text: "tests wait through pkg/testkit/waittest"
       - path: (_test\.go$|/[a-z]+test/|^test/|^hack/)
         linters:
           - wrapcheck

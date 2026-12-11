@@ -5,9 +5,9 @@ import (
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/pkg/cliusage"
-	"github.com/DmytroLysenko1/faultline/pkg/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
 
 func TestAUsageRefusalReadsAsItsTextAndMatchesTheSameText(t *testing.T) {
