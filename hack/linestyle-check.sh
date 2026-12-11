@@ -1,16 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-base="${1:-HEAD}"
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=hack/guard-lib.sh
+source "$here/guard-lib.sh"
 cd "$(git rev-parse --show-toplevel)"
-if ! git rev-parse --verify --quiet "${base}^{commit}" >/dev/null; then
-	if ! git rev-parse --verify --quiet "HEAD~1^{commit}" >/dev/null; then
-		echo "linestyle: base $base is not a commit and HEAD has no parent" >&2
-		exit 2
-	fi
-	echo "linestyle: base $base is not a commit, checking against HEAD~1" >&2
-	base="HEAD~1"
-fi
+base=$(change_base "${1:-HEAD}" linestyle) || exit 2
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT

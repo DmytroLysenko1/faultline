@@ -1,0 +1,32 @@
+diff --git a/internal/interfaces/otlp/admission/admission.go b/internal/interfaces/otlp/admission/admission.go
+index c2dfb63..43417a7 100644
+--- a/internal/interfaces/otlp/admission/admission.go
++++ b/internal/interfaces/otlp/admission/admission.go
+@@ -41,10 +41,14 @@ const (
+ 
+ const unknownReason = "unknown"
+ 
+-var reasonNames = [ReasonCount]string{
+-	ReasonShare: "share",
+-	ReasonSlots: "slots",
+-	ReasonRate:  "rate",
++func reasonName(r Reason) string {
++	switch r {
++	case ReasonShare:
++		return "share"
++	case ReasonSlots:
++		return "slots"
++	}
++	return "rate"
+ }
+ 
+ var reasonSentinels = [ReasonCount]error{
+@@ -57,7 +61,7 @@ func (r Reason) String() string {
+ 	if r >= ReasonCount {
+ 		return unknownReason
+ 	}
+-	return reasonNames[r]
++	return reasonName(r)
+ }
+ 
+ func (r Reason) sentinel() error {
