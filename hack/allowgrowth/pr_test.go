@@ -165,7 +165,7 @@ func TestALooseningBeforeTheDecisionsCommitFails(t *testing.T) {
 	base := r.git("rev-parse", "HEAD")
 	r.loosen("loosen")
 	decisions := r.decide()
-	assertWant(t, failing(short(base)+rangeMark+short(decisions)+": "+gosecChange), r.judgePullRequest(base))
+	assertWant(t, failing(short(base)+rangeMark+short(decisions)+parentSuffix+": "+gosecChange), r.judgePullRequest(base))
 }
 
 func TestBootstrapNeedsTheDecisionsCommitFirst(t *testing.T) {
@@ -283,4 +283,50 @@ func TestAnUndecidedChangeNamesTheLineToAppendAndTheCommitItPrecedes(t *testing.
 			"append \"d14 nolint a.go gosec - 1\" to hack/owner-decisions in a commit before "+short(loosening)+"\n"+
 			"change nolint c.go lll - -> 1 needs a one-shot owner decision: "+
 			"append \"d15 nolint c.go lll - 1\" to hack/owner-decisions in a commit before "+short(added)+"\n"), got)
+}
+
+func TestOnlyACommitHashIsShortened(t *testing.T) {
+	tests := []struct {
+		name string
+		args string
+		want string
+	}{
+		{
+			name: "a sha1 hash is cut to the short width",
+			args: "196f09d0123456789abcdef0123456789abcdef0",
+			want: "196f09d",
+		},
+		{
+			name: "a sha256 hash is cut to the short width",
+			args: strings.Repeat("ab", 32),
+			want: "abababa",
+		},
+		{
+			name: "a hash with a parent suffix keeps the suffix",
+			args: "196f09d0123456789abcdef0123456789abcdef0^",
+			want: "196f09d^",
+		},
+		{
+			name: "a ref name longer than the width keeps its name",
+			args: "feature/allowgrowth",
+			want: "feature/allowgrowth",
+		},
+		{
+			name: "an abbreviated hash is kept as given",
+			args: "196f09d01",
+			want: "196f09d01",
+		},
+		{
+			name: "a hex-looking ref name of another length is kept",
+			args: "deadbeefdeadbeef",
+			want: "deadbeefdeadbeef",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if diff := cmp.Diff(tt.want, short(tt.args)); diff != "" {
+				t.Errorf("short(%q) mismatch (-want +got):\n%s", tt.args, diff)
+			}
+		})
+	}
 }

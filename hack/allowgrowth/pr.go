@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -14,6 +15,8 @@ const (
 	allowPattern = "hack/*.allow"
 	rangeMark    = ".."
 	shortWidth   = 7
+	hashGroup    = 1
+	suffixGroup  = 2
 )
 
 type pullRequest struct {
@@ -179,5 +182,13 @@ func prefixed(prefix string, lines []string) []string {
 }
 
 func short(ref string) string {
-	return ref[:min(len(ref), shortWidth)]
+	match := commitHash().FindStringSubmatch(ref)
+	if match == nil {
+		return ref
+	}
+	return match[hashGroup][:shortWidth] + match[suffixGroup]
+}
+
+func commitHash() *regexp.Regexp {
+	return regexp.MustCompile(`^([0-9a-f]{40}(?:[0-9a-f]{24})?)([\^~][\^~0-9]*)?$`)
 }
