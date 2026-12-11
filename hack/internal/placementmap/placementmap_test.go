@@ -85,13 +85,41 @@ func TestLayerOfFollowsThePath(t *testing.T) {
 		dir  string
 		want placementmap.Layer
 	}{
-		{name: "a domain package", dir: "internal/domain/a", want: placementmap.LayerDomain},
-		{name: "a command", dir: "cmd/a", want: placementmap.LayerCmd},
-		{name: "a shared package", dir: "pkg/a", want: placementmap.LayerShared},
-		{name: "a guard tool", dir: "hack/a", want: placementmap.LayerTool},
-		{name: "a harness package", dir: "test/a", want: placementmap.LayerHarness},
-		{name: "an unknown internal layer", dir: "internal/other/a", want: placementmap.LayerUnknown},
-		{name: "an unknown top dir", dir: "tools/a", want: placementmap.LayerUnknown},
+		{
+			name: "a domain package",
+			dir:  "internal/domain/a",
+			want: placementmap.LayerDomain,
+		},
+		{
+			name: "a command",
+			dir:  "cmd/a",
+			want: placementmap.LayerCmd,
+		},
+		{
+			name: "a shared package",
+			dir:  "pkg/a",
+			want: placementmap.LayerShared,
+		},
+		{
+			name: "a guard tool",
+			dir:  "hack/a",
+			want: placementmap.LayerTool,
+		},
+		{
+			name: "a harness package",
+			dir:  "test/a",
+			want: placementmap.LayerHarness,
+		},
+		{
+			name: "an unknown internal layer",
+			dir:  "internal/other/a",
+			want: placementmap.LayerUnknown,
+		},
+		{
+			name: "an unknown top dir",
+			dir:  "tools/a",
+			want: placementmap.LayerUnknown,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

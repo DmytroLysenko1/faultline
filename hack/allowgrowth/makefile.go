@@ -115,25 +115,37 @@ func (m *makefile) addVariable(match []string) bool {
 	previous, defined := m.variables[name]
 	switch match[variableOpAt] {
 	case simpleOperator, posixOperator:
-		m.variables[name] = variable{text: m.expand(text, undefinedIsEmpty), simple: true}
+		m.variables[name] = variable{
+			text:   m.expand(text, undefinedIsEmpty),
+			simple: true,
+		}
 	case ifUnsetOperator:
-		m.variables[name] = cmp.Or(previous, variable{text: text})
+		m.variables[name] = cmp.Or(previous, variable{
+			text: text,
+		})
 	case appendOperator:
 		m.variables[name] = previous.appended(m, text, defined)
 	default:
-		m.variables[name] = variable{text: text}
+		m.variables[name] = variable{
+			text: text,
+		}
 	}
 	return true
 }
 
 func (v variable) appended(m *makefile, text string, defined bool) variable {
 	if !defined {
-		return variable{text: text}
+		return variable{
+			text: text,
+		}
 	}
 	if v.simple {
 		text = m.expand(text, undefinedIsEmpty)
 	}
-	return variable{text: strings.TrimSpace(v.text + " " + text), simple: v.simple}
+	return variable{
+		text:   strings.TrimSpace(v.text + " " + text),
+		simple: v.simple,
+	}
 }
 
 func (m *makefile) addTarget(match []string) []string {
