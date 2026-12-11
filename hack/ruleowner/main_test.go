@@ -183,7 +183,7 @@ func TestAllowFileRatchet(t *testing.T) {
 			},
 			Want: tooltest.Want{
 				Exit:      2,
-				StderrHas: "allow line without reason",
+				StderrHas: allowfile.ErrNoReason.Error(),
 			},
 		},
 	}
@@ -217,7 +217,7 @@ func TestUsageAndNameFlag(t *testing.T) {
 			},
 			Want: tooltest.Want{
 				Exit:      2,
-				StderrHas: "read allow file",
+				StderrHas: allowfile.ErrUnreadable.Error(),
 			},
 		},
 		{

@@ -25,9 +25,10 @@ const (
 )
 
 var (
-	ErrNoReason  = errors.New("allow line without reason")
-	ErrNoCount   = errors.New("allow line without count")
-	ErrDuplicate = errors.New("duplicate allow key")
+	ErrNoReason   = errors.New("allow line without reason")
+	ErrNoCount    = errors.New("allow line without count")
+	ErrDuplicate  = errors.New("duplicate allow key")
+	ErrUnreadable = errors.New("read allow file")
 )
 
 type Entry struct {
@@ -167,7 +168,7 @@ func Read(name, path string) (Entries, error) {
 	}
 	content, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
-		return nil, fmt.Errorf("read allow file: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrUnreadable, err)
 	}
 	return Parse(name, content)
 }
