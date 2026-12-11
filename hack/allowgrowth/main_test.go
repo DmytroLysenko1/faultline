@@ -414,6 +414,55 @@ func TestSourceMarkersNeedADecisionOnlyWhenAdded(t *testing.T) {
 			},
 		},
 		{
+			name: "a goleak ignore through a dot import needs a decision",
+			args: args{
+				head: tree{
+					"a_test.go": "package a\n\nimport . \"go.uber.org/goleak\"\n\nvar o = IgnoreCurrent()\n",
+				},
+			},
+			want: failing("change goleak a_test.go IgnoreCurrent - -> 1" + needs),
+		},
+		{
+			name: "a goleak ignore taken as a func value needs a decision",
+			args: args{
+				head: tree{
+					"a_test.go": leakSource + "var ignore = goleak.IgnoreTopFunction\n\nvar o = ignore(\"x\")\n",
+				},
+			},
+			want: failing("change goleak a_test.go IgnoreTopFunction - -> 1" + needs),
+		},
+		{
+			name: "a goleak ignore whose result is selected further needs a decision",
+			args: args{
+				head: tree{
+					"a_test.go": leakSource + "var o = goleak.IgnoreCurrent().Field\n",
+				},
+			},
+			want: failing("change goleak a_test.go IgnoreCurrent - -> 1" + needs),
+		},
+		{
+			name: "an own name starting with Ignore is not counted without a dot import",
+			args: args{
+				head: tree{
+					"a_test.go": leakSource + "var IgnoreLater = 1\n\nvar _ = goleak.Find\n",
+				},
+			},
+			want: want{
+				Exit: 0,
+			},
+		},
+		{
+			name: "a field named like an ignore on another value is not counted under a dot import",
+			args: args{
+				head: tree{
+					"a_test.go": "package a\n\nimport . \"go.uber.org/goleak\"\n\nvar o = other.IgnoreCurrent\n\nvar _ = Find\n",
+				},
+			},
+			want: want{
+				Exit: 0,
+			},
+		},
+		{
 			name: "a goleak ignore named inside a string is not counted",
 			args: args{
 				head: tree{

@@ -24,6 +24,7 @@ const (
 	commentTrim   = "/ "
 	goleakImport  = "go.uber.org/goleak"
 	ignorePrefix  = "Ignore"
+	dotImport     = "."
 	nolintAll     = "all"
 	nolintPrefix  = "nolint:"
 	nolintTrailer = "//"
@@ -159,33 +160,34 @@ func (b *builder) addGoleak(name string, file *ast.File) {
 	if goleakName == "" {
 		return
 	}
-	ast.Inspect(file, func(node ast.Node) bool {
-		if ignore, ok := goleakIgnore(node, goleakName); ok {
+	var visit func(ast.Node) bool
+	visit = func(node ast.Node) bool {
+		ignore, counted := goleakIgnore(node, goleakName)
+		if counted {
 			b.entries.add(key(familyGoleak, name, ignore))
 		}
-		return true
-	})
+		selector, isSelector := node.(*ast.SelectorExpr)
+		if isSelector && !counted {
+			ast.Inspect(selector.X, visit)
+		}
+		return !counted && !isSelector
+	}
+	ast.Inspect(file, visit)
 }
 
 func goleakIgnore(node ast.Node, goleakName string) (string, bool) {
-	selector, isSelector := calledSelector(node)
-	if !isSelector {
-		return "", false
+	switch reference := node.(type) {
+	case *ast.SelectorExpr:
+		receiver, isIdent := reference.X.(*ast.Ident)
+		return reference.Sel.Name, isIdent && receiver.Name == goleakName && isIgnore(reference.Sel.Name)
+	case *ast.Ident:
+		return reference.Name, goleakName == dotImport && isIgnore(reference.Name)
 	}
-	receiver, isIdent := selector.X.(*ast.Ident)
-	if !isIdent || receiver.Name != goleakName || !strings.HasPrefix(selector.Sel.Name, ignorePrefix) {
-		return "", false
-	}
-	return selector.Sel.Name, true
+	return "", false
 }
 
-func calledSelector(node ast.Node) (*ast.SelectorExpr, bool) {
-	call, isCall := node.(*ast.CallExpr)
-	if !isCall {
-		return nil, false
-	}
-	selector, isSelector := call.Fun.(*ast.SelectorExpr)
-	return selector, isSelector
+func isIgnore(name string) bool {
+	return strings.HasPrefix(name, ignorePrefix)
 }
 
 func importName(file *ast.File, importPath string) string {
