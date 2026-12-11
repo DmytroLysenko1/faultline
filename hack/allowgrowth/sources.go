@@ -15,20 +15,15 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/allowfile"
+	"github.com/DmytroLysenko1/faultline/hack/internal/placementmap"
 )
 
 const (
-	concernMark   = "concern="
-	fieldLayer    = "layer"
-	fieldConcern  = "concern"
-	fieldConcerns = "concerns"
-	fieldMax      = "max"
 	usesLinter    = "golangci"
 	commentTrim   = "/ "
 	goleakImport  = "go.uber.org/goleak"
 	ignorePrefix  = "Ignore"
 	nolintAll     = "all"
-	valueMark     = "="
 	listSeparator = ","
 	pathSeparator = "/"
 	stepName      = "name"
@@ -36,7 +31,6 @@ const (
 	stepUses      = "uses"
 	allMatches    = -1
 	firstSubmatch = 1
-	concernsAtRow = 1
 )
 
 type workflow struct {
@@ -227,67 +221,34 @@ func (b *builder) addPlacement(name string) error {
 	if err != nil {
 		return err
 	}
-	for line := range strings.SplitSeq(string(content), lineBreak) {
-		if err := b.addPlacementLine(strings.Fields(line)); err != nil {
-			return err
-		}
+	mapped, err := placementmap.Parse(name, content)
+	if err != nil {
+		return err
+	}
+	for _, each := range mapped.Concerns {
+		b.addConcernRow(each)
+	}
+	for _, each := range mapped.Rows {
+		b.addRow(each)
 	}
 	return nil
 }
 
-func (b *builder) addPlacementLine(fields []string) error {
-	if allowfile.Blank(fields) {
-		return nil
-	}
-	if strings.HasPrefix(fields[0], concernMark) {
-		b.addConcernRow(fields)
-		return nil
-	}
-	return b.addRow(fields)
+func (b *builder) addConcernRow(row placementmap.ConcernRow) {
+	name := placementmap.ConcernKey + placementmap.ValueMark + string(row.Concern)
+	b.entries[key(familyMap, placementmap.Path, name, placementmap.OwnerKey)] = row.Owner
+	b.entries[key(familyMap, placementmap.Path, name, placementmap.CheckKey)] = row.Check
+	b.entries[key(familyMap, placementmap.Path, name, placementmap.ReviewerKey)] = row.Reviewer
 }
 
-func (b *builder) addConcernRow(fields []string) {
-	for _, field := range fields[concernsAtRow:] {
-		name, value, _ := strings.Cut(field, valueMark)
-		b.entries[key(familyMap, placementPath, fields[0], name)] = value
+func (b *builder) addRow(row *placementmap.Row) {
+	b.entries[key(familyMap, placementmap.Path, row.Dir, placementmap.LayerKey)] = string(row.Layer)
+	for _, each := range row.Concerns {
+		b.entries[key(familyMap, placementmap.Path, row.Dir, placementmap.ConcernKey, string(each))] = singleEntry
 	}
-}
-
-func (b *builder) addRow(fields []string) error {
-	dir := fields[0]
-	for _, field := range fields[concernsAtRow:] {
-		name, value, _ := strings.Cut(field, valueMark)
-		if err := b.addRowField(dir, name, value); err != nil {
-			return err
-		}
+	if row.MaxLines != 0 {
+		b.entries[key(familyMap, placementmap.Path, row.Dir, placementmap.MaxKey)] = strconv.Itoa(row.MaxLines)
 	}
-	return nil
-}
-
-func (b *builder) addRowField(dir, name, value string) error {
-	switch name {
-	case fieldLayer:
-		b.entries[key(familyMap, placementPath, dir, fieldLayer)] = value
-	case fieldConcerns:
-		b.addConcerns(dir, value)
-	case fieldMax:
-		return b.addMax(dir, value)
-	}
-	return nil
-}
-
-func (b *builder) addConcerns(dir, value string) {
-	for concern := range strings.SplitSeq(value, listSeparator) {
-		b.entries[key(familyMap, placementPath, dir, fieldConcern, concern)] = singleEntry
-	}
-}
-
-func (b *builder) addMax(dir, value string) error {
-	if _, err := strconv.Atoi(value); err != nil {
-		return fmt.Errorf("%s %s: %w", placementPath, dir, err)
-	}
-	b.entries[key(familyMap, placementPath, dir, fieldMax)] = value
-	return nil
 }
 
 func (b *builder) addRequired(name string) error {

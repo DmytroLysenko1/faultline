@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/DmytroLysenko1/faultline/hack/internal/placementmap"
 )
 
 type sourceLine struct {
@@ -40,7 +42,7 @@ func answerSources(answer string) []sourceLine {
 		return nil
 	}
 	var sources []sourceLine
-	for entry := range strings.SplitSeq(listed, listSeparator) {
+	for entry := range strings.SplitSeq(listed, placementmap.ListSeparator) {
 		file, line, _ := strings.Cut(entry, lineMark)
 		if number, err := strconv.Atoi(line); err == nil {
 			sources = append(sources, sourceLine{
@@ -95,5 +97,5 @@ func (s sourceLine) hitIn(hits []string) bool {
 }
 
 func (s sourceLine) hitPrefix() string {
-	return grepRoot + pathSlash + s.file + lineMark + strconv.Itoa(s.line) + lineMark
+	return grepRoot + placementmap.PathSlash + s.file + lineMark + strconv.Itoa(s.line) + lineMark
 }

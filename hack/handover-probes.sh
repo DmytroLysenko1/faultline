@@ -4,7 +4,7 @@ hack=$(cd "$(dirname "$0")" && pwd)
 scratch=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$scratch"' EXIT
 export GIT_AUTHOR_NAME=probe GIT_AUTHOR_EMAIL=probe@probe GIT_COMMITTER_NAME=probe GIT_COMMITTER_EMAIL=probe@probe
-export GUARD_BIN=$scratch/bin WORK_ROOT=$scratch/work STUB_LOG=$scratch/stub.log
+export GUARD_BIN=$scratch/bin WORK_ROOT=$scratch/work STUB_LOG=$scratch/stub.log PLACEMENT_BIN=$scratch/placement
 mismatches=0
 probes=0
 
@@ -14,6 +14,9 @@ stubs() {
 #!/usr/bin/env bash
 name=$(basename "$0")
 key=$(printf '%s' "${name%.sh}" | tr -c 'A-Za-z0-9' '_')
+if [ "$name" = placement ] && [ "${3:-}" = -owners ]; then
+	exec "$PLACEMENT_BIN" "$@"
+fi
 if [ "${1:-}" = -allow-name ]; then
 	echo "$name.allow"
 	exit 0
@@ -25,6 +28,7 @@ code=STUB_${key}_EXIT
 exit "${!code:-0}"
 EOF
 	chmod +x "$GUARD_BIN/stub"
+	(cd "$hack/.." && go build -o "$PLACEMENT_BIN" ./hack/placement)
 	for name in placement required-tests.sh twins ruleowner getters mutateowner; do
 		ln -s stub "$GUARD_BIN/$name"
 	done
@@ -287,6 +291,42 @@ ownerOnlyTouched() {
 	[ "$(sed -n 's/^# package //p' "$scratch/got")" = ./one ] || return 9
 }
 
+ownerReorderedRow() {
+	fixture
+	printf 'one concerns=rule layer=domain\nthree layer=test concerns=harness\ntwo layer=domain concerns=rule\n' >"$scratch/repo/hack/placement.map"
+	printf 'package one\n\nfunc Later() int {\n\treturn 5\n}\n' >"$scratch/repo/one/later.go"
+	commit "one with its row reordered"
+	owner s "$base" || return $?
+	[ "$(sed -n 's/^# package //p' "$scratch/got")" = ./one ] || return 9
+}
+
+ownerDeletedPackage() {
+	fixture
+	git -C "$scratch/repo" rm -q two/two.go
+	printf 'package one\n\nfunc Later() int {\n\treturn 5\n}\n' >"$scratch/repo/one/later.go"
+	commit "one changed, two deleted"
+	owner s "$base" || return $?
+	[ "$(sed -n 's/^# package //p' "$scratch/got")" = ./one ] || return 9
+}
+
+unmappedOwner() {
+	fixture
+	mkdir -p "$scratch/repo/internal/domain/fresh"
+	printf 'package fresh\n' >"$scratch/repo/internal/domain/fresh/fresh.go"
+	commit "an owner package without a row"
+}
+
+ownerUnmapped() {
+	unmappedOwner
+	owner s "$base" || return $?
+}
+
+handoverUnmapped() {
+	unmappedOwner
+	fresh mutate-owner.out
+	failingSaying "placement -owners: a touched owner package has no row in hack/placement.map" s "$base"
+}
+
 ownerNothingTouched() {
 	fixture
 	owner s "$base" || return $?
@@ -364,6 +404,10 @@ ownerProbes() {
 	probe "mutate-owner: package arguments are a usage error" 2 owner s "$base" ./one
 	probe "mutate-owner: only touched owners run, harness rows never" 0 ownerOnlyTouched
 	probe "mutate-owner: nothing touched records it and passes" 0 ownerNothingTouched
+	probe "mutate-owner: a row with its layer after another field keeps its package" 0 ownerReorderedRow
+	probe "mutate-owner: a deleted package with a stale row is not listed" 0 ownerDeletedPackage
+	expect "mutate-owner: an owner package without a row fails" 1 ownerUnmapped
+	probe "handover: an owner package without a row fails" 1 handoverUnmapped
 	probe "mutate-owner: each package gets a section" 0 ownerRuns "# package ./two"
 	STUB_mutateowner_EXIT=1 STUB_mutateowner_OUT="one.go:3 ==/!= killed only outside the owner" expect "mutate-owner: a finding fails and is recorded" 1 ownerRuns "killed only outside the owner"
 	reset

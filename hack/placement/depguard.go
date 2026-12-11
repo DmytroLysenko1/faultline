@@ -9,14 +9,16 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/DmytroLysenko1/faultline/hack/internal/placementmap"
 )
 
 const (
 	modulePath   = "github.com/DmytroLysenko1/faultline/"
 	allFiles     = "$all"
 	notTestFiles = "!$test"
-	internalTree = internalRoot + pathSlash
-	sharedTree   = string(layerShared) + pathSlash
+	internalTree = placementmap.InternalRoot + placementmap.PathSlash
+	sharedTree   = string(placementmap.LayerShared) + placementmap.PathSlash
 )
 
 type golangciFile struct {
@@ -78,7 +80,7 @@ func (r depguardRule) guarded() []string {
 }
 
 func within(dir, parent string) bool {
-	return dir == parent || strings.HasPrefix(dir, parent+pathSlash)
+	return dir == parent || strings.HasPrefix(dir, parent+placementmap.PathSlash)
 }
 
 func (g harnessGuards) covers(dir string) bool {
@@ -87,26 +89,26 @@ func (g harnessGuards) covers(dir string) bool {
 	})
 }
 
-func (r *row) treeHarness() bool {
-	inTree := strings.HasPrefix(r.dir, internalTree) || strings.HasPrefix(r.dir, sharedTree)
-	return r.layer == layerHarness && inTree
+func treeHarness(r *placementmap.Row) bool {
+	inTree := strings.HasPrefix(r.Dir, internalTree) || strings.HasPrefix(r.Dir, sharedTree)
+	return r.Layer == placementmap.LayerHarness && inTree
 }
 
-func harnessFindings(rows map[string]*row, guards harnessGuards) []string {
+func harnessFindings(rows map[string]*placementmap.Row, guards harnessGuards) []string {
 	return slices.Concat(unguardedHarness(rows, guards), guardsWithoutHarness(rows, guards))
 }
 
-func unguardedHarness(rows map[string]*row, guards harnessGuards) []string {
+func unguardedHarness(rows map[string]*placementmap.Row, guards harnessGuards) []string {
 	var lines []string
 	for dir, mapped := range rows {
-		if mapped.treeHarness() && !guards.covers(dir) {
+		if treeHarness(mapped) && !guards.covers(dir) {
 			lines = append(lines, finding(kindHarnessNotGuarded, dir))
 		}
 	}
 	return lines
 }
 
-func guardsWithoutHarness(rows map[string]*row, guards harnessGuards) []string {
+func guardsWithoutHarness(rows map[string]*placementmap.Row, guards harnessGuards) []string {
 	var lines []string
 	for _, guarded := range guards {
 		if !guardsHarnessRow(rows, guarded) {
@@ -116,9 +118,9 @@ func guardsWithoutHarness(rows map[string]*row, guards harnessGuards) []string {
 	return lines
 }
 
-func guardsHarnessRow(rows map[string]*row, guarded string) bool {
+func guardsHarnessRow(rows map[string]*placementmap.Row, guarded string) bool {
 	for dir, mapped := range rows {
-		if mapped.layer == layerHarness && within(dir, guarded) {
+		if mapped.Layer == placementmap.LayerHarness && within(dir, guarded) {
 			return true
 		}
 	}

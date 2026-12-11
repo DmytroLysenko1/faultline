@@ -13,26 +13,25 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/allowfile"
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
+	"github.com/DmytroLysenko1/faultline/hack/internal/placementmap"
 	"github.com/DmytroLysenko1/faultline/hack/internal/report"
 )
 
 const (
 	toolName        = "placement"
-	defaultMap      = "hack/placement.map"
 	defaultGolangci = ".golangci.yml"
 	locationMark    = " at "
 	kindSeparator   = " "
 )
 
 var (
-	errUsage      = errors.New("usage: placement [-gen] [-checklist f] [-map f] [-golangci f] [-allow f] <root>")
-	errConcernRow = errors.New("concern row needs concern=, owner=, check= and reviewer=")
-	errNoDir      = errors.New("row without dir")
+	errUsage = errors.New("usage: placement [-gen] [-checklist f] [-owners f] [-map f] [-golangci f] [-allow f] <root>")
 )
 
 type options struct {
 	allow         *allowfile.Flags
 	checklistPath string
+	ownersPath    string
 	golangciPath  string
 	mapPath       string
 	mapName       string
@@ -48,6 +47,9 @@ func run(arguments []string, stdout, stderr io.Writer) int {
 	parsed, err := parse(arguments, stderr)
 	if err != nil {
 		return report.Usage(stderr, err)
+	}
+	if parsed.ownersPath != "" {
+		return ownersMode(&parsed, stdout, stderr)
 	}
 	if parsed.checklistPath != "" {
 		return checklistMode(context.Background(), &parsed, stdout, stderr)
@@ -72,10 +74,11 @@ func parse(arguments []string, stderr io.Writer) (options, error) {
 	set := flag.NewFlagSet(toolName, flag.ContinueOnError)
 	set.SetOutput(stderr)
 	generate := set.Bool("gen", false, "print a map for the tree instead of checking it")
-	mapPath := set.String("map", defaultMap, "map file, relative to root")
+	mapPath := set.String("map", placementmap.Path, "map file, relative to root")
 	golangci := set.String("golangci", defaultGolangci, "golangci config, relative to root")
 	allow := allowfile.Register(set, "<finding key> <count> — <reason>")
 	checklistPath := set.String("checklist", "", "checklist.out: check only the reviewer answers against the map")
+	ownersPath := set.String("owners", "", "file of changed Go paths: print the owner packages they touch")
 	if err := set.Parse(arguments); err != nil {
 		return options{}, fmt.Errorf("placement flags: %w", err)
 	}
@@ -91,6 +94,7 @@ func parse(arguments []string, stderr io.Writer) (options, error) {
 	return options{
 		allow:         allow,
 		checklistPath: *checklistPath,
+		ownersPath:    *ownersPath,
 		golangciPath:  resolve(root, *golangci),
 		mapPath:       resolve(root, *mapPath),
 		mapName:       *mapPath,
@@ -120,7 +124,7 @@ func treeMeasure(parsed *options) (map[string]int, error) {
 }
 
 func findings(parsed *options, scanned *tree) ([]string, error) {
-	mapped, err := readMap(parsed.mapPath)
+	mapped, err := placementmap.Read(parsed.mapPath)
 	if err != nil {
 		return nil, err
 	}
@@ -133,11 +137,11 @@ func findings(parsed *options, scanned *tree) ([]string, error) {
 		return nil, err
 	}
 	return slices.Concat(
-		rowFindings(scanned.packages, mapped.rows, parsed.mapName),
+		rowFindings(scanned.packages, mapped.Rows, parsed.mapName),
 		concernRowFindings(&mapped),
 		concernFindings(scanned.packages, &mapped),
-		harnessFindings(mapped.rows, guards),
-		sizeFindings(scanned.packages, mapped.rows),
+		harnessFindings(mapped.Rows, guards),
+		sizeFindings(scanned.packages, mapped.Rows),
 		envFindings(scanned.envNames, scanned.literals),
 		scanned.envInCmd,
 		unlisted,

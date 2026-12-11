@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/allowfile"
+	"github.com/DmytroLysenko1/faultline/hack/internal/placementmap"
 	"github.com/DmytroLysenko1/faultline/hack/internal/report"
 )
 
@@ -66,12 +67,12 @@ func placeholder() *regexp.Regexp {
 }
 
 func answerKeys() []string {
-	return []string{reviewerKey, answerKey, patternKey}
+	return []string{placementmap.ReviewerKey, answerKey, patternKey}
 }
 
 func checklistMode(ctx context.Context, parsed *options, stdout, stderr io.Writer) int {
 	return report.Run(stdout, stderr, func() (report.Verdict, error) {
-		mapped, err := readMap(parsed.mapPath)
+		mapped, err := placementmap.Read(parsed.mapPath)
 		if err != nil {
 			return report.Verdict{}, err
 		}
@@ -85,10 +86,10 @@ func checklistMode(ctx context.Context, parsed *options, stdout, stderr io.Write
 	})
 }
 
-func expectedChecklist(mapped placementMap) map[checklistRow]string {
+func expectedChecklist(mapped placementmap.Map) map[checklistRow]string {
 	expected := maps.Clone(fixedChecklist())
-	for _, each := range mapped.concerns {
-		expected[checklistRow(pair(concernKey, string(each.concern)))] = each.reviewer
+	for _, each := range mapped.Concerns {
+		expected[checklistRow(pair(placementmap.ConcernKey, string(each.Concern)))] = each.Reviewer
 	}
 	return expected
 }
@@ -112,12 +113,12 @@ func parseAnswer(fields []string) checklistAnswer {
 	values := map[string]string{}
 	keys := make([]string, 0, len(fields))
 	for _, field := range fields {
-		key, value, _ := strings.Cut(field, valueMark)
+		key, value, _ := strings.Cut(field, placementmap.ValueMark)
 		values[key] = value
 		keys = append(keys, key)
 	}
 	return checklistAnswer{
-		reviewer: values[reviewerKey],
+		reviewer: values[placementmap.ReviewerKey],
 		answer:   values[answerKey],
 		pattern:  values[patternKey],
 		keys:     keys,
@@ -144,7 +145,8 @@ func checklistFindings(
 
 func rowAnswerFindings(ctx context.Context, root string, row checklistRow, reviewer string, given []checklistAnswer) []string {
 	if len(given) == 0 {
-		return []string{strings.Join([]string{checklistMissing, string(row), pair(reviewerKey, reviewer)}, kindSeparator)}
+		missing := []string{checklistMissing, string(row), pair(placementmap.ReviewerKey, reviewer)}
+		return []string{strings.Join(missing, kindSeparator)}
 	}
 	var lines []string
 	if len(given) > 1 {

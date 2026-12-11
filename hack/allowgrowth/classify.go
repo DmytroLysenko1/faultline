@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/DmytroLysenko1/faultline/hack/internal/placementmap"
 )
 
 const (
@@ -97,18 +99,18 @@ func mapTightening(entry, from, to string, base ledger) bool {
 		return false
 	}
 	row := fields[mapRowAt]
-	if strings.HasPrefix(row, concernMark) {
+	if strings.HasPrefix(row, placementmap.ConcernKey+placementmap.ValueMark) {
 		return from == absent
 	}
-	newRow := base.value(key(familyMap, placementPath, row, fieldLayer)) == absent
+	newRow := base.value(key(familyMap, placementmap.Path, row, placementmap.LayerKey)) == absent
 	return newRow || rowFieldTightens(fields[mapFieldAt], from, to)
 }
 
 func rowFieldTightens(field, from, to string) bool {
 	switch field {
-	case fieldConcern:
+	case placementmap.ConcernKey:
 		return to == absent
-	case fieldMax:
+	case placementmap.MaxKey:
 		return shrinks(from, to)
 	}
 	return false

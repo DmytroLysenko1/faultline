@@ -24,7 +24,7 @@ const (
 	bigFiles      = 4
 	bigFileLines  = 648
 	bigLines      = 2600
-	usageLine     = "usage: placement [-gen] [-checklist f] [-map f] [-golangci f] [-allow f] <root>\n"
+	usageLine     = "usage: placement [-gen] [-checklist f] [-owners f] [-map f] [-golangci f] [-allow f] <root>\n"
 )
 
 func extraDecl() string {

@@ -25,14 +25,9 @@ declared() {
 	}' </dev/null
 }
 
-goFiles() {
-	grep -E '\.go$' | grep -vE '(^|/)testdata/' || true
-}
-
 sweepNames() {
-	git ls-files -co --exclude-standard | goFiles >"$scratch/all"
-	git diff --name-only --diff-filter=d "$base" | goFiles >"$scratch/changed"
-	git ls-files -o --exclude-standard | goFiles >>"$scratch/changed"
+	git ls-files -co --exclude-standard | go_files >"$scratch/all"
+	changed_go_files "$base" >"$scratch/changed"
 	[ -s "$scratch/changed" ] || return 0
 	declared "$scratch/all" | sort -u >"$scratch/index"
 	declared "$scratch/changed" | cut -f1 | sort -u >"$scratch/names"

@@ -24,12 +24,19 @@ tree_header() {
 	} | shasum -a 256 | cut -d' ' -f1)"
 }
 
-owner_packages() {
+go_files() {
+	grep -E '\.go$' | grep -vE '(^|/)testdata/' || true
+}
+
+changed_go_files() {
 	{
-		git diff --name-only "$1" -- '*.go'
-		git ls-files -o --exclude-standard -- '*.go'
-	} | sed 's|/[^/]*$||' | sort -u |
-		awk 'NR == FNR { if ($2 ~ /^layer=/ && $2 != "layer=test") owner[$1] = 1; next } owner[$0] { print "./" $0 }' "$placement_map" -
+		git diff --name-only --diff-filter=d "$1"
+		git ls-files -o --exclude-standard
+	} | go_files
+}
+
+owner_packages() {
+	changed_go_files "$1" | run_tool placement -map "$placement_map" -owners /dev/stdin .
 }
 
 slice_dir() {

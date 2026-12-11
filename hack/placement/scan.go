@@ -9,15 +9,16 @@ import (
 	"strings"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
+	"github.com/DmytroLysenko1/faultline/hack/internal/placementmap"
 	"github.com/DmytroLysenko1/faultline/hack/internal/symbols"
 )
 
 const (
+	rowInKey       = "row-in"
 	envPrefix      = "env"
 	mainFile       = "main.go"
 	mainPackage    = "main"
 	binaryDepth    = 2
-	pathSlash      = "/"
 	lineMark       = ":"
 	literalMark    = "\t"
 	nolintMark     = "nolint"
@@ -30,7 +31,7 @@ type packageInfo struct {
 	dir     string
 	lines   int
 	files   map[string]int
-	derived map[concern]string
+	derived map[placementmap.Concern]string
 }
 
 type primitives map[string]bool
@@ -83,7 +84,7 @@ func placeOf(fset *token.FileSet, name string, position token.Pos) string {
 }
 
 func (t *tree) noteEnvInCmd(pkg *load.Package, name string, file *ast.File) {
-	if layerOf(filepath.Dir(name)) != layerCmd {
+	if placementmap.LayerOf(filepath.Dir(name)) != placementmap.LayerCmd {
 		return
 	}
 	if binaryMain(name, file) {
@@ -110,7 +111,7 @@ func (t *tree) noteEnvReads(pkg *load.Package, name string, file *ast.File) {
 }
 
 func binaryMain(name string, file *ast.File) bool {
-	depth := len(strings.Split(filepath.ToSlash(filepath.Dir(name)), pathSlash))
+	depth := len(strings.Split(filepath.ToSlash(filepath.Dir(name)), placementmap.PathSlash))
 	return filepath.Base(name) == mainFile && file.Name.Name == mainPackage && depth == binaryDepth
 }
 
@@ -124,7 +125,7 @@ func (t *tree) packageOf(dir string) *packageInfo {
 		info = &packageInfo{
 			dir:     dir,
 			files:   map[string]int{},
-			derived: map[concern]string{},
+			derived: map[placementmap.Concern]string{},
 		}
 		t.packages[dir] = info
 	}
@@ -163,7 +164,8 @@ func (p primitives) grow(declared declarations) bool {
 
 func (d declarations) collectShared(pkg *load.Package) {
 	for index, file := range pkg.Files {
-		if layerOf(filepath.Dir(pkg.Names[index])) == layerShared && !skipped(pkg.Names[index], file) {
+		shared := placementmap.LayerOf(filepath.Dir(pkg.Names[index])) == placementmap.LayerShared
+		if shared && !skipped(pkg.Names[index], file) {
 			d.collect(pkg.Info, file)
 		}
 	}
@@ -204,10 +206,10 @@ func (p primitives) waitsIn(info *types.Info, body ast.Node) bool {
 	return found
 }
 
-type concernNote func(kind concern, node ast.Node)
+type concernNote func(kind placementmap.Concern, node ast.Node)
 
-func (p primitives) deriveConcerns(pkg *load.Package, name string, file *ast.File, derived map[concern]string) {
-	note := func(kind concern, node ast.Node) {
+func (p primitives) deriveConcerns(pkg *load.Package, name string, file *ast.File, derived map[placementmap.Concern]string) {
+	note := func(kind placementmap.Concern, node ast.Node) {
 		if _, seen := derived[kind]; !seen {
 			derived[kind] = placeOf(pkg.Fset, name, node.Pos())
 		}

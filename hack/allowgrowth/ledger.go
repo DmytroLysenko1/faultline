@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/allowfile"
+	"github.com/DmytroLysenko1/faultline/hack/internal/placementmap"
 )
 
 type family string
@@ -27,23 +28,22 @@ const (
 )
 
 const (
-	golangciPath  = ".golangci.yml"
-	makefilePath  = "Makefile"
-	placementPath = "hack/placement.map"
-	requiredPath  = "hack/required-tests"
-	hackPrefix    = "hack/"
-	workflowDir   = ".github/workflows/"
-	allowSuffix   = ".allow"
-	goSuffix      = ".go"
-	testdataDir   = "testdata"
-	testSuffix    = "_test.go"
-	cmdPrefix     = "cmd/"
-	hashLength    = 12
-	sourceAt      = 1
-	spaceEscape   = `\x20`
-	keySeparator  = " "
-	singleEntry   = "1"
-	unreadable    = "unreadable "
+	golangciPath = ".golangci.yml"
+	makefilePath = "Makefile"
+	requiredPath = "hack/required-tests"
+	hackPrefix   = "hack/"
+	workflowDir  = ".github/workflows/"
+	allowSuffix  = ".allow"
+	goSuffix     = ".go"
+	testdataDir  = "testdata"
+	testSuffix   = "_test.go"
+	cmdPrefix    = "cmd/"
+	hashLength   = 12
+	sourceAt     = 1
+	spaceEscape  = `\x20`
+	keySeparator = " "
+	singleEntry  = "1"
+	unreadable   = "unreadable "
 )
 
 type ledger map[string]string
@@ -179,7 +179,7 @@ func (b *builder) handlers(guarded guardTools) []handler {
 	return []handler{
 		on(isAllowFile, b.addAllow),
 		on(equals(golangciPath), b.addGolangci),
-		on(equals(placementPath), b.addPlacement),
+		on(equals(placementmap.Path), b.addPlacement),
 		on(equals(requiredPath), b.addRequired),
 		on(isAcceptedFile, b.addAccepted),
 		on(isWorkflow, b.addWorkflow),

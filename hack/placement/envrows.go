@@ -17,6 +17,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/expr"
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
+	"github.com/DmytroLysenko1/faultline/hack/internal/placementmap"
 	"github.com/DmytroLysenko1/faultline/hack/internal/symbols"
 	"github.com/DmytroLysenko1/faultline/pkg/envaccepted"
 )
@@ -113,8 +114,8 @@ func (s *envScan) addFile(pkg *load.Package, sources *sourceFiles, name string, 
 
 func (s *envScan) binaryOf(name string) (*binaryTable, bool) {
 	rest, inCmd := strings.CutPrefix(name, cmdDir)
-	binary, file, found := strings.Cut(rest, pathSlash)
-	if !inCmd || !found || strings.Contains(file, pathSlash) {
+	binary, file, found := strings.Cut(rest, placementmap.PathSlash)
+	if !inCmd || !found || strings.Contains(file, placementmap.PathSlash) {
 		return nil, false
 	}
 	key := cmdDir + binary
@@ -330,7 +331,7 @@ func (s *envScan) findings() ([]string, error) {
 }
 
 func (s *envScan) binaryFindings(binary string, table *binaryTable) ([]string, error) {
-	acceptedPath := binary + pathSlash + envaccepted.File
+	acceptedPath := binary + placementmap.PathSlash + envaccepted.File
 	accepted, listed, err := s.accepted(acceptedPath)
 	if err != nil {
 		return nil, err

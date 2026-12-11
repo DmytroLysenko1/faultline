@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/hack/internal/placementmap"
 	"github.com/DmytroLysenko1/faultline/hack/internal/tooltest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
 )
@@ -713,10 +714,10 @@ func TestMapAndRequiredChangesNeedADecisionUnlessTheyTighten(t *testing.T) {
 			name: "a higher placement max needs a decision",
 			args: args{
 				base: tree{
-					placementPath: placementRow,
+					placementmap.Path: placementRow,
 				},
 				head: tree{
-					placementPath: "internal/a layer=domain concerns=x max=5\n",
+					placementmap.Path: "internal/a layer=domain concerns=x max=5\n",
 				},
 			},
 			want: failing("change map hack/placement.map internal/a max 3 -> 5" + needs),
@@ -725,10 +726,10 @@ func TestMapAndRequiredChangesNeedADecisionUnlessTheyTighten(t *testing.T) {
 			name: "a lower placement max and a dropped concern are free",
 			args: args{
 				base: tree{
-					placementPath: placementRow,
+					placementmap.Path: placementRow,
 				},
 				head: tree{
-					placementPath: "internal/a layer=domain max=2\n",
+					placementmap.Path: "internal/a layer=domain max=2\n",
 				},
 			},
 			want: want{
@@ -739,10 +740,10 @@ func TestMapAndRequiredChangesNeedADecisionUnlessTheyTighten(t *testing.T) {
 			name: "a concern added to an old row needs a decision",
 			args: args{
 				base: tree{
-					placementPath: placementRow,
+					placementmap.Path: placementRow,
 				},
 				head: tree{
-					placementPath: "internal/a layer=domain concerns=x,y max=3\n",
+					placementmap.Path: "internal/a layer=domain concerns=x,y max=3\n",
 				},
 			},
 			want: failing("change map hack/placement.map internal/a concern y - -> 1" + needs),
@@ -751,10 +752,10 @@ func TestMapAndRequiredChangesNeedADecisionUnlessTheyTighten(t *testing.T) {
 			name: "a new placement row is free",
 			args: args{
 				base: tree{
-					placementPath: placementRow,
+					placementmap.Path: placementRow,
 				},
 				head: tree{
-					placementPath: placementRow + "internal/b layer=app max=9\n",
+					placementmap.Path: placementRow + "internal/b layer=app max=9\n",
 				},
 			},
 			want: want{
@@ -765,19 +766,30 @@ func TestMapAndRequiredChangesNeedADecisionUnlessTheyTighten(t *testing.T) {
 			name: "a changed concern row needs a decision",
 			args: args{
 				base: tree{
-					placementPath: "concern=x a=1\n",
+					placementmap.Path: "concern=x owner=internal/a check=judgement reviewer=clean-arch\n",
 				},
 				head: tree{
-					placementPath: "concern=x a=2\n",
+					placementmap.Path: "concern=x owner=internal/b check=judgement reviewer=clean-arch\n",
 				},
 			},
-			want: failing("change map hack/placement.map concern=x a 1 -> 2" + needs),
+			want: failing("change map hack/placement.map concern=x owner internal/a -> internal/b" + needs),
+		},
+		{
+			name: "a concern row without its reviewer is a usage error",
+			args: args{
+				head: tree{
+					placementmap.Path: "concern=x owner=internal/a check=judgement\n",
+				},
+			},
+			want: want{
+				Exit: 2,
+			},
 		},
 		{
 			name: "a placement max that is not a number is a usage error",
 			args: args{
 				head: tree{
-					placementPath: "internal/a layer=domain max=x\n",
+					placementmap.Path: "internal/a layer=domain max=x\n",
 				},
 			},
 			want: want{

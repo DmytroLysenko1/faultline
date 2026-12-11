@@ -46,7 +46,8 @@ if fresh dup-sweep.out; then
 	done < <(unanswered)
 fi
 if fresh mutate-owner.out; then
-	[ "$(sed -n 's/^# package //p' "$dir/mutate-owner.out")" = "$(owner_packages "$base")" ] ||
+	owners=$(owner_packages "$base") || fail "placement -owners: a touched owner package has no row in $placement_map"
+	[ "$(sed -n 's/^# package //p' "$dir/mutate-owner.out")" = "$owners" ] ||
 		fail "mutate-owner.out: its packages are not the owners touched since $base"
 	if grep -qE '^# exit [1-9]' "$dir/mutate-owner.out"; then
 		fail "mutate-owner.out: findings"

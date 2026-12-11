@@ -12,6 +12,7 @@ hack/internal/gitx layer=hack concerns=cli,env-read,os-exit,timer
 hack/internal/gitrange layer=hack concerns=cli,env-read,os-exit
 hack/internal/load layer=hack concerns=cli,env-read,os-exit
 hack/internal/load/loadtest layer=test concerns=harness
+hack/internal/placementmap layer=hack concerns=cli,env-read,os-exit
 hack/internal/report layer=hack concerns=cli,env-read,os-exit
 hack/internal/symbols layer=hack concerns=cli,env-read,os-exit
 hack/internal/tooltest layer=test concerns=harness

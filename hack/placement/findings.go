@@ -6,35 +6,35 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/DmytroLysenko1/faultline/hack/internal/placementmap"
 )
 
-type concern string
-
 const (
-	concernTimer          concern = "timer"
-	concernRetry          concern = "retry"
-	concernSpawn          concern = "spawn"
-	concernClassification concern = "classification"
-	concernExit           concern = "os-exit"
-	concernEnvRead        concern = "env-read"
-	concernRule           concern = "rule"
-	concernHarness        concern = "harness"
-	concernWiring         concern = "wiring"
-	concernSignal         concern = "signal"
-	concernExitMap        concern = "exit-map"
-	concernCli            concern = "cli"
-	concernRender         concern = "render"
-	concernBudget         concern = "budget"
-	concernExitCode       concern = "exit-code"
-	concernOrchestration  concern = "orchestration"
-	concernReadiness      concern = "readiness"
-	concernHint           concern = "hint"
-	concernExitEvent      concern = "exit-event"
-	concernBounds         concern = "bounds"
-	concernRestoreOrder   concern = "restore-order"
-	concernStopOrder      concern = "stop-order"
-	concernGrammar        concern = "grammar"
-	concernSizing         concern = "sizing"
+	concernTimer          placementmap.Concern = "timer"
+	concernRetry          placementmap.Concern = "retry"
+	concernSpawn          placementmap.Concern = "spawn"
+	concernClassification placementmap.Concern = "classification"
+	concernExit           placementmap.Concern = "os-exit"
+	concernEnvRead        placementmap.Concern = "env-read"
+	concernRule           placementmap.Concern = "rule"
+	concernHarness        placementmap.Concern = "harness"
+	concernWiring         placementmap.Concern = "wiring"
+	concernSignal         placementmap.Concern = "signal"
+	concernExitMap        placementmap.Concern = "exit-map"
+	concernCli            placementmap.Concern = "cli"
+	concernRender         placementmap.Concern = "render"
+	concernBudget         placementmap.Concern = "budget"
+	concernExitCode       placementmap.Concern = "exit-code"
+	concernOrchestration  placementmap.Concern = "orchestration"
+	concernReadiness      placementmap.Concern = "readiness"
+	concernHint           placementmap.Concern = "hint"
+	concernExitEvent      placementmap.Concern = "exit-event"
+	concernBounds         placementmap.Concern = "bounds"
+	concernRestoreOrder   placementmap.Concern = "restore-order"
+	concernStopOrder      placementmap.Concern = "stop-order"
+	concernGrammar        placementmap.Concern = "grammar"
+	concernSizing         placementmap.Concern = "sizing"
 )
 
 type findingKind string
@@ -95,7 +95,7 @@ func finding(kind findingKind, parts ...string) string {
 }
 
 func pair(key, value string) string {
-	return key + valueMark + value
+	return key + placementmap.ValueMark + value
 }
 
 type ownership string
@@ -106,39 +106,39 @@ const (
 	ownedOutsideCmd         ownership = "outside-cmd"
 )
 
-func allowedConcerns() map[layer][]concern {
-	return map[layer][]concern{
-		layerCmd:    {concernEnvRead, concernWiring, concernExit, concernSignal, concernExitMap},
-		layerDomain: {concernRule, concernExitCode},
-		layerApplication: {
+func allowedConcerns() map[placementmap.Layer][]placementmap.Concern {
+	return map[placementmap.Layer][]placementmap.Concern{
+		placementmap.LayerCmd:    {concernEnvRead, concernWiring, concernExit, concernSignal, concernExitMap},
+		placementmap.LayerDomain: {concernRule, concernExitCode},
+		placementmap.LayerApplication: {
 			concernRule, concernOrchestration, concernBudget, concernExitCode, concernRetry,
 			concernReadiness, concernClassification, concernTimer, concernSpawn,
 		},
-		layerInfrastructure: {
+		placementmap.LayerInfrastructure: {
 			concernRule, concernBudget, concernRetry, concernTimer, concernClassification,
 			concernHint, concernExitCode, concernSpawn, concernRender,
 		},
-		layerInterfaces: {
+		placementmap.LayerInterfaces: {
 			concernRule, concernCli, concernRender, concernBudget,
 			concernClassification, concernExitCode, concernTimer, concernSpawn,
 		},
-		layerCli: {
+		placementmap.LayerCli: {
 			concernRule, concernCli, concernRender, concernClassification, concernExitCode, concernTimer, concernSpawn,
 		},
-		layerShared: {concernRule, concernTimer, concernRender, concernClassification, concernSpawn},
-		layerHarness: {
+		placementmap.LayerShared: {concernRule, concernTimer, concernRender, concernClassification, concernSpawn},
+		placementmap.LayerHarness: {
 			concernHarness, concernTimer, concernSpawn, concernClassification,
 			concernRetry, concernEnvRead, concernExit,
 		},
-		layerTool: {
+		placementmap.LayerTool: {
 			concernCli, concernEnvRead, concernExit, concernRender,
 			concernTimer, concernClassification, concernSpawn, concernRetry,
 		},
 	}
 }
 
-func concernOwnership() map[concern]ownership {
-	return map[concern]ownership{
+func concernOwnership() map[placementmap.Concern]ownership {
+	return map[placementmap.Concern]ownership{
 		concernBudget:         ownedByJudgement,
 		concernRender:         ownedByJudgementOrValue,
 		concernExitEvent:      ownedByJudgement,
@@ -156,8 +156,8 @@ func concernOwnership() map[concern]ownership {
 	}
 }
 
-func judgementConcerns() []concern {
-	var judged []concern
+func judgementConcerns() []placementmap.Concern {
+	var judged []placementmap.Concern
 	for each, owned := range concernOwnership() {
 		if owned != ownedOutsideCmd {
 			judged = append(judged, each)
@@ -175,41 +175,45 @@ func envToken() *regexp.Regexp {
 	return regexp.MustCompile(`[A-Za-z0-9_]+`)
 }
 
-func ownedElsewhere(dir string, kind concern) bool {
-	return layerOf(dir) == layerCmd && concernOwnership()[kind] == ownedOutsideCmd
+func ownedElsewhere(dir string, kind placementmap.Concern) bool {
+	return placementmap.LayerOf(dir) == placementmap.LayerCmd && concernOwnership()[kind] == ownedOutsideCmd
 }
 
-func rowFindings(packages map[string]*packageInfo, rows map[string]*row, mapName string) []string {
+func rowFindings(packages map[string]*packageInfo, rows map[string]*placementmap.Row, mapName string) []string {
 	var lines []string
 	for dir := range packages {
 		if _, ok := rows[dir]; !ok {
-			lines = append(lines, finding(kindMissingRow, dir, pair(layerKey, string(layerOf(dir))), pair(rowInKey, mapName)))
+			lines = append(lines, missingRow(dir, mapName))
 		}
 	}
 	for dir, mapped := range rows {
-		lines = append(lines, mapped.problems(packages[dir])...)
+		lines = append(lines, rowProblems(mapped, packages[dir])...)
 	}
 	return lines
 }
 
-func (r *row) problems(scanned *packageInfo) []string {
+func missingRow(dir, mapName string) string {
+	return finding(kindMissingRow, dir, pair(placementmap.LayerKey, string(placementmap.LayerOf(dir))), pair(rowInKey, mapName))
+}
+
+func rowProblems(r *placementmap.Row, scanned *packageInfo) []string {
 	if scanned == nil {
-		return []string{finding(kindStaleRow, r.dir)}
+		return []string{finding(kindStaleRow, r.Dir)}
 	}
 	var lines []string
-	if derived := layerOf(r.dir); derived != r.layer {
-		lines = append(lines, finding(kindLayerMismatch, r.dir, pair("map", string(r.layer)), pair("path", string(derived))))
+	if derived := placementmap.LayerOf(r.Dir); derived != r.Layer {
+		lines = append(lines, finding(kindLayerMismatch, r.Dir, pair("map", string(r.Layer)), pair("path", string(derived))))
 	}
-	allowed := allowedConcerns()[r.layer]
-	for _, each := range scanned.held(r.concerns) {
+	allowed := allowedConcerns()[r.Layer]
+	for _, each := range scanned.held(r.Concerns) {
 		if !slices.Contains(allowed, each) {
-			lines = append(lines, finding(kindConcernNotAllowed, r.dir, string(each), onLayer, string(r.layer)))
+			lines = append(lines, finding(kindConcernNotAllowed, r.Dir, string(each), onLayer, string(r.Layer)))
 		}
 	}
 	return lines
 }
 
-func (p *packageInfo) held(declared []concern) []concern {
+func (p *packageInfo) held(declared []placementmap.Concern) []placementmap.Concern {
 	held := slices.Clone(declared)
 	for derived := range p.derived {
 		if !ownedElsewhere(p.dir, derived) && !slices.Contains(held, derived) {
@@ -220,19 +224,19 @@ func (p *packageInfo) held(declared []concern) []concern {
 	return held
 }
 
-func concernFindings(packages map[string]*packageInfo, mapped *placementMap) []string {
+func concernFindings(packages map[string]*packageInfo, mapped *placementmap.Map) []string {
 	lines := make([]string, 0, len(packages))
 	for dir, info := range packages {
-		lines = append(lines, info.undeclared(mapped.declared(dir))...)
+		lines = append(lines, info.undeclared(mapped.Declared(dir))...)
 	}
-	owners := map[concern][]concernRow{}
-	for _, each := range mapped.concerns {
-		owners[each.concern] = append(owners[each.concern], each)
+	owners := map[placementmap.Concern][]placementmap.ConcernRow{}
+	for _, each := range mapped.Concerns {
+		owners[each.Concern] = append(owners[each.Concern], each)
 	}
 	return slices.Concat(lines, ownerCountFindings(owners), unknownConcernFindings(owners))
 }
 
-func (p *packageInfo) undeclared(declared []concern) []string {
+func (p *packageInfo) undeclared(declared []placementmap.Concern) []string {
 	var lines []string
 	for each, place := range p.derived {
 		if !ownedElsewhere(p.dir, each) && !slices.Contains(declared, each) {
@@ -242,7 +246,7 @@ func (p *packageInfo) undeclared(declared []concern) []string {
 	return lines
 }
 
-func ownerCountFindings(owners map[concern][]concernRow) []string {
+func ownerCountFindings(owners map[placementmap.Concern][]placementmap.ConcernRow) []string {
 	var lines []string
 	for _, each := range judgementConcerns() {
 		switch len(owners[each]) {
@@ -256,96 +260,97 @@ func ownerCountFindings(owners map[concern][]concernRow) []string {
 	return lines
 }
 
-func unknownConcernFindings(owners map[concern][]concernRow) []string {
+func unknownConcernFindings(owners map[placementmap.Concern][]placementmap.ConcernRow) []string {
 	var lines []string
 	for each, rows := range owners {
 		if !slices.Contains(judgementConcerns(), each) {
-			lines = append(lines, finding(kindRowUnknown, string(each))+rows[0].place())
+			lines = append(lines, finding(kindRowUnknown, string(each))+concernPlace(rows[0]))
 		}
 	}
 	return lines
 }
 
-func ownerNames(rows []concernRow) string {
+func ownerNames(rows []placementmap.ConcernRow) string {
 	names := make([]string, 0, len(rows))
 	for _, each := range rows {
-		names = append(names, each.owner)
+		names = append(names, each.Owner)
 	}
-	return strings.Join(names, listSeparator)
+	return strings.Join(names, placementmap.ListSeparator)
 }
 
-func (c concernRow) place() string {
-	return locationMark + lineWord + strconv.Itoa(c.line)
+func concernPlace(c placementmap.ConcernRow) string {
+	return locationMark + lineWord + strconv.Itoa(c.Line)
 }
 
-func concernRowFindings(mapped *placementMap) []string {
+func concernRowFindings(mapped *placementmap.Map) []string {
 	var lines []string
-	for _, each := range mapped.concerns {
-		lines = slices.Concat(lines, each.ownerProblems(mapped.rows), each.fieldProblems())
+	for _, each := range mapped.Concerns {
+		lines = slices.Concat(lines, ownerProblems(each, mapped.Rows), fieldProblems(each))
 	}
 	return lines
 }
 
-func (c concernRow) ownerProblems(rows map[string]*row) []string {
+func ownerProblems(c placementmap.ConcernRow, rows map[string]*placementmap.Row) []string {
 	var lines []string
-	if c.owner == ownerPending {
-		lines = append(lines, finding(kindOwnerPending, string(c.concern))+c.place())
+	if c.Owner == ownerPending {
+		lines = append(lines, finding(kindOwnerPending, string(c.Concern))+concernPlace(c))
 	}
-	if c.valueOwnerMisused() {
-		lines = append(lines, finding(kindValueOwnerNotAllowed, string(c.concern))+c.place())
+	if valueOwnerMisused(c) {
+		lines = append(lines, finding(kindValueOwnerNotAllowed, string(c.Concern))+concernPlace(c))
 	}
-	if c.ownerUnmapped(rows) {
-		lines = append(lines, finding(kindOwnerNotMapped, string(c.concern), c.owner)+c.place())
+	if ownerUnmapped(c, rows) {
+		lines = append(lines, finding(kindOwnerNotMapped, string(c.Concern), c.Owner)+concernPlace(c))
 	}
 	return lines
 }
 
-func (c concernRow) valueOwnerMisused() bool {
-	return c.owner == ownerValue && concernOwnership()[c.concern] != ownedByJudgementOrValue
+func valueOwnerMisused(c placementmap.ConcernRow) bool {
+	return c.Owner == ownerValue && concernOwnership()[c.Concern] != ownedByJudgementOrValue
 }
 
-func (c concernRow) ownerUnmapped(rows map[string]*row) bool {
-	named := c.owner != ownerPending && c.owner != ownerValue
-	return named && !mappedNonCmd(rows, c.owner)
+func ownerUnmapped(c placementmap.ConcernRow, rows map[string]*placementmap.Row) bool {
+	named := c.Owner != ownerPending && c.Owner != ownerValue
+	return named && !mappedNonCmd(rows, c.Owner)
 }
 
-func mappedNonCmd(rows map[string]*row, dir string) bool {
+func mappedNonCmd(rows map[string]*placementmap.Row, dir string) bool {
 	owner, mapped := rows[dir]
-	return mapped && owner.layer != layerCmd
+	return mapped && owner.Layer != placementmap.LayerCmd
 }
 
-func (c concernRow) fieldProblems() []string {
+func fieldProblems(c placementmap.ConcernRow) []string {
 	var lines []string
-	if c.check != checkJudgement {
-		lines = append(lines, finding(kindCheckNotJudgement, string(c.concern), c.check)+c.place())
+	if c.Check != checkJudgement {
+		lines = append(lines, finding(kindCheckNotJudgement, string(c.Concern), c.Check)+concernPlace(c))
 	}
-	if !slices.Contains(knownReviewers(), c.reviewer) {
-		lines = append(lines, finding(kindReviewerUnknown, string(c.concern), c.reviewer)+c.place())
+	if !slices.Contains(knownReviewers(), c.Reviewer) {
+		lines = append(lines, finding(kindReviewerUnknown, string(c.Concern), c.Reviewer)+concernPlace(c))
 	}
 	return lines
 }
 
-func sizeFindings(packages map[string]*packageInfo, rows map[string]*row) []string {
+func sizeFindings(packages map[string]*packageInfo, rows map[string]*placementmap.Row) []string {
 	var lines []string
 	for dir, info := range packages {
-		lines = slices.Concat(lines, info.sizeProblems(cmp.Or(rows[dir], &row{})), info.fileProblems())
+		lines = slices.Concat(lines, info.sizeProblems(cmp.Or(rows[dir], &placementmap.Row{})), info.fileProblems())
 	}
 	return lines
 }
 
-func (p *packageInfo) sizeProblems(mapped *row) []string {
+func (p *packageInfo) sizeProblems(mapped *placementmap.Row) []string {
 	lines := strconv.Itoa(p.lines)
-	if mapped.split == "" && p.lines > packageLineWarn {
+	if mapped.Split == "" && p.lines > packageLineWarn {
 		return []string{finding(kindPackageOverLimit, p.dir, lines, noSplitPlan)}
 	}
-	if mapped.split != "" && p.lines > mapped.maxLines {
-		return []string{finding(kindSplitRatchet, p.dir, lines+linesWord+listSeparator, mapMax+strconv.Itoa(mapped.maxLines))}
+	if mapped.Split != "" && p.lines > mapped.MaxLines {
+		measured := lines + linesWord + placementmap.ListSeparator
+		return []string{finding(kindSplitRatchet, p.dir, measured, mapMax+strconv.Itoa(mapped.MaxLines))}
 	}
 	return nil
 }
 
 func (p *packageInfo) fileProblems() []string {
-	if layerOf(p.dir) == layerHarness {
+	if placementmap.LayerOf(p.dir) == placementmap.LayerHarness {
 		return nil
 	}
 	var lines []string
@@ -388,45 +393,45 @@ func generated(packages map[string]*packageInfo) []string {
 	return lines
 }
 
-func pendingConcernRow(each concern) string {
+func pendingConcernRow(each placementmap.Concern) string {
 	fields := []string{
-		pair(concernKey, string(each)),
-		pair(ownerKey, ownerPending),
-		pair(checkKey, checkJudgement),
-		pair(reviewerKey, defaultReviewer),
+		pair(placementmap.ConcernKey, string(each)),
+		pair(placementmap.OwnerKey, ownerPending),
+		pair(placementmap.CheckKey, checkJudgement),
+		pair(placementmap.ReviewerKey, defaultReviewer),
 	}
 	return strings.Join(fields, kindSeparator)
 }
 
 func (p *packageInfo) mapRow() string {
-	kind := layerOf(p.dir)
+	kind := placementmap.LayerOf(p.dir)
 	names := make([]string, 0, len(p.derived))
 	for _, each := range p.mapConcerns(kind) {
 		names = append(names, string(each))
 	}
 	fields := []string{
 		p.dir,
-		pair(layerKey, string(kind)),
-		pair(concernsKey, strings.Join(names, listSeparator)),
+		pair(placementmap.LayerKey, string(kind)),
+		pair(placementmap.ConcernsKey, strings.Join(names, placementmap.ListSeparator)),
 	}
 	if p.lines > packageLineWarn {
-		fields = append(fields, pair(splitKey, pendingSplit), pair(maxKey, strconv.Itoa(p.lines)))
+		fields = append(fields, pair(placementmap.SplitKey, pendingSplit), pair(placementmap.MaxKey, strconv.Itoa(p.lines)))
 	}
 	return strings.Join(fields, kindSeparator)
 }
 
-func (p *packageInfo) mapConcerns(kind layer) []concern {
+func (p *packageInfo) mapConcerns(kind placementmap.Layer) []placementmap.Concern {
 	return p.held(defaultConcerns(kind))
 }
 
-func defaultConcerns(kind layer) []concern {
-	defaults := map[layer][]concern{
-		layerHarness: {concernHarness},
-		layerCmd:     allowedConcerns()[layerCmd],
-		layerTool:    {concernCli, concernEnvRead, concernExit},
+func defaultConcerns(kind placementmap.Layer) []placementmap.Concern {
+	defaults := map[placementmap.Layer][]placementmap.Concern{
+		placementmap.LayerHarness: {concernHarness},
+		placementmap.LayerCmd:     allowedConcerns()[placementmap.LayerCmd],
+		placementmap.LayerTool:    {concernCli, concernEnvRead, concernExit},
 	}
 	if concerns, ok := defaults[kind]; ok {
 		return concerns
 	}
-	return []concern{concernRule}
+	return []placementmap.Concern{concernRule}
 }
