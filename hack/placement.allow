@@ -1,0 +1,21 @@
+concern-not-allowed pkg/retry retry on layer pkg 1 — baseline 20c1bb2, owner pending
+concern-undeclared internal/application/processing timer 1 — baseline 20c1bb2, owner pending
+concern-undeclared internal/application/tokenadmin timer 1 — baseline 20c1bb2, owner pending
+concern-undeclared internal/infrastructure/natsjs/feed retry 1 — baseline 20c1bb2, owner pending
+concern-undeclared internal/infrastructure/natsjs/journal timer 1 — baseline 20c1bb2, owner pending
+concern-undeclared internal/infrastructure/natsjs/lease retry 1 — baseline 20c1bb2, owner pending
+concern-undeclared internal/infrastructure/natsjs/lease timer 1 — baseline 20c1bb2, owner pending
+concern-undeclared internal/infrastructure/natsjs/natsunit timer 1 — baseline 20c1bb2, owner pending
+concern-undeclared internal/infrastructure/natsjs/natsunit/natsunittest timer 1 — baseline 20c1bb2, owner pending
+concern-undeclared internal/infrastructure/natsjs/provision timer 1 — baseline 20c1bb2, owner pending
+concern-undeclared internal/infrastructure/natsjs/streamwait timer 1 — baseline 20c1bb2, owner pending
+concern-undeclared internal/infrastructure/natsjs/tokens timer 1 — baseline 20c1bb2, owner pending
+concern-undeclared internal/infrastructure/natsjs/tokens/tokensunit timer 1 — baseline 20c1bb2, owner pending
+concern-undeclared internal/interfaces/connectapi/timeout timer 1 — baseline 20c1bb2, owner pending
+concern-undeclared internal/interfaces/httpstop timer 1 — baseline 20c1bb2, owner pending
+concern-undeclared internal/interfaces/otlp spawn 1 — baseline 20c1bb2, owner pending
+concern-undeclared pkg/ctxtime timer 1 — baseline 20c1bb2, owner pending
+concern-undeclared pkg/retry retry 1 — baseline 20c1bb2, owner pending
+env-name GOMEMLIMIT outside cmd 4 — baseline 20c1bb2, owner pending
+harness-not-in-depguard internal/infrastructure/natsjs/journal/natsjournaltest 1 — baseline 20c1bb2, owner pending
+harness-not-in-depguard internal/infrastructure/natsjs/tokens/tokensrun/tokensruntest 1 — baseline 20c1bb2, owner pending
