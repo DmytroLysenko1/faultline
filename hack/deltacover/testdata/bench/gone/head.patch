@@ -1,0 +1,65 @@
+diff --git a/internal/interfaces/otlp/admission/admission.go b/internal/interfaces/otlp/admission/admission.go
+index c2dfb63..8c306fe 100644
+--- a/internal/interfaces/otlp/admission/admission.go
++++ b/internal/interfaces/otlp/admission/admission.go
+@@ -41,30 +41,40 @@ const (
+ 
+ const unknownReason = "unknown"
+ 
+-var reasonNames = [ReasonCount]string{
+-	ReasonShare: "share",
+-	ReasonSlots: "slots",
+-	ReasonRate:  "rate",
++type reasonRow struct {
++	Name     string
++	Sentinel error
+ }
+ 
+-var reasonSentinels = [ReasonCount]error{
+-	ReasonShare: ErrShareExceeded,
+-	ReasonSlots: ErrSlotsFull,
+-	ReasonRate:  ErrRateExceeded,
++func reasonRows() [ReasonCount]reasonRow {
++	return [ReasonCount]reasonRow{
++		ReasonShare: {
++			Name:     "share",
++			Sentinel: ErrShareExceeded,
++		},
++		ReasonSlots: {
++			Name:     "slots",
++			Sentinel: ErrSlotsFull,
++		},
++		ReasonRate: {
++			Name:     "rate",
++			Sentinel: ErrRateExceeded,
++		},
++	}
+ }
+ 
+ func (r Reason) String() string {
+ 	if r >= ReasonCount {
+ 		return unknownReason
+ 	}
+-	return reasonNames[r]
++	return reasonRows()[r].Name
+ }
+ 
+-func (r Reason) sentinel() error {
++func (r Reason) refusal() error {
+ 	if r >= ReasonCount {
+ 		return ErrUnknownReason
+ 	}
+-	return reasonSentinels[r]
++	return reasonRows()[r].Sentinel
+ }
+ 
+ type clock interface {
+@@ -87,7 +97,7 @@ func (r RejectionError) Error() string {
+ }
+ 
+ func (r RejectionError) Unwrap() error {
+-	return r.Reason.sentinel()
++	return r.Reason.refusal()
+ }
+ 
+ type Limits struct {
