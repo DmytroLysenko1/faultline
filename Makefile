@@ -68,6 +68,8 @@ endif
 .PHONY: verify
 verify: verify-static verify-tests-group verify-coverage verify-probes ## Everything CI runs
 
+GUARD_TARGETS := $(shell cat hack/tools.list)
+
 .PHONY: verify-static
 verify-static: mod-check lint thincmd-check vuln proto-lint gen-check shutdown-tests-check clock-twins-check ci-verify-check $(GUARD_TARGETS) docsdrift guard-probes ## Static checks, one CI job
 
@@ -79,8 +81,6 @@ verify-tests-group: test-race ## Race tests of RACE_GROUP of RACE_GROUPS (all of
 
 .PHONY: verify-probes
 verify-probes: test-probes ## Heap and time probes, one CI job
-
-GUARD_TARGETS := $(shell cat hack/tools.list)
 
 .PHONY: $(GUARD_TARGETS)
 $(GUARD_TARGETS): ## Guard detector over the tree with its counted allow file (hack/<tool>, design §3)
@@ -94,6 +94,7 @@ docsdrift: ## Fail when a doc changed since CHANGE_BASE names a path that is gon
 guard-probes: ## Scenario probes of the guard shell scripts: required-tests and handover-check
 	bash hack/required-tests-probes.sh
 	bash hack/handover-probes.sh
+	bash hack/verify-static-probes.sh
 
 .PHONY: allowgrowth-pr
 allowgrowth-pr: ## D6: judge allow growth CHANGE_BASE..HEAD against hack/owner-decisions and the C1 baselines
