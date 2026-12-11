@@ -1,0 +1,6 @@
+rolestack.Unit held only by the harness rolestacktest and by _test.go files (load.Harness exempt)
+selftraceunit.Tracing held only by the harness selftraceunittest and by _test.go files (load.Harness exempt)
+faultlinev1connect.GraphServiceHandler generated code (gen exempt)
+rolestack.Supervisor product: a method of the sibling interface rolestack.Unit (Start) takes it, so every unit must accept it (port rule product exemption, only in packages that implement Unit; httpstop is FIX S httpstop)
+processing.CheckpointWriter product: the sibling interface's Begin and BeginOnStop (processing/checkpoint.go:39-40) return it, so every journal adapter must hand it out (port rule product exemption)
+processing.Delivery product: the sibling interface's Receive (processing/pipeline.go:19) returns []Delivery, so every source adapter must hand it out (port rule product exemption)
