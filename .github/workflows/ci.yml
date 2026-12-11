@@ -33,7 +33,10 @@ jobs:
           key: tools-${{ runner.os }}-${{ hashFiles('Makefile') }}
 
       - name: Static checks
-        run: make verify-static LINESTYLE_BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
+        run: make verify-static CHANGE_BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
+
+      - name: Allow growth and C1 baselines (D6)
+        run: bash hack/allowgrowth-pr.sh "${{ github.event.pull_request.base.sha || github.event.before }}" HEAD
 
       - name: API compatibility
         if: github.event_name == 'pull_request'
