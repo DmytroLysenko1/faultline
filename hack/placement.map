@@ -14,6 +14,7 @@ hack/internal/wrapf layer=hack concerns=cli,env-read,os-exit
 hack/linestyle layer=hack concerns=cli,env-read,os-exit
 hack/natsaccounts layer=hack concerns=classification,cli,env-read,os-exit
 hack/placement layer=hack concerns=cli,env-read,os-exit,timer
+hack/ruleowner layer=hack concerns=cli,env-read,os-exit
 hack/twins layer=hack concerns=cli,env-read,os-exit
 internal/application/ingest layer=application concerns=classification,rule
 internal/application/ingestauth layer=application concerns=classification,rule
