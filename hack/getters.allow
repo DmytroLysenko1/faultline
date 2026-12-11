@@ -1,0 +1,5 @@
+internal/application/processing/processingtest/log.go LogReader.HandedOut getter returns r.handedOut 1 — baseline 20c1bb2, owner pending
+internal/domain/topology/traffic/views.go Traffic.Changed getter returns t.views.changed 1 — baseline 20c1bb2, owner pending
+internal/infrastructure/natsjs/natsjstest/proxy.go HeldFrame.Answer getter returns h.answer 1 — baseline 20c1bb2, owner pending
+internal/infrastructure/natsjs/natsunit/journal.go Journals.Opened getter returns u.journal 1 — baseline 20c1bb2, owner pending
+pkg/checkpoint/reader.go Reader.Version getter returns r.version 1 — baseline 20c1bb2, owner pending

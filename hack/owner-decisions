@@ -1,0 +1,5 @@
+d6 ci .github/workflows/ci.yml static Static checks 96a83bb50050 ea11abd712d4
+d8 make Makefile verify-static fe4768320f51 79cbea678d47
+d13 tool hack/clock-twins-check.sh e8dd183b6594 1b784bc28023
+d14 tool hack/thincmd-check.sh 9b58a3de84cf 28483307bdd3
+d15 tool hack/linestyle-check.sh 1de060726307 1ca132e01b64
