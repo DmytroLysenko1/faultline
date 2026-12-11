@@ -1,0 +1,8 @@
+I reviewer=clean-arch answer=pass
+K reviewer=clean-arch answer=pass
+G reviewer=pocock answer=looks-fine
+CD reviewer=osmani answer=pass
+CD reviewer=osmani answer=pass
+O reviewer=pstack answer=
+X reviewer=pstack answer=pass
+R reviewer=clean-arch answer=ssot:<file.go:line> grep=<pattern>
