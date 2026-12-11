@@ -133,18 +133,18 @@ func (b *builder) fileImports(fset *token.FileSet, name, module string) ([]strin
 	}
 	var dirs []string
 	for _, spec := range file.Imports {
-		dirs = append(dirs, hackDir(spec.Path.Value, module)...)
+		dirs = append(dirs, moduleDir(spec.Path.Value, module)...)
 	}
 	return dirs, nil
 }
 
-func hackDir(quoted, module string) []string {
+func moduleDir(quoted, module string) []string {
 	imported, err := strconv.Unquote(quoted)
 	if err != nil {
 		return nil
 	}
 	relative, inModule := strings.CutPrefix(imported, module+pathSeparator)
-	if !inModule || !strings.HasPrefix(relative, hackPrefix) {
+	if !inModule {
 		return nil
 	}
 	return []string{path.Clean(relative)}

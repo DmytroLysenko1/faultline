@@ -128,7 +128,8 @@ func importingTool(internal string) tree {
 		makefilePath:           toolMakefile,
 		moduleFile:             moduleLine,
 		toolSource:             "package main\n\nimport _ \"m/hack/internal/x\"\n",
-		"hack/internal/x/x.go": internal,
+		"hack/internal/x/x.go": "package x\n\nimport _ \"m/pkg/envaccepted\"\n",
+		"pkg/envaccepted/a.go": internal,
 	}
 }
 
@@ -709,12 +710,12 @@ func TestGuardRecipesAndToolsNeedADecisionWhenChanged(t *testing.T) {
 				digest([]byte("ifneq ($(CI),)\ntrue\nendif")) + needs),
 		},
 		{
-			name: "a package the tool imports is guarded",
+			name: "a module package the tool imports through another is guarded",
 			args: args{
 				base: importingTool(plainInternal),
 				head: importingTool(changedInternal),
 			},
-			want: failing("change tool hack/internal/x/x.go " + digest([]byte(plainInternal)) +
+			want: failing("change tool pkg/envaccepted/a.go " + digest([]byte(plainInternal)) +
 				" -> " + digest([]byte(changedInternal)) + needs),
 		},
 		{
