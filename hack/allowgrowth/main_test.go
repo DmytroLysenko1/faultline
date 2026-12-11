@@ -104,6 +104,21 @@ func listedTools(source string) tree {
 	}
 }
 
+const definedLate = "verify: $(TOOLS)\nTOOLS := $(shell cat hack/tools.list)\n$(TOOLS): ## guard\n\tgo run ./hack/$@\n"
+
+func capturedEarly(operator string) string {
+	return "TOOLS " + operator + " $(LIST)\nLIST := $(shell cat hack/tools.list)\nverify: $(TOOLS)\n" +
+		"$(LIST): ## guard\n\tgo run ./hack/$@\n"
+}
+
+func orderedTools(makefile, source string) tree {
+	return tree{
+		makefilePath: makefile,
+		toolsList:    "sleeps\n",
+		toolSource:   source,
+	}
+}
+
 func conditionalMakefile(command string) string {
 	return "verify: lint\nlint:\nifneq ($(CI),)\n\t" + command + "\nendif\n"
 }
@@ -640,6 +655,35 @@ func TestGuardRecipesAndToolsNeedADecisionWhenChanged(t *testing.T) {
 			want: failing("change make Makefile sleeps " + digest([]byte("go run ./hack/sleeps")) + " -> -" + needs +
 				"change make Makefile verify " + digest([]byte("sleeps")) + " -> " + digest(nil) + needs +
 				"change tool hack/sleeps/main.go " + digest([]byte(plainSource)) + " -> -" + needs),
+		},
+		{
+			name: "a variable defined after the rule that names it leaves the prerequisite empty",
+			args: args{
+				base: orderedTools(definedLate, plainSource),
+				head: orderedTools(definedLate, mainSource),
+			},
+			want: want{
+				Exit: 0,
+			},
+		},
+		{
+			name: "a simple variable keeps the empty value it had when defined",
+			args: args{
+				base: orderedTools(capturedEarly(":="), plainSource),
+				head: orderedTools(capturedEarly(":="), mainSource),
+			},
+			want: want{
+				Exit: 0,
+			},
+		},
+		{
+			name: "a recursive variable reads the value defined after it",
+			args: args{
+				base: orderedTools(capturedEarly("="), plainSource),
+				head: orderedTools(capturedEarly("="), mainSource),
+			},
+			want: failing("change tool hack/sleeps/main.go " + digest([]byte(plainSource)) +
+				" -> " + digest([]byte(mainSource)) + needs),
 		},
 		{
 			name: "a recipe inside a conditional is digested",

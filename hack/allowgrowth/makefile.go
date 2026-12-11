@@ -8,18 +8,21 @@ import (
 )
 
 const (
-	recipePrefix   = "\t"
-	helpMark       = "##"
-	shellCat       = "shell cat "
-	targetVariable = "$@"
-	appendOperator = "+="
-	maxExpansions  = 8
-	targetNameAt   = 1
-	targetPrereqAt = 2
-	variableNameAt = 1
-	variableOpAt   = 2
-	variableTextAt = 3
-	referenceAt    = 1
+	recipePrefix    = "\t"
+	helpMark        = "##"
+	shellCat        = "shell cat "
+	targetVariable  = "$@"
+	appendOperator  = "+="
+	simpleOperator  = ":="
+	posixOperator   = "::="
+	ifUnsetOperator = "?="
+	maxExpansions   = 8
+	targetNameAt    = 1
+	targetPrereqAt  = 2
+	variableNameAt  = 1
+	variableOpAt    = 2
+	variableTextAt  = 3
+	referenceAt     = 1
 )
 
 type target struct {
@@ -27,8 +30,20 @@ type target struct {
 	recipe        []string
 }
 
+type variable struct {
+	text   string
+	simple bool
+}
+
+type undefinedReference bool
+
+const (
+	undefinedIsEmpty undefinedReference = true
+	undefinedStays   undefinedReference = false
+)
+
 type makefile struct {
-	variables map[string]string
+	variables map[string]variable
 	targets   map[string]target
 	read      func(name string) ([]byte, error)
 	current   []string
@@ -57,7 +72,7 @@ func guardRoots() []string {
 
 func parseMakefile(content string, read func(name string) ([]byte, error)) (map[string]target, error) {
 	parsed := &makefile{
-		variables: map[string]string{},
+		variables: map[string]variable{},
 		targets:   map[string]target{},
 		read:      read,
 	}
@@ -96,12 +111,29 @@ func (m *makefile) addVariable(match []string) bool {
 	if match == nil {
 		return false
 	}
-	value := strings.TrimSpace(match[variableTextAt])
-	if match[variableOpAt] == appendOperator {
-		value = strings.TrimSpace(m.variables[match[variableNameAt]] + " " + value)
+	name, text := match[variableNameAt], strings.TrimSpace(match[variableTextAt])
+	previous, defined := m.variables[name]
+	switch match[variableOpAt] {
+	case simpleOperator, posixOperator:
+		m.variables[name] = variable{text: m.expand(text, undefinedIsEmpty), simple: true}
+	case ifUnsetOperator:
+		m.variables[name] = cmp.Or(previous, variable{text: text})
+	case appendOperator:
+		m.variables[name] = previous.appended(m, text, defined)
+	default:
+		m.variables[name] = variable{text: text}
 	}
-	m.variables[match[variableNameAt]] = value
 	return true
+}
+
+func (v variable) appended(m *makefile, text string, defined bool) variable {
+	if !defined {
+		return variable{text: text}
+	}
+	if v.simple {
+		text = m.expand(text, undefinedIsEmpty)
+	}
+	return variable{text: strings.TrimSpace(v.text + " " + text), simple: v.simple}
 }
 
 func (m *makefile) addTarget(match []string) []string {
@@ -109,10 +141,10 @@ func (m *makefile) addTarget(match []string) []string {
 		return nil
 	}
 	prerequisites, _, _ := strings.Cut(match[targetPrereqAt], helpMark)
-	names := strings.Fields(m.expand(match[targetNameAt]))
+	names := strings.Fields(m.expand(match[targetNameAt], undefinedIsEmpty))
 	for _, name := range names {
 		m.targets[name] = target{
-			prerequisites: strings.Fields(prerequisites),
+			prerequisites: strings.Fields(m.expand(prerequisites, undefinedIsEmpty)),
 		}
 	}
 	return names
@@ -123,20 +155,22 @@ func (m *makefile) expanded() map[string]target {
 	for name, entry := range m.targets {
 		recipe := make([]string, 0, len(entry.recipe))
 		for _, line := range entry.recipe {
-			recipe = append(recipe, m.expand(strings.ReplaceAll(line, targetVariable, name)))
+			recipe = append(recipe, m.expand(strings.ReplaceAll(line, targetVariable, name), undefinedStays))
 		}
 		targets[name] = target{
-			prerequisites: strings.Fields(m.expand(strings.Join(entry.prerequisites, " "))),
+			prerequisites: entry.prerequisites,
 			recipe:        recipe,
 		}
 	}
 	return targets
 }
 
-func (m *makefile) expand(text string) string {
+func (m *makefile) expand(text string, undefined undefinedReference) string {
 	references := reference()
 	for range maxExpansions {
-		expanded := references.ReplaceAllStringFunc(text, m.value)
+		expanded := references.ReplaceAllStringFunc(text, func(token string) string {
+			return m.value(token, undefined)
+		})
 		if expanded == text {
 			return text
 		}
@@ -145,7 +179,7 @@ func (m *makefile) expand(text string) string {
 	return text
 }
 
-func (m *makefile) value(token string) string {
+func (m *makefile) value(token string, undefined undefinedReference) string {
 	name := reference().FindStringSubmatch(token)[referenceAt]
 	if file, ok := strings.CutPrefix(name, shellCat); ok {
 		content, err := m.read(file)
@@ -153,10 +187,13 @@ func (m *makefile) value(token string) string {
 		return strings.Join(strings.Fields(string(content)), " ")
 	}
 	value, ok := m.variables[name]
-	if !ok {
-		return token
+	if ok {
+		return value.text
 	}
-	return value
+	if undefined == undefinedIsEmpty {
+		return ""
+	}
+	return token
 }
 
 func guardClosure(targets map[string]target) []string {
