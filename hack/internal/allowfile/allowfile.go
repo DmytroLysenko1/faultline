@@ -39,21 +39,21 @@ type Entry struct {
 
 type Entries map[string]Entry
 
-type Verdict struct {
-	Failing  []string
-	Warnings []string
-}
-
 type Flags struct {
 	Path  string
 	Named bool
 	Exact bool
 }
 
+type Measurement struct {
+	Counts  map[string]int
+	Failing []string
+}
+
 type Tool struct {
 	Name     string
 	Flags    *Flags
-	Measure  func(allowed Entries) (map[string]int, error)
+	Measure  func(allowed Entries) (Measurement, error)
 	Advisory func(line string) bool
 }
 
@@ -116,22 +116,29 @@ func (t Tool) Run(stdout, stderr io.Writer) int {
 	if t.Flags.Named {
 		return report.Name(stdout, t.Name)
 	}
+	return report.Run(stdout, stderr, t.check)
+}
+
+func (t Tool) check() (report.Verdict, error) {
 	allowed, err := Read(t.Name, t.Flags.Path)
 	if err != nil {
-		return report.Usage(stderr, err)
+		return report.Verdict{}, err
 	}
 	measured, err := t.Measure(allowed)
 	if err != nil {
-		return report.Usage(stderr, err)
+		return report.Verdict{}, err
 	}
-	verdict := Judge(t.Name, measured, allowed)
+	verdict := Judge(t.Name, measured.Counts, allowed)
 	if t.Flags.Exact {
-		verdict = Verdict{
-			Failing: ratchet(t.Name, measured, allowed),
+		verdict = report.Verdict{
+			Failing: ratchet(t.Name, measured.Counts, allowed),
 		}
 	}
 	failing, advisory := t.split(verdict.Failing)
-	return report.FinishWarned(stdout, failing, slices.Concat(advisory, verdict.Warnings))
+	return report.Verdict{
+		Failing:  append(failing, measured.Failing...),
+		Warnings: slices.Concat(advisory, verdict.Warnings),
+	}, nil
 }
 
 func (t Tool) split(lines []string) (failing, advisory []string) {
@@ -145,11 +152,11 @@ func (t Tool) split(lines []string) (failing, advisory []string) {
 	return failing, advisory
 }
 
-func Judge(name string, measured map[string]int, allowed Entries) Verdict {
+func Judge(name string, measured map[string]int, allowed Entries) report.Verdict {
 	if policies()[name].growth {
 		return growth(name, measured, allowed)
 	}
-	return Verdict{
+	return report.Verdict{
 		Failing: ratchet(name, measured, allowed),
 	}
 }
@@ -246,7 +253,7 @@ func ratchet(name string, measured map[string]int, allowed Entries) []string {
 	return append(lines, stale(name, measured, allowed)...)
 }
 
-func growth(name string, measured map[string]int, allowed Entries) Verdict {
+func growth(name string, measured map[string]int, allowed Entries) report.Verdict {
 	failing := unlisted(name, measured, allowed)
 	for _, key := range slices.Sorted(maps.Keys(measured)) {
 		entry, ok := allowed[key]
@@ -254,7 +261,7 @@ func growth(name string, measured map[string]int, allowed Entries) Verdict {
 			failing = append(failing, Over(name, key, measured[key], entry.Line, entry.Count))
 		}
 	}
-	return Verdict{
+	return report.Verdict{
 		Failing:  failing,
 		Warnings: append(shrunk(name, measured, allowed), stale(name, measured, allowed)...),
 	}

@@ -49,16 +49,18 @@ func run(arguments []string, stdout, stderr io.Writer) int {
 	return allowfile.Tool{
 		Name:  allowfile.Sleep,
 		Flags: parsed.allow,
-		Measure: func(allowfile.Entries) (map[string]int, error) {
+		Measure: func(allowfile.Entries) (allowfile.Measurement, error) {
 			packages, err := load.Load(load.Options{
 				Root:     parsed.root,
 				Patterns: []string{"./..."},
 				Tests:    true,
 			})
 			if err != nil {
-				return nil, err
+				return allowfile.Measurement{}, err
 			}
-			return measure(packages, parsed.bubbles), nil
+			return allowfile.Measurement{
+				Counts: measure(packages, parsed.bubbles),
+			}, nil
 		},
 	}.Run(stdout, stderr)
 }

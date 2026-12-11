@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/DmytroLysenko1/faultline/hack/internal/gitrange"
 )
 
 const (
@@ -29,14 +31,14 @@ type tree struct {
 }
 
 type driftRange struct {
-	options
+	span    gitrange.Range
 	after   tree
 	touched []string
 	gone    map[string]string
 }
 
-func drift(ctx context.Context, parsed options) ([]string, error) {
-	compared, err := rangeOf(ctx, parsed)
+func drift(ctx context.Context, span gitrange.Range) ([]string, error) {
+	compared, err := rangeOf(ctx, span)
 	if err != nil {
 		return nil, err
 	}
@@ -52,22 +54,22 @@ func drift(ctx context.Context, parsed options) ([]string, error) {
 	return lines, nil
 }
 
-func rangeOf(ctx context.Context, parsed options) (driftRange, error) {
-	before, err := treeAt(ctx, parsed.repo, parsed.base)
+func rangeOf(ctx context.Context, span gitrange.Range) (driftRange, error) {
+	before, err := treeAt(ctx, span.Repo, span.Base)
 	if err != nil {
 		return driftRange{}, err
 	}
-	after, err := treeAt(ctx, parsed.repo, parsed.head)
+	after, err := treeAt(ctx, span.Repo, span.Head)
 	if err != nil {
 		return driftRange{}, err
 	}
-	touched, err := gitFields(ctx, parsed.repo, "diff", "--name-only", "--diff-filter=AMR", parsed.base, parsed.head)
+	touched, err := gitFields(ctx, span.Repo, "diff", "--name-only", "--diff-filter=AMR", span.Base, span.Head)
 	if err != nil {
 		return driftRange{}, err
 	}
-	gone, err := gonePaths(ctx, parsed, before, after)
+	gone, err := gonePaths(ctx, span, before, after)
 	return driftRange{
-		options: parsed,
+		span:    span,
 		after:   after,
 		touched: touched,
 		gone:    gone,
@@ -78,7 +80,7 @@ func (d *driftRange) docLines(ctx context.Context, scanner matchers, name string
 	if !strings.HasSuffix(name, markdownSuffix) {
 		return nil, nil
 	}
-	references, err := referencesIn(ctx, scanner, d.repo, d.head, name)
+	references, err := referencesIn(ctx, scanner, d.span.Repo, d.span.Head, name)
 	if err != nil {
 		return nil, err
 	}
@@ -105,8 +107,8 @@ func (d *driftRange) drifted(each reference, touched bool) (string, bool) {
 	return place + " names missing " + each.path, missing
 }
 
-func gonePaths(ctx context.Context, parsed options, before, after tree) (map[string]string, error) {
-	status, err := gitFields(ctx, parsed.repo, "diff", "--name-status", "-M", parsed.base, parsed.head)
+func gonePaths(ctx context.Context, span gitrange.Range, before, after tree) (map[string]string, error) {
+	status, err := gitFields(ctx, span.Repo, "diff", "--name-status", "-M", span.Base, span.Head)
 	if err != nil {
 		return nil, err
 	}

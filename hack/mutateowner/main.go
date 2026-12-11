@@ -28,19 +28,17 @@ func run(arguments []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return report.Usage(stderr, err)
 	}
-	if parsed.allow.Named {
-		return report.Name(stdout, allowfile.MutateEquivalent)
-	}
-	allowed, err := allowfile.Read(allowfile.MutateEquivalent, parsed.allow.Path)
-	if err != nil {
-		return report.Usage(stderr, err)
-	}
-	found, err := judgePackage(context.Background(), parsed.dir)
-	if err != nil {
-		return report.Usage(stderr, err)
-	}
-	verdict := allowfile.Judge(allowfile.MutateEquivalent, found.survived, allowed)
-	return report.FinishWarned(stdout, append(found.outside, verdict.Failing...), verdict.Warnings)
+	return allowfile.Tool{
+		Name:  allowfile.MutateEquivalent,
+		Flags: parsed.allow,
+		Measure: func(allowfile.Entries) (allowfile.Measurement, error) {
+			found, err := judgePackage(context.Background(), parsed.dir)
+			return allowfile.Measurement{
+				Counts:  found.survived,
+				Failing: found.outside,
+			}, err
+		},
+	}.Run(stdout, stderr)
 }
 
 func parse(arguments []string, stderr io.Writer) (options, error) {

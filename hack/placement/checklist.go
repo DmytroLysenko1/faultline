@@ -70,15 +70,19 @@ func answerKeys() []string {
 }
 
 func checklistMode(ctx context.Context, parsed *options, stdout, stderr io.Writer) int {
-	mapped, err := readMap(parsed.mapPath)
-	if err != nil {
-		return report.Usage(stderr, err)
-	}
-	answers, err := readChecklist(parsed.checklistPath)
-	if err != nil {
-		return report.Usage(stderr, err)
-	}
-	return report.Finish(stdout, checklistFindings(ctx, parsed.root, expectedChecklist(mapped), answers))
+	return report.Run(stdout, stderr, func() (report.Verdict, error) {
+		mapped, err := readMap(parsed.mapPath)
+		if err != nil {
+			return report.Verdict{}, err
+		}
+		answers, err := readChecklist(parsed.checklistPath)
+		if err != nil {
+			return report.Verdict{}, err
+		}
+		return report.Verdict{
+			Failing: checklistFindings(ctx, parsed.root, expectedChecklist(mapped), answers),
+		}, nil
+	})
 }
 
 func expectedChecklist(mapped placementMap) map[checklistRow]string {

@@ -15,6 +15,19 @@ const (
 
 const warningPrefix = "warning: "
 
+type Verdict struct {
+	Failing  []string
+	Warnings []string
+}
+
+func Run(stdout, stderr io.Writer, check func() (Verdict, error)) int {
+	verdict, err := check()
+	if err != nil {
+		return Usage(stderr, err)
+	}
+	return finish(stdout, verdict.Failing, verdict.Warnings)
+}
+
 func Usage(stderr io.Writer, err error) int {
 	_, _ = fmt.Fprintln(stderr, err)
 	return ExitUsage
@@ -27,11 +40,7 @@ func Name(stdout io.Writer, name string) int {
 	return ExitClean
 }
 
-func Finish(stdout io.Writer, lines []string) int {
-	return FinishWarned(stdout, lines, nil)
-}
-
-func FinishWarned(stdout io.Writer, failing, warnings []string) int {
+func finish(stdout io.Writer, failing, warnings []string) int {
 	prefixed := make([]string, 0, len(warnings))
 	for _, warning := range warnings {
 		prefixed = append(prefixed, Warning(warning))

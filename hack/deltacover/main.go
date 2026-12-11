@@ -46,23 +46,31 @@ func main() {
 }
 
 func run(arguments []string, stdout, stderr io.Writer) int {
-	parsed, err := parse(arguments, stderr)
+	return report.Run(stdout, stderr, func() (report.Verdict, error) {
+		parsed, err := parse(arguments, stderr)
+		if err != nil {
+			return report.Verdict{}, err
+		}
+		lines, err := findings(&parsed)
+		return report.Verdict{
+			Failing: lines,
+		}, err
+	})
+}
+
+func findings(parsed *options) ([]string, error) {
+	targets, err := deriveTargets(parsed)
 	if err != nil {
-		return report.Usage(stderr, err)
-	}
-	targets, err := deriveTargets(&parsed)
-	if err != nil {
-		return report.Usage(stderr, err)
+		return nil, err
 	}
 	if len(targets) == 0 {
-		return report.Finish(stdout, []string{noTarget + parsed.dir})
+		return []string{noTarget + parsed.dir}, nil
 	}
-	measured, err := measure(&parsed)
+	measured, err := measure(parsed)
 	if err != nil {
-		return report.Usage(stderr, err)
+		return nil, err
 	}
-	benchLines := benchFindings(measured, parsed.benchmark)
-	return report.Finish(stdout, slices.Concat(benchLines, check(measured, targets)))
+	return slices.Concat(benchFindings(measured, parsed.benchmark), check(measured, targets)), nil
 }
 
 func parse(arguments []string, stderr io.Writer) (options, error) {

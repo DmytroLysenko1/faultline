@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+
+	"github.com/DmytroLysenko1/faultline/hack/internal/report"
 )
 
 const (
@@ -387,7 +389,7 @@ func TestJudgeFailsOnlyOnGrowthForAGrowthFile(t *testing.T) {
 	tests := []struct {
 		name string
 		args args
-		want Verdict
+		want report.Verdict
 	}{
 		{
 			name: "equal counts are silent",
@@ -398,7 +400,7 @@ func TestJudgeFailsOnlyOnGrowthForAGrowthFile(t *testing.T) {
 					"c": 5,
 				},
 			},
-			want: Verdict{},
+			want: report.Verdict{},
 		},
 		{
 			name: "growth fails",
@@ -409,7 +411,7 @@ func TestJudgeFailsOnlyOnGrowthForAGrowthFile(t *testing.T) {
 					"c": 5,
 				},
 			},
-			want: Verdict{
+			want: report.Verdict{
 				Failing: []string{"a 3, sleep.allow:3 says 2"},
 			},
 		},
@@ -422,7 +424,7 @@ func TestJudgeFailsOnlyOnGrowthForAGrowthFile(t *testing.T) {
 					"c": 4,
 				},
 			},
-			want: Verdict{
+			want: report.Verdict{
 				Warnings: []string{"shrink sleep.allow:7 to 4 (c)"},
 			},
 		},
@@ -434,7 +436,7 @@ func TestJudgeFailsOnlyOnGrowthForAGrowthFile(t *testing.T) {
 					"b": 1,
 				},
 			},
-			want: Verdict{
+			want: report.Verdict{
 				Warnings: []string{"c stale line sleep.allow:7"},
 			},
 		},
@@ -448,7 +450,7 @@ func TestJudgeFailsOnlyOnGrowthForAGrowthFile(t *testing.T) {
 					"c": 5,
 				},
 			},
-			want: Verdict{
+			want: report.Verdict{
 				Failing: []string{"z 1, no allow line in sleep.allow"},
 			},
 		},
@@ -460,7 +462,7 @@ func TestJudgeFailsOnlyOnGrowthForAGrowthFile(t *testing.T) {
 					"b": 1,
 				},
 			},
-			want: Verdict{Warnings: []string{
+			want: report.Verdict{Warnings: []string{
 				"shrink sleep.allow:3 to 0 (a)",
 				"c stale line sleep.allow:7",
 			}},
@@ -639,9 +641,11 @@ func writeAllow(t *testing.T, content string) string {
 	return path
 }
 
-func measuring(counts map[string]int, err error) func(Entries) (map[string]int, error) {
-	return func(Entries) (map[string]int, error) {
-		return counts, err
+func measuring(counts map[string]int, err error) func(Entries) (Measurement, error) {
+	return func(Entries) (Measurement, error) {
+		return Measurement{
+			Counts: counts,
+		}, err
 	}
 }
 
@@ -650,7 +654,7 @@ func TestToolRunJudgesTheMeasureAgainstTheAllowFile(t *testing.T) {
 		name     string
 		content  string
 		flags    Flags
-		measure  func(Entries) (map[string]int, error)
+		measure  func(Entries) (Measurement, error)
 		advisory func(string) bool
 	}
 	type want struct {
@@ -760,6 +764,28 @@ func TestToolRunJudgesTheMeasureAgainstTheAllowFile(t *testing.T) {
 				messages: []string{
 					"soft x 1, no allow line in twins.allow",
 				},
+			},
+		},
+		{
+			name: "a measured failing line fails beside the judged counts",
+			args: args{
+				name:    exactName,
+				content: "a 1 — why\n",
+				flags: Flags{
+					Exact: true,
+				},
+				measure: func(Entries) (Measurement, error) {
+					return Measurement{
+						Counts: map[string]int{
+							"a": 1,
+						},
+						Failing: []string{"outside y"},
+					}, nil
+				},
+			},
+			want: want{
+				code:     1,
+				messages: []string{"outside y"},
 			},
 		},
 		{

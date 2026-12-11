@@ -38,22 +38,28 @@ func run(arguments []string, stdout, stderr io.Writer) int {
 	return allowfile.Tool{
 		Name:  allowfile.RuleOwner,
 		Flags: parsed.allow,
-		Measure: func(allowfile.Entries) (map[string]int, error) {
+		Measure: func(allowfile.Entries) (allowfile.Measurement, error) {
 			work, err := record(parsed)
 			if err != nil {
-				return nil, err
+				return allowfile.Measurement{}, err
 			}
-			return work.findings(), nil
+			return allowfile.Measurement{
+				Counts: work.findings(),
+			}, nil
 		},
 	}.Run(stdout, stderr)
 }
 
 func printSites(parsed options, stdout, stderr io.Writer) int {
-	work, err := record(parsed)
-	if err != nil {
-		return report.Usage(stderr, err)
-	}
-	return report.Finish(stdout, work.sites())
+	return report.Run(stdout, stderr, func() (report.Verdict, error) {
+		work, err := record(parsed)
+		if err != nil {
+			return report.Verdict{}, err
+		}
+		return report.Verdict{
+			Failing: work.sites(),
+		}, nil
+	})
 }
 
 func parse(arguments []string, stderr io.Writer) (options, error) {

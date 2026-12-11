@@ -56,22 +56,25 @@ func run(arguments []string, stdout, stderr io.Writer) int {
 	return allowfile.Tool{
 		Name:  allowfile.SSOT,
 		Flags: parsed.allow,
-		Measure: func(allowfile.Entries) (map[string]int, error) {
+		Measure: func(allowfile.Entries) (allowfile.Measurement, error) {
 			sources, err := sourcesOf(parsed)
 			if err != nil {
-				return nil, err
+				return allowfile.Measurement{}, err
 			}
-			return measure(sources), nil
+			return allowfile.Measurement{
+				Counts: measure(sources),
+			}, nil
 		},
 	}.Run(stdout, stderr)
 }
 
 func printHelpers(parsed options, stdout, stderr io.Writer) int {
-	sources, err := sourcesOf(parsed)
-	if err != nil {
-		return report.Usage(stderr, err)
-	}
-	return report.Finish(stdout, helperLines(sources))
+	return report.Run(stdout, stderr, func() (report.Verdict, error) {
+		sources, err := sourcesOf(parsed)
+		return report.Verdict{
+			Failing: helperLines(sources),
+		}, err
+	})
 }
 
 func sourcesOf(parsed options) ([]source, error) {

@@ -59,8 +59,11 @@ func run(arguments []string, stdout, stderr io.Writer) int {
 	return allowfile.Tool{
 		Name:  allowfile.CmdBranches,
 		Flags: parsed.allow,
-		Measure: func(allowfile.Entries) (map[string]int, error) {
-			return check(parsed)
+		Measure: func(allowfile.Entries) (allowfile.Measurement, error) {
+			counts, err := check(parsed)
+			return allowfile.Measurement{
+				Counts: counts,
+			}, err
 		},
 	}.Run(stdout, stderr)
 }

@@ -49,16 +49,18 @@ func run(arguments []string, stdout, stderr io.Writer) int {
 	return allowfile.Tool{
 		Name:  allowfile.LeakGuard,
 		Flags: parsed.allow,
-		Measure: func(allowed allowfile.Entries) (map[string]int, error) {
+		Measure: func(allowed allowfile.Entries) (allowfile.Measurement, error) {
 			packages, err := load.Load(load.Options{
 				Root:     parsed.root,
 				Patterns: []string{"./..."},
 				Tests:    true,
 			})
 			if err != nil {
-				return nil, err
+				return allowfile.Measurement{}, err
 			}
-			return unguarded(measure(scan(packages)), allowed), nil
+			return allowfile.Measurement{
+				Counts: unguarded(measure(scan(packages)), allowed),
+			}, nil
 		},
 	}.Run(stdout, stderr)
 }
