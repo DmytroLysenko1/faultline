@@ -3,6 +3,7 @@ cmd/faultline layer=cmd concerns=env-read,exit-map,os-exit,signal,wiring
 hack/allowgrowth layer=hack concerns=classification,cli,env-read,os-exit
 hack/cmdbranch layer=hack concerns=classification,cli,env-read,os-exit
 hack/democheck layer=hack concerns=cli,env-read,os-exit
+hack/docsdrift layer=hack concerns=cli,env-read,os-exit
 hack/getters layer=hack concerns=cli,env-read,os-exit
 hack/internal/allowfile layer=hack concerns=cli,env-read,os-exit
 hack/internal/gitx layer=hack concerns=cli,env-read,os-exit,timer
