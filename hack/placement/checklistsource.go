@@ -31,6 +31,7 @@ const (
 	lineBreak       = "\n"
 	ownersPrefix    = "ssot:"
 	findingPrefix   = "finding:"
+	answerSeparator = ","
 )
 
 func answerSources(answer string) []sourceLine {
@@ -42,7 +43,7 @@ func answerSources(answer string) []sourceLine {
 		return nil
 	}
 	var sources []sourceLine
-	for entry := range strings.SplitSeq(listed, placementmap.ListSeparator) {
+	for entry := range strings.SplitSeq(listed, answerSeparator) {
 		file, line, _ := strings.Cut(entry, lineMark)
 		if number, err := strconv.Atoi(line); err == nil {
 			sources = append(sources, sourceLine{

@@ -109,3 +109,40 @@ func TestTheTreeCheckFailsOnEveryUnlistedEnvRead(t *testing.T) {
 		t.Errorf("mismatch (-want +got):\n%s", diff)
 	}
 }
+
+func TestOnlyAFileDirectlyInACmdDirBelongsToABinary(t *testing.T) {
+	tests := []struct {
+		name string
+		args string
+		want bool
+	}{
+		{
+			name: "a file in a binary dir belongs to it",
+			args: "cmd/app/main.go",
+			want: true,
+		},
+		{
+			name: "a file directly in cmd belongs to no binary",
+			args: "cmd/main.go",
+		},
+		{
+			name: "a file in a dir below a binary belongs to no binary",
+			args: "cmd/app/inner/main.go",
+		},
+		{
+			name: "a file in a top-level dir outside cmd belongs to no binary",
+			args: "app/main.go",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			scan := envScan{
+				binaries: map[string]*binaryTable{},
+			}
+			_, got := scan.binaryOf(tt.args)
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}

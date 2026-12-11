@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -28,6 +29,7 @@ const (
 	envRowName      = "Name"
 	cmdPattern      = "./cmd/..."
 	typeJoint       = "."
+	currentDir      = "."
 )
 
 type envRead struct {
@@ -114,8 +116,8 @@ func (s *envScan) addFile(pkg *load.Package, sources *sourceFiles, name string, 
 
 func (s *envScan) binaryOf(name string) (*binaryTable, bool) {
 	rest, inCmd := strings.CutPrefix(name, cmdDir)
-	binary, file, found := strings.Cut(rest, placementmap.PathSlash)
-	if !inCmd || !found || strings.Contains(file, placementmap.PathSlash) {
+	binary := path.Dir(rest)
+	if !inCmd || binary == currentDir || path.Dir(binary) != currentDir {
 		return nil, false
 	}
 	key := cmdDir + binary

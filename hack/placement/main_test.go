@@ -369,6 +369,12 @@ func TestChecklistAnswersPointAtRealCode(t *testing.T) {
 			},
 		},
 		{
+			name: "checklist-r-twolines.out",
+			want: want{
+				Exit: 0,
+			},
+		},
+		{
 			name: "checklist-finding-outside.out",
 			want: want{
 				Exit:   1,
