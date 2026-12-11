@@ -568,6 +568,9 @@ linters:
       - internal/gen
       - web
     rules:
+      - path: _test\.go$
+        linters:
+          - lll
       - path: internal/domain/topology/
         linters:
           - forbidigo
