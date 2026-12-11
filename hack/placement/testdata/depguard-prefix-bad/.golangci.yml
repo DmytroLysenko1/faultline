@@ -1,0 +1,10 @@
+linters:
+  settings:
+    depguard:
+      rules:
+        testkit-in-tests:
+          files:
+            - $all
+            - "!$test"
+          deny:
+            - pkg: github.com/DmytroLysenko1/faultline/pkg/test

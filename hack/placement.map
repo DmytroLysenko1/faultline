@@ -1,0 +1,142 @@
+cmd/faultctl layer=cmd concerns=env-read,exit-map,os-exit,signal,wiring
+cmd/faultline layer=cmd concerns=env-read,exit-map,os-exit,signal,wiring
+hack/allowgrowth layer=hack concerns=classification,cli,env-read,os-exit
+hack/democheck layer=hack concerns=cli,env-read,os-exit
+hack/internal/allowfile layer=hack concerns=cli,env-read,os-exit
+hack/internal/gitx layer=hack concerns=cli,env-read,os-exit,timer
+hack/internal/load layer=hack concerns=cli,env-read,os-exit
+hack/internal/load/loadtest layer=test concerns=harness
+hack/internal/report layer=hack concerns=cli,env-read,os-exit
+hack/internal/symbols layer=hack concerns=cli,env-read,os-exit
+hack/internal/tooltest layer=test concerns=harness
+hack/internal/typesx layer=hack concerns=cli,env-read,os-exit
+hack/internal/wrapf layer=hack concerns=cli,env-read,os-exit
+hack/linestyle layer=hack concerns=cli,env-read,os-exit
+hack/natsaccounts layer=hack concerns=classification,cli,env-read,os-exit
+hack/placement layer=hack concerns=cli,env-read,os-exit,timer
+internal/application/ingest layer=application concerns=classification,rule
+internal/application/ingestauth layer=application concerns=classification,rule
+internal/application/processing layer=application concerns=classification,rule
+internal/application/processing/processingtest layer=test concerns=classification,harness
+internal/application/query layer=application concerns=rule
+internal/application/rolestack layer=application concerns=classification,rule,spawn,timer
+internal/application/rolestack/rolestacktest layer=test concerns=harness,spawn,timer
+internal/application/selfalert layer=application concerns=rule
+internal/application/tokenadmin layer=application concerns=classification,rule
+internal/cli layer=cli concerns=rule
+internal/domain/credential layer=domain concerns=rule
+internal/domain/ownership layer=domain concerns=rule
+internal/domain/telemetry/batch layer=domain concerns=rule
+internal/domain/telemetry/eventtime layer=domain concerns=rule
+internal/domain/telemetry/ids layer=domain concerns=rule
+internal/domain/telemetry/kind layer=domain concerns=rule
+internal/domain/telemetry/operation layer=domain concerns=rule
+internal/domain/telemetry/resource layer=domain concerns=rule
+internal/domain/telemetry/response layer=domain concerns=rule
+internal/domain/telemetry/span layer=domain concerns=rule
+internal/domain/telemetry/telemetrytest layer=test concerns=harness,spawn
+internal/domain/topology layer=domain concerns=rule
+internal/domain/topology/call layer=domain concerns=rule
+internal/domain/topology/cardinality layer=domain concerns=rule
+internal/domain/topology/clock layer=domain concerns=rule
+internal/domain/topology/graph layer=domain concerns=rule
+internal/domain/topology/handle layer=domain concerns=rule
+internal/domain/topology/matcher layer=domain concerns=rule
+internal/domain/topology/red layer=domain concerns=rule
+internal/domain/topology/role layer=domain concerns=rule
+internal/domain/topology/tombstone layer=domain concerns=rule
+internal/domain/topology/topologytest layer=test concerns=harness
+internal/domain/topology/traffic layer=domain concerns=rule
+internal/infrastructure/journaltest layer=test concerns=classification,harness,timer
+internal/infrastructure/memgraph layer=infrastructure concerns=rule
+internal/infrastructure/natsjs layer=infrastructure concerns=classification,rule,spawn,timer split-plan=TBD max=3592
+internal/infrastructure/natsjs/checkpoint layer=infrastructure concerns=classification,retry,rule,spawn,timer split-plan=TBD max=5265
+internal/infrastructure/natsjs/feed layer=infrastructure concerns=classification,rule,spawn,timer
+internal/infrastructure/natsjs/journal layer=infrastructure concerns=classification,rule,spawn
+internal/infrastructure/natsjs/journal/natsjournaltest layer=test concerns=harness
+internal/infrastructure/natsjs/lease layer=infrastructure concerns=classification,rule
+internal/infrastructure/natsjs/lease/leasetest layer=test concerns=classification,harness
+internal/infrastructure/natsjs/natsexit layer=infrastructure concerns=classification,rule
+internal/infrastructure/natsjs/natsjstest layer=test concerns=classification,harness,retry,spawn,timer
+internal/infrastructure/natsjs/natsunit layer=infrastructure concerns=rule
+internal/infrastructure/natsjs/natsunit/conntest layer=test concerns=harness
+internal/infrastructure/natsjs/natsunit/natsunittest layer=test concerns=harness
+internal/infrastructure/natsjs/provision layer=infrastructure concerns=classification,rule
+internal/infrastructure/natsjs/record layer=infrastructure concerns=classification,rule
+internal/infrastructure/natsjs/rights layer=infrastructure concerns=rule
+internal/infrastructure/natsjs/rights/rightstest layer=test concerns=harness
+internal/infrastructure/natsjs/streamwait layer=infrastructure concerns=classification,rule
+internal/infrastructure/natsjs/tokens layer=infrastructure concerns=classification,rule
+internal/infrastructure/natsjs/tokens/tokensrun layer=infrastructure concerns=classification,rule
+internal/infrastructure/natsjs/tokens/tokensrun/tokensruntest layer=test concerns=classification,harness
+internal/infrastructure/natsjs/tokens/tokensunit layer=infrastructure concerns=classification,rule
+internal/infrastructure/partition layer=infrastructure concerns=classification,rule,timer
+internal/infrastructure/partition/partitiontest layer=test concerns=harness
+internal/infrastructure/routerules layer=infrastructure concerns=classification,rule
+internal/infrastructure/routerules/routerulestest layer=test concerns=harness
+internal/infrastructure/selftrace layer=infrastructure concerns=rule
+internal/infrastructure/selftrace/selftraceunit layer=infrastructure concerns=rule
+internal/infrastructure/selftrace/selftraceunit/selftraceunittest layer=test concerns=harness
+internal/interfaces/connectapi layer=interfaces concerns=rule
+internal/interfaces/connectapi/apiunit layer=interfaces concerns=rule
+internal/interfaces/connectapi/apiunit/apiunittest layer=test concerns=harness
+internal/interfaces/connectapi/graphmap layer=interfaces concerns=rule
+internal/interfaces/connectapi/graphservice layer=interfaces concerns=classification,rule
+internal/interfaces/connectapi/limit layer=interfaces concerns=rule
+internal/interfaces/connectapi/recovery layer=interfaces concerns=rule
+internal/interfaces/connectapi/timeout layer=interfaces concerns=rule
+internal/interfaces/connectapi/tracing layer=interfaces concerns=rule
+internal/interfaces/httpstop layer=interfaces concerns=rule
+internal/interfaces/httpstop/httpstoptest layer=test concerns=harness
+internal/interfaces/otlp layer=interfaces concerns=classification,rule,timer
+internal/interfaces/otlp/admission layer=interfaces concerns=rule
+internal/interfaces/otlp/bearer layer=interfaces concerns=rule
+internal/interfaces/otlp/connlimit layer=interfaces concerns=rule
+internal/interfaces/otlp/decodelimit layer=interfaces concerns=rule
+internal/interfaces/otlp/otlptest layer=test concerns=classification,harness
+internal/interfaces/otlp/otlpunit layer=interfaces concerns=rule
+internal/interfaces/otlp/recovery layer=interfaces concerns=rule
+internal/interfaces/otlp/spanmap layer=interfaces concerns=rule
+internal/interfaces/otlp/throttle layer=interfaces concerns=rule
+internal/interfaces/tokenscli layer=interfaces concerns=classification,rule
+internal/interfaces/tokenscli/tokensclitest layer=test concerns=classification,harness
+internal/manifesttest layer=test concerns=classification,harness
+pkg/atomicmax layer=pkg concerns=rule
+pkg/checkpoint layer=pkg concerns=classification,rule
+pkg/cliusage layer=pkg concerns=rule
+pkg/clock layer=pkg concerns=rule
+pkg/clock/clocktest layer=test concerns=harness
+pkg/ctxtime layer=pkg concerns=rule,spawn
+pkg/dnslabel layer=pkg concerns=rule
+pkg/envaccepted layer=pkg concerns=rule
+pkg/fielderr layer=pkg concerns=classification,rule
+pkg/fielderr/fielderrtest layer=test concerns=harness
+pkg/filerefusal layer=pkg concerns=classification,rule
+pkg/keypair layer=pkg concerns=rule
+pkg/membudget layer=pkg concerns=rule
+pkg/membudget/membudgettest layer=test concerns=harness
+pkg/netaddr layer=pkg concerns=rule
+pkg/retry layer=pkg concerns=rule,timer
+pkg/size layer=pkg concerns=rule
+pkg/sketch layer=pkg concerns=rule
+pkg/stream layer=pkg concerns=rule
+pkg/testkit/difftest layer=test concerns=harness
+pkg/testkit/filetest layer=test concerns=harness
+pkg/testkit/logtest layer=test concerns=harness
+pkg/testkit/porttest layer=test concerns=classification,harness
+pkg/testkit/signaltest layer=test concerns=harness,spawn
+pkg/testkit/tlstest layer=test concerns=harness
+pkg/testkit/waittest layer=test concerns=harness,spawn,timer
+pkg/testkit/writetest layer=test concerns=harness
+test/demo/reference layer=test concerns=harness
+
+concern=budget owner=internal/application/rolestack check=judgement reviewer=concurrency
+concern=render owner=value-owner check=judgement reviewer=pstack
+concern=exit-event owner=internal/application/rolestack check=judgement reviewer=pstack
+concern=hint owner=value-owner check=judgement reviewer=pstack
+concern=readiness owner=internal/application/rolestack check=judgement reviewer=concurrency
+concern=bounds owner=value-owner check=judgement reviewer=clean-arch
+concern=restore-order owner=internal/application/processing check=judgement reviewer=clean-arch
+concern=stop-order owner=internal/application/rolestack check=judgement reviewer=concurrency
+concern=grammar owner=value-owner check=judgement reviewer=security
+concern=sizing owner=pkg/membudget check=judgement reviewer=clean-arch

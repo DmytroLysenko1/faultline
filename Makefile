@@ -69,7 +69,7 @@ endif
 verify: verify-static verify-tests-group verify-coverage verify-probes ## Everything CI runs
 
 .PHONY: verify-static
-verify-static: mod-check lint thincmd-check vuln proto-lint gen-check shutdown-tests-check clock-twins-check ci-verify-check ## Static checks, one CI job
+verify-static: mod-check lint thincmd-check vuln proto-lint gen-check shutdown-tests-check clock-twins-check ci-verify-check $(GUARD_TARGETS) ## Static checks, one CI job
 
 .PHONY: verify-tests
 verify-tests: verify-tests-group verify-coverage ## Race tests and coverage thresholds on one machine
@@ -79,6 +79,13 @@ verify-tests-group: test-race ## Race tests of RACE_GROUP of RACE_GROUPS (all of
 
 .PHONY: verify-probes
 verify-probes: test-probes ## Heap and time probes, one CI job
+
+GUARD_TARGETS := placement
+GUARD_ALLOW_placement := placement.allow
+
+.PHONY: $(GUARD_TARGETS)
+$(GUARD_TARGETS): ## Guard detector over the tree with its counted allow file (hack/<tool>, design §3)
+	go run ./hack/$@ -allow hack/$(GUARD_ALLOW_$@) .
 
 .PHONY: allowgrowth-pr
 allowgrowth-pr: ## D6: judge allow growth CHANGE_BASE..HEAD against hack/owner-decisions and the C1 baselines
