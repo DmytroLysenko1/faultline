@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/samber/lo"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/allowfile"
@@ -24,13 +25,14 @@ const (
 	goleakImport  = "go.uber.org/goleak"
 	ignorePrefix  = "Ignore"
 	nolintAll     = "all"
+	nolintPrefix  = "nolint:"
+	nolintTrailer = "//"
 	listSeparator = ","
 	pathSeparator = "/"
 	stepName      = "name"
 	stepRun       = "run"
 	stepUses      = "uses"
 	allMatches    = -1
-	firstSubmatch = 1
 )
 
 type workflow struct {
@@ -48,7 +50,7 @@ func hackToken() *regexp.Regexp {
 }
 
 func nolintLine() *regexp.Regexp {
-	return regexp.MustCompile(`^nolint(?::(\s*[\w-]+\s*(?:,\s*[\w-]+\s*)*))?(?:\s|$)`)
+	return regexp.MustCompile(`^nolint( |:|$)`)
 }
 
 func (b *builder) addMakefile(files []string) (guardTools, error) {
@@ -133,9 +135,7 @@ func (b *builder) addGo(name string) error {
 		return fmt.Errorf("%s: %w", name, err)
 	}
 	b.addNolint(name, file)
-	if strings.HasSuffix(name, testSuffix) {
-		b.addGoleak(name, file)
-	}
+	b.addGoleak(name, file)
 	return nil
 }
 
@@ -202,18 +202,27 @@ func importName(file *ast.File, importPath string) string {
 }
 
 func nolintLinters(nolint *regexp.Regexp, comment string) []string {
-	match := nolint.FindStringSubmatch(strings.TrimLeft(comment, commentTrim))
-	if match == nil {
+	text := strings.TrimLeft(comment, commentTrim)
+	if !nolint.MatchString(text) {
 		return nil
 	}
-	if strings.TrimSpace(match[firstSubmatch]) == "" {
+	if strings.HasPrefix(text, nolintPrefix+nolintAll) || !strings.HasPrefix(text, nolintPrefix) {
 		return []string{nolintAll}
 	}
+	text, _, _ = strings.Cut(text, nolintTrailer)
+	return namedLinters(strings.TrimPrefix(text, nolintPrefix))
+}
+
+func namedLinters(list string) []string {
 	var linters []string
-	for linter := range strings.SplitSeq(match[firstSubmatch], listSeparator) {
-		linters = append(linters, strings.TrimSpace(linter))
+	for item := range strings.SplitSeq(list, listSeparator) {
+		linter := strings.ToLower(strings.TrimSpace(item))
+		if linter == nolintAll {
+			return []string{nolintAll}
+		}
+		linters = append(linters, linter)
 	}
-	return linters
+	return lo.Compact(linters)
 }
 
 func (b *builder) addPlacement(name string) error {

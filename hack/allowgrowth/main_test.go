@@ -361,6 +361,15 @@ func TestSourceMarkersNeedADecisionOnlyWhenAdded(t *testing.T) {
 			want: failing("change goleak a_test.go IgnoreTopFunction - -> 1" + needs),
 		},
 		{
+			name: "a goleak ignore in a test helper outside a test file needs a decision",
+			args: args{
+				head: tree{
+					"pkg/leaktest/leak.go": leakSource + "var o = goleak.IgnoreTopFunction(\"x\")\n",
+				},
+			},
+			want: failing("change goleak pkg/leaktest/leak.go IgnoreTopFunction - -> 1" + needs),
+		},
+		{
 			name: "a goleak ignore through a renamed import needs a decision",
 			args: args{
 				head: tree{
