@@ -3,6 +3,7 @@ package main
 import (
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -14,7 +15,7 @@ import (
 
 const (
 	nolintCorpus   = "testdata/nolint/corpus.go"
-	golangciOutput = "testdata/nolint/golangci.out"
+	golangciOutput = "testdata/nolint/golangci.golden"
 	corpusLinter   = "lll"
 )
 
@@ -43,13 +44,18 @@ func unsuppressedLines(t *testing.T) []int {
 		t.Fatalf("parse %s: %v", nolintCorpus, err)
 	}
 	nolint := nolintLine()
-	var lines []int
+	suppressed := map[int][]string{}
 	for _, group := range file.Comments {
 		for _, comment := range group.List {
-			linters := nolintLinters(nolint, comment.Text)
-			if !slices.Contains(linters, corpusLinter) && !slices.Contains(linters, nolintAll) {
-				lines = append(lines, files.Position(comment.Pos()).Line)
-			}
+			line := files.Position(comment.Pos()).Line
+			suppressed[line] = append(suppressed[line], nolintLinters(nolint, comment.Text)...)
+		}
+	}
+	var lines []int
+	for _, line := range slices.Sorted(maps.Keys(suppressed)) {
+		linters := suppressed[line]
+		if !slices.Contains(linters, corpusLinter) && !slices.Contains(linters, nolintAll) {
+			lines = append(lines, line)
 		}
 	}
 	return lines
