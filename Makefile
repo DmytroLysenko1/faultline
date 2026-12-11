@@ -80,11 +80,12 @@ verify-tests-group: test-race ## Race tests of RACE_GROUP of RACE_GROUPS (all of
 .PHONY: verify-probes
 verify-probes: test-probes ## Heap and time probes, one CI job
 
-GUARD_TARGETS := placement twins ruleowner getters
+GUARD_TARGETS := placement twins ruleowner getters sleeps
 GUARD_ALLOW_placement := placement.allow
 GUARD_ALLOW_twins := twins.allow
 GUARD_ALLOW_ruleowner := ruleowner.allow
 GUARD_ALLOW_getters := getters.allow
+GUARD_ALLOW_sleeps := sleep.allow
 
 .PHONY: $(GUARD_TARGETS)
 $(GUARD_TARGETS): ## Guard detector over the tree with its counted allow file (hack/<tool>, design §3)
