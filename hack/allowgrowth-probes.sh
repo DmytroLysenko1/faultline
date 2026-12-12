@@ -53,7 +53,20 @@ probe "a continue-on-error in CI" 1 "perl -pi -e 's/^(    runs-on: ubuntu-24.04)
 probe "a CI that drops its pull_request trigger" 1 "perl -ni -e 'print unless /^  pull_request:\$/' .github/workflows/ci.yml"
 probe "a CI on pull_request_target" 1 "perl -pi -e 's/^  pull_request:\$/  pull_request_target:/' .github/workflows/ci.yml"
 probe "a changed file no guard reads" 0 "printf '\\n' >>deploy/dev/README.md"
+git -C "$scratch/repo" reset -q --hard
+git -C "$scratch/repo" commit -q --allow-empty -m second
+ciBase() {
+	local name=$1 ci=$2 want=$3 got=0
+	(cd "$scratch/repo" && CI=$ci bash hack/c1-check.sh no-such-base HEAD >"$scratch/out" 2>&1) || got=$?
+	if [ "$got" != "$want" ]; then
+		echo "probe MISMATCH: $name: c1-check rc $got, want $want"
+		cat "$scratch/out"
+		mismatches=$((mismatches + 1))
+	fi
+}
+ciBase "a base that is not a commit fails in CI" true 2
+ciBase "a base that is not a commit falls back to HEAD~1 outside CI" "" 0
 if [ "$mismatches" -gt 0 ]; then
 	exit 1
 fi
-echo "allowgrowth probes: 14 weakenings of Makefile recipes, a CI script and ci.yml each need a decision; an edit to deploy/dev/README.md needs none"
+echo "allowgrowth probes: 14 weakenings of Makefile recipes, a CI script and ci.yml each need a decision; an edit to deploy/dev/README.md needs none; a base that is not a commit fails c1-check only in CI"

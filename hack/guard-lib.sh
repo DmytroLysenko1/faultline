@@ -19,6 +19,10 @@ change_base() {
 		printf '%s\n' "$wanted"
 		return
 	fi
+	if [ "${CI:-}" = true ]; then
+		echo "$tool: base '$wanted' is not a commit; CI names its base, no HEAD~1 fallback" >&2
+		return 2
+	fi
 	if ! git rev-parse --verify --quiet "HEAD~1^{commit}" >/dev/null; then
 		echo "$tool: base '$wanted' is not a commit and HEAD has no parent" >&2
 		return 2
