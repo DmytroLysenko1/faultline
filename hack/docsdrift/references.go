@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/gitx"
+	"github.com/DmytroLysenko1/faultline/hack/internal/load"
 )
 
 const (
@@ -62,7 +63,7 @@ func referencesIn(ctx context.Context, scanner matchers, repo, ref, doc string) 
 func (s *docScan) line(number int, text string) {
 	found := s.pathReference.FindAllString(text, allMatches)
 	for _, each := range found {
-		s.add(number, s.symbolSuffix.ReplaceAllString(strings.TrimSuffix(each, gitx.PathSlash), ""))
+		s.add(number, s.symbolSuffix.ReplaceAllString(strings.TrimSuffix(each, load.PathSlash), ""))
 	}
 	if strings.HasPrefix(text, headingMark) {
 		s.headingDir = directoryOf(found)
@@ -90,7 +91,7 @@ func (s *docScan) add(number int, target string) {
 func directoryOf(found []string) string {
 	for _, each := range found {
 		if path.Ext(each) == "" {
-			return strings.TrimSuffix(each, gitx.PathSlash)
+			return strings.TrimSuffix(each, load.PathSlash)
 		}
 	}
 	return ""

@@ -15,6 +15,7 @@ import (
 
 	"github.com/samber/lo"
 
+	"github.com/DmytroLysenko1/faultline/hack/internal/gitx"
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
 	"github.com/DmytroLysenko1/faultline/hack/internal/placementmap"
 	"github.com/DmytroLysenko1/faultline/hack/internal/report"
@@ -22,6 +23,7 @@ import (
 
 const (
 	packagePrefix = "./"
+	nullByte      = "\x00"
 )
 
 type ownerPackages struct {
@@ -70,7 +72,7 @@ func nonIgnoredPackageFiles(ctx context.Context, root string) (map[string]string
 	if err != nil {
 		return nil, err
 	}
-	ignored, err := load.IgnoredFiles(ctx, root)
+	ignored, err := ignoredFiles(ctx, root)
 	if err != nil {
 		return nil, err
 	}
@@ -78,6 +80,18 @@ func nonIgnoredPackageFiles(ctx context.Context, root string) (map[string]string
 		return ignored[name]
 	})
 	return files, nil
+}
+
+func ignoredFiles(ctx context.Context, root string) (map[string]bool, error) {
+	output, err := gitx.Output(ctx, root, "", "ls-files", "-z", "--others", "--ignored", "--exclude-standard")
+	if err != nil {
+		return nil, err
+	}
+	ignored := map[string]bool{}
+	for name := range strings.SplitSeq(string(output), nullByte) {
+		ignored[name] = true
+	}
+	return ignored, nil
 }
 
 func printOwners(stdout io.Writer, packages []string) error {

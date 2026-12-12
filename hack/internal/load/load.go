@@ -18,12 +18,12 @@ import (
 	"strings"
 
 	"golang.org/x/tools/go/packages"
-
-	"github.com/DmytroLysenko1/faultline/hack/internal/gitx"
 )
 
 const loadMode = packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes |
 	packages.NeedTypesInfo | packages.NeedImports | packages.NeedDeps
+
+const PathSlash = "/"
 
 const (
 	goSuffix     = ".go"
@@ -36,7 +36,6 @@ const (
 	generatedDir = "gen"
 	protoSuffix  = ".pb.go"
 	EveryPackage = "./..."
-	nullByte     = "\x00"
 	targetOS     = "GOOS=linux"
 	targetArch   = "GOARCH=amd64"
 )
@@ -149,18 +148,18 @@ func (w *goFileWalk) enter(path, relative string, entry fs.DirEntry) error {
 }
 
 func (w *goFileWalk) wanted(path, relative string, entry fs.DirEntry) bool {
-	if !strings.HasSuffix(path, goSuffix) || w.skip(relative, entry) {
+	if !GoFile(path) || w.skip(relative, entry) {
 		return false
 	}
 	return w.tests || !TestFile(path)
 }
 
 func InTestdata(relative string) bool {
-	return slices.Contains(strings.Split(filepath.ToSlash(relative), gitx.PathSlash), testdataDir)
+	return slices.Contains(strings.Split(filepath.ToSlash(relative), PathSlash), testdataDir)
 }
 
 func GeneratedPath(relative string) bool {
-	segments := strings.Split(filepath.ToSlash(relative), gitx.PathSlash)
+	segments := strings.Split(filepath.ToSlash(relative), PathSlash)
 	return slices.Contains(segments, generatedDir) || strings.HasSuffix(relative, protoSuffix)
 }
 
@@ -213,7 +212,7 @@ func convert(root string, pkg *packages.Package, seen map[string]bool) (Package,
 
 func (p *Package) adopt(root string, file *ast.File, seen map[string]bool) {
 	name := Relative(root, p.Fset.File(file.Pos()).Name())
-	if seen[name] || !strings.HasSuffix(name, goSuffix) {
+	if seen[name] || !GoFile(name) {
 		return
 	}
 	seen[name] = true
@@ -280,10 +279,14 @@ func Absolute(root string) (string, error) {
 }
 
 func Harness(dir string) bool {
-	if dir == harnessRoot || strings.HasPrefix(dir, harnessRoot+gitx.PathSlash) {
+	if dir == harnessRoot || strings.HasPrefix(dir, harnessRoot+PathSlash) {
 		return true
 	}
 	return strings.HasSuffix(path.Base(dir), harnessMark)
+}
+
+func GoFile(name string) bool {
+	return strings.HasSuffix(name, goSuffix)
 }
 
 func TestFile(name string) bool {
@@ -316,18 +319,6 @@ func targetConfig(root string, mode packages.LoadMode) *packages.Config {
 		Dir:  root,
 		Env:  append(os.Environ(), targetOS, targetArch),
 	}
-}
-
-func IgnoredFiles(ctx context.Context, root string) (map[string]bool, error) {
-	output, err := gitx.Output(ctx, root, "", "ls-files", "-z", "--others", "--ignored", "--exclude-standard")
-	if err != nil {
-		return nil, err
-	}
-	ignored := map[string]bool{}
-	for name := range strings.SplitSeq(string(output), nullByte) {
-		ignored[name] = true
-	}
-	return ignored, nil
 }
 
 func PatternsAfterRoot(positional []string) []string {

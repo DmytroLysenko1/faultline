@@ -67,5 +67,5 @@ func (m makeInputs) addNamed(content string, tracked map[string]bool) {
 }
 
 func (m makeInputs) covers(name string) bool {
-	return m[name] && !strings.HasPrefix(name, hackPrefix)
+	return m[name] && !inHack(name)
 }

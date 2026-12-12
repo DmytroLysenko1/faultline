@@ -37,7 +37,6 @@ const (
 	hackPrefix    = "hack/"
 	githubDir     = ".github/"
 	allowSuffix   = ".allow"
-	goSuffix      = ".go"
 	cmdPrefix     = "cmd/"
 	hashLength    = 12
 	sourceAt      = 1
@@ -210,8 +209,12 @@ func equals(wanted string) func(string) bool {
 	}
 }
 
+func inHack(name string) bool {
+	return strings.HasPrefix(name, hackPrefix)
+}
+
 func isAllowFile(name string) bool {
-	return strings.HasPrefix(name, hackPrefix) && strings.HasSuffix(name, allowSuffix) && !load.InTestdata(name)
+	return inHack(name) && strings.HasSuffix(name, allowSuffix) && !load.InTestdata(name)
 }
 
 func isGithubFile(name string) bool {
@@ -219,15 +222,15 @@ func isGithubFile(name string) bool {
 }
 
 func isToolFile(name string) bool {
-	return strings.HasPrefix(name, hackPrefix) && (load.InTestdata(name) || !load.TestFile(name))
+	return inHack(name) && (load.InTestdata(name) || !load.TestFile(name))
 }
 
 func isToolTest(name string) bool {
-	return strings.HasPrefix(name, hackPrefix) && load.TestFile(name) && !load.InTestdata(name)
+	return inHack(name) && load.TestFile(name) && !load.InTestdata(name)
 }
 
 func isGoFile(name string) bool {
-	return strings.HasSuffix(name, goSuffix) && !load.InTestdata(name)
+	return load.GoFile(name) && !load.InTestdata(name)
 }
 
 func (b *builder) read(name string) ([]byte, error) {

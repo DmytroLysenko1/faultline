@@ -5,13 +5,13 @@ import (
 	"path"
 	"strings"
 
-	"github.com/DmytroLysenko1/faultline/hack/internal/gitx"
+	"github.com/DmytroLysenko1/faultline/hack/internal/load"
 	"github.com/DmytroLysenko1/faultline/pkg/envaccepted"
 )
 
 func isAcceptedFile(name string) bool {
 	rest, inCmd := strings.CutPrefix(name, cmdPrefix)
-	command, file, found := strings.Cut(rest, gitx.PathSlash)
+	command, file, found := strings.Cut(rest, load.PathSlash)
 	return inCmd && found && command != "" && file == envaccepted.File
 }
 

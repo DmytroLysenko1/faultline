@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/expr"
-	"github.com/DmytroLysenko1/faultline/hack/internal/gitx"
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
 	"github.com/DmytroLysenko1/faultline/hack/internal/symbols"
 )
@@ -76,7 +75,7 @@ func (r *recorder) findings() map[string]int {
 
 func (r *recorder) addFindings(counts map[string]int, function *types.Func, seen *ruleUse) {
 	name := symbolName(function)
-	owner := strings.TrimPrefix(function.Pkg().Path(), r.module+gitx.PathSlash)
+	owner := strings.TrimPrefix(function.Pkg().Path(), r.module+load.PathSlash)
 	if len(seen.fromCmd) > 0 {
 		counts[fmt.Sprintf(findingFormat, cmdCallsRule, name, owner)] = len(seen.fromCmd)
 	}
@@ -177,7 +176,7 @@ func (r *recorder) ruleSymbol(info *types.Info, identifier *ast.Ident) (*types.F
 
 func (r *recorder) ruleName(function *types.Func) bool {
 	return function.Pkg() != nil && function.Exported() && r.rule.MatchString(function.Name()) &&
-		strings.HasPrefix(function.Pkg().Path(), r.module+gitx.PathSlash)
+		strings.HasPrefix(function.Pkg().Path(), r.module+load.PathSlash)
 }
 
 func ruleShape(signature *types.Signature) bool {

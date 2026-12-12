@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/allowfile"
-	"github.com/DmytroLysenko1/faultline/hack/internal/gitx"
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
 )
 
@@ -111,7 +110,7 @@ type Map struct {
 }
 
 func LayerOf(dir string) Layer {
-	parts := strings.Split(dir, gitx.PathSlash)
+	parts := strings.Split(dir, load.PathSlash)
 	switch {
 	case load.Harness(dir):
 		return LayerHarness

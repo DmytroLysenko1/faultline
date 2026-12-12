@@ -44,7 +44,7 @@ tree_header() {
 }
 
 drop_testdata() {
-	grep -vE '(^|/)testdata/' || true
+	grep -vE '(^|/)testdata(/|$)' || true
 }
 
 go_files() {

@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/DmytroLysenko1/faultline/hack/internal/gitx"
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
 )
 
@@ -118,7 +117,7 @@ func fileMatcher(text string) func(name string) bool {
 	}
 	glob := globExpression(text)
 	return func(name string) bool {
-		return glob.MatchString(gitx.PathSlash + name)
+		return glob.MatchString(load.PathSlash + name)
 	}
 }
 
@@ -132,12 +131,12 @@ func globExpression(text string) *regexp.Regexp {
 }
 
 func (s depguardScope) live(pkg string) bool {
-	relative, inModule := strings.CutPrefix(pkg+gitx.PathSlash, s.module+gitx.PathSlash)
+	relative, inModule := strings.CutPrefix(pkg+load.PathSlash, s.module+load.PathSlash)
 	if !inModule {
 		return true
 	}
 	return slices.ContainsFunc(s.files, func(name string) bool {
-		return strings.HasPrefix(path.Dir(name)+gitx.PathSlash, relative)
+		return strings.HasPrefix(path.Dir(name)+load.PathSlash, relative)
 	})
 }
 

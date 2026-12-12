@@ -7,13 +7,8 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
-)
-
-const (
-	goSuffix = ".go"
 )
 
 type mutant struct {
@@ -75,7 +70,7 @@ func mutableFiles(dir string, entries []os.DirEntry) []string {
 
 func mutable(entry os.DirEntry) bool {
 	name := entry.Name()
-	return !entry.IsDir() && strings.HasSuffix(name, goSuffix) && !load.TestFile(name)
+	return !entry.IsDir() && load.GoFile(name) && !load.TestFile(name)
 }
 
 func mutantsInFile(path string) ([]mutant, error) {
