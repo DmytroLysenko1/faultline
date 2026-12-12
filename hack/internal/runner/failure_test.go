@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
 
 var errExited = errors.New("exit status 1")
@@ -50,16 +52,9 @@ func TestFailureOfKeepsASuccessAndNamesTheCauseOfAnEndedRun(t *testing.T) {
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
-			if diff := cmp.Diff(tt.want, message(err)); diff != "" {
+			if diff := cmp.Diff(tt.want, difftest.ErrText(err)); diff != "" {
 				t.Errorf("mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}
-}
-
-func message(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
 }
