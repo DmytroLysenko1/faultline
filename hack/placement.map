@@ -9,12 +9,13 @@ hack/getters layer=hack concerns=cli,env-read,os-exit
 hack/internal/allowfile layer=hack concerns=cli,env-read,os-exit
 hack/internal/expr layer=hack concerns=cli,env-read,os-exit
 hack/internal/gitx layer=hack concerns=cli,env-read,os-exit,timer
+hack/internal/gitx/gitxtest layer=test concerns=harness
 hack/internal/gitrange layer=hack concerns=cli,env-read,os-exit
 hack/internal/load layer=hack concerns=cli,env-read,os-exit
 hack/internal/load/loadtest layer=test concerns=harness
 hack/internal/placementmap layer=hack concerns=cli,env-read,os-exit
 hack/internal/report layer=hack concerns=cli,env-read,os-exit
-hack/internal/runner layer=hack concerns=cli,env-read,os-exit,timer
+hack/internal/runner layer=hack concerns=classification,cli,env-read,os-exit,timer
 hack/internal/symbols layer=hack concerns=cli,env-read,os-exit
 hack/internal/tooltest layer=test concerns=harness
 hack/internal/wrapf layer=hack concerns=cli,env-read,os-exit
