@@ -16,7 +16,7 @@ hack/internal/load/loadtest layer=test concerns=harness
 hack/internal/placementmap layer=hack concerns=cli,env-read,os-exit
 hack/internal/repopath layer=hack concerns=cli,env-read,os-exit
 hack/internal/report layer=hack concerns=cli,env-read,os-exit
-hack/internal/runner layer=hack concerns=classification,cli,env-read,os-exit,timer
+hack/internal/runner layer=hack concerns=classification,cli,env-read,os-exit,spawn,timer
 hack/internal/symbols layer=hack concerns=cli,env-read,os-exit
 hack/internal/tooltest layer=test concerns=harness
 hack/internal/wrapf layer=hack concerns=cli,env-read,os-exit

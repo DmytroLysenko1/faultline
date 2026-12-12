@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"go.uber.org/goleak"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/gitx/gitxtest"
 	"github.com/DmytroLysenko1/faultline/hack/internal/runner"
@@ -29,6 +30,10 @@ const (
 	secondSignalTest  = "-test.run=^TestASecondSignalKillsTheTool$"
 	secondSignalTries = 1 << 20
 )
+
+func TestMain(m *testing.M) {
+	goleak.VerifyTestMain(m)
+}
 
 type args struct {
 	input     string
