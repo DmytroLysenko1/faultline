@@ -135,6 +135,11 @@ func TestParseRejectsBrokenRows(t *testing.T) {
 			wantErr: placementmap.ErrNotDecimal,
 		},
 		{
+			name:    "a negative max too large for an int is named not decimal first",
+			content: "internal/domain/a layer=domain max=-99999999999999999999\n",
+			wantErr: placementmap.ErrNotDecimal,
+		},
+		{
 			name:    "a concern twice in one list",
 			content: "internal/domain/a layer=domain concerns=rule,timer,rule\n",
 			wantErr: placementmap.ErrListedTwice,
