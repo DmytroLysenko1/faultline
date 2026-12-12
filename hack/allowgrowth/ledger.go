@@ -39,7 +39,6 @@ const (
 	allowSuffix   = ".allow"
 	goSuffix      = ".go"
 	testdataDir   = "testdata"
-	testSuffix    = "_test.go"
 	cmdPrefix     = "cmd/"
 	hashLength    = 12
 	sourceAt      = 1
@@ -225,11 +224,11 @@ func isGithubFile(name string) bool {
 }
 
 func isToolFile(name string) bool {
-	return strings.HasPrefix(name, hackPrefix) && !strings.HasSuffix(name, testSuffix) && !inTestdata(name)
+	return strings.HasPrefix(name, hackPrefix) && !load.TestFile(name) && !inTestdata(name)
 }
 
 func isToolTest(name string) bool {
-	return strings.HasPrefix(name, hackPrefix) && strings.HasSuffix(name, testSuffix)
+	return strings.HasPrefix(name, hackPrefix) && load.TestFile(name)
 }
 
 func isGoFile(name string) bool {

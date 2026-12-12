@@ -5,7 +5,6 @@ import (
 	"go/ast"
 	"path"
 	"path/filepath"
-	"strings"
 
 	"golang.org/x/tools/cover"
 
@@ -14,7 +13,6 @@ import (
 
 const (
 	perIterationDelta = 100
-	testSuffix        = "_test.go"
 	targetGone        = "deltacover target gone in the measured tree: "
 	noBlock           = "deltacover target has no covered block: "
 	notPerIteration   = "deltacover a block of the target ran fewer than %d more times between the two profiles: %s delta %d"
@@ -69,7 +67,7 @@ func spans(packages []load.Package) map[string]located {
 
 func addPackageSpans(found map[string]located, pkg *load.Package) {
 	for index, file := range pkg.Files {
-		if !strings.HasSuffix(pkg.Names[index], testSuffix) {
+		if !load.TestFile(pkg.Names[index]) {
 			addSpans(found, pkg, file, path.Join(pkg.Path, path.Base(pkg.Names[index])))
 		}
 	}

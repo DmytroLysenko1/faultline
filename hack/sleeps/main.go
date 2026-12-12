@@ -11,7 +11,6 @@ import (
 	"os"
 	"path"
 	"slices"
-	"strings"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/allowfile"
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
@@ -20,7 +19,6 @@ import (
 )
 
 const (
-	testSuffix = "_test.go"
 	doneMethod = "Done"
 )
 
@@ -84,7 +82,7 @@ func parse(arguments []string, stderr io.Writer) (options, error) {
 }
 
 func inScope(relative string) bool {
-	return strings.HasSuffix(relative, testSuffix) || load.Harness(path.Dir(relative))
+	return load.TestFile(relative) || load.Harness(path.Dir(relative))
 }
 
 func measure(packages []load.Package, bubbles bool) map[string]int {

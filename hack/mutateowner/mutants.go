@@ -13,8 +13,7 @@ import (
 )
 
 const (
-	goSuffix   = ".go"
-	testSuffix = "_test.go"
+	goSuffix = ".go"
 )
 
 type mutant struct {
@@ -76,7 +75,7 @@ func mutableFiles(dir string, entries []os.DirEntry) []string {
 
 func mutable(entry os.DirEntry) bool {
 	name := entry.Name()
-	return !entry.IsDir() && strings.HasSuffix(name, goSuffix) && !strings.HasSuffix(name, testSuffix)
+	return !entry.IsDir() && strings.HasSuffix(name, goSuffix) && !load.TestFile(name)
 }
 
 func mutantsInFile(path string) ([]mutant, error) {

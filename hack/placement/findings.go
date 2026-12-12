@@ -76,6 +76,8 @@ const (
 	linesWord       = " lines"
 	onLayer         = "on layer"
 	mapMax          = "map max="
+	findingListMark = ","
+	pathSlash       = "/"
 	noSplitPlan     = "lines, no split-plan"
 	rowsWord        = "rows"
 )
@@ -275,7 +277,7 @@ func ownerNames(rows []placementmap.ConcernRow) string {
 	for _, each := range rows {
 		names = append(names, each.Owner)
 	}
-	return strings.Join(names, placementmap.ListSeparator)
+	return strings.Join(names, findingListMark)
 }
 
 func concernPlace(c placementmap.ConcernRow) string {
@@ -343,7 +345,7 @@ func (p *packageInfo) sizeProblems(mapped *placementmap.Row) []string {
 		return []string{finding(kindPackageOverLimit, p.dir, lines, noSplitPlan)}
 	}
 	if mapped.Split != "" && p.lines > mapped.MaxLines {
-		measured := lines + linesWord + placementmap.ListSeparator
+		measured := lines + linesWord + findingListMark
 		return []string{finding(kindSplitRatchet, p.dir, measured, mapMax+strconv.Itoa(mapped.MaxLines))}
 	}
 	return nil

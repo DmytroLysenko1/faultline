@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/DmytroLysenko1/faultline/hack/internal/load"
 )
 
 const (
@@ -112,9 +114,7 @@ func fileMatcher(text string) func(name string) bool {
 			return true
 		}
 	case testFiles:
-		return func(name string) bool {
-			return strings.HasSuffix(name, testSuffix)
-		}
+		return load.TestFile
 	}
 	glob := globExpression(text)
 	return func(name string) bool {

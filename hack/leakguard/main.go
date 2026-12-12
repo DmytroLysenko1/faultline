@@ -22,7 +22,6 @@ const (
 	goleakName = "goleak"
 	verifyMain = "VerifyTestMain"
 	testMain   = "TestMain"
-	testSuffix = "_test.go"
 )
 
 var errUsage = errors.New("usage: leakguard [-allow f] <root>")
@@ -116,7 +115,7 @@ func scanPackage(pkg *load.Package, directories map[string]*directory) {
 	for index, file := range pkg.Files {
 		name := pkg.Names[index]
 		current := directoryOf(directories, path.Dir(name))
-		if strings.HasSuffix(name, testSuffix) {
+		if load.TestFile(name) {
 			current.guarded = current.guarded || verifiesMain(pkg.Info, file)
 			continue
 		}

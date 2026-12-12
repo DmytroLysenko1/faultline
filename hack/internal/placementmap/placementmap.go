@@ -40,15 +40,20 @@ const (
 	MaxKey        = "max"
 	ValueMark     = "="
 	ListSeparator = ","
-	PathSlash     = "/"
 	Path          = "hack/placement.map"
 )
 
-const testFileSuffix = "_test.go"
+const (
+	pathSlash = "/"
+)
 
 var (
 	ErrConcernRow = errors.New("concern row needs concern=, owner=, check= and reviewer=")
 	ErrNoDir      = errors.New("row without dir")
+	ErrNotPair    = errors.New("field is not key=value")
+	ErrUnknownKey = errors.New("unknown key")
+	ErrBadLayer   = errors.New("layer= is not a known layer")
+	ErrDuplicate  = errors.New("dir has a row already")
 )
 
 type Concern string
@@ -76,7 +81,7 @@ type Map struct {
 }
 
 func LayerOf(dir string) Layer {
-	parts := strings.Split(dir, PathSlash)
+	parts := strings.Split(dir, pathSlash)
 	switch {
 	case load.Harness(dir):
 		return LayerHarness
@@ -87,7 +92,7 @@ func LayerOf(dir string) Layer {
 }
 
 func NeedsRow(name string, generated bool) bool {
-	return !strings.HasSuffix(name, testFileSuffix) && !generated
+	return !load.TestFile(name) && !generated
 }
 
 func topLayers() []Layer {
@@ -145,6 +150,9 @@ func (p *Map) add(fields []string, line int) error {
 	if err != nil {
 		return err
 	}
+	if _, listed := p.Rows[parsed.Dir]; listed {
+		return fmt.Errorf("%s: %w", parsed.Dir, ErrDuplicate)
+	}
 	p.Rows[parsed.Dir] = &parsed
 	return nil
 }
@@ -152,7 +160,10 @@ func (p *Map) add(fields []string, line int) error {
 func parseConcernRow(fields []string, line int) (ConcernRow, error) {
 	values := map[string]string{}
 	for _, field := range fields {
-		key, value, _ := strings.Cut(field, ValueMark)
+		key, value, err := pairOf(field, concernKeys())
+		if err != nil {
+			return ConcernRow{}, err
+		}
 		values[key] = value
 	}
 	parsed := ConcernRow{
@@ -181,12 +192,45 @@ func parseRow(fields []string, line int) (Row, error) {
 		Line: line,
 	}
 	for _, field := range fields[1:] {
-		key, value, _ := strings.Cut(field, ValueMark)
-		if err := parsed.set(key, value); err != nil {
+		if err := parsed.setField(field); err != nil {
 			return Row{}, err
 		}
 	}
+	if !slices.Contains(mappedLayers(), parsed.Layer) {
+		return Row{}, fmt.Errorf("%s %q: %w", parsed.Dir, parsed.Layer, ErrBadLayer)
+	}
 	return parsed, nil
+}
+
+func (r *Row) setField(field string) error {
+	key, value, err := pairOf(field, rowKeys())
+	if err != nil {
+		return err
+	}
+	return r.set(key, value)
+}
+
+func pairOf(field string, keys []string) (string, string, error) {
+	key, value, paired := strings.Cut(field, ValueMark)
+	if !paired {
+		return "", "", fmt.Errorf("%q: %w", field, ErrNotPair)
+	}
+	if !slices.Contains(keys, key) {
+		return "", "", fmt.Errorf("%q: %w", key, ErrUnknownKey)
+	}
+	return key, value, nil
+}
+
+func rowKeys() []string {
+	return []string{LayerKey, ConcernsKey, SplitKey, MaxKey}
+}
+
+func concernKeys() []string {
+	return []string{ConcernKey, OwnerKey, CheckKey, ReviewerKey}
+}
+
+func mappedLayers() []Layer {
+	return slices.Concat(topLayers(), internalLayers(), []Layer{LayerHarness})
 }
 
 func (r *Row) set(key, value string) error {

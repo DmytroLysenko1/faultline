@@ -1124,7 +1124,7 @@ func TestMapAndRequiredChangesNeedADecisionUnlessTheyTighten(t *testing.T) {
 					placementmap.Path: placementRow,
 				},
 				head: tree{
-					placementmap.Path: placementRow + "internal/b layer=app max=9\n",
+					placementmap.Path: placementRow + "internal/b layer=application max=9\n",
 				},
 			},
 			want: want{

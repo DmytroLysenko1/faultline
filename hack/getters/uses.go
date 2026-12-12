@@ -6,7 +6,6 @@ import (
 	"go/types"
 	"path"
 	"slices"
-	"strings"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/expr"
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
@@ -35,7 +34,7 @@ func (s *sourcedUses) add(pkg *load.Package) {
 	for index, file := range pkg.Files {
 		found := interfaceUses(pkg.Info, file)
 		s.All = append(s.All, found...)
-		if !strings.HasSuffix(pkg.Names[index], testSuffix) {
+		if !load.TestFile(pkg.Names[index]) {
 			s.Production = append(s.Production, found...)
 		}
 	}

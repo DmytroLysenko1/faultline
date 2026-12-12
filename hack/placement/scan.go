@@ -14,16 +14,15 @@ import (
 )
 
 const (
-	rowInKey       = "row-in"
-	envPrefix      = "env"
-	mainFile       = "main.go"
-	mainPackage    = "main"
-	lineMark       = ":"
-	literalMark    = "\t"
-	nolintMark     = "nolint"
-	testFileSuffix = "_test.go"
-	cmdDir         = "cmd/"
-	hackDir        = "hack/"
+	rowInKey    = "row-in"
+	envPrefix   = "env"
+	mainFile    = "main.go"
+	mainPackage = "main"
+	lineMark    = ":"
+	literalMark = "\t"
+	nolintMark  = "nolint"
+	cmdDir      = "cmd/"
+	hackDir     = "hack/"
 )
 
 type packageInfo struct {
@@ -46,7 +45,7 @@ type tree struct {
 func scan(root string) (*tree, error) {
 	packages, err := load.Load(load.Options{
 		Root:     root,
-		Patterns: []string{"./..."},
+		Patterns: []string{load.EveryPackage},
 	})
 	if err != nil {
 		return nil, err

@@ -1,20 +1,16 @@
 package main
 
 import (
-	"bytes"
-	"context"
 	"fmt"
 	"go/build"
 	"go/parser"
 	"go/token"
 	"io"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/samber/lo"
 
@@ -25,8 +21,6 @@ import (
 
 const (
 	packagePrefix = "./"
-	goProgram     = "go"
-	listTimeout   = 5 * time.Minute
 )
 
 type ownerPackages struct {
@@ -55,7 +49,7 @@ func readOwners(parsed *options) (ownerPackages, error) {
 	if err != nil {
 		return ownerPackages{}, err
 	}
-	packages, err := packageDirs(context.Background(), parsed.root)
+	packages, err := load.PackageDirs(parsed.root)
 	if err != nil {
 		return ownerPackages{}, err
 	}
@@ -63,36 +57,6 @@ func readOwners(parsed *options) (ownerPackages, error) {
 		return packages[path.Dir(name)]
 	})
 	return ownersOf(parsed.root, changed, mapped.Rows, parsed.mapName), nil
-}
-
-func packageDirs(ctx context.Context, root string) (map[string]bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, listTimeout)
-	defer cancel()
-	absolute, err := filepath.Abs(root)
-	if err != nil {
-		return nil, err
-	}
-	command := exec.CommandContext(ctx, goProgram, "list", "-e", "-find", "-f", "{{.Dir}}", "./...")
-	command.Dir = absolute
-	var stderr bytes.Buffer
-	command.Stderr = &stderr
-	output, err := command.Output()
-	if err != nil {
-		return nil, fmt.Errorf("go list ./... in %s: %w: %s", absolute, err, strings.TrimSpace(stderr.String()))
-	}
-	return relativeDirs(absolute, string(output))
-}
-
-func relativeDirs(root, listed string) (map[string]bool, error) {
-	relative := map[string]bool{}
-	for line := range strings.Lines(listed) {
-		name, err := filepath.Rel(root, strings.TrimSuffix(line, lineBreak))
-		if err != nil {
-			return nil, err
-		}
-		relative[filepath.ToSlash(name)] = true
-	}
-	return relative, nil
 }
 
 func printOwners(stdout io.Writer, packages []string) error {

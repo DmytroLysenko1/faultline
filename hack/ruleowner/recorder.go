@@ -15,7 +15,6 @@ import (
 )
 
 const (
-	testSuffix        = "_test.go"
 	cmdPrefix         = "cmd/"
 	pkgPrefix         = "pkg/"
 	moduleSeparator   = "/"
@@ -125,7 +124,7 @@ func isEmpty(part string) bool {
 func (r *recorder) record(pkg *load.Package) {
 	for index, file := range pkg.Files {
 		name := pkg.Names[index]
-		if !strings.HasSuffix(name, testSuffix) {
+		if !load.TestFile(name) {
 			r.recordFile(sourceFile{
 				pkg:  pkg,
 				name: name,

@@ -32,6 +32,7 @@ const (
 	harnessMark  = "test"
 	generatedDir = "gen"
 	protoSuffix  = ".pb.go"
+	EveryPackage = "./..."
 )
 
 var (
@@ -145,7 +146,7 @@ func (w *goFileWalk) wanted(path, relative string, entry fs.DirEntry) bool {
 	if !strings.HasSuffix(path, goSuffix) || w.skip(relative, entry) {
 		return false
 	}
-	return w.tests || !strings.HasSuffix(path, testSuffix)
+	return w.tests || !TestFile(path)
 }
 
 func GeneratedPath(relative string) bool {
@@ -276,4 +277,28 @@ func Harness(dir string) bool {
 		return true
 	}
 	return strings.HasSuffix(path.Base(dir), harnessMark)
+}
+
+func TestFile(name string) bool {
+	return strings.HasSuffix(name, testSuffix)
+}
+
+func PackageDirs(root string) (map[string]bool, error) {
+	absolute, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	config := &packages.Config{
+		Mode: packages.NeedName | packages.NeedFiles,
+		Dir:  absolute,
+	}
+	listed, err := packages.Load(config, EveryPackage)
+	if err != nil {
+		return nil, fmt.Errorf("list packages in %s: %w", absolute, err)
+	}
+	dirs := map[string]bool{}
+	for _, pkg := range listed {
+		dirs[Relative(absolute, pkg.Dir)] = true
+	}
+	return dirs, nil
 }

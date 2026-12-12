@@ -65,6 +65,41 @@ func TestParseRejectsBrokenRows(t *testing.T) {
 			content: "internal/domain/a layer=domain max=x\n",
 			wantErr: strconv.ErrSyntax,
 		},
+		{
+			name:    "a row with an unknown key",
+			content: "internal/domain/a layer=domain owner=cmd/a\n",
+			wantErr: placementmap.ErrUnknownKey,
+		},
+		{
+			name:    "a concern row with an unknown key",
+			content: "concern=x owner=cmd/a check=judgement reviewer=security layer=domain\n",
+			wantErr: placementmap.ErrUnknownKey,
+		},
+		{
+			name:    "a row with an unknown layer",
+			content: "internal/domain/a layer=core\n",
+			wantErr: placementmap.ErrBadLayer,
+		},
+		{
+			name:    "a row without a layer",
+			content: "internal/domain/a concerns=rule\n",
+			wantErr: placementmap.ErrBadLayer,
+		},
+		{
+			name:    "a garbage line",
+			content: "internal/domain/a is the domain\n",
+			wantErr: placementmap.ErrNotPair,
+		},
+		{
+			name:    "a concern row with a bare word",
+			content: "concern=x owner=cmd/a check=judgement reviewer=security later\n",
+			wantErr: placementmap.ErrNotPair,
+		},
+		{
+			name:    "a second row for one dir",
+			content: "internal/domain/a layer=domain\ninternal/domain/a layer=application\n",
+			wantErr: placementmap.ErrDuplicate,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -127,5 +162,14 @@ func TestLayerOfFollowsThePath(t *testing.T) {
 				t.Errorf("mismatch (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+func TestParseNamesTheLineOfABrokenRow(t *testing.T) {
+	content := "internal/domain/a layer=domain\n\ninternal/domain/b layer=domain owner=cmd/a\n"
+	_, err := placementmap.Parse(placementmap.Path, []byte(content))
+	want := placementmap.Path + `:3: "owner": unknown key`
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %s", err, want)
 	}
 }

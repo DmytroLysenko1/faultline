@@ -59,7 +59,9 @@ func findingAnswer() *regexp.Regexp {
 }
 
 func ownersAnswer() *regexp.Regexp {
-	return regexp.MustCompile(`^ssot:[A-Za-z0-9_./-]+\.go:[0-9]+(,[A-Za-z0-9_./-]+\.go:[0-9]+)*$`)
+	source := `[A-Za-z0-9_./-]+\.go:[0-9]+`
+	more := `(` + regexp.QuoteMeta(answerSeparator) + source + `)*`
+	return regexp.MustCompile(`^` + regexp.QuoteMeta(ownersPrefix) + source + more + `$`)
 }
 
 func placeholder() *regexp.Regexp {

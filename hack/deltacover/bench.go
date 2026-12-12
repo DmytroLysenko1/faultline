@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"go/ast"
 	"go/types"
-	"strings"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
 	"github.com/DmytroLysenko1/faultline/hack/internal/symbols"
@@ -79,7 +78,7 @@ func testFuncs(packages []load.Package) map[*types.Func]testFunc {
 
 func addPackageFuncs(found map[*types.Func]testFunc, pkg *load.Package) {
 	for index, file := range pkg.Files {
-		if strings.HasSuffix(pkg.Names[index], testSuffix) {
+		if load.TestFile(pkg.Names[index]) {
 			addTestFuncs(found, pkg, file)
 		}
 	}

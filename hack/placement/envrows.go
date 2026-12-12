@@ -18,7 +18,6 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/expr"
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
-	"github.com/DmytroLysenko1/faultline/hack/internal/placementmap"
 	"github.com/DmytroLysenko1/faultline/hack/internal/symbols"
 	"github.com/DmytroLysenko1/faultline/pkg/envaccepted"
 )
@@ -106,7 +105,7 @@ func (s *envScan) addFile(pkg *load.Package, sources *sourceFiles, name string, 
 	table, ok := s.binaryOf(name)
 	switch {
 	case !ok:
-	case strings.HasSuffix(name, testFileSuffix):
+	case load.TestFile(name):
 		s.addTestFile(table, pkg.Info, file)
 	case file.Name.Name == mainPackage:
 		sources.files = append(sources.files, file)
@@ -340,7 +339,7 @@ func (s *envScan) findings() ([]string, error) {
 }
 
 func (s *envScan) binaryFindings(binary string, table *binaryTable) ([]string, error) {
-	acceptedPath := binary + placementmap.PathSlash + envaccepted.File
+	acceptedPath := path.Join(binary, envaccepted.File)
 	accepted, listed, err := s.accepted(acceptedPath)
 	if err != nil {
 		return nil, err

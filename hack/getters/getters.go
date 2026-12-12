@@ -31,7 +31,7 @@ const (
 func gettersIn(pkg *load.Package, uses []interfaceUse) []getter {
 	var found []getter
 	for index, file := range pkg.Files {
-		if strings.HasSuffix(pkg.Names[index], testSuffix) {
+		if load.TestFile(pkg.Names[index]) {
 			continue
 		}
 		found = append(found, fileGetters(pkg, pkg.Names[index], file, uses)...)

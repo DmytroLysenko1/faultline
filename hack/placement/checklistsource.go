@@ -11,8 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/DmytroLysenko1/faultline/hack/internal/placementmap"
 )
 
 type sourceLine struct {
@@ -98,5 +96,5 @@ func (s sourceLine) hitIn(hits []string) bool {
 }
 
 func (s sourceLine) hitPrefix() string {
-	return grepRoot + placementmap.PathSlash + s.file + lineMark + strconv.Itoa(s.line) + lineMark
+	return grepRoot + pathSlash + s.file + lineMark + strconv.Itoa(s.line) + lineMark
 }

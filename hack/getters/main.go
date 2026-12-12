@@ -22,7 +22,6 @@ const (
 )
 
 const (
-	testSuffix     = "_test.go"
 	defaultPattern = "./..."
 )
 

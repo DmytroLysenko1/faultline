@@ -67,6 +67,7 @@ func TestNolintCountsWhatGolangciSuppresses(t *testing.T) {
 		t.Fatalf("%s reports no line: the corpus proves nothing", golangciOutput)
 	}
 	if diff := cmp.Diff(want, unsuppressedLines(t)); diff != "" {
-		t.Errorf("lines golangci reports vs lines the nolint count leaves unsuppressed (-want +got):\n%s", diff)
+		t.Errorf("lines golangci reports vs lines the nolint count leaves unsuppressed, "+
+			"regenerate the golden with make nolint-golden (-want +got):\n%s", diff)
 	}
 }

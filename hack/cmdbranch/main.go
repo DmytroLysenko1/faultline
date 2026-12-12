@@ -21,9 +21,8 @@ import (
 )
 
 const (
-	cmdDir     = "cmd"
-	cmdPrefix  = "cmd/"
-	testSuffix = "_test.go"
+	cmdDir    = "cmd"
+	cmdPrefix = "cmd/"
 )
 
 var (
@@ -149,7 +148,7 @@ func measurePackage(pkg *load.Package, counts map[string]int) int {
 	scanned := 0
 	for index, file := range pkg.Files {
 		name := pkg.Names[index]
-		if !strings.HasPrefix(name, cmdPrefix) || strings.HasSuffix(name, testSuffix) {
+		if !strings.HasPrefix(name, cmdPrefix) || load.TestFile(name) {
 			continue
 		}
 		scanned++

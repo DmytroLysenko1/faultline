@@ -153,6 +153,10 @@ lint: $(GOLANGCI_LINT) ## Run golangci-lint and the one-line style check on chan
 	./hack/linestyle-check.sh "$(CHANGE_BASE)"
 	@if command -v shellcheck >/dev/null; then shellcheck -x hack/*.sh; else echo "lint: shellcheck not installed, skipping hack/*.sh"; fi
 
+.PHONY: nolint-golden
+nolint-golden: $(GOLANGCI_LINT) ## Regenerate the nolint corpus golden with the pinned golangci-lint
+	./hack/nolint-golden.sh $(GOLANGCI_LINT) $(GOLANGCI_LINT_VERSION) hack/allowgrowth/testdata/nolint
+
 .PHONY: test
 test: ## Run unit tests
 	go test ./...

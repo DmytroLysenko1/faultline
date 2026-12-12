@@ -1,19 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if [ "$#" -ne 1 ]; then
-	echo "usage: GOLANGCI_LINT=<golangci-lint binary> hack/nolint-golden.sh <corpus dir>" >&2
+if [ "$#" -ne 3 ]; then
+	echo "usage: hack/nolint-golden.sh <golangci-lint binary> <pinned version> <corpus dir>" >&2
 	exit 2
 fi
-corpus=$(cd "$1" && pwd)
+linter=$1
+pinned=$2
+corpus=$(cd "$3" && pwd)
+reported=$("$linter" version)
+if [[ "$reported" != *"version ${pinned#v} "* ]]; then
+	echo "nolint-golden: $linter is not golangci-lint $pinned: $reported" >&2
+	exit 2
+fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cp "$corpus/corpus.go" "$corpus/golangci.yml" "$work/"
 printf 'module nolint\n\ngo 1.27\n' >"$work/go.mod"
 status=0
-(cd "$work" && "$GOLANGCI_LINT" run --config golangci.yml --max-same-issues 0 --max-issues-per-linter 0 \
+(cd "$work" && "$linter" run --config golangci.yml --max-same-issues 0 --max-issues-per-linter 0 \
 	--output.text.print-issued-lines=false --output.text.colors=false --show-stats=false ./...) >"$work/golden" || status=$?
 if [ "$status" -gt 1 ]; then
-	echo "nolint-golden: $GOLANGCI_LINT exited $status" >&2
+	echo "nolint-golden: $linter run exited $status, its own message is above" >&2
 	exit "$status"
 fi
 mv "$work/golden" "$corpus/golangci.golden"
