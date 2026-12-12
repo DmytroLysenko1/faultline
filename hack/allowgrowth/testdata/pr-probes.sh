@@ -51,6 +51,7 @@ decision_lines() {
 
 write_decisions() {
 	decision_lines "$1" > "$work/decisions.tmp"
+	mkdir -p "$repo/hack"
 	cp "$work/decisions.tmp" "$repo/hack/owner-decisions"
 }
 
@@ -65,6 +66,7 @@ expect() {
 }
 
 new_repo bootstrap-ok none
+add_judge
 write_decisions "$base"
 printf 'k 1 — baseline\n' > "$repo/hack/sleep.allow"
 commit decisions > /dev/null
