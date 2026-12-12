@@ -1,23 +1,39 @@
 #!/usr/bin/env bash
-set -uo pipefail
-repo=$1
-base=$2
-anchor=$3
-head=$4
-bin=$5
-tree=$(mktemp -d)
-trap 'rm -rf "$tree"' EXIT
-git -C "$repo" archive "$anchor" | tar -x -C "$tree"
-IFS=$'\n' read -r -d '' -a tools < "$(cd "$(dirname "$0")" && pwd)/tools.list"
+set -euo pipefail
+if [ "$#" -gt 2 ]; then
+	echo "usage: hack/c1-check.sh <base> [head]" >&2
+	exit 2
+fi
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=hack/guard-lib.sh
+source "$here/guard-lib.sh"
+base=$(change_base "${1:-}" c1-check) || exit 2
+head=${2:-HEAD}
+anchor=$(git log --reverse --format=%H "$base..$head" -- hack/owner-decisions | head -n 1)
+if [ -z "$anchor" ]; then
+	echo "c1-check: no commit in $base..$head touches hack/owner-decisions, no C1 baselines to check"
+	exit 0
+fi
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+bin=$work/bin
+tree=$work/tree
+mkdir "$bin" "$tree"
+tools=()
+while read -r tool; do
+	go build -o "$bin/$tool" "./hack/$tool"
+	tools+=("$tool")
+done <"$here/tools.list"
+git archive "$anchor" | tar -x -C "$tree"
 status=0
 for tool in "${tools[@]}"; do
 	allow=$("$bin/$tool" -allow-name)
-	if [ -n "$(git -C "$repo" ls-tree -d "$base" "hack/$tool")" ]; then
+	if [ -n "$(git ls-tree -d "$base" "hack/$tool")" ]; then
 		continue
 	fi
 	arguments=(-exact -allow "$tree/hack/$allow")
 	if [ "$tool" = placement ]; then
-		git -C "$repo" show "$head:$("$bin/placement" -map-name)" > "$tree/head-placement.map"
+		git show "$head:$("$bin/placement" -map-name)" > "$tree/head-placement.map"
 		arguments+=(-map "$tree/head-placement.map")
 	fi
 	got=0

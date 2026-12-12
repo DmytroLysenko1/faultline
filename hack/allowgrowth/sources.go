@@ -1,26 +1,22 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"path"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/samber/lo"
-	"go.yaml.in/yaml/v3"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/allowfile"
 	"github.com/DmytroLysenko1/faultline/hack/internal/placementmap"
 )
 
 const (
-	usesLinter    = "golangci"
 	commentTrim   = "/ "
 	goleakImport  = "go.uber.org/goleak"
 	ignorePrefix  = "Ignore"
@@ -30,100 +26,10 @@ const (
 	nolintTrailer = "//"
 	listSeparator = ","
 	pathSeparator = "/"
-	stepName      = "name"
-	stepRun       = "run"
-	stepUses      = "uses"
-	allMatches    = -1
 )
-
-type workflow struct {
-	Jobs map[string]struct {
-		Steps []map[string]any `yaml:"steps"`
-	} `yaml:"jobs"`
-}
-
-func guardRunMarks() []string {
-	return []string{"make ", "golangci", "hack/", "go vet", "go test"}
-}
-
-func hackToken() *regexp.Regexp {
-	return regexp.MustCompile(`hack/[A-Za-z0-9_./-]+`)
-}
 
 func nolintLine() *regexp.Regexp {
 	return regexp.MustCompile(`^nolint( |:|$)`)
-}
-
-func (b *builder) addMakefile() ([]string, error) {
-	if _, found, err := b.tree.read(makefilePath); err != nil || !found {
-		return nil, err
-	}
-	plan, err := b.tree.plan()
-	if err != nil {
-		return nil, err
-	}
-	b.entries[key(familyMake, makefilePath, executionKey)] = digest([]byte(strings.Join(plan.execution, lineBreak)))
-	for _, name := range plan.order {
-		b.entries[key(familyMake, makefilePath, escape(name))] = plan.targets[name].digest()
-	}
-	return plan.tokens(), nil
-}
-
-func (b *builder) addWorkflow(name string) ([]string, error) {
-	content, err := b.read(name)
-	if err != nil {
-		return nil, err
-	}
-	var parsed workflow
-	if err := yaml.Unmarshal(content, &parsed); err != nil {
-		return nil, fmt.Errorf("%s: %w", name, err)
-	}
-	var tokens []string
-	for job, definition := range parsed.Jobs {
-		stepTokens, err := b.addSteps(name, job, definition.Steps)
-		if err != nil {
-			return nil, err
-		}
-		tokens = append(tokens, stepTokens...)
-	}
-	return tokens, nil
-}
-
-func (b *builder) addSteps(name, job string, steps []map[string]any) ([]string, error) {
-	var tokens []string
-	for index, step := range steps {
-		if !guardStep(step) {
-			continue
-		}
-		encoded, err := json.Marshal(step)
-		if err != nil {
-			return nil, fmt.Errorf("%s %s step %d: %w", name, job, index, err)
-		}
-		b.entries[key(familyCI, name, job, stepLabel(step[stepName], index))] = digest(encoded)
-		tokens = append(tokens, hackTokensOf(fmt.Sprint(step[stepRun]))...)
-	}
-	return tokens, nil
-}
-
-func hackTokensOf(text string) []string {
-	return lo.Map(hackToken().FindAllString(text, allMatches), func(each string, _ int) string {
-		return path.Clean(each)
-	})
-}
-
-func stepLabel(name any, index int) string {
-	if name == nil {
-		return strconv.Itoa(index)
-	}
-	return fmt.Sprint(name)
-}
-
-func guardStep(step map[string]any) bool {
-	run := fmt.Sprint(step[stepRun])
-	uses := fmt.Sprint(step[stepUses])
-	return strings.Contains(uses, usesLinter) || slices.ContainsFunc(guardRunMarks(), func(mark string) bool {
-		return strings.Contains(run, mark)
-	})
 }
 
 func (b *builder) addGo(name string) error {

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/allowfile"
+	"github.com/DmytroLysenko1/faultline/hack/internal/load"
 	"github.com/DmytroLysenko1/faultline/hack/internal/placementmap"
 )
 
@@ -29,22 +30,23 @@ const (
 )
 
 const (
-	golangciPath = ".golangci.yml"
-	makefilePath = "Makefile"
-	requiredPath = "hack/required-tests"
-	hackPrefix   = "hack/"
-	workflowDir  = ".github/workflows/"
-	allowSuffix  = ".allow"
-	goSuffix     = ".go"
-	testdataDir  = "testdata"
-	testSuffix   = "_test.go"
-	cmdPrefix    = "cmd/"
-	hashLength   = 12
-	sourceAt     = 1
-	spaceEscape  = `\x20`
-	keySeparator = " "
-	singleEntry  = "1"
-	unreadable   = "unreadable "
+	golangciPath  = ".golangci.yml"
+	requiredPath  = "hack/required-tests"
+	durationsPath = "hack/test-durations.txt"
+	goModPath     = "go.mod"
+	hackPrefix    = "hack/"
+	githubDir     = ".github/"
+	allowSuffix   = ".allow"
+	goSuffix      = ".go"
+	testdataDir   = "testdata"
+	testSuffix    = "_test.go"
+	cmdPrefix     = "cmd/"
+	hashLength    = 12
+	sourceAt      = 1
+	spaceEscape   = `\x20`
+	keySeparator  = " "
+	singleEntry   = "1"
+	unreadable    = "unreadable "
 )
 
 type ledger map[string]string
@@ -120,7 +122,7 @@ func movedKey(entry string, renames map[string]string) string {
 }
 
 func followsRenames(kind family) bool {
-	return !slices.Contains([]family{familyGolangci, familyMake, familyMap}, kind)
+	return !slices.Contains([]family{familyGolangci, familyMake, familyMap, familyCI, familyToolTest}, kind)
 }
 
 func scopeOf(tree *revision) (depguardScope, error) {
@@ -153,11 +155,11 @@ func ledgerOf(tree *revision, scope depguardScope) (ledger, []string, error) {
 		entries: ledger{},
 		scope:   scope,
 	}
-	guarded, err := work.guardedTools(files)
+	inputs, err := work.makeInputs(files)
 	if err != nil {
 		return nil, nil, err
 	}
-	handlers := work.handlers(guarded)
+	handlers := work.handlers(inputs)
 	for _, name := range files {
 		if err := addFile(handlers, name); err != nil {
 			return nil, nil, err
@@ -176,35 +178,21 @@ func addFile(handlers []handler, name string) error {
 	return handlers[index].add(name)
 }
 
-func (b *builder) handlers(guarded guardTools) []handler {
+func (b *builder) handlers(inputs makeInputs) []handler {
 	return []handler{
 		on(isAllowFile, b.addAllow),
 		on(equals(golangciPath), b.addGolangci),
 		on(equals(placementmap.Path), b.addPlacement),
 		on(equals(requiredPath), b.addRequired),
 		on(isAcceptedFile, b.addAccepted),
-		on(isWorkflow, skip),
-		on(guarded.covers, b.addTool),
-		on(guarded.coversTest, b.addToolTest),
+		on(equals(decisionsPath), skip),
+		on(equals(durationsPath), skip),
+		on(isGithubFile, b.digestAs(familyCI)),
+		on(inputs.covers, b.digestAs(familyMake)),
+		on(isToolFile, b.digestAs(familyTool)),
+		on(isToolTest, b.addToolTest),
 		on(isGoFile, b.addGo),
 	}
-}
-
-func (b *builder) guardedTools(files []string) (guardTools, error) {
-	tokens, err := b.addMakefile()
-	if err != nil {
-		return guardTools{}, err
-	}
-	for _, name := range slices.DeleteFunc(slices.Clone(files), func(name string) bool {
-		return !isWorkflow(name)
-	}) {
-		stepTokens, err := b.addWorkflow(name)
-		if err != nil {
-			return guardTools{}, err
-		}
-		tokens = append(tokens, stepTokens...)
-	}
-	return b.guarded(tokens, files)
 }
 
 func skip(string) error {
@@ -232,8 +220,16 @@ func inTestdata(name string) bool {
 	return slices.Contains(strings.Split(path.Dir(name), pathSeparator), testdataDir)
 }
 
-func isWorkflow(name string) bool {
-	return strings.HasPrefix(name, workflowDir)
+func isGithubFile(name string) bool {
+	return strings.HasPrefix(name, githubDir)
+}
+
+func isToolFile(name string) bool {
+	return strings.HasPrefix(name, hackPrefix) && !strings.HasSuffix(name, testSuffix) && !inTestdata(name)
+}
+
+func isToolTest(name string) bool {
+	return strings.HasPrefix(name, hackPrefix) && strings.HasSuffix(name, testSuffix)
 }
 
 func isGoFile(name string) bool {
@@ -265,15 +261,25 @@ func (b *builder) addAllow(name string) error {
 }
 
 func (b *builder) addToolTest(name string) error {
-	b.entries[key(familyToolTest, name)] = singleEntry
+	b.entries.add(key(familyToolTest, path.Dir(name)))
 	return b.addGo(name)
 }
 
-func (b *builder) addTool(name string) error {
-	content, err := b.read(name)
-	if err != nil {
-		return err
+func (b *builder) digestAs(kind family) func(name string) error {
+	return func(name string) error {
+		content, err := b.read(name)
+		if err != nil {
+			return err
+		}
+		b.entries[key(kind, name)] = digest(content)
+		return nil
 	}
-	b.entries[key(familyTool, name)] = digest(content)
-	return nil
+}
+
+func (b *builder) module() (string, error) {
+	content, found, err := b.tree.read(goModPath)
+	if err != nil || !found {
+		return "", err
+	}
+	return load.ModulePath(content)
 }

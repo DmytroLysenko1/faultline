@@ -17,6 +17,11 @@ probe() {
 	local name=$1 want=$2 edit=$3 got=0
 	git -C "$scratch/repo" reset -q --hard
 	(cd "$scratch/repo" && eval "$edit")
+	if git -C "$scratch/repo" diff --quiet; then
+		echo "probe MISMATCH: $name: the edit changed no file"
+		mismatches=$((mismatches + 1))
+		return
+	fi
 	git -C "$scratch/repo" commit -qam "$name"
 	(cd "$scratch/repo" && "$scratch/allowgrowth" -repo . -base HEAD~1 -head HEAD >"$scratch/out") || got=$?
 	git -C "$scratch/repo" reset -q --hard HEAD~1
@@ -30,10 +35,22 @@ probe() {
 probe "a weakened pattern check" 1 "perl -pi -e 's/selects no \\\$\\\$name\"; exit 1;/selects no \\\$\\\$name\"; exit 0;/' Makefile"
 probe "a wrapped prerequisite list with a changed guard tool" 1 \
 	"perl -pi -e 's/^verify-static: mod-check lint /verify-static: mod-check \\\\\\n\\tlint /' Makefile && printf '\\n' >>hack/twins/main.go"
-probe "an added guard prerequisite" 0 "printf 'verify-static: gen-check\\n' >>Makefile"
+probe "an added guard prerequisite" 1 "printf 'verify-static: gen-check\\n' >>Makefile"
 probe "an ignored guard tool failure" 1 "perl -pi -e 's/(-allow-name\\) \\.)\$/\$1 || true/' Makefile"
+probe "an ignore-errors prefix inside a define" 1 "perl -pi -e 's/^\\t\\@listed=/\\t-\\@listed=/' Makefile"
+probe "an ignore-errors prefix through a variable" 1 \
+	"perl -pi -e 's/^(\\t)(\\\$\\(GOLANGCI_LINT\\) run)/\$1\\\$(IGNORE)\$2/; print \"IGNORE := -\\n\" if \$. == 1' Makefile"
+probe "an exported GOFLAGS" 1 "perl -pi -e 'print \"export GOFLAGS := -run=^\\\$\\\$\\n\" if \$. == 1' Makefile"
+probe "a double-colon rule that ignores the check" 1 \
+	"printf 'shutdown-tests-check::\\n\\t@true || true\\n' >>Makefile"
+probe "a recipe skipped on GitHub Actions" 1 "perl -pi -e 's/^(lint: .*)\$/ifdef GITHUB_ACTIONS\\nlint:\\n\\t\\@true\\nelse\\n\$1/; s/^(\\t\\@if command -v shellcheck.*)\$/\$1\\nendif/' Makefile"
 probe "a CI script that exits early" 1 "perl -pi -e 'print \"exit 0\\n\" if \$. == 2' hack/c1-check.sh"
+probe "a job-level if false in CI" 1 "perl -pi -e 's/^(    runs-on: ubuntu-24.04)\$/    if: false\\n\$1/ if \$. < 20' .github/workflows/ci.yml"
+probe "a continue-on-error in CI" 1 "perl -pi -e 's/^(    runs-on: ubuntu-24.04)\$/    continue-on-error: true\\n\$1/ if \$. < 20' .github/workflows/ci.yml"
+probe "a CI that drops its pull_request trigger" 1 "perl -ni -e 'print unless /^  pull_request:\$/' .github/workflows/ci.yml"
+probe "a CI on pull_request_target" 1 "perl -pi -e 's/^  pull_request:\$/  pull_request_target:/' .github/workflows/ci.yml"
+probe "a changed file no guard reads" 0 "printf '\\n' >>deploy/dev/README.md"
 if [ "$mismatches" -gt 0 ]; then
 	exit 1
 fi
-echo "allowgrowth probes: every weakened guard recipe or CI script needs a decision"
+echo "allowgrowth probes: 14 weakenings of Makefile recipes, a CI script and ci.yml each need a decision; an edit to deploy/dev/README.md needs none"
