@@ -26,4 +26,18 @@ if [ -z "$(missing_detectors "$scratch/Makefile")" ]; then
 	echo "probe MISMATCH: a late GUARD_TARGETS definition went unnoticed"
 	exit 1
 fi
-echo "verify-static runs every tools.list detector"
+
+mkdir "$scratch/broken"
+git -C "$root" archive HEAD | tar -x -C "$scratch/broken"
+cp "$root/Makefile" "$scratch/broken/Makefile"
+printf 'broken directive\n' >>"$scratch/broken/go.mod"
+for target in verify test test-race vuln; do
+	got=0
+	output=$(make -C "$scratch/broken" "$target" 2>&1) || got=$?
+	if [ "$got" = 0 ] || ! grep -q "go.mod:[0-9]*: unknown directive: broken" <<<"$output"; then
+		echo "probe MISMATCH: make $target with a broken go.mod: rc $got, want go's parse error"
+		printf '%s\n' "$output"
+		exit 1
+	fi
+done
+echo "verify-static runs every tools.list detector; make verify, test, test-race and vuln fail with go's error on a broken go.mod"
