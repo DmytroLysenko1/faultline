@@ -24,6 +24,7 @@ type Main func(ctx context.Context, arguments []string, stdout, stderr io.Writer
 func Interruptible(run Main) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	context.AfterFunc(ctx, stop)
 	return run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 }
 

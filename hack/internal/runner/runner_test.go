@@ -1,11 +1,15 @@
 package runner_test
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
+	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -19,8 +23,11 @@ import (
 )
 
 const (
-	commandTimeout  = time.Minute
-	interruptedExit = 3
+	commandTimeout    = time.Minute
+	interruptedExit   = 3
+	secondSignalRole  = "RUNNER_SECOND_SIGNAL_CHILD"
+	secondSignalTest  = "-test.run=^TestASecondSignalKillsTheTool$"
+	secondSignalTries = 1 << 20
 )
 
 type args struct {
@@ -148,20 +155,13 @@ func TestACancelKillsTheGrandchildrenOfTheProgram(t *testing.T) {
 	var err error
 	var finished sync.WaitGroup
 	finished.Go(func() {
-		_, err = shell.Output(ctx, "-c", `sleep 86400 >"$0" & wait`, held)
+		_, err = shell.Output(ctx, "-c", `sh -c 'echo $$ >&3; exec sleep 86400' 3>"$0" & wait`, held)
 	})
-	reader, openErr := os.Open(held)
-	if openErr != nil {
-		t.Fatal(openErr)
-	}
+	reader, grandchild := openGrandchild(t, held)
 	cancel(context.DeadlineExceeded)
 	finished.Wait()
-	_, readErr := io.ReadAll(reader)
-	if closeErr := reader.Close(); closeErr != nil {
-		t.Fatal(closeErr)
-	}
-	if readErr != nil {
-		t.Fatalf("read the grandchild's fifo to EOF: %v", readErr)
+	if alive := writerAlive(t, reader); alive {
+		t.Fatalf("grandchild %d still holds its fifo after Output returned, want the whole group killed", grandchild)
 	}
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, want context.DeadlineExceeded in the chain", err)
@@ -169,6 +169,60 @@ func TestACancelKillsTheGrandchildrenOfTheProgram(t *testing.T) {
 	if _, exited := errors.AsType[*exec.ExitError](err); exited {
 		t.Fatalf("err = %v, want no *exec.ExitError in the chain of a run its deadline ended", err)
 	}
+}
+
+func openGrandchild(t *testing.T, held string) (*os.File, int) {
+	t.Helper()
+	reader, err := os.Open(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := reader.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	line, err := bufio.NewReader(reader).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	grandchild, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if killErr := syscall.Kill(grandchild, syscall.SIGKILL); killErr != nil && !errors.Is(killErr, syscall.ESRCH) {
+			t.Error(killErr)
+		}
+	})
+	return reader, grandchild
+}
+
+func writerAlive(t *testing.T, reader *os.File) bool {
+	t.Helper()
+	raw, err := reader.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	var readErr error
+	err = raw.Read(func(descriptor uintptr) bool {
+		if readErr = syscall.SetNonblock(int(descriptor), true); readErr != nil {
+			return true
+		}
+		count, readErr = syscall.Read(int(descriptor), make([]byte, 1))
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if errors.Is(readErr, syscall.EAGAIN) {
+		return true
+	}
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	return count > 0
 }
 
 func TestInterruptibleEndsTheContextOnSigterm(t *testing.T) {
@@ -182,6 +236,37 @@ func TestInterruptibleEndsTheContextOnSigterm(t *testing.T) {
 	if exit != interruptedExit {
 		t.Fatalf("exit = %d, want %d", exit, interruptedExit)
 	}
+}
+
+func TestASecondSignalKillsTheTool(t *testing.T) {
+	if os.Getenv(secondSignalRole) != "" {
+		os.Exit(runner.Interruptible(interruptTwice))
+	}
+	child := exec.CommandContext(t.Context(), os.Args[0], secondSignalTest)
+	child.Env = append(os.Environ(), secondSignalRole+"=1")
+	output, err := child.CombinedOutput()
+	exitError, ok := errors.AsType[*exec.ExitError](err)
+	if !ok {
+		t.Fatalf("err = %v, want the child killed by the second SIGINT\n%s", err, output)
+	}
+	status, ok := exitError.Sys().(syscall.WaitStatus)
+	if !ok || !status.Signaled() || status.Signal() != syscall.SIGINT {
+		t.Fatalf("child ended with %v, want killed by SIGINT\n%s", exitError, output)
+	}
+}
+
+func interruptTwice(ctx context.Context, _ []string, _, _ io.Writer) int {
+	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+		return 1
+	}
+	<-ctx.Done()
+	for range secondSignalTries {
+		if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+			return 1
+		}
+		runtime.Gosched()
+	}
+	return 0
 }
 
 func TestCombinedKeepsStdoutAndStderrOfAFailure(t *testing.T) {
