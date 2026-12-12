@@ -80,6 +80,49 @@ ciBase() {
 }
 ciBase "a base that is not a commit fails in CI" true 2
 ciBase "a base that is not a commit falls back to HEAD~1 outside CI" "" 0
+branch=$(git -C "$scratch/repo" symbolic-ref --short HEAD)
+staleMerge() {
+	local name=$1 want=$2 dev=$3 pr=$4 start devTip prTip got=0
+	git -C "$scratch/repo" checkout -q "$branch"
+	git -C "$scratch/repo" reset -q --hard
+	start=$(git -C "$scratch/repo" rev-parse HEAD)
+	(cd "$scratch/repo" && eval "$dev" && git add -A && git commit -qm "$name dev")
+	devTip=$(git -C "$scratch/repo" rev-parse HEAD)
+	git -C "$scratch/repo" checkout -q --detach "$start"
+	(cd "$scratch/repo" && eval "$pr" && git add -A && git commit -qm "$name pr")
+	prTip=$(git -C "$scratch/repo" rev-parse HEAD)
+	git -C "$scratch/repo" checkout -q --detach "$devTip"
+	git -C "$scratch/repo" merge -q --no-ff -m "$name merge" "$prTip"
+	merge=$(git -C "$scratch/repo" rev-parse HEAD)
+	(cd "$scratch/repo" && "$scratch/allowgrowth" -pr -repo . -base "$merge^1" -head "$merge" >"$scratch/out") || got=$?
+	if [ "$got" != "$want" ]; then
+		echo "probe MISMATCH: $name: allowgrowth -pr on the merge commit rc $got, want $want"
+		cat "$scratch/out"
+		mismatches=$((mismatches + 1))
+	fi
+}
+staleMerge "a stale pull request whose nolint adds to one merged from the base" 1 \
+	"printf '\\n//nolint:gosec\\nvar devValue = 1\\n' >>pkg/atomicmax/atomicmax.go" \
+	"perl -pi -e 'print \"//nolint:gosec\\n\" if \$. == 2' pkg/atomicmax/atomicmax.go"
+staleMerge "a stale docs pull request after a Makefile change on the base" 0 \
+	"printf '\\n' >>Makefile" "printf '\\n' >>deploy/dev/README.md"
+git clone -q --bare "$scratch/repo" "$scratch/origin.git"
+git -C "$scratch/origin.git" update-ref refs/pull/7/merge "$merge"
+git -C "$scratch/repo" remote add origin "$scratch/origin.git"
+mergeRef() {
+	local name=$1 want=$2 number=$3 head=$4 mergeable=$5 got=0
+	(cd "$scratch/repo" && bash hack/guard-merge.sh "$number" "$head" "$mergeable" >"$scratch/out" 2>&1) || got=$?
+	if [ "$got" != "$want" ]; then
+		echo "probe MISMATCH: $name: guard-merge rc $got, want $want"
+		cat "$scratch/out"
+		mismatches=$((mismatches + 1))
+	fi
+}
+mergeRef "a pull request with a fresh merge commit" 0 7 "$merge^2" null
+mergeRef "a pull request GitHub reports unmergeable" 2 7 "$merge^2" false
+mergeRef "a pull request without a merge commit" 2 8 "$merge^2" null
+mergeRef "a merge commit of an older head" 2 7 "$merge^1" true
+git -C "$scratch/repo" checkout -q "$branch"
 corpusScenarios=0
 for corpus in accepted-probes pr-probes; do
 	if ! output=$(bash "$scratch/repo/hack/allowgrowth/testdata/$corpus.sh" "$scratch/allowgrowth" "$scratch/$corpus" 2>&1); then
@@ -92,4 +135,4 @@ done
 if [ "$mismatches" -gt 0 ]; then
 	exit 1
 fi
-echo "allowgrowth probes: 14 weakenings of Makefile recipes, a CI script and ci.yml, a new GNUmakefile, tool Go file and workflow each need a decision; a hack script the Makefile stops naming keeps its tool family; an edit to deploy/dev/README.md needs none; a base that is not a commit fails c1-check only in CI; $corpusScenarios accepted and pr scenarios keep their exits"
+echo "allowgrowth probes: 14 weakenings of Makefile recipes, a CI script and ci.yml, a new GNUmakefile, tool Go file and workflow each need a decision; a hack script the Makefile stops naming keeps its tool family; an edit to deploy/dev/README.md needs none; a base that is not a commit fails c1-check only in CI; the judge of a stale pull request sees what merges both ways; guard-merge fails closed on an absent, stale or unmergeable merge commit; $corpusScenarios accepted and pr scenarios keep their exits"
