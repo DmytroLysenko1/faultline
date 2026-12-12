@@ -21,6 +21,12 @@ fail() {
 	status=1
 }
 
+failed() {
+	local rc=$1
+	shift
+	fail "$*: exit $rc, its own message is above"
+}
+
 fresh() {
 	local file=$dir/$1
 	if [ ! -f "$file" ]; then
@@ -34,10 +40,17 @@ unanswered() {
 	grep -vE '^(#|[[:space:]]*$)' "$dir/dup-sweep.out" | grep -vE ' → (merged|differs: .*[^[:space:]].*)$' || true
 }
 
-rebaseEveryCommit() {
-	git clone -q --shared --no-checkout . "$scratch/repo"
-	git -C "$scratch/repo" checkout -q --detach "$(git rev-parse HEAD)"
-	(cd "$scratch/repo" && git rebase -q -x 'go build ./... && go vet ./...' "$base")
+buildEveryCommit() {
+	git clone -q --shared --no-checkout . "$scratch/repo" || {
+		failed $? "git clone of the worktree into scratch"
+		return
+	}
+	git -C "$scratch/repo" checkout -q --detach "$(git rev-parse HEAD)" || {
+		failed $? "git checkout of HEAD in the scratch clone"
+		return
+	}
+	(cd "$scratch/repo" && git rebase -q -x 'go build ./... && go vet ./...' "$base") ||
+		failed $? "git rebase -x 'go build ./... && go vet ./...' over the commits after $base"
 }
 
 if fresh dup-sweep.out; then
@@ -46,7 +59,7 @@ if fresh dup-sweep.out; then
 	done < <(unanswered)
 fi
 if fresh mutate-owner.out; then
-	owners=$(owner_packages "$base") || fail "placement -owners: a touched owner package has no row in $(run_tool placement -map-name)"
+	owners=$(owner_packages "$base") || failed $? "placement -owners"
 	[ "$(sed -n 's/^# package //p' "$dir/mutate-owner.out")" = "$owners" ] ||
 		fail "mutate-owner.out: its packages are not the owners touched since $base"
 	if grep -qE '^# exit [1-9]' "$dir/mutate-owner.out"; then
@@ -54,8 +67,8 @@ if fresh mutate-owner.out; then
 	fi
 fi
 if fresh checklist.out; then
-	run_tool placement -checklist "$dir/checklist.out" . || fail "placement -checklist: findings"
+	run_tool placement -checklist "$dir/checklist.out" . || failed $? "placement -checklist"
 fi
-run_tool required-tests.sh . || fail "hack/required-tests.sh: failed"
-rebaseEveryCommit || fail "a commit after $base does not build or vet"
+run_tool required-tests.sh . || failed $? "hack/required-tests.sh"
+buildEveryCommit
 exit "$status"

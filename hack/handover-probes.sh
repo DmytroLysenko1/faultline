@@ -191,7 +191,7 @@ brokenCommit() {
 	rm "$scratch/repo/two/bad.go"
 	commit repaired
 	allFresh
-	failingSaying "a commit after $base does not build or vet" s "$base"
+	failingSaying "git rebase -x 'go build ./... && go vet ./...' over the commits after $base: exit 1, its own message is above" s "$base"
 }
 
 rebaseLeavesRepo() {
@@ -335,7 +335,16 @@ ownerUnmapped() {
 handoverUnmapped() {
 	unmappedOwner
 	fresh mutate-owner.out
-	failingSaying "placement -owners: a touched owner package has no row in $("$PLACEMENT_BIN" -map-name)" s "$base"
+	failingSaying "placement -owners: exit 1, its own message is above" s "$base"
+}
+
+handoverBrokenMap() {
+	fixture
+	change
+	printf 'internal/domain max=many\n' >>"$scratch/repo/$("$PLACEMENT_BIN" -map-name)"
+	commit "a map row placement cannot parse"
+	allFresh
+	failingSaying "placement -owners: exit 2, its own message is above" s "$base"
 }
 
 ownerNothingTouched() {
@@ -387,9 +396,9 @@ handoverProbes() {
 	probe "handover: dup line merged passes" 0 dupAnswer " → merged"
 	probe "handover: dup line differs with reason passes" 0 dupAnswer " → differs: two rounds up"
 	probe "handover: placement gets the slice checklist" 0 placementGetsChecklist
-	STUB_placement_EXIT=1 expect "handover: placement findings fail" 1 toolFails placement "placement -checklist: findings"
+	STUB_placement_EXIT=1 expect "handover: placement findings fail" 1 toolFails placement "placement -checklist: exit 1, its own message is above"
 	reset
-	STUB_required_tests_EXIT=1 expect "handover: required-tests failure fails" 1 toolFails required "hack/required-tests.sh: failed"
+	STUB_required_tests_EXIT=1 expect "handover: required-tests failure fails" 1 toolFails required "hack/required-tests.sh: exit 1, its own message is above"
 	probe "handover: a middle commit that does not build fails" 1 brokenCommit $'package two\n\nfunc Broken() int {\n\treturn "x"\n}'
 	probe "handover: a middle commit that fails vet fails" 1 brokenCommit $'package two\n\nimport "fmt"\n\nfunc Vet() string {\n\treturn fmt.Sprintf("%d", "x")\n}'
 	probe "handover: the rebase leaves refs and worktrees untouched" 0 rebaseLeavesRepo
@@ -420,6 +429,7 @@ ownerProbes() {
 	probe "mutate-owner: a deleted test of a package that stays lists its owner" 0 ownerDeletedTest
 	expect "mutate-owner: an owner package without a row fails" 1 ownerUnmapped
 	probe "handover: an owner package without a row fails" 1 handoverUnmapped
+	probe "handover: a map placement cannot parse is reported with exit 2" 1 handoverBrokenMap
 	probe "mutate-owner: each package gets a section" 0 ownerRuns "# package ./two"
 	STUB_mutateowner_EXIT=1 STUB_mutateowner_OUT="one.go:3 ==/!= killed only outside the owner" expect "mutate-owner: a finding fails and is recorded" 1 ownerRuns "killed only outside the owner"
 	reset

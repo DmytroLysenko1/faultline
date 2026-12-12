@@ -5,8 +5,9 @@ revision=${1:-HEAD}
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 git -C "$root" archive "$revision" | tar -x -C "$scratch"
-if ! (cd "$scratch" && go test -trimpath ./hack/...); then
-	echo "probe MISMATCH: go test ./hack/... fails on git archive $revision, a test needs a file git does not track"
+if ! output=$(cd "$scratch" && go test -trimpath ./hack/... 2>&1); then
+	grep -v '^ok ' <<<"$output"
+	echo "probe MISMATCH: go test ./hack/... fails on git archive $revision, go's output is above"
 	exit 1
 fi
 echo "go test ./hack/... passes on git archive $revision"

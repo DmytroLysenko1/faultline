@@ -44,33 +44,48 @@ binaries() {
 envTested() {
 	awk -v test="$envTest" '$2 == test {print $1}' "$repo/$list" | sort -u
 }
+if ! mains=$(binaries); then
+	echo "go list ./cmd/... failed, its error is above"
+	exit 2
+fi
 while read -r pkg; do
 	echo "binary without a required env-table test: $pkg"
 	status=1
-done < <(comm -23 <(binaries) <(envTested))
+done < <(comm -23 <(printf '%s\n' "$mains") <(envTested))
 while read -r pkg; do
 	echo "required env-table test outside a binary: $pkg"
 	status=1
-done < <(comm -13 <(binaries) <(envTested))
+done < <(comm -13 <(printf '%s\n' "$mains") <(envTested))
 listed() {
-	(cd "$repo" && go test -list "^$2\$" "./$1") | grep -v '^ok ' | grep -v '^?'
+	(cd "$repo" && go test -list "^$2\$" "./$1" 2>&1)
 }
 passes() {
-	(cd "$repo" && go test -count=1 -run "^$2\$" "./$1" >/dev/null 2>&1)
+	(cd "$repo" && go test -count=1 -run "^$2\$" "./$1" 2>&1)
 }
 while read -r pkg test pin want; do
 	case "$pkg" in "" | "#"*) continue ;; esac
-	if [ "$(listed "$pkg" "$test")" != "$test" ]; then
+	if ! output=$(listed "$pkg" "$test"); then
+		echo "go test -list failed for $pkg:"
+		printf '%s\n' "$output"
+		status=1
+		continue
+	fi
+	if ! grep -qx "$test" <<<"$output"; then
 		echo "required test missing: $pkg $test"
 		status=1
 		continue
 	fi
-	if [ ! -f "$repo/$pin" ] || [ "$(digest "$pkg" "$pin")" != "$want" ]; then
+	if [ ! -f "$repo/$pin" ]; then
+		echo "pinned file missing: $pin, re-pin needs an owner decision"
+		status=1
+	fi
+	if [ -f "$repo/$pin" ] && [ "$(digest "$pkg" "$pin")" != "$want" ]; then
 		echo "pinned test logic changed: $pin, re-pin needs an owner decision"
 		status=1
 	fi
-	if ! passes "$pkg" "$test"; then
+	if ! output=$(passes "$pkg" "$test"); then
 		echo "required test fails: $pkg $test"
+		printf '%s\n' "$output"
 		status=1
 	fi
 done <"$repo/$list"

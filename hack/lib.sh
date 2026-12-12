@@ -13,7 +13,7 @@ fail() {
 
 check_docker_memory() {
 	local minimum_mib="$1" bytes mib
-	bytes="$(docker info --format '{{.MemTotal}}')" || fail "docker is not running"
+	bytes="$(docker info --format '{{.MemTotal}}')" || fail "docker info failed, its error is above"
 	mib=$((bytes / 1024 / 1024))
 	log "Docker VM memory: ${mib} MiB"
 	((mib >= minimum_mib)) || fail "need at least ${minimum_mib} MiB of Docker VM memory"

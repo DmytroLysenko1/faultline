@@ -331,7 +331,7 @@ check_restarts() {
 	restarts="$(kubectl --context "$context" -n faultline get pods \
 		-l app.kubernetes.io/name=faultline -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}')" ||
 		fail "cannot read the restart count of the faultline pod"
-	[[ "$restarts" == 0 ]] || fail "faultline restarted ${restarts:-?} times: the graph lost what it had"
+	[[ "$restarts" == 0 ]] || fail "faultline restarted ${restarts:-?} times"
 }
 
 final_check() {

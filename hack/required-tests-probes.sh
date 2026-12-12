@@ -98,4 +98,22 @@ if [ "$("$check" "$unlisted")" != "no env-table binaries yet (J1)" ]; then
 	echo "MISMATCH no required-tests list: the J1 note is missing"
 	mismatch=1
 fi
+says() {
+	local output
+	output=$("$check" "$2" 2>&1)
+	if ! grep -qxF -- "$3" <<<"$output"; then
+		echo "MISMATCH $1: no line '$3' in:"
+		printf '%s\n' "$output"
+		mismatch=1
+		return
+	fi
+	echo "ok $1"
+}
+gone=$(fixture gone)
+edit "$gone/$list" 's|cmd/app/env_test.go|cmd/app/gone_test.go|'
+says "a pin file that is gone is named as gone" "$gone" "pinned file missing: cmd/app/gone_test.go, re-pin needs an owner decision"
+says "a changed pin is named as changed" "$logic" "pinned test logic changed: cmd/app/env_test.go, re-pin needs an owner decision"
+unbuilt=$(fixture unbuilt)
+printf 'package main\n\nfunc broken() int {\n\treturn "x"\n}\n' >"$unbuilt/cmd/app/broken.go"
+says "a package that does not build is named as not listable" "$unbuilt" "go test -list failed for cmd/app:"
 exit $mismatch
