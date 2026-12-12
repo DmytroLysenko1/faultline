@@ -48,7 +48,7 @@ drop_testdata() {
 }
 
 go_files() {
-	grep -E '\.go$' | drop_testdata
+	grep -E '\.go$' | drop_testdata || true
 }
 
 changed_go_files() {
