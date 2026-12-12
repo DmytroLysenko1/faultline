@@ -19,6 +19,7 @@ const (
 	familyNolint   family = "nolint"
 	familyGoleak   family = "goleak"
 	familyTool     family = "tool"
+	familyToolTest family = "tool-test"
 	familyCI       family = "ci"
 	familyGolangci family = "golangci"
 	familyMake     family = "make"
@@ -184,6 +185,7 @@ func (b *builder) handlers(guarded guardTools) []handler {
 		on(isAcceptedFile, b.addAccepted),
 		on(isWorkflow, skip),
 		on(guarded.covers, b.addTool),
+		on(guarded.coversTest, b.addToolTest),
 		on(isGoFile, b.addGo),
 	}
 }
@@ -260,6 +262,11 @@ func (b *builder) addAllow(name string) error {
 		b.entries[key(familyAllow, name, entry.Key)] = strconv.Itoa(entry.Count)
 	}
 	return nil
+}
+
+func (b *builder) addToolTest(name string) error {
+	b.entries[key(familyToolTest, name)] = singleEntry
+	return b.addGo(name)
 }
 
 func (b *builder) addTool(name string) error {

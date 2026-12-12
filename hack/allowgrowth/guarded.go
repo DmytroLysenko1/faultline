@@ -33,6 +33,10 @@ func (g guardTools) covers(name string) bool {
 	return g.packages[path.Dir(name)] && productionGo(name)
 }
 
+func (g guardTools) coversTest(name string) bool {
+	return g.packages[path.Dir(name)] && strings.HasSuffix(name, testSuffix)
+}
+
 func productionGo(name string) bool {
 	return strings.HasSuffix(name, goSuffix) && !strings.HasSuffix(name, testSuffix)
 }

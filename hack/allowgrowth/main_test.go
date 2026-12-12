@@ -863,6 +863,42 @@ func TestGuardRecipesAndToolsNeedADecisionWhenChanged(t *testing.T) {
 			},
 		},
 		{
+			name: "a deleted test of a guard tool needs a decision",
+			args: args{
+				base: withFile(importingTool(plainInternal), "hack/sleeps/main_test.go", plainSource),
+				head: importingTool(plainInternal),
+			},
+			want: failing("change tool-test hack/sleeps/main_test.go 1 -> -" + needs),
+		},
+		{
+			name: "a goleak ignore in a test of a guard tool needs a decision",
+			args: args{
+				base: importingTool(plainInternal),
+				head: withFile(importingTool(plainInternal), "hack/sleeps/main_test.go", leakSource+"var o = goleak.IgnoreCurrent()\n"),
+			},
+			want: failing("change goleak hack/sleeps/main_test.go IgnoreCurrent - -> 1" + needs),
+		},
+		{
+			name: "a new test of a guard tool is free",
+			args: args{
+				base: importingTool(plainInternal),
+				head: withFile(importingTool(plainInternal), "hack/sleeps/main_test.go", plainSource),
+			},
+			want: want{
+				Exit: 0,
+			},
+		},
+		{
+			name: "a deleted test outside the guard tools is free",
+			args: args{
+				base: withFile(importingTool(plainInternal), "internal/other/a_test.go", plainSource),
+				head: importingTool(plainInternal),
+			},
+			want: want{
+				Exit: 0,
+			},
+		},
+		{
 			name: "a new guard tool is free",
 			args: args{
 				base: tree{
