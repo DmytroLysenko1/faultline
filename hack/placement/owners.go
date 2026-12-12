@@ -1,17 +1,20 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"fmt"
-	"go/ast"
 	"go/build"
 	"go/parser"
 	"go/token"
 	"io"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/samber/lo"
 
@@ -20,7 +23,11 @@ import (
 	"github.com/DmytroLysenko1/faultline/hack/internal/report"
 )
 
-const packagePrefix = "./"
+const (
+	packagePrefix = "./"
+	goProgram     = "go"
+	listTimeout   = 5 * time.Minute
+)
 
 type ownerPackages struct {
 	packages []string
@@ -48,7 +55,44 @@ func readOwners(parsed *options) (ownerPackages, error) {
 	if err != nil {
 		return ownerPackages{}, err
 	}
-	return ownersOf(parsed.root, strings.Fields(string(content)), mapped.Rows, parsed.mapName), nil
+	packages, err := packageDirs(context.Background(), parsed.root)
+	if err != nil {
+		return ownerPackages{}, err
+	}
+	changed := lo.Filter(strings.Fields(string(content)), func(name string, _ int) bool {
+		return packages[path.Dir(name)]
+	})
+	return ownersOf(parsed.root, changed, mapped.Rows, parsed.mapName), nil
+}
+
+func packageDirs(ctx context.Context, root string) (map[string]bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, listTimeout)
+	defer cancel()
+	absolute, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	command := exec.CommandContext(ctx, goProgram, "list", "-e", "-find", "-f", "{{.Dir}}", "./...")
+	command.Dir = absolute
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	output, err := command.Output()
+	if err != nil {
+		return nil, fmt.Errorf("go list ./... in %s: %w: %s", absolute, err, strings.TrimSpace(stderr.String()))
+	}
+	return relativeDirs(absolute, string(output))
+}
+
+func relativeDirs(root, listed string) (map[string]bool, error) {
+	relative := map[string]bool{}
+	for line := range strings.Lines(listed) {
+		name, err := filepath.Rel(root, strings.TrimSuffix(line, lineBreak))
+		if err != nil {
+			return nil, err
+		}
+		relative[filepath.ToSlash(name)] = true
+	}
+	return relative, nil
 }
 
 func printOwners(stdout io.Writer, packages []string) error {
@@ -81,16 +125,19 @@ func rowSource(root, dir string) func(string) bool {
 }
 
 func outsideScan(root, name string) bool {
-	if load.GeneratedPath(name) {
-		return true
-	}
 	full := filepath.Join(root, name)
 	matched, err := build.Default.MatchFile(filepath.Dir(full), filepath.Base(full))
 	if err != nil {
-		return false
+		return load.GeneratedPath(name)
+	}
+	if !matched {
+		return true
 	}
 	file, err := parser.ParseFile(token.NewFileSet(), full, nil, parser.PackageClauseOnly|parser.ParseComments)
-	return !matched || err == nil && ast.IsGenerated(file)
+	if err != nil {
+		return load.GeneratedPath(name)
+	}
+	return load.Generated(name, file)
 }
 
 func changedDirs(files []string) []string {

@@ -10,7 +10,7 @@ base=$(change_base "${1:-HEAD}" linestyle) || exit 2
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-git diff --no-renames --name-only --diff-filter=AM "$base" -- '*.go' >"$work/changed.all"
+guard_diff --name-only --diff-filter=AM "$base" -- '*.go' >"$work/changed.all"
 git ls-files --others --exclude-standard -- '*.go' >"$work/added.all"
 grep -v -e '^internal/gen/' -e '/testdata/' "$work/changed.all" >"$work/changed" || true
 grep -v -e '^internal/gen/' -e '/testdata/' "$work/added.all" >"$work/added" || true
@@ -29,7 +29,7 @@ if [[ -s "$work/changed" ]]; then
 	while IFS= read -r file; do
 		changed+=("$file")
 	done <"$work/changed"
-	git diff --no-renames -U0 "$base" -- "${changed[@]}" >"$work/diff"
+	guard_diff -U0 "$base" -- "${changed[@]}" >"$work/diff"
 	awk -v OFS='\t' '
 		/^\+\+\+ b\// { file = substr($0, 7) }
 		/^@@/ {

@@ -18,7 +18,6 @@ const (
 	envPrefix      = "env"
 	mainFile       = "main.go"
 	mainPackage    = "main"
-	binaryDepth    = 2
 	lineMark       = ":"
 	literalMark    = "\t"
 	nolintMark     = "nolint"
@@ -111,8 +110,8 @@ func (t *tree) noteEnvReads(pkg *load.Package, name string, file *ast.File) {
 }
 
 func binaryMain(name string, file *ast.File) bool {
-	depth := len(strings.Split(filepath.ToSlash(filepath.Dir(name)), placementmap.PathSlash))
-	return filepath.Base(name) == mainFile && file.Name.Name == mainPackage && depth == binaryDepth
+	_, inBinary := binaryDir(name)
+	return inBinary && filepath.Base(name) == mainFile && file.Name.Name == mainPackage
 }
 
 func skipped(name string, file *ast.File) bool {

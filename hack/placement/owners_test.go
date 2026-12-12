@@ -2,7 +2,10 @@ package main
 
 import (
 	"bytes"
+	"path"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -19,6 +22,7 @@ func TestOwnersListsTheMappedOwnerPackagesOfTheChangedFiles(t *testing.T) {
 		name    string
 		mapText string
 		changed string
+		deleted []string
 		files   map[string]string
 		want    ownersWant
 	}{
@@ -90,16 +94,55 @@ func TestOwnersListsTheMappedOwnerPackagesOfTheChangedFiles(t *testing.T) {
 			name:    "a deleted file of a package without a row still needs the row",
 			mapText: "internal/domain/a layer=domain\n",
 			changed: "internal/domain/gone/gone.go\n",
+			deleted: []string{"internal/domain/gone/gone.go"},
+			files: map[string]string{
+				"internal/domain/gone/kept.go": "package gone\n",
+			},
 			want: ownersWant{
 				Exit:   1,
 				Stderr: "missing-row internal/domain/gone layer=domain row-in=placement.map\n",
 			},
+		},
+		{
+			name:    "a deleted file of a package that stays is an owner",
+			mapText: "internal/domain/a layer=domain\n",
+			changed: "internal/domain/a/gone.go\n",
+			deleted: []string{"internal/domain/a/gone.go"},
+			files: map[string]string{
+				"internal/domain/a/kept.go": "package a\n",
+			},
+			want: ownersWant{
+				Stdout: "./internal/domain/a\n",
+			},
+		},
+		{
+			name:    "a deleted package is neither an owner nor a missing row",
+			mapText: "internal/domain/a layer=domain\n",
+			changed: "internal/domain/a/a.go\ninternal/domain/gone/gone.go\n",
+			deleted: []string{"internal/domain/a/a.go", "internal/domain/gone/gone.go"},
+			want:    ownersWant{},
+		},
+		{
+			name:    "a directory left with no Go file is not an owner",
+			mapText: "internal/domain/a layer=domain\n",
+			changed: "internal/domain/a/a.go\n",
+			deleted: []string{"internal/domain/a/a.go"},
+			files: map[string]string{
+				"internal/domain/a/README.md": "kept\n",
+			},
+			want: ownersWant{},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
 			writeFile(t, filepath.Join(root, corpusMap), tt.mapText)
+			writeFile(t, filepath.Join(root, "go.mod"), "module owners\n")
+			for _, name := range strings.Fields(tt.changed) {
+				if !slices.Contains(tt.deleted, name) {
+					writeFile(t, filepath.Join(root, name), "package "+path.Base(path.Dir(name))+"\n")
+				}
+			}
 			for name, content := range tt.files {
 				writeFile(t, filepath.Join(root, name), content)
 			}

@@ -14,10 +14,14 @@ change_base() {
 	printf '%s\n' HEAD~1
 }
 
+guard_diff() {
+	git diff --no-renames "$@"
+}
+
 tree_header() {
 	printf '# tree %s\n' "$({
 		git rev-parse HEAD
-		git diff "$1"
+		guard_diff "$1"
 		git ls-files -o --exclude-standard -z | xargs -0 shasum -a 256 --
 	} | shasum -a 256 | cut -d' ' -f1)"
 }
@@ -28,17 +32,13 @@ go_files() {
 
 changed_go_files() {
 	{
-		git diff --name-only --diff-filter=d "$1"
+		guard_diff --name-only --diff-filter=d "$1"
 		git ls-files -o --exclude-standard
 	} | go_files
 }
 
 deleted_go_files() {
-	git diff --name-only --diff-filter=D "$1" | go_files | while read -r name; do
-		if [ -d "$(dirname "$name")" ]; then
-			printf '%s\n' "$name"
-		fi
-	done
+	guard_diff --name-only --diff-filter=D "$1" | go_files
 }
 
 owner_packages() {

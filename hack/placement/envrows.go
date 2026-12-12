@@ -114,13 +114,20 @@ func (s *envScan) addFile(pkg *load.Package, sources *sourceFiles, name string, 
 	}
 }
 
-func (s *envScan) binaryOf(name string) (*binaryTable, bool) {
-	rest, inCmd := strings.CutPrefix(name, cmdDir)
+func binaryDir(name string) (string, bool) {
+	rest, inCmd := strings.CutPrefix(filepath.ToSlash(name), cmdDir)
 	binary := path.Dir(rest)
 	if !inCmd || binary == currentDir || path.Dir(binary) != currentDir {
+		return "", false
+	}
+	return cmdDir + binary, true
+}
+
+func (s *envScan) binaryOf(name string) (*binaryTable, bool) {
+	key, inBinary := binaryDir(name)
+	if !inBinary {
 		return nil, false
 	}
-	key := cmdDir + binary
 	if s.binaries[key] == nil {
 		s.binaries[key] = &binaryTable{
 			rows: map[string]bool{},
