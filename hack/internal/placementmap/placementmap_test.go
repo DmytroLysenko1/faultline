@@ -2,7 +2,6 @@ package placementmap_test
 
 import (
 	"errors"
-	"strconv"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -68,7 +67,12 @@ func TestParseRejectsBrokenRows(t *testing.T) {
 		{
 			name:    "a max too large for an int",
 			content: "internal/domain/a layer=domain max=99999999999999999999\n",
-			wantErr: strconv.ErrRange,
+			wantErr: placementmap.ErrTooLarge,
+		},
+		{
+			name:    "a max with a leading zero",
+			content: "internal/domain/a layer=domain max=007\n",
+			wantErr: placementmap.ErrLeadingZero,
 		},
 		{
 			name:    "a row with an unknown key",
@@ -249,6 +253,16 @@ func TestParseNamesTheFileAndLineOfARejectedValue(t *testing.T) {
 			name:    "a max with a plus sign",
 			content: "internal/domain/a layer=domain\ninternal/domain/b layer=domain max=+4\n",
 			want:    `hack/placement.map:2: "+4": max= is not a plain decimal number`,
+		},
+		{
+			name:    "a max with a leading zero",
+			content: "internal/domain/a layer=domain\ninternal/domain/b layer=domain max=007\n",
+			want:    `hack/placement.map:2: "007": max= starts with a zero`,
+		},
+		{
+			name:    "a max too large for an int",
+			content: "internal/domain/a layer=domain max=99999999999999999999\n",
+			want:    `hack/placement.map:1: "99999999999999999999": max= does not fit an int`,
 		},
 		{
 			name:    "a concern twice in one list",

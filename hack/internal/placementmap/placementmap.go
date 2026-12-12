@@ -81,6 +81,8 @@ var (
 	ErrRepeated    = errors.New("key repeated in one row")
 	ErrEmpty       = errors.New("key without a value")
 	ErrNotDecimal  = errors.New("max= is not a plain decimal number")
+	ErrLeadingZero = errors.New("max= starts with a zero")
+	ErrTooLarge    = errors.New("max= does not fit an int")
 	ErrConcern     = errors.New("not a known concern")
 	ErrListedTwice = errors.New("concern listed twice in one row")
 )
@@ -310,7 +312,10 @@ func (r *Row) setMax(value string) error {
 	}
 	number, err := strconv.Atoi(value)
 	if err != nil {
-		return err
+		return fmt.Errorf("%q: %w", value, ErrTooLarge)
+	}
+	if strconv.Itoa(number) != value {
+		return fmt.Errorf("%q: %w", value, ErrLeadingZero)
 	}
 	r.MaxLines = number
 	return nil
