@@ -66,7 +66,16 @@ ciBase() {
 }
 ciBase "a base that is not a commit fails in CI" true 2
 ciBase "a base that is not a commit falls back to HEAD~1 outside CI" "" 0
+corpusScenarios=0
+for corpus in accepted-probes pr-probes; do
+	if ! output=$(bash "$scratch/repo/hack/allowgrowth/testdata/$corpus.sh" "$scratch/allowgrowth" "$scratch/$corpus" 2>&1); then
+		printf '%s\n' "$output"
+		echo "probe MISMATCH: allowgrowth/testdata/$corpus.sh"
+		mismatches=$((mismatches + 1))
+	fi
+	corpusScenarios=$((corpusScenarios + $(grep -c ' want=' <<<"$output")))
+done
 if [ "$mismatches" -gt 0 ]; then
 	exit 1
 fi
-echo "allowgrowth probes: 14 weakenings of Makefile recipes, a CI script and ci.yml each need a decision; an edit to deploy/dev/README.md needs none; a base that is not a commit fails c1-check only in CI"
+echo "allowgrowth probes: 14 weakenings of Makefile recipes, a CI script and ci.yml each need a decision; an edit to deploy/dev/README.md needs none; a base that is not a commit fails c1-check only in CI; $corpusScenarios accepted and pr scenarios keep their exits"
