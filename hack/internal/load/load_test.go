@@ -500,3 +500,30 @@ func TestGeneratedIsOnePredicateForPathAndHeader(t *testing.T) {
 		})
 	}
 }
+
+func TestPatternsAfterRoot(t *testing.T) {
+	type args struct {
+		positional []string
+	}
+	tests := []struct {
+		name    string
+		args    args
+		want    []string
+		wantErr error
+	}{
+		{name: "no positional arguments means every package", args: args{positional: nil}, want: []string{"./..."}},
+		{name: "only the root means every package", args: args{positional: []string{"."}}, want: []string{"./..."}},
+		{
+			name: "patterns after the root are kept in order",
+			args: args{positional: []string{".", "./hack/...", "./cmd"}},
+			want: []string{"./hack/...", "./cmd"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if diff := cmp.Diff(tt.want, PatternsAfterRoot(tt.args.positional)); diff != "" {
+				t.Errorf("mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}

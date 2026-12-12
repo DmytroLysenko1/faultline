@@ -101,15 +101,8 @@ func parse(arguments []string, stderr io.Writer) (options, error) {
 		allow:    allow,
 		helpers:  *helpers,
 		root:     set.Arg(0),
-		patterns: patternsOf(set.Args()),
+		patterns: load.PatternsAfterRoot(set.Args()),
 	}, nil
-}
-
-func patternsOf(positional []string) []string {
-	if len(positional) > 1 {
-		return positional[1:]
-	}
-	return []string{load.EveryPackage}
 }
 
 func helperLines(sources []source) []string {

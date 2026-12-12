@@ -325,3 +325,10 @@ func IgnoredFiles(ctx context.Context, root string) (map[string]bool, error) {
 	}
 	return ignored, nil
 }
+
+func PatternsAfterRoot(positional []string) []string {
+	if len(positional) > 1 {
+		return positional[1:]
+	}
+	return []string{EveryPackage}
+}
