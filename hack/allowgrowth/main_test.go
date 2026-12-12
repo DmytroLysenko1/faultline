@@ -713,8 +713,7 @@ func TestGuardRecipesAndToolsNeedADecisionWhenChanged(t *testing.T) {
 				base: listedTools(plainSource),
 				head: withFile(listedTools(plainSource), toolsList, ""),
 			},
-			want: failing("change tool " + toolsList + " " + digest([]byte("sleeps\n")) +
-				" -> " + digest([]byte("")) + needs),
+			want: failing("change tool " + toolsList + " " + digest([]byte("sleeps\n")) + " -> " + digest([]byte("")) + needs),
 		},
 		{
 			name: "a tool is guarded although a variable defined after the rule leaves the prerequisite empty",

@@ -511,11 +511,25 @@ func TestPatternsAfterRoot(t *testing.T) {
 		want    []string
 		wantErr error
 	}{
-		{name: "no positional arguments means every package", args: args{positional: nil}, want: []string{"./..."}},
-		{name: "only the root means every package", args: args{positional: []string{"."}}, want: []string{"./..."}},
+		{
+			name: "no positional arguments means every package",
+			args: args{
+				positional: nil,
+			},
+			want: []string{"./..."},
+		},
+		{
+			name: "only the root means every package",
+			args: args{
+				positional: []string{"."},
+			},
+			want: []string{"./..."},
+		},
 		{
 			name: "patterns after the root are kept in order",
-			args: args{positional: []string{".", "./hack/...", "./cmd"}},
+			args: args{
+				positional: []string{".", "./hack/...", "./cmd"},
+			},
 			want: []string{"./hack/...", "./cmd"},
 		},
 	}
