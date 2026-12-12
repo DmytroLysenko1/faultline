@@ -80,37 +80,6 @@ const (
 	ownedOutsideCmd         ownership = "outside-cmd"
 )
 
-func allowedConcerns() map[placementmap.Layer][]placementmap.Concern {
-	return map[placementmap.Layer][]placementmap.Concern{
-		placementmap.LayerCmd:    {placementmap.ConcernEnvRead, placementmap.ConcernWiring, placementmap.ConcernExit, placementmap.ConcernSignal, placementmap.ConcernExitMap},
-		placementmap.LayerDomain: {placementmap.ConcernRule, placementmap.ConcernExitCode},
-		placementmap.LayerApplication: {
-			placementmap.ConcernRule, placementmap.ConcernOrchestration, placementmap.ConcernBudget, placementmap.ConcernExitCode, placementmap.ConcernRetry,
-			placementmap.ConcernReadiness, placementmap.ConcernClassification, placementmap.ConcernTimer, placementmap.ConcernSpawn,
-		},
-		placementmap.LayerInfrastructure: {
-			placementmap.ConcernRule, placementmap.ConcernBudget, placementmap.ConcernRetry, placementmap.ConcernTimer, placementmap.ConcernClassification,
-			placementmap.ConcernHint, placementmap.ConcernExitCode, placementmap.ConcernSpawn, placementmap.ConcernRender,
-		},
-		placementmap.LayerInterfaces: {
-			placementmap.ConcernRule, placementmap.ConcernCli, placementmap.ConcernRender, placementmap.ConcernBudget,
-			placementmap.ConcernClassification, placementmap.ConcernExitCode, placementmap.ConcernTimer, placementmap.ConcernSpawn,
-		},
-		placementmap.LayerCli: {
-			placementmap.ConcernRule, placementmap.ConcernCli, placementmap.ConcernRender, placementmap.ConcernClassification, placementmap.ConcernExitCode, placementmap.ConcernTimer, placementmap.ConcernSpawn,
-		},
-		placementmap.LayerShared: {placementmap.ConcernRule, placementmap.ConcernTimer, placementmap.ConcernRender, placementmap.ConcernClassification, placementmap.ConcernSpawn},
-		placementmap.LayerHarness: {
-			placementmap.ConcernHarness, placementmap.ConcernTimer, placementmap.ConcernSpawn, placementmap.ConcernClassification,
-			placementmap.ConcernRetry, placementmap.ConcernEnvRead, placementmap.ConcernExit,
-		},
-		placementmap.LayerTool: {
-			placementmap.ConcernCli, placementmap.ConcernEnvRead, placementmap.ConcernExit, placementmap.ConcernRender,
-			placementmap.ConcernTimer, placementmap.ConcernClassification, placementmap.ConcernSpawn, placementmap.ConcernRetry,
-		},
-	}
-}
-
 func concernOwnership() map[placementmap.Concern]ownership {
 	return map[placementmap.Concern]ownership{
 		placementmap.ConcernBudget:         ownedByJudgement,
@@ -178,7 +147,7 @@ func rowProblems(r *placementmap.Row, scanned *packageInfo) []string {
 	if derived := placementmap.LayerOf(r.Dir); derived != r.Layer {
 		lines = append(lines, finding(kindLayerMismatch, r.Dir, pair("map", string(r.Layer)), pair("path", string(derived))))
 	}
-	allowed := allowedConcerns()[r.Layer]
+	allowed := placementmap.AllowedConcerns()[r.Layer]
 	for _, each := range scanned.held(r.Concerns) {
 		if !slices.Contains(allowed, each) {
 			lines = append(lines, finding(kindConcernNotAllowed, r.Dir, string(each), onLayer, string(r.Layer)))
@@ -401,7 +370,7 @@ func (p *packageInfo) mapConcerns(kind placementmap.Layer) []placementmap.Concer
 func defaultConcerns(kind placementmap.Layer) []placementmap.Concern {
 	defaults := map[placementmap.Layer][]placementmap.Concern{
 		placementmap.LayerHarness: {placementmap.ConcernHarness},
-		placementmap.LayerCmd:     allowedConcerns()[placementmap.LayerCmd],
+		placementmap.LayerCmd:     placementmap.AllowedConcerns()[placementmap.LayerCmd],
 		placementmap.LayerTool:    {placementmap.ConcernCli, placementmap.ConcernEnvRead, placementmap.ConcernExit},
 	}
 	if concerns, ok := defaults[kind]; ok {

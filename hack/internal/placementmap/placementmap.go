@@ -225,15 +225,22 @@ func parseRow(fields []string, line int) (Row, error) {
 		Dir:  fields[0],
 		Line: line,
 	}
-	for _, each := range rowKeys() {
-		if err := parsed.setPresent(values, each); err != nil {
-			return Row{}, err
-		}
+	if err := parsed.setAll(values); err != nil {
+		return Row{}, err
 	}
 	if !slices.Contains(mappedLayers(), parsed.Layer) {
 		return Row{}, fmt.Errorf("%s %q: %w", parsed.Dir, parsed.Layer, ErrBadLayer)
 	}
 	return parsed, nil
+}
+
+func (r *Row) setAll(values map[string]string) error {
+	for _, each := range rowKeys() {
+		if err := r.setPresent(values, each); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (r *Row) setPresent(values map[string]string, key string) error {
@@ -326,6 +333,36 @@ func knownConcern(concern Concern) error {
 		return nil
 	}
 	return fmt.Errorf("%q: %w", concern, ErrConcern)
+}
+
+func AllowedConcerns() map[Layer][]Concern {
+	return map[Layer][]Concern{
+		LayerCmd:    {ConcernEnvRead, ConcernWiring, ConcernExit, ConcernSignal, ConcernExitMap},
+		LayerDomain: {ConcernRule, ConcernExitCode},
+		LayerApplication: {
+			ConcernRule, ConcernOrchestration, ConcernBudget, ConcernExitCode, ConcernRetry, ConcernReadiness,
+			ConcernClassification, ConcernTimer, ConcernSpawn,
+		},
+		LayerInfrastructure: {
+			ConcernRule, ConcernBudget, ConcernRetry, ConcernTimer, ConcernClassification, ConcernHint, ConcernExitCode,
+			ConcernSpawn, ConcernRender,
+		},
+		LayerInterfaces: {
+			ConcernRule, ConcernCli, ConcernRender, ConcernBudget, ConcernClassification, ConcernExitCode, ConcernTimer,
+			ConcernSpawn,
+		},
+		LayerCli: {
+			ConcernRule, ConcernCli, ConcernRender, ConcernClassification, ConcernExitCode, ConcernTimer, ConcernSpawn,
+		},
+		LayerShared: {ConcernRule, ConcernTimer, ConcernRender, ConcernClassification, ConcernSpawn},
+		LayerHarness: {
+			ConcernHarness, ConcernTimer, ConcernSpawn, ConcernClassification, ConcernRetry, ConcernEnvRead, ConcernExit,
+		},
+		LayerTool: {
+			ConcernCli, ConcernEnvRead, ConcernExit, ConcernRender, ConcernTimer, ConcernClassification, ConcernSpawn,
+			ConcernRetry,
+		},
+	}
 }
 
 func KnownConcerns() []Concern {

@@ -41,12 +41,18 @@ func (c Command) Combined(ctx context.Context, arguments ...string) ([]byte, err
 func (c Command) run(ctx context.Context, arguments []string, stdout, stderr *bytes.Buffer) error {
 	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
 	defer cancel()
-	command := exec.CommandContext(ctx, c.Program, arguments...)
+	command := programCommand(ctx, c.Program, arguments)
 	command.Dir = c.Dir
 	command.Stdin = strings.NewReader(c.Input)
 	command.Stdout = stdout
 	command.Stderr = stderr
 	return command.Run()
+}
+
+func programCommand(ctx context.Context, program string, arguments []string) *exec.Cmd {
+	command := exec.CommandContext(ctx, program)
+	command.Args = append(command.Args, arguments...)
+	return command
 }
 
 func (c Command) failure(arguments []string, err error, output string) error {

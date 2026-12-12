@@ -25,7 +25,8 @@ const (
 )
 
 var (
-	errUsage = errors.New("usage: placement [-gen] [-binaries] [-checklist f] [-owners f] [-map f] [-golangci f] [-allow f] <root>")
+	errUsage = errors.New("usage: placement [-gen] [-binaries] [-checklist f] [-owners f] [-map f] " +
+		"[-golangci f] [-allow f] <root>")
 )
 
 type options struct {
@@ -55,28 +56,55 @@ func run(arguments []string, stdout, stderr io.Writer) int {
 	return parsed.mode()(&parsed, stdout, stderr)
 }
 
-func (o *options) mode() mode {
-	switch {
-	case o.printMap:
-		return func(_ *options, stdout, stderr io.Writer) int {
-			return printMapName(stdout, stderr)
-		}
-	case o.ownersPath != "":
-		return func(parsed *options, stdout, stderr io.Writer) int {
-			return ownersMode(context.Background(), parsed, stdout, stderr)
-		}
-	case o.binaries:
-		return func(parsed *options, stdout, stderr io.Writer) int {
-			return binariesMode(context.Background(), parsed, stdout, stderr)
-		}
-	case o.checklistPath != "":
-		return func(parsed *options, stdout, stderr io.Writer) int {
-			return checklistMode(context.Background(), parsed, stdout, stderr)
-		}
-	case o.generate:
-		return generateMode
+type choice struct {
+	selected bool
+	run      mode
+}
+
+func (o *options) choices() []choice {
+	return []choice{
+		{
+			selected: o.printMap,
+			run:      printMapMode,
+		},
+		{
+			selected: o.ownersPath != "",
+			run:      inBackground(ownersMode),
+		},
+		{
+			selected: o.binaries,
+			run:      inBackground(binariesMode),
+		},
+		{
+			selected: o.checklistPath != "",
+			run:      inBackground(checklistMode),
+		},
+		{
+			selected: o.generate,
+			run:      generateMode,
+		},
 	}
-	return treeMode
+}
+
+func (o *options) mode() mode {
+	choices := o.choices()
+	index := slices.IndexFunc(choices, func(each choice) bool {
+		return each.selected
+	})
+	if index < 0 {
+		return treeMode
+	}
+	return choices[index].run
+}
+
+func inBackground(run func(ctx context.Context, parsed *options, stdout, stderr io.Writer) int) mode {
+	return func(parsed *options, stdout, stderr io.Writer) int {
+		return run(context.Background(), parsed, stdout, stderr)
+	}
+}
+
+func printMapMode(_ *options, stdout, stderr io.Writer) int {
+	return printMapName(stdout, stderr)
 }
 
 func treeMode(parsed *options, stdout, stderr io.Writer) int {
