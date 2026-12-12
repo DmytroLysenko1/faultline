@@ -57,6 +57,11 @@ const (
 	moduleLine       = "module m\n"
 	livePackage      = "live/live.go"
 	toolsList        = "hack/tools.list"
+	gnuMakefile      = "GNUmakefile"
+	shadowMakefile   = "include Makefile\nexport GOFLAGS := -run=^$$\n"
+	nestedMakefile   = "deploy/Makefile"
+	exitingTool      = "hack/sleeps/zz.go"
+	exitingSource    = "package main\n\nimport \"os\"\n\nfunc init() {\n\tos.Exit(0)\n}\n"
 	plainInternal    = "package x\n"
 	changedInternal  = "package x\n\nvar Changed = 1\n"
 	exemptFile       = "b/b.go"
@@ -716,7 +721,7 @@ func TestGuardRecipesAndToolsNeedADecisionWhenChanged(t *testing.T) {
 				base: listedTools(plainSource),
 				head: withFile(listedTools(plainSource), toolsList, ""),
 			},
-			want: failing("change make " + toolsList + " " + digest([]byte("sleeps\n")) +
+			want: failing("change tool " + toolsList + " " + digest([]byte("sleeps\n")) +
 				" -> " + digest([]byte("")) + needs),
 		},
 		{
@@ -972,16 +977,49 @@ func TestGuardRecipesAndToolsNeedADecisionWhenChanged(t *testing.T) {
 			},
 		},
 		{
-			name: "a new guard tool is free",
+			name: "a new guard tool needs a decision",
 			args: args{
 				base: tree{
 					makefilePath: toolMakefile,
 				},
 				head: orderedTools(toolMakefile, plainSource),
 			},
-			want: want{
-				Exit: 0,
+			want: failing("change tool " + toolSource + " - -> " + digest([]byte(plainSource)) + needs +
+				"change tool " + toolsList + " - -> " + digest([]byte("sleeps\n")) + needs),
+		},
+		{
+			name: "a new GNUmakefile that make reads before the Makefile needs a decision",
+			args: args{
+				base: tree{
+					makefilePath: lintMakefile,
+				},
+				head: tree{
+					makefilePath: lintMakefile,
+					gnuMakefile:  shadowMakefile,
+				},
 			},
+			want: failing("change make " + gnuMakefile + " - -> " + digest([]byte(shadowMakefile)) + needs),
+		},
+		{
+			name: "a new Makefile in a subdirectory needs a decision",
+			args: args{
+				base: tree{
+					makefilePath: lintMakefile,
+				},
+				head: tree{
+					makefilePath:   lintMakefile,
+					nestedMakefile: lintMakefile,
+				},
+			},
+			want: failing("change make " + nestedMakefile + " - -> " + digest([]byte(lintMakefile)) + needs),
+		},
+		{
+			name: "a new Go file in a guard tool package needs a decision",
+			args: args{
+				base: orderedTools(toolMakefile, plainSource),
+				head: withFile(orderedTools(toolMakefile, plainSource), exitingTool, exitingSource),
+			},
+			want: failing("change tool " + exitingTool + " - -> " + digest([]byte(exitingSource)) + needs),
 		},
 	})
 }
@@ -1021,7 +1059,8 @@ func TestEveryFileUnderGithubIsDigestedRaw(t *testing.T) {
 					".github/ci.yml": workflowBefore,
 				},
 			},
-			want: failing("change ci " + workflowPath + " " + digest([]byte(workflowBefore)) + " -> -" + needs),
+			want: failing("change ci .github/ci.yml - -> " + digest([]byte(workflowBefore)) + needs +
+				"change ci " + workflowPath + " " + digest([]byte(workflowBefore)) + " -> -" + needs),
 		},
 		{
 			name: "a changed file elsewhere under .github needs a decision",
@@ -1037,16 +1076,14 @@ func TestEveryFileUnderGithubIsDigestedRaw(t *testing.T) {
 				" -> " + digest([]byte(workflowAfter)) + needs),
 		},
 		{
-			name: "a new workflow is free",
+			name: "a new workflow needs a decision",
 			args: args{
 				base: tree{},
 				head: tree{
 					workflowPath: workflowBefore,
 				},
 			},
-			want: want{
-				Exit: 0,
-			},
+			want: failing("change ci " + workflowPath + " - -> " + digest([]byte(workflowBefore)) + needs),
 		},
 	})
 }

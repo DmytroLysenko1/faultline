@@ -172,7 +172,7 @@ func TestBootstrapNeedsTheDecisionsCommitFirst(t *testing.T) {
 	ready := newRepository(t, false)
 	base := ready.git("rev-parse", "HEAD")
 	ready.write(tree{
-		decisionsPath: gosecDecision,
+		decisionsPath: gosecDecision + "D2 tool " + judgeMain + " - " + digest([]byte(mainSource)) + "\n",
 		baselineFile:  "k 1 — baseline\n",
 	})
 	ready.commit("decisions")

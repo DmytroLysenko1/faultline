@@ -38,21 +38,16 @@ func tightening(entry, from, to string, base ledger) bool {
 	switch familyOf(entry) {
 	case familyAllow, familyNolint, familyGoleak, familyAccepted:
 		return shrinks(from, to)
-	case familyTool, familyToolTest, familyMake, familyCI, familyRequired:
-		return guardTightening(entry, from, to)
+	case familyToolTest:
+		return grows(from, to)
+	case familyRequired:
+		return from == absent
 	case familyGolangci:
 		return golangciChangeTightens(entry, from, to)
 	case familyMap:
 		return mapTightening(entry, from, to, base)
 	}
 	return false
-}
-
-func guardTightening(entry, from, to string) bool {
-	if familyOf(entry) == familyToolTest {
-		return grows(from, to)
-	}
-	return from == absent
 }
 
 func golangciChangeTightens(entry, from, to string) bool {

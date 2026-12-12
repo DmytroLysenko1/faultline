@@ -1,7 +1,9 @@
 package main
 
 import (
+	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -18,8 +20,16 @@ func pathToken() *regexp.Regexp {
 	return regexp.MustCompile(`[A-Za-z0-9_./-]+`)
 }
 
+func makefileNames() []string {
+	return []string{
+		makefilePath,
+		"GNUmakefile",
+		"makefile",
+	}
+}
+
 func isMakefile(name string) bool {
-	return name == makefilePath || strings.HasSuffix(name, makeSuffix)
+	return slices.Contains(makefileNames(), path.Base(name)) || strings.HasSuffix(name, makeSuffix)
 }
 
 func (b *builder) makeInputs(files []string) (makeInputs, error) {
@@ -57,5 +67,5 @@ func (m makeInputs) addNamed(content string, tracked map[string]bool) {
 }
 
 func (m makeInputs) covers(name string) bool {
-	return m[name]
+	return m[name] && !strings.HasPrefix(name, hackPrefix)
 }

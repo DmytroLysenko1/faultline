@@ -17,19 +17,25 @@ git -C "$scratch/repo" add -A
 git -C "$scratch/repo" commit -qm base
 
 probe() {
-	local name=$1 want=$2 edit=$3 got=0
+	local name=$1 want=$2 edit=$3 unwanted=${4:-} got=0
 	git -C "$scratch/repo" reset -q --hard
 	(cd "$scratch/repo" && eval "$edit")
-	if git -C "$scratch/repo" diff --quiet; then
+	git -C "$scratch/repo" add -A
+	if git -C "$scratch/repo" diff --cached --quiet; then
 		echo "probe MISMATCH: $name: the edit changed no file"
 		mismatches=$((mismatches + 1))
 		return
 	fi
-	git -C "$scratch/repo" commit -qam "$name"
+	git -C "$scratch/repo" commit -qm "$name"
 	(cd "$scratch/repo" && "$scratch/allowgrowth" -repo . -base HEAD~1 -head HEAD >"$scratch/out") || got=$?
 	git -C "$scratch/repo" reset -q --hard HEAD~1
 	if [ "$got" != "$want" ]; then
 		echo "probe MISMATCH: $name: allowgrowth rc $got, want $want"
+		cat "$scratch/out"
+		mismatches=$((mismatches + 1))
+	fi
+	if [ -n "$unwanted" ] && grep -q "$unwanted" "$scratch/out"; then
+		echo "probe MISMATCH: $name: allowgrowth printed a line with $unwanted"
 		cat "$scratch/out"
 		mismatches=$((mismatches + 1))
 	fi
@@ -52,6 +58,14 @@ probe "a job-level if false in CI" 1 "perl -pi -e 's/^(    runs-on: ubuntu-24.04
 probe "a continue-on-error in CI" 1 "perl -pi -e 's/^(    runs-on: ubuntu-24.04)\$/    continue-on-error: true\\n\$1/ if \$. < 20' .github/workflows/ci.yml"
 probe "a CI that drops its pull_request trigger" 1 "perl -ni -e 'print unless /^  pull_request:\$/' .github/workflows/ci.yml"
 probe "a CI on pull_request_target" 1 "perl -pi -e 's/^  pull_request:\$/  pull_request_target:/' .github/workflows/ci.yml"
+probe "a new GNUmakefile that exports GOFLAGS over the Makefile" 1 \
+	"printf 'include Makefile\\nexport GOFLAGS := -run=^\\$\\$\\n' >GNUmakefile"
+probe "a new Go file that exits a guard tool early" 1 \
+	"printf 'package main\\n\\nimport \"os\"\\n\\nfunc init() {\\n\\tos.Exit(0)\\n}\\n' >hack/placement/zz.go"
+probe "a new workflow with a job named allowgrowth" 1 \
+	"printf 'on: pull_request\\njobs:\\n  allowgrowth:\\n    runs-on: ubuntu-24.04\\n    steps:\\n      - run: true\\n' >.github/workflows/extra.yml"
+probe "a hack script the Makefile stops naming keeps its tool family" 1 \
+	"perl -ni -e 'print unless m{^\\t\\./hack/check-btf\\.sh\$}' Makefile" "hack/check-btf.sh"
 probe "a changed file no guard reads" 0 "printf '\\n' >>deploy/dev/README.md"
 git -C "$scratch/repo" reset -q --hard
 git -C "$scratch/repo" commit -q --allow-empty -m second
@@ -78,4 +92,4 @@ done
 if [ "$mismatches" -gt 0 ]; then
 	exit 1
 fi
-echo "allowgrowth probes: 14 weakenings of Makefile recipes, a CI script and ci.yml each need a decision; an edit to deploy/dev/README.md needs none; a base that is not a commit fails c1-check only in CI; $corpusScenarios accepted and pr scenarios keep their exits"
+echo "allowgrowth probes: 14 weakenings of Makefile recipes, a CI script and ci.yml, a new GNUmakefile, tool Go file and workflow each need a decision; a hack script the Makefile stops naming keeps its tool family; an edit to deploy/dev/README.md needs none; a base that is not a commit fails c1-check only in CI; $corpusScenarios accepted and pr scenarios keep their exits"
