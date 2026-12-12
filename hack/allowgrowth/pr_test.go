@@ -206,7 +206,8 @@ func TestBootstrapNeedsTheDecisionsCommitFirst(t *testing.T) {
 	late.commit("judge")
 	decisions := late.decide()
 	late.loosen("rollout")
-	finding := "bootstrap: the owner-decisions commit " + short(decisions) + " must be the first commit after " + short(base) + "\n"
+	first := " must be the first commit after " + short(base) + "\n"
+	finding := "bootstrap: the owner-decisions commit " + short(decisions) + first
 	assertWant(t, failing(finding), late.judgePullRequest(base))
 }
 

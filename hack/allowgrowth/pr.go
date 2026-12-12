@@ -79,7 +79,8 @@ func (p pullRequest) onBase(anchor string) error {
 	if err != nil || onBase {
 		return err
 	}
-	return fmt.Errorf("%w: %s does not descend from %s; rebase onto %s", errStaleAnchor, short(anchor), short(p.base), short(p.base))
+	base := short(p.base)
+	return fmt.Errorf("%w: %s does not descend from %s; rebase onto %s", errStaleAnchor, short(anchor), base, base)
 }
 
 func (p pullRequest) fromAnchor(search *anchorSearch) ([]string, error) {
