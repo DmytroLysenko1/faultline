@@ -42,8 +42,7 @@ func RunCheckpointSinkContract(t *testing.T, open func(t *testing.T) SinkHarness
 		{name: "a begin with a canceled context takes no slot and no final", run: canceledTakesNothing},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			harness := open(t)
-			row.run(t, &harness)
+			row.run(t, new(open(t)))
 		})
 	}
 }

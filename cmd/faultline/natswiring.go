@@ -17,8 +17,7 @@ func connLayer(
 	phases rolestack.PhaseLog,
 	logger *slog.Logger,
 ) (rolestack.Layer, *natsunit.Conns, error) {
-	config := connConfig(cfg, role, writes, clock, logger)
-	return natsunit.ConnLayer(&config, phases)
+	return natsunit.ConnLayer(new(connConfig(cfg, role, writes, clock, logger)), phases)
 }
 
 func connConfig(

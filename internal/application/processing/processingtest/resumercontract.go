@@ -55,8 +55,7 @@ func RunCheckpointResumerContract(t *testing.T, open func(t *testing.T) ResumerH
 		{name: "a refused discard leaves the stake of the drained checkpoint", run: stakeAfterRefusedDiscard},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			harness := open(t)
-			row.run(t, &harness)
+			row.run(t, new(open(t)))
 		})
 	}
 }

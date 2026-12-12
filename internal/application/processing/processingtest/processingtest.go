@@ -107,8 +107,7 @@ func Limits() topology.Limits {
 
 func NewBuilder(tb testing.TB, options ...topology.Option) *topology.Builder {
 	tb.Helper()
-	limits := Limits()
-	builder, err := topology.NewBuilder(&limits, telemetrytest.Epoch(), options...)
+	builder, err := topology.NewBuilder(new(Limits()), telemetrytest.Epoch(), options...)
 	if err != nil {
 		tb.Fatalf("NewBuilder: %v", err)
 	}
