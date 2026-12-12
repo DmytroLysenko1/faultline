@@ -26,13 +26,13 @@ type Tool struct {
 	Check func(ctx context.Context, span Range) ([]string, error)
 }
 
-func (t Tool) Run(arguments []string, stdout, stderr io.Writer) int {
+func (t Tool) Run(ctx context.Context, arguments []string, stdout, stderr io.Writer) int {
 	return report.Run(stdout, stderr, func() (report.Verdict, error) {
 		span, err := t.parse(arguments, stderr)
 		if err != nil {
 			return report.Verdict{}, err
 		}
-		lines, err := t.Check(context.Background(), span)
+		lines, err := t.Check(ctx, span)
 		return report.Verdict{
 			Failing: lines,
 		}, err

@@ -162,7 +162,8 @@ func TestDocsNamingGoneOrMissingPathsDrift(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := repositoryWith(t, tt.args)
-			if diff := cmp.Diff(tt.want, tooltest.Exited(run, "-repo", repo, "-base", baseRef, "-head", "HEAD")); diff != "" {
+			got := tooltest.Exited(tooltest.InContext(t, run), "-repo", repo, "-base", baseRef, "-head", "HEAD")
+			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("mismatch (-want +got):\n%s", diff)
 			}
 		})
@@ -206,7 +207,7 @@ func TestUsageErrorsExitTwo(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if diff := cmp.Diff(tt.want, tooltest.Exited(run, tt.args...)); diff != "" {
+			if diff := cmp.Diff(tt.want, tooltest.Exited(tooltest.InContext(t, run), tt.args...)); diff != "" {
 				t.Errorf("mismatch (-want +got):\n%s", diff)
 			}
 		})
@@ -219,7 +220,7 @@ func TestAnUnknownHeadIsAUsageError(t *testing.T) {
 	})
 	if diff := cmp.Diff(want{
 		Exit: 2,
-	}, tooltest.Exited(run, "-repo", repo, "-base", baseRef, "-head", "nope")); diff != "" {
+	}, tooltest.Exited(tooltest.InContext(t, run), "-repo", repo, "-base", baseRef, "-head", "nope")); diff != "" {
 		t.Errorf("mismatch (-want +got):\n%s", diff)
 	}
 }

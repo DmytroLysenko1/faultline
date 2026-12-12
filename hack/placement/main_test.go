@@ -12,6 +12,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/allowfile"
 	"github.com/DmytroLysenko1/faultline/hack/internal/report"
+	"github.com/DmytroLysenko1/faultline/hack/internal/tooltest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
 )
 
@@ -43,19 +44,11 @@ type args struct {
 	arguments []string
 }
 
-type want struct {
-	Exit   int
-	Stdout string
-}
+type want = tooltest.Want
 
 func runTool(t *testing.T, arguments []string) want {
 	t.Helper()
-	var stdout, stderr bytes.Buffer
-	exit := run(arguments, &stdout, &stderr)
-	return want{
-		Exit:   exit,
-		Stdout: stdout.String(),
-	}
+	return tooltest.Exited(tooltest.InContext(t, run), arguments...)
 }
 
 func treeArguments(root string) []string {
@@ -805,7 +798,7 @@ func TestUsageAndInputErrors(t *testing.T) {
 
 func TestUsageLineGoesToStderr(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	exit := run(nil, &stdout, &stderr)
+	exit := run(t.Context(), nil, &stdout, &stderr)
 	got := want{
 		Exit:   exit,
 		Stdout: stderr.String(),

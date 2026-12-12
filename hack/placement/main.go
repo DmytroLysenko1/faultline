@@ -15,6 +15,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
 	"github.com/DmytroLysenko1/faultline/hack/internal/placementmap"
 	"github.com/DmytroLysenko1/faultline/hack/internal/report"
+	"github.com/DmytroLysenko1/faultline/hack/internal/runner"
 )
 
 const (
@@ -43,17 +44,17 @@ type options struct {
 }
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(runner.Interruptible(run))
 }
 
-type mode func(parsed *options, stdout, stderr io.Writer) int
+type mode func(ctx context.Context, parsed *options, stdout, stderr io.Writer) int
 
-func run(arguments []string, stdout, stderr io.Writer) int {
+func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) int {
 	parsed, err := parse(arguments, stderr)
 	if err != nil {
 		return report.Usage(stderr, err)
 	}
-	return parsed.mode()(&parsed, stdout, stderr)
+	return parsed.mode()(ctx, &parsed, stdout, stderr)
 }
 
 type choice struct {
@@ -69,15 +70,15 @@ func (o *options) choices() []choice {
 		},
 		{
 			selected: o.ownersPath != "",
-			run:      inBackground(ownersMode),
+			run:      ownersMode,
 		},
 		{
 			selected: o.binaries,
-			run:      inBackground(binariesMode),
+			run:      binariesMode,
 		},
 		{
 			selected: o.checklistPath != "",
-			run:      inBackground(checklistMode),
+			run:      checklistMode,
 		},
 		{
 			selected: o.generate,
@@ -97,17 +98,11 @@ func (o *options) mode() mode {
 	return choices[index].run
 }
 
-func inBackground(run func(ctx context.Context, parsed *options, stdout, stderr io.Writer) int) mode {
-	return func(parsed *options, stdout, stderr io.Writer) int {
-		return run(context.Background(), parsed, stdout, stderr)
-	}
-}
-
-func printMapMode(_ *options, stdout, stderr io.Writer) int {
+func printMapMode(_ context.Context, _ *options, stdout, stderr io.Writer) int {
 	return printMapName(stdout, stderr)
 }
 
-func treeMode(parsed *options, stdout, stderr io.Writer) int {
+func treeMode(_ context.Context, parsed *options, stdout, stderr io.Writer) int {
 	return allowfile.Tool{
 		Name:  allowfile.Placement,
 		Flags: parsed.allow,
@@ -171,7 +166,7 @@ func (o *options) resolved(set *flag.FlagSet) (options, error) {
 	return *o, err
 }
 
-func generateMode(parsed *options, stdout, stderr io.Writer) int {
+func generateMode(_ context.Context, parsed *options, stdout, stderr io.Writer) int {
 	scanned, err := scan(parsed.root)
 	if err != nil {
 		return report.Usage(stderr, err)

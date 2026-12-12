@@ -92,7 +92,7 @@ func TestRunParsesTheRangeAndReportsTheCheck(t *testing.T) {
 				},
 			}
 			var stdout, stderr bytes.Buffer
-			got.exit = tool.Run(tt.args.arguments, &stdout, &stderr)
+			got.exit = tool.Run(t.Context(), tt.args.arguments, &stdout, &stderr)
 			got.stdout = stdout.String()
 			if diff := cmp.Diff(tt.want, got, cmp.AllowUnexported(want{})); diff != "" {
 				t.Errorf("mismatch (-want +got):\n%s", diff)
@@ -134,7 +134,7 @@ func TestAnIncompleteRangeIsAUsageErrorWithoutACheck(t *testing.T) {
 				},
 			}
 			var stdout, stderr bytes.Buffer
-			exit := tool.Run(tt.args, &stdout, &stderr)
+			exit := tool.Run(t.Context(), tt.args, &stdout, &stderr)
 			if exit != report.ExitUsage || checked {
 				t.Errorf("exit = %d, checked = %v, want %d without a check", exit, checked, report.ExitUsage)
 			}

@@ -188,7 +188,7 @@ func judgeTrees(t *testing.T, given args) want {
 	r.git("rm", "-rq", "--ignore-unmatch", ".")
 	r.write(given.head)
 	head := r.commit("head")
-	judged := tooltest.Exited(run, "-repo", r.dir, "-base", base)
+	judged := tooltest.Exited(tooltest.InContext(t, run), "-repo", r.dir, "-base", base)
 	judged.Stdout = stated(judged.Stdout, short(head))
 	return judged
 }
@@ -331,7 +331,7 @@ func TestUsageErrorsExitTwo(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if diff := cmp.Diff(tt.want, tooltest.Exited(run, tt.args...)); diff != "" {
+			if diff := cmp.Diff(tt.want, tooltest.Exited(tooltest.InContext(t, run), tt.args...)); diff != "" {
 				t.Errorf("mismatch (-want +got):\n%s", diff)
 			}
 		})

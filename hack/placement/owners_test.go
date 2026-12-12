@@ -174,7 +174,7 @@ func TestOwnersListsTheMappedOwnerPackagesOfTheChangedFiles(t *testing.T) {
 			changed := filepath.Join(t.TempDir(), "changed")
 			writeFile(t, changed, tt.changed)
 			var stdout, stderr bytes.Buffer
-			exit := run([]string{"-map", corpusMap, "-owners", changed, root}, &stdout, &stderr)
+			exit := run(t.Context(), []string{"-map", corpusMap, "-owners", changed, root}, &stdout, &stderr)
 			got := ownersWant{
 				Exit:   exit,
 				Stdout: stdout.String(),
@@ -189,7 +189,7 @@ func TestOwnersListsTheMappedOwnerPackagesOfTheChangedFiles(t *testing.T) {
 
 func TestMapNamePrintsTheMapTheShellScriptsRead(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	exit := run([]string{"-map-name"}, &stdout, &stderr)
+	exit := run(t.Context(), []string{"-map-name"}, &stdout, &stderr)
 	got := ownersWant{
 		Exit:   exit,
 		Stdout: stdout.String(),
@@ -219,7 +219,7 @@ func TestBinariesListsTheMainPackagesOneLevelUnderCmd(t *testing.T) {
 		writeFile(t, filepath.Join(root, name), content)
 	}
 	var stdout, stderr bytes.Buffer
-	exit := run([]string{"-binaries", root}, &stdout, &stderr)
+	exit := run(t.Context(), []string{"-binaries", root}, &stdout, &stderr)
 	got := ownersWant{
 		Exit:   exit,
 		Stdout: stdout.String(),

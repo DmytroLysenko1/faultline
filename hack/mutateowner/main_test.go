@@ -1,17 +1,18 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/allowfile"
 	"github.com/DmytroLysenko1/faultline/hack/internal/tooltest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
 )
 
 const (
@@ -29,11 +30,7 @@ type args struct {
 	arguments []string
 }
 
-type want struct {
-	Exit   int
-	Stdout string
-	Stderr string
-}
+type want = tooltest.Result
 
 func TestOwnerTestsMustKillEveryMutantOfTheirPackage(t *testing.T) {
 	tests := []struct {
@@ -116,7 +113,7 @@ func TestOwnerTestsMustKillEveryMutantOfTheirPackage(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			arguments := withAllow(t, tt.args)
 			t.Chdir(corpusModule)
-			if diff := cmp.Diff(tt.want, runTool(arguments)); diff != "" {
+			if diff := cmp.Diff(tt.want, runTool(t, arguments)); diff != "" {
 				t.Errorf("mismatch (-want +got):\n%s", diff)
 			}
 		})
@@ -170,7 +167,7 @@ func TestUsageErrorsExitTwoAndTheAllowNameIsPrinted(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			arguments := withAllow(t, tt.args)
 			t.Chdir(corpusModule)
-			if got := runTool(arguments).Exit; got != tt.want {
+			if got := runTool(t, arguments).Exit; got != tt.want {
 				t.Errorf("exit = %d, want %d", got, tt.want)
 			}
 		})
@@ -182,13 +179,13 @@ func TestAPackageThatDoesNotParseIsAUsageError(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "bad.go"), []byte("package bad\n\nfunc Broken( {\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := runTool([]string{dir}).Exit; got != 2 {
+	if got := runTool(t, []string{dir}).Exit; got != 2 {
 		t.Errorf("exit = %d, want 2", got)
 	}
 }
 
 func TestAllowNameIsTheEquivalentMutantFile(t *testing.T) {
-	got := runTool([]string{"-allow-name"})
+	got := runTool(t, []string{"-allow-name"})
 	want := want{
 		Exit:   0,
 		Stdout: "mutate-equivalent.allow\n",
@@ -198,14 +195,9 @@ func TestAllowNameIsTheEquivalentMutantFile(t *testing.T) {
 	}
 }
 
-func runTool(arguments []string) want {
-	var stdout, stderr bytes.Buffer
-	exit := run(arguments, &stdout, &stderr)
-	return want{
-		Exit:   exit,
-		Stdout: stdout.String(),
-		Stderr: stderr.String(),
-	}
+func runTool(t *testing.T, arguments []string) want {
+	t.Helper()
+	return tooltest.Invoke(tooltest.InContext(t, run), arguments)
 }
 
 func withAllow(t *testing.T, given args) []string {
@@ -214,9 +206,23 @@ func withAllow(t *testing.T, given args) []string {
 }
 
 func TestAMutantRunItsDeadlineEndedIsAnErrorNotAKill(t *testing.T) {
+	blocked := filetest.Fifo(t, "blocked")
 	ctx, cancel := context.WithCancelCause(t.Context())
+	var output string
+	var runErr error
+	var finished sync.WaitGroup
+	finished.Go(func() {
+		output, runErr = goRun(ctx, "version", "-m", blocked)
+	})
+	writer, err := os.OpenFile(blocked, os.O_WRONLY, filetest.FileMode)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cancel(context.DeadlineExceeded)
-	output, runErr := goRun(ctx, "version")
+	finished.Wait()
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
 	got, err := classify(output, runErr)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, want context.DeadlineExceeded in the chain", err)

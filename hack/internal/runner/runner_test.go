@@ -3,9 +3,9 @@ package runner_test
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"sync"
 	"syscall"
 	"testing"
@@ -15,11 +15,12 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/gitx/gitxtest"
 	"github.com/DmytroLysenko1/faultline/hack/internal/runner"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
 )
 
 const (
-	commandTimeout = time.Minute
-	fifoMode       = 0o600
+	commandTimeout  = time.Minute
+	interruptedExit = 3
 )
 
 type args struct {
@@ -137,11 +138,8 @@ func TestTheTimeoutStopsTheProgram(t *testing.T) {
 	}
 }
 
-func TestACancelKillsAGrandchildThatHoldsTheOutputPipe(t *testing.T) {
-	started := filepath.Join(t.TempDir(), "started")
-	if err := syscall.Mkfifo(started, fifoMode); err != nil {
-		t.Fatal(err)
-	}
+func TestACancelKillsTheGrandchildrenOfTheProgram(t *testing.T) {
+	held := filetest.Fifo(t, "held")
 	ctx, cancel := context.WithCancelCause(t.Context())
 	shell := runner.Command{
 		Program: "sh",
@@ -150,18 +148,39 @@ func TestACancelKillsAGrandchildThatHoldsTheOutputPipe(t *testing.T) {
 	var err error
 	var finished sync.WaitGroup
 	finished.Go(func() {
-		_, err = shell.Output(ctx, "-c", `sleep 600 & echo up >"$0"; wait`, started)
+		_, err = shell.Output(ctx, "-c", `sleep 86400 >"$0" & wait`, held)
 	})
-	if _, readErr := os.ReadFile(started); readErr != nil {
-		t.Fatal(readErr)
+	reader, openErr := os.Open(held)
+	if openErr != nil {
+		t.Fatal(openErr)
 	}
 	cancel(context.DeadlineExceeded)
 	finished.Wait()
+	_, readErr := io.ReadAll(reader)
+	if closeErr := reader.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if readErr != nil {
+		t.Fatalf("read the grandchild's fifo to EOF: %v", readErr)
+	}
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, want context.DeadlineExceeded in the chain", err)
 	}
 	if _, exited := errors.AsType[*exec.ExitError](err); exited {
 		t.Fatalf("err = %v, want no *exec.ExitError in the chain of a run its deadline ended", err)
+	}
+}
+
+func TestInterruptibleEndsTheContextOnSigterm(t *testing.T) {
+	exit := runner.Interruptible(func(ctx context.Context, _ []string, _, _ io.Writer) int {
+		if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+		<-ctx.Done()
+		return interruptedExit
+	})
+	if exit != interruptedExit {
+		t.Fatalf("exit = %d, want %d", exit, interruptedExit)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/hack/internal/runner"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
 )
 
@@ -22,6 +23,12 @@ type Result struct {
 	Exit   int
 	Stdout string
 	Stderr string
+}
+
+func InContext(tb testing.TB, main runner.Main) Tool {
+	return func(arguments []string, stdout, stderr io.Writer) int {
+		return main(tb.Context(), arguments, stdout, stderr)
+	}
 }
 
 func Invoke(tool Tool, arguments []string) Result {

@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strings"
 	"syscall"
 	"time"
@@ -16,6 +18,14 @@ const (
 	argumentSeparator = " "
 	pipeGrace         = 5 * time.Second
 )
+
+type Main func(ctx context.Context, arguments []string, stdout, stderr io.Writer) int
+
+func Interruptible(run Main) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+}
 
 type Command struct {
 	Program string
@@ -50,7 +60,13 @@ func (c Command) run(ctx context.Context, arguments []string, stdout, stderr *by
 	command.Stdin = strings.NewReader(c.Input)
 	command.Stdout = stdout
 	command.Stderr = stderr
-	err := command.Run()
+	return failureOf(ctx, command.Run())
+}
+
+func failureOf(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
 	if ctx.Err() != nil {
 		return fmt.Errorf("%w: %s", context.Cause(ctx), err.Error())
 	}

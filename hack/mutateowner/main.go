@@ -10,6 +10,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/allowfile"
 	"github.com/DmytroLysenko1/faultline/hack/internal/report"
+	"github.com/DmytroLysenko1/faultline/hack/internal/runner"
 )
 
 var errUsage = errors.New("usage: mutateowner [-allow f] <package dir>")
@@ -20,10 +21,10 @@ type options struct {
 }
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(runner.Interruptible(run))
 }
 
-func run(arguments []string, stdout, stderr io.Writer) int {
+func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) int {
 	parsed, err := parse(arguments, stderr)
 	if err != nil {
 		return report.Usage(stderr, err)
@@ -32,7 +33,7 @@ func run(arguments []string, stdout, stderr io.Writer) int {
 		Name:  allowfile.MutateEquivalent,
 		Flags: parsed.allow,
 		Measure: func(allowfile.Entries) (allowfile.Measurement, error) {
-			found, err := judgePackage(context.Background(), parsed.dir)
+			found, err := judgePackage(ctx, parsed.dir)
 			return allowfile.Measurement{
 				Counts:  found.survived,
 				Failing: found.outside,

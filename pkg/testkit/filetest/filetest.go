@@ -79,6 +79,15 @@ func LinkAt(tb testing.TB, link, target string) {
 	}
 }
 
+func Fifo(tb testing.TB, name string) string {
+	tb.Helper()
+	path := filepath.Join(tb.TempDir(), name)
+	if err := syscall.Mkfifo(path, uint32(FileMode)); err != nil {
+		tb.Fatalf("mkfifo %s: %v", path, err)
+	}
+	return path
+}
+
 func Loop(tb testing.TB) string {
 	tb.Helper()
 	loop := filepath.Join(tb.TempDir(), loopName)

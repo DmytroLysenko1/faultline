@@ -1,19 +1,21 @@
 package main
 
 import (
+	"context"
 	"io"
 	"os"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/gitrange"
+	"github.com/DmytroLysenko1/faultline/hack/internal/runner"
 )
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(runner.Interruptible(run))
 }
 
-func run(arguments []string, stdout, stderr io.Writer) int {
+func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) int {
 	return gitrange.Tool{
 		Name:  "docsdrift",
 		Check: drift,
-	}.Run(arguments, stdout, stderr)
+	}.Run(ctx, arguments, stdout, stderr)
 }

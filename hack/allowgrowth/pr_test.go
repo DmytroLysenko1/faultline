@@ -96,13 +96,13 @@ func (r *repository) loosen(message string) string {
 }
 
 func (r *repository) judgePullRequest(base string) want {
-	judged := tooltest.Exited(run, "-pr", "-repo", r.dir, "-base", base, "-head", "HEAD")
+	judged := tooltest.Exited(tooltest.InContext(r.t, run), "-pr", "-repo", r.dir, "-base", base, "-head", "HEAD")
 	judged.Stdout = stated(judged.Stdout, anyCommit)
 	return judged
 }
 
 func (r *repository) judgeRange(base string) want {
-	judged := tooltest.Exited(run, "-repo", r.dir, "-base", base)
+	judged := tooltest.Exited(tooltest.InContext(r.t, run), "-repo", r.dir, "-base", base)
 	judged.Stdout = stated(judged.Stdout, anyCommit)
 	return judged
 }
@@ -282,7 +282,7 @@ func TestAnUndecidedChangeNamesTheLineToAppendAndTheCommitItPrecedes(t *testing.
 		"c.go": "package a\n\nvar z = 1 //nolint:lll\n",
 	})
 	r.commit("widen")
-	got := tooltest.Exited(run, "-repo", r.dir, "-base", base)
+	got := tooltest.Exited(tooltest.InContext(t, run), "-repo", r.dir, "-base", base)
 	assertWant(t, failing(
 		"change nolint a.go gosec - -> 1 needs a one-shot owner decision: "+
 			"append \"d14 nolint a.go gosec - 1\" to hack/owner-decisions in a commit before "+short(loosening)+"\n"+
@@ -342,7 +342,7 @@ func TestAnchorPrintsTheDecisionsCommitThePullRequestJudgeUses(t *testing.T) {
 	none.loosen("loosen")
 	assertWant(t, want{
 		Exit: 0,
-	}, tooltest.Exited(run, "-anchor", "-repo", none.dir, "-base", base))
+	}, tooltest.Exited(tooltest.InContext(t, run), "-anchor", "-repo", none.dir, "-base", base))
 
 	one := newRepository(t, true)
 	base = one.git("rev-parse", "HEAD")
@@ -352,7 +352,7 @@ func TestAnchorPrintsTheDecisionsCommitThePullRequestJudgeUses(t *testing.T) {
 	assertWant(t, want{
 		Exit:   0,
 		Stdout: decisions + "\n",
-	}, tooltest.Exited(run, "-anchor", "-repo", one.dir, "-base", base))
+	}, tooltest.Exited(tooltest.InContext(t, run), "-anchor", "-repo", one.dir, "-base", base))
 
 	twice := newRepository(t, true)
 	base = twice.git("rev-parse", "HEAD")
@@ -362,7 +362,7 @@ func TestAnchorPrintsTheDecisionsCommitThePullRequestJudgeUses(t *testing.T) {
 	})
 	twice.commit("decisions again")
 	assertWant(t, failing("2 commits touch hack/owner-decisions; exactly one decisions-only commit is allowed\n"),
-		tooltest.Exited(run, "-anchor", "-repo", twice.dir, "-base", base))
+		tooltest.Exited(tooltest.InContext(t, run), "-anchor", "-repo", twice.dir, "-base", base))
 }
 
 func TestADecisionsCommitOnAnOlderBaseAsksForARebaseInBothModes(t *testing.T) {
@@ -384,7 +384,7 @@ func TestADecisionsCommitOnAnOlderBaseAsksForARebaseInBothModes(t *testing.T) {
 	}
 	for _, base := range []string{tip, "HEAD^1"} {
 		for _, mode := range []string{"-pr", "-anchor"} {
-			got := tooltest.Invoke(run, []string{mode, "-repo", r.dir, "-base", base})
+			got := tooltest.Invoke(tooltest.InContext(t, run), []string{mode, "-repo", r.dir, "-base", base})
 			if diff := cmp.Diff(stale, got); diff != "" {
 				t.Errorf("%s -base %s mismatch (-want +got):\n%s", mode, base, diff)
 			}
