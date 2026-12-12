@@ -5,12 +5,14 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/DmytroLysenko1/faultline/hack/internal/placementmap"
+	"github.com/DmytroLysenko1/faultline/hack/internal/runner"
 )
 
 type sourceLine struct {
@@ -77,13 +79,14 @@ func patternHits(ctx context.Context, root, pattern string, sources []sourceLine
 }
 
 func grepHits(ctx context.Context, root, pattern string) ([]string, bool) {
-	ctx, cancel := context.WithTimeout(ctx, grepTimeout)
-	defer cancel()
-	search := exec.CommandContext(ctx, grepProgram, grepFlags, grepPatternFlag, grepStdin, grepRoot)
-	search.Dir = root
-	search.Stdin = strings.NewReader(pattern)
-	output, err := search.Output()
-	if err != nil || ctx.Err() != nil {
+	search := runner.Command{
+		Program: grepProgram,
+		Dir:     root,
+		Input:   pattern,
+		Timeout: grepTimeout,
+	}
+	output, err := search.Output(ctx, grepFlags, grepPatternFlag, grepStdin, grepRoot)
+	if err != nil {
 		return nil, false
 	}
 	return strings.Split(strings.TrimSuffix(string(output), lineBreak), lineBreak), true
@@ -96,5 +99,5 @@ func (s sourceLine) hitIn(hits []string) bool {
 }
 
 func (s sourceLine) hitPrefix() string {
-	return grepRoot + pathSlash + s.file + lineMark + strconv.Itoa(s.line) + lineMark
+	return grepRoot + placementmap.PathSlash + s.file + lineMark + strconv.Itoa(s.line) + lineMark
 }

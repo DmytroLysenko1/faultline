@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
-root=$(cd "$(dirname "$0")/.." && pwd)
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=hack/guard-lib.sh
+source "$here/guard-lib.sh"
+root=$(cd "$here/.." && pwd)
 scratch=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$scratch"' EXIT
 export GIT_AUTHOR_NAME=probe GIT_AUTHOR_EMAIL=probe@probe GIT_COMMITTER_NAME=probe GIT_COMMITTER_EMAIL=probe@probe
 mismatches=0
 
 mkdir "$scratch/repo"
-git -C "$root" archive HEAD | tar -x -C "$scratch/repo"
+guard_archive "$root" HEAD "$scratch/repo"
 (cd "$scratch/repo" && go build -o "$scratch/allowgrowth" ./hack/allowgrowth)
 git -C "$scratch/repo" init -q
 git -C "$scratch/repo" add -A

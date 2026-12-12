@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
-root=$(cd "$(dirname "$0")/.." && pwd)
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=hack/guard-lib.sh
+source "$here/guard-lib.sh"
+root=$(cd "$here/.." && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
@@ -28,7 +31,7 @@ if [ -z "$(missing_detectors "$scratch/Makefile")" ]; then
 fi
 
 mkdir "$scratch/broken"
-git -C "$root" archive HEAD | tar -x -C "$scratch/broken"
+guard_archive "$root" HEAD "$scratch/broken"
 cp "$root/Makefile" "$scratch/broken/Makefile"
 printf 'broken directive\n' >>"$scratch/broken/go.mod"
 for target in verify test test-race vuln; do

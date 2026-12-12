@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=hack/guard-lib.sh
+source "$here/guard-lib.sh"
 if [ "$#" -ne 3 ]; then
 	echo "usage: hack/nolint-golden.sh <golangci-lint binary> <pinned version> <corpus dir>" >&2
 	exit 2
@@ -18,7 +21,7 @@ cp "$corpus/corpus.go" "$corpus/golangci.yml" "$work/"
 printf 'module nolint\n\ngo 1.27\n' >"$work/go.mod"
 status=0
 (cd "$work" && "$linter" run --config golangci.yml --max-same-issues 0 --max-issues-per-linter 0 \
-	--output.text.print-issued-lines=false --output.text.colors=false --show-stats=false ./...) >"$work/golden" || status=$?
+	--output.text.print-issued-lines=false --output.text.colors=false --show-stats=false "$every_package") >"$work/golden" || status=$?
 if [ "$status" -gt 1 ]; then
 	echo "nolint-golden: $linter run exited $status, its own message is above" >&2
 	exit "$status"

@@ -49,8 +49,9 @@ buildEveryCommit() {
 		failed $? "git checkout of HEAD in the scratch clone"
 		return
 	}
-	(cd "$scratch/repo" && git rebase -q -x 'go build ./... && go vet ./...' "$base") ||
-		failed $? "git rebase -x 'go build ./... && go vet ./...' over the commits after $base"
+	buildEach="go build $every_package && go vet $every_package"
+	(cd "$scratch/repo" && git rebase -q -x "$buildEach" "$base") ||
+		failed $? "git rebase -x '$buildEach' over the commits after $base"
 }
 
 if fresh dup-sweep.out; then

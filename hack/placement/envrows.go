@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"go/ast"
 	"go/constant"
 	"go/token"
 	"go/types"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -16,8 +18,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/samber/lo"
+
 	"github.com/DmytroLysenko1/faultline/hack/internal/expr"
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
+	"github.com/DmytroLysenko1/faultline/hack/internal/report"
 	"github.com/DmytroLysenko1/faultline/hack/internal/symbols"
 	"github.com/DmytroLysenko1/faultline/pkg/envaccepted"
 )
@@ -377,4 +382,23 @@ func (s *envScan) accepted(relative string) ([]string, bool, error) {
 		return nil, false, fmt.Errorf("%s: %w", relative, err)
 	}
 	return names, true, nil
+}
+
+func binariesMode(ctx context.Context, parsed *options, stdout, stderr io.Writer) int {
+	return report.Run(stderr, stderr, func() (report.Verdict, error) {
+		files, err := load.PackageFiles(ctx, parsed.root)
+		if err != nil {
+			return report.Verdict{}, err
+		}
+		return report.Verdict{}, printLines(stdout, binaryDirs(files))
+	})
+}
+
+func binaryDirs(files map[string]string) []string {
+	dirs := lo.Uniq(lo.FilterMap(slices.Collect(maps.Keys(files)), func(name string, _ int) (string, bool) {
+		dir, inBinary := binaryDir(name)
+		return dir, inBinary && files[name] == mainPackage
+	}))
+	slices.Sort(dirs)
+	return dirs
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"path"
 	"regexp"
 	"slices"
@@ -52,6 +53,19 @@ func (p pullRequest) check() ([]string, error) {
 		return p.withoutAnchor(bootstrap)
 	}
 	return p.fromAnchor(search, bootstrap)
+}
+
+func printAnchor(stdout io.Writer, p pullRequest) ([]string, error) {
+	bootstrap, err := p.bootstrap()
+	if err != nil {
+		return nil, err
+	}
+	search, err := p.anchor(bootstrap)
+	if err != nil || len(search.findings) > 0 || len(search.touching) == 0 {
+		return search.findings, err
+	}
+	_, err = fmt.Fprintln(stdout, search.touching[0])
+	return nil, err
 }
 
 func (p pullRequest) fromAnchor(search anchorSearch, bootstrap bool) ([]string, error) {

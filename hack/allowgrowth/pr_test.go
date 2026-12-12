@@ -330,3 +330,32 @@ func TestOnlyACommitHashIsShortened(t *testing.T) {
 		})
 	}
 }
+
+func TestAnchorPrintsTheDecisionsCommitThePullRequestJudgeUses(t *testing.T) {
+	none := newRepository(t, true)
+	base := none.git("rev-parse", "HEAD")
+	none.loosen("loosen")
+	assertWant(t, want{
+		Exit: 0,
+	}, tooltest.Exited(run, "-anchor", "-repo", none.dir, "-base", base))
+
+	one := newRepository(t, true)
+	base = one.git("rev-parse", "HEAD")
+	one.loosen("before")
+	decisions := one.decide()
+	one.loosen("after")
+	assertWant(t, want{
+		Exit:   0,
+		Stdout: decisions + "\n",
+	}, tooltest.Exited(run, "-anchor", "-repo", one.dir, "-base", base))
+
+	twice := newRepository(t, true)
+	base = twice.git("rev-parse", "HEAD")
+	twice.decide()
+	twice.write(tree{
+		decisionsPath: gosecDecision + "D2 nolint b.go gosec - 1\n",
+	})
+	twice.commit("decisions again")
+	assertWant(t, failing("2 commits touch hack/owner-decisions; exactly one decisions-only commit is allowed\n"),
+		tooltest.Exited(run, "-anchor", "-repo", twice.dir, "-base", base))
+}

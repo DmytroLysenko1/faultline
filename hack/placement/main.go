@@ -25,7 +25,7 @@ const (
 )
 
 var (
-	errUsage = errors.New("usage: placement [-gen] [-checklist f] [-owners f] [-map f] [-golangci f] [-allow f] <root>")
+	errUsage = errors.New("usage: placement [-gen] [-binaries] [-checklist f] [-owners f] [-map f] [-golangci f] [-allow f] <root>")
 )
 
 type options struct {
@@ -37,6 +37,7 @@ type options struct {
 	mapName       string
 	generate      bool
 	printMap      bool
+	binaries      bool
 	root          string
 }
 
@@ -61,7 +62,13 @@ func (o *options) mode() mode {
 			return printMapName(stdout, stderr)
 		}
 	case o.ownersPath != "":
-		return ownersMode
+		return func(parsed *options, stdout, stderr io.Writer) int {
+			return ownersMode(context.Background(), parsed, stdout, stderr)
+		}
+	case o.binaries:
+		return func(parsed *options, stdout, stderr io.Writer) int {
+			return binariesMode(context.Background(), parsed, stdout, stderr)
+		}
 	case o.checklistPath != "":
 		return func(parsed *options, stdout, stderr io.Writer) int {
 			return checklistMode(context.Background(), parsed, stdout, stderr)
@@ -112,6 +119,7 @@ func (o *options) register(set *flag.FlagSet) {
 	set.StringVar(&o.checklistPath, "checklist", "", "checklist.out: check only the reviewer answers against the map")
 	set.StringVar(&o.ownersPath, "owners", "", "file of changed Go paths: print the owner packages they touch")
 	set.BoolVar(&o.printMap, "map-name", false, "print the default map path and exit")
+	set.BoolVar(&o.binaries, "binaries", false, "print the binary dirs under cmd/, one per line")
 }
 
 func (o *options) resolved(set *flag.FlagSet) (options, error) {

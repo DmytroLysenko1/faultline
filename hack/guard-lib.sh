@@ -1,5 +1,18 @@
 #!/usr/bin/env bash
 
+# shellcheck disable=SC2034
+every_package=./...
+test_suffix=_test.go
+
+guard_archive() {
+	local repo=$1 revision=$2 destination=$3
+	git -C "$repo" archive "$revision" | tar -x -C "$destination"
+}
+
+drop_test_files() {
+	grep -v -- "${test_suffix//./\\.}\$" || true
+}
+
 change_base() {
 	local wanted=$1 tool=$2
 	if git rev-parse --verify --quiet "${wanted}^{commit}" >/dev/null; then

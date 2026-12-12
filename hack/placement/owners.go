@@ -1,11 +1,12 @@
 package main
 
 import (
+	"context"
 	"fmt"
-	"go/build"
 	"go/parser"
 	"go/token"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -28,9 +29,9 @@ type ownerPackages struct {
 	missing  []string
 }
 
-func ownersMode(parsed *options, stdout, stderr io.Writer) int {
+func ownersMode(ctx context.Context, parsed *options, stdout, stderr io.Writer) int {
 	return report.Run(stderr, stderr, func() (report.Verdict, error) {
-		owners, err := readOwners(parsed)
+		owners, err := readOwners(ctx, parsed)
 		if err != nil {
 			return report.Verdict{}, err
 		}
@@ -40,7 +41,7 @@ func ownersMode(parsed *options, stdout, stderr io.Writer) int {
 	})
 }
 
-func readOwners(parsed *options) (ownerPackages, error) {
+func readOwners(ctx context.Context, parsed *options) (ownerPackages, error) {
 	mapped, err := placementmap.Read(parsed.mapPath)
 	if err != nil {
 		return ownerPackages{}, err
@@ -49,26 +50,62 @@ func readOwners(parsed *options) (ownerPackages, error) {
 	if err != nil {
 		return ownerPackages{}, err
 	}
-	packages, err := load.PackageDirs(parsed.root)
+	files, err := trackedPackageFiles(ctx, parsed.root)
 	if err != nil {
 		return ownerPackages{}, err
 	}
+	scanned := scannedFiles{
+		root:  parsed.root,
+		files: files,
+		dirs:  lo.SliceToMap(slices.Collect(maps.Keys(files)), dirOf),
+	}
 	changed := lo.Filter(strings.Fields(string(content)), func(name string, _ int) bool {
-		return packages[path.Dir(name)]
+		return scanned.dirs[path.Dir(name)]
 	})
-	return ownersOf(parsed.root, changed, mapped.Rows, parsed.mapName), nil
+	return scanned.ownersOf(changed, mapped.Rows, parsed.mapName), nil
+}
+
+func trackedPackageFiles(ctx context.Context, root string) (map[string]string, error) {
+	files, err := load.PackageFiles(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	ignored, err := load.IgnoredFiles(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	maps.DeleteFunc(files, func(name, _ string) bool {
+		return ignored[name]
+	})
+	return files, nil
 }
 
 func printOwners(stdout io.Writer, packages []string) error {
-	for _, each := range packages {
-		if _, err := fmt.Fprintln(stdout, packagePrefix+each); err != nil {
+	return printLines(stdout, lo.Map(packages, func(dir string, _ int) string {
+		return packagePrefix + dir
+	}))
+}
+
+func printLines(stdout io.Writer, lines []string) error {
+	for _, each := range lines {
+		if _, err := fmt.Fprintln(stdout, each); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func ownersOf(root string, files []string, rows map[string]*placementmap.Row, mapName string) ownerPackages {
+type scannedFiles struct {
+	root  string
+	files map[string]string
+	dirs  map[string]bool
+}
+
+func dirOf(name string) (string, bool) {
+	return path.Dir(name), true
+}
+
+func (s scannedFiles) ownersOf(files []string, rows map[string]*placementmap.Row, mapName string) ownerPackages {
 	dirs := changedDirs(files)
 	return ownerPackages{
 		packages: lo.Filter(dirs, func(dir string, _ int) bool {
@@ -77,25 +114,22 @@ func ownersOf(root string, files []string, rows map[string]*placementmap.Row, ma
 		}),
 		missing: lo.FilterMap(dirs, func(dir string, _ int) (string, bool) {
 			_, mapped := rows[dir]
-			return missingRow(dir, mapName), !mapped && slices.ContainsFunc(files, rowSource(root, dir))
+			return missingRow(dir, mapName), !mapped && slices.ContainsFunc(files, s.rowSource(dir))
 		}),
 	}
 }
 
-func rowSource(root, dir string) func(string) bool {
+func (s scannedFiles) rowSource(dir string) func(string) bool {
 	return func(name string) bool {
-		return path.Dir(name) == dir && placementmap.NeedsRow(name, outsideScan(root, name))
+		return path.Dir(name) == dir && placementmap.NeedsRow(name, s.outsideScan(name))
 	}
 }
 
-func outsideScan(root, name string) bool {
-	full := filepath.Join(root, name)
-	matched, err := build.Default.MatchFile(filepath.Dir(full), filepath.Base(full))
-	if err != nil {
-		return load.GeneratedPath(name)
-	}
-	if !matched {
-		return true
+func (s scannedFiles) outsideScan(name string) bool {
+	full := filepath.Join(s.root, name)
+	if _, scanned := s.files[name]; !scanned {
+		_, err := os.Lstat(full)
+		return err == nil || load.GeneratedPath(name)
 	}
 	file, err := parser.ParseFile(token.NewFileSet(), full, nil, parser.PackageClauseOnly|parser.ParseComments)
 	if err != nil {

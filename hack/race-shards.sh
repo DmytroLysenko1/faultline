@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=hack/guard-lib.sh
+source "$here/guard-lib.sh"
 
 profile="${1:?usage: race-shards.sh <coverage.out>}"
 : "${RACE_SHARDS:=./cmd/faultline:4}"
@@ -37,7 +40,7 @@ while IFS= read -r package; do
 	if [[ -z "$skip" ]]; then
 		rest+=("$package")
 	fi
-done < <(go list ./...)
+done < <(go list "$every_package")
 if [[ -n "$RACE_ONLY_SHARDS" ]]; then
 	rest=()
 fi

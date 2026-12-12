@@ -15,7 +15,7 @@ if [ "$#" -lt 3 ] && [ -n "$(git ls-tree -d "$base" hack/allowgrowth)" ]; then
 fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-git archive "$judge_ref" | tar -x -C "$work"
+guard_archive . "$judge_ref" "$work"
 (cd "$work" && go build -o "$work/allowgrowth.bin" ./hack/allowgrowth)
 echo "allowgrowth: judge built from $judge_ref"
 "$work/allowgrowth.bin" -pr -repo . -base "$base" -head "$head"

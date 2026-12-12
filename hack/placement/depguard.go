@@ -17,8 +17,8 @@ const (
 	modulePath   = "github.com/DmytroLysenko1/faultline/"
 	allFiles     = "$all"
 	notTestFiles = "!$test"
-	internalTree = placementmap.InternalRoot + pathSlash
-	sharedTree   = string(placementmap.LayerShared) + pathSlash
+	internalTree = placementmap.InternalRoot + placementmap.PathSlash
+	sharedTree   = string(placementmap.LayerShared) + placementmap.PathSlash
 )
 
 type golangciFile struct {
@@ -80,7 +80,7 @@ func (r depguardRule) guarded() []string {
 }
 
 func within(dir, parent string) bool {
-	return dir == parent || strings.HasPrefix(dir, parent+pathSlash)
+	return dir == parent || strings.HasPrefix(dir, parent+placementmap.PathSlash)
 }
 
 func (g harnessGuards) covers(dir string) bool {

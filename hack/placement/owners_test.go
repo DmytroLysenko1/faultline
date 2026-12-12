@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -132,10 +133,38 @@ func TestOwnersListsTheMappedOwnerPackagesOfTheChangedFiles(t *testing.T) {
 			},
 			want: ownersWant{},
 		},
+		{
+			name:    "a file built only on linux needs its row on every host",
+			mapText: "internal/domain/a layer=domain\n",
+			changed: "internal/domain/b/b_linux.go\n",
+			files: map[string]string{
+				"internal/domain/b/b_linux.go": "//go:build linux\n\npackage b\n",
+			},
+			want: ownersWant{
+				Exit:   1,
+				Stderr: "missing-row internal/domain/b layer=domain row-in=placement.map\n",
+			},
+		},
+		{
+			name:    "an ignored leftover in a deleted package is not a package",
+			mapText: "internal/domain/a layer=domain\n",
+			changed: "internal/domain/gone/gone.go\n",
+			deleted: []string{"internal/domain/gone/gone.go"},
+			files: map[string]string{
+				".gitignore":                   "left.go\n",
+				"internal/domain/gone/left.go": "package gone\n",
+			},
+			want: ownersWant{},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
+			initialise := exec.CommandContext(t.Context(), "git", "init", "-q")
+			initialise.Dir = root
+			if err := initialise.Run(); err != nil {
+				t.Fatal(err)
+			}
 			writeFile(t, filepath.Join(root, corpusMap), tt.mapText)
 			writeFile(t, filepath.Join(root, "go.mod"), "module owners\n")
 			for _, name := range strings.Fields(tt.changed) {
@@ -172,6 +201,36 @@ func TestMapNamePrintsTheMapTheShellScriptsRead(t *testing.T) {
 	}
 	want := ownersWant{
 		Stdout: "hack/placement.map\n",
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestBinariesListsTheMainPackagesOneLevelUnderCmd(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{
+		"go.mod":                  "module binaries\n",
+		"cmd/app/main.go":         "package main\n",
+		"cmd/app/main_test.go":    "package main\n",
+		"cmd/tool/main.go":        "package main\n",
+		"cmd/lib/lib.go":          "package lib\n",
+		"cmd/app/nested/main.go":  "package main\n",
+		"internal/runner/main.go": "package main\n",
+		"cmd/onlywin/main.go":     "//go:build windows\n\npackage main\n",
+	}
+	for name, content := range files {
+		writeFile(t, filepath.Join(root, name), content)
+	}
+	var stdout, stderr bytes.Buffer
+	exit := run([]string{"-binaries", root}, &stdout, &stderr)
+	got := ownersWant{
+		Exit:   exit,
+		Stdout: stdout.String(),
+		Stderr: stderr.String(),
+	}
+	want := ownersWant{
+		Stdout: "cmd/app\ncmd/tool\n",
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("mismatch (-want +got):\n%s", diff)

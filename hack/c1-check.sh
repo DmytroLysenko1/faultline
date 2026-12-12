@@ -9,7 +9,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 source "$here/guard-lib.sh"
 base=$(change_base "${1:-}" c1-check) || exit 2
 head=${2:-HEAD}
-anchor=$(git log --reverse --format=%H "$base..$head" -- hack/owner-decisions | head -n 1)
+anchor=$(run_tool allowgrowth -anchor -repo . -base "$base" -head "$head") || exit $?
 if [ -z "$anchor" ]; then
 	echo "c1-check: no commit in $base..$head touches hack/owner-decisions, no C1 baselines to check"
 	exit 0
@@ -24,7 +24,7 @@ while read -r tool; do
 	go build -o "$bin/$tool" "./hack/$tool"
 	tools+=("$tool")
 done <"$here/tools.list"
-git archive "$anchor" | tar -x -C "$tree"
+guard_archive . "$anchor" "$tree"
 status=0
 for tool in "${tools[@]}"; do
 	allow=$("$bin/$tool" -allow-name)

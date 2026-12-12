@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,13 +9,17 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"github.com/DmytroLysenko1/faultline/hack/internal/load"
+	"github.com/DmytroLysenko1/faultline/hack/internal/runner"
 )
 
 const (
 	goProgram      = "go"
+	goTimeout      = 10 * time.Minute
 	listTemplate   = "{{.ImportPath}}\t{{join .Deps \"\\t\"}}"
 	importTemplate = "{{.ImportPath}}"
-	allPackages    = "./..."
 	testMainSuffix = ".test"
 	variantMark    = " ["
 	depsSeparator  = "\t"
@@ -76,7 +79,7 @@ func judgePackage(ctx context.Context, dir string) (judged verdicts, err error) 
 }
 
 func newTarget(ctx context.Context, dir string) (target, error) {
-	importPath, err := goOutput(ctx, "list", "-f", importTemplate, "./"+filepath.Clean(dir))
+	importPath, err := goRun(ctx, "list", "-f", importTemplate, "./"+filepath.Clean(dir))
 	if err != nil {
 		return target{}, err
 	}
@@ -91,7 +94,7 @@ func newTarget(ctx context.Context, dir string) (target, error) {
 }
 
 func dependentsOf(ctx context.Context, importPath string) ([]string, error) {
-	listed, err := goOutput(ctx, "list", "-test", "-f", listTemplate, allPackages)
+	listed, err := goRun(ctx, "list", "-test", "-f", listTemplate, load.EveryPackage)
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +221,7 @@ func goTest(ctx context.Context, overlayPath string, packages []string) (outcome
 	if overlayPath != "" {
 		arguments = append(arguments, "-overlay="+overlayPath)
 	}
-	output, err := goCombined(ctx, append(arguments, packages...))
+	output, err := goRun(ctx, append(arguments, packages...)...)
 	return classify(output, err)
 }
 
@@ -235,20 +238,11 @@ func classify(output string, err error) (outcome, error) {
 	return failed, nil
 }
 
-func goCombined(ctx context.Context, arguments []string) (string, error) {
-	var output bytes.Buffer
-	command := exec.CommandContext(ctx, goProgram)
-	command.Args = append(command.Args, arguments...)
-	command.Stdout = &output
-	command.Stderr = &output
-	err := command.Run()
-	return output.String(), err
-}
-
-func goOutput(ctx context.Context, arguments ...string) (string, error) {
-	output, err := goCombined(ctx, arguments)
-	if err != nil {
-		return "", fmt.Errorf("go %s: %w: %s", strings.Join(arguments, " "), err, output)
+func goRun(ctx context.Context, arguments ...string) (string, error) {
+	goTool := runner.Command{
+		Program: goProgram,
+		Timeout: goTimeout,
 	}
-	return output, nil
+	output, err := goTool.Combined(ctx, arguments...)
+	return string(output), err
 }

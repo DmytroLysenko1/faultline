@@ -15,26 +15,34 @@ func main() {
 
 func run(arguments []string, stdout, stderr io.Writer) int {
 	prRange := false
+	anchorOnly := false
 	return gitrange.Tool{
 		Name: "allowgrowth",
 		Flags: func(set *flag.FlagSet) {
 			set.BoolVar(&prRange, "pr", false, "pull request range: find the decisions-only commit and judge around it")
+			set.BoolVar(&anchorOnly, "anchor", false, "print the decisions-only commit of the range the -pr judge uses")
 		},
 		Check: func(ctx context.Context, span gitrange.Range) ([]string, error) {
+			if anchorOnly {
+				return printAnchor(stdout, requestOf(ctx, span))
+			}
 			return judge(ctx, span, prRange)
 		},
 	}.Run(arguments, stdout, stderr)
 }
 
+func requestOf(ctx context.Context, span gitrange.Range) pullRequest {
+	return pullRequest{
+		repo: repositoryAt(ctx, span.Repo),
+		base: span.Base,
+		head: span.Head,
+	}
+}
+
 func judge(ctx context.Context, span gitrange.Range, prRange bool) ([]string, error) {
-	repo := repositoryAt(ctx, span.Repo)
+	request := requestOf(ctx, span)
 	if prRange {
-		request := pullRequest{
-			repo: repo,
-			base: span.Base,
-			head: span.Head,
-		}
 		return request.check()
 	}
-	return compare(repo.at(span.Base), repo.at(span.Head))
+	return compare(request.repo.at(span.Base), request.repo.at(span.Head))
 }

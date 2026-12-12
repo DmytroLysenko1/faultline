@@ -4,6 +4,9 @@ check=$(cd "$(dirname "$0")" && pwd)/required-tests.sh
 list=$("$check" --list)
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
+mkdir "$scratch/bin"
+(cd "$(dirname "$check")/.." && go build -o "$scratch/bin/placement" ./hack/placement) || exit 2
+export GUARD_BIN=$scratch/bin
 pinLine='cmd/app TestEveryEnvVariableReportsUnderItsOwnName cmd/app/env_test.go'
 edit() {
 	sed "$2" "$1" >"$1.edited" && mv "$1.edited" "$1"

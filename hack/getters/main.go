@@ -21,10 +21,6 @@ const (
 	kindShared getterKind = "locked-reference"
 )
 
-const (
-	defaultPattern = "./..."
-)
-
 var errUsage = errors.New("usage: getters [-allow f] <root> [patterns...]")
 
 type getter struct {
@@ -88,7 +84,7 @@ func patternsOf(positional []string) []string {
 	if len(positional) > 1 {
 		return positional[1:]
 	}
-	return []string{defaultPattern}
+	return []string{load.EveryPackage}
 }
 
 func check(parsed options) (map[string]int, error) {

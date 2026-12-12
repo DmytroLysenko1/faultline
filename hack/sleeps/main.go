@@ -50,7 +50,7 @@ func run(arguments []string, stdout, stderr io.Writer) int {
 		Measure: func(allowfile.Entries) (allowfile.Measurement, error) {
 			packages, err := load.Load(load.Options{
 				Root:     parsed.root,
-				Patterns: []string{"./..."},
+				Patterns: []string{load.EveryPackage},
 				Tests:    true,
 			})
 			if err != nil {

@@ -12,8 +12,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/hack/internal/report"
 )
 
-const defaultPattern = "./..."
-
 var errUsage = errors.New("usage: ruleowner [-allow f] <module dir> [patterns...]")
 
 type options struct {
@@ -73,7 +71,7 @@ func parse(arguments []string, stderr io.Writer) (options, error) {
 	if !allow.Named && set.NArg() < 1 {
 		return options{}, errUsage
 	}
-	patterns := []string{defaultPattern}
+	patterns := []string{load.EveryPackage}
 	if set.NArg() > 1 {
 		patterns = set.Args()[1:]
 	}

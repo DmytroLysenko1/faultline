@@ -1,6 +1,7 @@
 package load
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -17,6 +18,8 @@ import (
 	"strings"
 
 	"golang.org/x/tools/go/packages"
+
+	"github.com/DmytroLysenko1/faultline/hack/internal/gitx"
 )
 
 const loadMode = packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes |
@@ -33,6 +36,9 @@ const (
 	generatedDir = "gen"
 	protoSuffix  = ".pb.go"
 	EveryPackage = "./..."
+	nullByte     = "\x00"
+	targetOS     = "GOOS=linux"
+	targetArch   = "GOARCH=amd64"
 )
 
 var (
@@ -163,11 +169,8 @@ func Nothing(string, fs.DirEntry) bool {
 }
 
 func loadModule(options Options) ([]Package, error) {
-	config := &packages.Config{
-		Mode:  loadMode,
-		Dir:   options.Root,
-		Tests: options.Tests,
-	}
+	config := targetConfig(options.Root, loadMode)
+	config.Tests = options.Tests
 	loaded, err := packages.Load(config, options.Patterns...)
 	if err != nil {
 		return nil, fmt.Errorf("load %s: %w", options.Root, err)
@@ -283,22 +286,42 @@ func TestFile(name string) bool {
 	return strings.HasSuffix(name, testSuffix)
 }
 
-func PackageDirs(root string) (map[string]bool, error) {
+func PackageFiles(ctx context.Context, root string) (map[string]string, error) {
 	absolute, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
 	}
-	config := &packages.Config{
-		Mode: packages.NeedName | packages.NeedFiles,
-		Dir:  absolute,
-	}
+	config := targetConfig(absolute, packages.NeedName|packages.NeedFiles)
+	config.Context = ctx
 	listed, err := packages.Load(config, EveryPackage)
 	if err != nil {
 		return nil, fmt.Errorf("list packages in %s: %w", absolute, err)
 	}
-	dirs := map[string]bool{}
+	files := map[string]string{}
 	for _, pkg := range listed {
-		dirs[Relative(absolute, pkg.Dir)] = true
+		for _, name := range pkg.GoFiles {
+			files[Relative(absolute, name)] = pkg.Name
+		}
 	}
-	return dirs, nil
+	return files, nil
+}
+
+func targetConfig(root string, mode packages.LoadMode) *packages.Config {
+	return &packages.Config{
+		Mode: mode,
+		Dir:  root,
+		Env:  append(os.Environ(), targetOS, targetArch),
+	}
+}
+
+func IgnoredFiles(ctx context.Context, root string) (map[string]bool, error) {
+	output, err := gitx.Output(ctx, root, "", "ls-files", "-z", "--others", "--ignored", "--exclude-standard")
+	if err != nil {
+		return nil, err
+	}
+	ignored := map[string]bool{}
+	for name := range strings.SplitSeq(string(output), nullByte) {
+		ignored[name] = true
+	}
+	return ignored, nil
 }

@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=hack/guard-lib.sh
+source "$here/guard-lib.sh"
 list=hack/required-tests
 envTest=TestEveryEnvVariableReportsUnderItsOwnName
 rowsFile=envrows_test.go
@@ -39,13 +42,15 @@ if [ ! -f "$repo/$list" ]; then
 fi
 status=0
 binaries() {
-	(cd "$repo" && go list -f '{{if eq .Name "main"}}{{.Dir}}{{end}}' ./cmd/... | sed "s|^$PWD/||" | sort -u)
+	local absolute
+	absolute=$(cd "$repo" && pwd) || return 2
+	(cd "$here/.." && run_tool placement -binaries "$absolute")
 }
 envTested() {
 	awk -v test="$envTest" '$2 == test {print $1}' "$repo/$list" | sort -u
 }
 if ! mains=$(binaries); then
-	echo "go list ./cmd/... failed, its error is above"
+	echo "placement -binaries failed, its error is above"
 	exit 2
 fi
 while read -r pkg; do

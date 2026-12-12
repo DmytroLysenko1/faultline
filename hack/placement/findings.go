@@ -50,7 +50,6 @@ const (
 	onLayer         = "on layer"
 	mapMax          = "map max="
 	findingListMark = ","
-	pathSlash       = "/"
 	noSplitPlan     = "lines, no split-plan"
 	rowsWord        = "rows"
 )

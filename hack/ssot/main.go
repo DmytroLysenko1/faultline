@@ -18,8 +18,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/hack/internal/symbols"
 )
 
-const allPackages = "./..."
-
 var errUsage = errors.New("usage: ssot [-allow f] <root> [patterns...]")
 
 type source struct {
@@ -111,7 +109,7 @@ func patternsOf(positional []string) []string {
 	if len(positional) > 1 {
 		return positional[1:]
 	}
-	return []string{allPackages}
+	return []string{load.EveryPackage}
 }
 
 func helperLines(sources []source) []string {

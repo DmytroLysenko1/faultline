@@ -44,7 +44,7 @@ const (
 )
 
 const (
-	pathSlash = "/"
+	PathSlash = "/"
 )
 
 const (
@@ -112,7 +112,7 @@ type Map struct {
 }
 
 func LayerOf(dir string) Layer {
-	parts := strings.Split(dir, pathSlash)
+	parts := strings.Split(dir, PathSlash)
 	switch {
 	case load.Harness(dir):
 		return LayerHarness

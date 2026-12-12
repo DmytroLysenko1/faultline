@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=hack/guard-lib.sh
+source "$here/guard-lib.sh"
 
 units=(
 	internal/infrastructure/natsjs/natsunit
@@ -31,8 +34,7 @@ report() {
 }
 
 cmd_files() {
-	git ls-files -co --exclude-standard -- 'cmd/faultline/*.go' |
-		grep -v '_test\.go$'
+	git ls-files -co --exclude-standard -- 'cmd/faultline/*.go' | drop_test_files
 }
 
 scan_durations() {
@@ -66,7 +68,7 @@ for dir in "${units[@]}"; do
 	files=()
 	while IFS= read -r file; do
 		files+=("$file")
-	done < <(git ls-files -co --exclude-standard -- "$dir/*.go" | grep -v '_test\.go$')
+	done < <(git ls-files -co --exclude-standard -- "$dir/*.go" | drop_test_files)
 	[ "${#files[@]}" -gt 0 ] || continue
 	while IFS= read -r spawn; do
 		report "a goroutine outside the supervisor" "$spawn"
