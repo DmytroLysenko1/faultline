@@ -117,6 +117,7 @@ staleMerge "a stale docs pull request after a Makefile change on the base" 0 \
 merge=$(git -C "$scratch/repo" rev-parse HEAD)
 tip=$(git -C "$scratch/repo" rev-parse "$branch")
 git -C "$scratch/repo" checkout -q --detach "$tip~1"
+git -C "$scratch/repo" commit -q --allow-empty -m "a foreign base"
 git -C "$scratch/repo" merge -q --no-ff -m "a foreign merge" "$merge^2"
 foreign=$(git -C "$scratch/repo" rev-parse HEAD)
 git clone -q --bare "$scratch/repo" "$scratch/origin.git"
@@ -140,7 +141,7 @@ mergeRef "a pull request without a merge commit" 2 "fetch of refs/pull/8/merge f
 mergeRef "a merge commit of an older head" 2 "merges $(git -C "$scratch/repo" rev-parse "$merge^2"), not the head" 7 "$merge^1" true "$branch" "$tip"
 mergeRef "a merge ref without a second parent" 2 "refs/pull/10/merge is not a merge commit" 10 "$merge^2" null "$branch" "$tip"
 mergeRef "a merge commit onto a foreign first parent" 2 \
-	"merges onto $(git -C "$scratch/repo" rev-parse "$tip~1"), which is not on $branch at $tip (a retarget or a foreign merge); update the branch" \
+	"merges onto $(git -C "$scratch/repo" rev-parse "$foreign^1"), which is not on $branch at $tip (a retarget or a foreign merge); update the branch" \
 	9 "$merge^2" null "$branch" "$tip"
 mergeRef "a pull request retargeted to another branch" 2 \
 	"merges onto $tip, which is not on other at $(git -C "$scratch/repo" rev-parse "$tip~1") (a retarget or a foreign merge); update the branch" \
