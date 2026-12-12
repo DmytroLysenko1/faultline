@@ -6,6 +6,7 @@ import (
 	"go/types"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
+	"github.com/DmytroLysenko1/faultline/hack/internal/repopath"
 	"github.com/DmytroLysenko1/faultline/hack/internal/symbols"
 )
 
@@ -78,7 +79,7 @@ func testFuncs(packages []load.Package) map[*types.Func]testFunc {
 
 func addPackageFuncs(found map[*types.Func]testFunc, pkg *load.Package) {
 	for index, file := range pkg.Files {
-		if load.TestFile(pkg.Names[index]) {
+		if repopath.TestFile(pkg.Names[index]) {
 			addTestFuncs(found, pkg, file)
 		}
 	}

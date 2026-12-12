@@ -9,6 +9,7 @@ import (
 	"golang.org/x/tools/cover"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
+	"github.com/DmytroLysenko1/faultline/hack/internal/repopath"
 )
 
 const (
@@ -67,7 +68,7 @@ func spans(packages []load.Package) map[string]located {
 
 func addPackageSpans(found map[string]located, pkg *load.Package) {
 	for index, file := range pkg.Files {
-		if !load.TestFile(pkg.Names[index]) {
+		if !repopath.TestFile(pkg.Names[index]) {
 			addSpans(found, pkg, file, path.Join(pkg.Path, path.Base(pkg.Names[index])))
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
+	"github.com/DmytroLysenko1/faultline/hack/internal/repopath"
 )
 
 const (
@@ -31,7 +32,7 @@ const (
 func gettersIn(pkg *load.Package, uses []interfaceUse) []getter {
 	var found []getter
 	for index, file := range pkg.Files {
-		if load.TestFile(pkg.Names[index]) {
+		if repopath.TestFile(pkg.Names[index]) {
 			continue
 		}
 		found = append(found, fileGetters(pkg, pkg.Names[index], file, uses)...)

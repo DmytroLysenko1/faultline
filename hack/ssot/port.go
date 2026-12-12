@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/DmytroLysenko1/faultline/hack/internal/load"
+	"github.com/DmytroLysenko1/faultline/hack/internal/repopath"
 )
 
 const portRule = "port"
@@ -50,7 +50,7 @@ func borrowedPorts(sources []source, measured map[string]int) {
 	}
 	users := portUsers{}
 	for _, src := range sources {
-		if !load.Harness(path.Dir(src.name)) {
+		if !repopath.Harness(path.Dir(src.name)) {
 			users.collect(src, scan)
 		}
 	}
@@ -72,7 +72,7 @@ func indexPorts(sources []source) portIndex {
 		concrete:   packageInterfaces{},
 	}
 	for _, src := range sources {
-		if !load.Harness(path.Dir(src.name)) {
+		if !repopath.Harness(path.Dir(src.name)) {
 			index.add(src)
 		}
 	}

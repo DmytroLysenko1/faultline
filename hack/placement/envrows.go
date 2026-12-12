@@ -16,12 +16,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/expr"
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
+	"github.com/DmytroLysenko1/faultline/hack/internal/repopath"
 	"github.com/DmytroLysenko1/faultline/hack/internal/report"
 	"github.com/DmytroLysenko1/faultline/hack/internal/symbols"
 	"github.com/DmytroLysenko1/faultline/pkg/envaccepted"
@@ -110,7 +110,7 @@ func (s *envScan) addFile(pkg *load.Package, sources *sourceFiles, name string, 
 	table, ok := s.binaryOf(name)
 	switch {
 	case !ok:
-	case load.TestFile(name):
+	case repopath.TestFile(name):
 		s.addTestFile(table, pkg.Info, file)
 	case file.Name.Name == mainPackage:
 		sources.files = append(sources.files, file)
@@ -119,12 +119,12 @@ func (s *envScan) addFile(pkg *load.Package, sources *sourceFiles, name string, 
 }
 
 func binaryDir(name string) (string, bool) {
-	rest, inCmd := strings.CutPrefix(filepath.ToSlash(name), cmdDir)
+	rest, inCmd := repopath.CutCmd(name)
 	binary := path.Dir(rest)
 	if !inCmd || binary == currentDir || path.Dir(binary) != currentDir {
 		return "", false
 	}
-	return cmdDir + binary, true
+	return path.Join(repopath.CmdDir, binary), true
 }
 
 func (s *envScan) binaryOf(name string) (*binaryTable, bool) {

@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/DmytroLysenko1/faultline/hack/internal/load"
+	"github.com/DmytroLysenko1/faultline/hack/internal/repopath"
 )
 
 const (
@@ -113,11 +113,11 @@ func fileMatcher(text string) func(name string) bool {
 			return true
 		}
 	case testFiles:
-		return load.TestFile
+		return repopath.TestFile
 	}
 	glob := globExpression(text)
 	return func(name string) bool {
-		return glob.MatchString(load.PathSlash + name)
+		return glob.MatchString(repopath.Slash + name)
 	}
 }
 
@@ -131,12 +131,12 @@ func globExpression(text string) *regexp.Regexp {
 }
 
 func (s depguardScope) live(pkg string) bool {
-	relative, inModule := strings.CutPrefix(pkg+load.PathSlash, s.module+load.PathSlash)
+	relative, inModule := strings.CutPrefix(pkg+repopath.Slash, s.module+repopath.Slash)
 	if !inModule {
 		return true
 	}
 	return slices.ContainsFunc(s.files, func(name string) bool {
-		return strings.HasPrefix(path.Dir(name)+load.PathSlash, relative)
+		return strings.HasPrefix(path.Dir(name)+repopath.Slash, relative)
 	})
 }
 

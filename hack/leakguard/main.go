@@ -14,6 +14,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/allowfile"
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
+	"github.com/DmytroLysenko1/faultline/hack/internal/repopath"
 	"github.com/DmytroLysenko1/faultline/hack/internal/report"
 	"github.com/DmytroLysenko1/faultline/hack/internal/symbols"
 )
@@ -115,7 +116,7 @@ func scanPackage(pkg *load.Package, directories map[string]*directory) {
 	for index, file := range pkg.Files {
 		name := pkg.Names[index]
 		current := directoryOf(directories, path.Dir(name))
-		if load.TestFile(name) {
+		if repopath.TestFile(name) {
 			current.guarded = current.guarded || verifiesMain(pkg.Info, file)
 			continue
 		}

@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/DmytroLysenko1/faultline/hack/internal/repopath"
 )
 
 const (
@@ -67,5 +69,5 @@ func (m makeInputs) addNamed(content string, tracked map[string]bool) {
 }
 
 func (m makeInputs) covers(name string) bool {
-	return m[name] && !inHack(name)
+	return m[name] && !repopath.InHack(name)
 }

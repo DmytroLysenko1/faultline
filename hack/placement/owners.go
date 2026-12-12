@@ -18,6 +18,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/hack/internal/gitx"
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
 	"github.com/DmytroLysenko1/faultline/hack/internal/placementmap"
+	"github.com/DmytroLysenko1/faultline/hack/internal/repopath"
 	"github.com/DmytroLysenko1/faultline/hack/internal/report"
 )
 
@@ -143,11 +144,11 @@ func (s scannedFiles) outsideScan(name string) bool {
 	full := filepath.Join(s.root, name)
 	if _, scanned := s.files[name]; !scanned {
 		_, err := os.Lstat(full)
-		return err == nil || load.GeneratedPath(name)
+		return err == nil || repopath.GeneratedPath(name)
 	}
 	file, err := parser.ParseFile(token.NewFileSet(), full, nil, parser.PackageClauseOnly|parser.ParseComments)
 	if err != nil {
-		return load.GeneratedPath(name)
+		return repopath.GeneratedPath(name)
 	}
 	return load.Generated(name, file)
 }

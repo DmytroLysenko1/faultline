@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/DmytroLysenko1/faultline/hack/internal/repopath"
+
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
 	"github.com/DmytroLysenko1/faultline/hack/internal/placementmap"
 	"github.com/DmytroLysenko1/faultline/hack/internal/symbols"
@@ -21,8 +23,6 @@ const (
 	lineMark    = ":"
 	literalMark = "\t"
 	nolintMark  = "nolint"
-	cmdDir      = "cmd/"
-	hackDir     = "hack/"
 )
 
 type packageInfo struct {
@@ -252,11 +252,11 @@ func (p primitives) deriveIdent(info *types.Info, identifier *ast.Ident, note co
 }
 
 func (t *tree) collectEnv(fset *token.FileSet, relative string, file *ast.File) {
-	if strings.HasPrefix(relative, cmdDir) {
+	if repopath.InCmd(relative) {
 		t.collectEnvNames(file)
 		return
 	}
-	if strings.HasPrefix(relative, hackDir) {
+	if repopath.InHack(relative) {
 		return
 	}
 	t.collectLiterals(fset, relative, file)

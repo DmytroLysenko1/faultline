@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
+	"github.com/DmytroLysenko1/faultline/hack/internal/repopath"
 )
 
 type mutant struct {
@@ -70,7 +71,7 @@ func mutableFiles(dir string, entries []os.DirEntry) []string {
 
 func mutable(entry os.DirEntry) bool {
 	name := entry.Name()
-	return !entry.IsDir() && load.GoFile(name) && !load.TestFile(name)
+	return !entry.IsDir() && repopath.GoFile(name) && !repopath.TestFile(name)
 }
 
 func mutantsInFile(path string) ([]mutant, error) {

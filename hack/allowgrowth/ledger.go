@@ -11,6 +11,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/hack/internal/allowfile"
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
 	"github.com/DmytroLysenko1/faultline/hack/internal/placementmap"
+	"github.com/DmytroLysenko1/faultline/hack/internal/repopath"
 )
 
 type family string
@@ -34,10 +35,8 @@ const (
 	requiredPath  = "hack/required-tests"
 	durationsPath = "hack/test-durations.txt"
 	goModPath     = "go.mod"
-	hackPrefix    = "hack/"
 	githubDir     = ".github/"
 	allowSuffix   = ".allow"
-	cmdPrefix     = "cmd/"
 	hashLength    = 12
 	sourceAt      = 1
 	spaceEscape   = `\x20`
@@ -209,12 +208,8 @@ func equals(wanted string) func(string) bool {
 	}
 }
 
-func inHack(name string) bool {
-	return strings.HasPrefix(name, hackPrefix)
-}
-
 func isAllowFile(name string) bool {
-	return inHack(name) && strings.HasSuffix(name, allowSuffix) && !load.InTestdata(name)
+	return repopath.InHack(name) && strings.HasSuffix(name, allowSuffix) && !repopath.InTestdata(name)
 }
 
 func isGithubFile(name string) bool {
@@ -222,15 +217,15 @@ func isGithubFile(name string) bool {
 }
 
 func isToolFile(name string) bool {
-	return inHack(name) && (load.InTestdata(name) || !load.TestFile(name))
+	return repopath.InHack(name) && (repopath.InTestdata(name) || !repopath.TestFile(name))
 }
 
 func isToolTest(name string) bool {
-	return inHack(name) && load.TestFile(name) && !load.InTestdata(name)
+	return repopath.InHack(name) && repopath.TestFile(name) && !repopath.InTestdata(name)
 }
 
 func isGoFile(name string) bool {
-	return load.GoFile(name) && !load.InTestdata(name)
+	return repopath.GoFile(name) && !repopath.InTestdata(name)
 }
 
 func (b *builder) read(name string) ([]byte, error) {

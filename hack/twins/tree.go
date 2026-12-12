@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
+	"github.com/DmytroLysenko1/faultline/hack/internal/repopath"
 	"github.com/DmytroLysenko1/faultline/hack/internal/symbols"
 )
 
@@ -30,7 +31,7 @@ type parsedFile struct {
 }
 
 func generatedCode(relative string, entry fs.DirEntry) bool {
-	return load.GeneratedPath(relative)
+	return repopath.GeneratedPath(relative)
 }
 
 func parseTree(fset *token.FileSet, root string) ([]parsedFile, error) {

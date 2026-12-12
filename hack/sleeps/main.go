@@ -14,6 +14,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/allowfile"
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
+	"github.com/DmytroLysenko1/faultline/hack/internal/repopath"
 	"github.com/DmytroLysenko1/faultline/hack/internal/report"
 	"github.com/DmytroLysenko1/faultline/hack/internal/symbols"
 )
@@ -82,7 +83,7 @@ func parse(arguments []string, stderr io.Writer) (options, error) {
 }
 
 func inScope(relative string) bool {
-	return load.TestFile(relative) || load.Harness(path.Dir(relative))
+	return repopath.TestFile(relative) || repopath.Harness(path.Dir(relative))
 }
 
 func measure(packages []load.Package, bubbles bool) map[string]int {

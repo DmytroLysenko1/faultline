@@ -9,6 +9,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/expr"
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
+	"github.com/DmytroLysenko1/faultline/hack/internal/repopath"
 )
 
 type sourcedUses struct {
@@ -34,14 +35,14 @@ func (s *sourcedUses) add(pkg *load.Package) {
 	for index, file := range pkg.Files {
 		found := interfaceUses(pkg.Info, file)
 		s.All = append(s.All, found...)
-		if !load.TestFile(pkg.Names[index]) {
+		if !repopath.TestFile(pkg.Names[index]) {
 			s.Production = append(s.Production, found...)
 		}
 	}
 }
 
 func (s *sourcedUses) of(pkg *load.Package) []interfaceUse {
-	if len(pkg.Names) > 0 && load.Harness(path.Dir(pkg.Names[0])) {
+	if len(pkg.Names) > 0 && repopath.Harness(path.Dir(pkg.Names[0])) {
 		return s.All
 	}
 	return s.Production

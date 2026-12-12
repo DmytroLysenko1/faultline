@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/allowfile"
-	"github.com/DmytroLysenko1/faultline/hack/internal/load"
+	"github.com/DmytroLysenko1/faultline/hack/internal/repopath"
 )
 
 type Layer string
@@ -112,9 +112,9 @@ type Map struct {
 }
 
 func LayerOf(dir string) Layer {
-	parts := strings.Split(dir, load.PathSlash)
+	parts := strings.Split(dir, repopath.Slash)
 	switch {
-	case load.Harness(dir):
+	case repopath.Harness(dir):
 		return LayerHarness
 	case parts[0] == InternalRoot && len(parts) > 1:
 		return knownLayer(parts[1], internalLayers())
@@ -123,7 +123,7 @@ func LayerOf(dir string) Layer {
 }
 
 func NeedsRow(name string, generated bool) bool {
-	return !load.TestFile(name) && !generated
+	return !repopath.TestFile(name) && !generated
 }
 
 func topLayers() []Layer {

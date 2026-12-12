@@ -7,7 +7,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/DmytroLysenko1/faultline/hack/internal/load"
+	"github.com/DmytroLysenko1/faultline/hack/internal/repopath"
 	"github.com/DmytroLysenko1/faultline/hack/internal/runner"
 )
 
@@ -49,7 +49,7 @@ func TestTheShellTestdataFilterKeepsWhatTheJudgeKeeps(t *testing.T) {
 	kept := bash(t, strings.Join(names, "\n")+"\n", "-c", `source "$0" && drop_testdata`, guardLibrary)
 	var want []string
 	for _, name := range names {
-		if !load.InTestdata(name) {
+		if !repopath.InTestdata(name) {
 			want = append(want, name)
 		}
 	}

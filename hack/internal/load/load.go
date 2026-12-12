@@ -12,29 +12,21 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/packages"
+
+	"github.com/DmytroLysenko1/faultline/hack/internal/repopath"
 )
 
 const loadMode = packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes |
 	packages.NeedTypesInfo | packages.NeedImports | packages.NeedDeps
 
-const PathSlash = "/"
-
 const (
-	goSuffix     = ".go"
-	testSuffix   = "_test.go"
 	moduleFile   = "go.mod"
 	modulePrefix = "module "
-	testdataDir  = "testdata"
-	harnessRoot  = "test"
-	harnessMark  = "test"
-	generatedDir = "gen"
-	protoSuffix  = ".pb.go"
 	EveryPackage = "./..."
 	targetOS     = "GOOS=linux"
 	targetArch   = "GOARCH=amd64"
@@ -140,7 +132,7 @@ func (w *goFileWalk) visit(path string, entry fs.DirEntry, err error) error {
 }
 
 func (w *goFileWalk) enter(path, relative string, entry fs.DirEntry) error {
-	hidden := InTestdata(relative) || strings.HasPrefix(entry.Name(), ".")
+	hidden := repopath.InTestdata(relative) || strings.HasPrefix(entry.Name(), ".")
 	if path != w.root && (hidden || w.skip(relative, entry)) {
 		return filepath.SkipDir
 	}
@@ -148,23 +140,14 @@ func (w *goFileWalk) enter(path, relative string, entry fs.DirEntry) error {
 }
 
 func (w *goFileWalk) wanted(path, relative string, entry fs.DirEntry) bool {
-	if !GoFile(path) || w.skip(relative, entry) {
+	if !repopath.GoFile(path) || w.skip(relative, entry) {
 		return false
 	}
-	return w.tests || !TestFile(path)
-}
-
-func InTestdata(relative string) bool {
-	return slices.Contains(strings.Split(filepath.ToSlash(relative), PathSlash), testdataDir)
-}
-
-func GeneratedPath(relative string) bool {
-	segments := strings.Split(filepath.ToSlash(relative), PathSlash)
-	return slices.Contains(segments, generatedDir) || strings.HasSuffix(relative, protoSuffix)
+	return w.tests || !repopath.TestFile(path)
 }
 
 func Generated(relative string, file *ast.File) bool {
-	return GeneratedPath(relative) || ast.IsGenerated(file)
+	return repopath.GeneratedPath(relative) || ast.IsGenerated(file)
 }
 
 func Nothing(string, fs.DirEntry) bool {
@@ -212,7 +195,7 @@ func convert(root string, pkg *packages.Package, seen map[string]bool) (Package,
 
 func (p *Package) adopt(root string, file *ast.File, seen map[string]bool) {
 	name := Relative(root, p.Fset.File(file.Pos()).Name())
-	if seen[name] || !GoFile(name) {
+	if seen[name] || !repopath.GoFile(name) {
 		return
 	}
 	seen[name] = true
@@ -276,21 +259,6 @@ func checkDir(fset *token.FileSet, root, dir string, paths []string) (Package, e
 
 func Absolute(root string) (string, error) {
 	return filepath.Abs(root)
-}
-
-func Harness(dir string) bool {
-	if dir == harnessRoot || strings.HasPrefix(dir, harnessRoot+PathSlash) {
-		return true
-	}
-	return strings.HasSuffix(path.Base(dir), harnessMark)
-}
-
-func GoFile(name string) bool {
-	return strings.HasSuffix(name, goSuffix)
-}
-
-func TestFile(name string) bool {
-	return strings.HasSuffix(name, testSuffix)
 }
 
 func PackageFiles(ctx context.Context, root string) (map[string]string, error) {

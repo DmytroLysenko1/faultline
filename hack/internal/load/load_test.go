@@ -365,57 +365,6 @@ func TestRelative(t *testing.T) {
 	}
 }
 
-func TestHarness(t *testing.T) {
-	tests := []struct {
-		name string
-		dir  string
-		want bool
-	}{
-		{
-			name: "the test root",
-			dir:  "test",
-			want: true,
-		},
-		{
-			name: "below the test root",
-			dir:  "test/e2e/x",
-			want: true,
-		},
-		{
-			name: "a dir whose name ends with test",
-			dir:  "pkg/envtest",
-			want: true,
-		},
-		{
-			name: "a dir named test deeper",
-			dir:  "pkg/test",
-			want: true,
-		},
-		{
-			name: "a production dir",
-			dir:  "internal/app",
-			want: false,
-		},
-		{
-			name: "a dir only starting with test",
-			dir:  "testing/app",
-			want: false,
-		},
-		{
-			name: "a dir with test inside the name",
-			dir:  "pkg/testkit",
-			want: false,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := Harness(tt.dir); got != tt.want {
-				t.Errorf("Harness(%q) = %v, want %v", tt.dir, got, tt.want)
-			}
-		})
-	}
-}
-
 func TestNothingSkipsNothing(t *testing.T) {
 	if Nothing("anything", nil) {
 		t.Error("Nothing skipped")

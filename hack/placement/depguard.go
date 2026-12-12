@@ -10,16 +10,16 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/DmytroLysenko1/faultline/hack/internal/load"
 	"github.com/DmytroLysenko1/faultline/hack/internal/placementmap"
+	"github.com/DmytroLysenko1/faultline/hack/internal/repopath"
 )
 
 const (
 	modulePath   = "github.com/DmytroLysenko1/faultline/"
 	allFiles     = "$all"
 	notTestFiles = "!$test"
-	internalTree = placementmap.InternalRoot + load.PathSlash
-	sharedTree   = string(placementmap.LayerShared) + load.PathSlash
+	internalTree = placementmap.InternalRoot + repopath.Slash
+	sharedTree   = string(placementmap.LayerShared) + repopath.Slash
 )
 
 type golangciFile struct {
@@ -81,7 +81,7 @@ func (r depguardRule) guarded() []string {
 }
 
 func within(dir, parent string) bool {
-	return dir == parent || strings.HasPrefix(dir, parent+load.PathSlash)
+	return dir == parent || strings.HasPrefix(dir, parent+repopath.Slash)
 }
 
 func (g harnessGuards) covers(dir string) bool {

@@ -11,11 +11,11 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/expr"
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
+	"github.com/DmytroLysenko1/faultline/hack/internal/repopath"
 	"github.com/DmytroLysenko1/faultline/hack/internal/symbols"
 )
 
 const (
-	cmdPrefix         = "cmd/"
 	pkgPrefix         = "pkg/"
 	placeSeparator    = ":"
 	ruleNameText      = `^(Validate|Valid|Check|Verify|Require|Ensure)([A-Z_]|$)`
@@ -75,7 +75,7 @@ func (r *recorder) findings() map[string]int {
 
 func (r *recorder) addFindings(counts map[string]int, function *types.Func, seen *ruleUse) {
 	name := symbolName(function)
-	owner := strings.TrimPrefix(function.Pkg().Path(), r.module+load.PathSlash)
+	owner := strings.TrimPrefix(function.Pkg().Path(), r.module+repopath.Slash)
 	if len(seen.fromCmd) > 0 {
 		counts[fmt.Sprintf(findingFormat, cmdCallsRule, name, owner)] = len(seen.fromCmd)
 	}
@@ -123,7 +123,7 @@ func isEmpty(part string) bool {
 func (r *recorder) record(pkg *load.Package) {
 	for index, file := range pkg.Files {
 		name := pkg.Names[index]
-		if !load.TestFile(name) {
+		if !repopath.TestFile(name) {
 			r.recordFile(sourceFile{
 				pkg:  pkg,
 				name: name,
@@ -150,7 +150,7 @@ func (r *recorder) note(source sourceFile, identifier *ast.Ident, delegated dele
 	if !ok {
 		return
 	}
-	fromCmd := strings.HasPrefix(source.name, cmdPrefix)
+	fromCmd := repopath.InCmd(source.name)
 	inside := function.Pkg().Path() == source.pkg.Path
 	if delegated[identifier] && !fromCmd && !inside {
 		return
@@ -176,7 +176,7 @@ func (r *recorder) ruleSymbol(info *types.Info, identifier *ast.Ident) (*types.F
 
 func (r *recorder) ruleName(function *types.Func) bool {
 	return function.Pkg() != nil && function.Exported() && r.rule.MatchString(function.Name()) &&
-		strings.HasPrefix(function.Pkg().Path(), r.module+load.PathSlash)
+		strings.HasPrefix(function.Pkg().Path(), r.module+repopath.Slash)
 }
 
 func ruleShape(signature *types.Signature) bool {

@@ -11,19 +11,16 @@ import (
 	"io/fs"
 	"os"
 	"slices"
-	"strings"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/allowfile"
 	"github.com/DmytroLysenko1/faultline/hack/internal/expr"
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
+	"github.com/DmytroLysenko1/faultline/hack/internal/repopath"
 	"github.com/DmytroLysenko1/faultline/hack/internal/report"
 	"github.com/DmytroLysenko1/faultline/hack/internal/symbols"
 )
 
-const (
-	cmdDir    = "cmd"
-	cmdPrefix = "cmd/"
-)
+const ()
 
 var (
 	errUsage  = errors.New("usage: cmdbranch [-allow f] <root>")
@@ -127,12 +124,12 @@ func unloadedCmdFiles(files []string, loaded []load.Package) []string {
 		}
 	}
 	return slices.DeleteFunc(files, func(name string) bool {
-		return seen[name] || !strings.HasPrefix(name, cmdPrefix)
+		return seen[name] || !repopath.InCmd(name)
 	})
 }
 
 func outsideCmd(relative string, entry fs.DirEntry) bool {
-	return entry.IsDir() && relative != cmdDir && !strings.HasPrefix(relative, cmdPrefix)
+	return entry.IsDir() && relative != repopath.CmdDir && !repopath.InCmd(relative)
 }
 
 func measure(packages []load.Package) (map[string]int, int) {
@@ -148,7 +145,7 @@ func measurePackage(pkg *load.Package, counts map[string]int) int {
 	scanned := 0
 	for index, file := range pkg.Files {
 		name := pkg.Names[index]
-		if !strings.HasPrefix(name, cmdPrefix) || load.TestFile(name) {
+		if !repopath.InCmd(name) || repopath.TestFile(name) {
 			continue
 		}
 		scanned++
