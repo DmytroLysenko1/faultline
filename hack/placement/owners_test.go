@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -10,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+
+	"github.com/DmytroLysenko1/faultline/hack/internal/gitx/gitxtest"
 )
 
 type ownersWant struct {
@@ -159,12 +160,7 @@ func TestOwnersListsTheMappedOwnerPackagesOfTheChangedFiles(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			root := t.TempDir()
-			initialise := exec.CommandContext(t.Context(), "git", "init", "-q")
-			initialise.Dir = root
-			if err := initialise.Run(); err != nil {
-				t.Fatal(err)
-			}
+			root := gitxtest.Init(t)
 			writeFile(t, filepath.Join(root, corpusMap), tt.mapText)
 			writeFile(t, filepath.Join(root, "go.mod"), "module owners\n")
 			for _, name := range strings.Fields(tt.changed) {

@@ -170,6 +170,8 @@ linters:
               desc: running a guard tool against a corpus is for tests only
             - pkg: github.com/DmytroLysenko1/faultline/hack/internal/load/loadtest
               desc: loading a corpus package is for tests only
+            - pkg: github.com/DmytroLysenko1/faultline/hack/internal/gitx/gitxtest
+              desc: a scratch git repository is for tests only
         routerulestest-in-tests:
           files:
             - $all

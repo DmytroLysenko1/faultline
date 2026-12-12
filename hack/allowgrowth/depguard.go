@@ -8,19 +8,19 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/DmytroLysenko1/faultline/hack/internal/gitx"
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
 )
 
 const (
-	depguardPath  = "linters.settings.depguard.rules"
-	depguardDeny  = "depguard.deny[]"
-	allFiles      = "$all"
-	testFiles     = "$test"
-	negation      = "!"
-	anyDepth      = "**"
-	anyName       = "*"
-	anyCharacter  = "?"
-	rootSeparator = "/"
+	depguardPath = "linters.settings.depguard.rules"
+	depguardDeny = "depguard.deny[]"
+	allFiles     = "$all"
+	testFiles    = "$test"
+	negation     = "!"
+	anyDepth     = "**"
+	anyName      = "*"
+	anyCharacter = "?"
 )
 
 type denyRule struct {
@@ -118,7 +118,7 @@ func fileMatcher(text string) func(name string) bool {
 	}
 	glob := globExpression(text)
 	return func(name string) bool {
-		return glob.MatchString(rootSeparator + name)
+		return glob.MatchString(gitx.PathSlash + name)
 	}
 }
 
@@ -132,12 +132,12 @@ func globExpression(text string) *regexp.Regexp {
 }
 
 func (s depguardScope) live(pkg string) bool {
-	relative, inModule := strings.CutPrefix(pkg+pathSeparator, s.module+pathSeparator)
+	relative, inModule := strings.CutPrefix(pkg+gitx.PathSlash, s.module+gitx.PathSlash)
 	if !inModule {
 		return true
 	}
 	return slices.ContainsFunc(s.files, func(name string) bool {
-		return strings.HasPrefix(path.Dir(name)+pathSeparator, relative)
+		return strings.HasPrefix(path.Dir(name)+gitx.PathSlash, relative)
 	})
 }
 

@@ -25,7 +25,7 @@ profile() {
 }
 status=0
 for side in base head; do
-	cp "$bench"/*_test.go "$work/$side/$pkg/"
+	cp "$bench"/*"$test_suffix" "$work/$side/$pkg/"
 	if ! profile "$side" "$small" || ! profile "$side" "$large"; then
 		echo "$side benchmark failed"
 		exit 2

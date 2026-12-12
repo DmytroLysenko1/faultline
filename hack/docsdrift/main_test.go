@@ -8,6 +8,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/gitx"
+	"github.com/DmytroLysenko1/faultline/hack/internal/gitx/gitxtest"
 	"github.com/DmytroLysenko1/faultline/hack/internal/tooltest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
 )
@@ -60,8 +61,7 @@ func commitAll(t *testing.T, repo, message string) {
 
 func repositoryWith(t *testing.T, head change) string {
 	t.Helper()
-	repo := t.TempDir()
-	gitIn(t, repo, "init", "-q")
+	repo := gitxtest.Init(t)
 	writeFiles(t, repo, files{
 		sourceA:   goSource,
 		sourceOld: goSource,

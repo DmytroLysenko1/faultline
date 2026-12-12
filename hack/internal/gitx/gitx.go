@@ -7,6 +7,8 @@ import (
 	"github.com/DmytroLysenko1/faultline/hack/internal/runner"
 )
 
+const PathSlash = "/"
+
 const (
 	program = "git"
 	timeout = 5 * time.Minute

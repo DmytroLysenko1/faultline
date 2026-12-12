@@ -175,11 +175,7 @@ func failing(stdout string) want {
 
 func judgeTrees(t *testing.T, given args) want {
 	t.Helper()
-	r := &repository{
-		t:   t,
-		dir: t.TempDir(),
-	}
-	r.git("init", "-q", "-b", "main")
+	r := emptyRepository(t)
 	r.write(given.base)
 	r.remove(decisionsPath)
 	base := r.commit("base")
@@ -498,26 +494,22 @@ func TestSourceMarkersNeedADecisionOnlyWhenAdded(t *testing.T) {
 			},
 		},
 		{
-			name: "a nolint in a testdata corpus is not counted",
+			name: "a nolint in a testdata corpus is a tool file, not a nolint",
 			args: args{
 				head: tree{
 					"hack/x/testdata/bad/a.go": gosecNolint,
 				},
 			},
-			want: want{
-				Exit: 0,
-			},
+			want: failing("change tool hack/x/testdata/bad/a.go - -> " + digest([]byte(gosecNolint)) + needs),
 		},
 		{
-			name: "an allow file in a testdata corpus is not counted",
+			name: "an allow file in a testdata corpus is a tool file, not an allow file",
 			args: args{
 				head: tree{
 					"hack/x/testdata/" + allowFile: "x.go f 2 — r\n",
 				},
 			},
-			want: want{
-				Exit: 0,
-			},
+			want: failing("change tool hack/x/testdata/" + allowFile + " - -> " + digest([]byte("x.go f 2 — r\n")) + needs),
 		},
 		{
 			name: "a higher allow count needs a decision",
@@ -891,7 +883,7 @@ func TestGuardRecipesAndToolsNeedADecisionWhenChanged(t *testing.T) {
 			},
 		},
 		{
-			name: "a changed tool testdata file is free",
+			name: "a changed tool testdata file needs a decision",
 			args: args{
 				base: tree{
 					toolTestdata: plainSource,
@@ -900,9 +892,30 @@ func TestGuardRecipesAndToolsNeedADecisionWhenChanged(t *testing.T) {
 					toolTestdata: mainSource,
 				},
 			},
-			want: want{
-				Exit: 0,
+			want: failing("change tool " + toolTestdata + " " + digest([]byte(plainSource)) +
+				" -> " + digest([]byte(mainSource)) + needs),
+		},
+		{
+			name: "a test file in a tool testdata corpus is a tool file",
+			args: args{
+				head: tree{
+					"hack/sleeps/testdata/case_test.go": plainSource,
+				},
 			},
+			want: failing("change tool hack/sleeps/testdata/case_test.go - -> " + digest([]byte(plainSource)) + needs),
+		},
+		{
+			name: "a tool file moved into testdata names both paths",
+			args: args{
+				base: tree{
+					"hack/sleeps/zz.go": exitingSource,
+				},
+				head: tree{
+					"hack/sleeps/testdata/zz.go": exitingSource,
+				},
+			},
+			want: failing("change tool hack/sleeps/testdata/zz.go - -> " + digest([]byte(exitingSource)) + needs +
+				"change tool hack/sleeps/zz.go " + digest([]byte(exitingSource)) + " -> -" + needs),
 		},
 		{
 			name: "a changed test of a guard tool is free",

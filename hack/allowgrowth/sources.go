@@ -25,7 +25,6 @@ const (
 	nolintPrefix  = "nolint:"
 	nolintTrailer = "//"
 	listSeparator = ","
-	pathSeparator = "/"
 )
 
 func nolintLine() *regexp.Regexp {

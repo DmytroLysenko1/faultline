@@ -9,7 +9,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 source "$here/guard-lib.sh"
 base=$(change_base "${1:-}" c1-check) || exit 2
 head=${2:-HEAD}
-anchor=$(run_tool allowgrowth -anchor -repo . -base "$base" -head "$head") || exit $?
+searched=0
+anchor=$(run_tool allowgrowth -anchor -repo . -base "$base" -head "$head") || searched=$?
+if [ "$searched" != 0 ]; then
+	printf '%s\n' "$anchor"
+	exit "$searched"
+fi
 if [ -z "$anchor" ]; then
 	echo "c1-check: no commit in $base..$head touches hack/owner-decisions, no C1 baselines to check"
 	exit 0

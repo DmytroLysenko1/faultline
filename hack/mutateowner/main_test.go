@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -209,4 +211,17 @@ func runTool(arguments []string) want {
 func withAllow(t *testing.T, given args) []string {
 	t.Helper()
 	return tooltest.WithAllow(t, allowfile.MutateEquivalent, given.allow, given.arguments)
+}
+
+func TestAMutantRunItsDeadlineEndedIsAnErrorNotAKill(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(context.DeadlineExceeded)
+	output, runErr := goRun(ctx, "version")
+	got, err := classify(output, runErr)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want context.DeadlineExceeded in the chain", err)
+	}
+	if got != passed {
+		t.Errorf("outcome = %v, want the zero outcome beside the error", got)
+	}
 }

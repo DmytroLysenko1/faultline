@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,6 +25,8 @@ const (
 	lineRange     = ","
 	ancestorCheck = "--is-ancestor"
 )
+
+const notAncestorExit = 1
 
 var errBatchHeader = errors.New("git cat-file: header without size")
 
@@ -201,16 +204,27 @@ func (r *revision) decidedAfter(line int, source string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return r.changedBefore(strings.TrimSpace(changed), decided), nil
+	return r.changedBefore(strings.TrimSpace(changed), decided)
 }
 
-func (r *revision) changedBefore(changed, decided string) bool {
+func (r *revision) changedBefore(changed, decided string) (bool, error) {
 	if changed == "" {
-		return true
+		return true, nil
 	}
 	if changed == decided {
-		return false
+		return false, nil
 	}
-	_, err := r.git("merge-base", ancestorCheck, changed, decided)
-	return err == nil
+	return r.repo.isAncestor(changed, decided)
+}
+
+func (g gitRepository) isAncestor(older, newer string) (bool, error) {
+	_, err := g("", "merge-base", ancestorCheck, older, newer)
+	if err == nil {
+		return true, nil
+	}
+	exited, ok := errors.AsType[*exec.ExitError](err)
+	if ok && exited.ExitCode() == notAncestorExit {
+		return false, nil
+	}
+	return false, err
 }

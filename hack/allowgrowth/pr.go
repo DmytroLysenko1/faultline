@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -20,6 +21,8 @@ const (
 	suffixGroup  = 2
 )
 
+var errStaleAnchor = errors.New("the decisions commit is not on the base")
+
 type pullRequest struct {
 	repo sourceRepository
 	base string
@@ -27,9 +30,10 @@ type pullRequest struct {
 }
 
 type anchorSearch struct {
-	commits  []string
-	touching []string
-	findings []string
+	bootstrap bool
+	commits   []string
+	touching  []string
+	findings  []string
 }
 
 type fileChange struct {
@@ -38,29 +42,18 @@ type fileChange struct {
 }
 
 func (p pullRequest) check() ([]string, error) {
-	bootstrap, err := p.bootstrap()
-	if err != nil {
-		return nil, err
-	}
-	search, err := p.anchor(bootstrap)
-	if err != nil {
-		return nil, err
-	}
-	if len(search.findings) > 0 {
-		return search.findings, nil
+	search, err := p.search()
+	if err != nil || len(search.findings) > 0 {
+		return search.findings, err
 	}
 	if len(search.touching) == 0 {
-		return p.withoutAnchor(bootstrap)
+		return p.withoutAnchor(search.bootstrap)
 	}
-	return p.fromAnchor(search, bootstrap)
+	return p.fromAnchor(search)
 }
 
 func printAnchor(stdout io.Writer, p pullRequest) ([]string, error) {
-	bootstrap, err := p.bootstrap()
-	if err != nil {
-		return nil, err
-	}
-	search, err := p.anchor(bootstrap)
+	search, err := p.search()
 	if err != nil || len(search.findings) > 0 || len(search.touching) == 0 {
 		return search.findings, err
 	}
@@ -68,13 +61,33 @@ func printAnchor(stdout io.Writer, p pullRequest) ([]string, error) {
 	return nil, err
 }
 
-func (p pullRequest) fromAnchor(search anchorSearch, bootstrap bool) ([]string, error) {
+func (p pullRequest) search() (anchorSearch, error) {
+	bootstrap, err := p.bootstrap()
+	if err != nil {
+		return anchorSearch{}, err
+	}
+	search, err := p.anchor(bootstrap)
+	if err != nil || len(search.findings) > 0 || len(search.touching) == 0 {
+		return search, err
+	}
+	return search, p.onBase(search.touching[0])
+}
+
+func (p pullRequest) onBase(anchor string) error {
+	onBase, err := p.repo.git.isAncestor(p.base, anchor)
+	if err != nil || onBase {
+		return err
+	}
+	return fmt.Errorf("%w: %s does not descend from %s; rebase onto %s", errStaleAnchor, short(anchor), short(p.base), short(p.base))
+}
+
+func (p pullRequest) fromAnchor(search anchorSearch) ([]string, error) {
 	anchor := search.touching[0]
-	if bootstrap && anchor != search.commits[0] {
+	if search.bootstrap && anchor != search.commits[0] {
 		first := "bootstrap: the owner-decisions commit " + short(anchor) + " must be the first commit after " + p.base
 		return []string{first}, nil
 	}
-	return p.aroundAnchor(anchor, bootstrap)
+	return p.aroundAnchor(anchor, search.bootstrap)
 }
 
 func (p pullRequest) withoutAnchor(bootstrap bool) ([]string, error) {
@@ -118,7 +131,8 @@ func (p pullRequest) anchor(bootstrap bool) (anchorSearch, error) {
 		return anchorSearch{}, err
 	}
 	search := anchorSearch{
-		commits: strings.Fields(listing),
+		bootstrap: bootstrap,
+		commits:   strings.Fields(listing),
 	}
 	for _, commit := range search.commits {
 		if err := p.inspect(&search, commit, bootstrap); err != nil {

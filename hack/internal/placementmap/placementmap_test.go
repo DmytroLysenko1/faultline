@@ -63,7 +63,12 @@ func TestParseRejectsBrokenRows(t *testing.T) {
 		{
 			name:    "a max that is not a number",
 			content: "internal/domain/a layer=domain max=x\n",
-			wantErr: strconv.ErrSyntax,
+			wantErr: placementmap.ErrNotDecimal,
+		},
+		{
+			name:    "a max too large for an int",
+			content: "internal/domain/a layer=domain max=99999999999999999999\n",
+			wantErr: strconv.ErrRange,
 		},
 		{
 			name:    "a row with an unknown key",
@@ -118,7 +123,17 @@ func TestParseRejectsBrokenRows(t *testing.T) {
 		{
 			name:    "a negative max",
 			content: "internal/domain/a layer=domain max=-1\n",
-			wantErr: placementmap.ErrNegative,
+			wantErr: placementmap.ErrNotDecimal,
+		},
+		{
+			name:    "a max with a plus sign",
+			content: "internal/domain/a layer=domain max=+4\n",
+			wantErr: placementmap.ErrNotDecimal,
+		},
+		{
+			name:    "a concern twice in one list",
+			content: "internal/domain/a layer=domain concerns=rule,timer,rule\n",
+			wantErr: placementmap.ErrListedTwice,
 		},
 		{
 			name:    "an empty split plan",
@@ -219,11 +234,37 @@ func TestParseNamesTheLineOfABrokenRow(t *testing.T) {
 	}
 }
 
-func TestParseNamesTheLineOfABrokenValue(t *testing.T) {
-	content := "internal/domain/a layer=domain\n\ninternal/domain/b layer=domain max=-2\n"
-	_, err := placementmap.Parse(placementmap.Path, []byte(content))
-	want := placementmap.Path + ":3: -2: max= is negative"
-	if err == nil || err.Error() != want {
-		t.Fatalf("err = %v, want %s", err, want)
+func TestParseNamesTheFileAndLineOfARejectedValue(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{
+			name:    "a negative max",
+			content: "internal/domain/a layer=domain\n\ninternal/domain/b layer=domain max=-2\n",
+			want:    `hack/placement.map:3: "-2": max= is not a plain decimal number`,
+		},
+		{
+			name:    "a max with a plus sign",
+			content: "internal/domain/a layer=domain\ninternal/domain/b layer=domain max=+4\n",
+			want:    `hack/placement.map:2: "+4": max= is not a plain decimal number`,
+		},
+		{
+			name:    "a concern twice in one list",
+			content: "\ninternal/domain/a layer=domain concerns=rule,timer,rule\n",
+			want:    `hack/placement.map:2: "rule": concern listed twice in one row`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := placementmap.Parse(placementmap.Path, []byte(tt.content))
+			if err == nil {
+				t.Fatal("Parse accepted the map")
+			}
+			if diff := cmp.Diff(tt.want, err.Error()); diff != "" {
+				t.Errorf("mismatch (-want +got):\n%s", diff)
+			}
+		})
 	}
 }

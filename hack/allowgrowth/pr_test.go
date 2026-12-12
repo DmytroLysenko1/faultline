@@ -11,6 +11,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/gitx"
+	"github.com/DmytroLysenko1/faultline/hack/internal/gitx/gitxtest"
 	"github.com/DmytroLysenko1/faultline/hack/internal/tooltest"
 )
 
@@ -29,11 +30,7 @@ type repository struct {
 
 func newRepository(t *testing.T, withJudge bool) *repository {
 	t.Helper()
-	r := &repository{
-		t:   t,
-		dir: t.TempDir(),
-	}
-	r.git("init", "-q", "-b", "main")
+	r := emptyRepository(t)
 	r.write(tree{
 		plainSource: plainSource,
 	})
@@ -44,6 +41,14 @@ func newRepository(t *testing.T, withJudge bool) *repository {
 	}
 	r.commit("base")
 	return r
+}
+
+func emptyRepository(t *testing.T) *repository {
+	t.Helper()
+	return &repository{
+		t:   t,
+		dir: gitxtest.Init(t),
+	}
 }
 
 func (r *repository) git(arguments ...string) string {
@@ -358,4 +363,29 @@ func TestAnchorPrintsTheDecisionsCommitThePullRequestJudgeUses(t *testing.T) {
 	twice.commit("decisions again")
 	assertWant(t, failing("2 commits touch hack/owner-decisions; exactly one decisions-only commit is allowed\n"),
 		tooltest.Exited(run, "-anchor", "-repo", twice.dir, "-base", base))
+}
+
+func TestADecisionsCommitOnAnOlderBaseAsksForARebaseInBothModes(t *testing.T) {
+	r := newRepository(t, true)
+	start := r.git("rev-parse", "HEAD")
+	decisions := r.decide()
+	r.loosen("rollout")
+	branch := r.git("rev-parse", "HEAD")
+	r.git("checkout", "-q", "--detach", start)
+	r.write(tree{
+		"c.go": "package a\n",
+	})
+	tip := r.commit("the base moves on")
+	r.git("-c", "user.name=c", "-c", "user.email=c@c", "merge", "-q", "--no-ff", "-m", "update the branch", branch)
+	stale := tooltest.Result{
+		Exit: 2,
+		Stderr: "the decisions commit is not on the base: " + short(decisions) + " does not descend from " + short(tip) +
+			"; rebase onto " + short(tip) + "\n",
+	}
+	for _, mode := range []string{"-pr", "-anchor"} {
+		got := tooltest.Invoke(run, []string{mode, "-repo", r.dir, "-base", tip})
+		if diff := cmp.Diff(stale, got); diff != "" {
+			t.Errorf("%s mismatch (-want +got):\n%s", mode, diff)
+		}
+	}
 }

@@ -43,8 +43,12 @@ tree_header() {
 	} | shasum -a 256 | cut -d' ' -f1)"
 }
 
+drop_testdata() {
+	grep -vE '(^|/)testdata/' || true
+}
+
 go_files() {
-	grep -E '\.go$' | grep -vE '(^|/)testdata/' || true
+	grep -E '\.go$' | drop_testdata
 }
 
 changed_go_files() {

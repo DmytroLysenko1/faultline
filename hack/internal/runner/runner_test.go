@@ -3,17 +3,23 @@ package runner_test
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/hack/internal/gitx/gitxtest"
 	"github.com/DmytroLysenko1/faultline/hack/internal/runner"
 )
 
 const (
 	commandTimeout = time.Minute
+	fifoMode       = 0o600
 )
 
 type args struct {
@@ -29,12 +35,7 @@ type want struct {
 
 func run(t *testing.T, given args) want {
 	t.Helper()
-	repo := t.TempDir()
-	initialise := exec.CommandContext(t.Context(), "git", "init", "-q")
-	initialise.Dir = repo
-	if err := initialise.Run(); err != nil {
-		t.Fatal(err)
-	}
+	repo := gitxtest.Init(t)
 	git := runner.Command{
 		Program: "git",
 		Dir:     repo,
@@ -133,6 +134,34 @@ func TestTheTimeoutStopsTheProgram(t *testing.T) {
 	_, err := sleeper.Output(t.Context(), "60")
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, want context.DeadlineExceeded in the chain", err)
+	}
+}
+
+func TestACancelKillsAGrandchildThatHoldsTheOutputPipe(t *testing.T) {
+	started := filepath.Join(t.TempDir(), "started")
+	if err := syscall.Mkfifo(started, fifoMode); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancelCause(t.Context())
+	shell := runner.Command{
+		Program: "sh",
+		Timeout: commandTimeout,
+	}
+	var err error
+	var finished sync.WaitGroup
+	finished.Go(func() {
+		_, err = shell.Output(ctx, "-c", `sleep 600 & echo up >"$0"; wait`, started)
+	})
+	if _, readErr := os.ReadFile(started); readErr != nil {
+		t.Fatal(readErr)
+	}
+	cancel(context.DeadlineExceeded)
+	finished.Wait()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want context.DeadlineExceeded in the chain", err)
+	}
+	if _, exited := errors.AsType[*exec.ExitError](err); exited {
+		t.Fatalf("err = %v, want no *exec.ExitError in the chain of a run its deadline ended", err)
 	}
 }
 

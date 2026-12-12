@@ -28,19 +28,16 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      - name: Fetch the head commit as git data
-        env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: git fetch --no-tags origin "$HEAD_SHA"
-
       - name: Fetch the merge commit as git data
         id: merge
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           MERGEABLE: ${{ github.event.pull_request.mergeable }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          merge=$(bash hack/guard-merge.sh "$PR_NUMBER" "$HEAD_SHA" "$MERGEABLE")
+          merge=$(bash hack/guard-merge.sh "$PR_NUMBER" "$HEAD_SHA" "$MERGEABLE" "$BASE_REF" "$BASE_SHA")
           echo "sha=$merge" >> "$GITHUB_OUTPUT"
 
       - name: Allow growth of what merges, judged by the base (D6)

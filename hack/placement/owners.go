@@ -50,7 +50,7 @@ func readOwners(ctx context.Context, parsed *options) (ownerPackages, error) {
 	if err != nil {
 		return ownerPackages{}, err
 	}
-	files, err := trackedPackageFiles(ctx, parsed.root)
+	files, err := nonIgnoredPackageFiles(ctx, parsed.root)
 	if err != nil {
 		return ownerPackages{}, err
 	}
@@ -65,7 +65,7 @@ func readOwners(ctx context.Context, parsed *options) (ownerPackages, error) {
 	return scanned.ownersOf(changed, mapped.Rows, parsed.mapName), nil
 }
 
-func trackedPackageFiles(ctx context.Context, root string) (map[string]string, error) {
+func nonIgnoredPackageFiles(ctx context.Context, root string) (map[string]string, error) {
 	files, err := load.PackageFiles(ctx, root)
 	if err != nil {
 		return nil, err

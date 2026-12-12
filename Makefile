@@ -150,7 +150,7 @@ CHANGE_BASE ?= $(shell git rev-parse --quiet --verify '@{upstream}' >/dev/null 2
 lint: $(GOLANGCI_LINT) ## Run golangci-lint and the one-line style check on changed lines
 	$(GOLANGCI_LINT) run ./...
 	./hack/linestyle-check.sh "$(CHANGE_BASE)"
-	@if command -v shellcheck >/dev/null; then shellcheck -x hack/*.sh; else echo "lint: shellcheck not installed, skipping hack/*.sh"; fi
+	@if command -v shellcheck >/dev/null; then shellcheck -x $$(git ls-files 'hack/*.sh'); else echo "lint: shellcheck not installed, skipping hack/*.sh"; fi
 
 .PHONY: nolint-golden
 nolint-golden: $(GOLANGCI_LINT) ## Regenerate the nolint corpus golden with the pinned golangci-lint

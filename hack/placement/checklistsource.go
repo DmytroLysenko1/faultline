@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DmytroLysenko1/faultline/hack/internal/placementmap"
+	"github.com/DmytroLysenko1/faultline/hack/internal/gitx"
 	"github.com/DmytroLysenko1/faultline/hack/internal/runner"
 )
 
@@ -99,5 +99,5 @@ func (s sourceLine) hitIn(hits []string) bool {
 }
 
 func (s sourceLine) hitPrefix() string {
-	return grepRoot + placementmap.PathSlash + s.file + lineMark + strconv.Itoa(s.line) + lineMark
+	return grepRoot + gitx.PathSlash + s.file + lineMark + strconv.Itoa(s.line) + lineMark
 }

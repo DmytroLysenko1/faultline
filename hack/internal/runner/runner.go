@@ -3,14 +3,18 @@ package runner
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 )
 
 const (
 	argumentSeparator = " "
+	pipeGrace         = 5 * time.Second
 )
 
 type Command struct {
@@ -46,13 +50,32 @@ func (c Command) run(ctx context.Context, arguments []string, stdout, stderr *by
 	command.Stdin = strings.NewReader(c.Input)
 	command.Stdout = stdout
 	command.Stderr = stderr
-	return command.Run()
+	err := command.Run()
+	if ctx.Err() != nil {
+		return fmt.Errorf("%w: %v", context.Cause(ctx), err)
+	}
+	return err
 }
 
 func programCommand(ctx context.Context, program string, arguments []string) *exec.Cmd {
 	command := exec.CommandContext(ctx, program)
 	command.Args = append(command.Args, arguments...)
+	command.SysProcAttr = &syscall.SysProcAttr{
+		Setpgid: true,
+	}
+	command.Cancel = func() error {
+		return killGroup(command.Process.Pid)
+	}
+	command.WaitDelay = pipeGrace
 	return command
+}
+
+func killGroup(leader int) error {
+	err := syscall.Kill(-leader, syscall.SIGKILL)
+	if errors.Is(err, syscall.ESRCH) {
+		return os.ErrProcessDone
+	}
+	return err
 }
 
 func (c Command) failure(arguments []string, err error, output string) error {

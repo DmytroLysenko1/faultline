@@ -141,7 +141,7 @@ func (w *goFileWalk) visit(path string, entry fs.DirEntry, err error) error {
 }
 
 func (w *goFileWalk) enter(path, relative string, entry fs.DirEntry) error {
-	hidden := entry.Name() == testdataDir || strings.HasPrefix(entry.Name(), ".")
+	hidden := InTestdata(relative) || strings.HasPrefix(entry.Name(), ".")
 	if path != w.root && (hidden || w.skip(relative, entry)) {
 		return filepath.SkipDir
 	}
@@ -155,8 +155,12 @@ func (w *goFileWalk) wanted(path, relative string, entry fs.DirEntry) bool {
 	return w.tests || !TestFile(path)
 }
 
+func InTestdata(relative string) bool {
+	return slices.Contains(strings.Split(filepath.ToSlash(relative), gitx.PathSlash), testdataDir)
+}
+
 func GeneratedPath(relative string) bool {
-	segments := strings.Split(filepath.ToSlash(relative), "/")
+	segments := strings.Split(filepath.ToSlash(relative), gitx.PathSlash)
 	return slices.Contains(segments, generatedDir) || strings.HasSuffix(relative, protoSuffix)
 }
 
@@ -276,7 +280,7 @@ func Absolute(root string) (string, error) {
 }
 
 func Harness(dir string) bool {
-	if dir == harnessRoot || strings.HasPrefix(dir, harnessRoot+"/") {
+	if dir == harnessRoot || strings.HasPrefix(dir, harnessRoot+gitx.PathSlash) {
 		return true
 	}
 	return strings.HasSuffix(path.Base(dir), harnessMark)

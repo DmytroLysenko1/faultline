@@ -12,8 +12,8 @@ trap 'rm -rf "$work"' EXIT
 
 guard_diff --name-only --diff-filter=AM "$base" -- '*.go' >"$work/changed.all"
 git ls-files --others --exclude-standard -- '*.go' >"$work/added.all"
-grep -v -e '^internal/gen/' -e '/testdata/' "$work/changed.all" >"$work/changed" || true
-grep -v -e '^internal/gen/' -e '/testdata/' "$work/added.all" >"$work/added" || true
+grep -v -e '^internal/gen/' "$work/changed.all" | drop_testdata >"$work/changed" || true
+grep -v -e '^internal/gen/' "$work/added.all" | drop_testdata >"$work/added" || true
 
 files=()
 while IFS= read -r file; do

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/allowfile"
+	"github.com/DmytroLysenko1/faultline/hack/internal/gitx"
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
 )
 
@@ -40,11 +41,8 @@ const (
 	MaxKey        = "max"
 	ValueMark     = "="
 	ListSeparator = ","
+	decimalDigits = "0123456789"
 	Path          = "hack/placement.map"
-)
-
-const (
-	PathSlash = "/"
 )
 
 const (
@@ -75,16 +73,17 @@ const (
 )
 
 var (
-	ErrConcernRow = errors.New("concern row needs concern=, owner=, check= and reviewer=")
-	ErrNoDir      = errors.New("row without dir")
-	ErrNotPair    = errors.New("field is not key=value")
-	ErrUnknownKey = errors.New("unknown key")
-	ErrBadLayer   = errors.New("layer= is not a known layer")
-	ErrDuplicate  = errors.New("dir has a row already")
-	ErrRepeated   = errors.New("key repeated in one row")
-	ErrEmpty      = errors.New("key without a value")
-	ErrNegative   = errors.New("max= is negative")
-	ErrConcern    = errors.New("not a known concern")
+	ErrConcernRow  = errors.New("concern row needs concern=, owner=, check= and reviewer=")
+	ErrNoDir       = errors.New("row without dir")
+	ErrNotPair     = errors.New("field is not key=value")
+	ErrUnknownKey  = errors.New("unknown key")
+	ErrBadLayer    = errors.New("layer= is not a known layer")
+	ErrDuplicate   = errors.New("dir has a row already")
+	ErrRepeated    = errors.New("key repeated in one row")
+	ErrEmpty       = errors.New("key without a value")
+	ErrNotDecimal  = errors.New("max= is not a plain decimal number")
+	ErrConcern     = errors.New("not a known concern")
+	ErrListedTwice = errors.New("concern listed twice in one row")
 )
 
 type Concern string
@@ -112,7 +111,7 @@ type Map struct {
 }
 
 func LayerOf(dir string) Layer {
-	parts := strings.Split(dir, PathSlash)
+	parts := strings.Split(dir, gitx.PathSlash)
 	switch {
 	case load.Harness(dir):
 		return LayerHarness
@@ -307,12 +306,12 @@ func (r *Row) set(key, value string) error {
 }
 
 func (r *Row) setMax(value string) error {
+	if strings.Trim(value, decimalDigits) != "" {
+		return fmt.Errorf("%q: %w", value, ErrNotDecimal)
+	}
 	number, err := strconv.Atoi(value)
 	if err != nil {
 		return err
-	}
-	if number < 0 {
-		return fmt.Errorf("%d: %w", number, ErrNegative)
 	}
 	r.MaxLines = number
 	return nil
@@ -322,6 +321,9 @@ func (r *Row) setConcerns(value string) error {
 	for each := range strings.SplitSeq(value, ListSeparator) {
 		if err := knownConcern(Concern(each)); err != nil {
 			return err
+		}
+		if slices.Contains(r.Concerns, Concern(each)) {
+			return fmt.Errorf("%q: %w", each, ErrListedTwice)
 		}
 		r.Concerns = append(r.Concerns, Concern(each))
 	}

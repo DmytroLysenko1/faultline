@@ -38,7 +38,6 @@ const (
 	githubDir     = ".github/"
 	allowSuffix   = ".allow"
 	goSuffix      = ".go"
-	testdataDir   = "testdata"
 	cmdPrefix     = "cmd/"
 	hashLength    = 12
 	sourceAt      = 1
@@ -121,7 +120,7 @@ func movedKey(entry string, renames map[string]string) string {
 }
 
 func followsRenames(kind family) bool {
-	return !slices.Contains([]family{familyGolangci, familyMake, familyMap, familyCI, familyToolTest}, kind)
+	return !slices.Contains([]family{familyGolangci, familyMake, familyMap, familyCI, familyTool, familyToolTest}, kind)
 }
 
 func scopeOf(tree *revision) (depguardScope, error) {
@@ -212,11 +211,7 @@ func equals(wanted string) func(string) bool {
 }
 
 func isAllowFile(name string) bool {
-	return strings.HasPrefix(name, hackPrefix) && strings.HasSuffix(name, allowSuffix) && !inTestdata(name)
-}
-
-func inTestdata(name string) bool {
-	return slices.Contains(strings.Split(path.Dir(name), pathSeparator), testdataDir)
+	return strings.HasPrefix(name, hackPrefix) && strings.HasSuffix(name, allowSuffix) && !load.InTestdata(name)
 }
 
 func isGithubFile(name string) bool {
@@ -224,15 +219,15 @@ func isGithubFile(name string) bool {
 }
 
 func isToolFile(name string) bool {
-	return strings.HasPrefix(name, hackPrefix) && !load.TestFile(name) && !inTestdata(name)
+	return strings.HasPrefix(name, hackPrefix) && (load.InTestdata(name) || !load.TestFile(name))
 }
 
 func isToolTest(name string) bool {
-	return strings.HasPrefix(name, hackPrefix) && load.TestFile(name)
+	return strings.HasPrefix(name, hackPrefix) && load.TestFile(name) && !load.InTestdata(name)
 }
 
 func isGoFile(name string) bool {
-	return strings.HasSuffix(name, goSuffix) && !inTestdata(name)
+	return strings.HasSuffix(name, goSuffix) && !load.InTestdata(name)
 }
 
 func (b *builder) read(name string) ([]byte, error) {
