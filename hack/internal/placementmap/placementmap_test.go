@@ -52,7 +52,7 @@ func TestParseRejectsBrokenRows(t *testing.T) {
 	}{
 		{
 			name:    "a concern row without its reviewer",
-			content: "concern=x owner=cmd/a check=judgement\n",
+			content: "concern=budget owner=cmd/a check=judgement\n",
 			wantErr: placementmap.ErrConcernRow,
 		},
 		{
@@ -72,7 +72,7 @@ func TestParseRejectsBrokenRows(t *testing.T) {
 		},
 		{
 			name:    "a concern row with an unknown key",
-			content: "concern=x owner=cmd/a check=judgement reviewer=security layer=domain\n",
+			content: "concern=budget owner=cmd/a check=judgement reviewer=security layer=domain\n",
 			wantErr: placementmap.ErrUnknownKey,
 		},
 		{
@@ -92,13 +92,58 @@ func TestParseRejectsBrokenRows(t *testing.T) {
 		},
 		{
 			name:    "a concern row with a bare word",
-			content: "concern=x owner=cmd/a check=judgement reviewer=security later\n",
+			content: "concern=budget owner=cmd/a check=judgement reviewer=security later\n",
 			wantErr: placementmap.ErrNotPair,
 		},
 		{
 			name:    "a second row for one dir",
 			content: "internal/domain/a layer=domain\ninternal/domain/a layer=application\n",
 			wantErr: placementmap.ErrDuplicate,
+		},
+		{
+			name:    "a key twice in one row",
+			content: "internal/domain/a layer=domain max=4 max=9\n",
+			wantErr: placementmap.ErrRepeated,
+		},
+		{
+			name:    "a second concerns list in one row",
+			content: "internal/domain/a layer=domain concerns=rule concerns=timer\n",
+			wantErr: placementmap.ErrRepeated,
+		},
+		{
+			name:    "a key twice in one concern row",
+			content: "concern=budget owner=cmd/a owner=cmd/b check=judgement reviewer=security\n",
+			wantErr: placementmap.ErrRepeated,
+		},
+		{
+			name:    "a negative max",
+			content: "internal/domain/a layer=domain max=-1\n",
+			wantErr: placementmap.ErrNegative,
+		},
+		{
+			name:    "an empty split plan",
+			content: "internal/domain/a layer=domain split-plan=\n",
+			wantErr: placementmap.ErrEmpty,
+		},
+		{
+			name:    "an empty concern owner",
+			content: "concern=budget owner= check=judgement reviewer=security\n",
+			wantErr: placementmap.ErrEmpty,
+		},
+		{
+			name:    "an unknown concern in a row",
+			content: "internal/domain/a layer=domain concerns=rule,rules\n",
+			wantErr: placementmap.ErrConcern,
+		},
+		{
+			name:    "an empty item in a concerns list",
+			content: "internal/domain/a layer=domain concerns=rule,\n",
+			wantErr: placementmap.ErrConcern,
+		},
+		{
+			name:    "a concern row for an unknown concern",
+			content: "concern=budgets owner=cmd/a check=judgement reviewer=security\n",
+			wantErr: placementmap.ErrConcern,
 		},
 	}
 	for _, tt := range tests {
@@ -169,6 +214,15 @@ func TestParseNamesTheLineOfABrokenRow(t *testing.T) {
 	content := "internal/domain/a layer=domain\n\ninternal/domain/b layer=domain owner=cmd/a\n"
 	_, err := placementmap.Parse(placementmap.Path, []byte(content))
 	want := placementmap.Path + `:3: "owner": unknown key`
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %s", err, want)
+	}
+}
+
+func TestParseNamesTheLineOfABrokenValue(t *testing.T) {
+	content := "internal/domain/a layer=domain\n\ninternal/domain/b layer=domain max=-2\n"
+	_, err := placementmap.Parse(placementmap.Path, []byte(content))
+	want := placementmap.Path + ":3: -2: max= is negative"
 	if err == nil || err.Error() != want {
 		t.Fatalf("err = %v, want %s", err, want)
 	}

@@ -213,7 +213,7 @@ func (p primitives) deriveConcerns(pkg *load.Package, name string, file *ast.Fil
 		}
 	}
 	if site := symbols.FirstSpawn(pkg.Info, file); site != nil {
-		note(concernSpawn, site)
+		note(placementmap.ConcernSpawn, site)
 	}
 	ast.Inspect(file, func(node ast.Node) bool {
 		p.deriveNode(pkg.Info, node, note)
@@ -234,20 +234,20 @@ func (p primitives) deriveNode(info *types.Info, node ast.Node, note concernNote
 
 func (p primitives) noteRetry(info *types.Info, body *ast.BlockStmt, note concernNote) {
 	if p.waitsIn(info, body) {
-		note(concernRetry, body)
+		note(placementmap.ConcernRetry, body)
 	}
 }
 
 func (p primitives) deriveIdent(info *types.Info, identifier *ast.Ident, note concernNote) {
 	switch {
 	case p.waits(info, identifier):
-		note(concernTimer, identifier)
+		note(placementmap.ConcernTimer, identifier)
 	case symbols.Classification().Uses(info, identifier):
-		note(concernClassification, identifier)
+		note(placementmap.ConcernClassification, identifier)
 	case symbols.Exit().Uses(info, identifier):
-		note(concernExit, identifier)
+		note(placementmap.ConcernExit, identifier)
 	case symbols.EnvReads().Uses(info, identifier):
-		note(concernEnvRead, identifier)
+		note(placementmap.ConcernEnvRead, identifier)
 	}
 }
 

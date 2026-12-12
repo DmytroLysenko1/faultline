@@ -10,33 +10,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/hack/internal/placementmap"
 )
 
-const (
-	concernTimer          placementmap.Concern = "timer"
-	concernRetry          placementmap.Concern = "retry"
-	concernSpawn          placementmap.Concern = "spawn"
-	concernClassification placementmap.Concern = "classification"
-	concernExit           placementmap.Concern = "os-exit"
-	concernEnvRead        placementmap.Concern = "env-read"
-	concernRule           placementmap.Concern = "rule"
-	concernHarness        placementmap.Concern = "harness"
-	concernWiring         placementmap.Concern = "wiring"
-	concernSignal         placementmap.Concern = "signal"
-	concernExitMap        placementmap.Concern = "exit-map"
-	concernCli            placementmap.Concern = "cli"
-	concernRender         placementmap.Concern = "render"
-	concernBudget         placementmap.Concern = "budget"
-	concernExitCode       placementmap.Concern = "exit-code"
-	concernOrchestration  placementmap.Concern = "orchestration"
-	concernReadiness      placementmap.Concern = "readiness"
-	concernHint           placementmap.Concern = "hint"
-	concernExitEvent      placementmap.Concern = "exit-event"
-	concernBounds         placementmap.Concern = "bounds"
-	concernRestoreOrder   placementmap.Concern = "restore-order"
-	concernStopOrder      placementmap.Concern = "stop-order"
-	concernGrammar        placementmap.Concern = "grammar"
-	concernSizing         placementmap.Concern = "sizing"
-)
-
 type findingKind string
 
 const (
@@ -110,51 +83,51 @@ const (
 
 func allowedConcerns() map[placementmap.Layer][]placementmap.Concern {
 	return map[placementmap.Layer][]placementmap.Concern{
-		placementmap.LayerCmd:    {concernEnvRead, concernWiring, concernExit, concernSignal, concernExitMap},
-		placementmap.LayerDomain: {concernRule, concernExitCode},
+		placementmap.LayerCmd:    {placementmap.ConcernEnvRead, placementmap.ConcernWiring, placementmap.ConcernExit, placementmap.ConcernSignal, placementmap.ConcernExitMap},
+		placementmap.LayerDomain: {placementmap.ConcernRule, placementmap.ConcernExitCode},
 		placementmap.LayerApplication: {
-			concernRule, concernOrchestration, concernBudget, concernExitCode, concernRetry,
-			concernReadiness, concernClassification, concernTimer, concernSpawn,
+			placementmap.ConcernRule, placementmap.ConcernOrchestration, placementmap.ConcernBudget, placementmap.ConcernExitCode, placementmap.ConcernRetry,
+			placementmap.ConcernReadiness, placementmap.ConcernClassification, placementmap.ConcernTimer, placementmap.ConcernSpawn,
 		},
 		placementmap.LayerInfrastructure: {
-			concernRule, concernBudget, concernRetry, concernTimer, concernClassification,
-			concernHint, concernExitCode, concernSpawn, concernRender,
+			placementmap.ConcernRule, placementmap.ConcernBudget, placementmap.ConcernRetry, placementmap.ConcernTimer, placementmap.ConcernClassification,
+			placementmap.ConcernHint, placementmap.ConcernExitCode, placementmap.ConcernSpawn, placementmap.ConcernRender,
 		},
 		placementmap.LayerInterfaces: {
-			concernRule, concernCli, concernRender, concernBudget,
-			concernClassification, concernExitCode, concernTimer, concernSpawn,
+			placementmap.ConcernRule, placementmap.ConcernCli, placementmap.ConcernRender, placementmap.ConcernBudget,
+			placementmap.ConcernClassification, placementmap.ConcernExitCode, placementmap.ConcernTimer, placementmap.ConcernSpawn,
 		},
 		placementmap.LayerCli: {
-			concernRule, concernCli, concernRender, concernClassification, concernExitCode, concernTimer, concernSpawn,
+			placementmap.ConcernRule, placementmap.ConcernCli, placementmap.ConcernRender, placementmap.ConcernClassification, placementmap.ConcernExitCode, placementmap.ConcernTimer, placementmap.ConcernSpawn,
 		},
-		placementmap.LayerShared: {concernRule, concernTimer, concernRender, concernClassification, concernSpawn},
+		placementmap.LayerShared: {placementmap.ConcernRule, placementmap.ConcernTimer, placementmap.ConcernRender, placementmap.ConcernClassification, placementmap.ConcernSpawn},
 		placementmap.LayerHarness: {
-			concernHarness, concernTimer, concernSpawn, concernClassification,
-			concernRetry, concernEnvRead, concernExit,
+			placementmap.ConcernHarness, placementmap.ConcernTimer, placementmap.ConcernSpawn, placementmap.ConcernClassification,
+			placementmap.ConcernRetry, placementmap.ConcernEnvRead, placementmap.ConcernExit,
 		},
 		placementmap.LayerTool: {
-			concernCli, concernEnvRead, concernExit, concernRender,
-			concernTimer, concernClassification, concernSpawn, concernRetry,
+			placementmap.ConcernCli, placementmap.ConcernEnvRead, placementmap.ConcernExit, placementmap.ConcernRender,
+			placementmap.ConcernTimer, placementmap.ConcernClassification, placementmap.ConcernSpawn, placementmap.ConcernRetry,
 		},
 	}
 }
 
 func concernOwnership() map[placementmap.Concern]ownership {
 	return map[placementmap.Concern]ownership{
-		concernBudget:         ownedByJudgement,
-		concernRender:         ownedByJudgementOrValue,
-		concernExitEvent:      ownedByJudgement,
-		concernHint:           ownedByJudgementOrValue,
-		concernReadiness:      ownedByJudgement,
-		concernBounds:         ownedByJudgementOrValue,
-		concernRestoreOrder:   ownedByJudgement,
-		concernStopOrder:      ownedByJudgement,
-		concernGrammar:        ownedByJudgementOrValue,
-		concernSizing:         ownedByJudgement,
-		concernTimer:          ownedOutsideCmd,
-		concernRetry:          ownedOutsideCmd,
-		concernSpawn:          ownedOutsideCmd,
-		concernClassification: ownedOutsideCmd,
+		placementmap.ConcernBudget:         ownedByJudgement,
+		placementmap.ConcernRender:         ownedByJudgementOrValue,
+		placementmap.ConcernExitEvent:      ownedByJudgement,
+		placementmap.ConcernHint:           ownedByJudgementOrValue,
+		placementmap.ConcernReadiness:      ownedByJudgement,
+		placementmap.ConcernBounds:         ownedByJudgementOrValue,
+		placementmap.ConcernRestoreOrder:   ownedByJudgement,
+		placementmap.ConcernStopOrder:      ownedByJudgement,
+		placementmap.ConcernGrammar:        ownedByJudgementOrValue,
+		placementmap.ConcernSizing:         ownedByJudgement,
+		placementmap.ConcernTimer:          ownedOutsideCmd,
+		placementmap.ConcernRetry:          ownedOutsideCmd,
+		placementmap.ConcernSpawn:          ownedOutsideCmd,
+		placementmap.ConcernClassification: ownedOutsideCmd,
 	}
 }
 
@@ -428,12 +401,12 @@ func (p *packageInfo) mapConcerns(kind placementmap.Layer) []placementmap.Concer
 
 func defaultConcerns(kind placementmap.Layer) []placementmap.Concern {
 	defaults := map[placementmap.Layer][]placementmap.Concern{
-		placementmap.LayerHarness: {concernHarness},
+		placementmap.LayerHarness: {placementmap.ConcernHarness},
 		placementmap.LayerCmd:     allowedConcerns()[placementmap.LayerCmd],
-		placementmap.LayerTool:    {concernCli, concernEnvRead, concernExit},
+		placementmap.LayerTool:    {placementmap.ConcernCli, placementmap.ConcernEnvRead, placementmap.ConcernExit},
 	}
 	if concerns, ok := defaults[kind]; ok {
 		return concerns
 	}
-	return []placementmap.Concern{concernRule}
+	return []placementmap.Concern{placementmap.ConcernRule}
 }

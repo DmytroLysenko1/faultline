@@ -47,6 +47,33 @@ const (
 	pathSlash = "/"
 )
 
+const (
+	ConcernTimer          Concern = "timer"
+	ConcernRetry          Concern = "retry"
+	ConcernSpawn          Concern = "spawn"
+	ConcernClassification Concern = "classification"
+	ConcernExit           Concern = "os-exit"
+	ConcernEnvRead        Concern = "env-read"
+	ConcernRule           Concern = "rule"
+	ConcernHarness        Concern = "harness"
+	ConcernWiring         Concern = "wiring"
+	ConcernSignal         Concern = "signal"
+	ConcernExitMap        Concern = "exit-map"
+	ConcernCli            Concern = "cli"
+	ConcernRender         Concern = "render"
+	ConcernBudget         Concern = "budget"
+	ConcernExitCode       Concern = "exit-code"
+	ConcernOrchestration  Concern = "orchestration"
+	ConcernReadiness      Concern = "readiness"
+	ConcernHint           Concern = "hint"
+	ConcernExitEvent      Concern = "exit-event"
+	ConcernBounds         Concern = "bounds"
+	ConcernRestoreOrder   Concern = "restore-order"
+	ConcernStopOrder      Concern = "stop-order"
+	ConcernGrammar        Concern = "grammar"
+	ConcernSizing         Concern = "sizing"
+)
+
 var (
 	ErrConcernRow = errors.New("concern row needs concern=, owner=, check= and reviewer=")
 	ErrNoDir      = errors.New("row without dir")
@@ -54,6 +81,10 @@ var (
 	ErrUnknownKey = errors.New("unknown key")
 	ErrBadLayer   = errors.New("layer= is not a known layer")
 	ErrDuplicate  = errors.New("dir has a row already")
+	ErrRepeated   = errors.New("key repeated in one row")
+	ErrEmpty      = errors.New("key without a value")
+	ErrNegative   = errors.New("max= is negative")
+	ErrConcern    = errors.New("not a known concern")
 )
 
 type Concern string
@@ -158,13 +189,12 @@ func (p *Map) add(fields []string, line int) error {
 }
 
 func parseConcernRow(fields []string, line int) (ConcernRow, error) {
-	values := map[string]string{}
-	for _, field := range fields {
-		key, value, err := pairOf(field, concernKeys())
-		if err != nil {
-			return ConcernRow{}, err
-		}
-		values[key] = value
+	values, err := pairsOf(fields, concernKeys())
+	if err != nil {
+		return ConcernRow{}, err
+	}
+	if err := knownConcern(Concern(values[ConcernKey])); err != nil {
+		return ConcernRow{}, err
 	}
 	parsed := ConcernRow{
 		Concern:  Concern(values[ConcernKey]),
@@ -187,12 +217,16 @@ func parseRow(fields []string, line int) (Row, error) {
 	if strings.Contains(fields[0], ValueMark) {
 		return Row{}, ErrNoDir
 	}
+	values, err := pairsOf(fields[1:], rowKeys())
+	if err != nil {
+		return Row{}, err
+	}
 	parsed := Row{
 		Dir:  fields[0],
 		Line: line,
 	}
-	for _, field := range fields[1:] {
-		if err := parsed.setField(field); err != nil {
+	for _, each := range rowKeys() {
+		if err := parsed.setPresent(values, each); err != nil {
 			return Row{}, err
 		}
 	}
@@ -202,12 +236,27 @@ func parseRow(fields []string, line int) (Row, error) {
 	return parsed, nil
 }
 
-func (r *Row) setField(field string) error {
-	key, value, err := pairOf(field, rowKeys())
-	if err != nil {
-		return err
+func (r *Row) setPresent(values map[string]string, key string) error {
+	value, present := values[key]
+	if !present {
+		return nil
 	}
 	return r.set(key, value)
+}
+
+func pairsOf(fields, keys []string) (map[string]string, error) {
+	values := map[string]string{}
+	for _, field := range fields {
+		key, value, err := pairOf(field, keys)
+		if err != nil {
+			return nil, err
+		}
+		if _, repeated := values[key]; repeated {
+			return nil, fmt.Errorf("%q: %w", key, ErrRepeated)
+		}
+		values[key] = value
+	}
+	return values, nil
 }
 
 func pairOf(field string, keys []string) (string, string, error) {
@@ -217,6 +266,9 @@ func pairOf(field string, keys []string) (string, string, error) {
 	}
 	if !slices.Contains(keys, key) {
 		return "", "", fmt.Errorf("%q: %w", key, ErrUnknownKey)
+	}
+	if value == "" {
+		return "", "", fmt.Errorf("%q: %w", key, ErrEmpty)
 	}
 	return key, value, nil
 }
@@ -238,7 +290,7 @@ func (r *Row) set(key, value string) error {
 	case LayerKey:
 		r.Layer = Layer(value)
 	case ConcernsKey:
-		r.Concerns = concernList(value)
+		return r.setConcerns(value)
 	case SplitKey:
 		r.Split = value
 	case MaxKey:
@@ -249,14 +301,38 @@ func (r *Row) set(key, value string) error {
 
 func (r *Row) setMax(value string) error {
 	number, err := strconv.Atoi(value)
+	if err != nil {
+		return err
+	}
+	if number < 0 {
+		return fmt.Errorf("%d: %w", number, ErrNegative)
+	}
 	r.MaxLines = number
-	return err
+	return nil
 }
 
-func concernList(value string) []Concern {
-	var concerns []Concern
+func (r *Row) setConcerns(value string) error {
 	for each := range strings.SplitSeq(value, ListSeparator) {
-		concerns = append(concerns, Concern(each))
+		if err := knownConcern(Concern(each)); err != nil {
+			return err
+		}
+		r.Concerns = append(r.Concerns, Concern(each))
 	}
-	return concerns
+	return nil
+}
+
+func knownConcern(concern Concern) error {
+	if slices.Contains(KnownConcerns(), concern) {
+		return nil
+	}
+	return fmt.Errorf("%q: %w", concern, ErrConcern)
+}
+
+func KnownConcerns() []Concern {
+	return []Concern{
+		ConcernTimer, ConcernRetry, ConcernSpawn, ConcernClassification, ConcernExit, ConcernEnvRead,
+		ConcernRule, ConcernHarness, ConcernWiring, ConcernSignal, ConcernExitMap, ConcernCli,
+		ConcernRender, ConcernBudget, ConcernExitCode, ConcernOrchestration, ConcernReadiness, ConcernHint,
+		ConcernExitEvent, ConcernBounds, ConcernRestoreOrder, ConcernStopOrder, ConcernGrammar, ConcernSizing,
+	}
 }

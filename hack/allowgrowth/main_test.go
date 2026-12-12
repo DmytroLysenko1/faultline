@@ -26,7 +26,7 @@ const (
 	mainSource       = "package main\n"
 	sourceFile       = "a.go"
 	allowFile        = "hack/cmd-branches.allow"
-	placementRow     = "internal/a layer=domain concerns=x max=3\n"
+	placementRow     = "internal/a layer=domain concerns=rule max=3\n"
 	acceptedAt       = "cmd/x/testdata/env-accepted"
 	gosecDecision    = "D1 nolint a.go gosec - 1\n"
 	gosecChange      = "change nolint a.go gosec - -> 1" + needs
@@ -1060,7 +1060,7 @@ func TestMapAndRequiredChangesNeedADecisionUnlessTheyTighten(t *testing.T) {
 					placementmap.Path: placementRow,
 				},
 				head: tree{
-					placementmap.Path: "internal/a layer=domain concerns=x max=5\n",
+					placementmap.Path: "internal/a layer=domain concerns=rule max=5\n",
 				},
 			},
 			want: failing("change map " + placementmap.Path + " internal/a max 3 -> 5" + needs),
@@ -1086,10 +1086,10 @@ func TestMapAndRequiredChangesNeedADecisionUnlessTheyTighten(t *testing.T) {
 					placementmap.Path: placementRow,
 				},
 				head: tree{
-					placementmap.Path: "internal/a layer=domain concerns=x,y max=3\n",
+					placementmap.Path: "internal/a layer=domain concerns=rule,timer max=3\n",
 				},
 			},
-			want: failing("change map " + placementmap.Path + " internal/a concern y - -> 1" + needs),
+			want: failing("change map " + placementmap.Path + " internal/a concern timer - -> 1" + needs),
 		},
 		{
 			name: "a split plan added to an old row needs a decision",
@@ -1098,7 +1098,7 @@ func TestMapAndRequiredChangesNeedADecisionUnlessTheyTighten(t *testing.T) {
 					placementmap.Path: placementRow,
 				},
 				head: tree{
-					placementmap.Path: "internal/a layer=domain concerns=x split-plan=TBD max=3\n",
+					placementmap.Path: "internal/a layer=domain concerns=rule split-plan=TBD max=3\n",
 				},
 			},
 			want: failing("change map " + placementmap.Path + " internal/a split-plan - -> TBD" + needs),
@@ -1107,7 +1107,7 @@ func TestMapAndRequiredChangesNeedADecisionUnlessTheyTighten(t *testing.T) {
 			name: "a dropped split plan is free",
 			args: args{
 				base: tree{
-					placementmap.Path: "internal/a layer=domain concerns=x split-plan=TBD max=3\n",
+					placementmap.Path: "internal/a layer=domain concerns=rule split-plan=TBD max=3\n",
 				},
 				head: tree{
 					placementmap.Path: placementRow,
@@ -1135,19 +1135,19 @@ func TestMapAndRequiredChangesNeedADecisionUnlessTheyTighten(t *testing.T) {
 			name: "a changed concern row needs a decision",
 			args: args{
 				base: tree{
-					placementmap.Path: "concern=x owner=internal/a check=judgement reviewer=clean-arch\n",
+					placementmap.Path: "concern=budget owner=internal/a check=judgement reviewer=clean-arch\n",
 				},
 				head: tree{
-					placementmap.Path: "concern=x owner=internal/b check=judgement reviewer=clean-arch\n",
+					placementmap.Path: "concern=budget owner=internal/b check=judgement reviewer=clean-arch\n",
 				},
 			},
-			want: failing("change map " + placementmap.Path + " concern=x owner internal/a -> internal/b" + needs),
+			want: failing("change map " + placementmap.Path + " concern=budget owner internal/a -> internal/b" + needs),
 		},
 		{
 			name: "a concern row without its reviewer is a usage error",
 			args: args{
 				head: tree{
-					placementmap.Path: "concern=x owner=internal/a check=judgement\n",
+					placementmap.Path: "concern=budget owner=internal/a check=judgement\n",
 				},
 			},
 			want: want{
