@@ -287,7 +287,7 @@ func TestEveryTargetMustRunPerIterationAndTheBenchOnlyLoops(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
-			exit := run(measuredArguments(t, tt.args), &stdout, &stderr)
+			exit := run(t.Context(), measuredArguments(t, tt.args), &stdout, &stderr)
 			got := want{
 				exit:   exit,
 				stdout: tooltest.Lines(stdout.String()),
@@ -411,7 +411,7 @@ func TestBadInvocationsExitTwo(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
-			exit := run(tt.arguments(t), &stdout, &stderr)
+			exit := run(t.Context(), tt.arguments(t), &stdout, &stderr)
 			got := []any{exit, stdout.String(), strings.Contains(stderr.String(), tt.want)}
 			if diff := cmp.Diff([]any{2, "", true}, got); diff != "" {
 				t.Errorf("mismatch (-want +got):\n%s\nstderr: %s", diff, stderr.String())

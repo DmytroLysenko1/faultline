@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
 	"github.com/DmytroLysenko1/faultline/hack/internal/report"
+	"github.com/DmytroLysenko1/faultline/hack/internal/runner"
 )
 
 const (
@@ -42,31 +44,31 @@ type measurement struct {
 }
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(runner.Interruptible(run))
 }
 
-func run(arguments []string, stdout, stderr io.Writer) int {
+func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) int {
 	return report.Run(stdout, stderr, func() (report.Verdict, error) {
 		parsed, err := parse(arguments, stderr)
 		if err != nil {
 			return report.Verdict{}, err
 		}
-		lines, err := findings(&parsed)
+		lines, err := findings(ctx, &parsed)
 		return report.Verdict{
 			Failing: lines,
 		}, err
 	})
 }
 
-func findings(parsed *options) ([]string, error) {
-	targets, err := deriveTargets(parsed)
+func findings(ctx context.Context, parsed *options) ([]string, error) {
+	targets, err := deriveTargets(ctx, parsed)
 	if err != nil {
 		return nil, err
 	}
 	if len(targets) == 0 {
 		return []string{noTarget + parsed.dir}, nil
 	}
-	measured, err := measure(parsed)
+	measured, err := measure(ctx, parsed)
 	if err != nil {
 		return nil, err
 	}
@@ -97,20 +99,20 @@ func (o *options) required() []string {
 	return []string{o.base, o.head, o.dir, o.tree, o.benchmark, o.small, o.large}
 }
 
-func deriveTargets(parsed *options) ([]target, error) {
-	base, err := loadOne(parsed.base, parsed.dir)
+func deriveTargets(ctx context.Context, parsed *options) ([]target, error) {
+	base, err := loadOne(ctx, parsed.base, parsed.dir)
 	if err != nil {
 		return nil, err
 	}
-	head, err := loadOne(parsed.head, parsed.dir)
+	head, err := loadOne(ctx, parsed.head, parsed.dir)
 	if err != nil {
 		return nil, err
 	}
 	return derive(&base, &head)
 }
 
-func loadOne(tree, dir string) (load.Package, error) {
-	loaded, err := load.Load(load.Options{
+func loadOne(ctx context.Context, tree, dir string) (load.Package, error) {
+	loaded, err := load.Load(ctx, load.Options{
 		Root:     tree,
 		Patterns: []string{localPrefix + dir},
 	})
@@ -123,12 +125,12 @@ func loadOne(tree, dir string) (load.Package, error) {
 	return loaded[0], nil
 }
 
-func measure(parsed *options) (measurement, error) {
+func measure(ctx context.Context, parsed *options) (measurement, error) {
 	root, err := load.Absolute(parsed.tree)
 	if err != nil {
 		return measurement{}, fmt.Errorf("%s: %w", parsed.tree, err)
 	}
-	packages, err := load.Load(load.Options{
+	packages, err := load.Load(ctx, load.Options{
 		Root:     root,
 		Patterns: []string{localPrefix + parsed.dir},
 		Tests:    true,

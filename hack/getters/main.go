@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/hack/internal/allowfile"
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
 	"github.com/DmytroLysenko1/faultline/hack/internal/report"
+	"github.com/DmytroLysenko1/faultline/hack/internal/runner"
 )
 
 type getterKind string
@@ -43,10 +45,10 @@ type options struct {
 }
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(runner.Interruptible(run))
 }
 
-func run(arguments []string, stdout, stderr io.Writer) int {
+func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) int {
 	parsed, err := parse(arguments, stderr)
 	if err != nil {
 		return report.Usage(stderr, err)
@@ -55,7 +57,7 @@ func run(arguments []string, stdout, stderr io.Writer) int {
 		Name:  allowfile.Getters,
 		Flags: parsed.allow,
 		Measure: func(allowfile.Entries) (allowfile.Measurement, error) {
-			counts, err := check(parsed)
+			counts, err := check(ctx, parsed)
 			return allowfile.Measurement{
 				Counts: counts,
 			}, err
@@ -80,8 +82,8 @@ func parse(arguments []string, stderr io.Writer) (options, error) {
 	}, nil
 }
 
-func check(parsed options) (map[string]int, error) {
-	packages, err := load.Load(load.Options{
+func check(ctx context.Context, parsed options) (map[string]int, error) {
+	packages, err := load.Load(ctx, load.Options{
 		Root:     parsed.root,
 		Patterns: parsed.patterns,
 		Tests:    true,

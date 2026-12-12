@@ -138,7 +138,7 @@ func TestRuleOwnerCorpora(t *testing.T) {
 			},
 		},
 	}
-	tooltest.RunTable(t, run, allowfile.RuleOwner, tests)
+	tooltest.RunTable(t, tooltest.InContext(t, run), allowfile.RuleOwner, tests)
 }
 
 func TestAllowFileRatchet(t *testing.T) {
@@ -187,7 +187,7 @@ func TestAllowFileRatchet(t *testing.T) {
 			},
 		},
 	}
-	tooltest.RunTable(t, run, allowfile.RuleOwner, tests)
+	tooltest.RunTable(t, tooltest.InContext(t, run), allowfile.RuleOwner, tests)
 }
 
 func TestUsageAndNameFlag(t *testing.T) {
@@ -250,5 +250,5 @@ func TestUsageAndNameFlag(t *testing.T) {
 			},
 		},
 	}
-	tooltest.RunTable(t, run, allowfile.RuleOwner, tests)
+	tooltest.RunTable(t, tooltest.InContext(t, run), allowfile.RuleOwner, tests)
 }

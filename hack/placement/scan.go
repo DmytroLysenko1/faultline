@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"go/ast"
 	"go/token"
 	"go/types"
@@ -42,8 +43,8 @@ type tree struct {
 	envInCmd []string
 }
 
-func scan(root string) (*tree, error) {
-	packages, err := load.Load(load.Options{
+func scan(ctx context.Context, root string) (*tree, error) {
+	packages, err := load.Load(ctx, load.Options{
 		Root:     root,
 		Patterns: []string{load.EveryPackage},
 	})

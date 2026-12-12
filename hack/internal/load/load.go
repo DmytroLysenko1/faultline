@@ -54,16 +54,16 @@ type Options struct {
 
 type Skip func(relative string, entry fs.DirEntry) bool
 
-func Load(options Options) ([]Package, error) {
+func Load(ctx context.Context, options Options) ([]Package, error) {
 	root, err := filepath.Abs(options.Root)
 	if err != nil {
 		return nil, err
 	}
 	options.Root = root
 	if _, statErr := os.Stat(filepath.Join(root, moduleFile)); statErr == nil {
-		return loadModule(options)
+		return loadModule(ctx, options)
 	}
-	return loadLoose(options)
+	return loadLoose(ctx, options)
 }
 
 func Relative(root, path string) string {
@@ -154,8 +154,8 @@ func Nothing(string, fs.DirEntry) bool {
 	return false
 }
 
-func loadModule(options Options) ([]Package, error) {
-	config := targetConfig(options.Root, loadMode)
+func loadModule(ctx context.Context, options Options) ([]Package, error) {
+	config := targetConfig(ctx, options.Root, loadMode)
 	config.Tests = options.Tests
 	loaded, err := packages.Load(config, options.Patterns...)
 	if err != nil {
@@ -203,23 +203,22 @@ func (p *Package) adopt(root string, file *ast.File, seen map[string]bool) {
 	p.Names = append(p.Names, name)
 }
 
-func loadLoose(options Options) ([]Package, error) {
+func loadLoose(ctx context.Context, options Options) ([]Package, error) {
 	files, err := GoFiles(options.Root, options.Tests, Nothing)
 	if err != nil {
 		return nil, err
 	}
-	return Loose(options.Root, files)
+	return Loose(ctx, options.Root, files)
 }
 
-func Loose(root string, relatives []string) ([]Package, error) {
-	byDir := map[string][]string{}
-	for _, relative := range relatives {
-		path := filepath.Join(root, relative)
-		byDir[filepath.Dir(path)] = append(byDir[filepath.Dir(path)], path)
-	}
+func Loose(ctx context.Context, root string, relatives []string) ([]Package, error) {
+	byDir := byDirectory(root, relatives)
 	fset := token.NewFileSet()
 	var result []Package
 	for _, dir := range slices.Sorted(maps.Keys(byDir)) {
+		if ctx.Err() != nil {
+			return nil, context.Cause(ctx)
+		}
 		pkg, checkErr := checkDir(fset, root, dir, byDir[dir])
 		if checkErr != nil {
 			return nil, checkErr
@@ -227,6 +226,15 @@ func Loose(root string, relatives []string) ([]Package, error) {
 		result = append(result, pkg)
 	}
 	return result, nil
+}
+
+func byDirectory(root string, relatives []string) map[string][]string {
+	byDir := map[string][]string{}
+	for _, relative := range relatives {
+		path := filepath.Join(root, relative)
+		byDir[filepath.Dir(path)] = append(byDir[filepath.Dir(path)], path)
+	}
+	return byDir
 }
 
 func checkDir(fset *token.FileSet, root, dir string, paths []string) (Package, error) {
@@ -266,8 +274,7 @@ func PackageFiles(ctx context.Context, root string) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	config := targetConfig(absolute, packages.NeedName|packages.NeedFiles)
-	config.Context = ctx
+	config := targetConfig(ctx, absolute, packages.NeedName|packages.NeedFiles)
 	listed, err := packages.Load(config, EveryPackage)
 	if err != nil {
 		return nil, fmt.Errorf("list packages in %s: %w", absolute, err)
@@ -281,11 +288,12 @@ func PackageFiles(ctx context.Context, root string) (map[string]string, error) {
 	return files, nil
 }
 
-func targetConfig(root string, mode packages.LoadMode) *packages.Config {
+func targetConfig(ctx context.Context, root string, mode packages.LoadMode) *packages.Config {
 	return &packages.Config{
-		Mode: mode,
-		Dir:  root,
-		Env:  append(os.Environ(), targetOS, targetArch),
+		Context: ctx,
+		Mode:    mode,
+		Dir:     root,
+		Env:     append(os.Environ(), targetOS, targetArch),
 	}
 }
 

@@ -144,7 +144,7 @@ func TestEveryDecisionInCmdNeedsAnAllowLine(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			got := want{
-				exit: run(withAllow(t, tt.args), &stdout, &stderr),
+				exit: run(t.Context(), withAllow(t, tt.args), &stdout, &stderr),
 			}
 			got.stdout = stdout.String()
 			if diff := cmp.Diff(tt.want, got, cmp.AllowUnexported(want{})); diff != "" {
@@ -212,7 +212,7 @@ func TestUsageAndName(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			got := want{
-				exit: run(withAllow(t, tt.args), &stdout, &stderr),
+				exit: run(t.Context(), withAllow(t, tt.args), &stdout, &stderr),
 			}
 			got.stdout = stdout.String()
 			if diff := cmp.Diff(tt.want, got, cmp.AllowUnexported(want{})); diff != "" {

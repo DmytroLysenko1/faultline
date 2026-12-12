@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
 	"github.com/DmytroLysenko1/faultline/hack/internal/repopath"
 	"github.com/DmytroLysenko1/faultline/hack/internal/report"
+	"github.com/DmytroLysenko1/faultline/hack/internal/runner"
 	"github.com/DmytroLysenko1/faultline/hack/internal/symbols"
 )
 
@@ -38,10 +40,10 @@ type options struct {
 }
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(runner.Interruptible(run))
 }
 
-func run(arguments []string, stdout, stderr io.Writer) int {
+func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) int {
 	parsed, err := parse(arguments, stderr)
 	if err != nil {
 		return report.Usage(stderr, err)
@@ -50,7 +52,7 @@ func run(arguments []string, stdout, stderr io.Writer) int {
 		Name:  allowfile.LeakGuard,
 		Flags: parsed.allow,
 		Measure: func(allowed allowfile.Entries) (allowfile.Measurement, error) {
-			packages, err := load.Load(load.Options{
+			packages, err := load.Load(ctx, load.Options{
 				Root:     parsed.root,
 				Patterns: []string{load.EveryPackage},
 				Tests:    true,

@@ -8,7 +8,7 @@ import (
 
 func Fixture(t *testing.T, files ...string) load.Package {
 	t.Helper()
-	loaded, err := load.Loose(".", files)
+	loaded, err := load.Loose(t.Context(), ".", files)
 	if err != nil {
 		t.Fatalf("load fixture: %v", err)
 	}

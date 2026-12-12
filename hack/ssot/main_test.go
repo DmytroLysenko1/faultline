@@ -883,7 +883,7 @@ func checkRun(t *testing.T, given args, expected want) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
 	got := want{
-		exit:  run(tooltest.WithAllow(t, allowfile.SSOT, given.allow, given.arguments), &stdout, &stderr),
+		exit:  run(t.Context(), tooltest.WithAllow(t, allowfile.SSOT, given.allow, given.arguments), &stdout, &stderr),
 		lines: tooltest.Lines(stdout.String()),
 	}
 	if diff := cmp.Diff(expected, got, cmp.AllowUnexported(want{})); diff != "" {

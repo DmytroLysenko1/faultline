@@ -206,7 +206,7 @@ func assertRun(t *testing.T, given args, expected want) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
 	got := want{
-		exit: run(withAllow(t, given), &stdout, &stderr),
+		exit: run(t.Context(), withAllow(t, given), &stdout, &stderr),
 	}
 	got.stdout = stdout.String()
 	if diff := cmp.Diff(expected, got, cmp.AllowUnexported(want{})); diff != "" {

@@ -1,6 +1,7 @@
 package load
 
 import (
+	"context"
 	"errors"
 	"go/parser"
 	"go/token"
@@ -171,7 +172,7 @@ func TestLoadModule(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := Load(Options{
+			got, err := Load(t.Context(), Options{
 				Root:     modRoot,
 				Patterns: tt.args.patterns,
 				Tests:    tt.args.tests,
@@ -187,7 +188,7 @@ func TestLoadModule(t *testing.T) {
 }
 
 func TestLoadModuleFillsDirAndTypeInfo(t *testing.T) {
-	got, err := Load(Options{
+	got, err := Load(t.Context(), Options{
 		Root:     modRoot,
 		Patterns: []string{"./b"},
 	})
@@ -207,7 +208,7 @@ func TestLoadModuleFillsDirAndTypeInfo(t *testing.T) {
 }
 
 func TestLoadModuleWithNoMatchIsAnError(t *testing.T) {
-	_, err := Load(Options{
+	_, err := Load(t.Context(), Options{
 		Root:     modRoot,
 		Patterns: []string{"./nothere"},
 	})
@@ -252,7 +253,7 @@ func TestLoadWithoutGoModIsLoose(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := Load(Options{
+			got, err := Load(t.Context(), Options{
 				Root:  looseRoot,
 				Tests: tt.tests,
 			})
@@ -267,7 +268,7 @@ func TestLoadWithoutGoModIsLoose(t *testing.T) {
 }
 
 func TestLooseTypeChecksAgainstTheStandardLibrary(t *testing.T) {
-	got, err := Loose(looseRoot, []string{"p/p.go"})
+	got, err := Loose(t.Context(), looseRoot, []string{"p/p.go"})
 	if err != nil {
 		t.Fatalf("err = %v", err)
 	}
@@ -283,9 +284,18 @@ func TestLooseTypeChecksAgainstTheStandardLibrary(t *testing.T) {
 }
 
 func TestLooseOnAMissingFileFails(t *testing.T) {
-	_, err := Loose(looseRoot, []string{"p/missing.go"})
+	_, err := Loose(t.Context(), looseRoot, []string{"p/missing.go"})
 	if !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("err = %v, want %v", err, fs.ErrNotExist)
+	}
+}
+
+func TestLooseStopsOnACancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := Loose(ctx, looseRoot, []string{"p/p.go"})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want %v", err, context.Canceled)
 	}
 }
 

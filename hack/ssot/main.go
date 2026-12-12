@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/hack/internal/allowfile"
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
 	"github.com/DmytroLysenko1/faultline/hack/internal/report"
+	"github.com/DmytroLysenko1/faultline/hack/internal/runner"
 	"github.com/DmytroLysenko1/faultline/hack/internal/symbols"
 )
 
@@ -40,22 +42,22 @@ func (s source) owner(declaration ast.Decl) string {
 }
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(runner.Interruptible(run))
 }
 
-func run(arguments []string, stdout, stderr io.Writer) int {
+func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) int {
 	parsed, err := parse(arguments, stderr)
 	if err != nil {
 		return report.Usage(stderr, err)
 	}
 	if parsed.helpers {
-		return printHelpers(parsed, stdout, stderr)
+		return printHelpers(ctx, parsed, stdout, stderr)
 	}
 	return allowfile.Tool{
 		Name:  allowfile.SSOT,
 		Flags: parsed.allow,
 		Measure: func(allowfile.Entries) (allowfile.Measurement, error) {
-			sources, err := sourcesOf(parsed)
+			sources, err := sourcesOf(ctx, parsed)
 			if err != nil {
 				return allowfile.Measurement{}, err
 			}
@@ -66,17 +68,17 @@ func run(arguments []string, stdout, stderr io.Writer) int {
 	}.Run(stdout, stderr)
 }
 
-func printHelpers(parsed options, stdout, stderr io.Writer) int {
+func printHelpers(ctx context.Context, parsed options, stdout, stderr io.Writer) int {
 	return report.Run(stdout, stderr, func() (report.Verdict, error) {
-		sources, err := sourcesOf(parsed)
+		sources, err := sourcesOf(ctx, parsed)
 		return report.Verdict{
 			Failing: helperLines(sources),
 		}, err
 	})
 }
 
-func sourcesOf(parsed options) ([]source, error) {
-	packages, err := load.Load(load.Options{
+func sourcesOf(ctx context.Context, parsed options) ([]source, error) {
+	packages, err := load.Load(ctx, load.Options{
 		Root:     parsed.root,
 		Patterns: parsed.patterns,
 	})

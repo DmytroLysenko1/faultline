@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -17,10 +18,9 @@ import (
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
 	"github.com/DmytroLysenko1/faultline/hack/internal/repopath"
 	"github.com/DmytroLysenko1/faultline/hack/internal/report"
+	"github.com/DmytroLysenko1/faultline/hack/internal/runner"
 	"github.com/DmytroLysenko1/faultline/hack/internal/symbols"
 )
-
-const ()
 
 var (
 	errUsage  = errors.New("usage: cmdbranch [-allow f] <root>")
@@ -44,10 +44,10 @@ type options struct {
 }
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(runner.Interruptible(run))
 }
 
-func run(arguments []string, stdout, stderr io.Writer) int {
+func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) int {
 	parsed, err := parse(arguments, stderr)
 	if err != nil {
 		return report.Usage(stderr, err)
@@ -56,7 +56,7 @@ func run(arguments []string, stdout, stderr io.Writer) int {
 		Name:  allowfile.CmdBranches,
 		Flags: parsed.allow,
 		Measure: func(allowfile.Entries) (allowfile.Measurement, error) {
-			counts, err := check(parsed)
+			counts, err := check(ctx, parsed)
 			return allowfile.Measurement{
 				Counts: counts,
 			}, err
@@ -64,8 +64,8 @@ func run(arguments []string, stdout, stderr io.Writer) int {
 	}.Run(stdout, stderr)
 }
 
-func check(parsed options) (map[string]int, error) {
-	packages, err := cmdPackages(parsed.root)
+func check(ctx context.Context, parsed options) (map[string]int, error) {
+	packages, err := cmdPackages(ctx, parsed.root)
 	if err != nil {
 		return nil, err
 	}
@@ -92,19 +92,19 @@ func parse(arguments []string, stderr io.Writer) (options, error) {
 	}, nil
 }
 
-func cmdPackages(root string) ([]load.Package, error) {
-	loaded, err := load.Load(load.Options{
+func cmdPackages(ctx context.Context, root string) ([]load.Package, error) {
+	loaded, err := load.Load(ctx, load.Options{
 		Root:     root,
 		Patterns: []string{"./cmd/..."},
 	})
 	if err != nil && !errors.Is(err, load.ErrNoPackages) {
 		return nil, err
 	}
-	extra, err := looseCmdFiles(root, loaded)
+	extra, err := looseCmdFiles(ctx, root, loaded)
 	return append(loaded, extra...), err
 }
 
-func looseCmdFiles(root string, loaded []load.Package) ([]load.Package, error) {
+func looseCmdFiles(ctx context.Context, root string, loaded []load.Package) ([]load.Package, error) {
 	files, err := load.GoFiles(root, false, outsideCmd)
 	if err != nil {
 		return nil, err
@@ -113,7 +113,7 @@ func looseCmdFiles(root string, loaded []load.Package) ([]load.Package, error) {
 	if err != nil {
 		return nil, err
 	}
-	return load.Loose(absolute, unloadedCmdFiles(files, loaded))
+	return load.Loose(ctx, absolute, unloadedCmdFiles(files, loaded))
 }
 
 func unloadedCmdFiles(files []string, loaded []load.Package) []string {

@@ -81,7 +81,7 @@ func TestEveryEnvNameABinaryReadsHasARowOrAnAcceptedLine(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := envRowFindings(tt.args)
+			got, err := envRowFindings(t.Context(), tt.args)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}

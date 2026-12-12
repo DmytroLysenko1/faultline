@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/hack/internal/allowfile"
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
 	"github.com/DmytroLysenko1/faultline/hack/internal/report"
+	"github.com/DmytroLysenko1/faultline/hack/internal/runner"
 )
 
 var errUsage = errors.New("usage: ruleowner [-allow f] <module dir> [patterns...]")
@@ -22,22 +24,22 @@ type options struct {
 }
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(runner.Interruptible(run))
 }
 
-func run(arguments []string, stdout, stderr io.Writer) int {
+func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) int {
 	parsed, err := parse(arguments, stderr)
 	if err != nil {
 		return report.Usage(stderr, err)
 	}
 	if parsed.sites {
-		return printSites(parsed, stdout, stderr)
+		return printSites(ctx, parsed, stdout, stderr)
 	}
 	return allowfile.Tool{
 		Name:  allowfile.RuleOwner,
 		Flags: parsed.allow,
 		Measure: func(allowfile.Entries) (allowfile.Measurement, error) {
-			work, err := record(parsed)
+			work, err := record(ctx, parsed)
 			if err != nil {
 				return allowfile.Measurement{}, err
 			}
@@ -48,9 +50,9 @@ func run(arguments []string, stdout, stderr io.Writer) int {
 	}.Run(stdout, stderr)
 }
 
-func printSites(parsed options, stdout, stderr io.Writer) int {
+func printSites(ctx context.Context, parsed options, stdout, stderr io.Writer) int {
 	return report.Run(stdout, stderr, func() (report.Verdict, error) {
-		work, err := record(parsed)
+		work, err := record(ctx, parsed)
 		if err != nil {
 			return report.Verdict{}, err
 		}
@@ -83,7 +85,7 @@ func parse(arguments []string, stderr io.Writer) (options, error) {
 	}, nil
 }
 
-func record(parsed options) (*recorder, error) {
+func record(ctx context.Context, parsed options) (*recorder, error) {
 	root, err := load.Absolute(parsed.root)
 	if err != nil {
 		return nil, fmt.Errorf("ruleowner root: %w", err)
@@ -92,7 +94,7 @@ func record(parsed options) (*recorder, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ruleowner module: %w", err)
 	}
-	loaded, err := load.Load(load.Options{
+	loaded, err := load.Load(ctx, load.Options{
 		Root:     root,
 		Patterns: parsed.patterns,
 	})

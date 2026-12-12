@@ -102,12 +102,12 @@ func printMapMode(_ context.Context, _ *options, stdout, stderr io.Writer) int {
 	return printMapName(stdout, stderr)
 }
 
-func treeMode(_ context.Context, parsed *options, stdout, stderr io.Writer) int {
+func treeMode(ctx context.Context, parsed *options, stdout, stderr io.Writer) int {
 	return allowfile.Tool{
 		Name:  allowfile.Placement,
 		Flags: parsed.allow,
 		Measure: func(allowfile.Entries) (allowfile.Measurement, error) {
-			counts, err := treeMeasure(parsed)
+			counts, err := treeMeasure(ctx, parsed)
 			return allowfile.Measurement{
 				Counts: counts,
 			}, err
@@ -166,27 +166,27 @@ func (o *options) resolved(set *flag.FlagSet) (options, error) {
 	return *o, err
 }
 
-func generateMode(_ context.Context, parsed *options, stdout, stderr io.Writer) int {
-	scanned, err := scan(parsed.root)
+func generateMode(ctx context.Context, parsed *options, stdout, stderr io.Writer) int {
+	scanned, err := scan(ctx, parsed.root)
 	if err != nil {
 		return report.Usage(stderr, err)
 	}
 	return printMap(stdout, stderr, generated(scanned.packages))
 }
 
-func treeMeasure(parsed *options) (map[string]int, error) {
-	scanned, err := scan(parsed.root)
+func treeMeasure(ctx context.Context, parsed *options) (map[string]int, error) {
+	scanned, err := scan(ctx, parsed.root)
 	if err != nil {
 		return nil, err
 	}
-	lines, err := findings(parsed, scanned)
+	lines, err := findings(ctx, parsed, scanned)
 	if err != nil {
 		return nil, err
 	}
 	return keyed(lines), nil
 }
 
-func findings(parsed *options, scanned *tree) ([]string, error) {
+func findings(ctx context.Context, parsed *options, scanned *tree) ([]string, error) {
 	mapped, err := placementmap.Read(parsed.mapPath)
 	if err != nil {
 		return nil, err
@@ -195,7 +195,7 @@ func findings(parsed *options, scanned *tree) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	unlisted, err := envRowFindings(parsed.root)
+	unlisted, err := envRowFindings(ctx, parsed.root)
 	if err != nil {
 		return nil, err
 	}

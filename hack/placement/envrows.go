@@ -55,7 +55,7 @@ type envScan struct {
 
 type taint map[*types.Func]map[int]bool
 
-func envRowFindings(root string) ([]string, error) {
+func envRowFindings(ctx context.Context, root string) ([]string, error) {
 	module, err := load.Module(root)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -63,7 +63,7 @@ func envRowFindings(root string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	packages, err := binaryPackages(root)
+	packages, err := binaryPackages(ctx, root)
 	if err != nil {
 		return nil, err
 	}
@@ -78,8 +78,8 @@ func envRowFindings(root string) ([]string, error) {
 	return scan.findings()
 }
 
-func binaryPackages(root string) ([]load.Package, error) {
-	packages, err := load.Load(load.Options{
+func binaryPackages(ctx context.Context, root string) ([]load.Package, error) {
+	packages, err := load.Load(ctx, load.Options{
 		Root:     root,
 		Patterns: []string{cmdPattern},
 		Tests:    true,
