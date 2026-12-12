@@ -382,10 +382,12 @@ func TestADecisionsCommitOnAnOlderBaseAsksForARebaseInBothModes(t *testing.T) {
 		Stderr: "the decisions commit is not on the base: " + short(decisions) + " does not descend from " + short(tip) +
 			"; rebase onto " + short(tip) + "\n",
 	}
-	for _, mode := range []string{"-pr", "-anchor"} {
-		got := tooltest.Invoke(run, []string{mode, "-repo", r.dir, "-base", tip})
-		if diff := cmp.Diff(stale, got); diff != "" {
-			t.Errorf("%s mismatch (-want +got):\n%s", mode, diff)
+	for _, base := range []string{tip, "HEAD^1"} {
+		for _, mode := range []string{"-pr", "-anchor"} {
+			got := tooltest.Invoke(run, []string{mode, "-repo", r.dir, "-base", base})
+			if diff := cmp.Diff(stale, got); diff != "" {
+				t.Errorf("%s -base %s mismatch (-want +got):\n%s", mode, base, diff)
+			}
 		}
 	}
 }

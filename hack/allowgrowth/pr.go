@@ -19,6 +19,7 @@ const (
 	shortWidth   = 7
 	hashGroup    = 1
 	suffixGroup  = 2
+	commitPeel   = "^{commit}"
 )
 
 var errStaleAnchor = errors.New("the decisions commit is not on the base")
@@ -78,7 +79,11 @@ func (p pullRequest) onBase(anchor string) error {
 	if err != nil || onBase {
 		return err
 	}
-	base := short(p.base)
+	resolved, err := p.repo.git.text("rev-parse", "--verify", p.base+commitPeel)
+	if err != nil {
+		return err
+	}
+	base := short(strings.TrimSpace(resolved))
 	return fmt.Errorf("%w: %s does not descend from %s; rebase onto %s", errStaleAnchor, short(anchor), base, base)
 }
 

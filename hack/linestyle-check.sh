@@ -5,7 +5,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=hack/guard-lib.sh
 source "$here/guard-lib.sh"
 cd "$(git rev-parse --show-toplevel)"
-base=$(change_base "${1:-HEAD}" linestyle) || exit 2
+base=$(change_base "${1:-}" linestyle) || exit 2
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT

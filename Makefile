@@ -145,7 +145,7 @@ mod-check: ## Fail if go.mod/go.sum are not tidy
 	go mod tidy -diff
 
 .PHONY: lint
-CHANGE_BASE ?= $(shell git rev-parse --quiet --verify '@{upstream}' >/dev/null 2>&1 && echo '@{upstream}' || echo HEAD)
+CHANGE_BASE ?= $(shell git rev-parse --quiet --verify '@{upstream}' >/dev/null 2>&1 && echo '@{upstream}')
 
 lint: $(GOLANGCI_LINT) ## Run golangci-lint and the one-line style check on changed lines
 	$(GOLANGCI_LINT) run ./...

@@ -78,16 +78,18 @@ probe "a changed file no guard reads" 0 "printf '\\n' >>deploy/dev/README.md"
 git -C "$scratch/repo" reset -q --hard
 git -C "$scratch/repo" commit -q --allow-empty -m second
 ciBase() {
-	local name=$1 ci=$2 want=$3 got=0
-	(cd "$scratch/repo" && CI=$ci bash hack/c1-check.sh no-such-base HEAD >"$scratch/out" 2>&1) || got=$?
-	if [ "$got" != "$want" ]; then
-		echo "probe MISMATCH: $name: c1-check rc $got, want $want"
+	local name=$1 ci=$2 want=$3 said=$4 script=$5 base=$6 got=0
+	(cd "$scratch/repo" && CI=$ci bash "hack/$script" "$base" >"$scratch/out" 2>&1) || got=$?
+	if [ "$got" != "$want" ] || ! grep -qF -- "$said" "$scratch/out"; then
+		echo "probe MISMATCH: $name: $script rc $got, want $want with \"$said\""
 		cat "$scratch/out"
 		mismatches=$((mismatches + 1))
 	fi
 }
-ciBase "a base that is not a commit fails in CI" true 2
-ciBase "a base that is not a commit falls back to HEAD~1 outside CI" "" 0
+ciBase "a base that is not a commit fails c1-check in CI" true 2 "CI names its base" c1-check.sh no-such-base
+ciBase "a base that is not a commit falls back to HEAD~1 outside CI" "" 0 "checking against HEAD~1" c1-check.sh no-such-base
+ciBase "an empty base fails linestyle-check in CI" true 2 "CI names its base" linestyle-check.sh ""
+ciBase "an empty base falls back to HEAD~1 outside CI" "" 0 "checking against HEAD~1" linestyle-check.sh ""
 branch=$(git -C "$scratch/repo" symbolic-ref --short HEAD)
 staleMerge() {
 	local name=$1 want=$2 dev=$3 pr=$4 start devTip prTip merge got=0
@@ -135,25 +137,26 @@ mergeRef() {
 		mismatches=$((mismatches + 1))
 	fi
 }
+moved() {
+	printf 'the base moved; rebase onto %s (event base %s, %s at %s, refs/pull/%s/merge merges onto %s)' "$1" "$2" "$1" "$3" "$4" "$5"
+}
 mergeRef "a pull request with a fresh merge commit" 0 "$merge" 7 "$merge^2" null "$branch" "$tip"
-mergeRef "a pull request GitHub reports unmergeable" 2 "unmergeable; update the branch from $branch" 7 "$merge^2" false "$branch" "$tip"
-mergeRef "a pull request without a merge commit" 2 "fetch of refs/pull/8/merge failed: fatal:" 8 "$merge^2" null "$branch" "$tip"
+mergeRef "a pull request GitHub reports unmergeable" 2 "unmergeable; rebase onto $branch" 7 "$merge^2" false "$branch" "$tip"
+mergeRef "a pull request without a merge commit" 2 "fetch of refs/heads/$branch and refs/pull/8/merge failed: fatal:" 8 "$merge^2" null "$branch" "$tip"
 mergeRef "a merge commit of an older head" 2 "merges $(git -C "$scratch/repo" rev-parse "$merge^2"), not the head" 7 "$merge^1" true "$branch" "$tip"
 mergeRef "a merge ref without a second parent" 2 "refs/pull/10/merge is not a merge commit" 10 "$merge^2" null "$branch" "$tip"
 mergeRef "a merge commit onto a foreign first parent" 2 \
-	"merges onto $(git -C "$scratch/repo" rev-parse "$foreign^1"), which is not on $branch at $tip (a retarget or a foreign merge); update the branch" \
-	9 "$merge^2" null "$branch" "$tip"
-mergeRef "a pull request retargeted to another branch" 2 \
-	"merges onto $tip, which is not on other at $(git -C "$scratch/repo" rev-parse "$tip~1") (a retarget or a foreign merge); update the branch" \
-	7 "$merge^2" null other "$tip~1"
-mergeRef "an event base the base branch no longer holds" 2 "the event base $foreign is not on $branch at $tip" 7 "$merge^2" null "$branch" "$foreign"
+	"$(moved "$branch" "$tip" "$tip" 9 "$(git -C "$scratch/repo" rev-parse "$foreign^1")")" 9 "$merge^2" null "$branch" "$tip"
+older=$(git -C "$scratch/repo" rev-parse "$tip~1")
+mergeRef "a pull request retargeted to another branch" 2 "$(moved other "$older" "$older" 7 "$tip")" 7 "$merge^2" null other "$older"
+mergeRef "an event base the base branch no longer holds" 2 "$(moved "$branch" "$foreign" "$tip" 7 "$tip")" 7 "$merge^2" null "$branch" "$foreign"
+mergeRef "an event base older than the base tip" 2 "$(moved "$branch" "$older" "$tip" 7 "$tip")" 7 "$merge^2" null "$branch" "$older"
 git -C "$scratch/repo" remote set-url origin "$scratch/no-such-origin.git"
-mergeRef "an origin the fetch cannot reach" 2 "fetch of refs/heads/$branch failed: fatal:" 7 "$merge^2" null "$branch" "$tip"
+mergeRef "an origin the fetch cannot reach" 2 "fetch of refs/heads/$branch and refs/pull/7/merge failed: fatal:" 7 "$merge^2" null "$branch" "$tip"
 git -C "$scratch/repo" remote set-url origin "$scratch/origin.git"
-moved=$(git -C "$scratch/repo" commit-tree -p "$tip" -m "the base moves on" "$tip^{tree}")
-git -C "$scratch/repo" push -q origin "$moved:refs/heads/$branch"
-mergeRef "a merge commit onto a base that moved on" 2 \
-	"$branch moved to $moved after GitHub merged refs/pull/7/merge onto $tip; update the branch" 7 "$merge^2" null "$branch" "$tip"
+pushed=$(git -C "$scratch/repo" commit-tree -p "$tip" -m "the base moves on" "$tip^{tree}")
+git -C "$scratch/repo" push -q origin "$pushed:refs/heads/$branch"
+mergeRef "a merge commit onto a base that moved on" 2 "$(moved "$branch" "$tip" "$pushed" 7 "$tip")" 7 "$merge^2" null "$branch" "$tip"
 git -C "$scratch/repo" checkout -q "$branch"
 corpusScenarios=0
 for corpus in accepted-probes pr-probes; do
@@ -171,4 +174,4 @@ fi
 if [ "$mismatches" -gt 0 ]; then
 	exit 1
 fi
-echo "allowgrowth probes: $weakenings weakenings of Makefile recipes, a CI script and ci.yml, a new GNUmakefile, tool Go file and workflow each need a decision; a hack script the Makefile stops naming keeps its tool family; an edit to deploy/dev/README.md needs none; a base that is not a commit fails c1-check only in CI; the judge of a stale pull request sees what merges both ways; guard-merge fails closed on an unmergeable, absent, stale-head, single-parent, foreign, retargeted, stale-base or unfetchable merge commit and an event base off the branch; $corpusScenarios accepted and pr scenarios keep their exits"
+echo "allowgrowth probes: $weakenings weakenings of Makefile recipes, a CI script and ci.yml, a new GNUmakefile, tool Go file and workflow each need a decision; a hack script the Makefile stops naming keeps its tool family; an edit to deploy/dev/README.md needs none; a base that is not a commit fails c1-check and an empty base fails linestyle-check only in CI; the judge of a stale pull request sees what merges both ways; guard-merge fails closed on an unmergeable, absent, stale-head, single-parent, foreign, retargeted or unfetchable merge commit and on an event base that is not the base tip; $corpusScenarios accepted and pr scenarios keep their exits"
