@@ -52,7 +52,7 @@ func (c Command) run(ctx context.Context, arguments []string, stdout, stderr *by
 	command.Stderr = stderr
 	err := command.Run()
 	if ctx.Err() != nil {
-		return fmt.Errorf("%w: %v", context.Cause(ctx), err)
+		return fmt.Errorf("%w: %s", context.Cause(ctx), err.Error())
 	}
 	return err
 }

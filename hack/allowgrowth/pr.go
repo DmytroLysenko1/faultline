@@ -49,7 +49,7 @@ func (p pullRequest) check() ([]string, error) {
 	if len(search.touching) == 0 {
 		return p.withoutAnchor(search.bootstrap)
 	}
-	return p.fromAnchor(search)
+	return p.fromAnchor(&search)
 }
 
 func printAnchor(stdout io.Writer, p pullRequest) ([]string, error) {
@@ -78,10 +78,11 @@ func (p pullRequest) onBase(anchor string) error {
 	if err != nil || onBase {
 		return err
 	}
-	return fmt.Errorf("%w: %s does not descend from %s; rebase onto %s", errStaleAnchor, short(anchor), short(p.base), short(p.base))
+	base := short(p.base)
+	return fmt.Errorf("%w: %s does not descend from %s; rebase onto %s", errStaleAnchor, short(anchor), base, base)
 }
 
-func (p pullRequest) fromAnchor(search anchorSearch) ([]string, error) {
+func (p pullRequest) fromAnchor(search *anchorSearch) ([]string, error) {
 	anchor := search.touching[0]
 	if search.bootstrap && anchor != search.commits[0] {
 		first := "bootstrap: the owner-decisions commit " + short(anchor) + " must be the first commit after " + p.base
