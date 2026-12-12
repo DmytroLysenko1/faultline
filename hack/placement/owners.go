@@ -61,17 +61,17 @@ func printOwners(stdout io.Writer, packages []string) error {
 }
 
 func ownersOf(root string, files []string, rows map[string]*placementmap.Row, mapName string) ownerPackages {
-	var owners ownerPackages
-	for _, dir := range changedDirs(files) {
-		mapped, ok := rows[dir]
-		if mapped != nil && mapped.Layer != placementmap.LayerHarness {
-			owners.packages = append(owners.packages, dir)
-		}
-		if !ok && slices.ContainsFunc(files, rowSource(root, dir)) {
-			owners.missing = append(owners.missing, missingRow(dir, mapName))
-		}
+	dirs := changedDirs(files)
+	return ownerPackages{
+		packages: lo.Filter(dirs, func(dir string, _ int) bool {
+			mapped := rows[dir]
+			return mapped != nil && mapped.Layer != placementmap.LayerHarness
+		}),
+		missing: lo.FilterMap(dirs, func(dir string, _ int) (string, bool) {
+			_, mapped := rows[dir]
+			return missingRow(dir, mapName), !mapped && slices.ContainsFunc(files, rowSource(root, dir))
+		}),
 	}
-	return owners
 }
 
 func rowSource(root, dir string) func(string) bool {

@@ -455,7 +455,8 @@ func TestSourceMarkersNeedADecisionOnlyWhenAdded(t *testing.T) {
 			name: "a field named like an ignore on another value is not counted under a dot import",
 			args: args{
 				head: tree{
-					"a_test.go": "package a\n\nimport . \"go.uber.org/goleak\"\n\nvar o = other.IgnoreCurrent\n\nvar _ = Find\n",
+					"a_test.go": "package a\n\nimport . \"go.uber.org/goleak\"\n\n" +
+						"var o = other.IgnoreCurrent\n\nvar _ = Find\n",
 				},
 			},
 			want: want{
@@ -765,7 +766,8 @@ func TestGuardRecipesAndToolsNeedADecisionWhenChanged(t *testing.T) {
 					makefilePath: conditionalMakefile("true"),
 				},
 			},
-			want: failing("change make Makefile lint " + digest([]byte("go vet ./...")) + " -> " + digest([]byte("true")) + needs),
+			want: failing("change make Makefile lint " + digest([]byte("go vet ./...")) +
+				" -> " + digest([]byte("true")) + needs),
 		},
 		{
 			name: "an ignore-errors prefix needs a decision",
@@ -874,7 +876,8 @@ func TestGuardRecipesAndToolsNeedADecisionWhenChanged(t *testing.T) {
 			name: "a goleak ignore in a test of a guard tool needs a decision",
 			args: args{
 				base: importingTool(plainInternal),
-				head: withFile(importingTool(plainInternal), "hack/sleeps/main_test.go", leakSource+"var o = goleak.IgnoreCurrent()\n"),
+				head: withFile(importingTool(plainInternal), "hack/sleeps/main_test.go",
+					leakSource+"var o = goleak.IgnoreCurrent()\n"),
 			},
 			want: failing("change goleak hack/sleeps/main_test.go IgnoreCurrent - -> 1" + needs),
 		},

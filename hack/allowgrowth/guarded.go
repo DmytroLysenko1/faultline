@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/samber/lo"
+
 	"github.com/DmytroLysenko1/faultline/hack/internal/load"
 )
 
@@ -61,13 +63,7 @@ func (b *builder) guarded(tokens, files []string) (guardTools, error) {
 	if err != nil {
 		return guardTools{}, err
 	}
-	roots := make([]string, 0, len(tokens))
-	for _, each := range tokens {
-		roots = append(roots, packages.roots(each)...)
-		if _, isPackage := packages[each]; !isPackage && !strings.HasSuffix(each, recursive) {
-			tools.files[each] = true
-		}
-	}
+	roots := tools.addTokens(tokens, packages)
 	module, err := b.module()
 	if err != nil {
 		return guardTools{}, err
@@ -75,29 +71,60 @@ func (b *builder) guarded(tokens, files []string) (guardTools, error) {
 	return tools, b.closeOver(tools, packages, module, roots)
 }
 
-func (b *builder) withSourcedScripts(tokens []string, packages packageFiles) ([]string, error) {
-	seen := map[string]bool{}
-	var called []string
-	for pending := slices.Clone(tokens); len(pending) > 0; pending = pending[1:] {
-		script := pending[0]
-		if seen[script] || !strings.HasSuffix(script, shellSuffix) {
-			continue
+func (g guardTools) addTokens(tokens []string, packages packageFiles) []string {
+	roots := make([]string, 0, len(tokens))
+	for _, each := range tokens {
+		roots = append(roots, packages.roots(each)...)
+		if _, isPackage := packages[each]; !isPackage && !strings.HasSuffix(each, recursive) {
+			g.files[each] = true
 		}
-		seen[script] = true
-		content, err := b.read(script)
+	}
+	return roots
+}
+
+type scriptWalk struct {
+	builder  *builder
+	packages packageFiles
+	seen     map[string]bool
+	called   []string
+}
+
+func (b *builder) withSourcedScripts(tokens []string, packages packageFiles) ([]string, error) {
+	walk := scriptWalk{
+		builder:  b,
+		packages: packages,
+		seen:     map[string]bool{},
+	}
+	for pending := slices.Clone(tokens); len(pending) > 0; pending = pending[1:] {
+		sourced, err := walk.visit(pending[0])
 		if err != nil {
 			return nil, err
 		}
-		for _, each := range hackTokensOf(string(content)) {
-			if strings.HasSuffix(each, shellSuffix) {
-				pending = append(pending, each)
-			}
-			if len(packages.roots(each)) > 0 {
-				called = append(called, each)
-			}
-		}
+		pending = append(pending, sourced...)
 	}
-	return slices.Concat(tokens, slices.Sorted(maps.Keys(seen)), called), nil
+	return slices.Concat(tokens, slices.Sorted(maps.Keys(walk.seen)), walk.called), nil
+}
+
+func (w *scriptWalk) visit(script string) ([]string, error) {
+	if w.seen[script] || !isScript(script) {
+		return nil, nil
+	}
+	w.seen[script] = true
+	content, err := w.builder.read(script)
+	if err != nil {
+		return nil, err
+	}
+	tokens := hackTokensOf(string(content))
+	w.called = append(w.called, lo.Filter(tokens, func(each string, _ int) bool {
+		return len(w.packages.roots(each)) > 0
+	})...)
+	return lo.Filter(tokens, func(each string, _ int) bool {
+		return isScript(each)
+	}), nil
+}
+
+func isScript(name string) bool {
+	return strings.HasSuffix(name, shellSuffix)
 }
 
 func (p packageFiles) roots(tokenText string) []string {

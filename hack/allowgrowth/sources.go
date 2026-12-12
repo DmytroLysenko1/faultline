@@ -160,30 +160,44 @@ func (b *builder) addGoleak(name string, file *ast.File) {
 	if goleakName == "" {
 		return
 	}
-	var visit func(ast.Node) bool
-	visit = func(node ast.Node) bool {
-		ignore, counted := goleakIgnore(node, goleakName)
-		if counted {
-			b.entries.add(key(familyGoleak, name, ignore))
-		}
-		selector, isSelector := node.(*ast.SelectorExpr)
-		if isSelector && !counted {
-			ast.Inspect(selector.X, visit)
-		}
-		return !counted && !isSelector
+	counter := goleakCounter{
+		builder:    b,
+		file:       name,
+		goleakName: goleakName,
 	}
-	ast.Inspect(file, visit)
+	ast.Inspect(file, counter.visit)
 }
 
-func goleakIgnore(node ast.Node, goleakName string) (string, bool) {
+type goleakCounter struct {
+	builder    *builder
+	file       string
+	goleakName string
+}
+
+func (c goleakCounter) visit(node ast.Node) bool {
 	switch reference := node.(type) {
 	case *ast.SelectorExpr:
-		receiver, isIdent := reference.X.(*ast.Ident)
-		return reference.Sel.Name, isIdent && receiver.Name == goleakName && isIgnore(reference.Sel.Name)
+		return c.visitSelector(reference)
 	case *ast.Ident:
-		return reference.Name, goleakName == dotImport && isIgnore(reference.Name)
+		c.count(reference.Name, c.goleakName == dotImport)
 	}
-	return "", false
+	return true
+}
+
+func (c goleakCounter) visitSelector(selector *ast.SelectorExpr) bool {
+	receiver, isIdent := selector.X.(*ast.Ident)
+	if isIdent && receiver.Name == c.goleakName {
+		c.count(selector.Sel.Name, true)
+		return false
+	}
+	ast.Inspect(selector.X, c.visit)
+	return false
+}
+
+func (c goleakCounter) count(name string, fromGoleak bool) {
+	if fromGoleak && isIgnore(name) {
+		c.builder.entries.add(key(familyGoleak, c.file, name))
+	}
 }
 
 func isIgnore(name string) bool {

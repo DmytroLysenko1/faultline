@@ -44,28 +44,40 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
+type mode func(parsed *options, stdout, stderr io.Writer) int
+
 func run(arguments []string, stdout, stderr io.Writer) int {
 	parsed, err := parse(arguments, stderr)
 	if err != nil {
 		return report.Usage(stderr, err)
 	}
-	if parsed.printMap {
-		return printMapName(stdout, stderr)
+	return parsed.mode()(&parsed, stdout, stderr)
+}
+
+func (o *options) mode() mode {
+	switch {
+	case o.printMap:
+		return func(_ *options, stdout, stderr io.Writer) int {
+			return printMapName(stdout, stderr)
+		}
+	case o.ownersPath != "":
+		return ownersMode
+	case o.checklistPath != "":
+		return func(parsed *options, stdout, stderr io.Writer) int {
+			return checklistMode(context.Background(), parsed, stdout, stderr)
+		}
+	case o.generate:
+		return generateMode
 	}
-	if parsed.ownersPath != "" {
-		return ownersMode(&parsed, stdout, stderr)
-	}
-	if parsed.checklistPath != "" {
-		return checklistMode(context.Background(), &parsed, stdout, stderr)
-	}
-	if parsed.generate {
-		return generateMode(&parsed, stdout, stderr)
-	}
+	return treeMode
+}
+
+func treeMode(parsed *options, stdout, stderr io.Writer) int {
 	return allowfile.Tool{
 		Name:  allowfile.Placement,
 		Flags: parsed.allow,
 		Measure: func(allowfile.Entries) (allowfile.Measurement, error) {
-			counts, err := treeMeasure(&parsed)
+			counts, err := treeMeasure(parsed)
 			return allowfile.Measurement{
 				Counts: counts,
 			}, err
@@ -84,22 +96,31 @@ func printMapName(stdout, stderr io.Writer) int {
 func parse(arguments []string, stderr io.Writer) (options, error) {
 	set := flag.NewFlagSet(toolName, flag.ContinueOnError)
 	set.SetOutput(stderr)
-	generate := set.Bool("gen", false, "print a map for the tree instead of checking it")
-	mapPath := set.String("map", placementmap.Path, "map file, relative to root")
-	golangci := set.String("golangci", defaultGolangci, "golangci config, relative to root")
-	allow := allowfile.Register(set, "<finding key> <count> — <reason>")
-	checklistPath := set.String("checklist", "", "checklist.out: check only the reviewer answers against the map")
-	ownersPath := set.String("owners", "", "file of changed Go paths: print the owner packages they touch")
-	mapName := set.Bool("map-name", false, "print the default map path and exit")
+	var parsed options
+	parsed.register(set)
 	if err := set.Parse(arguments); err != nil {
 		return options{}, fmt.Errorf("placement flags: %w", err)
 	}
-	if allow.Named {
+	return parsed.resolved(set)
+}
+
+func (o *options) register(set *flag.FlagSet) {
+	set.BoolVar(&o.generate, "gen", false, "print a map for the tree instead of checking it")
+	set.StringVar(&o.mapName, "map", placementmap.Path, "map file, relative to root")
+	set.StringVar(&o.golangciPath, "golangci", defaultGolangci, "golangci config, relative to root")
+	o.allow = allowfile.Register(set, "<finding key> <count> — <reason>")
+	set.StringVar(&o.checklistPath, "checklist", "", "checklist.out: check only the reviewer answers against the map")
+	set.StringVar(&o.ownersPath, "owners", "", "file of changed Go paths: print the owner packages they touch")
+	set.BoolVar(&o.printMap, "map-name", false, "print the default map path and exit")
+}
+
+func (o *options) resolved(set *flag.FlagSet) (options, error) {
+	if o.allow.Named {
 		return options{
-			allow: allow,
+			allow: o.allow,
 		}, nil
 	}
-	if *mapName {
+	if o.printMap {
 		return options{
 			printMap: true,
 		}, nil
@@ -108,16 +129,10 @@ func parse(arguments []string, stderr io.Writer) (options, error) {
 		return options{}, errUsage
 	}
 	root, err := load.Absolute(set.Arg(0))
-	return options{
-		allow:         allow,
-		checklistPath: *checklistPath,
-		ownersPath:    *ownersPath,
-		golangciPath:  resolve(root, *golangci),
-		mapPath:       resolve(root, *mapPath),
-		mapName:       *mapPath,
-		generate:      *generate,
-		root:          root,
-	}, err
+	o.root = root
+	o.golangciPath = resolve(root, o.golangciPath)
+	o.mapPath = resolve(root, o.mapName)
+	return *o, err
 }
 
 func generateMode(parsed *options, stdout, stderr io.Writer) int {

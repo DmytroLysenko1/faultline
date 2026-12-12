@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -40,6 +41,7 @@ const (
 	treeMode         = 0o755
 	fileMode         = 0o644
 	makeNameAt       = 1
+	noRecipe         = -1
 )
 
 type makeRunner func(dir string, arguments ...string) ([]byte, error)
@@ -99,7 +101,8 @@ func recipeHeader() *regexp.Regexp {
 
 func makeAt(ctx context.Context) makeRunner {
 	return func(dir string, arguments ...string) ([]byte, error) {
-		command := exec.CommandContext(ctx, makeProgram, arguments...)
+		command := exec.CommandContext(ctx, makeProgram)
+		command.Args = append(command.Args, arguments...)
 		command.Dir = dir
 		command.Env = makeEnvironment(filepath.Dir(dir))
 		var stderr bytes.Buffer
@@ -120,12 +123,18 @@ func makeEnvironment(ceiling string) []string {
 	return append(inherited, ceilingVariable+ceiling, ciVariable)
 }
 
-func (r *revision) plan() (makePlan, error) {
+func (r *revision) plan() (plan makePlan, err error) {
 	work, err := os.MkdirTemp("", "allowgrowth-make-")
 	if err != nil {
 		return makePlan{}, err
 	}
-	defer os.RemoveAll(work)
+	defer func() {
+		err = errors.Join(err, os.RemoveAll(work))
+	}()
+	return r.planIn(work)
+}
+
+func (r *revision) planIn(work string) (makePlan, error) {
 	dir := filepath.Join(work, treeDir)
 	if err := r.materialize(dir); err != nil {
 		return makePlan{}, err
@@ -161,15 +170,18 @@ func (r *revision) materialize(dir string) error {
 		return err
 	}
 	for _, name := range names {
-		target := filepath.Join(dir, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(target), treeMode); err != nil {
-			return err
-		}
-		if err := os.WriteFile(target, r.files[name], fileMode); err != nil {
+		if err := writeTreeFile(filepath.Join(dir, filepath.FromSlash(name)), r.files[name]); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func writeTreeFile(target string, content []byte) error {
+	if err := os.MkdirAll(filepath.Dir(target), treeMode); err != nil {
+		return err
+	}
+	return os.WriteFile(target, content, fileMode)
 }
 
 func normalizedPlan(output []byte, dir string) string {
@@ -185,16 +197,12 @@ func parsePlan(output string) makePlan {
 		targets: map[string]*makeTarget{},
 	}
 	commands := plan.commandLines(output)
-	database := strings.SplitN(output, lineBreak+filesSection+lineBreak, 2)
-	for _, line := range strings.Split(database[0], lineBreak) {
-		if executionVariables().MatchString(line) {
-			plan.execution = append(plan.execution, line)
-		}
-	}
-	if len(database) > 1 {
-		files, _, _ := strings.Cut(database[1], filesSectionEnd)
-		plan.addDatabase(files)
-	}
+	variables, database, _ := strings.Cut(output, lineBreak+filesSection+lineBreak)
+	plan.execution = slices.DeleteFunc(strings.Split(variables, lineBreak), func(line string) bool {
+		return !executionVariables().MatchString(line)
+	})
+	files, _, _ := strings.Cut(database, filesSectionEnd)
+	plan.addDatabase(files)
 	for name, lines := range commands {
 		plan.target(name).commands = lines
 	}
@@ -213,17 +221,15 @@ func (p *makePlan) commandLines(output string) map[string][]string {
 	commands := map[string][]string{}
 	current := ""
 	for _, line := range strings.Split(output, lineBreak) {
-		if match := remake.FindStringSubmatch(line); match != nil {
+		match := remake.FindStringSubmatch(line)
+		switch {
+		case match != nil:
 			current = match[makeNameAt]
 			commands[current] = []string{}
 			p.order = append(p.order, current)
-			continue
-		}
-		if remade.MatchString(line) {
+		case remade.MatchString(line):
 			current = ""
-			continue
-		}
-		if current != "" {
+		case current != "":
 			commands[current] = append(commands[current], line)
 		}
 	}
@@ -261,26 +267,39 @@ func databaseLines(lines []string) []string {
 	})
 }
 
+type blockReader struct {
+	ignored        []string
+	variables      []string
+	afterAutomatic bool
+	recipeLines    int
+}
+
 func blockDetails(lines []string) []string {
-	var ignored, variables []string
-	afterAutomatic := false
-	recipeLines := -1
-	for _, line := range lines {
-		switch {
-		case recipeHeader().MatchString(line):
-			recipeLines = 0
-		case strings.HasPrefix(line, recipeLine) && recipeLines >= 0:
-			ignored = append(ignored, ignoredErrors(line, recipeLines)...)
-			recipeLines++
-		case line == automaticMark:
-			afterAutomatic = true
-			continue
-		case targetVariableLine().MatchString(line) && !afterAutomatic:
-			variables = append(variables, line)
-		}
-		afterAutomatic = false
+	reader := blockReader{
+		recipeLines: noRecipe,
 	}
-	return slices.Concat(ignored, variables)
+	for _, line := range lines {
+		reader.read(line)
+	}
+	return slices.Concat(reader.ignored, reader.variables)
+}
+
+func (r *blockReader) read(line string) {
+	afterAutomatic := r.afterAutomatic
+	r.afterAutomatic = line == automaticMark
+	switch {
+	case recipeHeader().MatchString(line):
+		r.recipeLines = 0
+	case r.inRecipe(line):
+		r.ignored = append(r.ignored, ignoredErrors(line, r.recipeLines)...)
+		r.recipeLines++
+	case targetVariableLine().MatchString(line) && !afterAutomatic:
+		r.variables = append(r.variables, line)
+	}
+}
+
+func (r *blockReader) inRecipe(line string) bool {
+	return strings.HasPrefix(line, recipeLine) && r.recipeLines != noRecipe
 }
 
 func ignoredErrors(line string, index int) []string {
@@ -292,12 +311,10 @@ func ignoredErrors(line string, index int) []string {
 	return []string{ignoredLine + strconv.Itoa(index)}
 }
 
-func (p makePlan) tokens() []string {
-	var tokens []string
-	for _, name := range p.order {
-		tokens = append(tokens, hackTokensOf(strings.Join(p.targets[name].commands, lineBreak))...)
-	}
-	return tokens
+func (p *makePlan) tokens() []string {
+	return lo.FlatMap(p.order, func(name string, _ int) []string {
+		return hackTokensOf(strings.Join(p.targets[name].commands, lineBreak))
+	})
 }
 
 func (t makeTarget) digest() string {
