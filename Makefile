@@ -88,12 +88,11 @@ docsdrift: ## Fail when a doc changed since CHANGE_BASE names a path that is gon
 	source hack/guard-lib.sh && base=$$(change_base "$(CHANGE_BASE)" docsdrift) && go run ./hack/docsdrift -repo . -base "$$base"
 
 .PHONY: guard-probes
-guard-probes: ## Scenario probes of the guard shell scripts and go test ./hack/... on git archive HEAD
+guard-probes: ## Scenario probes of the guard shell scripts; go test ./hack/... runs once, under -race in test-race
 	bash hack/required-tests-probes.sh
 	bash hack/handover-probes.sh
 	bash hack/verify-static-probes.sh
 	bash hack/allowgrowth-probes.sh
-	bash hack/archive-tests-probe.sh
 
 .PHONY: allowgrowth-pr
 allowgrowth-pr: ## D6: judge allow growth CHANGE_BASE..HEAD against hack/owner-decisions, then the C1 baselines
