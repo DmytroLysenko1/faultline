@@ -18,9 +18,10 @@ const (
 	startedVariable = "FAKE_GO_STARTED"
 	releaseVariable = "FAKE_GO_RELEASE"
 	firstVariable   = "FAKE_GO_FIRST"
-	fakeGo          = "#!/bin/sh\nmkdir \"$" + firstVariable + "\" 2>/dev/null || exit 1\n" +
-		"echo started >\"$" + startedVariable + "\"\nread line <\"$" + releaseVariable + "\"\nexit 1\n"
+	fakeGo          = "#!/bin/sh\nif mkdir \"$" + firstVariable + "\" 2>/dev/null; then\n" +
+		"echo started >\"$" + startedVariable + "\"\nfi\nread line <\"$" + releaseVariable + "\"\nexit 1\n"
 	releaseLine    = "release\n"
+	releasedCalls  = 16
 	cancelText     = "context canceled"
 	loadFailedExit = 2
 )
@@ -79,7 +80,7 @@ func releaseFakeGo(t *testing.T, release string) {
 			t.Error(closeErr)
 		}
 	})
-	if _, err := writer.WriteString(releaseLine); err != nil {
+	if _, err := writer.WriteString(strings.Repeat(releaseLine, releasedCalls)); err != nil {
 		t.Fatal(err)
 	}
 }
