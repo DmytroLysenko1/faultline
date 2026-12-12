@@ -257,6 +257,9 @@ func (b *builder) addRow(row *placementmap.Row) {
 	for _, each := range row.Concerns {
 		b.entries[key(familyMap, placementmap.Path, row.Dir, placementmap.ConcernKey, string(each))] = singleEntry
 	}
+	if row.Split != "" {
+		b.entries[key(familyMap, placementmap.Path, row.Dir, placementmap.SplitKey)] = row.Split
+	}
 	if row.MaxLines != 0 {
 		b.entries[key(familyMap, placementmap.Path, row.Dir, placementmap.MaxKey)] = strconv.Itoa(row.MaxLines)
 	}

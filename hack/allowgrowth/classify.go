@@ -112,6 +112,8 @@ func rowFieldTightens(field, from, to string) bool {
 		return to == absent
 	case placementmap.MaxKey:
 		return shrinks(from, to)
+	case placementmap.SplitKey:
+		return to == absent
 	}
 	return false
 }

@@ -973,6 +973,32 @@ func TestMapAndRequiredChangesNeedADecisionUnlessTheyTighten(t *testing.T) {
 			want: failing("change map hack/placement.map internal/a concern y - -> 1" + needs),
 		},
 		{
+			name: "a split plan added to an old row needs a decision",
+			args: args{
+				base: tree{
+					placementmap.Path: placementRow,
+				},
+				head: tree{
+					placementmap.Path: "internal/a layer=domain concerns=x split-plan=TBD max=3\n",
+				},
+			},
+			want: failing("change map hack/placement.map internal/a split-plan - -> TBD" + needs),
+		},
+		{
+			name: "a dropped split plan is free",
+			args: args{
+				base: tree{
+					placementmap.Path: "internal/a layer=domain concerns=x split-plan=TBD max=3\n",
+				},
+				head: tree{
+					placementmap.Path: placementRow,
+				},
+			},
+			want: want{
+				Exit: 0,
+			},
+		},
+		{
 			name: "a new placement row is free",
 			args: args{
 				base: tree{
