@@ -13,7 +13,7 @@ ref=refs/pull/$number/merge
 local_ref=refs/guard/merge
 local_base=refs/guard/base
 if [ "$mergeable" = false ]; then
-	echo "guard-merge: GitHub reports pull request $number unmergeable; rebase onto $base_ref" >&2
+	echo "guard-merge: GitHub reports pull request $number unmergeable onto $base_ref; rebase onto ${base_sha:0:7}" >&2
 	exit 2
 fi
 if ! failure=$(git fetch -q --no-tags origin "+refs/heads/$base_ref:$local_base" "+$ref:$local_ref" 2>&1); then
@@ -31,7 +31,7 @@ if [ "$merged" != "$(git rev-parse --verify --quiet "$head^{commit}")" ]; then
 fi
 merged_onto=$(git rev-parse --verify "$local_ref^1")
 if [ "$base_sha" != "$tip" ] || [ "$merged_onto" != "$tip" ]; then
-	echo "guard-merge: the base moved; rebase onto $base_ref (event base $base_sha, $base_ref at $tip, $ref merges onto $merged_onto)" >&2
+	echo "guard-merge: the base moved; rebase onto ${tip:0:7} (event base $base_sha, $base_ref at $tip, $ref merges onto $merged_onto)" >&2
 	exit 2
 fi
 git rev-parse "$local_ref"

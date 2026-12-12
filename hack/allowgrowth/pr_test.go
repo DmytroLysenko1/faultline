@@ -195,8 +195,8 @@ func TestBootstrapNeedsTheDecisionsCommitFirst(t *testing.T) {
 		judgeMain: mainSource,
 	})
 	missing.loosen("rollout")
-	assertWant(t, failing("bootstrap: no hack/allowgrowth at "+base+" and no decisions-only first commit\n"),
-		missing.judgePullRequest(base))
+	assertWant(t, failing("bootstrap: no hack/allowgrowth at "+short(base)+" and no decisions-only first commit\n"),
+		missing.judgePullRequest("HEAD~1"))
 
 	late := newRepository(t, false)
 	base = late.git("rev-parse", "HEAD")
@@ -206,7 +206,7 @@ func TestBootstrapNeedsTheDecisionsCommitFirst(t *testing.T) {
 	late.commit("judge")
 	decisions := late.decide()
 	late.loosen("rollout")
-	finding := "bootstrap: the owner-decisions commit " + short(decisions) + " must be the first commit after " + base + "\n"
+	finding := "bootstrap: the owner-decisions commit " + short(decisions) + " must be the first commit after " + short(base) + "\n"
 	assertWant(t, failing(finding), late.judgePullRequest(base))
 }
 

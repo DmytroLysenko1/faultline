@@ -79,18 +79,13 @@ func (p pullRequest) onBase(anchor string) error {
 	if err != nil || onBase {
 		return err
 	}
-	resolved, err := p.repo.git.text("rev-parse", "--verify", p.base+commitPeel)
-	if err != nil {
-		return err
-	}
-	base := short(strings.TrimSpace(resolved))
-	return fmt.Errorf("%w: %s does not descend from %s; rebase onto %s", errStaleAnchor, short(anchor), base, base)
+	return fmt.Errorf("%w: %s does not descend from %s; rebase onto %s", errStaleAnchor, short(anchor), short(p.base), short(p.base))
 }
 
 func (p pullRequest) fromAnchor(search *anchorSearch) ([]string, error) {
 	anchor := search.touching[0]
 	if search.bootstrap && anchor != search.commits[0] {
-		first := "bootstrap: the owner-decisions commit " + short(anchor) + " must be the first commit after " + p.base
+		first := "bootstrap: the owner-decisions commit " + short(anchor) + " must be the first commit after " + short(p.base)
 		return []string{first}, nil
 	}
 	return p.aroundAnchor(anchor, search.bootstrap)
@@ -98,7 +93,7 @@ func (p pullRequest) fromAnchor(search *anchorSearch) ([]string, error) {
 
 func (p pullRequest) withoutAnchor(bootstrap bool) ([]string, error) {
 	if bootstrap {
-		return []string{"bootstrap: no " + judgeTool + " at " + p.base + " and no decisions-only first commit"}, nil
+		return []string{"bootstrap: no " + judgeTool + " at " + short(p.base) + " and no decisions-only first commit"}, nil
 	}
 	return p.compare(p.base, p.head)
 }

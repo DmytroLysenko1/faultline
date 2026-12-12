@@ -138,10 +138,10 @@ mergeRef() {
 	fi
 }
 moved() {
-	printf 'the base moved; rebase onto %s (event base %s, %s at %s, refs/pull/%s/merge merges onto %s)' "$1" "$2" "$1" "$3" "$4" "$5"
+	printf 'the base moved; rebase onto %s (event base %s, %s at %s, refs/pull/%s/merge merges onto %s)' "${3:0:7}" "$2" "$1" "$3" "$4" "$5"
 }
 mergeRef "a pull request with a fresh merge commit" 0 "$merge" 7 "$merge^2" null "$branch" "$tip"
-mergeRef "a pull request GitHub reports unmergeable" 2 "unmergeable; rebase onto $branch" 7 "$merge^2" false "$branch" "$tip"
+mergeRef "a pull request GitHub reports unmergeable" 2 "unmergeable onto $branch; rebase onto ${tip:0:7}" 7 "$merge^2" false "$branch" "$tip"
 mergeRef "a pull request without a merge commit" 2 "fetch of refs/heads/$branch and refs/pull/8/merge failed: fatal:" 8 "$merge^2" null "$branch" "$tip"
 mergeRef "a merge commit of an older head" 2 "merges $(git -C "$scratch/repo" rev-parse "$merge^2"), not the head" 7 "$merge^1" true "$branch" "$tip"
 mergeRef "a merge ref without a second parent" 2 "refs/pull/10/merge is not a merge commit" 10 "$merge^2" null "$branch" "$tip"
