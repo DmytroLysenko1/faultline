@@ -77,7 +77,7 @@ cmd/faultctl → internal/cli: graph export -o dot|json
 | `internal/interfaces/connectapi/recovery` | `Handler` для `connect.WithRecover`: паника → `INTERNAL` с общим текстом `ErrPanic`, Error-лог со стеком | `connect` |
 | `internal/interfaces/connectapi/graphmap` | `Graph`: `Snapshot` → `faultline.v1.Graph`, `ErrDanglingEdge` | `topology`, `gen` |
 | `internal/interfaces/connectapi/timeout` | `Interceptor`: unary-дедлайн | `connect` |
-| `infrastructure/memjournal` | `Journal`: очередь пакетов в памяти, ограниченная по байтам (`Batch.Footprint()`) и по числу пакетов; `Limits`, `Stats`, `ErrInvalidLimits`, `ErrInvalidMax` | `telemetry`, `ingest`, `processing` (sentinel'ы портов) |
+| `memjournal` (удалён в срезе 4) | `Journal`: очередь пакетов в памяти, ограниченная по байтам (`Batch.Footprint()`) и по числу пакетов; `Limits`, `Stats`, `ErrInvalidLimits`, `ErrInvalidMax` | `telemetry`, `ingest`, `processing` (sentinel'ы портов) |
 | `internal/interfaces/otlp` | OTLP gRPC `TraceService`, маппинг pdata → `SpanSource` (`otlp/spanmap`) и `AcceptResult` → `partial_success`, карта ошибок, recovery-интерсептор | `application/ingest` |
 | `internal/cli` | команды `faultctl`, рендереры dot/json | `internal/gen` и stdlib; `internal/domain`, `internal/application`, `internal/infrastructure` запрещены |
 | `cmd/faultline`, `cmd/faultctl` | composition root, конфиг, сигналы, жизненный цикл | всё |
@@ -728,7 +728,7 @@ type Delivery interface {
 }
 ```
 
-**`infrastructure/memjournal`**
+**`memjournal`** (удалён в срезе 4)
 
 ```go
 var (
@@ -1127,7 +1127,7 @@ func checkBudget(cfg *Config, limit int64) error
 | `cmd/faultline` `realMain` | без подкоманды и с неизвестной → 2 и использование в stderr; неверная переменная → 2 и её имя в stderr; годный конфиг → 0. Один тест кода выхода процесса — повторный запуск `os.Args[0]` из `TestMain` с переменной-флагом, без `go build` |
 | пакеты D1 | пробы D3; `connectapi.WorstResponseBytes(20 000, 100 000) ≤ SendMaxBytes` (D4) |
 
-**Makefile:** в `test-probes` — строка `go test -count=1 -run 'TestWorstCaseHeap' ./internal/domain/topology/... ./infrastructure/memjournal/... ./internal/interfaces/connectapi/...`; `hack/cover-check.sh` исключает `cmd/faultline/main.go`, а не весь `cmd/`.
+**Makefile:** в `test-probes` — строка `go test -count=1 -run 'TestWorstCaseHeap' ./internal/domain/topology/... ./internal/interfaces/connectapi/...` и тогда ещё пакет `memjournal` (удалён в срезе 4); `hack/cover-check.sh` исключает `cmd/faultline/main.go`, а не весь `cmd/`.
 
 ### Срез 5b-2 — запуск и жизненный цикл: решения и Go-API (контракт тестов)
 
