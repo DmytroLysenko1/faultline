@@ -4,3 +4,6 @@ d13 tool hack/clock-twins-check.sh e8dd183b6594 1b784bc28023
 d14 tool hack/thincmd-check.sh 9b58a3de84cf 28483307bdd3
 d15 tool hack/linestyle-check.sh 1de060726307 1ca132e01b64
 d16 ci .github/workflows/ci.yml 279fe1632f61 038dedd72e10
+d17 ci .github/workflows/ci.yml 038dedd72e10 a176300c80fd
+d18 ci .github/workflows/guard.yml f9c03ae7d54f 6b8929fe9617
+d19 ci .github/workflows/stress.yml 4832a436cfa5 46cfe17f5eb3
