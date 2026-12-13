@@ -37,6 +37,7 @@ jobs:
         run: make verify-static CHANGE_BASE="$CHANGE_BASE"
 
       - name: C1 baselines (D6)
+        if: github.event_name == 'pull_request'
         run: bash hack/c1-check.sh "$CHANGE_BASE" HEAD
 
       - name: API compatibility
