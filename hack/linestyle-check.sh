@@ -1,24 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-base="${1:-HEAD}"
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=hack/guard-lib.sh
+source "$here/guard-lib.sh"
 cd "$(git rev-parse --show-toplevel)"
-if ! git rev-parse --verify --quiet "${base}^{commit}" >/dev/null; then
-	if ! git rev-parse --verify --quiet "HEAD~1^{commit}" >/dev/null; then
-		echo "linestyle: base $base is not a commit and HEAD has no parent" >&2
-		exit 2
-	fi
-	echo "linestyle: base $base is not a commit, checking against HEAD~1" >&2
-	base="HEAD~1"
-fi
+base=$(change_base "${1:-}" linestyle) || exit 2
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-git diff --no-renames --name-only --diff-filter=AM "$base" -- '*.go' >"$work/changed.all"
+guard_diff --name-only --diff-filter=AM "$base" -- '*.go' >"$work/changed.all"
 git ls-files --others --exclude-standard -- '*.go' >"$work/added.all"
-grep -v -e '^internal/gen/' -e '/testdata/' "$work/changed.all" >"$work/changed" || true
-grep -v -e '^internal/gen/' -e '/testdata/' "$work/added.all" >"$work/added" || true
+grep -v -e '^internal/gen/' "$work/changed.all" | drop_testdata >"$work/changed" || true
+grep -v -e '^internal/gen/' "$work/added.all" | drop_testdata >"$work/added" || true
 
 files=()
 while IFS= read -r file; do
@@ -34,7 +29,7 @@ if [[ -s "$work/changed" ]]; then
 	while IFS= read -r file; do
 		changed+=("$file")
 	done <"$work/changed"
-	git diff --no-renames -U0 "$base" -- "${changed[@]}" >"$work/diff"
+	guard_diff -U0 "$base" -- "${changed[@]}" >"$work/diff"
 	awk -v OFS='\t' '
 		/^\+\+\+ b\// { file = substr($0, 7) }
 		/^@@/ {

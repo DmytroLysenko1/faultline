@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=hack/guard-lib.sh
+source "$here/guard-lib.sh"
 
 units=(
 	internal/infrastructure/natsjs/natsunit
@@ -16,24 +19,10 @@ units=(
 	internal/infrastructure/selftrace/selftraceunit
 )
 
-spawn_allow="$(dirname "$0")/thincmd-spawn.allow"
-
 duration_unit='time\.(Nanosecond|Microsecond|Millisecond|Second|Minute|Hour)'
 sized_name='[A-Za-z0-9_]*(Budget|Bytes|Grace|Timeout|TTL)'
 operand="(${sized_name}|${duration_unit})"
 declared_default='^[0-9]+:[[:space:]]*(const[[:space:]]+)?(default|min|max)[A-Z][A-Za-z0-9_]*[[:space:]]'
-
-statement_patterns=(
-	'^[[:space:]]*go '
-	'\.Go\('
-	'select \{'
-	'^[[:space:]]*for \{'
-	'for range '
-	'time\.AfterFunc\('
-	'context\.AfterFunc\('
-	'net\.ListenConfig'
-	'http\.Server\{'
-)
 
 status=0
 
@@ -45,21 +34,7 @@ report() {
 }
 
 cmd_files() {
-	git ls-files -co --exclude-standard -- 'cmd/faultline/*.go' |
-		grep -v '_test\.go$'
-}
-
-scan() {
-	local rule="$1" pattern="$2" file="$3"
-	local hits
-	hits="$(grep -nE -- "$pattern" "$file" || true)"
-	[ -z "$hits" ] || report "$rule" "$(printf '%s\n' "$hits" | sed "s#^#${file}:#")"
-}
-
-scan_loops() {
-	local file="$1" hits
-	hits="$(grep -nE '^[[:space:]]*for ' "$file" | grep -vE '(^|[^[:alnum:]_])range([^[:alnum:]_]|$)' || true)"
-	[ -z "$hits" ] || report "a loop that is not a range" "$(printf '%s\n' "$hits" | sed "s#^#${file}:#")"
+	git ls-files -co --exclude-standard -- 'cmd/faultline/*.go' | drop_test_files
 }
 
 scan_durations() {
@@ -77,10 +52,6 @@ scan_arithmetic() {
 }
 
 while IFS= read -r file; do
-	for pattern in "${statement_patterns[@]}"; do
-		scan "cmd holds a statement the packages own" "$pattern" "$file"
-	done
-	scan_loops "$file"
 	scan_durations "$file"
 	scan_arithmetic "$file"
 done < <(cmd_files)
@@ -97,12 +68,10 @@ for dir in "${units[@]}"; do
 	files=()
 	while IFS= read -r file; do
 		files+=("$file")
-	done < <(git ls-files -co --exclude-standard -- "$dir/*.go" | grep -v '_test\.go$')
+	done < <(git ls-files -co --exclude-standard -- "$dir/*.go" | drop_test_files)
 	[ "${#files[@]}" -gt 0 ] || continue
 	while IFS= read -r spawn; do
-		location="${spawn%% *}"
-		owner="${location%%:*} ${spawn#* }"
-		grep -qxF "$owner" "$spawn_allow" || report "a goroutine outside the supervisor" "$spawn"
+		report "a goroutine outside the supervisor" "$spawn"
 	done < <(spawns_in "${files[@]}")
 done
 

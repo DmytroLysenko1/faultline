@@ -18,7 +18,6 @@ KIND_CLUSTER := faultline
 KIND_CONFIG := deploy/kind/kind-config.yaml
 
 PROTO_FILES := $(shell find api/proto -name '*.proto' 2>/dev/null)
-GO_PACKAGES := $(shell GOTOOLCHAIN=auto go list ./... 2>/dev/null)
 
 ##@ General
 
@@ -59,17 +58,17 @@ generate: $(BUF) ## Generate protobuf/connect code and bpf2go bindings
 ifneq ($(PROTO_FILES),)
 	PATH="$(BIN):$$PATH" $(BUF) generate
 endif
-ifneq ($(GO_PACKAGES),)
 	go generate ./...
-endif
 
 ##@ Verification
 
 .PHONY: verify
 verify: verify-static verify-tests-group verify-coverage verify-probes ## Everything CI runs
 
+GUARD_TARGETS := $(shell cat hack/tools.list)
+
 .PHONY: verify-static
-verify-static: mod-check lint thincmd-check vuln proto-lint gen-check shutdown-tests-check clock-twins-check ci-verify-check ## Static checks, one CI job
+verify-static: mod-check lint thincmd-check vuln proto-lint gen-check shutdown-tests-check clock-twins-check ci-verify-check $(GUARD_TARGETS) docsdrift guard-probes ## Static checks, one CI job
 
 .PHONY: verify-tests
 verify-tests: verify-tests-group verify-coverage ## Race tests and coverage thresholds on one machine
@@ -79,6 +78,38 @@ verify-tests-group: test-race ## Race tests of RACE_GROUP of RACE_GROUPS (all of
 
 .PHONY: verify-probes
 verify-probes: test-probes ## Heap and time probes, one CI job
+
+.PHONY: $(GUARD_TARGETS)
+$(GUARD_TARGETS): ## Guard detector over the tree with its counted allow file (hack/<tool>, design §3)
+	go run ./hack/$@ -allow hack/$$(go run ./hack/$@ -allow-name) .
+
+.PHONY: docsdrift
+docsdrift: ## Fail when a doc changed since CHANGE_BASE names a path that is gone or missing
+	source hack/guard-lib.sh && base=$$(change_base "$(CHANGE_BASE)" docsdrift) && go run ./hack/docsdrift -repo . -base "$$base"
+
+.PHONY: guard-probes
+guard-probes: ## Scenario probes of the guard shell scripts; go test ./hack/... runs once, under -race in test-race
+	bash hack/required-tests-probes.sh
+	bash hack/handover-probes.sh
+	bash hack/verify-static-probes.sh
+	bash hack/allowgrowth-probes.sh
+
+.PHONY: allowgrowth-pr
+allowgrowth-pr: ## D6: judge allow growth CHANGE_BASE..HEAD against hack/owner-decisions, then the C1 baselines
+	bash hack/allowgrowth-pr.sh "$(CHANGE_BASE)" HEAD
+	bash hack/c1-check.sh "$(CHANGE_BASE)" HEAD
+
+.PHONY: handover-check
+handover-check: ## Handover gate of SLICE against BASE: fresh outputs, every commit builds, checklist, required tests
+	bash hack/handover-check.sh "$(SLICE)" "$(BASE)"
+
+.PHONY: dup-sweep
+dup-sweep: ## Duplicate sweep of SLICE against BASE into work/SLICE/dup-sweep.out
+	bash hack/dup-sweep.sh "$(SLICE)" "$(BASE)"
+
+.PHONY: mutate-owner
+mutate-owner: ## Owner-test mutants of every placement.map owner touched since BASE, for SLICE
+	bash hack/mutate-owner.sh "$(SLICE)" "$(BASE)"
 
 .PHONY: clock-twins-check
 clock-twins-check: ## Fail when a type with Now() time.Time lives outside pkg/clock and is not justified in hack/clock-twins.allow
@@ -102,7 +133,7 @@ define selects-every-name
 endef
 
 .PHONY: thincmd-check
-thincmd-check: ## Fail when cmd/faultline holds a statement, loop, duration or budget arithmetic the unit packages own, or a unit package spawns an unlisted goroutine
+thincmd-check: ## Fail when cmd/faultline holds a duration constant or budget arithmetic the unit packages own, or a unit package spawns a goroutine outside its supervisor
 	./hack/thincmd-check.sh
 
 .PHONY: nilaway
@@ -114,24 +145,20 @@ mod-check: ## Fail if go.mod/go.sum are not tidy
 	go mod tidy -diff
 
 .PHONY: lint
-LINESTYLE_BASE ?= $(shell git rev-parse --quiet --verify '@{upstream}' >/dev/null 2>&1 && echo '@{upstream}' || echo HEAD)
+CHANGE_BASE ?= $(shell git rev-parse --quiet --verify '@{upstream}' >/dev/null 2>&1 && echo '@{upstream}')
 
 lint: $(GOLANGCI_LINT) ## Run golangci-lint and the one-line style check on changed lines
-ifneq ($(GO_PACKAGES),)
 	$(GOLANGCI_LINT) run ./...
-	./hack/linestyle-check.sh "$(LINESTYLE_BASE)"
-	@if command -v shellcheck >/dev/null; then shellcheck -x hack/*.sh; else echo "lint: shellcheck not installed, skipping hack/*.sh"; fi
-else
-	@echo "lint: no Go packages yet, skipping"
-endif
+	./hack/linestyle-check.sh "$(CHANGE_BASE)"
+	@if command -v shellcheck >/dev/null; then shellcheck -x $$(git ls-files 'hack/*.sh'); else echo "lint: shellcheck not installed, skipping hack/*.sh"; fi
+
+.PHONY: nolint-golden
+nolint-golden: $(GOLANGCI_LINT) ## Regenerate the nolint corpus golden with the pinned golangci-lint
+	./hack/nolint-golden.sh $(GOLANGCI_LINT) $(GOLANGCI_LINT_VERSION) hack/allowgrowth/testdata/nolint
 
 .PHONY: test
 test: ## Run unit tests
-ifneq ($(GO_PACKAGES),)
 	go test ./...
-else
-	@echo "test: no Go packages yet, skipping"
-endif
 
 .PHONY: test-durations
 test-durations: ## Refresh hack/test-durations.txt, the package and RACE_SHARDS test times race-shards.sh balances shards and groups by
@@ -145,11 +172,7 @@ RACE_GROUP ?=
 RACE_PROFILE = $(if $(RACE_GROUP),coverage-$(RACE_GROUP).out,coverage.out)
 
 test-race: ## Run unit tests with the race detector and coverage; the slowest packages run in parallel shards (RACE_SHARDS)
-ifneq ($(GO_PACKAGES),)
 	RACE_SHARDS="$(RACE_SHARDS)" RACE_GROUP="$(RACE_GROUP)" RACE_GROUPS="$(RACE_GROUPS)" ./hack/race-shards.sh $(RACE_PROFILE)
-else
-	@echo "test-race: no Go packages yet, skipping"
-endif
 
 TEST_PACKAGES ?= ./cmd/faultline
 TEST_SHARDS ?= 6
@@ -256,19 +279,11 @@ cover-merge: ## Merge the coverage-N.out profiles of all RACE_GROUPS found under
 
 .PHONY: verify-coverage
 verify-coverage: ## Enforce per-package coverage thresholds on coverage.out (NFR-MAINT-001)
-ifneq ($(GO_PACKAGES),)
 	./hack/cover-check.sh coverage.out
-else
-	@echo "verify-coverage: no Go packages yet, skipping"
-endif
 
 .PHONY: vuln
 vuln: ## Scan reachable code for known vulnerabilities
-ifneq ($(GO_PACKAGES),)
 	go tool govulncheck ./...
-else
-	@echo "vuln: no Go packages yet, skipping"
-endif
 
 .PHONY: proto-lint
 proto-lint: $(BUF) ## Lint protobuf API contract
@@ -281,8 +296,8 @@ endif
 .PHONY: proto-breaking
 proto-breaking: $(BUF) ## Check API compatibility against the last release tag (NFR-MAINT-003)
 ifneq ($(PROTO_FILES),)
-	@tag="$$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"; \
-	if [[ -z "$$tag" ]]; then echo "proto-breaking: no release tag v* yet, skipping"; exit 0; fi; \
+	@if [[ -z "$$(git tag --list 'v*')" ]]; then echo "proto-breaking: no release tag v* yet, skipping"; exit 0; fi; \
+	tag="$$(git describe --tags --abbrev=0 --match 'v*')"; \
 	echo "proto-breaking: against $$tag"; \
 	$(BUF) breaking --against ".git#tag=$$tag"
 else

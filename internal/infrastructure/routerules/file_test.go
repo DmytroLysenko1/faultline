@@ -32,15 +32,6 @@ func relativeLink(t *testing.T, target string) string {
 	return link
 }
 
-func fifo(t *testing.T) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "routes.fifo")
-	if err := syscall.Mkfifo(path, uint32(filetest.FileMode)); err != nil {
-		t.Fatalf("mkfifo: %v", err)
-	}
-	return path
-}
-
 func unreadable(t *testing.T) string {
 	t.Helper()
 	path := routerulestest.Write(t, routerulestest.Catalog)
@@ -145,7 +136,7 @@ func TestLoadingTheSameFileTwiceGivesTheSameHash(t *testing.T) {
 func TestABrokenRouteRulesFileIsAConfigError(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "absent.yaml")
 	dir := t.TempDir()
-	pipe := fifo(t)
+	pipe := filetest.Fifo(t, "routes.fifo")
 	tooLong := filetest.TooLongName(t)
 	clashing := routerulestest.Write(t, routerulestest.Clashing)
 	oversized := routerulestest.Write(t, strings.Repeat("#", routerules.MaxFileBytes+1))

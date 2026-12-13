@@ -38,6 +38,19 @@ func WriteAt(tb testing.TB, path string, contents []byte) string {
 	return path
 }
 
+func Copy(tb testing.TB, from string) string {
+	tb.Helper()
+	return CopyAt(tb, from, tb.TempDir())
+}
+
+func CopyAt(tb testing.TB, from, to string) string {
+	tb.Helper()
+	if err := os.CopyFS(to, os.DirFS(from)); err != nil {
+		tb.Fatalf("copy %s: %v", from, err)
+	}
+	return to
+}
+
 func Open(tb testing.TB) *os.File {
 	tb.Helper()
 	file, err := os.CreateTemp(tb.TempDir(), tempPattern)
@@ -64,6 +77,24 @@ func LinkAt(tb testing.TB, link, target string) {
 	if err := os.Symlink(target, link); err != nil {
 		tb.Fatalf("link %s to %s: %v", link, target, err)
 	}
+}
+
+func Executable(tb testing.TB, name string, contents []byte) string {
+	tb.Helper()
+	path := filepath.Join(tb.TempDir(), name)
+	if err := os.WriteFile(path, contents, ownerAllMode); err != nil {
+		tb.Fatalf("write %s: %v", path, err)
+	}
+	return path
+}
+
+func Fifo(tb testing.TB, name string) string {
+	tb.Helper()
+	path := filepath.Join(tb.TempDir(), name)
+	if err := syscall.Mkfifo(path, uint32(FileMode)); err != nil {
+		tb.Fatalf("mkfifo %s: %v", path, err)
+	}
+	return path
 }
 
 func Loop(tb testing.TB) string {

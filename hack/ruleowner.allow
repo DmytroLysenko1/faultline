@@ -1,0 +1,12 @@
+caller-reapplies natsjs.Topology.Validate owner=internal/infrastructure/natsjs 1 — baseline 20c1bb2, D3 false positive: journal.go:73 fielderr.Within carries the verdict (precision note §3)
+caller-reapplies natsjs.ValidateReplicas owner=internal/infrastructure/natsjs 1 — baseline 20c1bb2, carrier named outside the grammar: tokens/bucket.go:150 validReplicas wraps natsjs.ValidateReplicas with %w, rename to validateReplicas
+caller-reapplies operation.Operation.Validate owner=internal/domain/telemetry/operation 1 — baseline 20c1bb2, FIX record/decode.go checkSpan → span.New (Q7)
+caller-reapplies resource.Resource.Validate owner=internal/domain/telemetry/resource 1 — baseline 20c1bb2, FIX record/decode.go checkSpan → span.New (Q7)
+cmd-calls-rule natsjs.Topology.ValidateServed owner=internal/infrastructure/natsjs 1 — baseline 20c1bb2, owner pending
+cmd-calls-rule netaddr.Validate owner=pkg/netaddr 1 — baseline 20c1bb2, owner pending
+cmd-calls-rule record.ValidateTenant owner=internal/infrastructure/natsjs/record 1 — baseline 20c1bb2, owner pending
+cmd-calls-rule topology.Limits.ValidateServed owner=internal/domain/topology 1 — baseline 20c1bb2, owner pending
+owner-never-applies checkpoint.ValidName owner=internal/infrastructure/natsjs/checkpoint 1 — baseline 20c1bb2, owner pending
+owner-never-applies graphservice.ValidateResponseBudget owner=internal/interfaces/connectapi/graphservice 1 — baseline 20c1bb2, owner pending
+owner-never-applies natsjs.CheckLimit owner=internal/infrastructure/natsjs 3 — baseline 20c1bb2, owner pending
+owner-never-applies otlp.ValidateAdmission owner=internal/interfaces/otlp 1 — baseline 20c1bb2, owner pending

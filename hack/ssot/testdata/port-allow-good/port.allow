@@ -1,0 +1,1 @@
+port example.com/faultline/rolestack.Clock natsunit 1 — product interface: the stack hands every unit its clock

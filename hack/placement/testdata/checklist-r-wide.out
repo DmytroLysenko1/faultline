@@ -1,0 +1,19 @@
+# answers for slice x
+I reviewer=clean-arch answer=pass
+K reviewer=concurrency answer=pass
+G reviewer=pocock answer=pass
+CD reviewer=osmani answer=pass
+O reviewer=pstack answer=pass
+P reviewer=concurrency answer=pass
+stop reviewer=concurrency answer=pass
+concern=budget reviewer=clean-arch answer=pass
+concern=render reviewer=clean-arch answer=pass
+concern=exit-event reviewer=clean-arch answer=pass
+concern=hint reviewer=clean-arch answer=pass
+concern=readiness reviewer=clean-arch answer=pass
+concern=bounds reviewer=clean-arch answer=pass
+concern=restore-order reviewer=clean-arch answer=pass
+concern=stop-order reviewer=clean-arch answer=pass
+concern=grammar reviewer=clean-arch answer=pass
+concern=sizing reviewer=clean-arch answer=finding:internal/domain/order/order.go:15
+R reviewer=clean-arch answer=ssot:internal/domain/order/order.go:15 pattern=r

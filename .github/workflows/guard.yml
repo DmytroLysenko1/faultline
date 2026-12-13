@@ -1,0 +1,46 @@
+name: guard
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  allowgrowth:
+    name: allowgrowth
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Fetch the merge commit as git data
+        id: merge
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MERGEABLE: ${{ github.event.pull_request.mergeable }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          merge=$(bash hack/guard-merge.sh "$PR_NUMBER" "$HEAD_SHA" "$MERGEABLE" "$BASE_REF" "$BASE_SHA")
+          echo "sha=$merge" >> "$GITHUB_OUTPUT"
+
+      - name: Allow growth of what merges, judged by the base (D6)
+        env:
+          MERGE_SHA: ${{ steps.merge.outputs.sha }}
+        run: bash hack/allowgrowth-pr.sh "$MERGE_SHA^1" "$MERGE_SHA" "$MERGE_SHA^1"

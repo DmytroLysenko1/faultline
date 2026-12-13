@@ -1,0 +1,4 @@
+cmd/app layer=cmd concerns=env-read,exit-map,os-exit,signal,wiring
+cmd/listed layer=cmd concerns=env-read,exit-map,os-exit,signal,wiring
+cmd/plain layer=cmd concerns=env-read,exit-map,os-exit,signal,wiring
+pkg/testkit/envtabletest layer=test concerns=harness
