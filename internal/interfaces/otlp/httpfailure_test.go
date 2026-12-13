@@ -2,6 +2,7 @@ package otlp
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -162,7 +163,7 @@ func TestHTTPRefusalsAnswerWithTheirRule(t *testing.T) {
 				t.Fatalf("no HTTP rule for %v", tt.args)
 			}
 			exchange, recorder := refusedExchange(t, http.NoBody)
-			exchange.respondRefused(failure, noDiscard)
+			exchange.respondRefused(t.Context(), failure, noDiscard)
 			tt.want.ContentType = "application/x-protobuf"
 			tt.want.ContentLength = lengthOf(t, recorder)
 			if diff := cmp.Diff(tt.want, refusalAnswerOf(t, recorder)); diff != "" {
@@ -191,7 +192,7 @@ func TestHTTPTooManyRequestsDrainsTheBody(t *testing.T) {
 		holdLimit:  SlotHoldLimit,
 		abort:      func() {},
 	})
-	exchange.respondRefused(statusFailure(shareStatus()), body.discard)
+	exchange.respondRefused(t.Context(), statusFailure(shareStatus()), body.discard)
 	want := refusalAnswer{
 		Status:        http.StatusTooManyRequests,
 		Code:          codes.ResourceExhausted,
@@ -211,7 +212,7 @@ func TestHTTPRefusalsBesides429LeaveTheBodyUnread(t *testing.T) {
 	discarded := false
 	exchange, _ := refusedExchange(t, http.NoBody)
 	failure, _ := httpFailureOf(errUnsupportedMediaType)
-	exchange.respondRefused(failure, func() error {
+	exchange.respondRefused(t.Context(), failure, func() error {
 		discarded = true
 		return nil
 	})
@@ -252,7 +253,7 @@ func TestHTTPTooManyRequestsStopsDrainingAStalledBody(t *testing.T) {
 			},
 		})
 		started := time.Now()
-		exchange.respondRefused(statusFailure(shareStatus()), body.discard)
+		exchange.respondRefused(t.Context(), statusFailure(shareStatus()), body.discard)
 		if waited := time.Since(started); waited != SlotHoldLimit {
 			t.Errorf("drained for %v, want the hold limit %v", waited, SlotHoldLimit)
 		}
@@ -296,7 +297,7 @@ func TestHTTPResponseToAReaderThatStallsIsAborted(t *testing.T) {
 		}
 		failure, _ := httpFailureOf(errPathNotFound)
 		started := time.Now()
-		recovered := respondRecovering(exchange, failure)
+		recovered := respondRecovering(t.Context(), exchange, failure)
 		if !errors.Is(recovered, http.ErrAbortHandler) {
 			t.Fatalf("respond ended with %v, want http.ErrAbortHandler", recovered)
 		}
@@ -306,14 +307,14 @@ func TestHTTPResponseToAReaderThatStallsIsAborted(t *testing.T) {
 	})
 }
 
-func respondRecovering(exchange httpExchange, failure httpFailure) (recovered error) {
+func respondRecovering(ctx context.Context, exchange httpExchange, failure httpFailure) (recovered error) {
 	defer func() {
 		caught, isError := recover().(error)
 		if isError {
 			recovered = caught
 		}
 	}()
-	exchange.respondRefused(failure, noDiscard)
+	exchange.respondRefused(ctx, failure, noDiscard)
 	return nil
 }
 

@@ -1,6 +1,7 @@
 package otlp
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -8,12 +9,123 @@ import (
 	"strconv"
 	"time"
 
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/decodelimit"
+	"github.com/DmytroLysenko1/faultline/pkg/recovery"
 )
 
-const pastDeadlineSeconds = 1
+type routePath string
+
+const (
+	pastDeadlineSeconds           = 1
+	tracesPath          routePath = "/v1/traces"
+)
+
+func (p routePath) String() string {
+	return string(p)
+}
 
 var errResponseStalled = errors.New("response was not taken in time")
+
+type httpHandler struct {
+	export   guardedExport
+	events   *httpEvents
+	inFlight *handlersInFlight
+	codec    *decodelimit.Codec
+}
+
+func newHTTPHandler(export guardedExport, codec *decodelimit.Codec, options Options) *httpHandler {
+	return &httpHandler{
+		export:   export,
+		events:   newHTTPEvents(export.events, options),
+		inFlight: newHandlersInFlight(),
+		codec:    codec,
+	}
+}
+
+func (h *httpHandler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	ctx := request.Context()
+	exchange := httpExchange{
+		writer:  writer,
+		request: request,
+		events:  h.export.events,
+	}
+	defer exchange.recoverHandlerPanic(ctx)
+	if !h.inFlight.enter() {
+		exchange.respond(ctx, http.StatusServiceUnavailable, nil, nil)
+		return
+	}
+	defer h.inFlight.leave()
+	h.serve(ctx, exchange)
+}
+
+func (h *httpHandler) serve(ctx context.Context, x httpExchange) {
+	held, negotiated, err := h.screen(ctx, x.request)
+	body := h.body(ctx, x, negotiated)
+	if err != nil {
+		h.fail(ctx, x, held.principal, err, body)
+		return
+	}
+	result, err := h.export.run(ctx, held, remoteOf(ctx), body.export())
+	if err != nil {
+		h.fail(ctx, x, held.principal, err, body)
+		return
+	}
+	h.export.events.accepted(ctx, result)
+	x.respondWith(ctx, http.StatusOK, nil, responseOf(result).MarshalProto)
+}
+
+func (h *httpHandler) screen(ctx context.Context, request *http.Request) (verdict, negotiatedBody, error) {
+	if err := routeOf(request); err != nil {
+		return verdict{}, negotiatedBody{}, err
+	}
+	held := h.export.gate.check(ctx, request.Header.Values(authorizationHeader))
+	request.Header.Del(authorizationHeader)
+	if held.refusal != nil {
+		return held, negotiatedBody{}, h.export.gate.refuse(ctx, held.refusal)
+	}
+	negotiated, err := negotiate(request.Header, request.ContentLength)
+	return held, negotiated, err
+}
+
+func routeOf(request *http.Request) error {
+	if request.URL.Path != tracesPath.String() {
+		return errPathNotFound
+	}
+	if request.Method != http.MethodPost {
+		return errMethodNotAllowed
+	}
+	return nil
+}
+
+func (h *httpHandler) body(ctx context.Context, x httpExchange, negotiated negotiatedBody) *httpBody {
+	controller := http.NewResponseController(x.writer)
+	return newHTTPBody(httpBodySource{
+		writer:     x.writer,
+		request:    x.request,
+		negotiated: negotiated,
+		codec:      h.codec,
+		holdLimit:  h.export.holdLimit,
+		abort: func() {
+			x.stopReading(ctx, controller)
+		},
+	})
+}
+
+func (h *httpHandler) fail(ctx context.Context, x httpExchange, principal ingestauth.Principal, err error, body *httpBody) {
+	if errors.Is(err, errPanic) {
+		panic(http.ErrAbortHandler)
+	}
+	failure, matched := httpFailureOf(err)
+	if !matched {
+		failure = statusFailure(status.Convert(h.export.fail(ctx, principal, err)))
+	}
+	failure.report(h.events, ctx, principal.TokenID, err)
+	x.respondRefused(ctx, failure, body.discard)
+}
 
 func pastDeadline() time.Time {
 	return time.Unix(pastDeadlineSeconds, 0)
@@ -25,31 +137,37 @@ type httpExchange struct {
 	events  *events
 }
 
-func (x httpExchange) respondRefused(failure httpFailure, discard func() error) {
+func (x httpExchange) respondRefused(ctx context.Context, failure httpFailure, discard func() error) {
 	if failure.code == http.StatusTooManyRequests {
-		x.discardBody(discard)
+		x.discardBody(ctx, discard)
 	}
-	body, err := proto.Marshal(failure.status.Proto())
+	x.respondWith(ctx, failure.code, failure.header, func() ([]byte, error) {
+		return proto.Marshal(failure.status.Proto())
+	})
+}
+
+func (x httpExchange) respondWith(ctx context.Context, code int, header http.Header, encode func() ([]byte, error)) {
+	body, err := encode()
 	if err != nil {
-		x.events.internal(x.request.Context(), fmt.Errorf("marshal the refusal: %w", err))
+		x.events.internal(ctx, fmt.Errorf("encode the response: %w", err))
 		panic(http.ErrAbortHandler)
 	}
-	x.respond(failure.code, failure.header, body)
+	x.respond(ctx, code, header, body)
 }
 
-func (x httpExchange) discardBody(discard func() error) {
+func (x httpExchange) discardBody(ctx context.Context, discard func() error) {
 	if err := discard(); err != nil {
-		x.events.interrupted(x.request.Context(), err)
+		x.events.interrupted(ctx, err)
 	}
 }
 
-func (x httpExchange) respond(code int, header http.Header, body []byte) {
+func (x httpExchange) respond(ctx context.Context, code int, header http.Header, body []byte) {
 	maps.Copy(x.writer.Header(), header)
 	x.writer.Header().Set(contentTypeHeader.String(), protobufMediaType.String())
 	x.writer.Header().Set(contentLengthHeader.String(), strconv.Itoa(len(body)))
 	controller := http.NewResponseController(x.writer)
 	dog := armWatchdog(ConnectionTimeout, func() {
-		x.stopWriting(controller)
+		x.stopWriting(ctx, controller)
 	})
 	x.writer.WriteHeader(code)
 	err := x.send(controller, body)
@@ -57,7 +175,7 @@ func (x httpExchange) respond(code int, header http.Header, body []byte) {
 		err = errors.Join(errResponseStalled, err)
 	}
 	if err != nil {
-		x.events.interrupted(x.request.Context(), err)
+		x.events.interrupted(ctx, err)
 		panic(http.ErrAbortHandler)
 	}
 }
@@ -72,8 +190,30 @@ func (x httpExchange) send(controller *http.ResponseController, body []byte) err
 	return nil
 }
 
-func (x httpExchange) stopWriting(controller *http.ResponseController) {
+func (x httpExchange) stopWriting(ctx context.Context, controller *http.ResponseController) {
 	if err := controller.SetWriteDeadline(pastDeadline()); err != nil {
-		x.events.interrupted(x.request.Context(), fmt.Errorf("stop writing: %w", err))
+		x.events.interrupted(ctx, fmt.Errorf("stop writing: %w", err))
 	}
+}
+
+func (x httpExchange) stopReading(ctx context.Context, controller *http.ResponseController) {
+	if err := controller.SetReadDeadline(pastDeadline()); err != nil {
+		x.events.interrupted(ctx, fmt.Errorf("stop reading: %w", err))
+	}
+}
+
+func (x httpExchange) recoverHandlerPanic(ctx context.Context) {
+	recovered := recover()
+	if recovered == nil {
+		return
+	}
+	x.countPanic(ctx, recovered)
+	panic(http.ErrAbortHandler)
+}
+
+func (x httpExchange) countPanic(ctx context.Context, recovered any) {
+	if recovery.IsAbort(recovered) {
+		return
+	}
+	x.events.panicked(ctx, panicHandler, recovery.Recovered(recovered))
 }

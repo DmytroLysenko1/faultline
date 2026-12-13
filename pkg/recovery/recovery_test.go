@@ -2,6 +2,8 @@ package recovery_test
 
 import (
 	"errors"
+	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -110,6 +112,70 @@ func TestCatchLeavesAnErrorAloneWithoutAPanic(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if err := caught(tt.work); !errors.Is(err, tt.want) {
 				t.Errorf("err = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
+func recoveredFrom(value any) (caught *recovery.PanicError) {
+	defer func() {
+		caught = recovery.Recovered(recover())
+	}()
+	panic(value)
+}
+
+func TestRecoveredKeepsTheTypeAndTheStackWithoutTheValue(t *testing.T) {
+	caught := recoveredFrom(secretPanic{
+		Value: secretValue,
+	})
+	want := caughtPanic{
+		Type:          "recovery_test.secretPanic",
+		StackNotEmpty: true,
+		StackInCaller: true,
+	}
+	got := caughtPanic{
+		Type:          caught.Type,
+		StackNotEmpty: len(caught.Stack) > 0,
+		StackInCaller: strings.Contains(string(caught.Stack), "recovery_test.recoveredFrom"),
+		HoldsValue:    strings.Contains(caught.Error()+string(caught.Stack), secretValue),
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("recovered panic (-want +got):\n%s", diff)
+	}
+}
+
+func TestIsAbortMatchesOnlyTheAbortHandlerError(t *testing.T) {
+	tests := []struct {
+		name      string
+		recovered any
+		want      bool
+	}{
+		{
+			name:      "the abort error",
+			recovered: http.ErrAbortHandler,
+			want:      true,
+		},
+		{
+			name:      "a wrapped abort error",
+			recovered: fmt.Errorf("respond: %w", http.ErrAbortHandler),
+			want:      true,
+		},
+		{
+			name:      "another error",
+			recovered: errUntouched,
+		},
+		{
+			name:      "the abort text as a string",
+			recovered: http.ErrAbortHandler.Error(),
+		},
+		{
+			name: "nil",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := recovery.IsAbort(tt.recovered); got != tt.want {
+				t.Errorf("IsAbort(%v) = %t, want %t", tt.recovered, got, tt.want)
 			}
 		})
 	}

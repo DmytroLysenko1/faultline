@@ -28,6 +28,7 @@ const (
 	panicRead panicKind = iota
 	panicExecute
 	panicBatch
+	panicHandler
 	panicKindCount
 )
 
@@ -38,6 +39,7 @@ func (k panicKind) String() string {
 		panicRead:    "read",
 		panicExecute: "execute",
 		panicBatch:   "batch",
+		panicHandler: "handler",
 	}[k]
 }
 

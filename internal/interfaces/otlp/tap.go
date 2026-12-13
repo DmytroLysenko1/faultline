@@ -104,9 +104,13 @@ func (t *Tap) enforce(ctx context.Context) (verdict, error) {
 	if found.refusal == nil {
 		return found, nil
 	}
-	outcome := authFailureOf(found.refusal)
-	outcome.report(t, ctx, found.refusal)
-	return found, outcome.status.Err()
+	return found, t.refuse(ctx, found.refusal)
+}
+
+func (t *Tap) refuse(ctx context.Context, refusal error) error {
+	outcome := authFailureOf(refusal)
+	outcome.report(t, ctx, refusal)
+	return outcome.status.Err()
 }
 
 func verdictOf(ctx context.Context) verdict {
