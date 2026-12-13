@@ -225,13 +225,8 @@ func TestAnOpenWriteRaisesTheWriteAlert(t *testing.T) {
 	opened.Store(true)
 	cluster.Stop(0)
 	cluster.Restart(0)
-	waittest.Eventually(t, "an open write found after the reconnect", func() bool {
-		return len(logs.All(t, notDeniedEvent)) > 0
-	})
-	reports := len(logs.All(t, rolestack.EventPipelineStats))
-	waittest.Eventually(t, "a stats report after the open write", func() bool {
-		return len(logs.All(t, rolestack.EventPipelineStats)) > reports
-	})
+	waittest.Eventually(t, "the write alert raised after the reconnect",
+		logtest.LineWith(t, logs, writeNotDeniedAlert, "state", alertRaised))
 
 	notify.Send()
 	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)

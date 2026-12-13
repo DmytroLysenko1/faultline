@@ -207,12 +207,13 @@ func withAllow(t *testing.T, given args) []string {
 
 func TestAMutantRunItsDeadlineEndedIsAnErrorNotAKill(t *testing.T) {
 	blocked := filetest.Fifo(t, "blocked")
+	t.Setenv("GOENV", blocked)
 	ctx, cancel := context.WithCancelCause(t.Context())
 	var output string
 	var runErr error
 	var finished sync.WaitGroup
 	finished.Go(func() {
-		output, runErr = goRun(ctx, "version", "-m", blocked)
+		output, runErr = goRun(ctx, "version")
 	})
 	writer, err := os.OpenFile(blocked, os.O_WRONLY, filetest.FileMode)
 	if err != nil {
