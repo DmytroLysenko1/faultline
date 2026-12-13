@@ -22,10 +22,11 @@ import (
 )
 
 const (
-	benchTenant    = "default"
-	benchStaleness = 45 * time.Second
-	benchGrants    = 1024
-	idAlphabet     = "abcdefghijklmnopqrstuvwxyz234567"
+	benchTenant      = "default"
+	benchStaleness   = 45 * time.Second
+	benchGrants      = 1024
+	idAlphabet       = "abcdefghijklmnopqrstuvwxyz234567"
+	exportFullMethod = "/" + traceServiceName + "/" + exportMethodName
 )
 
 var errBrokenDirectory = errors.New("broken directory")

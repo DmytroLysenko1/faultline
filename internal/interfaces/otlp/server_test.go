@@ -5,12 +5,15 @@ import (
 	"fmt"
 	"iter"
 	"net"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 
 	"github.com/google/go-cmp/cmp"
 	"go.opentelemetry.io/collector/pdata/ptrace"
@@ -25,6 +28,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/spanmap"
 )
 
 const (
@@ -51,6 +55,7 @@ const (
 	tooDeep          = otlp.MaxNestingDepth + 1
 	arrivalDeadline  = time.Minute
 	wrongWireTypeTag = 0x08
+	partialReason    = "span rejected by the test acceptor"
 )
 
 type countingAcceptor struct {
@@ -77,8 +82,73 @@ func TestPanicInAcceptorIsInternalAndTheServerKeepsServing(t *testing.T) {
 	if _, err := h.Client.Export(t.Context(), requestOf(1)); err != nil {
 		t.Errorf("Export after a panic: %v", err)
 	}
-	if got := len(h.Logs.All(t, "rpc.panic")); got != 1 {
-		t.Errorf("%d rpc.panic events, want 1", got)
+	if got := len(h.Logs.All(t, "otlp.panic")); got != 1 || strings.Contains(h.Logs.String(), journalSecret) {
+		t.Errorf("%d otlp.panic events, want 1 without the panic value:\n%s", got, h.Logs.String())
+	}
+}
+
+type grpcExchange struct {
+	SpanCount     int
+	Records       []otlptest.AcceptedRecord
+	RejectedSpans int64
+	ErrorMessage  string
+}
+
+func rejectingAllButOne(seen *grpcExchange) acceptorFunc {
+	return func(_ context.Context, command ingest.AcceptCommand) (ingest.AcceptResult, error) {
+		seen.SpanCount = command.SpanCount
+		seen.Records = otlptest.RecordsOf(command)
+		rejected := max(len(seen.Records)-1, 0)
+		return ingest.AcceptResult{
+			Accepted: len(seen.Records) - rejected,
+			Rejected: rejected,
+			Reasons:  slices.Repeat([]string{partialReason}, min(rejected, 1)),
+		}, nil
+	}
+}
+
+func TestHTTPMatchesGRPCForTheSameRequest(t *testing.T) {
+	tests := []struct {
+		name     string
+		spans    int
+		rejected int64
+		message  string
+	}{
+		{
+			name: "an empty request",
+		},
+		{
+			name:     "a partially accepted request",
+			spans:    3,
+			rejected: 2,
+			message:  partialReason,
+		},
+		{
+			name:  "a whole request",
+			spans: 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			seen := grpcExchange{}
+			h := start(t, rejectingAllButOne(&seen))
+			sent := requestOf(tt.spans)
+			response, err := h.Client.Export(t.Context(), sent)
+			if err != nil {
+				t.Fatalf("Export: %v", err)
+			}
+			seen.RejectedSpans = response.PartialSuccess().RejectedSpans()
+			seen.ErrorMessage = response.PartialSuccess().ErrorMessage()
+			want := grpcExchange{
+				SpanCount:     tt.spans,
+				Records:       otlptest.RecordsOf(spanmap.AcceptCommand(sent.Traces())),
+				RejectedSpans: tt.rejected,
+				ErrorMessage:  tt.message,
+			}
+			if diff := cmp.Diff(want, seen); diff != "" {
+				t.Errorf("the command and the response of gRPC (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 
@@ -195,6 +265,7 @@ func TestDecodeLimitRejectsBeforeTheAcceptor(t *testing.T) {
 			if diff := cmp.Diff(tt.Want, decodeEventOf(events[0])); diff != "" {
 				t.Errorf("decode_rejected event (-want +got):\n%s", diff)
 			}
+			logtest.AssertNoLine(t, h.Logs, "otlp.export.failed")
 		})
 	}
 }

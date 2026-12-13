@@ -13,11 +13,11 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
@@ -33,9 +33,11 @@ func TestAZeroVerdictDoesNotPanic(t *testing.T) {
 		WaitingWindow:     WaitingTokenWindow,
 		RequestsPerSecond: unlimitedRate,
 	})
+	receiver := &countingAcceptor{}
 	export := guardedExport{
 		gate:      NewTap(otlptest.Admitting(), settings),
 		admission: gate,
+		receiver:  receiver,
 		events:    newEvents(settings),
 		holdLimit: settings.SlotHoldLimit,
 	}
@@ -43,13 +45,11 @@ func TestAZeroVerdictDoesNotPanic(t *testing.T) {
 	_, err := export.handle(nil, t.Context(), func(any) error {
 		decoded++
 		return nil
-	}, func(context.Context, any, *grpc.UnaryServerInfo, grpc.UnaryHandler) (any, error) {
-		t.Errorf("a stream without a verdict reached the interceptor")
-		return nil, nil
-	})
+	}, nil)
 	type outcome struct {
 		Code     codes.Code
 		Decoded  int
+		Accepted int
 		Admitted uint64
 	}
 	want := outcome{
@@ -58,6 +58,7 @@ func TestAZeroVerdictDoesNotPanic(t *testing.T) {
 	got := outcome{
 		Code:     status.Code(err),
 		Decoded:  decoded,
+		Accepted: receiver.accepted,
 		Admitted: gate.Admission.Stats().Admitted,
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
@@ -65,17 +66,13 @@ func TestAZeroVerdictDoesNotPanic(t *testing.T) {
 	}
 }
 
-type countingExporter struct {
-	exported int
+type countingAcceptor struct {
+	accepted int
 }
 
-func (c *countingExporter) Export(context.Context, ptraceotlp.ExportRequest) (ptraceotlp.ExportResponse, error) {
-	c.exported++
-	return ptraceotlp.NewExportResponse(), nil
-}
-
-func passThrough(ctx context.Context, request any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-	return handler(ctx, request)
+func (c *countingAcceptor) accept(context.Context, ptraceotlp.ExportRequest) (ingest.AcceptResult, error) {
+	c.accepted++
+	return ingest.AcceptResult{}, nil
 }
 
 func TestABodyDecodedAfterTheHoldLimitIsRefused(t *testing.T) {
@@ -83,7 +80,7 @@ func TestABodyDecodedAfterTheHoldLimitIsRefused(t *testing.T) {
 		settings := benchOptions()
 		gate := otlptest.Gate(t, AdmissionLimits(unlimitedRate))
 		tap := NewTap(otlptest.Admitting(), settings)
-		receiver := &countingExporter{}
+		receiver := &countingAcceptor{}
 		export := guardedExport{
 			gate:      tap,
 			admission: gate,
@@ -95,10 +92,10 @@ func TestABodyDecodedAfterTheHoldLimitIsRefused(t *testing.T) {
 		_, err := export.handle(nil, ctx, func(any) error {
 			time.Sleep(settings.SlotHoldLimit + time.Second)
 			return nil
-		}, passThrough)
+		}, nil)
 		type outcome struct {
 			Code     codes.Code
-			Exported int
+			Accepted int
 			TooSlow  uint64
 			InUse    int
 		}
@@ -109,7 +106,7 @@ func TestABodyDecodedAfterTheHoldLimitIsRefused(t *testing.T) {
 		stats := gate.Admission.Stats()
 		got := outcome{
 			Code:     status.Code(err),
-			Exported: receiver.exported,
+			Accepted: receiver.accepted,
 			TooSlow:  stats.TooSlow,
 			InUse:    stats.InUse,
 		}

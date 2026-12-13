@@ -3,6 +3,7 @@ package otlp
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
@@ -28,6 +29,7 @@ const (
 	slotsMessage                = "ingest request slots are busy, retry later"
 	rateMessage                 = "ingest request rate exceeded, retry later"
 	tooSlowMessage              = "ingest request body was not received in time, retry"
+	batchPanickedMessage        = "request spans could not be normalised, do not retry"
 	reasonMissing               = "missing"
 	reasonHeader                = "header"
 	headerReasons               = 2
@@ -58,13 +60,28 @@ func failureOf(err error) failure {
 		}
 	}
 	return failure{
-		status: status.New(codes.Internal, internalMessage),
+		status: internalStatus(err),
 		report: (*events).internal,
 	}
 }
 
 func failureRules() []failureRule {
-	return append(journalRules(), contextRules()...)
+	return slices.Concat(panicRules(), journalRules(), contextRules())
+}
+
+func panicRules() []failureRule {
+	return []failureRule{
+		{
+			target: ingest.ErrBatchPanicked,
+			status: batchPanickedStatus,
+			report: (*events).panicLogged,
+		},
+		{
+			target: errPanic,
+			status: internalStatus,
+			report: (*events).panicLogged,
+		},
+	}
 }
 
 func journalRules() []failureRule {
@@ -126,6 +143,14 @@ func tooLargeStatus(_ error) *status.Status {
 	return status.New(codes.InvalidArgument, tooLargeMessage)
 }
 
+func batchPanickedStatus(_ error) *status.Status {
+	return status.New(codes.InvalidArgument, batchPanickedMessage)
+}
+
+func internalStatus(_ error) *status.Status {
+	return status.New(codes.Internal, internalMessage)
+}
+
 func unavailableStatus(_ error) *status.Status {
 	return status.New(codes.Unavailable, unavailableMessage)
 }
@@ -151,7 +176,7 @@ func authFailureOf(err error) authFailure {
 		}
 	}
 	return authFailure{
-		status: status.New(codes.Internal, internalMessage),
+		status: internalStatus(err),
 		report: (*Tap).failure,
 	}
 }
@@ -221,7 +246,7 @@ func admissionFailureOf(err error) admissionFailure {
 		}
 	}
 	return admissionFailure{
-		status: status.New(codes.Internal, internalMessage),
+		status: internalStatus(err),
 		report: (*events).admissionFailed,
 	}
 }

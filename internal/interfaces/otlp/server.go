@@ -11,7 +11,6 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/decodelimit"
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/recovery"
 )
 
 var (
@@ -40,7 +39,6 @@ func NewServer(acceptor spanAcceptor, guards Guards, options Options) *grpc.Serv
 	server := grpc.NewServer(serverOptions(shared, guards, options)...)
 	receiver := &traceReceiver{
 		acceptor: acceptor,
-		events:   shared,
 	}
 	server.RegisterService(traceServiceDesc(guardedExport{
 		gate:      guards.Tap,
@@ -67,7 +65,6 @@ func serverOptions(shared *events, guards Guards, options Options) []grpc.Server
 		}),
 		grpc.KeepaliveParams(serverParameters(options.Keepalive)),
 		grpc.ConnectionTimeout(ConnectionTimeout),
-		grpc.ChainUnaryInterceptor(recovery.UnaryInterceptor(options.Logger)),
 		transportSecurity(guards.Certificate),
 	}
 }

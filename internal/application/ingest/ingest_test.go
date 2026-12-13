@@ -716,6 +716,48 @@ func TestExecuteResultDoesNotDependOnTheLengthHint(t *testing.T) {
 	}
 }
 
+func panickingAfterFirst(source ingest.AcceptCommand) ingest.AcceptCommand {
+	return ingest.AcceptCommand{
+		SpanCount: source.SpanCount,
+		Records: func(yield func(resource.Resource, *ingest.Record) bool) {
+			for origin, record := range source.Records {
+				yield(origin, record)
+				panic(rawValueMarker)
+			}
+		},
+	}
+}
+
+func TestAPanickingNormalisationIsARefusedBatch(t *testing.T) {
+	h := newHarness(nil)
+	poisoned := panickingAfterFirst(sourceOf([]spanInput{validInput(firstSpanID), validInput(secondSpanID)}).Command())
+
+	got, err := h.Accept.Execute(t.Context(), poisoned)
+
+	batch, found := errors.AsType[*ingest.BatchPanicError](err)
+	if !found || !errors.Is(err, ingest.ErrBatchPanicked) {
+		t.Fatalf("err = %v, want a *ingest.BatchPanicError that is ingest.ErrBatchPanicked", err)
+	}
+	if batch.Panic.Type != "string" || strings.Contains(err.Error(), rawValueMarker) {
+		t.Errorf("caught panic type = %q, message %q, want type string and no panic value", batch.Panic.Type, err)
+	}
+	if diff := diffResult(ingest.AcceptResult{}, got); diff != "" {
+		t.Errorf("result of a panicked batch (-want +got):\n%s", diff)
+	}
+	if len(h.Journal.Batches) != 0 || h.Accept.Stats() != (ingest.Stats{}) {
+		t.Fatalf("journal batches = %d, stats = %+v, want none after a panicked batch", len(h.Journal.Batches), h.Accept.Stats())
+	}
+	if _, err := execute(t, h, validInput(firstSpanID)); err != nil {
+		t.Fatalf("the batch after a panicked one: %v", err)
+	}
+	want := ingest.Stats{
+		AcceptedSpans: 1,
+	}
+	if diff := cmp.Diff(want, h.Accept.Stats()); diff != "" {
+		t.Errorf("stats after the next batch (-want +got):\n%s", diff)
+	}
+}
+
 func newAcceptBatch(journal interface {
 	Append(ctx context.Context, received []span.Span) error
 },
