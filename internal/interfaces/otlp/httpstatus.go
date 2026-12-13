@@ -18,8 +18,12 @@ const codeCount = codes.Unauthenticated + 1
 type httpHeader string
 
 const (
-	retryAfterHeader   httpHeader = "Retry-After"
-	authenticateHeader httpHeader = "WWW-Authenticate"
+	retryAfterHeader      httpHeader = "Retry-After"
+	authenticateHeader    httpHeader = "WWW-Authenticate"
+	contentTypeHeader     httpHeader = "Content-Type"
+	contentEncodingHeader httpHeader = "Content-Encoding"
+	contentLengthHeader   httpHeader = "Content-Length"
+	allowHeader           httpHeader = "Allow"
 )
 
 const decimalBase = 10
