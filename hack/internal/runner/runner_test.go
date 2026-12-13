@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,14 +20,16 @@ import (
 	"github.com/DmytroLysenko1/faultline/hack/internal/gitx/gitxtest"
 	"github.com/DmytroLysenko1/faultline/hack/internal/runner"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
 const (
-	commandTimeout    = time.Minute
-	interruptedExit   = 3
-	secondSignalRole  = "RUNNER_SECOND_SIGNAL_CHILD"
-	secondSignalTest  = "-test.run=^TestASecondSignalKillsTheTool$"
-	secondSignalTries = 1 << 20
+	commandTimeout     = time.Minute
+	interruptedExit    = 3
+	secondSignalRole   = "RUNNER_SECOND_SIGNAL_CHILD"
+	secondSignalTest   = "-test.run=^TestASecondSignalKillsTheTool$"
+	secondSignalWithin = 10 * time.Second
+	secondSignalPause  = time.Millisecond
 )
 
 func TestMain(m *testing.M) {
@@ -245,7 +246,7 @@ func TestInterruptibleEndsTheContextOnSigterm(t *testing.T) {
 
 func TestASecondSignalKillsTheTool(t *testing.T) {
 	if os.Getenv(secondSignalRole) != "" {
-		os.Exit(runner.Interruptible(interruptTwice))
+		os.Exit(runner.Interruptible(interruptTwice(t)))
 	}
 	child := exec.CommandContext(t.Context(), os.Args[0], secondSignalTest)
 	child.Env = append(os.Environ(), secondSignalRole+"=1")
@@ -260,18 +261,23 @@ func TestASecondSignalKillsTheTool(t *testing.T) {
 	}
 }
 
-func interruptTwice(ctx context.Context, _ []string, _, _ io.Writer) int {
+func interruptTwice(t *testing.T) runner.Main {
+	return func(ctx context.Context, _ []string, _, _ io.Writer) int {
+		interruptSelf(t)
+		<-ctx.Done()
+		waittest.EventuallyEvery(t, "the second SIGINT killed the tool", secondSignalWithin, secondSignalPause,
+			func() bool {
+				interruptSelf(t)
+				return false
+			})
+		return 0
+	}
+}
+
+func interruptSelf(t *testing.T) {
 	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
-		return 1
+		t.Fatalf("send SIGINT to self: %v", err)
 	}
-	<-ctx.Done()
-	for range secondSignalTries {
-		if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
-			return 1
-		}
-		runtime.Gosched()
-	}
-	return 0
 }
 
 func TestCombinedKeepsStdoutAndStderrOfAFailure(t *testing.T) {
