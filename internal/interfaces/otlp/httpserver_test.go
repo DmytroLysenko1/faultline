@@ -252,12 +252,13 @@ func statusesOf(answers []answer) []int {
 }
 
 type rawRequest struct {
-	method   string
-	target   string
-	headers  []string
-	body     []byte
-	declared int
-	chunked  bool
+	method    string
+	target    string
+	headers   []string
+	body      []byte
+	declared  int
+	chunked   bool
+	streaming bool
 }
 
 func (r rawRequest) encoded() []byte {
@@ -268,7 +269,7 @@ func (r rawRequest) encoded() []byte {
 	}
 	if r.chunked {
 		stream.WriteString(chunkedTransfer + headerLineEnd + headerLineEnd)
-		stream.Write(chunkedBytes(r.body))
+		stream.Write(chunkedBytes(r.body, r.streaming))
 		return stream.Bytes()
 	}
 	fmt.Fprintf(&stream, contentLengthLine, max(r.declared, len(r.body)))
@@ -277,12 +278,15 @@ func (r rawRequest) encoded() []byte {
 	return stream.Bytes()
 }
 
-func chunkedBytes(body []byte) []byte {
+func chunkedBytes(body []byte, streaming bool) []byte {
 	var stream bytes.Buffer
 	if len(body) > 0 {
 		fmt.Fprintf(&stream, "%x\r\n", len(body))
 		stream.Write(body)
 		stream.WriteString(headerLineEnd)
+	}
+	if streaming {
+		return stream.Bytes()
 	}
 	stream.WriteString("0\r\n\r\n")
 	return stream.Bytes()
@@ -393,6 +397,12 @@ func asChunked(request rawRequest) rawRequest {
 	return request
 }
 
+func asStillStreaming(request rawRequest) rawRequest {
+	request.chunked = true
+	request.streaming = true
+	return request
+}
+
 func expectingContinue(request rawRequest) rawRequest {
 	request.headers = append(request.headers, expectContinue)
 	return request
@@ -443,9 +453,9 @@ func closedConnectionCases() []connectionCase {
 			want: closedAt(http.StatusRequestEntityTooLarge),
 		},
 		{
-			name:     "404 with an unread chunked body",
+			name:     "404 with an unread chunked body still streaming",
 			prepare:  keepFixture,
-			requests: requestsOf(asChunked(unreadOf(http.MethodPost, "/v1/logs"))),
+			requests: requestsOf(asStillStreaming(unreadOf(http.MethodPost, "/v1/logs"))),
 			want:     closedAt(http.StatusNotFound),
 		},
 		{
