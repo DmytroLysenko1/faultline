@@ -84,10 +84,15 @@ func (f runFixture) mustFail(t *testing.T, body exportBody) {
 	}
 }
 
-func (f runFixture) handle(t *testing.T, decode func(any) error) error {
+func (f runFixture) handle(t *testing.T, decode func(any) error) (any, error) {
 	t.Helper()
 	ctx := f.export.gate.decide(t.Context(), metadata.Pairs(authorizationHeader, "Bearer "+otlptest.Token))
-	_, err := f.export.handle(nil, ctx, decode, nil)
+	return f.export.handle(nil, ctx, decode, nil)
+}
+
+func (f runFixture) handleError(t *testing.T, decode func(any) error) error {
+	t.Helper()
+	_, err := f.handle(t, decode)
 	return err
 }
 
@@ -262,9 +267,9 @@ func TestAPanicInExecuteReleasesTheSlotOnBothPorts(t *testing.T) {
 func panicOnce(t *testing.T, receiver acceptFunc, decode func(any) error) panicOutcome {
 	t.Helper()
 	fixture := newRunFixture(t, receiver)
-	failed := status.Convert(fixture.handle(t, decode))
+	failed := status.Convert(fixture.handleError(t, decode))
 	fixture.export.receiver = acceptFunc(accepting)
-	next := fixture.handle(t, decodeNothing)
+	next := fixture.handleError(t, decodeNothing)
 	records := fixture.logs.All(t, panicEvent)
 	return panicOutcome{
 		Code:         failed.Code(),

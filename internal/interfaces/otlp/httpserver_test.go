@@ -28,7 +28,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/tlstest"
-	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
 const (
@@ -55,8 +54,12 @@ const (
 	spdyProtocol         = "spdy/3"
 	expectUnknown        = "Expect: foo"
 	refusedPerKind       = 10
-	httpRefusedEvent     = "otlp.http.refused"
 	authRejectedEvent    = "otlp.auth.rejected"
+	serverFailedEvent    = "otlp.http.server.failed"
+	garbageHandshakes    = 500
+	garbageHandshake     = "not a TLS client hello\r\n\r\n"
+	acceptFailurePrefix  = "http: Accept error"
+	acceptFailure        = acceptFailurePrefix + ": accept tcp: too many open files; retrying in 5ms"
 )
 
 type pipeAddr struct{}
@@ -104,9 +107,27 @@ func (l *pipeListener) Addr() net.Addr {
 
 func (l *pipeListener) dial(t *testing.T) *rawClient {
 	t.Helper()
+	return l.dialWith(t, nil)
+}
+
+func (l *pipeListener) dialWith(t *testing.T, secure *tls.Config) *rawClient {
+	t.Helper()
 	client, server := net.Pipe()
 	l.conns <- server
-	return newRawClient(t, client)
+	if secure == nil {
+		return newRawClient(t, client)
+	}
+	secured := tls.Client(client, secure)
+	if err := secured.HandshakeContext(t.Context()); err != nil {
+		t.Fatalf("handshake over the pipe: %v", err)
+	}
+	return newRawClient(t, secured)
+}
+
+func (c *rawClient) waitAtMost(patience time.Duration) {
+	if err := c.conn.SetReadDeadline(time.Now().Add(patience)); err != nil {
+		c.t.Fatalf("set the client read deadline: %v", err)
+	}
 }
 
 type serverFixture struct {
@@ -170,6 +191,7 @@ func (f serverFixture) handlersInFlight() int {
 }
 
 type rawClient struct {
+	t       *testing.T
 	conn    net.Conn
 	reader  *bufio.Reader
 	writers sync.WaitGroup
@@ -178,6 +200,7 @@ type rawClient struct {
 func newRawClient(t *testing.T, conn net.Conn) *rawClient {
 	t.Helper()
 	client := &rawClient{
+		t:      t,
 		conn:   conn,
 		reader: bufio.NewReader(conn),
 	}
@@ -190,8 +213,20 @@ func newRawClient(t *testing.T, conn net.Conn) *rawClient {
 	return client
 }
 
+func endedByThePeer(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || closedByThePeer(err)
+}
+
+func (c *rawClient) ended(err error) bool {
+	if endedByThePeer(err) {
+		return true
+	}
+	c.t.Errorf("the server neither answered nor closed the connection: %v", err)
+	return false
+}
+
 func closedByThePeer(err error) bool {
-	return errors.Is(err, net.ErrClosed) || errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET)
+	return errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) || errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET)
 }
 
 func (c *rawClient) send(requests ...rawRequest) {
@@ -199,8 +234,12 @@ func (c *rawClient) send(requests ...rawRequest) {
 	for _, request := range requests {
 		stream.Write(request.encoded())
 	}
+	c.sendBytes(stream.Bytes())
+}
+
+func (c *rawClient) sendBytes(stream []byte) {
 	c.writers.Go(func() {
-		if _, err := c.conn.Write(stream.Bytes()); err != nil {
+		if _, err := c.conn.Write(stream); err != nil {
 			return
 		}
 	})
@@ -226,14 +265,14 @@ func (c *rawClient) exchange(limit int) ([]answer, bool) {
 	for limit == stopNever || len(read) < limit {
 		response, err := http.ReadResponse(c.reader, nil)
 		if err != nil {
-			return read, true
+			return read, c.ended(err)
 		}
 		read = append(read, answer{
 			Status:     response.StatusCode,
 			RetryAfter: response.Header.Get(retryAfterHeader.String()),
 		})
 		if err := discardBody(response); err != nil {
-			return read, true
+			return read, c.ended(err)
 		}
 	}
 	return read, false
@@ -332,6 +371,7 @@ type connectionOutcome struct {
 	Statuses    []int
 	ClosedAfter time.Duration
 	Panics      uint64
+	InUse       int
 }
 
 type connectionCase struct {
@@ -356,6 +396,7 @@ func connectionOutcomeOf(t *testing.T, args connectionCase) connectionOutcome {
 		Statuses:    codes,
 		ClosedAfter: time.Since(started),
 		Panics:      fixture.export.events.panicCount.Load(),
+		InUse:       fixture.gate.Admission.Stats().InUse,
 	}
 }
 
@@ -529,6 +570,33 @@ func abortedConnectionCases() []connectionCase {
 			},
 		},
 		{
+			name:     "a panic in Execute",
+			prepare:  receiving(executePanicking),
+			requests: exportsOf(2, asIs),
+			want: connectionOutcome{
+				Panics: 1,
+			},
+		},
+		{
+			name:     "a poisoned batch",
+			prepare:  receiving(batchPanicking),
+			requests: exportsOf(2, asIs),
+			want: connectionOutcome{
+				Statuses:    []int{http.StatusBadRequest, http.StatusBadRequest},
+				ClosedAfter: MaxConnectionIdle,
+				Panics:      2,
+			},
+		},
+		{
+			name:     "503 from a watchdog that fired after the body ended",
+			prepare:  watchdogAfterEOF,
+			requests: exportsOf(2, asIs),
+			want: connectionOutcome{
+				Statuses:    []int{http.StatusServiceUnavailable},
+				ClosedAfter: SlotHoldLimit + time.Nanosecond,
+			},
+		},
+		{
 			name:     "503 while stopping",
 			prepare:  stopping,
 			requests: requestsOf(unreadOf(http.MethodPost, tracesPath.String())),
@@ -566,6 +634,35 @@ func muxPanicking(_ *testing.T, fixture serverFixture) serverFixture {
 func readPanicking(_ *testing.T, fixture serverFixture) serverFixture {
 	fixture.server.Handler = guardConnection(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		request.Body = io.NopCloser(panickingReader{})
+		fixture.handler.ServeHTTP(writer, request)
+	}), fixture.export.events)
+	return fixture
+}
+
+func receiving(receiver acceptFunc) func(*testing.T, serverFixture) serverFixture {
+	return func(_ *testing.T, fixture serverFixture) serverFixture {
+		fixture.handler.export.receiver = receiver
+		return fixture
+	}
+}
+
+type stallingAfterEOF struct {
+	io.ReadCloser
+}
+
+func (s stallingAfterEOF) Read(buffer []byte) (int, error) {
+	read, err := s.ReadCloser.Read(buffer)
+	if errors.Is(err, io.EOF) {
+		time.Sleep(SlotHoldLimit + time.Nanosecond)
+	}
+	return read, err
+}
+
+func watchdogAfterEOF(_ *testing.T, fixture serverFixture) serverFixture {
+	fixture.server.Handler = guardConnection(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		request.Body = stallingAfterEOF{
+			ReadCloser: request.Body,
+		}
 		fixture.handler.ServeHTTP(writer, request)
 	}), fixture.export.events)
 	return fixture
@@ -740,8 +837,6 @@ type serverSettings struct {
 	HTTP1                        bool
 	HTTP2                        bool
 	UnencryptedHTTP2             bool
-	ConnContext                  bool
-	ErrorLog                     bool
 }
 
 func TestHTTPServerSettings(t *testing.T) {
@@ -757,8 +852,6 @@ func TestHTTPServerSettings(t *testing.T) {
 		HTTP1:                        server.Protocols.HTTP1(),
 		HTTP2:                        server.Protocols.HTTP2(),
 		UnencryptedHTTP2:             server.Protocols.UnencryptedHTTP2(),
-		ConnContext:                  server.ConnContext != nil,
-		ErrorLog:                     server.ErrorLog != nil,
 	}
 	want := serverSettings{
 		MaxHeaderBytes:               16384,
@@ -767,33 +860,99 @@ func TestHTTPServerSettings(t *testing.T) {
 		IdleTimeout:                  time.Minute,
 		DisableGeneralOptionsHandler: true,
 		HTTP1:                        true,
-		ConnContext:                  true,
-		ErrorLog:                     true,
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("server settings (-want +got):\n%s", diff)
 	}
 }
 
-func TestHTTPServerErrorsAreLoggedAsErrors(t *testing.T) {
-	fixture := serverOf(t, newRunFixture(t, acceptFunc(accepting)))
-	fixture.server.ErrorLog.Print("http: TLS handshake error from 127.0.0.1:1: EOF")
-	records := fixture.logs.Records(t)
-	if diff := cmp.Diff([]any{errorLevel}, logtest.Values(records, slog.LevelKey)); diff != "" {
-		t.Errorf("server error levels (-want +got):\n%s", diff)
+type serverErrorLines struct {
+	Events     []any
+	Handshakes int
+	Accepts    int
+}
+
+func serverErrorLinesOf(t *testing.T, logs *logtest.Buffer) serverErrorLines {
+	t.Helper()
+	lines := logtest.ErrorLines(t, logs)
+	got := serverErrorLines{
+		Events: logtest.Values(lines, slog.MessageKey),
+	}
+	for _, failure := range logtest.Values(lines, "error") {
+		text, isText := failure.(string)
+		if isText && strings.HasPrefix(text, handshakeFailurePrefix) {
+			got.Handshakes++
+		}
+		if isText && strings.HasPrefix(text, acceptFailurePrefix) {
+			got.Accepts++
+		}
+	}
+	return got
+}
+
+func sendGarbageHandshake(t *testing.T, address string) {
+	t.Helper()
+	conn, err := dialLoopback(t, address, nil)
+	if err != nil {
+		t.Fatalf("dial %s: %v", address, err)
+	}
+	defer func() {
+		if err := conn.Close(); err != nil {
+			t.Errorf("close the garbage handshake: %v", err)
+		}
+	}()
+	if _, err := conn.Write([]byte(garbageHandshake)); err != nil {
+		t.Fatalf("send a garbage handshake: %v", err)
+	}
+	if _, err := io.Copy(io.Discard, conn); err != nil && !closedByThePeer(err) {
+		t.Fatalf("read until the server closes: %v", err)
+	}
+}
+
+func TestHTTPServerErrorsAreThrottledButAcceptErrorsStayVisible(t *testing.T) {
+	server := serveLoopback(t, newRunFixture(t, acceptFunc(accepting)), secureLoopback())
+	for range garbageHandshakes {
+		sendGarbageHandshake(t, server.address)
+	}
+	server.server.ErrorLog.Print(acceptFailure)
+	want := serverErrorLines{
+		Events:     []any{serverFailedEvent, serverFailedEvent},
+		Handshakes: 1,
+		Accepts:    1,
+	}
+	if diff := cmp.Diff(want, serverErrorLinesOf(t, server.logs)); diff != "" {
+		t.Errorf("server error lines after %d garbage handshakes (-want +got):\n%s", garbageHandshakes, diff)
 	}
 }
 
 type loopbackServer struct {
 	serverFixture
-	address string
-	limited *connlimit.Listener
-	secure  *tls.Config
+	address  string
+	limited  *connlimit.Listener
+	secure   *tls.Config
+	accepted <-chan struct{}
 }
 
 type loopbackSetup struct {
 	secure         bool
 	maxConnections int
+}
+
+type signallingListener struct {
+	net.Listener
+	accepted chan<- struct{}
+}
+
+func (l signallingListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return conn, err
+	}
+	select {
+	case l.accepted <- struct{}{}:
+	default:
+	}
+	return conn, nil
 }
 
 func plainLoopback() loopbackSetup {
@@ -820,12 +979,17 @@ func serveLoopbackWith(t *testing.T, fixture runFixture, setup loopbackSetup, pr
 	fixture.gate.Marks = limited
 	certificate, client := transportOf(t, setup.secure)
 	served := prepare(t, serverWith(t, fixture, certificate))
-	served.serve(t, limited)
+	accepted := make(chan struct{}, setup.maxConnections)
+	served.serve(t, signallingListener{
+		Listener: limited,
+		accepted: accepted,
+	})
 	return loopbackServer{
 		serverFixture: served,
 		address:       inner.Addr().String(),
 		limited:       limited,
 		secure:        client,
+		accepted:      accepted,
 	}
 }
 
@@ -1012,12 +1176,13 @@ func TestAnAuthenticatedHTTPConnectionIsNotEvictedFirst(t *testing.T) {
 	setup.maxConnections = 2
 	server := serveLoopback(t, newRunFixture(t, acceptFunc(accepting)), setup)
 	authenticated := server.dial(t)
+	server.waitAccepted(t)
 	authenticated.send(exportOf(t))
 	first := authenticated.statuses(1)
 	silent := server.dial(t)
-	waitAccepted(t, server, 2)
+	server.waitAccepted(t)
 	server.dial(t)
-	waitAccepted(t, server, 3)
+	server.waitAccepted(t)
 	silentAnswers, silentEnded := silent.exchange(stopNever)
 	authenticated.send(exportOf(t))
 	got := evictionOutcome{
@@ -1036,11 +1201,13 @@ func TestAnAuthenticatedHTTPConnectionIsNotEvictedFirst(t *testing.T) {
 	}
 }
 
-func waitAccepted(t *testing.T, server loopbackServer, accepted uint64) {
+func (s loopbackServer) waitAccepted(t *testing.T) {
 	t.Helper()
-	waittest.Eventually(t, "the listener accepts the connection", func() bool {
-		return server.limited.Stats().Accepted == accepted
-	})
+	select {
+	case <-s.accepted:
+	case <-t.Context().Done():
+		t.Fatal("the listener never handed the connection to the server")
+	}
 }
 
 func refusedRequestOf(t *testing.T, kind httpRefusalKind) rawRequest {
@@ -1077,7 +1244,7 @@ func TestHTTPRefusalsCarryTheTokenAndThePeer(t *testing.T) {
 		}
 	}
 	got := refusalLog{
-		Records:  logtest.Picked(server.logs.All(t, httpRefusedEvent), "reason", "token_id", "peer"),
+		Records:  logtest.Picked(server.logs.All(t, refusedEvent), "reason", "token_id", "peer"),
 		Admitted: server.gate.Admission.Stats().Admitted,
 	}
 	for kind := range httpRefusalCount {
@@ -1270,17 +1437,40 @@ func TestTheHeaderBudgetHoldsForPipelinedConnections(t *testing.T) {
 }
 
 type abortOutcome struct {
-	Statuses           []int
-	Ended              bool
-	BeforeReadDeadline bool
+	Statuses    []int
+	Ended       bool
+	ClosedAfter time.Duration
+}
+
+type abortCase struct {
+	prepare func(*testing.T, serverFixture) serverFixture
+	target  string
+	secure  bool
+}
+
+func abortOutcomeOf(t *testing.T, args abortCase) abortOutcome {
+	t.Helper()
+	certificate, secure := transportOf(t, args.secure)
+	fixture := args.prepare(t, serverWith(t, newRunFixture(t, acceptFunc(accepting)), certificate))
+	client := fixture.servePipes(t).dialWith(t, secure)
+	client.waitAtMost(fixture.server.ReadTimeout)
+	started := time.Now()
+	client.send(partialOf(args.target))
+	answers, ended := client.exchange(stopNever)
+	return abortOutcome{
+		Statuses:    statusesOf(answers),
+		Ended:       ended,
+		ClosedAfter: time.Since(started),
+	}
 }
 
 func TestAnAbortedRequestClosesBeforeTheClientSendsMore(t *testing.T) {
 	tests := []struct {
-		name    string
-		prepare func(*testing.T, serverFixture) serverFixture
-		target  string
-		want    []int
+		name        string
+		prepare     func(*testing.T, serverFixture) serverFixture
+		target      string
+		want        []int
+		closedAfter time.Duration
 	}{
 		{
 			name:    "404",
@@ -1295,6 +1485,13 @@ func TestAnAbortedRequestClosesBeforeTheClientSendsMore(t *testing.T) {
 			want:    []int{http.StatusServiceUnavailable},
 		},
 		{
+			name:        "503 from the watchdog while the body is unread",
+			prepare:     keepFixture,
+			target:      tracesPath.String(),
+			want:        []int{http.StatusServiceUnavailable},
+			closedAfter: SlotHoldLimit,
+		},
+		{
 			name:    "a panic while routing",
 			prepare: routePanicking,
 			target:  tracesPath.String(),
@@ -1306,26 +1503,23 @@ func TestAnAbortedRequestClosesBeforeTheClientSendsMore(t *testing.T) {
 		},
 	}
 	for _, test := range tests {
-		for _, setup := range []loopbackSetup{plainLoopback(), secureLoopback()} {
-			t.Run(fmt.Sprintf("%s over TLS %t", test.name, setup.secure), func(t *testing.T) {
-				server := serveLoopbackWith(t, newRunFixture(t, acceptFunc(accepting)), setup, test.prepare)
-				client := server.dial(t)
-				started := time.Now()
-				client.send(partialOf(test.target))
-				answers, ended := client.exchange(stopNever)
-				got := abortOutcome{
-					Statuses:           statusesOf(answers),
-					Ended:              ended,
-					BeforeReadDeadline: time.Since(started) < server.server.ReadTimeout,
-				}
-				want := abortOutcome{
-					Statuses:           test.want,
-					Ended:              true,
-					BeforeReadDeadline: true,
-				}
-				if diff := cmp.Diff(want, got); diff != "" {
-					t.Errorf("aborted request (-want +got):\n%s", diff)
-				}
+		for _, secure := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s over TLS %t", test.name, secure), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					got := abortOutcomeOf(t, abortCase{
+						prepare: test.prepare,
+						target:  test.target,
+						secure:  secure,
+					})
+					want := abortOutcome{
+						Statuses:    test.want,
+						Ended:       true,
+						ClosedAfter: test.closedAfter,
+					}
+					if diff := cmp.Diff(want, got); diff != "" {
+						t.Errorf("aborted request (-want +got):\n%s", diff)
+					}
+				})
 			})
 		}
 	}
@@ -1352,12 +1546,13 @@ func TestAnUnknownExpectationWaitsForEviction(t *testing.T) {
 	setup.maxConnections = 1
 	server := serveLoopback(t, newRunFixture(t, acceptFunc(accepting)), setup)
 	expecting := server.dial(t)
+	server.waitAccepted(t)
 	request := partialOf(tracesPath.String())
 	request.headers = append(request.headers, expectUnknown)
 	expecting.send(request)
 	first := expecting.statuses(1)
 	server.dial(t)
-	waitAccepted(t, server, 2)
+	server.waitAccepted(t)
 	answers, ended := expecting.exchange(stopNever)
 	got := unknownExpectationOutcome{
 		Statuses: append(first, statusesOf(answers)...),

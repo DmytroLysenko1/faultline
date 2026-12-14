@@ -8,12 +8,20 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
+	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
+	statuspb "google.golang.org/genproto/googleapis/rpc/status"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/mem"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
@@ -22,13 +30,12 @@ import (
 )
 
 const (
-	malformedBearer   = "Bearer not-a-token"
-	jsonMediaType     = "application/json"
-	bearerChallenge   = "Bearer"
-	queryTokenParam   = "?access_token="
-	handlerPanicEvent = "otlp.panic"
-	handlerPanicKind  = "handler"
-	notAbortedText    = "<nil>"
+	malformedBearer  = "Bearer not-a-token"
+	jsonMediaType    = "application/json"
+	bearerChallenge  = "Bearer"
+	queryTokenParam  = "?access_token="
+	handlerPanicKind = "handler"
+	notAbortedText   = "<nil>"
 )
 
 type handlerOutcome struct {
@@ -409,7 +416,7 @@ func TestAPanicOutsideRunIsLoggedByTypeOnly(t *testing.T) {
 			got := handlerPanic{
 				Recovered: recoveredText(recovered),
 				Panics:    fixture.export.events.panicCount.Load(),
-				Records:   logtest.Picked(fixture.logs.All(t, handlerPanicEvent), "kind", "type"),
+				Records:   logtest.Picked(fixture.logs.All(t, panicEvent), "kind", "type"),
 				Secret:    strings.Contains(fixture.logs.String(), panicSecret),
 			}
 			if diff := cmp.Diff(test.want, got); diff != "" {
@@ -529,6 +536,165 @@ func TestIsAbortMatchesOnlyTheAbortHandlerError(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := isAbort(tt.recovered); got != tt.want {
 				t.Errorf("isAbort(%v) = %t, want %t", tt.recovered, got, tt.want)
+			}
+		})
+	}
+}
+
+const partialReason = "span rejected by the test acceptor"
+
+type portAnswer struct {
+	Code          codes.Code
+	Message       string
+	RejectedSpans int64
+	ErrorMessage  string
+	Received      [][]byte
+}
+
+type receivedRequests struct {
+	wires [][]byte
+}
+
+func (r *receivedRequests) recording(t *testing.T, receiver acceptFunc) acceptFunc {
+	return func(ctx context.Context, request ptraceotlp.ExportRequest) (ingest.AcceptResult, error) {
+		wire, err := request.MarshalProto()
+		if err != nil {
+			t.Errorf("encode the received request: %v", err)
+		}
+		r.wires = append(r.wires, wire)
+		return receiver(ctx, request)
+	}
+}
+
+func rejectingAllButOne(_ context.Context, request ptraceotlp.ExportRequest) (ingest.AcceptResult, error) {
+	rejected := max(request.Traces().SpanCount()-1, 0)
+	return ingest.AcceptResult{
+		Accepted: request.Traces().SpanCount() - rejected,
+		Rejected: rejected,
+		Reasons:  slices.Repeat([]string{partialReason}, min(rejected, 1)),
+	}, nil
+}
+
+func grpcAnswerOf(t *testing.T, receiver acceptFunc, wire []byte) portAnswer {
+	t.Helper()
+	received := &receivedRequests{}
+	fixture := newRunFixture(t, received.recording(t, receiver))
+	codec := decodeCodec(fixture.export.events)
+	response, err := fixture.handle(t, func(target any) error {
+		return codec.Unmarshal(mem.BufferSlice{mem.SliceBuffer(wire)}, target)
+	})
+	answer := status.Convert(err)
+	exported, isResponse := response.(ptraceotlp.ExportResponse)
+	if !isResponse {
+		exported = ptraceotlp.NewExportResponse()
+	}
+	return portAnswer{
+		Code:          answer.Code(),
+		Message:       answer.Message(),
+		RejectedSpans: exported.PartialSuccess().RejectedSpans(),
+		ErrorMessage:  exported.PartialSuccess().ErrorMessage(),
+		Received:      received.wires,
+	}
+}
+
+func httpAnswerOf(t *testing.T, receiver acceptFunc, wire []byte) portAnswer {
+	t.Helper()
+	received := &receivedRequests{}
+	fixture := newRunFixture(t, received.recording(t, receiver))
+	recorder := httptest.NewRecorder()
+	handlerOf(fixture).ServeHTTP(recorder, tracesRequestOf(t, validExport(), bytes.NewReader(wire)))
+	answer := grpcStatusOf(t, recorder)
+	exported := ptraceotlp.NewExportResponse()
+	if answer.Code() == codes.OK {
+		if err := exported.UnmarshalProto(recorder.Body.Bytes()); err != nil {
+			t.Fatalf("decode the export response: %v", err)
+		}
+	}
+	return portAnswer{
+		Code:          answer.Code(),
+		Message:       answer.Message(),
+		RejectedSpans: exported.PartialSuccess().RejectedSpans(),
+		ErrorMessage:  exported.PartialSuccess().ErrorMessage(),
+		Received:      received.wires,
+	}
+}
+
+func grpcStatusOf(t *testing.T, recorder *httptest.ResponseRecorder) *status.Status {
+	t.Helper()
+	if recorder.Code == http.StatusOK {
+		return status.New(codes.OK, "")
+	}
+	decoded := &statuspb.Status{}
+	if err := proto.Unmarshal(recorder.Body.Bytes(), decoded); err != nil {
+		t.Fatalf("decode the refusal body: %v", err)
+	}
+	return status.FromProto(decoded)
+}
+
+func spansOf(t *testing.T, count int) []byte {
+	t.Helper()
+	traces := ptrace.NewTraces()
+	spans := traces.ResourceSpans().AppendEmpty().ScopeSpans().AppendEmpty().Spans()
+	for index := range count {
+		otlptest.AppendNumberedSpan(spans, index)
+	}
+	return otlptest.Encode(t, traces)
+}
+
+type portAnswers struct {
+	GRPC portAnswer
+	HTTP portAnswer
+}
+
+func TestHTTPMatchesGRPCForTheSameRequest(t *testing.T) {
+	tests := []struct {
+		name     string
+		spans    int
+		receiver acceptFunc
+		want     portAnswer
+	}{
+		{
+			name:     "an empty request",
+			receiver: rejectingAllButOne,
+		},
+		{
+			name:     "a partially accepted request",
+			spans:    3,
+			receiver: rejectingAllButOne,
+			want: portAnswer{
+				RejectedSpans: 2,
+				ErrorMessage:  partialReason,
+			},
+		},
+		{
+			name:     "a whole request",
+			spans:    1,
+			receiver: rejectingAllButOne,
+		},
+		{
+			name:     "a poisoned batch",
+			spans:    1,
+			receiver: batchPanicking,
+			want: portAnswer{
+				Code:    codes.InvalidArgument,
+				Message: batchPanickedText,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			wire := spansOf(t, tt.spans)
+			tt.want.Received = [][]byte{wire}
+			got := portAnswers{
+				GRPC: grpcAnswerOf(t, tt.receiver, wire),
+				HTTP: httpAnswerOf(t, tt.receiver, wire),
+			}
+			want := portAnswers{
+				GRPC: tt.want,
+				HTTP: tt.want,
+			}
+			if diff := cmp.Diff(want, got, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("the same bytes on both ports (-want +got):\n%s", diff)
 			}
 		})
 	}

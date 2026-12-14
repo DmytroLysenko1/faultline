@@ -184,6 +184,9 @@ func (x httpExchange) abortConnection(ctx context.Context, controller *http.Resp
 func newHTTPServer(ctx context.Context, handler *httpHandler, certificate *tls.Certificate, options Options) *http.Server {
 	protocols := &http.Protocols{}
 	protocols.SetHTTP1(true)
+	lines := serverLog{
+		events: handler.export.events,
+	}
 	return &http.Server{
 		Handler:                      guardConnection(handler, handler.export.events),
 		TLSConfig:                    httpTransportSecurity(certificate),
@@ -194,7 +197,7 @@ func newHTTPServer(ctx context.Context, handler *httpHandler, certificate *tls.C
 		MaxHeaderBytes:               MaxHeaderListBytes,
 		DisableGeneralOptionsHandler: true,
 		ConnContext:                  connContext,
-		ErrorLog:                     log.New(serverLog{events: handler.export.events}, "", 0),
+		ErrorLog:                     log.New(lines, "", 0),
 		BaseContext: func(net.Listener) context.Context {
 			return ctx
 		},

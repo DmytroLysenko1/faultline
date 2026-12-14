@@ -16,7 +16,7 @@ const (
 	pathNotFoundMessage         = "only " + string(tracesPath) + " is served"
 	methodNotAllowedMessage     = "only " + http.MethodPost + " is allowed"
 	unsupportedMediaTypeMessage = "only " + string(protobufMediaType) + " is accepted"
-	unsupportedEncodingMessage  = "only " + string(identityEncoding) + " and " + string(gzipEncoding) + " content encodings are accepted"
+	unsupportedEncodingMessage  = "only " + servedEncodings + " content encodings are accepted"
 	undecodableMessage          = "request body is not a valid export request"
 	noOverride                  = 0
 )

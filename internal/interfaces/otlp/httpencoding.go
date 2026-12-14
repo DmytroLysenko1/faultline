@@ -21,11 +21,12 @@ const (
 	identityEncoding contentEncoding = "identity"
 	gzipEncoding     contentEncoding = "gzip"
 	absentEncoding   contentEncoding = ""
+	servedEncodings                  = string(identityEncoding) + " and " + string(gzipEncoding)
 )
 
 var (
 	errUnsupportedMediaType = errors.New("request content type is not " + string(protobufMediaType))
-	errUnsupportedEncoding  = errors.New("request content encoding is neither " + string(identityEncoding) + " nor " + string(gzipEncoding))
+	errUnsupportedEncoding  = errors.New("request content encoding is not one of " + servedEncodings)
 	errBodyTooLarge         = errors.New("request body exceeds the size limit")
 )
 
