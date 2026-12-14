@@ -1,7 +1,6 @@
 package otlp
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -184,9 +183,6 @@ func (x httpExchange) abortConnection(ctx context.Context, controller *http.Resp
 func newHTTPServer(ctx context.Context, handler *httpHandler, certificate *tls.Certificate, options Options) *http.Server {
 	protocols := &http.Protocols{}
 	protocols.SetHTTP1(true)
-	lines := serverLog{
-		events: handler.export.events,
-	}
 	return &http.Server{
 		Handler:                      guardConnection(handler, handler.export.events),
 		TLSConfig:                    httpTransportSecurity(certificate),
@@ -197,20 +193,11 @@ func newHTTPServer(ctx context.Context, handler *httpHandler, certificate *tls.C
 		MaxHeaderBytes:               MaxHeaderListBytes,
 		DisableGeneralOptionsHandler: true,
 		ConnContext:                  connContext,
-		ErrorLog:                     log.New(lines, "", 0),
+		ErrorLog:                     log.New(handler.export.events, "", 0),
 		BaseContext: func(net.Listener) context.Context {
 			return ctx
 		},
 	}
-}
-
-type serverLog struct {
-	events *events
-}
-
-func (l serverLog) Write(line []byte) (int, error) {
-	l.events.serverFailed(string(bytes.TrimSpace(line)))
-	return len(line), nil
 }
 
 func httpTransportSecurity(certificate *tls.Certificate) *tls.Config {

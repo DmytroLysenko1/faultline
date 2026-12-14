@@ -1,6 +1,7 @@
 package otlp
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -233,15 +234,17 @@ func (e *events) unavailable(ctx context.Context, err error) {
 	)...)
 }
 
-func (e *events) serverFailed(line string) {
+func (e *events) Write(written []byte) (int, error) {
+	line := string(bytes.TrimSpace(written))
 	suppressed, admitted := e.serverGateOf(line).Admit(0)
 	if !admitted {
-		return
+		return len(written), nil
 	}
 	e.logger.LogAttrs(context.Background(), slog.LevelError, "otlp.http.server.failed",
 		slog.String("error", line),
 		slog.Int64("suppressed_lines", suppressed.Events),
 	)
+	return len(written), nil
 }
 
 func (e *events) serverGateOf(line string) *throttle.Throttle {
