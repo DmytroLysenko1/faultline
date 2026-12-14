@@ -7,15 +7,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 )
 
-const (
-	protobufType  = "application/x-protobuf"
-	fourMebibytes = 4 << 20
-)
-
 type negotiation struct {
 	Status   int
 	Encoding contentEncoding
-	Length   int64
 }
 
 type requestHeaders struct {
@@ -38,7 +32,6 @@ func negotiationOf(t *testing.T, args requestHeaders) negotiation {
 		return negotiation{
 			Status:   statusAccepted,
 			Encoding: negotiated.Encoding,
-			Length:   negotiated.Length,
 		}
 	}
 	failure, matched := httpFailureOf(err)
@@ -90,7 +83,7 @@ func TestHTTPRefusesEverythingButProtobufWith415(t *testing.T) {
 		{
 			name: "two content types",
 			args: requestHeaders{
-				contentType: []string{protobufType, protobufType},
+				contentType: []string{protobufMediaType.String(), protobufMediaType.String()},
 			},
 			want: refused415(),
 		},
@@ -111,7 +104,7 @@ func TestHTTPRefusesEverythingButProtobufWith415(t *testing.T) {
 		{
 			name: "br encoding",
 			args: requestHeaders{
-				contentType: []string{protobufType},
+				contentType: []string{protobufMediaType.String()},
 				encoding:    []string{"br"},
 			},
 			want: refused415(),
@@ -119,7 +112,7 @@ func TestHTTPRefusesEverythingButProtobufWith415(t *testing.T) {
 		{
 			name: "deflate encoding",
 			args: requestHeaders{
-				contentType: []string{protobufType},
+				contentType: []string{protobufMediaType.String()},
 				encoding:    []string{"deflate"},
 			},
 			want: refused415(),
@@ -127,7 +120,7 @@ func TestHTTPRefusesEverythingButProtobufWith415(t *testing.T) {
 		{
 			name: "gzip, gzip in one value",
 			args: requestHeaders{
-				contentType: []string{protobufType},
+				contentType: []string{protobufMediaType.String()},
 				encoding:    []string{"gzip, gzip"},
 			},
 			want: refused415(),
@@ -135,7 +128,7 @@ func TestHTTPRefusesEverythingButProtobufWith415(t *testing.T) {
 		{
 			name: "gzip in two values",
 			args: requestHeaders{
-				contentType: []string{protobufType},
+				contentType: []string{protobufMediaType.String()},
 				encoding:    []string{"gzip", "gzip"},
 			},
 			want: refused415(),
@@ -163,7 +156,7 @@ func TestHTTPRefusesEverythingButProtobufWith415(t *testing.T) {
 		{
 			name: "empty encoding is identity",
 			args: requestHeaders{
-				contentType: []string{protobufType},
+				contentType: []string{protobufMediaType.String()},
 				encoding:    []string{""},
 			},
 			want: negotiation{
@@ -174,7 +167,7 @@ func TestHTTPRefusesEverythingButProtobufWith415(t *testing.T) {
 		{
 			name: "identity encoding",
 			args: requestHeaders{
-				contentType: []string{protobufType},
+				contentType: []string{protobufMediaType.String()},
 				encoding:    []string{"identity"},
 			},
 			want: negotiation{
@@ -185,14 +178,13 @@ func TestHTTPRefusesEverythingButProtobufWith415(t *testing.T) {
 		{
 			name: "gzip encoding",
 			args: requestHeaders{
-				contentType: []string{protobufType},
+				contentType: []string{protobufMediaType.String()},
 				encoding:    []string{"gzip"},
-				length:      fourMebibytes,
+				length:      MaxRecvMsgBytes,
 			},
 			want: negotiation{
 				Status:   http.StatusOK,
 				Encoding: gzipEncoding,
-				Length:   fourMebibytes,
 			},
 		},
 	}
@@ -214,18 +206,17 @@ func TestHTTPContentLengthOverLimitIs413(t *testing.T) {
 	}{
 		{
 			name: "one byte over 4 MiB",
-			args: fourMebibytes + 1,
+			args: MaxRecvMsgBytes + 1,
 			want: negotiation{
 				Status: http.StatusRequestEntityTooLarge,
 			},
 		},
 		{
 			name: "exactly 4 MiB",
-			args: fourMebibytes,
+			args: MaxRecvMsgBytes,
 			want: negotiation{
 				Status:   http.StatusOK,
 				Encoding: identityEncoding,
-				Length:   fourMebibytes,
 			},
 		},
 		{
@@ -234,14 +225,13 @@ func TestHTTPContentLengthOverLimitIs413(t *testing.T) {
 			want: negotiation{
 				Status:   http.StatusOK,
 				Encoding: identityEncoding,
-				Length:   -1,
 			},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := negotiationOf(t, requestHeaders{
-				contentType: []string{protobufType},
+				contentType: []string{protobufMediaType.String()},
 				length:      tt.args,
 			})
 			if diff := cmp.Diff(tt.want, got); diff != "" {

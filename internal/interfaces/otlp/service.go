@@ -53,7 +53,12 @@ func (g guardedExport) handle(
 	ctx context.Context,
 	decode func(any) error,
 	_ grpc.UnaryServerInterceptor,
-) (any, error) {
+) (response any, err error) {
+	defer g.catchPanic(ctx, &err)
+	return g.serve(ctx, decode)
+}
+
+func (g guardedExport) serve(ctx context.Context, decode func(any) error) (any, error) {
 	held, err := g.gate.enforce(ctx)
 	defer held.stop()
 	if err != nil {
@@ -65,6 +70,15 @@ func (g guardedExport) handle(
 	}
 	g.events.accepted(ctx, result)
 	return responseOf(result), nil
+}
+
+func (g guardedExport) catchPanic(ctx context.Context, err *error) {
+	recovered := recover()
+	if recovered == nil {
+		return
+	}
+	g.events.handlerPanicked(ctx, recovered)
+	*err = internalStatus(nil).Err()
 }
 
 func grpcBody(held verdict, decode func(any) error) exportBody {

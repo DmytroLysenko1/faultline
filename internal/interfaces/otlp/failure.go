@@ -74,12 +74,12 @@ func panicRules() []failureRule {
 		{
 			target: ingest.ErrBatchPanicked,
 			status: batchPanickedStatus,
-			report: (*events).panicLogged,
+			report: (*events).alreadyLogged,
 		},
 		{
 			target: errPanic,
 			status: internalStatus,
-			report: (*events).panicLogged,
+			report: (*events).alreadyLogged,
 		},
 	}
 }

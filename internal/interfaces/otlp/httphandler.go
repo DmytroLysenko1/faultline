@@ -14,7 +14,6 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/decodelimit"
-	"github.com/DmytroLysenko1/faultline/pkg/recovery"
 )
 
 type routePath string
@@ -53,7 +52,6 @@ func (h *httpHandler) ServeHTTP(writer http.ResponseWriter, request *http.Reques
 		request: request,
 		events:  h.export.events,
 	}
-	defer exchange.recoverHandlerPanic(ctx)
 	if !h.inFlight.enter() {
 		exchange.respond(ctx, http.StatusServiceUnavailable, nil, nil)
 		return
@@ -103,16 +101,18 @@ func routeOf(request *http.Request) error {
 
 func (h *httpHandler) body(ctx context.Context, x httpExchange, negotiated negotiatedBody) *httpBody {
 	controller := http.NewResponseController(x.writer)
-	return newHTTPBody(httpBodySource{
-		writer:     x.writer,
-		request:    x.request,
+	return &httpBody{
+		transport: &transportReader{
+			reader: http.MaxBytesReader(x.writer, x.request.Body, MaxRecvMsgBytes),
+		},
 		negotiated: negotiated,
+		request:    x.request,
 		codec:      h.codec,
 		holdLimit:  h.export.holdLimit,
 		abort: func() {
 			x.stopReading(ctx, controller)
 		},
-	})
+	}
 }
 
 func (h *httpHandler) fail(ctx context.Context, x httpExchange, principal ingestauth.Principal, err error, body *httpBody) {
@@ -197,23 +197,22 @@ func (x httpExchange) stopWriting(ctx context.Context, controller *http.Response
 }
 
 func (x httpExchange) stopReading(ctx context.Context, controller *http.ResponseController) {
+	if budget, found := budgetOf(ctx); found {
+		budget.cut.Store(true)
+	}
 	if err := controller.SetReadDeadline(pastDeadline()); err != nil {
 		x.events.interrupted(ctx, fmt.Errorf("stop reading: %w", err))
 	}
 }
 
-func (x httpExchange) recoverHandlerPanic(ctx context.Context) {
-	recovered := recover()
-	if recovered == nil {
+func (x httpExchange) countPanic(ctx context.Context, recovered any) {
+	if isAbort(recovered) {
 		return
 	}
-	x.countPanic(ctx, recovered)
-	panic(http.ErrAbortHandler)
+	x.events.handlerPanicked(ctx, recovered)
 }
 
-func (x httpExchange) countPanic(ctx context.Context, recovered any) {
-	if recovery.IsAbort(recovered) {
-		return
-	}
-	x.events.panicked(ctx, panicHandler, recovery.Recovered(recovered))
+func isAbort(recovered any) bool {
+	err, isError := recovered.(error)
+	return isError && errors.Is(err, http.ErrAbortHandler)
 }

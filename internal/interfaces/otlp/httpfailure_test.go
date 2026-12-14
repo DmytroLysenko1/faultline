@@ -184,13 +184,12 @@ func TestHTTPTooManyRequestsDrainsTheBody(t *testing.T) {
 		reader: bytes.NewReader(make([]byte, discardedBodyBytes)),
 	}
 	exchange, recorder := refusedExchange(t, sent)
-	body := newHTTPBody(httpBodySource{
-		writer:     recorder,
-		request:    exchange.request,
-		negotiated: unknownLengthIdentity(),
-		codec:      decodeCodec(exchange.events),
-		holdLimit:  SlotHoldLimit,
-		abort:      func() {},
+	body := bodyOf(bodySource{
+		writer:   recorder,
+		request:  exchange.request,
+		encoding: identityEncoding,
+		events:   exchange.events,
+		abort:    func() {},
 	})
 	exchange.respondRefused(t.Context(), statusFailure(shareStatus()), body.discard)
 	want := refusalAnswer{
@@ -242,12 +241,11 @@ func TestHTTPTooManyRequestsStopsDrainingAStalledBody(t *testing.T) {
 			request: httptest.NewRequestWithContext(t.Context(), http.MethodPost, tracesURL, stalled),
 			events:  newEvents(DefaultOptions(logtest.Logger(logs), testOptions().Clock)),
 		}
-		body := newHTTPBody(httpBodySource{
-			writer:     recorder,
-			request:    exchange.request,
-			negotiated: unknownLengthIdentity(),
-			codec:      decodeCodec(exchange.events),
-			holdLimit:  SlotHoldLimit,
+		body := bodyOf(bodySource{
+			writer:   recorder,
+			request:  exchange.request,
+			encoding: identityEncoding,
+			events:   exchange.events,
 			abort: func() {
 				close(stalled.released)
 			},
@@ -316,11 +314,4 @@ func respondRecovering(ctx context.Context, exchange httpExchange, failure httpF
 	}()
 	exchange.respondRefused(ctx, failure, noDiscard)
 	return nil
-}
-
-func unknownLengthIdentity() negotiatedBody {
-	return negotiatedBody{
-		Encoding: identityEncoding,
-		Length:   -1,
-	}
 }

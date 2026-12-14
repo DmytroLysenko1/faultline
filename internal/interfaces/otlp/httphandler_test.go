@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -87,7 +88,7 @@ func recoveredText(recovered any) string {
 	if recovered == nil {
 		return notAbortedText
 	}
-	if recovery.IsAbort(recovered) {
+	if isAbort(recovered) {
 		return http.ErrAbortHandler.Error()
 	}
 	return recovery.Recovered(recovered).Type
@@ -339,6 +340,10 @@ func (panickingWriter) Write(body []byte) (int, error) {
 	return len(body), nil
 }
 
+func (panickingWriter) EnableFullDuplex() error {
+	return nil
+}
+
 type failingWriter struct {
 	header http.Header
 }
@@ -351,6 +356,10 @@ func (f failingWriter) WriteHeader(int) {}
 
 func (f failingWriter) Write([]byte) (int, error) {
 	return 0, errClientGone
+}
+
+func (failingWriter) EnableFullDuplex() error {
+	return nil
 }
 
 type handlerPanic struct {
@@ -395,7 +404,8 @@ func TestAPanicOutsideRunIsLoggedByTypeOnly(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := newRunFixture(t, acceptFunc(accepting))
 			request := tracesRequestOf(t, validExport(), bytes.NewReader(encodedSpans(t)))
-			recovered := serveRecovering(handlerOf(fixture), test.writer, request)
+			guarded := guardConnection(handlerOf(fixture), fixture.export.events)
+			recovered := serveRecovering(guarded, test.writer, request)
 			got := handlerPanic{
 				Recovered: recoveredText(recovered),
 				Panics:    fixture.export.events.panicCount.Load(),
@@ -484,5 +494,42 @@ func TestHTTPRefusesNewRequestsOnceStopping(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("request after stop (-want +got):\n%s", diff)
+	}
+}
+
+func TestIsAbortMatchesOnlyTheAbortHandlerError(t *testing.T) {
+	tests := []struct {
+		name      string
+		recovered any
+		want      bool
+	}{
+		{
+			name:      "the abort error",
+			recovered: http.ErrAbortHandler,
+			want:      true,
+		},
+		{
+			name:      "a wrapped abort error",
+			recovered: fmt.Errorf("respond: %w", http.ErrAbortHandler),
+			want:      true,
+		},
+		{
+			name:      "another error",
+			recovered: io.EOF,
+		},
+		{
+			name:      "the abort text as a string",
+			recovered: http.ErrAbortHandler.Error(),
+		},
+		{
+			name: "nil",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isAbort(tt.recovered); got != tt.want {
+				t.Errorf("isAbort(%v) = %t, want %t", tt.recovered, got, tt.want)
+			}
+		})
 	}
 }

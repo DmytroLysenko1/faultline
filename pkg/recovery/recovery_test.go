@@ -2,8 +2,6 @@ package recovery_test
 
 import (
 	"errors"
-	"fmt"
-	"net/http"
 	"strings"
 	"testing"
 
@@ -141,42 +139,5 @@ func TestRecoveredKeepsTheTypeAndTheStackWithoutTheValue(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("recovered panic (-want +got):\n%s", diff)
-	}
-}
-
-func TestIsAbortMatchesOnlyTheAbortHandlerError(t *testing.T) {
-	tests := []struct {
-		name      string
-		recovered any
-		want      bool
-	}{
-		{
-			name:      "the abort error",
-			recovered: http.ErrAbortHandler,
-			want:      true,
-		},
-		{
-			name:      "a wrapped abort error",
-			recovered: fmt.Errorf("respond: %w", http.ErrAbortHandler),
-			want:      true,
-		},
-		{
-			name:      "another error",
-			recovered: errUntouched,
-		},
-		{
-			name:      "the abort text as a string",
-			recovered: http.ErrAbortHandler.Error(),
-		},
-		{
-			name: "nil",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := recovery.IsAbort(tt.recovered); got != tt.want {
-				t.Errorf("IsAbort(%v) = %t, want %t", tt.recovered, got, tt.want)
-			}
-		})
 	}
 }

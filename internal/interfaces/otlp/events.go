@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -20,6 +21,8 @@ const (
 	reasonTooHeavy  = "too_heavy"
 	reasonTooDeep   = "too_deep"
 	reasonMalformed = "malformed"
+
+	handshakeFailurePrefix = "http: TLS handshake error"
 )
 
 type panicKind int
@@ -53,6 +56,8 @@ type events struct {
 	failures   *throttle.Throttle
 	admissions [admission.ReasonCount]*throttle.Throttle
 	slowBodies *throttle.Throttle
+	servers    *throttle.Throttle
+	handshakes *throttle.Throttle
 	panics     [panicKindCount]*throttle.Throttle
 	panicCount atomic.Uint64
 	fatal      chan struct{}
@@ -69,6 +74,8 @@ func newEvents(options Options) *events {
 		oversized:  throttle.New(LogInterval, options.Clock),
 		failures:   throttle.New(LogInterval, options.Clock),
 		slowBodies: throttle.New(LogInterval, options.Clock),
+		servers:    throttle.New(LogInterval, options.Clock),
+		handshakes: throttle.New(LogInterval, options.Clock),
 		fatal:      make(chan struct{}),
 	}
 	for reason := range admission.ReasonCount {
@@ -94,7 +101,11 @@ func (e *events) panicked(ctx context.Context, kind panicKind, caught *recovery.
 	)...)
 }
 
-func (*events) panicLogged(_ context.Context, _ error) {}
+func (e *events) handlerPanicked(ctx context.Context, recovered any) {
+	e.panicked(ctx, panicHandler, recovery.Recovered(recovered))
+}
+
+func (*events) alreadyLogged(_ context.Context, _ error) {}
 
 func (e *events) executePanicked() {
 	e.fatalOnce.Do(func() {
@@ -220,6 +231,24 @@ func (e *events) unavailable(ctx context.Context, err error) {
 		slog.Any("error", err),
 		slog.Int64("suppressed_requests", suppressed.Events),
 	)...)
+}
+
+func (e *events) serverFailed(line string) {
+	suppressed, admitted := e.serverGateOf(line).Admit(0)
+	if !admitted {
+		return
+	}
+	e.logger.LogAttrs(context.Background(), slog.LevelError, "otlp.http.server.failed",
+		slog.String("error", line),
+		slog.Int64("suppressed_lines", suppressed.Events),
+	)
+}
+
+func (e *events) serverGateOf(line string) *throttle.Throttle {
+	if strings.HasPrefix(line, handshakeFailurePrefix) {
+		return e.handshakes
+	}
+	return e.servers
 }
 
 func (e *events) interrupted(ctx context.Context, err error) {

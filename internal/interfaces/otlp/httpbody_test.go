@@ -68,6 +68,29 @@ func testOptions() Options {
 	return DefaultOptions(logtest.Logger(&logtest.Buffer{}), clocktest.NewManual(time.Unix(0, 0)))
 }
 
+type bodySource struct {
+	writer   http.ResponseWriter
+	request  *http.Request
+	encoding contentEncoding
+	events   *events
+	abort    func()
+}
+
+func bodyOf(source bodySource) *httpBody {
+	return &httpBody{
+		transport: &transportReader{
+			reader: http.MaxBytesReader(source.writer, source.request.Body, MaxRecvMsgBytes),
+		},
+		negotiated: negotiatedBody{
+			Encoding: source.encoding,
+		},
+		request:   source.request,
+		codec:     decodeCodec(source.events),
+		holdLimit: SlotHoldLimit,
+		abort:     source.abort,
+	}
+}
+
 func readOutcome(t *testing.T, args bodyReadCase) bodyOutcome {
 	t.Helper()
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, tracesURL, args.body)
@@ -77,16 +100,12 @@ func readOutcome(t *testing.T, args bodyReadCase) bodyOutcome {
 
 func readRequestOutcome(t *testing.T, request *http.Request, encoding contentEncoding) bodyOutcome {
 	t.Helper()
-	body := newHTTPBody(httpBodySource{
-		writer:  httptest.NewRecorder(),
-		request: request,
-		negotiated: negotiatedBody{
-			Encoding: encoding,
-			Length:   request.ContentLength,
-		},
-		codec:     decodeCodec(newEvents(testOptions())),
-		holdLimit: SlotHoldLimit,
-		abort:     func() {},
+	body := bodyOf(bodySource{
+		writer:   httptest.NewRecorder(),
+		request:  request,
+		encoding: encoding,
+		events:   newEvents(testOptions()),
+		abort:    func() {},
 	})
 	exported, err := body.read()
 	if err == nil {

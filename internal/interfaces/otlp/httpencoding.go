@@ -24,14 +24,13 @@ const (
 )
 
 var (
-	errUnsupportedMediaType = errors.New("request content type is not application/x-protobuf")
-	errUnsupportedEncoding  = errors.New("request content encoding is neither identity nor gzip")
+	errUnsupportedMediaType = errors.New("request content type is not " + string(protobufMediaType))
+	errUnsupportedEncoding  = errors.New("request content encoding is neither " + string(identityEncoding) + " nor " + string(gzipEncoding))
 	errBodyTooLarge         = errors.New("request body exceeds the size limit")
 )
 
 type negotiatedBody struct {
 	Encoding contentEncoding
-	Length   int64
 }
 
 func negotiate(header http.Header, contentLength int64) (negotiatedBody, error) {
@@ -47,7 +46,6 @@ func negotiate(header http.Header, contentLength int64) (negotiatedBody, error) 
 	}
 	return negotiatedBody{
 		Encoding: encoding,
-		Length:   contentLength,
 	}, nil
 }
 

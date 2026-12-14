@@ -1,12 +1,13 @@
 package otlp
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
+	"log"
 	"math"
 	"net"
 	"net/http"
@@ -29,6 +30,7 @@ type connKey struct{}
 type budgetConn struct {
 	net.Conn
 	left atomic.Int64
+	cut  atomic.Bool
 }
 
 func newBudgetConn(conn net.Conn) *budgetConn {
@@ -92,6 +94,11 @@ func budgetOf(ctx context.Context) (*budgetConn, bool) {
 	}
 	budget, found := conn.(*budgetConn)
 	return budget, found
+}
+
+func readingCut(ctx context.Context) bool {
+	budget, found := budgetOf(ctx)
+	return found && budget.cut.Load()
 }
 
 type trackedBody struct {
@@ -160,7 +167,7 @@ func (x httpExchange) exit(ctx context.Context, controller *http.ResponseControl
 }
 
 func (x httpExchange) answered(ctx context.Context, controller *http.ResponseController, body *trackedBody) {
-	if body.atEOF {
+	if body.atEOF && !readingCut(ctx) {
 		return
 	}
 	if err := controller.Flush(); err != nil {
@@ -187,11 +194,20 @@ func newHTTPServer(ctx context.Context, handler *httpHandler, certificate *tls.C
 		MaxHeaderBytes:               MaxHeaderListBytes,
 		DisableGeneralOptionsHandler: true,
 		ConnContext:                  connContext,
-		ErrorLog:                     slog.NewLogLogger(options.Logger.Handler(), slog.LevelError),
+		ErrorLog:                     log.New(serverLog{events: handler.export.events}, "", 0),
 		BaseContext: func(net.Listener) context.Context {
 			return ctx
 		},
 	}
+}
+
+type serverLog struct {
+	events *events
+}
+
+func (l serverLog) Write(line []byte) (int, error) {
+	l.events.serverFailed(string(bytes.TrimSpace(line)))
+	return len(line), nil
 }
 
 func httpTransportSecurity(certificate *tls.Certificate) *tls.Config {

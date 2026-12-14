@@ -1,9 +1,7 @@
 package recovery
 
 import (
-	"errors"
 	"fmt"
-	"net/http"
 	"runtime/debug"
 )
 
@@ -21,11 +19,6 @@ func Recovered(recovered any) *PanicError {
 		Type:  fmt.Sprintf("%T", recovered),
 		Stack: debug.Stack(),
 	}
-}
-
-func IsAbort(recovered any) bool {
-	err, isError := recovered.(error)
-	return isError && errors.Is(err, http.ErrAbortHandler)
 }
 
 func Catch(err *error) {

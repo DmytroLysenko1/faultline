@@ -35,10 +35,9 @@ func (k httpRefusalKind) String() string {
 }
 
 type httpEvents struct {
-	events      *events
-	refused     [httpRefusalCount]atomic.Uint64
-	refusals    [httpRefusalCount]*throttle.Throttle
-	interrupted atomic.Uint64
+	events   *events
+	refused  [httpRefusalCount]atomic.Uint64
+	refusals [httpRefusalCount]*throttle.Throttle
 }
 
 func newHTTPEvents(shared *events, options Options) *httpEvents {
@@ -74,8 +73,7 @@ func (h *httpEvents) refuse(ctx context.Context, kind httpRefusalKind, id creden
 }
 
 func (h *httpEvents) bodyInterrupted(ctx context.Context, _ credential.ID, err error) {
-	h.interrupted.Add(1)
 	h.events.interrupted(ctx, err)
 }
 
-func (*httpEvents) alreadyReported(context.Context, credential.ID, error) {}
+func (*httpEvents) alreadyLogged(context.Context, credential.ID, error) {}

@@ -13,13 +13,10 @@ import (
 )
 
 const (
-	pathNotFoundMessage         = "only /v1/traces is served"
-	methodNotAllowedMessage     = "only POST is allowed"
-	unsupportedMediaTypeMessage = "only application/x-protobuf is accepted"
-	unsupportedEncodingMessage  = "only identity and gzip content encodings are accepted"
-	bodyTooLargeMessage         = "request body exceeds the size limit"
-	badGzipMessage              = "request body is not a valid gzip stream"
-	bodyInterruptedMessage      = "request body was interrupted"
+	pathNotFoundMessage         = "only " + string(tracesPath) + " is served"
+	methodNotAllowedMessage     = "only " + http.MethodPost + " is allowed"
+	unsupportedMediaTypeMessage = "only " + string(protobufMediaType) + " is accepted"
+	unsupportedEncodingMessage  = "only " + string(identityEncoding) + " and " + string(gzipEncoding) + " content encodings are accepted"
 	undecodableMessage          = "request body is not a valid export request"
 	noOverride                  = 0
 )
@@ -68,7 +65,7 @@ func statusFailure(s *status.Status) httpFailure {
 		status: s,
 		code:   httpStatusOf(s),
 		header: httpHeadersOf(s),
-		report: (*httpEvents).alreadyReported,
+		report: (*httpEvents).alreadyLogged,
 	}
 }
 
@@ -111,7 +108,7 @@ func negotiationRules() []httpRule {
 		},
 		{
 			target:   errBodyTooLarge,
-			status:   status.New(codes.InvalidArgument, bodyTooLargeMessage),
+			status:   status.New(codes.InvalidArgument, errBodyTooLarge.Error()),
 			override: http.StatusRequestEntityTooLarge,
 			report:   refusedAs(refusedBodyTooLarge),
 		},
@@ -122,28 +119,28 @@ func bodyRules() []httpRule {
 	return []httpRule{
 		{
 			target: errBadGzip,
-			status: status.New(codes.InvalidArgument, badGzipMessage),
+			status: status.New(codes.InvalidArgument, errBadGzip.Error()),
 			report: refusedAs(refusedBadGzip),
 		},
 		{
 			target: errBodyInterrupted,
-			status: status.New(codes.InvalidArgument, bodyInterruptedMessage),
+			status: status.New(codes.InvalidArgument, errBodyInterrupted.Error()),
 			report: (*httpEvents).bodyInterrupted,
 		},
 		{
 			target: decodelimit.ErrTooHeavy,
 			status: status.New(codes.InvalidArgument, undecodableMessage),
-			report: (*httpEvents).alreadyReported,
+			report: (*httpEvents).alreadyLogged,
 		},
 		{
 			target: decodelimit.ErrTooDeep,
 			status: status.New(codes.InvalidArgument, undecodableMessage),
-			report: (*httpEvents).alreadyReported,
+			report: (*httpEvents).alreadyLogged,
 		},
 		{
 			target: decodelimit.ErrMalformed,
 			status: status.New(codes.InvalidArgument, undecodableMessage),
-			report: (*httpEvents).alreadyReported,
+			report: (*httpEvents).alreadyLogged,
 		},
 	}
 }
