@@ -77,6 +77,7 @@ const (
 	Getters          = "getters.allow"
 	LeakGuard        = "leakguard.allow"
 	SSOT             = "ssot.allow"
+	ErrFlow          = "errflow.allow"
 	MutateEquivalent = "mutate-equivalent.allow"
 )
 
@@ -97,6 +98,7 @@ func policies() map[string]policy {
 		Getters:          exactCounted,
 		LeakGuard:        exactCounted,
 		SSOT:             exactCounted,
+		ErrFlow:          exactCounted,
 		MutateEquivalent: {},
 	}
 }

@@ -5,6 +5,7 @@ hack/cmdbranch layer=hack concerns=classification,cli,env-read,os-exit
 hack/deltacover layer=hack concerns=cli,env-read,os-exit
 hack/democheck layer=hack concerns=cli,env-read,os-exit
 hack/docsdrift layer=hack concerns=cli,env-read,os-exit
+hack/errflow layer=hack concerns=cli,env-read,os-exit
 hack/getters layer=hack concerns=cli,env-read,os-exit
 hack/internal/allowfile layer=hack concerns=cli,env-read,os-exit
 hack/internal/expr layer=hack concerns=cli,env-read,os-exit

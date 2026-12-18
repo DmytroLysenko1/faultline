@@ -1,0 +1,1 @@
+error-logged-and-returned internal/application/rolestack/stack.go Layer.stopLogged 1 — baseline c35ea93, owner pending: per-layer WarnContext then the same error reaches reportStopFailures ErrorContext
