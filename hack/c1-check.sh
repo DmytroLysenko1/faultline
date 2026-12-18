@@ -36,6 +36,9 @@ for tool in "${tools[@]}"; do
 	if [ -n "$(git ls-tree -d "$base" "hack/$tool")" ]; then
 		continue
 	fi
+	if [ ! -e "$tree/hack/$allow" ] && git cat-file -e "$head:hack/$allow" 2>/dev/null; then
+		git show "$head:hack/$allow" > "$tree/hack/$allow"
+	fi
 	arguments=(-exact -allow "$tree/hack/$allow")
 	if [ "$tool" = placement ]; then
 		git show "$head:$("$bin/placement" -map-name)" > "$tree/head-placement.map"
