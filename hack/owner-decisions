@@ -29,3 +29,5 @@ d38 tool hack/tools.list a1dbeb0989f0 fadeaa129a5a
 d39 tool hack/c1-check.sh ffad6e17d32c d0440b8e601f
 d40 ci .github/workflows/rebase-prs.yml - 169ef2f803fe
 d41 tool hack/rebase-prs.sh - b2c6f27ab696
+d42 ci .github/workflows/rerun-flaky.yml - 2806eca9700a
+d43 tool hack/rerun-flaky.sh - 6dc141267f9e
