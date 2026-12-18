@@ -7,3 +7,22 @@ d16 ci .github/workflows/ci.yml 279fe1632f61 038dedd72e10
 d17 ci .github/workflows/ci.yml 038dedd72e10 a176300c80fd
 d18 ci .github/workflows/guard.yml f9c03ae7d54f 6b8929fe9617
 d19 ci .github/workflows/stress.yml 4832a436cfa5 46cfe17f5eb3
+d20 allow hack/errflow.allow error-logged-and-returned internal/application/rolestack/stack.go Layer.stopLogged 1 - 1
+d21 tool hack/errflow/index.go - ec785e681088
+d22 tool hack/errflow/logged.go - 2e82aaa582b9
+d23 tool hack/errflow/main.go - b428f93688b4
+d24 tool hack/errflow/notfound.go - 6a6530b99d12
+d25 tool hack/errflow/testdata/clean/go.mod - 4f5be2f1806f
+d26 tool hack/errflow/testdata/clean/store/store.go - 03896ee25243
+d27 tool hack/errflow/testdata/logged/go.mod - 74f66d414988
+d28 tool hack/errflow/testdata/logged/store/store.go - 0e9f30c8e793
+d29 tool hack/errflow/testdata/notfound/go.mod - a0ec5379508c
+d30 tool hack/errflow/testdata/notfound/store/store.go - d8b0729a1b5b
+d31 tool hack/errflow/testdata/wrapverb/caller/caller.go - 42f1316adfd3
+d32 tool hack/errflow/testdata/wrapverb/go.mod - 2bf53baf3125
+d33 tool hack/errflow/testdata/wrapverb/store/store.go - 2ec22366c25c
+d34 tool hack/errflow/types.go - 965c193505bb
+d35 tool hack/errflow/unit.go - 187cb740cd33
+d36 tool hack/errflow/wrapverb.go - 615d6b13c569
+d37 tool hack/internal/allowfile/allowfile.go 848c6b389e3c 1a38da51382c
+d38 tool hack/tools.list a1dbeb0989f0 fadeaa129a5a
