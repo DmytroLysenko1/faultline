@@ -15,6 +15,9 @@ const (
 	parentSuffix = "^"
 	addedStatus  = "A"
 	allowPattern = "hack/*.allow"
+	toolsDir     = "hack/"
+	toolsList    = "hack/tools.list"
+	revisionPath = ":"
 	rangeMark    = ".."
 	shortWidth   = 7
 	hashGroup    = 1
@@ -35,6 +38,11 @@ type anchorSearch struct {
 	commits   []string
 	touching  []string
 	findings  []string
+}
+
+type admittedBaselines struct {
+	bootstrap bool
+	newTools  []string
 }
 
 type fileChange struct {
@@ -63,11 +71,11 @@ func printAnchor(stdout io.Writer, p pullRequest) ([]string, error) {
 }
 
 func (p pullRequest) search() (anchorSearch, error) {
-	bootstrap, err := p.bootstrap()
+	admitted, err := p.admittedBaselines()
 	if err != nil {
 		return anchorSearch{}, err
 	}
-	search, err := p.anchor(bootstrap)
+	search, err := p.anchor(admitted)
 	if err != nil || len(search.findings) > 0 || len(search.touching) == 0 {
 		return search, err
 	}
@@ -119,25 +127,79 @@ func (p pullRequest) compare(base, head string) ([]string, error) {
 	return prefixed(short(base)+rangeMark+short(head)+": ", lines), nil
 }
 
-func (p pullRequest) bootstrap() (bool, error) {
-	listing, err := p.repo.git.text("ls-tree", "-d", p.base, judgeTool)
+func (p pullRequest) admittedBaselines() (admittedBaselines, error) {
+	judged, err := p.listed("-d", p.base, judgeTool)
 	if err != nil {
-		return false, err
+		return admittedBaselines{}, err
 	}
-	return strings.TrimSpace(listing) == "", nil
+	newTools, err := p.newToolBaselines()
+	return admittedBaselines{
+		bootstrap: !judged,
+		newTools:  newTools,
+	}, err
 }
 
-func (p pullRequest) anchor(bootstrap bool) (anchorSearch, error) {
+func (p pullRequest) newToolBaselines() ([]string, error) {
+	tools, err := p.headTools()
+	if err != nil {
+		return nil, err
+	}
+	var baselines []string
+	for _, tool := range tools {
+		if baselines, err = p.appendNewToolBaseline(baselines, tool); err != nil {
+			return nil, err
+		}
+	}
+	return baselines, nil
+}
+
+func (p pullRequest) appendNewToolBaseline(baselines []string, tool string) ([]string, error) {
+	allow := toolsDir + tool + allowSuffix
+	absent, err := p.absentAtBase(toolsDir+tool, allow)
+	if err != nil || !absent {
+		return baselines, err
+	}
+	return append(baselines, allow), nil
+}
+
+func (p pullRequest) headTools() ([]string, error) {
+	listed, err := p.listed(p.head, toolsList)
+	if err != nil || !listed {
+		return nil, err
+	}
+	content, err := p.repo.git.text("show", p.head+revisionPath+toolsList)
+	return strings.Fields(content), err
+}
+
+func (p pullRequest) absentAtBase(tool, allow string) (bool, error) {
+	atHead, err := p.listed("-d", p.head, tool)
+	if err != nil || !atHead {
+		return false, err
+	}
+	toolAtBase, err := p.listed("-d", p.base, tool)
+	if err != nil || toolAtBase {
+		return false, err
+	}
+	allowAtBase, err := p.listed(p.base, allow)
+	return !allowAtBase, err
+}
+
+func (p pullRequest) listed(arguments ...string) (bool, error) {
+	listing, err := p.repo.git.text(append([]string{"ls-tree"}, arguments...)...)
+	return strings.TrimSpace(listing) != "", err
+}
+
+func (p pullRequest) anchor(admitted admittedBaselines) (anchorSearch, error) {
 	listing, err := p.repo.git.text("rev-list", "--reverse", "--no-merges", p.base+rangeMark+p.head)
 	if err != nil {
 		return anchorSearch{}, err
 	}
 	search := anchorSearch{
-		bootstrap: bootstrap,
+		bootstrap: admitted.bootstrap,
 		commits:   strings.Fields(listing),
 	}
 	for _, commit := range search.commits {
-		if err := p.inspect(&search, commit, bootstrap); err != nil {
+		if err := p.inspect(&search, commit, admitted); err != nil {
 			return anchorSearch{}, err
 		}
 	}
@@ -148,7 +210,7 @@ func (p pullRequest) anchor(bootstrap bool) (anchorSearch, error) {
 	return search, nil
 }
 
-func (p pullRequest) inspect(search *anchorSearch, commit string, bootstrap bool) error {
+func (p pullRequest) inspect(search *anchorSearch, commit string, admitted admittedBaselines) error {
 	changes, err := p.changes(commit)
 	if err != nil {
 		return err
@@ -157,22 +219,27 @@ func (p pullRequest) inspect(search *anchorSearch, commit string, bootstrap bool
 		return nil
 	}
 	search.touching = append(search.touching, commit)
-	if foreign := foreignChanges(changes, bootstrap); len(foreign) > 0 {
+	if foreign := foreignChanges(changes, admitted); len(foreign) > 0 {
 		search.findings = append(search.findings, foreignFinding(commit, foreign))
 	}
 	return nil
 }
 
-func foreignChanges(changes []fileChange, bootstrap bool) []fileChange {
+func foreignChanges(changes []fileChange, admitted admittedBaselines) []fileChange {
 	return slices.DeleteFunc(changes, func(change fileChange) bool {
-		return isDecisions(change) || bootstrap && change.newBaseline()
+		return isDecisions(change) || admitted.admits(change)
 	})
+}
+
+func (a admittedBaselines) admits(change fileChange) bool {
+	return change.newBaseline() && (a.bootstrap || slices.Contains(a.newTools, change.path))
 }
 
 func foreignFinding(commit string, foreign []fileChange) string {
 	return fmt.Sprintf(
 		"commit %s touches %s and %d other files (first: %s); "+
-			"the decisions commit holds only decisions, in bootstrap also new %s baselines",
+			"the decisions commit holds only decisions and the new hack/<tool>.allow baselines of tools absent at the base, "+
+			"in bootstrap also any new %s baselines",
 		short(commit), decisionsPath, len(foreign), foreign[0].path, allowPattern)
 }
 

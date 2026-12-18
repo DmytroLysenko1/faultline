@@ -21,7 +21,33 @@ const (
 	renamedFile   = "b.go"
 	movedSource   = "package moved\n\nfunc Moved() int {\n\treturn 1\n}\n"
 	changedSource = "package a\n\nvar y = 2\n"
+	newToolMain   = "hack/probe/main.go"
+	newToolAllow  = "hack/probe.allow"
+	strayAllow    = "hack/stray.allow"
+	newToolList   = "probe\n"
+	strayList     = "probe\nstray\n"
+	baselineLine  = "k 1 — baseline\n"
 )
+
+func foreignCommitFinding(commit, first string) string {
+	return "commit " + short(commit) + " touches hack/owner-decisions and 1 other files (first: " + first + "); " +
+		"the decisions commit holds only decisions and the new hack/<tool>.allow baselines of tools absent at the base, " +
+		"in bootstrap also any new hack/*.allow baselines\n"
+}
+
+func newToolDecisions(list string) string {
+	return "d1 tool " + newToolMain + " - " + digest([]byte(plainSource)) + "\n" +
+		"d2 tool " + toolsList + " - " + digest([]byte(list)) + "\n"
+}
+
+func (r *repository) rollOutNewTool(list string) {
+	r.t.Helper()
+	r.write(tree{
+		newToolMain: plainSource,
+		toolsList:   list,
+	})
+	r.commit("rollout")
+}
 
 type repository struct {
 	t   *testing.T
@@ -150,9 +176,7 @@ func TestABrokenDecisionsCommitFails(t *testing.T) {
 		sourceFile:    gosecNolint,
 	})
 	commit := mixed.commit("mixed")
-	finding := "commit " + short(commit) + " touches hack/owner-decisions and 1 other files (first: a.go); " +
-		"the decisions commit holds only decisions, in bootstrap also new hack/*.allow baselines\n"
-	assertWant(t, failing(finding), mixed.judgePullRequest(base))
+	assertWant(t, failing(foreignCommitFinding(commit, "a.go")), mixed.judgePullRequest(base))
 
 	twice := newRepository(t, true)
 	base = twice.git("rev-parse", "HEAD")
@@ -163,6 +187,55 @@ func TestABrokenDecisionsCommitFails(t *testing.T) {
 	twice.commit("decisions again")
 	assertWant(t, failing("2 commits touch hack/owner-decisions; exactly one decisions-only commit is allowed\n"),
 		twice.judgePullRequest(base))
+}
+
+func TestADecisionsCommitHoldsOnlyTheBaselineOfAToolAbsentAtTheBase(t *testing.T) {
+	added := newRepository(t, true)
+	base := added.git("rev-parse", "HEAD")
+	added.write(tree{
+		decisionsPath: newToolDecisions(newToolList),
+		newToolAllow:  baselineLine,
+	})
+	added.commit("decisions")
+	added.rollOutNewTool(newToolList)
+	assertWant(t, want{
+		Exit: 0,
+	}, added.judgePullRequest(base))
+
+	existing := newRepository(t, true)
+	existing.rollOutNewTool(newToolList)
+	base = existing.git("rev-parse", "HEAD")
+	existing.write(tree{
+		decisionsPath: gosecDecision,
+		newToolAllow:  baselineLine,
+	})
+	commit := existing.commit("decisions")
+	assertWant(t, failing(foreignCommitFinding(commit, newToolAllow)), existing.judgePullRequest(base))
+
+	stray := newRepository(t, true)
+	base = stray.git("rev-parse", "HEAD")
+	stray.write(tree{
+		decisionsPath: newToolDecisions(strayList),
+		strayAllow:    baselineLine,
+	})
+	commit = stray.commit("decisions")
+	stray.rollOutNewTool(strayList)
+	assertWant(t, failing(foreignCommitFinding(commit, strayAllow)), stray.judgePullRequest(base))
+
+	readded := newRepository(t, true)
+	readded.write(tree{
+		newToolAllow: baselineLine,
+	})
+	base = readded.commit("an allow file without its tool")
+	readded.remove(newToolAllow)
+	readded.commit("drop the allow file")
+	readded.write(tree{
+		decisionsPath: newToolDecisions(newToolList),
+		newToolAllow:  baselineLine,
+	})
+	commit = readded.commit("decisions")
+	readded.rollOutNewTool(newToolList)
+	assertWant(t, failing(foreignCommitFinding(commit, newToolAllow)), readded.judgePullRequest(base))
 }
 
 func TestALooseningBeforeTheDecisionsCommitFails(t *testing.T) {

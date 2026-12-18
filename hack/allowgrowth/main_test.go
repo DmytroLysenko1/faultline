@@ -56,7 +56,6 @@ const (
 	moduleFile       = "go.mod"
 	moduleLine       = "module m\n"
 	livePackage      = "live/live.go"
-	toolsList        = "hack/tools.list"
 	gnuMakefile      = "GNUmakefile"
 	shadowMakefile   = "include Makefile\nexport GOFLAGS := -run=^$$\n"
 	nestedMakefile   = "deploy/Makefile"
