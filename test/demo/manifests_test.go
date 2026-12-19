@@ -13,7 +13,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
-	"github.com/DmytroLysenko1/faultline/internal/manifesttest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/manifesttest"
 )
 
 const (
