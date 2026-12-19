@@ -35,3 +35,20 @@ d44 tool hack/allowgrowth/pr.go ff71e64bbc55 5d8a064bfcd2
 d45 make Makefile 367c523559e8 490249470535
 d46 make go.mod - cc874fb833a2
 d47 tool hack/module-check.sh - 71ed4e266354
+d48 golangci .golangci.yml depguard.deny[] github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest 410 409
+d49 golangci .golangci.yml depguard.deny[] github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest 410 409
+d50 golangci .golangci.yml depguard.deny[] github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest 410 409
+d51 golangci .golangci.yml depguard.deny[] github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest 410 409
+d52 golangci .golangci.yml depguard.deny[] github.com/DmytroLysenko1/faultline/internal/infrastructure/journaltest 410 409
+d53 golangci .golangci.yml depguard.deny[] github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease/leasetest 410 409
+d54 golangci .golangci.yml depguard.deny[] github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/conntest 410 409
+d55 golangci .golangci.yml depguard.deny[] github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest 410 409
+d56 golangci .golangci.yml depguard.deny[] github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest 410 409
+d57 golangci .golangci.yml depguard.deny[] github.com/DmytroLysenko1/faultline/internal/infrastructure/partition/partitiontest 410 409
+d58 golangci .golangci.yml depguard.deny[] github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit/selftraceunittest 410 409
+d59 golangci .golangci.yml depguard.deny[] github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest 410 409
+d60 golangci .golangci.yml depguard.deny[] github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop/httpstoptest 410 409
+d61 golangci .golangci.yml depguard.deny[] github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest 410 409
+d62 golangci .golangci.yml depguard.deny[] github.com/DmytroLysenko1/faultline/internal/interfaces/tokenscli/tokensclitest 410 409
+d63 golangci .golangci.yml depguard.deny[] github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest 410 409
+d64 map hack/placement.map internal/manifesttest layer test -

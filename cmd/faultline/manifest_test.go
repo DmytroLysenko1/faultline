@@ -16,13 +16,13 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
-	"github.com/DmytroLysenko1/faultline/internal/manifesttest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/manifesttest"
 )
 
 const (
@@ -317,12 +317,11 @@ func TestStopBudgetOfEveryRoleFitsItsGracePeriod(t *testing.T) {
 			manifest: roleManifest,
 			build: func(t *testing.T, pod *manifestPod) *rolestack.Stack {
 				t.Helper()
-				setup := manifestAll(t, pod, manifesttest.Env{
-					envCheckpointDir:  t.TempDir(),
-					envPublishTimeout: journal.MaxPublishTimeout.String(),
-				})
 				return stackOf(t)(allStack(
-					&setup,
+					new(manifestAll(t, pod, manifesttest.Env{
+						envCheckpointDir:  t.TempDir(),
+						envPublishTimeout: journal.MaxPublishTimeout.String(),
+					})),
 					rolestack.NewLifecycle(logtest.Logger(&logtest.Buffer{})),
 					logtest.Logger(&logtest.Buffer{}),
 				))
