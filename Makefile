@@ -68,7 +68,7 @@ verify: verify-static verify-tests-group verify-coverage verify-probes ## Everyt
 GUARD_TARGETS := $(shell cat hack/tools.list)
 
 .PHONY: verify-static
-verify-static: mod-check lint thincmd-check vuln proto-lint gen-check shutdown-tests-check clock-twins-check ci-verify-check $(GUARD_TARGETS) docsdrift guard-probes ## Static checks, one CI job
+verify-static: mod-check lint thincmd-check vuln proto-lint gen-check shutdown-tests-check clock-twins-check ci-verify-check module-check $(GUARD_TARGETS) docsdrift guard-probes ## Static checks, one CI job
 
 .PHONY: verify-tests
 verify-tests: verify-tests-group verify-coverage ## Race tests and coverage thresholds on one machine
@@ -114,6 +114,10 @@ mutate-owner: ## Owner-test mutants of every placement.map owner touched since B
 .PHONY: clock-twins-check
 clock-twins-check: ## Fail when a type with Now() time.Time lives outside pkg/clock and is not justified in hack/clock-twins.allow
 	@hack/clock-twins-check.sh
+
+.PHONY: module-check
+module-check: ## Fail when go.mod gained a direct require since CHANGE_BASE that hack/modules.allow does not list
+	./hack/module-check.sh "$(CHANGE_BASE)"
 
 .PHONY: ci-verify-check
 ci-verify-check: ## Fail when a prerequisite of verify is not run by exactly one job of ci.yml
