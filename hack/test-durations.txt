@@ -2,7 +2,6 @@ cmd/faultctl - 1.796
 cmd/faultline - 381.619
 cmd/faultline TestAClientCertificateWithoutRolePrefixesExitsWithTwo 0
 cmd/faultline TestAKilledProcessorRestartsToTheSameGraphAsAnUninterruptedRun 94.72
-cmd/faultline TestALeaseLostWhileAllServesStopsWithCodeOneAndLeavesTheIntrudersKey 25.05
 cmd/faultline TestALoopbackLiteralOrATLSPairListensWithoutRefusal 0
 cmd/faultline TestAMappedCertificateWithRoleRightsServesAndIsReady 0.26
 cmd/faultline TestANonLoopbackOTLPAddressWithoutTLSExitsWithTwo 0.01

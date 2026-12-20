@@ -1057,15 +1057,13 @@ func TestALeaseLostWhileServingStopsWithoutRelease(t *testing.T) {
 	world.write(t, killRecords(t).phases[0])
 	life := world.start(t)
 	life.reach(t, "first checkpoint", world.committed(t))
-	leases := leasetest.Bucket(t, natsjstest.JetStream(t, world.cluster.URLs()[0]))
-	watcher, err := leases.Watch(t.Context(), leasetest.FirstPartitionKey, jetstream.UpdatesOnly())
+	js := natsjstest.JetStream(t, world.cluster.URLs()[0])
+	watcher, err := leasetest.Bucket(t, js).Watch(t.Context(), leasetest.FirstPartitionKey, jetstream.UpdatesOnly())
 	if err != nil {
 		t.Fatalf("watch the lease key: %v", err)
 	}
 	defer stopWatching(t, watcher)
-	if _, err := leases.Put(t.Context(), leasetest.FirstPartitionKey, []byte(killIntruder)); err != nil {
-		t.Fatalf("take the lease key: %v", err)
-	}
+	leasetest.PlantFirstKey(t, js, killIntruder)
 
 	code := life.exit(t, leaseTTL+killStopDeadline)
 

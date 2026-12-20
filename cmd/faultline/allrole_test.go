@@ -36,7 +36,6 @@ const (
 	acceptedBeforeSigterm = 200
 	tinyPairingTTL        = "1ms"
 	deadOwner             = "dead-owner/1"
-	intruderOwner         = "intruder/1"
 	directoryLayerName    = "directory"
 	injectedComponent     = "directory/injected-exit"
 )
@@ -309,7 +308,7 @@ func TestAllIngestStartFailureStopsBeforeTheProcessorTakesTheLease(t *testing.T)
 
 func TestAllAcceptsAnExportWhileTheProcessorWaitsForADeadOwnersLease(t *testing.T) {
 	cluster := provisionedNATS(t)
-	plantLease(t, cluster.URLs(), deadOwner)
+	leasetest.PlantFirstKey(t, natsjstest.JetStream(t, cluster.URLs()[0]), deadOwner)
 	run := buildAll(t, allEnvironment(t, cluster.URLs())).launch(t)
 	waittest.EventuallyLogged(t, "p0 waiting for the lease", waitingLease(t, run.logs), run.logs)
 
@@ -325,7 +324,7 @@ func TestAllAcceptsAnExportWhileTheProcessorWaitsForADeadOwnersLease(t *testing.
 
 func TestAnIngestExitWhileAllWaitsForTheLeaseStopsWithCodeOneAndLeavesTheKey(t *testing.T) {
 	cluster := provisionedNATS(t)
-	plantLease(t, cluster.URLs(), deadOwner)
+	leasetest.PlantFirstKey(t, natsjstest.JetStream(t, cluster.URLs()[0]), deadOwner)
 	run := buildAll(t, allEnvironment(t, cluster.URLs()))
 	exit := make(chan struct{})
 	exitOn(run.layer(t, directoryLayerName), exit)
@@ -337,24 +336,22 @@ func TestAnIngestExitWhileAllWaitsForTheLeaseStopsWithCodeOneAndLeavesTheKey(t *
 	rolestacktest.AssertCode(t, <-run.done, rolestack.ExitFailure, run.logs)
 	logtest.AssertErrors(t, run.logs, rolestack.EventComponentExit)
 	difftest.Assert(t, "stop order", allStopOrder, logtest.Values(run.logs.All(t, rolestack.EventLayerStopped), "layer"))
-	difftest.Assert(t, "lease owner", deadOwner, leaseOwner(t, cluster.URLs()))
+	difftest.Assert(t, "lease owner", deadOwner, leasetest.FirstKeyOwner(t, natsjstest.JetStream(t, cluster.URLs()[0])))
 	logtest.AssertNoLine(t, run.logs, rolestack.EventPipelineStats)
 }
 
 func TestALeaseLostWhileAllServesStopsWithCodeOneAndLeavesTheIntrudersKey(t *testing.T) {
-	if testing.Short() {
-		t.Skip("waits for the lease TTL")
-	}
+	stressOnly(t)
 	cluster := provisionedNATS(t)
 	run := startAll(t, allEnvironment(t, cluster.URLs()))
 
-	plantLease(t, cluster.URLs(), intruderOwner)
+	leasetest.PlantFirstKey(t, natsjstest.JetStream(t, cluster.URLs()[0]), killIntruder)
 
 	rolestacktest.AssertCode(t, <-run.done, rolestack.ExitFailure, run.logs)
 	logtest.AssertErrors(t, run.logs, rolestack.EventLeaseLost)
 	difftest.Assert(t, "lease.lost partition", "p0", run.logs.Event(t, rolestack.EventLeaseLost)["partition"])
 	difftest.Assert(t, "stop order", allStopOrder, stoppedLayers(t, run.logs))
-	difftest.Assert(t, "lease owner", intruderOwner, leaseOwner(t, cluster.URLs()))
+	difftest.Assert(t, "lease owner", killIntruder, leasetest.FirstKeyOwner(t, natsjstest.JetStream(t, cluster.URLs()[0])))
 }
 
 func stoppedLayers(t *testing.T, logs *logtest.Buffer) []any {
@@ -362,23 +359,6 @@ func stoppedLayers(t *testing.T, logs *logtest.Buffer) []any {
 	return lo.Map(rolestacktest.StopLines(t, logs), func(line string, _ int) any {
 		return line[strings.LastIndex(line, " ")+1:]
 	})
-}
-
-func plantLease(t *testing.T, urls []string, owner string) {
-	t.Helper()
-	kv := leasetest.Bucket(t, natsjstest.JetStream(t, urls[0]))
-	if _, err := kv.Put(t.Context(), leasetest.FirstPartitionKey, []byte(owner)); err != nil {
-		t.Fatalf("plant the lease of %s: %v", owner, err)
-	}
-}
-
-func leaseOwner(t *testing.T, urls []string) string {
-	t.Helper()
-	entry, err := leasetest.Bucket(t, natsjstest.JetStream(t, urls[0])).Get(t.Context(), leasetest.FirstPartitionKey)
-	if err != nil {
-		t.Fatalf("read the lease key: %v", err)
-	}
-	return string(entry.Value())
 }
 
 func waitingLease(t *testing.T, logs *logtest.Buffer) func() bool {

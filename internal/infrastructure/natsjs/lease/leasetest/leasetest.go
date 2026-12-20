@@ -31,3 +31,19 @@ func FirstKeyExists(tb testing.TB, js jetstream.JetStream) bool {
 	}
 	return true
 }
+
+func PlantFirstKey(tb testing.TB, js jetstream.JetStream, owner string) {
+	tb.Helper()
+	if _, err := Bucket(tb, js).Put(tb.Context(), FirstPartitionKey, []byte(owner)); err != nil {
+		tb.Fatalf("plant the lease of %s: %v", owner, err)
+	}
+}
+
+func FirstKeyOwner(tb testing.TB, js jetstream.JetStream) string {
+	tb.Helper()
+	entry, err := Bucket(tb, js).Get(tb.Context(), FirstPartitionKey)
+	if err != nil {
+		tb.Fatalf("get lease key: %v", err)
+	}
+	return string(entry.Value())
+}

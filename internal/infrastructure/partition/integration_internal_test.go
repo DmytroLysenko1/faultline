@@ -234,10 +234,7 @@ func TestALeaseLostWhileServingStopsWithCodeOneAndOneError(t *testing.T) {
 	cluster := rightstest.StartNATS(t, singleNode)
 	run := startPartition(t, integrationConfig(t), cluster.URLs())
 	waittest.Eventually(t, "serving", run.Life.Served)
-	leases := leasetest.Bucket(t, natsjstest.JetStream(t, cluster.URLs()[0]))
-	if _, err := leases.Put(t.Context(), leasetest.FirstPartitionKey, []byte(intruderHolder)); err != nil {
-		t.Fatalf("take the key: %v", err)
-	}
+	leasetest.PlantFirstKey(t, natsjstest.JetStream(t, cluster.URLs()[0]), intruderHolder)
 	waittest.EventuallyWithin(t, "ready drops", leaseLossDeadline, func() bool {
 		return !run.Stack.Layers[partitionLayer].Ready()
 	})
