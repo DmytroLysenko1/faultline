@@ -112,22 +112,27 @@ type processingRole struct {
 	Name      string
 	Writes    []natsunit.Write
 	OTLPProbe string
+	Ingest    func(conns *natsunit.Conns) ([]rolestack.Layer, error)
+}
+
+func noIngest(*natsunit.Conns) ([]rolestack.Layer, error) {
+	return nil, nil
 }
 
 func processorStack(setup *processorSetup, life *rolestack.Lifecycle, logger *slog.Logger) (*rolestack.Stack, error) {
-	role, _, err := processingStack(setup, processingRole{
+	return processingStack(setup, &processingRole{
 		Name:   rights.ProcessorName,
 		Writes: natsunit.PartitionWrites(),
+		Ingest: noIngest,
 	}, life, logger)
-	return role, err
 }
 
 func processingStack(
 	setup *processorSetup,
-	kind processingRole,
+	kind *processingRole,
 	life *rolestack.Lifecycle,
 	logger *slog.Logger,
-) (*rolestack.Stack, *natsunit.Conns, error) {
+) (*rolestack.Stack, error) {
 	role := newStack(life, setup.Clock, logger)
 	graph := &memgraph.Store{}
 	tracing, tracer, tracingErr := selfTracing(&setup.Config, logger)
@@ -136,16 +141,17 @@ func processingStack(
 	processor, processorErr := partition.ObservedLayer(partitionOptions, conns, graph, life)
 	ready := role.Readiness()
 	api, apiErr := graphAPILayer(&setup.Config, &setup.Graph, tracer, graph, ready, kind.OTLPProbe, setup.Clock, logger)
-	if err := errors.Join(tracingErr, connErr, processorErr, apiErr); err != nil {
-		return nil, nil, err
+	ingest, ingestErr := kind.Ingest(conns)
+	if err := errors.Join(tracingErr, connErr, processorErr, apiErr, ingestErr); err != nil {
+		return nil, err
 	}
 	front := &frontLayers{
 		Tracing: tracing,
 		API:     api,
 		Conn:    conn,
 	}
-	role.Layers = roleLayers(role, front, processor)
-	return role, conns, nil
+	role.Layers = roleLayers(role, front, append(ingest, processor)...)
+	return role, nil
 }
 
 func graphAPILayer(

@@ -223,7 +223,7 @@ SHUTDOWN_NAMES := TestAServedStackStopsInReverseOnASignal TestRollbackGetsTheFul
 	TestAPartitionServesAndReleasesItsLeaseOnSigterm \
 	TestAStopClosesTheFeedDrainsThePipelineClosesTheStoreAndReleasesTheLeaseInOrder \
 	TestAnAbandonedPartitionStopToleratesTheClosedConnection TestAPipelineExitWhileServingIsCodeOneAndAborting \
-	TestAllRoleServesAnExportedCallAndStopsCleanly TestAllIngestStartFailureStopsTheProcessorThroughItsLayers
+	TestAllRoleServesAnExportedCallAndStopsCleanly TestAllIngestStartFailureStopsBeforeTheProcessorTakesTheLease
 SHUTDOWN_TESTS := ^($(subst $(space),|,$(strip $(SHUTDOWN_NAMES))))$$
 SHUTDOWN_PACKAGES := ./cmd/faultline/ ./internal/application/rolestack/ ./internal/interfaces/otlp/otlpunit/ \
 	./internal/application/processing/ ./internal/infrastructure/partition/
