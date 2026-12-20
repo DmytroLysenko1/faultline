@@ -68,9 +68,7 @@ func allStack(setup *allSetup, life *rolestack.Lifecycle, logger *slog.Logger) (
 		Name:      rights.AllName,
 		Writes:    allWrites(),
 		OTLPProbe: setup.Config.OTLPAddr,
-		Ingest: func(conns *natsunit.Conns) ([]rolestack.Layer, error) {
-			return ingestLayers(setup.ingester(), conns, life, logger)
-		},
+		Ingest:    setup.ingestLayers,
 	}, life, logger)
 }
 
@@ -82,6 +80,14 @@ func (s *allSetup) processor() *processorSetup {
 		Partition: s.Partition,
 		Clock:     s.Clock,
 	}
+}
+
+func (s *allSetup) ingestLayers(
+	conns *natsunit.Conns,
+	life *rolestack.Lifecycle,
+	logger *slog.Logger,
+) ([]rolestack.Layer, error) {
+	return ingestLayers(s.ingester(), conns, life, logger)
 }
 
 func (s *allSetup) ingester() *ingesterSetup {

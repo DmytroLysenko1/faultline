@@ -1,4 +1,3 @@
-cmd/faultline/allrole_test.go 1 — baseline 20c1bb2, owner pending
 cmd/faultline/directoryrole_test.go 1 — baseline 20c1bb2, owner pending
 cmd/faultline/killed_test.go 6 — baseline 20c1bb2, owner pending
 cmd/faultline/tokenssignal_test.go 1 — baseline 20c1bb2, owner pending
