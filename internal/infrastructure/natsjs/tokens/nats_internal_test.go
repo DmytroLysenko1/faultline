@@ -389,7 +389,9 @@ func TestIssueNeverChangesAnExistingBucket(t *testing.T) {
 
 func TestInitNeverLowersReplicasOrDropsPlacement(t *testing.T) {
 	b := startBed(t, threeNodes)
-	placement := &jetstream.Placement{Cluster: natsjstest.ClusterName}
+	placement := &jetstream.Placement{
+		Cluster: natsjstest.ClusterName,
+	}
 	b.createWith(t, threeNodes, func(c *jetstream.StreamConfig) {
 		c.Placement = placement
 		c.NoAck = true

@@ -111,7 +111,11 @@ func nodeOptions(store string, node int, ports []int) *server.Options {
 		NoLog:      true,
 	}
 	if len(ports) > 1 {
-		options.Cluster = server.ClusterOpts{Name: ClusterName, Host: localHost, Port: ports[node]}
+		options.Cluster = server.ClusterOpts{
+			Name: ClusterName,
+			Host: localHost,
+			Port: ports[node],
+		}
 		options.Routes = routesTo(ports, node)
 	}
 	return options
