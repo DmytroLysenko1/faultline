@@ -156,7 +156,7 @@ names=()
 start() {
 	local name="$1"
 	shift
-	go test -race -covermode=atomic -coverprofile="$work/$name.out" "$@" >"$work/$name.log" 2>&1 &
+	go test -shuffle=on -race -covermode=atomic -coverprofile="$work/$name.out" "$@" >"$work/$name.log" 2>&1 &
 	pids+=("$!")
 	names+=("$name")
 }

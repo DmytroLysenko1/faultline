@@ -162,7 +162,7 @@ nolint-golden: $(GOLANGCI_LINT) ## Regenerate the nolint corpus golden with the 
 
 .PHONY: test
 test: ## Run unit tests
-	go test ./...
+	go test -shuffle=on ./...
 
 .PHONY: test-durations
 test-durations: ## Refresh hack/test-durations.txt, the package and RACE_SHARDS test times race-shards.sh balances shards and groups by
