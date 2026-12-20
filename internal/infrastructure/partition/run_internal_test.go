@@ -41,8 +41,6 @@ const (
 	spanName            = "GET /"
 	journalTenant       = "default"
 	journalPublishLimit = 2 * time.Second
-	streamInfoPrefix    = "$JS.API.STREAM.INFO."
-	purgeSubjectPrefix  = "$JS.API.STREAM.PURGE."
 	writeProbeConsumer  = ".zz-probe/absent"
 )
 
@@ -250,10 +248,10 @@ func dropEverySubject(proxy *natsjstest.Proxy, part string) <-chan struct{} {
 }
 
 func touchesBeyondVerify(frame *natsjstest.Frame, part string) bool {
-	verifies := strings.HasPrefix(frame.Subject, streamInfoPrefix)
+	verifies := strings.HasPrefix(frame.Subject, natsjstest.StreamInfoPrefix)
 	return strings.Contains(frame.Subject, part) && !verifies && !writeProbeFrame(frame)
 }
 
 func writeProbeFrame(frame *natsjstest.Frame) bool {
-	return strings.HasPrefix(frame.Subject, purgeSubjectPrefix) || strings.HasSuffix(frame.Subject, writeProbeConsumer)
+	return strings.HasPrefix(frame.Subject, natsjstest.StreamPurgePrefix) || strings.HasSuffix(frame.Subject, writeProbeConsumer)
 }

@@ -75,7 +75,6 @@ const (
 	killLogTail         = 40
 	killExporters       = 8
 	killAckedBeforeKill = 200
-	killIntruder        = "intruder/1"
 	killStressVariable  = "TEST_KILL_STRESS"
 	jsAckPrefix         = "$JS.ACK."
 	objectSubjectFormat = "$O.%s."
@@ -90,10 +89,8 @@ const (
 	eventFeedResumed    = "lifecycle.feed_resumed"
 	headersEnd          = "\r\n\r\n"
 	chunkSubjectFormat  = "$O.%s.C."
-	purgeSubjectPrefix  = "$JS.API.STREAM.PURGE."
 	createSubjectPrefix = "$JS.API.CONSUMER.CREATE."
 	directGetPrefix     = "$JS.API.DIRECT.GET."
-	streamGetPrefix     = "$JS.API.STREAM.MSG.GET."
 	pointerSubject      = "$KV." + checkpoint.PointerBucket + "." + killPointerKey
 	objectStreamFormat  = "OBJ_%s"
 	objectBucketP0      = "checkpoints_p0"
@@ -660,7 +657,7 @@ func subjectWith(prefix string) func(f *natsjstest.Frame) bool {
 
 func chunkRead(f *natsjstest.Frame) bool {
 	object := fmt.Sprintf(objectStreamFormat, objectBucketP0)
-	read := strings.HasPrefix(f.Subject, directGetPrefix+object) || strings.HasPrefix(f.Subject, streamGetPrefix+object)
+	read := strings.HasPrefix(f.Subject, directGetPrefix+object) || strings.HasPrefix(f.Subject, natsjstest.StreamMsgGetPrefix+object)
 	return read && bytes.Contains(f.Payload, []byte(fmt.Sprintf(chunkSubjectFormat, objectBucketP0)))
 }
 
@@ -862,7 +859,7 @@ func killPoints(t *testing.T) []killPoint {
 		{
 			name: "undelivered_journal_purge_after_the_pointer_update",
 			arm: func(w *killWorld) killWait {
-				return w.holdFirst(subjectWith(purgeSubjectPrefix + w.stream))
+				return w.holdFirst(subjectWith(natsjstest.StreamPurgePrefix + w.stream))
 			},
 		},
 		{
@@ -886,7 +883,7 @@ func killPoints(t *testing.T) []killPoint {
 		{
 			name: "unanswered_journal_purge",
 			arm: func(w *killWorld) killWait {
-				return w.loseFirst(subjectWith(purgeSubjectPrefix + w.stream))
+				return w.loseFirst(subjectWith(natsjstest.StreamPurgePrefix + w.stream))
 			},
 		},
 		{
@@ -1058,12 +1055,8 @@ func TestALeaseLostWhileServingStopsWithoutRelease(t *testing.T) {
 	life := world.start(t)
 	life.reach(t, "first checkpoint", world.committed(t))
 	js := natsjstest.JetStream(t, world.cluster.URLs()[0])
-	watcher, err := leasetest.Bucket(t, js).Watch(t.Context(), leasetest.FirstPartitionKey, jetstream.UpdatesOnly())
-	if err != nil {
-		t.Fatalf("watch the lease key: %v", err)
-	}
-	defer stopWatching(t, watcher)
-	leasetest.PlantFirstKey(t, js, killIntruder)
+	watcher := leasetest.WatchFirstKey(t, js)
+	leasetest.PlantFirstKey(t, js, leasetest.Intruder)
 
 	code := life.exit(t, leaseTTL+killStopDeadline)
 
@@ -1072,7 +1065,7 @@ func TestALeaseLostWhileServingStopsWithoutRelease(t *testing.T) {
 		Updates: []leaseUpdate{
 			{
 				Operation: jetstream.KeyValuePut.String(),
-				Value:     killIntruder,
+				Value:     leasetest.Intruder,
 			},
 		},
 	}
@@ -1104,7 +1097,7 @@ func leaseUpdatesUntilQuiet(watcher jetstream.KeyWatcher, quiet time.Duration) [
 
 func sinceIntruder(updates []leaseUpdate) []leaseUpdate {
 	for index, update := range updates {
-		if update.Value == killIntruder {
+		if update.Value == leasetest.Intruder {
 			return updates[index:]
 		}
 	}
@@ -1119,13 +1112,6 @@ func appendLeaseUpdate(seen []leaseUpdate, entry jetstream.KeyValueEntry) []leas
 		Operation: entry.Operation().String(),
 		Value:     string(entry.Value()),
 	})
-}
-
-func stopWatching(t *testing.T, watcher jetstream.KeyWatcher) {
-	t.Helper()
-	if err := watcher.Stop(); err != nil {
-		t.Errorf("stop watching the lease key: %v", err)
-	}
 }
 
 func tenantOf(values map[string]string) string {

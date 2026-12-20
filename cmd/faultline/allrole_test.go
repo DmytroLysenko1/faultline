@@ -345,13 +345,13 @@ func TestALeaseLostWhileAllServesStopsWithCodeOneAndLeavesTheIntrudersKey(t *tes
 	cluster := provisionedNATS(t)
 	run := startAll(t, allEnvironment(t, cluster.URLs()))
 
-	leasetest.PlantFirstKey(t, natsjstest.JetStream(t, cluster.URLs()[0]), killIntruder)
+	leasetest.PlantFirstKey(t, natsjstest.JetStream(t, cluster.URLs()[0]), leasetest.Intruder)
 
 	rolestacktest.AssertCode(t, <-run.done, rolestack.ExitFailure, run.logs)
 	logtest.AssertErrors(t, run.logs, rolestack.EventLeaseLost)
 	difftest.Assert(t, "lease.lost partition", "p0", run.logs.Event(t, rolestack.EventLeaseLost)["partition"])
 	difftest.Assert(t, "stop order", allStopOrder, stoppedLayers(t, run.logs))
-	difftest.Assert(t, "lease owner", killIntruder, leasetest.FirstKeyOwner(t, natsjstest.JetStream(t, cluster.URLs()[0])))
+	difftest.Assert(t, "lease owner", leasetest.Intruder, leasetest.FirstKeyOwner(t, natsjstest.JetStream(t, cluster.URLs()[0])))
 }
 
 func stoppedLayers(t *testing.T, logs *logtest.Buffer) []any {

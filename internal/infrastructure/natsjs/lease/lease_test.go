@@ -17,6 +17,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease/leasetest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
@@ -150,11 +151,7 @@ func renewing(t *testing.T, held *lease.Lease) (stop func() error, returned <-ch
 
 func holderOf(t *testing.T, js jetstream.JetStream) string {
 	t.Helper()
-	kv, err := js.KeyValue(t.Context(), lease.Bucket)
-	if err != nil {
-		t.Fatalf("lease bucket: %v", err)
-	}
-	found, err := kv.Get(t.Context(), "processor.p0")
+	found, err := leasetest.Bucket(t, js).Get(t.Context(), leasetest.FirstPartitionKey)
 	if errors.Is(err, jetstream.ErrKeyNotFound) {
 		return ""
 	}
@@ -309,11 +306,7 @@ func TestAnAcquireRefusesABucketThatIsNotTheProvisionedShape(t *testing.T) {
 
 func shapeOf(t *testing.T, js jetstream.JetStream) bucketShape {
 	t.Helper()
-	kv, err := js.KeyValue(t.Context(), lease.Bucket)
-	if err != nil {
-		t.Fatalf("lease bucket: %v", err)
-	}
-	status, err := kv.Status(t.Context())
+	status, err := leasetest.Bucket(t, js).Status(t.Context())
 	if err != nil {
 		t.Fatalf("bucket status: %v", err)
 	}

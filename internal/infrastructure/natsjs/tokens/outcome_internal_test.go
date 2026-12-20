@@ -342,7 +342,7 @@ func TestASentAttemptNeverEndsAsStoreUnavailable(t *testing.T) {
 
 func TestAFailureKeepsItsCause(t *testing.T) {
 	cause := errors.New("server said no")
-	err := untilSettled(contextWithBudget(t), wallclock.System{}, func(context.Context, bool) (next, bool, error) {
+	err := untilSettled(settleContext(t, budget), wallclock.System{}, func(context.Context, bool) (next, bool, error) {
 		return fail(tokenadmin.ErrIDTaken), true, cause
 	})
 	if !errors.Is(err, tokenadmin.ErrIDTaken) || !errors.Is(err, cause) {
@@ -381,7 +381,7 @@ func TestBoundedGivesADeadlineOnlyWhenMissing(t *testing.T) {
 	})
 }
 
-func contextWithBudget(t *testing.T) context.Context {
+func settleContext(t *testing.T, budget time.Duration) context.Context {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), budget)
 	t.Cleanup(cancel)

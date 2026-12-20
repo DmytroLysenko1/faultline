@@ -1,6 +1,7 @@
 package leasetest
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -9,7 +10,10 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 )
 
-const FirstPartitionKey = "processor.p0"
+const (
+	FirstPartitionKey = "processor.p0"
+	Intruder          = "intruder/1"
+)
 
 func Bucket(tb testing.TB, js jetstream.JetStream) jetstream.KeyValue {
 	tb.Helper()
@@ -46,4 +50,18 @@ func FirstKeyOwner(tb testing.TB, js jetstream.JetStream) string {
 		tb.Fatalf("get lease key: %v", err)
 	}
 	return string(entry.Value())
+}
+
+func WatchFirstKey(tb testing.TB, js jetstream.JetStream) jetstream.KeyWatcher {
+	tb.Helper()
+	watcher, err := Bucket(tb, js).Watch(context.WithoutCancel(tb.Context()), FirstPartitionKey, jetstream.UpdatesOnly())
+	if err != nil {
+		tb.Fatalf("watch the lease key: %v", err)
+	}
+	tb.Cleanup(func() {
+		if err := watcher.Stop(); err != nil {
+			tb.Errorf("stop the lease watch: %v", err)
+		}
+	})
+	return watcher
 }

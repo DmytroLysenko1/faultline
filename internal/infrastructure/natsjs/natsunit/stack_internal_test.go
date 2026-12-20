@@ -37,7 +37,6 @@ const (
 	waitedFakeTime    = 61 * time.Second
 	connectingStage   = "conn/dial"
 	streamSubject     = "spans.p0"
-	streamInfoPrefix  = "$JS.API.STREAM.INFO."
 	repeatedAsks      = 12
 	foreignSubject    = "other.p0"
 	fastStop          = 100 * time.Millisecond
@@ -403,7 +402,7 @@ func TestAServerWithoutJetStreamIsAVisibleWait(t *testing.T) {
 	proxy := natsjstest.StartProxy(t, natsjstest.StartWithoutJetStream(t, rightstest.NamedAuth()))
 	var asked atomic.Int32
 	proxy.Intercept(func(frame *natsjstest.Frame) natsjstest.Verdict {
-		if strings.HasPrefix(frame.Subject, streamInfoPrefix) {
+		if strings.HasPrefix(frame.Subject, natsjstest.StreamInfoPrefix) {
 			asked.Add(1)
 		}
 		return natsjstest.Forward()

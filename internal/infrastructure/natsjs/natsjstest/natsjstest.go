@@ -20,7 +20,7 @@ const (
 	MaxPayload    = 8 << 20
 	readyTimeout  = 10 * time.Second
 	leaderPoll    = 20 * time.Millisecond
-	clusterName   = "test"
+	ClusterName   = "test"
 	localHost     = "127.0.0.1"
 	anyPort       = -1
 	nodeFormat    = "n%d"
@@ -111,7 +111,7 @@ func nodeOptions(store string, node int, ports []int) *server.Options {
 		NoLog:      true,
 	}
 	if len(ports) > 1 {
-		options.Cluster = server.ClusterOpts{Name: clusterName, Host: localHost, Port: ports[node]}
+		options.Cluster = server.ClusterOpts{Name: ClusterName, Host: localHost, Port: ports[node]}
 		options.Routes = routesTo(ports, node)
 	}
 	return options

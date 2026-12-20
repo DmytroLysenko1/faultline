@@ -38,12 +38,10 @@ const (
 	firstReminder       = 1
 	partitionLayer      = 1
 	readAfterResume     = 2
-	intruderHolder      = "intruder/1"
 	recoveryPrefix      = testRecoveryEnv + "="
 	discardHintPrefix   = recoveryPrefix + "discard:p0:"
 	acquireStage        = "p0/acquire"
 	stepPrefix          = "p0/"
-	checkpointComponent = "p0/checkpoint"
 	leaseLostCause      = "partition lease lost"
 	pointerEpochField   = "epoch"
 )
@@ -234,7 +232,7 @@ func TestALeaseLostWhileServingStopsWithCodeOneAndOneError(t *testing.T) {
 	cluster := rightstest.StartNATS(t, singleNode)
 	run := startPartition(t, integrationConfig(t), cluster.URLs())
 	waittest.Eventually(t, "serving", run.Life.Served)
-	leasetest.PlantFirstKey(t, natsjstest.JetStream(t, cluster.URLs()[0]), intruderHolder)
+	leasetest.PlantFirstKey(t, natsjstest.JetStream(t, cluster.URLs()[0]), leasetest.Intruder)
 	waittest.EventuallyWithin(t, "ready drops", leaseLossDeadline, func() bool {
 		return !run.Stack.Layers[partitionLayer].Ready()
 	})
@@ -315,23 +313,14 @@ func TestAPointerTakenByALaterEpochStopsTheStoreAsALostLease(t *testing.T) {
 		"stage":     servingStage,
 	}, lo.PickByKeys(run.Logs.Event(t, rolestack.EventLeaseLost), []string{"partition", "stage"}))
 	difftest.Assert(t, "exit", map[string]any{
-		"component": checkpointComponent,
+		"component": stepPrefix + componentCheckpoint,
 		"followup":  true,
 	}, lo.PickByKeys(run.Logs.Event(t, rolestack.EventComponentExit), []string{"component", "followup"}))
 }
 
 func renewedWithin(t *testing.T, url string, within time.Duration) bool {
 	t.Helper()
-	leases := leasetest.Bucket(t, natsjstest.JetStream(t, url))
-	watcher, err := leases.Watch(t.Context(), leasetest.FirstPartitionKey, jetstream.UpdatesOnly())
-	if err != nil {
-		t.Fatalf("watch the lease key: %v", err)
-	}
-	defer func() {
-		if err := watcher.Stop(); err != nil {
-			t.Errorf("stop the lease watch: %v", err)
-		}
-	}()
+	watcher := leasetest.WatchFirstKey(t, natsjstest.JetStream(t, url))
 	deadline := time.NewTimer(within)
 	defer deadline.Stop()
 	for {
