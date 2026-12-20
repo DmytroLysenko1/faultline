@@ -28,6 +28,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/signaltest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tenanttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
@@ -42,7 +43,6 @@ const (
 	fastStop          = 100 * time.Millisecond
 	topologyDrift     = "nats.topology_drift"
 	streamsNotReady   = "nats.streams_not_ready"
-	testTenant        = "default"
 	testPublishBudget = 2 * time.Second
 	testRequestSlots  = 10
 )
@@ -71,7 +71,7 @@ func connLayerOf(
 
 func journalOptions() *journal.Options {
 	return &journal.Options{
-		Tenant:         testTenant,
+		Tenant:         tenanttest.Tenant,
 		Topology:       rightstest.Topology(),
 		PublishTimeout: testPublishBudget,
 		Clock:          clock.System{},

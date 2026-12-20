@@ -14,18 +14,18 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/tokenscli/tokensclitest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tenanttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/writetest"
 )
 
 const (
-	testTenant    = "default"
 	tokenEntropy  = 64
 	tokenFileName = "token"
 )
 
 func testToken(t *testing.T) credential.IngestToken {
 	t.Helper()
-	token, _, err := credential.Generate(bytes.NewReader(make([]byte, tokenEntropy)), testTenant, time.Time{})
+	token, _, err := credential.Generate(bytes.NewReader(make([]byte, tokenEntropy)), tenanttest.Tenant, time.Time{})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}

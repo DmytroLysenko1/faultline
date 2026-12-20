@@ -15,6 +15,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/tokenadmin"
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tenanttest"
 )
 
 const (
@@ -28,7 +29,7 @@ const (
 var (
 	errAdmin  = errors.New("bucket refused")
 	listedAt  = time.Date(2026, time.November, 1, 0, 0, 0, 0, time.UTC)
-	listedTab = "\t" + testTenant + "\t2026-11-01T00:00:00Z\n"
+	listedTab = "\t" + tenanttest.Tenant + "\t2026-11-01T00:00:00Z\n"
 )
 
 type scriptedAdmin struct {
@@ -165,12 +166,12 @@ func TestEachActionPrintsWhatTheAdminReports(t *testing.T) {
 				grants: []credential.Grant{
 					{
 						ID:       firstListedID,
-						Tenant:   testTenant,
+						Tenant:   tenanttest.Tenant,
 						IssuedAt: listedAt,
 					},
 					{
 						ID:       secondListedID,
-						Tenant:   testTenant,
+						Tenant:   tenanttest.Tenant,
 						IssuedAt: listedAt,
 					},
 				},

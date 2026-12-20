@@ -23,6 +23,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tenanttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
@@ -39,7 +40,6 @@ const (
 	secondTrace         = 2
 	spanID              = 1
 	spanName            = "GET /"
-	journalTenant       = "default"
 	journalPublishLimit = 2 * time.Second
 	writeProbeConsumer  = ".zz-probe/absent"
 )
@@ -184,7 +184,7 @@ func appendSpan(t *testing.T, trace byte, urls ...string) {
 		t.Fatalf("publisher: %v", err)
 	}
 	written := natsjournaltest.Open(t, publisher, &journal.Options{
-		Tenant:         journalTenant,
+		Tenant:         tenanttest.Tenant,
 		Topology:       rightstest.Topology(),
 		PublishTimeout: journalPublishLimit,
 		Clock:          clock.System{},

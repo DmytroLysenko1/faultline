@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tenanttest"
 
 	"github.com/google/go-cmp/cmp"
 	"google.golang.org/grpc/codes"
@@ -22,7 +23,6 @@ import (
 )
 
 const (
-	benchTenant    = "default"
 	benchStaleness = 45 * time.Second
 	benchGrants    = 1024
 	idAlphabet     = "abcdefghijklmnopqrstuvwxyz234567"
@@ -202,7 +202,7 @@ func fullGrants(b *testing.B) credential.Grants {
 		if index == 0 {
 			id = token.ID
 		}
-		grant, err := credential.NewGrant(id, strings.Clone(benchTenant), token.Digest(), time.Unix(0, 0))
+		grant, err := credential.NewGrant(id, strings.Clone(tenanttest.Tenant), token.Digest(), time.Unix(0, 0))
 		if err != nil {
 			b.Fatalf("NewGrant: %v", err)
 		}
@@ -230,7 +230,7 @@ func realTap(b *testing.B) *Tap {
 	}, clocktest.Fixed{
 		At: time.Unix(0, 0),
 	}, ingestauth.Policy{
-		Tenant:       benchTenant,
+		Tenant:       tenanttest.Tenant,
 		MaxStaleness: benchStaleness,
 		CheckHorizon: benchStaleness,
 	})

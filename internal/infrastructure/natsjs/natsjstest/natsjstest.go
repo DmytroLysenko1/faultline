@@ -21,7 +21,7 @@ const (
 	readyTimeout  = 10 * time.Second
 	leaderPoll    = 20 * time.Millisecond
 	ClusterName   = "test"
-	localHost     = "127.0.0.1"
+	localHost     = porttest.LoopbackHost
 	anyPort       = -1
 	nodeFormat    = "n%d"
 	routeScheme   = "nats-route"
