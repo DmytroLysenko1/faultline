@@ -131,7 +131,7 @@ func TestTheFirstLabelOfAHostnameIsLowered(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if diff := cmp.Diff(tt.want, dnslabel.First(tt.args)); diff != "" {
+			if diff := cmp.Diff(tt.want, dnslabel.FirstLabel(tt.args)); diff != "" {
 				t.Errorf("First (-want +got):\n%s", diff)
 			}
 		})

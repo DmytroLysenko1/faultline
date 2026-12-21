@@ -17,6 +17,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
 )
 
 const (
@@ -151,31 +152,38 @@ func TestAnOutputDirectoryUnderMissingParentsIsCreated(t *testing.T) {
 func TestADirectoryOthersCouldOpenIsRefusedAndLeftAsIs(t *testing.T) {
 	tests := []struct {
 		name    string
-		args    func(path string) error
+		args    func(t *testing.T, path string)
 		want    fs.FileMode
 		wantErr error
 	}{
 		{
 			name: "a directory others could open",
-			args: func(path string) error {
-				return errors.Join(os.Mkdir(path, looseMode), os.Chmod(path, looseMode))
+			args: func(t *testing.T, path string) {
+				if err := errors.Join(os.Mkdir(path, looseMode), os.Chmod(path, looseMode)); err != nil {
+					t.Fatalf("prepare -out: %v", err)
+				}
 			},
 			want:    fs.ModeDir | looseMode,
 			wantErr: errLooseOutputDir,
 		},
 		{
 			name: "a file only its owner can open",
-			args: func(path string) error {
-				return os.WriteFile(path, nil, directoryMode)
+			args: func(t *testing.T, path string) {
+				if err := os.WriteFile(path, nil, directoryMode); err != nil {
+					t.Fatalf("prepare -out: %v", err)
+				}
 			},
 			want:    directoryMode,
 			wantErr: errLooseOutputDir,
 		},
 		{
 			name: "a symlink to a directory only its owner can open",
-			args: func(path string) error {
+			args: func(t *testing.T, path string) {
 				target := filepath.Join(filepath.Dir(path), symlinkTarget)
-				return errors.Join(os.Mkdir(target, directoryMode), os.Symlink(target, path))
+				if err := os.Mkdir(target, directoryMode); err != nil {
+					t.Fatalf("prepare -out: %v", err)
+				}
+				filetest.LinkAt(t, path, target)
 			},
 			want:    fs.ModeSymlink,
 			wantErr: errLooseOutputDir,
@@ -184,9 +192,7 @@ func TestADirectoryOthersCouldOpenIsRefusedAndLeftAsIs(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), outputDir)
-			if err := tt.args(dir); err != nil {
-				t.Fatalf("prepare -out: %v", err)
-			}
+			tt.args(t, dir)
 			var stdout, stderr bytes.Buffer
 
 			code := run([]string{"-out", dir}, &stdout, &stderr)

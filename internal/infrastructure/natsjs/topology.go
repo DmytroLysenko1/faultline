@@ -3,8 +3,6 @@ package natsjs
 import (
 	"errors"
 	"fmt"
-	"maps"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -60,9 +58,7 @@ const (
 	metaVersion    = "config_version"
 	metaPartitions = "partitions"
 
-	compressionNameNone = "none"
-	compressionNameS2   = "s2"
-	choiceBreak         = " or "
+	choiceBreak = " or "
 )
 
 type Compression uint8
@@ -72,25 +68,47 @@ const (
 	CompressionS2
 )
 
-var compressions = map[Compression]jetstream.StoreCompression{
-	CompressionNone: jetstream.NoCompression,
-	CompressionS2:   jetstream.S2Compression,
+type compressionChoice struct {
+	Name  string
+	Value Compression
+	Store jetstream.StoreCompression
 }
 
-func compressionNames() map[string]Compression {
-	return map[string]Compression{
-		compressionNameNone: CompressionNone,
-		compressionNameS2:   CompressionS2,
+func compressionChoices() []compressionChoice {
+	return []compressionChoice{
+		{
+			Name:  "none",
+			Value: CompressionNone,
+			Store: jetstream.NoCompression,
+		},
+		{
+			Name:  "s2",
+			Value: CompressionS2,
+			Store: jetstream.S2Compression,
+		},
 	}
 }
 
 func ParseCompression(raw string) (Compression, error) {
-	chosen, known := compressionNames()[raw]
-	if !known {
-		choices := strings.Join(slices.Sorted(maps.Keys(compressionNames())), choiceBreak)
-		return CompressionNone, fielderr.Refused(fmt.Errorf("%q %w, want %s", raw, ErrUnknownCompression, choices))
+	choices := compressionChoices()
+	names := make([]string, 0, len(choices))
+	for _, choice := range choices {
+		if choice.Name == raw {
+			return choice.Value, nil
+		}
+		names = append(names, choice.Name)
 	}
-	return chosen, nil
+	wanted := strings.Join(names, choiceBreak)
+	return CompressionNone, fielderr.Refused(fmt.Errorf("%q %w, want %s", raw, ErrUnknownCompression, wanted))
+}
+
+func (c Compression) store() (jetstream.StoreCompression, bool) {
+	for _, choice := range compressionChoices() {
+		if choice.Value == c {
+			return choice.Store, true
+		}
+	}
+	return jetstream.NoCompression, false
 }
 
 type Topology struct {
@@ -188,7 +206,7 @@ func (t Topology) checkVersion() error {
 }
 
 func (t Topology) checkCompression() error {
-	if _, known := compressions[t.Compression]; !known {
+	if _, known := t.Compression.store(); !known {
 		return &fielderr.Error{
 			Field: FieldCompression,
 			Err:   fmt.Errorf("%d %w", t.Compression, ErrUnknownCompression),
@@ -247,6 +265,7 @@ func (t Topology) configs() []jetstream.StreamConfig {
 }
 
 func (t Topology) config(partition uint16) jetstream.StreamConfig {
+	compression, _ := t.Compression.store()
 	return jetstream.StreamConfig{
 		Name:        t.Stream(partition),
 		Subjects:    []string{t.Subject(partition)},
@@ -258,7 +277,7 @@ func (t Topology) config(partition uint16) jetstream.StreamConfig {
 		MaxMsgSize:  MaxMessageBytes,
 		MaxBytes:    t.MaxBytesPerPartition,
 		Duplicates:  t.DuplicateWindow,
-		Compression: compressions[t.Compression],
+		Compression: compression,
 		Metadata: map[string]string{
 			metaVersion:    strconv.Itoa(t.ConfigVersion),
 			metaPartitions: strconv.Itoa(t.Partitions),

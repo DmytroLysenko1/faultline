@@ -165,7 +165,7 @@ func (r *envReader) instance(name string, hostname func() (string, error)) strin
 		r.refuse(name, fmt.Errorf("%w: %w", errNoHostname, err))
 		return ""
 	}
-	return dnslabel.First(host)
+	return dnslabel.FirstLabel(host)
 }
 
 func (r *envReader) tenant(name string) string {

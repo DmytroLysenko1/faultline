@@ -23,7 +23,7 @@ func Check(label string) error {
 	return fmt.Errorf("%q %w", label, ErrInvalid)
 }
 
-func First(hostname string) string {
+func FirstLabel(hostname string) string {
 	first, _, _ := strings.Cut(hostname, dot)
 	return strings.ToLower(first)
 }
