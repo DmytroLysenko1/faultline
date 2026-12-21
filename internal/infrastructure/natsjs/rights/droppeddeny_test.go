@@ -22,8 +22,8 @@ import (
 const (
 	droppedDenyNodes = 3
 	dropMarker       = "-drop"
-	publishList      = "publish"
-	subscribeList    = "subscribe"
+	publishList      = "publish deny"
+	subscribeList    = "subscribe deny"
 )
 
 type denyEntry struct {

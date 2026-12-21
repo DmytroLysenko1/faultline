@@ -15,7 +15,6 @@ import (
 )
 
 const (
-	tlsServerName = "otlp"
 	http1Protocol = "http/1.1"
 )
 
@@ -31,7 +30,7 @@ type clientHello struct {
 
 func TestTheServerTLSAcceptsOnlyTLS13WithH2(t *testing.T) {
 	authority := tlstest.NewAuthority(t)
-	issued := authority.Issue(t, tlsServerName, x509.ExtKeyUsageServerAuth)
+	issued := authority.Issue(t, tlstest.ServerName, x509.ExtKeyUsageServerAuth)
 	certificate, err := tls.LoadX509KeyPair(issued.CertFile, issued.KeyFile)
 	if err != nil {
 		t.Fatalf("load the server pair: %v", err)

@@ -21,6 +21,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tenanttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
@@ -28,7 +29,6 @@ const (
 	driftExitWithin      = 30 * time.Second
 	strangerTokenID      = "strangerid22"
 	defaultTenantTokenID = "defaultuser2"
-	shopTenant           = "shop"
 )
 
 func TestIngesterWaitsForTheTokenBucket(t *testing.T) {
@@ -106,7 +106,7 @@ func TestOnlyAGrantedTokenIsAcceptedByTheIngester(t *testing.T) {
 	ensureStreams(t, cluster.URLs()...)
 	logs := &logtest.Buffer{}
 	setup, _, otlpAddress := ingesterOn(t, cluster.URLs())
-	setup.Journal.Tenant = shopTenant
+	setup.Journal.Tenant = tenanttest.Tenant
 	grantToken(t, tokenWith(defaultTenantTokenID), defaultTenant, cluster.URLs()...)
 	notify, done, life := serveIngester(t, setup, logs)
 	waittest.Eventually(t, "serving", life.Served)

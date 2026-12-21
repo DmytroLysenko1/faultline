@@ -29,7 +29,6 @@ const (
 	inboxDeniedEvent   = "nats.inbox_prefix_denied"
 	probeUnresolved    = "nats.write_probe_unresolved"
 	reconnectedEvent   = "nats.reconnected"
-	tokenKeyPrefix     = "$KV.ingest_tokens."
 	clusterNodes       = 3
 	inboxPrefixEnv     = "INBOX_VARIABLE"
 	notDeniedText      = "write to a guarded stream is not denied"
@@ -226,7 +225,7 @@ func TestAStopDuringAHangingProbeEndsWithinTheProbeBudget(t *testing.T) {
 	}, life, logtest.Logger(logs))
 	done := rolestacktest.Start(t, stack, notify.Context)
 	waittest.Eventually(t, "serving", life.Served)
-	proxy.Silence(natsjstest.StreamAPIPrefix, tokenKeyPrefix)
+	proxy.Silence(natsjstest.StreamAPIPrefix, rightstest.GrantSubjectPrefix)
 
 	cluster.Stop(0)
 	cluster.Restart(0)

@@ -93,7 +93,7 @@ func TestTheOTLPLayerRefusesLimitsOutsideTheirRangeBeforeItStarts(t *testing.T) 
 }
 
 func TestTheOTLPLayerRefusesAPlaintextListenerOffLoopbackOrAnUnusablePair(t *testing.T) {
-	issued := tlstest.NewAuthority(t).Issue(t, otlpServerName, x509.ExtKeyUsageServerAuth)
+	issued := tlstest.NewAuthority(t).Issue(t, tlstest.ServerName, x509.ExtKeyUsageServerAuth)
 	garbage := tlstest.GarbagePEM(t)
 	type args struct {
 		certFile string

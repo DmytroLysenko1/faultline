@@ -30,28 +30,29 @@ func (e *Endpoint) Accepted() int64 {
 
 func SilentEndpoint(tb testing.TB) *Endpoint {
 	tb.Helper()
-	return serveEndpoint(tb, holdOpen)
+	return answer(holdOpen).serve(tb)
 }
 
 func ClosingEndpoint(tb testing.TB) *Endpoint {
 	tb.Helper()
-	return serveEndpoint(tb, closeAtOnce)
+	return answer(closeAtOnce).serve(tb)
 }
 
 func ResettingEndpoint(tb testing.TB) *Endpoint {
 	tb.Helper()
-	return serveEndpoint(tb, resetAtOnce)
+	return answer(resetAtOnce).serve(tb)
 }
 
 func FlappingEndpoint(tb testing.TB) *Endpoint {
 	tb.Helper()
 	var answered atomic.Int64
-	return serveEndpoint(tb, func(conn net.Conn) bool {
+	alternate := func(conn net.Conn) bool {
 		if answered.Add(1)%2 == 1 {
 			return closeAtOnce(conn)
 		}
 		return resetAtOnce(conn)
-	})
+	}
+	return answer(alternate).serve(tb)
 }
 
 func RefusedURL(tb testing.TB) string {
@@ -64,7 +65,7 @@ func RefusedURL(tb testing.TB) string {
 	return natsScheme + address
 }
 
-func serveEndpoint(tb testing.TB, reply answer) *Endpoint {
+func (a answer) serve(tb testing.TB) *Endpoint {
 	tb.Helper()
 	listener := listenLocal(tb)
 	endpoint := &Endpoint{
@@ -72,7 +73,7 @@ func serveEndpoint(tb testing.TB, reply answer) *Endpoint {
 	}
 	var served sync.WaitGroup
 	served.Go(func() {
-		endpoint.accept(tb, listener, reply)
+		endpoint.accept(tb, listener, a)
 	})
 	tb.Cleanup(func() {
 		if err := listener.Close(); err != nil {

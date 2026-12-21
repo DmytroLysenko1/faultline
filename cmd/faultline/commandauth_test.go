@@ -27,9 +27,8 @@ const (
 )
 
 const (
-	controlLink       = "control"
-	provisionerClient = provisionerInstance + instanceSuffix + linkSeparator + controlLink
-	tokensClient      = rights.TokensName + instanceSuffix + linkSeparator + controlLink
+	provisionerClient = provisionerInstance + instanceSuffix + linkSeparator + rightstest.ControlLink
+	tokensClient      = rights.TokensName + instanceSuffix + linkSeparator + rightstest.ControlLink
 	tokenProbeSubject = "$KV.ingest_tokens.zz-probe"
 	tokenMsgDelete    = "$JS.API.STREAM.MSG.DELETE.KV_ingest_tokens"
 	isolatedTokenAPI  = "$JS.TOKENS.>"

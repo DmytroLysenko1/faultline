@@ -13,7 +13,6 @@ import (
 )
 
 const (
-	otlpServerName = "otlp"
 	natsClientName = "ingester"
 	notLoopback    = "is not a loopback IP literal and needs TLS, set OTLP_TLS_CERT_FILE and OTLP_TLS_KEY_FILE"
 	anyAddress     = "0.0.0.0:4317"
@@ -37,7 +36,7 @@ func pairRefusal(t *testing.T, certEnv, keyEnv string, pair tlsPair) string {
 
 func issuedOTLPPair(t *testing.T) tlsPair {
 	t.Helper()
-	issued := tlstest.NewAuthority(t).Issue(t, otlpServerName, x509.ExtKeyUsageServerAuth)
+	issued := tlstest.NewAuthority(t).Issue(t, tlstest.ServerName, x509.ExtKeyUsageServerAuth)
 	return tlsPair{
 		CertFile: issued.CertFile,
 		KeyFile:  issued.KeyFile,

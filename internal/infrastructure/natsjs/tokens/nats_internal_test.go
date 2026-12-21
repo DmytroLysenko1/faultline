@@ -393,7 +393,8 @@ func TestInitNeverLowersReplicasOrDropsPlacement(t *testing.T) {
 		t.Fatalf("reconcileBucket: %v", err)
 	}
 	actual := b.config(t)
-	if actual.Replicas != threeNodes || actual.Placement == nil || actual.Placement.Cluster != natsjstest.ClusterName || actual.NoAck {
+	placed := actual.Placement != nil && actual.Placement.Cluster == natsjstest.ClusterName
+	if actual.Replicas != threeNodes || !placed || actual.NoAck {
 		t.Errorf("replicas %d, placement %+v, no ack %v", actual.Replicas, actual.Placement, actual.NoAck)
 	}
 }

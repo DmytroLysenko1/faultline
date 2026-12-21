@@ -302,7 +302,8 @@ func TestAllIngestStartFailureStopsBeforeTheProcessorTakesTheLease(t *testing.T)
 		"layer_stopped tracing",
 	}, rolestacktest.StopLines(t, run.logs))
 	difftest.Assert(t, "lease taken", false, leasetest.FirstKeyExists(t, natsjstest.JetStream(t, cluster.URLs()[0])))
-	difftest.Assert(t, "p0 waited for the lease", false, logtest.LineWith(t, run.logs, rolestack.EventState, "state", string(rolestack.StateWaitingLease))())
+	waited := logtest.LineWith(t, run.logs, rolestack.EventState, "state", string(rolestack.StateWaitingLease))
+	difftest.Assert(t, "p0 waited for the lease", false, waited())
 	logtest.AssertNoLine(t, run.logs, rolestack.EventPipelineStats)
 }
 

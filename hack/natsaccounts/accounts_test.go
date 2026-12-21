@@ -14,6 +14,7 @@ import (
 	"github.com/nats-io/jwt/v2"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 )
@@ -27,7 +28,6 @@ const (
 	outputDir     = "accounts"
 	missingParent = "missing"
 	symlinkTarget = "owner-only"
-	localRead     = "$JS.API.STREAM."
 	isolatedRead  = "$JS.TOKENS.STREAM."
 	infoOperation = "INFO.KV_ingest_tokens"
 	getOperation  = "MSG.GET.KV_ingest_tokens"
@@ -482,11 +482,11 @@ func TestOnlyTheAppAccountImportsTheTokenReads(t *testing.T) {
 
 	wantExports := []exported{
 		{
-			Subject:  localRead + infoOperation,
+			Subject:  natsjstest.StreamAPIPrefix + infoOperation,
 			TokenReq: true,
 		},
 		{
-			Subject:  localRead + getOperation,
+			Subject:  natsjstest.StreamAPIPrefix + getOperation,
 			TokenReq: true,
 		},
 	}
@@ -495,13 +495,13 @@ func TestOnlyTheAppAccountImportsTheTokenReads(t *testing.T) {
 	}
 	wantImports := []imported{
 		{
-			Subject:      localRead + infoOperation,
+			Subject:      natsjstest.StreamAPIPrefix + infoOperation,
 			LocalSubject: isolatedRead + infoOperation,
 			FromTokens:   true,
 			Activated:    true,
 		},
 		{
-			Subject:      localRead + getOperation,
+			Subject:      natsjstest.StreamAPIPrefix + getOperation,
 			LocalSubject: isolatedRead + getOperation,
 			FromTokens:   true,
 			Activated:    true,

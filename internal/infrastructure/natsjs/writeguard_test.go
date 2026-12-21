@@ -9,12 +9,13 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
 )
 
 const (
 	reprobeAfter = 25 * time.Minute
-	publishLink  = "publish"
-	feedLink     = "feed"
+	publishLink  = rightstest.PublishLink
+	feedLink     = rightstest.FeedLink
 )
 
 type probeMarks struct {
