@@ -8,13 +8,13 @@ import (
 	"testing"
 
 	"github.com/nats-io/nats-server/v2/server"
+
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 )
 
 const (
-	natsScheme   = "nats://"
-	resetLinger  = 0
-	tcpNetwork   = "tcp"
-	anyLocalPort = "127.0.0.1:0"
+	natsScheme  = "nats://"
+	resetLinger = 0
 )
 
 type answer func(conn net.Conn) bool
@@ -106,7 +106,7 @@ func closeHeld(tb testing.TB, held *[]net.Conn) {
 
 func listenLocal(tb testing.TB) net.Listener {
 	tb.Helper()
-	listener, err := new(net.ListenConfig).Listen(tb.Context(), tcpNetwork, anyLocalPort)
+	listener, err := new(net.ListenConfig).Listen(tb.Context(), porttest.Network, porttest.Loopback)
 	if err != nil {
 		tb.Fatalf("listen: %v", err)
 	}
@@ -141,7 +141,7 @@ func CloseQuietly(tb testing.TB, conn net.Conn) {
 func StartWithoutJetStream(tb testing.TB, configure ...func(*server.Options)) string {
 	tb.Helper()
 	running, err := server.NewServer(configured(&server.Options{
-		Host:       localHost,
+		Host:       porttest.LoopbackHost,
 		Port:       anyPort,
 		MaxPayload: MaxPayload,
 		NoSigs:     true,

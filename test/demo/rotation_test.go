@@ -16,10 +16,10 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
-	"github.com/DmytroLysenko1/faultline/pkg/testkit/tenanttest"
 )
 
 const (
+	stubDefaultTenant = "default"
 	bashBinary        = "bash"
 	otherTenantGrant  = "idother team-b"
 	demoNamespacePin  = "OTEL_DEMO_NAMESPACE="
@@ -183,7 +183,7 @@ func wantRotation(t *testing.T, shell demoShell, exits []int) rotationOutcome {
 	current := lastIssued(shell.readState(t, "issued"))
 	return rotationOutcome{
 		Exits: exits,
-		Live:  lines(current + " " + tenanttest.Tenant + "\n" + otherTenantGrant + "\n"),
+		Live:  lines(current + " " + stubDefaultTenant + "\n" + otherTenantGrant + "\n"),
 		Secret: storedSecret{
 			Namespace: pinnedVersion(t, demoNamespacePin),
 			Name:      read.Name,

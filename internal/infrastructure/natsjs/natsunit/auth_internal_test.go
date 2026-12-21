@@ -199,7 +199,7 @@ func TestAnUnansweredReprobeAfterAReconnectIsRetriedToReady(t *testing.T) {
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
 	var dropNext atomic.Bool
 	proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
-		if !strings.HasPrefix(f.Subject, streamAPIPrefix) || !dropNext.CompareAndSwap(true, false) {
+		if !strings.HasPrefix(f.Subject, natsjstest.StreamAPIPrefix) || !dropNext.CompareAndSwap(true, false) {
 			return natsjstest.Forward()
 		}
 		return natsjstest.Drop()

@@ -16,6 +16,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
@@ -37,7 +38,6 @@ const (
 	alertRaised         = "raised"
 	alertCleared        = "cleared"
 	authAlertPrefix     = "auth."
-	tokenInfoPrefix     = "$JS.API.STREAM.INFO." + tokenStream
 	staleAlertEvent     = "auth.token_directory_stale"
 	regressedAlertEvent = "auth.token_sequence_regressed"
 	blockedAlertEvent   = "auth.token_revoke_blocked"
@@ -89,7 +89,7 @@ func TestAStaleDirectoryNeverAffectsLivenessOrReadiness(t *testing.T) {
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
 	var checksLost atomic.Bool
 	proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
-		if checksLost.Load() && strings.HasPrefix(f.Subject, tokenInfoPrefix) {
+		if checksLost.Load() && strings.HasPrefix(f.Subject, tokenStreamInfo) {
 			return natsjstest.LoseReply()
 		}
 		return natsjstest.Forward()
@@ -136,7 +136,7 @@ func TestIngesterRaisesAuthAlerts(t *testing.T) {
 
 	purgeTokenBucket(t, js)
 	waittest.Eventually(t, "the mass revoke alert", logtest.LineWith(t, logs, massAlertEvent, "state", alertRaised))
-	natsjstest.EditStream(t, cluster.URLs()[0], tokenStream, func(config *jetstream.StreamConfig) {
+	natsjstest.EditStream(t, cluster.URLs()[0], tokens.StreamName, func(config *jetstream.StreamConfig) {
 		config.AllowRollup = true
 	})
 	waittest.Eventually(t, "the drift alert", logtest.LineWith(t, logs, driftAlertEvent, "state", alertRaised))
@@ -157,7 +157,7 @@ func TestIngesterStartsOnAnIrreversibleBucketAndAlerts(t *testing.T) {
 	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	grantTestToken(t, defaultTenant, cluster.URLs()...)
-	natsjstest.EditStream(t, cluster.URLs()[0], tokenStream, func(config *jetstream.StreamConfig) {
+	natsjstest.EditStream(t, cluster.URLs()[0], tokens.StreamName, func(config *jetstream.StreamConfig) {
 		config.DenyPurge = true
 	})
 	logs := &logtest.Buffer{}
@@ -191,7 +191,7 @@ func authAlerts(t *testing.T, logs *logtest.Buffer) map[string]any {
 
 func purgeTokenBucket(t *testing.T, js jetstream.JetStream) {
 	t.Helper()
-	stream, err := js.Stream(t.Context(), tokenStream)
+	stream, err := js.Stream(t.Context(), tokens.StreamName)
 	if err != nil {
 		t.Fatalf("Stream: %v", err)
 	}

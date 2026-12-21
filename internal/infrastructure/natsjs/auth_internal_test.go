@@ -19,6 +19,7 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/tlstest"
 )
 
@@ -74,7 +75,7 @@ func serveHandshakes(t *testing.T, issued tlstest.Issued, version uint16, hold b
 	if err != nil {
 		t.Fatalf("load %s: %v", issued.CertFile, err)
 	}
-	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	listener, err := new(net.ListenConfig).Listen(t.Context(), porttest.Network, porttest.Loopback)
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
@@ -459,7 +460,7 @@ func serveVerdicts(t *testing.T, issued tlstest.Issued, verdicts []serverVerdict
 	if err != nil {
 		t.Fatalf("load %s: %v", issued.CertFile, err)
 	}
-	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	listener, err := new(net.ListenConfig).Listen(t.Context(), porttest.Network, porttest.Loopback)
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}

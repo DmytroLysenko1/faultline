@@ -248,10 +248,11 @@ func dropEverySubject(proxy *natsjstest.Proxy, part string) <-chan struct{} {
 }
 
 func touchesBeyondVerify(frame *natsjstest.Frame, part string) bool {
-	verifies := strings.HasPrefix(frame.Subject, natsjstest.StreamInfoPrefix)
+	verifies := strings.HasPrefix(frame.Subject, natsjstest.StreamInfoAPIPrefix)
 	return strings.Contains(frame.Subject, part) && !verifies && !writeProbeFrame(frame)
 }
 
 func writeProbeFrame(frame *natsjstest.Frame) bool {
-	return strings.HasPrefix(frame.Subject, natsjstest.StreamPurgePrefix) || strings.HasSuffix(frame.Subject, writeProbeConsumer)
+	purge := strings.HasPrefix(frame.Subject, natsjstest.StreamPurgeAPIPrefix)
+	return purge || strings.HasSuffix(frame.Subject, writeProbeConsumer)
 }

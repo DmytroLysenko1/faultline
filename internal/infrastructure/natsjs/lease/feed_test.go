@@ -40,7 +40,7 @@ func TestAFeedWhoseLeaseKeyIsTakenSuspendsCommitsThenStopsWithTheLeaseLost(t *te
 	ran := runUntilTheTestEnds(t, held)
 	opened := openFeed(t, conn, held)
 
-	leasetest.PlantFirstKey(t, rawJetStream(t, cluster), leasetest.Intruder)
+	leasetest.PlantFirstKey(t, natsjstest.JetStream(t, cluster.URLs()[0]), leasetest.Intruder)
 	waitUntilInvalid(t, held)
 
 	err := opened.Commit(t.Context(), processing.Position{Sequence: firstPosition})

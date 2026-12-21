@@ -95,7 +95,7 @@ func heldCompensation(t *testing.T, proxy *natsjstest.Proxy) (*atomic.Bool, *ato
 		if strings.HasPrefix(f.Subject, tokenPutPrefix) && registered.CompareAndSwap(false, true) {
 			return natsjstest.LoseReply()
 		}
-		if strings.HasPrefix(f.Subject, tokenPurgePrefix) && purging.CompareAndSwap(false, true) {
+		if strings.HasPrefix(f.Subject, purgeTokenStream) && purging.CompareAndSwap(false, true) {
 			return purgeVerdict
 		}
 		return natsjstest.Forward()

@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/nats-io/nats-server/v2/server"
+
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 )
 
 const clusteredNodes = 3
@@ -32,7 +34,7 @@ func TestReadyNamesWhyANodeDidNotStart(t *testing.T) {
 				options.Routes = []*url.URL{
 					{
 						Scheme: routeScheme,
-						Host:   net.JoinHostPort(localHost, strconv.Itoa(held)),
+						Host:   net.JoinHostPort(porttest.LoopbackHost, strconv.Itoa(held)),
 					},
 				}
 			},
@@ -76,7 +78,7 @@ func TestReadyNamesWhyANodeDidNotStart(t *testing.T) {
 
 func holdPort(t *testing.T) int {
 	t.Helper()
-	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", net.JoinHostPort(localHost, "0"))
+	listener, err := new(net.ListenConfig).Listen(t.Context(), porttest.Network, porttest.Loopback)
 	if err != nil {
 		t.Fatalf("hold a port: %v", err)
 	}

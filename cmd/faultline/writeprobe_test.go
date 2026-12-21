@@ -13,17 +13,18 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 )
 
 const (
-	purgeTokenStream = "$JS.API.STREAM.PURGE.KV_ingest_tokens"
+	purgeTokenStream = natsjstest.StreamPurgeAPIPrefix + tokens.StreamName
 	notDeniedEvent   = "nats.write_not_denied"
 	probeUnresolved  = "nats.write_probe_unresolved"
-	streamAPIPrefix  = "$JS.API.STREAM."
 	childStartCap    = 20 * time.Second
 )
 

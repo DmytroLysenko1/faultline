@@ -24,16 +24,22 @@ func Bucket(tb testing.TB, js jetstream.JetStream) jetstream.KeyValue {
 	return kv
 }
 
-func FirstKeyExists(tb testing.TB, js jetstream.JetStream) bool {
+func FirstKeyHolder(tb testing.TB, js jetstream.JetStream) (string, bool) {
 	tb.Helper()
-	_, err := Bucket(tb, js).Get(tb.Context(), FirstPartitionKey)
+	entry, err := Bucket(tb, js).Get(tb.Context(), FirstPartitionKey)
 	if errors.Is(err, jetstream.ErrKeyNotFound) {
-		return false
+		return "", false
 	}
 	if err != nil {
 		tb.Fatalf("get lease key: %v", err)
 	}
-	return true
+	return string(entry.Value()), true
+}
+
+func FirstKeyExists(tb testing.TB, js jetstream.JetStream) bool {
+	tb.Helper()
+	_, found := FirstKeyHolder(tb, js)
+	return found
 }
 
 func PlantFirstKey(tb testing.TB, js jetstream.JetStream, owner string) {
@@ -45,11 +51,11 @@ func PlantFirstKey(tb testing.TB, js jetstream.JetStream, owner string) {
 
 func FirstKeyOwner(tb testing.TB, js jetstream.JetStream) string {
 	tb.Helper()
-	entry, err := Bucket(tb, js).Get(tb.Context(), FirstPartitionKey)
-	if err != nil {
-		tb.Fatalf("get lease key: %v", err)
+	holder, found := FirstKeyHolder(tb, js)
+	if !found {
+		tb.Fatalf("lease key %s is absent", FirstPartitionKey)
 	}
-	return string(entry.Value())
+	return holder
 }
 
 func WatchFirstKey(tb testing.TB, js jetstream.JetStream) jetstream.KeyWatcher {

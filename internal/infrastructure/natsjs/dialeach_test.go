@@ -16,6 +16,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/tlstest"
 )
 
@@ -109,7 +110,7 @@ func TestDialEachIgnoresTheServersANeighbourAdvertises(t *testing.T) {
 	cluster := natsjstest.Start(t, threeNodes, func(options *server.Options) {
 		options.Username = authUser
 		options.Password = authPassword
-		options.ClientAdvertise = net.JoinHostPort("127.0.0.1", "1")
+		options.ClientAdvertise = net.JoinHostPort(porttest.LoopbackHost, "1")
 	})
 	options := quickOptions(t, cluster.URLs()[0])
 	_, dialErr := natsjs.Dial(t.Context(), natsunittest.Settings(t, options))

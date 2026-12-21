@@ -24,7 +24,6 @@ const (
 	probedGrants    = 3
 	probedAccount   = "TEAM"
 	unscopedAccount = "zz-probe"
-	guardedBucketS  = "$JS.API.STREAM."
 	spareNodes      = 4
 	spareNode       = spareNodes - 1
 	nodeName        = "n%d"
@@ -33,7 +32,7 @@ const (
 var errGuardsUnanswered = errors.New("a guard got no answer yet")
 
 func streamAPI(op string) string {
-	return guardedBucketS + op + ".KV_ingest_tokens"
+	return natsjstest.StreamAPIPrefix + op + ".KV_ingest_tokens"
 }
 
 func roleGuardSubjects() []string {

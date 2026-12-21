@@ -1,3 +1,3 @@
 package tenanttest
 
-const Tenant = "default"
+const Tenant = "tenant-test"

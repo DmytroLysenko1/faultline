@@ -89,8 +89,6 @@ const (
 	eventFeedResumed    = "lifecycle.feed_resumed"
 	headersEnd          = "\r\n\r\n"
 	chunkSubjectFormat  = "$O.%s.C."
-	createSubjectPrefix = "$JS.API.CONSUMER.CREATE."
-	directGetPrefix     = "$JS.API.DIRECT.GET."
 	pointerSubject      = "$KV." + checkpoint.PointerBucket + "." + killPointerKey
 	objectStreamFormat  = "OBJ_%s"
 	objectBucketP0      = "checkpoints_p0"
@@ -657,8 +655,9 @@ func subjectWith(prefix string) func(f *natsjstest.Frame) bool {
 
 func chunkRead(f *natsjstest.Frame) bool {
 	object := fmt.Sprintf(objectStreamFormat, objectBucketP0)
-	read := strings.HasPrefix(f.Subject, directGetPrefix+object) || strings.HasPrefix(f.Subject, natsjstest.StreamMsgGetPrefix+object)
-	return read && bytes.Contains(f.Payload, []byte(fmt.Sprintf(chunkSubjectFormat, objectBucketP0)))
+	direct := strings.HasPrefix(f.Subject, natsjstest.DirectGetAPIPrefix+object)
+	leader := strings.HasPrefix(f.Subject, natsjstest.StreamMsgGetAPIPrefix+object)
+	return (direct || leader) && bytes.Contains(f.Payload, []byte(fmt.Sprintf(chunkSubjectFormat, objectBucketP0)))
 }
 
 func checkpointWrite(f *natsjstest.Frame) bool {
@@ -859,7 +858,7 @@ func killPoints(t *testing.T) []killPoint {
 		{
 			name: "undelivered_journal_purge_after_the_pointer_update",
 			arm: func(w *killWorld) killWait {
-				return w.holdFirst(subjectWith(natsjstest.StreamPurgePrefix + w.stream))
+				return w.holdFirst(subjectWith(natsjstest.StreamPurgeAPIPrefix + w.stream))
 			},
 		},
 		{
@@ -871,7 +870,7 @@ func killPoints(t *testing.T) []killPoint {
 		{
 			name: "undelivered_consumer_create_after_the_stake",
 			arm: func(w *killWorld) killWait {
-				return w.holdFirst(subjectWith(createSubjectPrefix + w.stream))
+				return w.holdFirst(subjectWith(natsjstest.ConsumerCreateAPIPrefix + w.stream))
 			},
 		},
 		{
@@ -883,13 +882,13 @@ func killPoints(t *testing.T) []killPoint {
 		{
 			name: "unanswered_journal_purge",
 			arm: func(w *killWorld) killWait {
-				return w.loseFirst(subjectWith(natsjstest.StreamPurgePrefix + w.stream))
+				return w.loseFirst(subjectWith(natsjstest.StreamPurgeAPIPrefix + w.stream))
 			},
 		},
 		{
 			name: "unanswered_consumer_create",
 			arm: func(w *killWorld) killWait {
-				return w.loseFirst(subjectWith(createSubjectPrefix + w.stream))
+				return w.loseFirst(subjectWith(natsjstest.ConsumerCreateAPIPrefix + w.stream))
 			},
 		},
 	}

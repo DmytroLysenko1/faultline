@@ -402,7 +402,7 @@ func TestAServerWithoutJetStreamIsAVisibleWait(t *testing.T) {
 	proxy := natsjstest.StartProxy(t, natsjstest.StartWithoutJetStream(t, rightstest.NamedAuth()))
 	var asked atomic.Int32
 	proxy.Intercept(func(frame *natsjstest.Frame) natsjstest.Verdict {
-		if strings.HasPrefix(frame.Subject, natsjstest.StreamInfoPrefix) {
+		if strings.HasPrefix(frame.Subject, natsjstest.StreamInfoAPIPrefix) {
 			asked.Add(1)
 		}
 		return natsjstest.Forward()

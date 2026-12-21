@@ -36,7 +36,7 @@ const (
 	isolatedTokenRead = "$JS.TOKENS.STREAM.MSG.GET.KV_ingest_tokens"
 	inspectorUser     = "inspector"
 	inspectorPassword = "inspector-pw"
-	streamCreateProbe = "$JS.API.STREAM.CREATE.zz-probe"
+	streamCreateProbe = natsjstest.StreamAPIPrefix + "CREATE.zz-probe"
 	oneReport         = 1
 )
 
@@ -395,7 +395,7 @@ func TestAStoppedTokensCommandExitsWithOne(t *testing.T) {
 func stoppedOnTheFirstSilencedProbe(t *testing.T, stop context.CancelFunc) map[string]string {
 	t.Helper()
 	proxy := natsjstest.StartProxy(t, startNATS(t, singleNATSNode).URLs()[0])
-	proxy.SilenceWhere(natsjstest.Prefixed(streamAPIPrefix), stop)
+	proxy.SilenceWhere(natsjstest.Prefixed(natsjstest.StreamAPIPrefix), stop)
 	return credsValues(t, proxy.URL(), rights.TokensName, nil)
 }
 

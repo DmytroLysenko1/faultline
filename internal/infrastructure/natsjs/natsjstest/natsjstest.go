@@ -21,7 +21,6 @@ const (
 	readyTimeout  = 10 * time.Second
 	leaderPoll    = 20 * time.Millisecond
 	ClusterName   = "test"
-	localHost     = porttest.LoopbackHost
 	anyPort       = -1
 	nodeFormat    = "n%d"
 	routeScheme   = "nats-route"
@@ -101,7 +100,7 @@ func (c *Cluster) reset() {
 
 func nodeOptions(store string, node int, ports []int) *server.Options {
 	options := &server.Options{
-		Host:       localHost,
+		Host:       porttest.LoopbackHost,
 		Port:       anyPort,
 		ServerName: fmt.Sprintf(nodeFormat, node),
 		JetStream:  true,
@@ -113,7 +112,7 @@ func nodeOptions(store string, node int, ports []int) *server.Options {
 	if len(ports) > 1 {
 		options.Cluster = server.ClusterOpts{
 			Name: ClusterName,
-			Host: localHost,
+			Host: porttest.LoopbackHost,
 			Port: ports[node],
 		}
 		options.Routes = routesTo(ports, node)
@@ -134,10 +133,17 @@ func routesTo(ports []int, node int) []*url.URL {
 	var routes []*url.URL
 	for other, port := range ports {
 		if other != node {
-			routes = append(routes, &url.URL{Scheme: routeScheme, Host: net.JoinHostPort(localHost, strconv.Itoa(port))})
+			routes = append(routes, &url.URL{
+				Scheme: routeScheme,
+				Host:   loopbackAt(port),
+			})
 		}
 	}
 	return routes
+}
+
+func loopbackAt(port int) string {
+	return net.JoinHostPort(porttest.LoopbackHost, strconv.Itoa(port))
 }
 
 func (c *Cluster) URLs() []string {
@@ -203,7 +209,7 @@ func (c *Cluster) startFailure(node int) error {
 }
 
 func (c *Cluster) taken(port int) bool {
-	listener, err := new(net.ListenConfig).Listen(c.tb.Context(), "tcp", net.JoinHostPort(localHost, strconv.Itoa(port)))
+	listener, err := new(net.ListenConfig).Listen(c.tb.Context(), porttest.Network, loopbackAt(port))
 	if err != nil {
 		return true
 	}

@@ -8,13 +8,14 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/streamwait"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensunit"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
-const tokenStreamInfo = "$JS.API.STREAM.INFO." + tokenStream
+const tokenStreamInfo = natsjstest.StreamInfoAPIPrefix + tokens.StreamName
 
 func TestASignalWhileTheTokenDirectoryOpensExitsZero(t *testing.T) {
 	cluster := startNATS(t, singleNATSNode)

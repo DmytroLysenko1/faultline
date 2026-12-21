@@ -20,7 +20,6 @@ import (
 
 const (
 	otlpServerName = "otlp"
-	loopbackHost   = "127.0.0.1"
 	http2Protocol  = "h2"
 )
 
@@ -88,7 +87,7 @@ func answersOverRawTLS(t *testing.T, address string, config *tls.Config) bool {
 func rawTLSConfig(pool *x509.CertPool, highest uint16, protocols []string) *tls.Config {
 	return &tls.Config{
 		RootCAs:    pool,
-		ServerName: loopbackHost,
+		ServerName: porttest.LoopbackHost,
 		MinVersion: tls.VersionTLS12,
 		MaxVersion: highest,
 		NextProtos: protocols,

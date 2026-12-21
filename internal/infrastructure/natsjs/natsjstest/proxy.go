@@ -16,6 +16,8 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 )
 
 type verdictKind uint8
@@ -167,7 +169,7 @@ type Proxy struct {
 func StartProxy(tb testing.TB, url string) *Proxy {
 	tb.Helper()
 	var config net.ListenConfig
-	listener, err := config.Listen(tb.Context(), "tcp", localHost+":0")
+	listener, err := config.Listen(tb.Context(), porttest.Network, porttest.Loopback)
 	if err != nil {
 		tb.Fatalf("proxy listen: %v", err)
 	}
@@ -248,7 +250,7 @@ func (p *Proxy) accept(ctx context.Context) {
 
 func (p *Proxy) relay(ctx context.Context, client net.Conn) bool {
 	var dialer net.Dialer
-	server, err := dialer.DialContext(ctx, "tcp", p.target)
+	server, err := dialer.DialContext(ctx, porttest.Network, p.target)
 	if err != nil {
 		p.closeQuietly(client)
 		return true

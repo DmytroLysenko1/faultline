@@ -25,7 +25,6 @@ import (
 )
 
 const (
-	tokenStream          = "KV_" + tokens.Bucket
 	driftExitWithin      = 30 * time.Second
 	strangerTokenID      = "strangerid22"
 	defaultTenantTokenID = "defaultuser2"
@@ -88,7 +87,7 @@ func TestIngesterExitsOnABucketThatInjectsGrants(t *testing.T) {
 	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	createTokenBucket(t, cluster.URLs()...)
-	natsjstest.DriftMaxAge(t, cluster.URLs()[0], tokenStream)
+	natsjstest.DriftMaxAge(t, cluster.URLs()[0], tokens.StreamName)
 	logs := &logtest.Buffer{}
 	setup, _, _ := ingesterOn(t, cluster.URLs())
 	_, done, _ := launchIngester(t, setup, logs)

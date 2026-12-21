@@ -12,10 +12,10 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tenanttest"
 )
 
 const (
-	testTenant   = "shop"
 	tokenBytes   = credential.IDLength + credential.SecretBytes
 	idSymbolBits = 5
 	idSeedBytes  = 2
@@ -26,7 +26,7 @@ var issuedAt = time.Date(2026, time.November, 21, 12, 0, 0, 123, time.UTC)
 func testGrant(t *testing.T, seed byte) credential.Grant {
 	t.Helper()
 	random := slices.Concat([]byte{seed, seed >> idSymbolBits}, bytes.Repeat([]byte{seed}, tokenBytes-idSeedBytes))
-	_, grant, err := credential.Generate(bytes.NewReader(random), testTenant, issuedAt)
+	_, grant, err := credential.Generate(bytes.NewReader(random), tenanttest.Tenant, issuedAt)
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}

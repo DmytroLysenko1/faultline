@@ -20,7 +20,6 @@ const (
 	NoAuthAppPassword  = "pw"
 	SystemAccount      = "SYS"
 	singleNode         = 1
-	streamAPIPrefix    = "$JS.API.STREAM."
 	grantSubjectPrefix = "$KV.ingest_tokens."
 )
 
@@ -105,6 +104,6 @@ func PlaintextAllowed(options *server.Options) {
 func SilencedProbes(tb testing.TB, url string) *natsjstest.Proxy {
 	tb.Helper()
 	proxy := natsjstest.StartProxy(tb, url)
-	proxy.Silence(streamAPIPrefix, grantSubjectPrefix)
+	proxy.Silence(natsjstest.StreamAPIPrefix, grantSubjectPrefix)
 	return proxy
 }

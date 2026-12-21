@@ -69,7 +69,7 @@ func TestProvisionSetsTheLeaseTTL(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cluster := natsjstest.Start(t, singleNode)
-			js := rawJetStream(t, cluster)
+			js := natsjstest.JetStream(t, cluster.URLs()[0])
 			if tt.args != nil {
 				if _, err := js.CreateKeyValue(t.Context(), *tt.args); err != nil {
 					t.Fatalf("prepare the bucket: %v", err)
@@ -87,7 +87,7 @@ func TestProvisionSetsTheLeaseTTL(t *testing.T) {
 
 func TestProvisionShrinksLeaseTTLUnderLiveHolder(t *testing.T) {
 	cluster := natsjstest.Start(t, singleNode)
-	js := rawJetStream(t, cluster)
+	js := natsjstest.JetStream(t, cluster.URLs()[0])
 	longLived := fastOptions(first, oneReplica)
 	longLived.TTL = longBucket
 	provisionLease(t, dial(t, cluster), longLived)
@@ -196,7 +196,7 @@ func TestAProvisionedAcquireOnlyChecksTheBucket(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cluster := natsjstest.Start(t, singleNode)
-			js := rawJetStream(t, cluster)
+			js := natsjstest.JetStream(t, cluster.URLs()[0])
 			if _, err := js.CreateKeyValue(t.Context(), *tt.args); err != nil {
 				t.Fatalf("prepare the bucket: %v", err)
 			}
@@ -221,7 +221,7 @@ func TestAProvisionedAcquireOnlyChecksTheBucket(t *testing.T) {
 
 func TestAnAcquireThatMustNotCreateTheBucketCreatesNone(t *testing.T) {
 	cluster := natsjstest.Start(t, singleNode)
-	js := rawJetStream(t, cluster)
+	js := natsjstest.JetStream(t, cluster.URLs()[0])
 
 	_, _, err := lease.Acquire(t.Context(), dial(t, cluster), fastOptions(first, oneReplica))
 
@@ -235,7 +235,7 @@ func TestAnAcquireThatMustNotCreateTheBucketCreatesNone(t *testing.T) {
 
 func TestAStandbyWaitingOnALongerBucketReportsNoNotes(t *testing.T) {
 	cluster := natsjstest.Start(t, singleNode)
-	js := rawJetStream(t, cluster)
+	js := natsjstest.JetStream(t, cluster.URLs()[0])
 	if _, err := js.CreateKeyValue(t.Context(), jetstream.KeyValueConfig{
 		Bucket:  lease.Bucket,
 		TTL:     longBucket,
