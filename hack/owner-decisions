@@ -54,3 +54,4 @@ d63 golangci .golangci.yml depguard.deny[] github.com/DmytroLysenko1/faultline/p
 d64 map hack/placement.map internal/manifesttest layer test -
 d65 make Makefile 490249470535 d955b372b2d7
 d66 tool hack/race-shards.sh 1ca496c18fc7 2194b566f9de
+d70 tool hack/rerun-flaky.sh 6dc141267f9e e2c386f2cbd0

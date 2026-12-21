@@ -14,7 +14,7 @@ if [ -z "$failed_jobs" ]; then
 	exit 0
 fi
 for job_id in $failed_jobs; do
-	log=$(gh api "repos/$repo/actions/jobs/$job_id/logs")
+	log=$(gh api "repos/$repo/actions/jobs/$job_id/logs" --allow-escape-sequences)
 	if ! grep -Eq "$network_pattern" <<<"$log"; then
 		echo "rerun-flaky: job $job_id failed for another reason, run $run_id is not rerun"
 		exit 0
