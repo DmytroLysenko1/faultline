@@ -9,6 +9,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
 	"github.com/DmytroLysenko1/faultline/test/demo/reference"
 )
 
@@ -74,6 +75,20 @@ func TestReadNamesTheBrokenLine(t *testing.T) {
 	_, err := reference.Read(strings.NewReader("# one\n# two\n"+cart+" "+flagd+"\n"), true)
 	if err == nil || !strings.Contains(err.Error(), "line 3") {
 		t.Errorf("Read = %v, want the error to name line 3", err)
+	}
+}
+
+func TestAFileThatDoesNotLoadIsNamedOnce(t *testing.T) {
+	broken := filetest.Write(t, "broken-reference", []byte("one-field\n"))
+	missing := filepath.Join(t.TempDir(), "missing-reference")
+	for _, path := range []string{broken, missing} {
+		name := filepath.Base(path)
+		t.Run(name, func(t *testing.T) {
+			_, err := reference.Load(path, path)
+			if err == nil || strings.Count(err.Error(), name) != 1 || !strings.Contains(err.Error(), path) {
+				t.Errorf("Load = %v, want %s named once", err, path)
+			}
+		})
 	}
 }
 

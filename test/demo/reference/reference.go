@@ -2,6 +2,7 @@ package reference
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -44,11 +45,11 @@ func (r Result) Passed() bool {
 }
 
 func Load(requiredPath, optionalPath string) (Reference, error) {
-	required, err := readFile(requiredPath, false)
+	required, err := loadEdges(requiredPath, false)
 	if err != nil {
 		return Reference{}, err
 	}
-	optional, err := readFile(optionalPath, true)
+	optional, err := loadEdges(optionalPath, true)
 	if err != nil {
 		return Reference{}, err
 	}
@@ -58,17 +59,13 @@ func Load(requiredPath, optionalPath string) (Reference, error) {
 	}, nil
 }
 
-func readFile(path string, needsReason bool) (map[Edge]bool, error) {
-	root, err := os.OpenRoot(filepath.Dir(path))
+func loadEdges(path string, needsReason bool) (map[Edge]bool, error) {
+	raw, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
-		return nil, fmt.Errorf("open reference directory of %s: %w", path, err)
+		return nil, err
 	}
-	file, err := root.Open(filepath.Base(path))
+	edges, err := Read(bytes.NewReader(raw), needsReason)
 	if err != nil {
-		return nil, errors.Join(fmt.Errorf("open reference %s: %w", path, err), root.Close())
-	}
-	edges, readErr := Read(file, needsReason)
-	if err := errors.Join(readErr, file.Close(), root.Close()); err != nil {
 		return nil, fmt.Errorf("read reference %s: %w", path, err)
 	}
 	return edges, nil

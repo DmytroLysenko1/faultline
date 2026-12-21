@@ -36,7 +36,7 @@ func (w *spoolWriter) Write(data []byte) (int, error) {
 	written, err := w.buffer.Write(data)
 	w.spool.size += int64(written)
 	if err != nil {
-		return written, translate(fmt.Errorf("write spool %s: %w", w.spool.name, err))
+		return written, translate(fmt.Errorf("write spool: %w", err))
 	}
 	return written, nil
 }
@@ -48,7 +48,7 @@ func (w *spoolWriter) Close() error {
 	w.closed = true
 	if err := errors.Join(w.buffer.Flush(), w.file.Close()); err != nil {
 		w.up.release(&w.spool)
-		return translate(fmt.Errorf("finish spool %s: %w", w.spool.name, err))
+		return translate(fmt.Errorf("finish spool: %w", err))
 	}
 	return translate(w.up.handOff(&w.spool))
 }
@@ -61,7 +61,7 @@ func (w *spoolWriter) Abort() error {
 	err := w.file.Close()
 	w.up.release(&w.spool)
 	if err != nil {
-		return translate(fmt.Errorf("abort spool %s: %w", w.spool.name, err))
+		return translate(fmt.Errorf("abort spool: %w", err))
 	}
 	return nil
 }
