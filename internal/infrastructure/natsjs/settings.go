@@ -227,6 +227,7 @@ func (o *ConnOptions) checkURL(index int, raw string) error {
 			Field:      FieldURLs,
 			Err:        fmt.Errorf("url %d %w, use tls:// or", index+1, netaddr.ErrNotLoopback),
 			SetInstead: []fielderr.Name{FieldTLSCAFile},
+			Inputs:     []fielderr.Name{FieldTLSCertFile},
 		}
 	}
 	return nil

@@ -37,7 +37,6 @@ const (
 
 	userinfoURL   = "nats://faultline:hunter2@127.0.0.1:4222"
 	remoteNATSURL = "nats://10.0.0.1:4222"
-	credsFileName = "faultline.creds"
 )
 
 var errTestNoHostname = errors.New("no hostname")
@@ -72,7 +71,7 @@ func TestLoadNATSDefaults(t *testing.T) {
 }
 
 func TestLoadNATSTakesEveryURLAndFile(t *testing.T) {
-	creds := filetest.Write(t, credsFileName, []byte("creds"))
+	creds := natsjstest.WriteCreds(t)
 	lookup := environment(map[string]string{
 		envNATSURL:            "nats://nats-0:4222, tls://nats-1.nats:4222",
 		envNATSCredsFile:      creds,
@@ -761,6 +760,20 @@ func TestAnEmptyVariablePrintsOnlyTheRefusalsThatDoNotWaitForIt(t *testing.T) {
 			},
 		},
 		{
+			name: "an empty client pair beside a plaintext remote url hides the url refusal it would lift",
+			args: args{
+				set: map[string]string{
+					envNATSURL:         remoteNATSURL,
+					envNATSTLSCertFile: "",
+					envNATSTLSKeyFile:  "",
+				},
+			},
+			want: []string{
+				emptyLine(envNATSTLSCertFile),
+				emptyLine(envNATSTLSKeyFile),
+			},
+		},
+		{
 			name: "an empty client pair without creds hides the missing identity it would lift",
 			args: args{
 				unset: []string{
@@ -898,7 +911,7 @@ func TestTheTokensCommandNeedsNoPrefixes(t *testing.T) {
 	}
 }
 
-func TestAPlaintextNATSURLOffLoopbackNamesBothVariablesThatLiftIt(t *testing.T) {
+func TestAPlaintextNATSURLOffLoopbackNamesTheCAFileThatLiftsIt(t *testing.T) {
 	values := withIdentity(t, map[string]string{
 		envNATSURL: remoteNATSURL,
 	}, rights.IngesterName)

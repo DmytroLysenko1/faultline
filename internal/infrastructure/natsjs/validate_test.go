@@ -110,7 +110,7 @@ func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 			want: []string{"natsjs.URLs: url 2 must be nats://host:port or tls://host:port"},
 		},
 		{
-			name: "credentials in a url name the creds file and never echo",
+			name: "credentials in a url are refused and never echo",
 			args: func(_ *testing.T, o *natsjs.ConnOptions) {
 				o.URLs = []string{"nats://faultline:" + secretMarker + "@10.0.0.1:4222"}
 			},
@@ -276,9 +276,17 @@ func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 			want: []string{"natsjs.Timeouts: 1m0.000000001s must not be above 1m0s"},
 		},
 		{
-			name: "every rule broken at once",
+			name: "a client key without its certificate hides the plaintext refusal the certificate would lift",
 			args: func(_ *testing.T, o *natsjs.ConnOptions) {
 				o.URLs = []string{remoteURL}
+				o.TLSKeyFile = "client-key.pem"
+			},
+			want: []string{"natsjs.TLSCertFile: required with natsjs.TLSKeyFile"},
+		},
+		{
+			name: "every rule broken at once",
+			args: func(_ *testing.T, o *natsjs.ConnOptions) {
+				o.URLs = []string{"nats://%zz"}
 				o.Name = ""
 				o.Clock = nil
 				o.TLSKeyFile = "client-key.pem"
@@ -289,7 +297,7 @@ func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 				"a clock is required",
 				"natsjs.TLSCertFile: required with natsjs.TLSKeyFile",
 				"natsjs.Timeouts: 0s must not be below 1s",
-				notLoopbackOne,
+				"natsjs.URLs: url 1 must be nats://host:port or tls://host:port",
 			},
 		},
 	}

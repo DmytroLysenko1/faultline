@@ -82,8 +82,15 @@ func servedBounds() *bounds {
 	}
 }
 
+func structuralBounds() *bounds {
+	return &bounds{
+		delay:    fielderr.Durations(FieldWatermarkDelay).AtLeast(0),
+		lateness: fielderr.Durations(FieldAllowedLateness).AtLeast(0),
+	}
+}
+
 func (l *Limits) Validate() error {
-	return l.validate(&bounds{})
+	return l.validate(structuralBounds())
 }
 
 func (l *Limits) ValidateServed() error {
@@ -129,8 +136,9 @@ func (l *Limits) checkWindow() error {
 	}
 	if err := l.Windows.Validate(); err != nil {
 		return &fielderr.Error{
-			Field: FieldWindowSize,
-			Err:   err,
+			Field:  FieldWindowSize,
+			Err:    err,
+			Inputs: []fielderr.Name{FieldWatermarkDelay, FieldAllowedLateness, FieldSlackWindows},
 		}
 	}
 	return nil
