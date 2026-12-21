@@ -98,6 +98,7 @@ func newKeys(create func() (nkeys.KeyPair, error), label string) (nkeys.KeyPair,
 func accountClaims(name, public string, jetStream bool) *jwt.AccountClaims {
 	claims := jwt.NewAccountClaims(public)
 	claims.Name = name
+	claims.Limits.DisallowBearer = true
 	if jetStream {
 		claims.Limits.JetStreamLimits = unlimitedJetStream()
 	}
