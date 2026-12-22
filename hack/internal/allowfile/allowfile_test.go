@@ -16,10 +16,9 @@ import (
 )
 
 const (
-	plainName   = "x.allow"
-	countedName = "hack/sleep.allow"
-	growthName  = Sleep
-	exactName   = Twins
+	plainName  = "x.allow"
+	growthName = Sleep
+	exactName  = Twins
 )
 
 func TestParseRejectsBrokenLines(t *testing.T) {

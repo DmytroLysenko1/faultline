@@ -147,22 +147,36 @@ func evilNames() []string {
 
 func evilCase() renderCase {
 	nodes := []namedNode{
-		{service: service{Name: "bare"}},
-		{service: service{Namespace: "team/a", Name: "svc"}},
+		{service: service{
+			Name: "bare",
+		}},
+		{service: service{
+			Namespace: "team/a",
+			Name:      "svc",
+		}},
 	}
 	labels := map[string]string{
 		nodeID(nodes[0].service): "bare",
 		nodeID(nodes[1].service): "team/a/svc",
 	}
 	for _, name := range evilNames() {
-		evil := namedNode{service: service{Namespace: demoNamespace, Name: name}}
+		evil := namedNode{
+			service: service{
+				Namespace: demoNamespace,
+				Name:      name,
+			}}
 		nodes = append(nodes, evil)
 		labels[nodeID(evil.service)] = demoNamespace + "/" + displayed(name)
 	}
 	return renderCase{
-		Name:   "evil",
-		Nodes:  nodes,
-		Calls:  []call{{source: 2, target: 3, calls: 1, label: "calls 1, failed 0"}},
+		Name:  "evil",
+		Nodes: nodes,
+		Calls: []call{{
+			source: 2,
+			target: 3,
+			calls:  1,
+			label:  "calls 1, failed 0",
+		}},
 		Labels: labels,
 	}
 }
@@ -182,9 +196,18 @@ func displayed(name string) string {
 
 func renderCases() []renderCase {
 	demo := []namedNode{
-		{service: service{Namespace: demoNamespace, Name: "cart"}, unanswered: 3, failed: 1},
-		{service: service{Namespace: demoNamespace, Name: "checkout"}, unanswered: 1},
-		{service: service{Namespace: demoNamespace, Name: "frontend"}},
+		{service: service{
+			Namespace: demoNamespace,
+			Name:      "cart",
+		}, unanswered: 3, failed: 1},
+		{service: service{
+			Namespace: demoNamespace,
+			Name:      "checkout",
+		}, unanswered: 1},
+		{service: service{
+			Namespace: demoNamespace,
+			Name:      "frontend",
+		}},
 	}
 	return []renderCase{
 		{
@@ -286,11 +309,15 @@ type parsedDOT struct {
 
 func parseDOT(t *testing.T, source []byte) parsedDOT {
 	t.Helper()
-	parsed := dotGraph{DirectedGraph: simple.NewDirectedGraph()}
+	parsed := dotGraph{
+		DirectedGraph: simple.NewDirectedGraph(),
+	}
 	if err := dot.Unmarshal(source, parsed); err != nil {
 		t.Fatalf("gonum cannot parse the DOT: %v\n%s", err, source)
 	}
-	got := parsedDOT{Labels: map[string]string{}}
+	got := parsedDOT{
+		Labels: map[string]string{},
+	}
 	for nodes := parsed.Nodes(); nodes.Next(); {
 		node := nodes.Node().(*dotNode)
 		got.Labels[node.id] = node.attrs[labelKey]
@@ -315,7 +342,9 @@ func extraAttributes(owner string, attrs map[string]string) []string {
 }
 
 func expectedDOT(tt *renderCase) parsedDOT {
-	want := parsedDOT{Labels: map[string]string{}}
+	want := parsedDOT{
+		Labels: map[string]string{},
+	}
 	for id, label := range tt.Labels {
 		want.Labels[id] = strings.ReplaceAll(label, "&", "&amp;")
 	}

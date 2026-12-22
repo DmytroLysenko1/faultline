@@ -11,16 +11,22 @@ import (
 
 func TestBatchEqualDistinguishesHeartbeatReceiveTimeAndSpans(t *testing.T) {
 	at := time.Unix(5, 0)
-	data := func(t *testing.T) batch.Batch { return mustBatch(t, at, spanEndingAt(t, 1, 2*time.Second)) }
+	data := func(t *testing.T) batch.Batch {
+		return mustBatch(t, at, spanEndingAt(t, 1, 2*time.Second))
+	}
 	tests := []struct {
 		Name string
 		Args func(t *testing.T) (batch.Batch, batch.Batch)
 		Want bool
 	}{
-		{Name: "same data batch", Args: func(t *testing.T) (batch.Batch, batch.Batch) { return data(t), data(t) },
+		{Name: "same data batch", Args: func(t *testing.T) (batch.Batch, batch.Batch) {
+			return data(t), data(t)
+		},
 			Want: true},
 		{Name: "heartbeat versus an empty data batch", Args: func(*testing.T) (batch.Batch, batch.Batch) {
-			return batch.Heartbeat(at), batch.Batch{ReceivedAt: at}
+			return batch.Heartbeat(at), batch.Batch{
+				ReceivedAt: at,
+			}
 		}},
 		{Name: "another receive time", Args: func(t *testing.T) (batch.Batch, batch.Batch) {
 			return data(t), mustBatch(t, at.Add(time.Second), spanEndingAt(t, 1, 2*time.Second))

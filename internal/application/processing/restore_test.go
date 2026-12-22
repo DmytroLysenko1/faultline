@@ -31,7 +31,10 @@ func TestRestoreWithoutACheckpointStartsEmptyAtTheFirstPosition(t *testing.T) {
 	if restored.Found || !restored.ReceivedAt.IsZero() {
 		t.Errorf("restored = %+v, want nothing found", restored)
 	}
-	if got, want := restored.Through.Next(), (processing.Position{Partition: partition, Sequence: 1}); got != want {
+	if got, want := restored.Through.Next(), (processing.Position{
+		Partition: partition,
+		Sequence:  1,
+	}); got != want {
 		t.Errorf("feed opens at %+v, want %+v", got, want)
 	}
 	snapshot := restored.Builder.Snapshot()
@@ -51,7 +54,11 @@ func TestRestoreContinuesFromTheCommittedCheckpoint(t *testing.T) {
 	committed := store.Committed()
 	last := committed[len(committed)-1]
 	want := processing.Restored{
-		Builder: restored.Builder, Through: last.Position, ReceivedAt: last.ReceivedAt, Meta: last, Found: true,
+		Builder:    restored.Builder,
+		Through:    last.Position,
+		ReceivedAt: last.ReceivedAt,
+		Meta:       last,
+		Found:      true,
 	}
 	if diff := gocmp.Diff(want, restored, gocmp.Comparer(sameBuilder)); diff != "" {
 		t.Errorf("restored (-want +got):\n%s", diff)
@@ -113,7 +120,9 @@ func TestAnIncompatibleCheckpointFailsClosed(t *testing.T) {
 		{
 			name: "a cut checkpoint",
 			args: func(t *testing.T, store *processingtest.CheckpointStore, _ *topology.Limits) {
-				rewrite(t, store, func(_ *processing.CheckpointMeta, data []byte) []byte { return data[:len(data)/2] })
+				rewrite(t, store, func(_ *processing.CheckpointMeta, data []byte) []byte {
+					return data[:len(data)/2]
+				})
 			},
 			wantErr:     topology.ErrCheckpointCorrupt,
 			discardable: true,
@@ -219,23 +228,44 @@ func TestRestoreSurvivesAStoreThatBreaksItsContract(t *testing.T) {
 	}{
 		{
 			name: "no checkpoint, yet a reader",
-			args: func(r *countingCloser) strayReader { return strayReader{reader: r, err: processing.ErrNoCheckpoint} },
-			want: want{closed: 1},
+			args: func(r *countingCloser) strayReader {
+				return strayReader{
+					reader: r,
+					err:    processing.ErrNoCheckpoint,
+				}
+			},
+			want: want{
+				closed: 1,
+			},
 		},
 		{
 			name: "an error, yet a reader",
-			args: func(r *countingCloser) strayReader { return strayReader{reader: r, err: errLatestBroken} },
-			want: want{closed: 1, err: errLatestBroken},
+			args: func(r *countingCloser) strayReader {
+				return strayReader{
+					reader: r,
+					err:    errLatestBroken,
+				}
+			},
+			want: want{
+				closed: 1,
+				err:    errLatestBroken,
+			},
 		},
 		{
 			name: "a checkpoint without a reader is the store's fault, not one an operator may discard",
-			args: func(*countingCloser) strayReader { return strayReader{} },
-			want: want{err: processing.ErrCheckpointRefused},
+			args: func(*countingCloser) strayReader {
+				return strayReader{}
+			},
+			want: want{
+				err: processing.ErrCheckpointRefused,
+			},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			reader := &countingCloser{Reader: bytes.NewReader(nil)}
+			reader := &countingCloser{
+				Reader: bytes.NewReader(nil),
+			}
 			restored, err := processing.Restore(t.Context(), tt.args(reader), partition, new(processingtest.Limits()),
 				telemetrytest.Epoch())
 
@@ -253,14 +283,17 @@ func TestRestoreSurvivesAStoreThatBreaksItsContract(t *testing.T) {
 type movedMidRead struct{}
 
 func (movedMidRead) Latest(context.Context, uint16) (processing.CheckpointMeta, io.ReadCloser, error) {
-	meta := processing.CheckpointMeta{Position: processing.Position{Partition: partition, Sequence: 7}}
+	meta := processing.CheckpointMeta{
+		Position: processing.Position{
+			Partition: partition,
+			Sequence:  7,
+		},
+	}
 	return meta, io.NopCloser(iotest.ErrReader(processing.ErrCheckpointMoved)), nil
 }
 
 func TestACheckpointMovedWhileItWasReadIsRetriedNotDiscarded(t *testing.T) {
-	limits := processingtest.Limits()
-
-	_, err := processing.Restore(t.Context(), movedMidRead{}, partition, &limits, telemetrytest.Epoch())
+	_, err := processing.Restore(t.Context(), movedMidRead{}, partition, new(processingtest.Limits()), telemetrytest.Epoch())
 
 	relabelled := errors.Is(err, processing.ErrCheckpointUnusable) || errors.Is(err, processing.ErrCheckpointRefused)
 	if !errors.Is(err, processing.ErrCheckpointMoved) || relabelled {

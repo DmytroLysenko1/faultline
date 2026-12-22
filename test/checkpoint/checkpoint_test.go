@@ -112,8 +112,7 @@ func (s *system) startPipeline(t *testing.T) *memgraph.Store {
 func startAPI(t *testing.T, store *memgraph.Store) faultlinev1connect.GraphServiceClient {
 	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
-	options := connectapi.DefaultOptions(logger, clock.System{})
-	mux, err := connectapi.NewMux(graphservice.NewHandler(query.NewGetGraph(store), logger), &options)
+	mux, err := connectapi.NewMux(graphservice.NewHandler(query.NewGetGraph(store), logger), new(connectapi.DefaultOptions(logger, clock.System{})))
 	if err != nil {
 		t.Fatalf("NewMux: %v", err)
 	}

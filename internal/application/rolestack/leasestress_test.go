@@ -51,7 +51,9 @@ type orderUnit struct {
 
 func (u *orderUnit) Start(_ context.Context, sup Supervisor) error {
 	u.quit = make(chan struct{})
-	sup.Spawn("a/run", func() error { return exitAfter(u.plan.unitExit, u.quit, ErrA, nil) })
+	sup.Spawn("a/run", func() error {
+		return exitAfter(u.plan.unitExit, u.quit, ErrA, nil)
+	})
 	return nil
 }
 
@@ -127,11 +129,17 @@ func (u *orderPartition) Stop(ctx context.Context) error {
 	return errors.Join(u.plan.leaseStop, err)
 }
 
-type orderTop struct{ plan *orderPlan }
+type orderTop struct {
+	plan *orderPlan
+}
 
-func (u *orderTop) Start(context.Context, Supervisor) error { return nil }
+func (u *orderTop) Start(context.Context, Supervisor) error {
+	return nil
+}
 
-func (u *orderTop) Stop(context.Context) error { return u.plan.topStop }
+func (u *orderTop) Stop(context.Context) error {
+	return u.plan.topStop
+}
 
 type orderAwait struct{}
 
@@ -143,7 +151,9 @@ func (orderAwait) Start(ctx context.Context, _ Supervisor) error {
 	}
 }
 
-func (orderAwait) Stop(context.Context) error { return nil }
+func (orderAwait) Stop(context.Context) error {
+	return nil
+}
 
 func orderDelay(r *rand.Rand, never bool) time.Duration {
 	if never && r.IntN(3) == 0 {

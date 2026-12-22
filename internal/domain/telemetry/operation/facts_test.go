@@ -40,9 +40,13 @@ func TestFactsSetReadsBothSemanticConventionForms(t *testing.T) {
 			{"url.full", "http://new/x"}, {"rpc.system", "dubbo"}, {"rpc.system.name", "grpc"}},
 			Want: operation.Facts{URL: "http://new/x", RPCSystem: "grpc"}},
 		{Name: "empty current key after a deprecated one keeps it", Args: []attribute{{"http.method", "GET"},
-			{"http.request.method", ""}}, Want: operation.Facts{HTTPMethod: "GET"}},
+			{"http.request.method", ""}}, Want: operation.Facts{
+			HTTPMethod: "GET",
+		}},
 		{Name: "empty current key before a deprecated one keeps it", Args: []attribute{{"http.request.method", ""},
-			{"http.method", "GET"}}, Want: operation.Facts{HTTPMethod: "GET"}},
+			{"http.method", "GET"}}, Want: operation.Facts{
+			HTTPMethod: "GET",
+		}},
 		{Name: "unrelated keys are ignored", Args: []attribute{{"user_agent.original", "curl"}}, Want: operation.Facts{}},
 	}
 	for _, tt := range tests {

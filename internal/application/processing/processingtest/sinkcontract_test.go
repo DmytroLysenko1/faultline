@@ -10,6 +10,11 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest"
 )
 
+const (
+	firstFinal  = 10
+	secondFinal = 20
+)
+
 type lastRetained struct {
 	mu       sync.Mutex
 	through  processing.Position
@@ -56,7 +61,9 @@ func TestTheFakesSecondFinalWithNothingInFlightMovesRetention(t *testing.T) {
 	store := processingtest.NewCheckpointStore(t, retention)
 	for _, sequence := range []uint64{firstFinal, secondFinal} {
 		writer, err := store.BeginOnStop(t.Context(), &processing.CheckpointMeta{
-			Position: processing.Position{Sequence: sequence},
+			Position: processing.Position{
+				Sequence: sequence,
+			},
 		})
 		if err != nil {
 			t.Fatalf("BeginFinal at %d = %v", sequence, err)
@@ -70,8 +77,3 @@ func TestTheFakesSecondFinalWithNothingInFlightMovesRetention(t *testing.T) {
 			retained, secondFinal)
 	}
 }
-
-const (
-	firstFinal  = 10
-	secondFinal = 20
-)

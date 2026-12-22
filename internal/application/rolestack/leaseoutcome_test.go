@@ -49,7 +49,9 @@ type triggersThenFails struct {
 	stopErr  error
 }
 
-func (u *triggersThenFails) Start(context.Context, rolestack.Supervisor) error { return u.startErr }
+func (u *triggersThenFails) Start(context.Context, rolestack.Supervisor) error {
+	return u.startErr
+}
 
 func (u *triggersThenFails) Stop(context.Context) error {
 	if u.trigger != nil {
@@ -191,7 +193,9 @@ type drainHold struct {
 	release chan struct{}
 }
 
-func (h *drainHold) Start(context.Context, rolestack.Supervisor) error { return nil }
+func (h *drainHold) Start(context.Context, rolestack.Supervisor) error {
+	return nil
+}
 
 func (h *drainHold) Stop(context.Context) error {
 	<-h.release

@@ -12,7 +12,9 @@ const allocationRuns = 100
 
 func TestParseDoesNotAllocate(t *testing.T) {
 	_, grant := generated(t, sequentialID(), make([]byte, credential.SecretBytes), testTenant)
-	grants := credential.Grants{grant.ID: grant}
+	grants := credential.Grants{
+		grant.ID: grant,
+	}
 	rejected := validWith(last, "B")
 	authenticate := func() {
 		token, err := credential.Parse(validZeroToken)

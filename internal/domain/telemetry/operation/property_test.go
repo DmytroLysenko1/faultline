@@ -18,7 +18,10 @@ func TestAcceptanceFRSTR006TenThousandIDsFormOneSeries(t *testing.T) {
 	names := make(map[string]int)
 	for range 10_000 {
 		path := fmt.Sprintf("/users/%d/orders/%s", random.Uint64(), randomUUID(random))
-		names[normalizer.Normalize(catalog, &operation.Facts{HTTPMethod: "GET", Path: path}).Name]++
+		names[normalizer.Normalize(catalog, &operation.Facts{
+			HTTPMethod: "GET",
+			Path:       path,
+		}).Name]++
 	}
 	if diff := cmp.Diff(map[string]int{"GET /users/{id}/orders/{id}": 10_000}, names); diff != "" {
 		t.Errorf("series mismatch (-want +got):\n%s", diff)
@@ -49,8 +52,9 @@ func TestRandomTokensRarelyStayLiteral(t *testing.T) {
 			const samples = 100_000
 			literal := 0
 			for range samples {
-				name := normalizer.Normalize(catalog, &operation.Facts{HTTPMethod: "GET",
-					Path: "/t/" + randomToken(random, tt.args)}).Name
+				name := normalizer.Normalize(catalog, &operation.Facts{
+					HTTPMethod: "GET",
+					Path:       "/t/" + randomToken(random, tt.args)}).Name
 				if name != "GET /t/{id}" {
 					literal++
 				}
@@ -71,7 +75,10 @@ func randomToken(random *rand.Rand, length int) string {
 }
 
 func TestNormalizerIsSafeForParallelHandlers(t *testing.T) {
-	rules, err := operation.NewRules([]operation.ServiceRoutes{{Service: catalog, Routes: []string{"/p/{sku}/r"}}})
+	rules, err := operation.NewRules([]operation.ServiceRoutes{{
+		Service: catalog,
+		Routes:  []string{"/p/{sku}/r"},
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +114,10 @@ func TestNormalizerIsSafeForParallelHandlers(t *testing.T) {
 
 func TestNormalizeAllocatesOnlyTheName(t *testing.T) {
 	normalizer := operation.NewNormalizer(nil)
-	facts := operation.Facts{HTTPMethod: "GET", Path: "/users/123/orders/3F2504E0-4F89-11D3-9A0C-0305E82C3301"}
+	facts := operation.Facts{
+		HTTPMethod: "GET",
+		Path:       "/users/123/orders/3F2504E0-4F89-11D3-9A0C-0305E82C3301",
+	}
 	if allocs := testing.AllocsPerRun(1000, func() { normalizer.Normalize(catalog, &facts) }); allocs > 1 {
 		t.Fatalf("Normalize allocated %v times, want at most 1", allocs)
 	}

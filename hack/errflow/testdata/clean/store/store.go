@@ -36,11 +36,6 @@ func (s *Store) Serve(ctx context.Context, keys []string) {
 	}
 }
 
-func Classify(ctx context.Context, s *Store, key string) bool {
-	_, err := s.Find(ctx, key)
-	return errors.Is(err, ErrNotFound)
-}
-
 func (s *Store) get(_ context.Context, key string) (string, error) {
 	if key == "" {
 		return "", errNoRows

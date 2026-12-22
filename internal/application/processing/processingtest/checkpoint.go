@@ -122,7 +122,10 @@ func (s *CheckpointStore) OnBegin(hook func(*processing.CheckpointMeta)) {
 func (s *CheckpointStore) Put(partition uint16, meta *processing.CheckpointMeta, data []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.latest[partition] = storedCheckpoint{meta: *meta, data: bytes.Clone(data)}
+	s.latest[partition] = storedCheckpoint{
+		meta: *meta,
+		data: bytes.Clone(data),
+	}
 }
 
 func (s *CheckpointStore) Begin(ctx context.Context, meta *processing.CheckpointMeta,
@@ -153,7 +156,11 @@ func (s *CheckpointStore) begin(
 	s.begun++
 	s.inFlight++
 	s.finalTaken = s.finalTaken || consumed
-	return &spoolWriter{store: s, meta: *meta, final: consumed}, nil
+	return &spoolWriter{
+		store: s,
+		meta:  *meta,
+		final: consumed,
+	}, nil
 }
 
 func (s *CheckpointStore) beforeBegin(meta *processing.CheckpointMeta) {
@@ -292,7 +299,10 @@ func (s *CheckpointStore) land(w *spoolWriter) {
 	s.mu.Lock()
 	meta := w.meta
 	meta.CheckpointVersion = topology.CheckpointVersion
-	s.latest[meta.Position.Partition] = storedCheckpoint{meta: meta, data: bytes.Clone(w.data.Bytes())}
+	s.latest[meta.Position.Partition] = storedCheckpoint{
+		meta: meta,
+		data: bytes.Clone(w.data.Bytes()),
+	}
 	s.committed = append(s.committed, meta)
 	s.inFlight--
 	s.mu.Unlock()

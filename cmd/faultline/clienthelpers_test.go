@@ -3,7 +3,6 @@ package main
 import (
 	"net/http"
 	"testing"
-	"time"
 
 	"connectrpc.com/connect"
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -19,7 +18,6 @@ const (
 	attrServiceName = "service.name"
 	callerSpan      = 1
 	calleeSpan      = 2
-	visibleDeadline = 20 * time.Second
 	healthPath      = "/healthz"
 )
 

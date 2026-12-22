@@ -13,8 +13,13 @@ func TestIsZeroOnlyForTheEmptyOperation(t *testing.T) {
 		Want bool
 	}{
 		{Name: "empty", Want: true},
-		{Name: "named", Args: operation.Operation{Protocol: operation.ProtocolHTTP, Name: "GET /a"}},
-		{Name: "protocol only", Args: operation.Operation{Protocol: operation.ProtocolGRPC}},
+		{Name: "named", Args: operation.Operation{
+			Protocol: operation.ProtocolHTTP,
+			Name:     "GET /a",
+		}},
+		{Name: "protocol only", Args: operation.Operation{
+			Protocol: operation.ProtocolGRPC,
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {

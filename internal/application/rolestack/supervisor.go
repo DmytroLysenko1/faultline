@@ -168,8 +168,7 @@ func (s *supervisor) keepLeaseExit(exit *UnitExitError) {
 }
 
 func (s *supervisor) logExit(exit *UnitExitError, opens bool) {
-	if opens &&
-		!errors.Is(exit, ownership.ErrLeaseLost) {
+	if opens && !errors.Is(exit, ownership.ErrLeaseLost) {
 		s.logger.Error(EventComponentExit, "component", exit.Component, "error", exit)
 		return
 	}

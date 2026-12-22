@@ -53,7 +53,10 @@ func (l *RetainedLog) Open(from processing.Position) (*LogReader, error) {
 		return nil, fmt.Errorf("open partition %d at %d, first retained %d: %w", from.Partition, from.Sequence, first,
 			ErrRetentionPassed)
 	}
-	return &LogReader{log: l, next: from.Sequence}, nil
+	return &LogReader{
+		log:  l,
+		next: from.Sequence,
+	}, nil
 }
 
 type LogReader struct {
@@ -94,7 +97,10 @@ func (r *LogReader) take(limit int) []processing.Delivery {
 	}
 	var deliveries []processing.Delivery
 	for ; len(deliveries) < limit && r.next <= uint64(len(r.log.batches)); r.next++ {
-		position := processing.Position{Partition: r.log.partition, Sequence: r.next}
+		position := processing.Position{
+			Partition: r.log.partition,
+			Sequence:  r.next,
+		}
 		delivered := NewDeliveryAt(r.log.batches[r.next-1], position)
 		r.handedOut = append(r.handedOut, delivered)
 		deliveries = append(deliveries, delivered)

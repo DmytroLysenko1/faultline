@@ -54,7 +54,10 @@ func TestTheFakeStoreKeepsTheResumerContract(t *testing.T) {
 			Corrupt: func() (processing.DiscardTarget, error) {
 				store.StartStreamAt(fakeStreamStart)
 				store.FailLatest(errors.Join(processing.ErrCheckpointUnusable, errPointerUnreadable))
-				return processing.DiscardTarget{Partition: fakePartition, FirstSeq: fakeStreamStart}, nil
+				return processing.DiscardTarget{
+					Partition: fakePartition,
+					FirstSeq:  fakeStreamStart,
+				}, nil
 			},
 			BreakImage: func() error {
 				store.FailReads(errors.Join(processing.ErrCheckpointUnusable, errChunkMissing))

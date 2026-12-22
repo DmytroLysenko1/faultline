@@ -50,7 +50,10 @@ func formatted(token credential.IngestToken) []string {
 			fmt.Sprintf(verb, token),
 			fmt.Sprintf(verb, &token),
 			fmt.Sprintf(verb, token.Secret),
-			fmt.Sprintf(verb, holder{Token: token, Secret: token.Secret}),
+			fmt.Sprintf(verb, holder{
+				Token:  token,
+				Secret: token.Secret,
+			}),
 		)
 	}
 	return append(printed,
@@ -62,7 +65,10 @@ func formatted(token credential.IngestToken) []string {
 }
 
 func formattedHidden(token credential.IngestToken) []string {
-	hidden := hiddenHolder{token: token, secret: token.Secret}
+	hidden := hiddenHolder{
+		token:  token,
+		secret: token.Secret,
+	}
 	var printed []string
 	for _, verb := range verbs {
 		printed = append(printed,
@@ -75,13 +81,19 @@ func formattedHidden(token credential.IngestToken) []string {
 }
 
 func logged(token credential.IngestToken) []string {
-	hidden := hiddenHolder{token: token, secret: token.Secret}
+	hidden := hiddenHolder{
+		token:  token,
+		secret: token.Secret,
+	}
 	var text, structured bytes.Buffer
 	for _, logger := range []*slog.Logger{
 		slog.New(slog.NewTextHandler(&text, nil)),
 		slog.New(slog.NewJSONHandler(&structured, nil)),
 	} {
-		logger.Info("issued", "token", token, "secret", token.Secret, "holder", holder{Token: token, Secret: token.Secret})
+		logger.Info("issued", "token", token, "secret", token.Secret, "holder", holder{
+			Token:  token,
+			Secret: token.Secret,
+		})
 		logger.Info("issued", slog.Any("pointer", &token), slog.Any("hidden", hidden), slog.Any("hidden pointer", &hidden))
 	}
 	return []string{text.String(), structured.String()}
@@ -90,7 +102,13 @@ func logged(token credential.IngestToken) []string {
 func marshaled(t *testing.T, token credential.IngestToken) []string {
 	t.Helper()
 	var encoded []string
-	for _, value := range []any{holder{Token: token, Secret: token.Secret}, hiddenHolder{token: token, secret: token.Secret}} {
+	for _, value := range []any{holder{
+		Token:  token,
+		Secret: token.Secret,
+	}, hiddenHolder{
+		token:  token,
+		secret: token.Secret,
+	}} {
 		text, err := json.Marshal(value)
 		if err != nil {
 			t.Fatalf("json.Marshal: %v", err)
@@ -119,7 +137,10 @@ func TestTheSecretPrintsRedactedEverywhere(t *testing.T) {
 func TestASecretInAnUnexportedFieldStaysHidden(t *testing.T) {
 	token, _ := generated(t, sequentialID(), markerSecret(), testTenant)
 	outputs := append(formattedHidden(token), marshaled(t, token)[1],
-		fmt.Errorf("holder %+v: %w", hiddenHolder{token: token, secret: token.Secret}, errWrapped).Error(),
+		fmt.Errorf("holder %+v: %w", hiddenHolder{
+			token:  token,
+			secret: token.Secret,
+		}, errWrapped).Error(),
 	)
 	outputs = append(outputs, logged(token)...)
 

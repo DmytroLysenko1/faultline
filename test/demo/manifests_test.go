@@ -333,7 +333,6 @@ func hardeningOf(spec *podSpec, env manifesttest.Env) hardening {
 func TestSkeletonDeploymentIsHardenedAndFitsTheMemoryBudget(t *testing.T) {
 	rendered := renderSkeleton(t)
 	spec := rendered.pod(t, roleName)
-	noEscalation := false
 	want := hardening{
 		NoServiceAccountToken: true,
 		PullsLocalImageOnly:   true,
@@ -351,7 +350,7 @@ func TestSkeletonDeploymentIsHardenedAndFitsTheMemoryBudget(t *testing.T) {
 			},
 		},
 		Container: containerContext{
-			AllowPrivilegeEscalation: &noEscalation,
+			AllowPrivilegeEscalation: new(false),
 			ReadOnlyRootFilesystem:   true,
 			Capabilities: struct {
 				Drop []string `yaml:"drop"`
@@ -612,8 +611,6 @@ func credsWiringOf(spec *podSpec, env manifesttest.Env) credsWiring {
 
 func TestSkeletonRolesAndTheProvisionJobEachReadTheirOwnCredsAndOneTopology(t *testing.T) {
 	rendered := renderSkeleton(t)
-	role := rendered.pod(t, roleName)
-	job := provisionPod(t)
 	topology := []string{topologyName}
 	tests := []struct {
 		name string
@@ -622,7 +619,7 @@ func TestSkeletonRolesAndTheProvisionJobEachReadTheirOwnCredsAndOneTopology(t *t
 	}{
 		{
 			name: "the all role reads the all creds",
-			spec: &role,
+			spec: new(rendered.pod(t, roleName)),
 			want: credsWiring{
 				Secret:      "faultline-creds",
 				SecretMode:  ownerReadOnly,
@@ -640,7 +637,7 @@ func TestSkeletonRolesAndTheProvisionJobEachReadTheirOwnCredsAndOneTopology(t *t
 		},
 		{
 			name: "the provision Job reads the provisioner creds and the topology of the roles",
-			spec: &job,
+			spec: new(provisionPod(t)),
 			want: credsWiring{
 				Secret:      "faultline-provisioner-creds",
 				SecretMode:  ownerReadOnly,

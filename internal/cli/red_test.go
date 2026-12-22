@@ -39,7 +39,14 @@ func summarized(t *testing.T, args panes) summaryLabels {
 	t.Helper()
 	cart := service{Namespace: demoNamespace, Name: "cart"}
 	frontend := service{Namespace: demoNamespace, Name: "frontend"}
-	built := graphOf([]namedNode{{service: frontend}, {service: cart}}, []call{{source: 0, target: 1, calls: 7, failed: 1}})
+	built := graphOf([]namedNode{{
+		service: frontend,
+	}, {service: cart}}, []call{{
+		source: 0,
+		target: 1,
+		calls:  7,
+		failed: 1,
+	}})
 	built.Nodes[1].Final, built.Nodes[1].Live = args.Final, args.Live
 	built.Edges[0].Final, built.Edges[0].Live = args.Final, args.Live
 	parsed := parseDOT(t, rendered(t, cli.DOT, built))
@@ -261,9 +268,22 @@ func TestDOTLabelsShowRateErrorsAndP95OfTheSettledWindowOrElseTheLiveOne(t *test
 }
 
 func TestNodeAndEdgeEachShowTheirOwnWindows(t *testing.T) {
-	cart := service{Namespace: demoNamespace, Name: "cart"}
-	frontend := service{Namespace: demoNamespace, Name: "frontend"}
-	built := graphOf([]namedNode{{service: frontend}, {service: cart}}, []call{{source: 0, target: 1, calls: 7, failed: 1}})
+	cart := service{
+		Namespace: demoNamespace,
+		Name:      "cart",
+	}
+	frontend := service{
+		Namespace: demoNamespace,
+		Name:      "frontend",
+	}
+	built := graphOf([]namedNode{{
+		service: frontend,
+	}, {service: cart}}, []call{{
+		source: 0,
+		target: 1,
+		calls:  7,
+		failed: 1,
+	}})
 	built.Nodes[1].Final = pane(30, 3, 10*time.Second)
 	built.Edges[0].Live = pane(8, 0, 4*time.Second)
 	parsed := parseDOT(t, rendered(t, cli.DOT, built))

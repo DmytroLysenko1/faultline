@@ -18,9 +18,8 @@ import (
 )
 
 const (
-	instanceSuffix   = rightstest.InstanceSuffix
-	ingesterInstance = rights.IngesterName + instanceSuffix
-	linkSeparator    = rightstest.LinkSeparator
+	instanceSuffix = rightstest.InstanceSuffix
+	linkSeparator  = rightstest.LinkSeparator
 )
 
 func instanceOf(user string) string {

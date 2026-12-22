@@ -22,18 +22,27 @@ func routes(count int) []string {
 }
 
 func TestNewRulesRejectsInvalidRules(t *testing.T) {
-	cart := resource.ServiceRef{Name: "cart"}
+	cart := resource.ServiceRef{
+		Name: "cart",
+	}
 	single := func(route string) []operation.ServiceRoutes {
-		return []operation.ServiceRoutes{{Service: catalog, Routes: []string{"/ok", route}}}
+		return []operation.ServiceRoutes{{
+			Service: catalog,
+			Routes:  []string{"/ok", route},
+		}}
 	}
 	fullServices := make([]operation.ServiceRoutes, 0, operation.MaxRoutes/operation.MaxRoutesPerService)
 	for i := range cap(fullServices) {
 		fullServices = append(fullServices, operation.ServiceRoutes{
-			Service: resource.ServiceRef{Name: fmt.Sprintf("s%d", i)}, Routes: routes(operation.MaxRoutesPerService),
+			Service: resource.ServiceRef{
+				Name: fmt.Sprintf("s%d", i)},
+			Routes: routes(operation.MaxRoutesPerService),
 		})
 	}
 	oneMore := append(slices.Clone(fullServices), operation.ServiceRoutes{
-		Service: resource.ServiceRef{Name: "extra"}, Routes: routes(1),
+		Service: resource.ServiceRef{
+			Name: "extra",
+		}, Routes: routes(1),
 	})
 	tests := []struct {
 		name string

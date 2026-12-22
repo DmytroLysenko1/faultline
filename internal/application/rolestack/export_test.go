@@ -43,7 +43,6 @@ func FinalReports(t *testing.T, logs *logtest.Buffer) []map[string]any {
 
 const (
 	StageStarting     = stageStarting
-	StageServing      = stageServing
 	StageStopping     = stageStopping
 	LayerStats        = layerStats
 	ExitGrace         = exitGrace

@@ -20,9 +20,16 @@ func TestGrantsAdmitTable(t *testing.T) {
 	guess := parsed(t, token.ID, otherSecret())
 	foreign, foreignGrant := generated(t, []byte("mmmmmmmmmmmm"), otherSecret(), otherTenant)
 	foreignGuess := parsed(t, foreign.ID, markerSecret())
-	grants := credential.Grants{grant.ID: grant, foreignGrant.ID: foreignGrant}
-	zeroSecret := credential.IngestToken{ID: token.ID}
-	misfiled := credential.Grants{stranger.ID: grant}
+	grants := credential.Grants{
+		grant.ID:        grant,
+		foreignGrant.ID: foreignGrant,
+	}
+	zeroSecret := credential.IngestToken{
+		ID: token.ID,
+	}
+	misfiled := credential.Grants{
+		stranger.ID: grant,
+	}
 	type args struct {
 		grants credential.Grants
 		token  credential.IngestToken
@@ -33,15 +40,41 @@ func TestGrantsAdmitTable(t *testing.T) {
 		want    credential.Grant
 		wantErr error
 	}{
-		{name: "own token", args: args{grants: grants, token: token}, want: grant},
-		{name: "unknown id, known secret", args: args{grants: grants, token: stranger}, wantErr: credential.ErrUnknownGrant},
-		{name: "empty directory", args: args{grants: credential.Grants{}, token: token}, wantErr: credential.ErrUnknownGrant},
-		{name: "nil directory", args: args{token: token}, wantErr: credential.ErrUnknownGrant},
-		{name: "filed under another id", args: args{grants: misfiled, token: stranger}, wantErr: credential.ErrUnknownGrant},
-		{name: "wrong secret", args: args{grants: grants, token: guess}, wantErr: credential.ErrDigestMismatch},
-		{name: "another tenant", args: args{grants: grants, token: foreign}, wantErr: credential.ErrForeignTenant},
-		{name: "foreign wrong secret", args: args{grants: grants, token: foreignGuess}, wantErr: credential.ErrDigestMismatch},
-		{name: "zero secret", args: args{grants: grants, token: zeroSecret}, wantErr: credential.ErrDigestMismatch},
+		{name: "own token", args: args{
+			grants: grants,
+			token:  token,
+		}, want: grant},
+		{name: "unknown id, known secret", args: args{
+			grants: grants,
+			token:  stranger,
+		}, wantErr: credential.ErrUnknownGrant},
+		{name: "empty directory", args: args{
+			grants: credential.Grants{},
+			token:  token,
+		}, wantErr: credential.ErrUnknownGrant},
+		{name: "nil directory", args: args{
+			token: token,
+		}, wantErr: credential.ErrUnknownGrant},
+		{name: "filed under another id", args: args{
+			grants: misfiled,
+			token:  stranger,
+		}, wantErr: credential.ErrUnknownGrant},
+		{name: "wrong secret", args: args{
+			grants: grants,
+			token:  guess,
+		}, wantErr: credential.ErrDigestMismatch},
+		{name: "another tenant", args: args{
+			grants: grants,
+			token:  foreign,
+		}, wantErr: credential.ErrForeignTenant},
+		{name: "foreign wrong secret", args: args{
+			grants: grants,
+			token:  foreignGuess,
+		}, wantErr: credential.ErrDigestMismatch},
+		{name: "zero secret", args: args{
+			grants: grants,
+			token:  zeroSecret,
+		}, wantErr: credential.ErrDigestMismatch},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -58,8 +91,13 @@ func TestGrantsAdmitTable(t *testing.T) {
 
 func TestAGuessLearnsNeitherTenantNorGrant(t *testing.T) {
 	token, grant := generated(t, sequentialID(), markerSecret(), testTenant)
-	grants := credential.Grants{grant.ID: grant}
-	unknown := credential.IngestToken{ID: "zzzzzzzzzzzz", Secret: token.Secret}
+	grants := credential.Grants{
+		grant.ID: grant,
+	}
+	unknown := credential.IngestToken{
+		ID:     "zzzzzzzzzzzz",
+		Secret: token.Secret,
+	}
 	wrong := parsed(t, token.ID, otherSecret())
 
 	for _, guess := range []credential.IngestToken{unknown, wrong} {
@@ -95,11 +133,28 @@ func TestNewGrantRefusesAnInvalidGrant(t *testing.T) {
 		want    credential.Grant
 		wantErr error
 	}{
-		{name: "valid", args: args{id: valid.ID, tenant: testTenant, digest: valid.Digest}, want: valid},
-		{name: "malformed id", args: args{id: "ABCDEFGHIJKL", tenant: testTenant, digest: valid.Digest}, wantErr: invalid},
-		{name: "empty id", args: args{tenant: testTenant, digest: valid.Digest}, wantErr: invalid},
-		{name: "no tenant", args: args{id: valid.ID, digest: valid.Digest}, wantErr: invalid},
-		{name: "zero digest", args: args{id: valid.ID, tenant: testTenant}, wantErr: invalid},
+		{name: "valid", args: args{
+			id:     valid.ID,
+			tenant: testTenant,
+			digest: valid.Digest,
+		}, want: valid},
+		{name: "malformed id", args: args{
+			id:     "ABCDEFGHIJKL",
+			tenant: testTenant,
+			digest: valid.Digest,
+		}, wantErr: invalid},
+		{name: "empty id", args: args{
+			tenant: testTenant,
+			digest: valid.Digest,
+		}, wantErr: invalid},
+		{name: "no tenant", args: args{
+			id:     valid.ID,
+			digest: valid.Digest,
+		}, wantErr: invalid},
+		{name: "zero digest", args: args{
+			id:     valid.ID,
+			tenant: testTenant,
+		}, wantErr: invalid},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -116,7 +171,12 @@ func TestNewGrantRefusesAnInvalidGrant(t *testing.T) {
 
 func TestAnEmptySecretMatchesNoDigest(t *testing.T) {
 	token, grant := generated(t, sequentialID(), markerSecret(), testTenant)
-	withoutDigest := credential.Grants{token.ID: {ID: token.ID, Tenant: testTenant}}
+	withoutDigest := credential.Grants{
+		token.ID: {
+			ID:     token.ID,
+			Tenant: testTenant,
+		},
+	}
 	type args struct {
 		grants credential.Grants
 		token  credential.IngestToken
@@ -127,15 +187,29 @@ func TestAnEmptySecretMatchesNoDigest(t *testing.T) {
 		want    credential.Grant
 		wantErr error
 	}{
-		{name: "grant without a digest", args: args{grants: withoutDigest, token: token}, wantErr: credential.ErrUnknownGrant},
+		{name: "grant without a digest", args: args{
+			grants: withoutDigest,
+			token:  token,
+		}, wantErr: credential.ErrUnknownGrant},
 		{
-			name:    "token without a secret, grant without a digest",
-			args:    args{grants: withoutDigest, token: credential.IngestToken{ID: token.ID}},
+			name: "token without a secret, grant without a digest",
+			args: args{
+				grants: withoutDigest,
+				token: credential.IngestToken{
+					ID: token.ID,
+				},
+			},
 			wantErr: credential.ErrUnknownGrant,
 		},
 		{
-			name:    "token without a secret",
-			args:    args{grants: credential.Grants{grant.ID: grant}, token: credential.IngestToken{ID: token.ID}},
+			name: "token without a secret",
+			args: args{
+				grants: credential.Grants{
+					grant.ID: grant,
+				}, token: credential.IngestToken{
+					ID: token.ID,
+				},
+			},
 			wantErr: credential.ErrDigestMismatch,
 		},
 	}
@@ -150,7 +224,9 @@ func TestAnEmptySecretMatchesNoDigest(t *testing.T) {
 			}
 		})
 	}
-	empty, other := credential.IngestToken{}.Digest(), credential.IngestToken{ID: token.ID}.Digest()
+	empty, other := credential.IngestToken{}.Digest(), credential.IngestToken{
+		ID: token.ID,
+	}.Digest()
 	if empty.Equal(other) || empty.Equal(grant.Digest) {
 		t.Errorf("the digest of an empty secret matches a digest")
 	}
@@ -168,10 +244,20 @@ func TestParseDigestAcceptsOnlyAFullNonZeroDigest(t *testing.T) {
 		want    credential.Digest
 		wantErr error
 	}{
-		{name: "the stored form", args: args{text: text}, want: grant.Digest},
-		{name: "not hex", args: args{text: strings.Repeat("z", len(text))}, wantErr: credential.ErrInvalidGrant},
-		{name: "short", args: args{text: text[2:]}, wantErr: credential.ErrInvalidGrant},
-		{name: "zero", args: args{text: strings.Repeat("0", len(text))}, wantErr: credential.ErrInvalidGrant},
+		{name: "the stored form", args: args{
+			text: text,
+		}, want: grant.Digest},
+		{name: "not hex", args: args{
+			text: strings.Repeat("z", len(text))},
+			wantErr: credential.ErrInvalidGrant,
+		},
+		{name: "short", args: args{
+			text: text[2:],
+		}, wantErr: credential.ErrInvalidGrant},
+		{name: "zero", args: args{
+			text: strings.Repeat("0", len(text))},
+			wantErr: credential.ErrInvalidGrant,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

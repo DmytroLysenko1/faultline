@@ -48,8 +48,12 @@ func markerSecret() []byte {
 func byText() cmp.Options {
 	return cmp.Options{
 		cmp.Comparer(func(left, right credential.Secret) bool {
-			revealed := credential.Reveal(credential.IngestToken{Secret: left})
-			return revealed == credential.Reveal(credential.IngestToken{Secret: right})
+			revealed := credential.Reveal(credential.IngestToken{
+				Secret: left,
+			})
+			return revealed == credential.Reveal(credential.IngestToken{
+				Secret: right,
+			})
 		}),
 		cmp.Comparer(func(left, right credential.Digest) bool {
 			return digestText(left) == digestText(right)
@@ -114,25 +118,63 @@ func TestParseAcceptsOnlyTheExactFormat(t *testing.T) {
 		want    credential.IngestToken
 		wantErr error
 	}{
-		{name: "canonical", args: args{raw: validZeroToken}, want: zeroToken},
-		{name: "empty", args: args{raw: ""}, wantErr: malformed},
-		{name: "one short", args: args{raw: validZeroToken[1:]}, wantErr: malformed},
-		{name: "one long", args: args{raw: validZeroToken + "A"}, wantErr: malformed},
-		{name: "foreign prefix", args: args{raw: validWith(0, "flu_")}, wantErr: malformed},
-		{name: "upper prefix", args: args{raw: validWith(0, "FLT_")}, wantErr: malformed},
-		{name: "dash separator", args: args{raw: validWith(secretStart-1, "-")}, wantErr: malformed},
-		{name: "upper id", args: args{raw: validWith(idStart, "A")}, wantErr: malformed},
-		{name: "digit 0 in id", args: args{raw: validWith(idStart, "0")}, wantErr: malformed},
-		{name: "digit 8 in id", args: args{raw: validWith(idStart, "8")}, wantErr: malformed},
-		{name: "underscore in id", args: args{raw: validWith(idStart, "_")}, wantErr: malformed},
-		{name: "standard alphabet plus", args: args{raw: validWith(secretStart, "+")}, wantErr: malformed},
-		{name: "standard alphabet slash", args: args{raw: validWith(secretStart, "/")}, wantErr: malformed},
-		{name: "padding", args: args{raw: validWith(last, "=")}, wantErr: malformed},
-		{name: "trailing bits", args: args{raw: validWith(last, "B")}, wantErr: malformed},
-		{name: "newline in secret", args: args{raw: validWith(secretStart, "\n")}, wantErr: malformed},
-		{name: "carriage return in secret", args: args{raw: validWith(secretStart, "\r")}, wantErr: malformed},
-		{name: "space", args: args{raw: validWith(secretStart, " ")}, wantErr: malformed},
-		{name: "non ascii id", args: args{raw: validWith(idStart, "é")}, wantErr: malformed},
+		{name: "canonical", args: args{
+			raw: validZeroToken,
+		}, want: zeroToken},
+		{name: "empty", args: args{
+			raw: "",
+		}, wantErr: malformed},
+		{name: "one short", args: args{
+			raw: validZeroToken[1:],
+		}, wantErr: malformed},
+		{name: "one long", args: args{
+			raw: validZeroToken + "A",
+		}, wantErr: malformed},
+		{name: "foreign prefix", args: args{
+			raw: validWith(0, "flu_"),
+		}, wantErr: malformed},
+		{name: "upper prefix", args: args{
+			raw: validWith(0, "FLT_"),
+		}, wantErr: malformed},
+		{name: "dash separator", args: args{
+			raw: validWith(secretStart-1, "-"),
+		}, wantErr: malformed},
+		{name: "upper id", args: args{
+			raw: validWith(idStart, "A"),
+		}, wantErr: malformed},
+		{name: "digit 0 in id", args: args{
+			raw: validWith(idStart, "0"),
+		}, wantErr: malformed},
+		{name: "digit 8 in id", args: args{
+			raw: validWith(idStart, "8"),
+		}, wantErr: malformed},
+		{name: "underscore in id", args: args{
+			raw: validWith(idStart, "_"),
+		}, wantErr: malformed},
+		{name: "standard alphabet plus", args: args{
+			raw: validWith(secretStart, "+"),
+		}, wantErr: malformed},
+		{name: "standard alphabet slash", args: args{
+			raw: validWith(secretStart, "/"),
+		}, wantErr: malformed},
+		{name: "padding", args: args{
+			raw: validWith(last, "="),
+		}, wantErr: malformed},
+		{name: "trailing bits", args: args{
+			raw: validWith(last, "B"),
+		}, wantErr: malformed},
+		{name: "newline in secret", args: args{
+			raw: validWith(secretStart, "\n"),
+		}, wantErr: malformed},
+		{name: "carriage return in secret", args: args{
+			raw: validWith(secretStart, "\r"),
+		}, wantErr: malformed},
+		{name: "space", args: args{
+			raw: validWith(secretStart, " "),
+		}, wantErr: malformed},
+		{name: "non ascii id", args: args{
+			raw: validWith(idStart, "é"),
+		}, wantErr: malformed},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -173,13 +215,27 @@ func TestParseIDAcceptsOnlyTwelveBase32Symbols(t *testing.T) {
 		want    credential.ID
 		wantErr error
 	}{
-		{name: "every letter and digit", args: args{raw: "az234567mnop"}, want: "az234567mnop"},
-		{name: "short", args: args{raw: firstIDText[1:]}, wantErr: credential.ErrMalformed},
-		{name: "long", args: args{raw: firstIDText + "a"}, wantErr: credential.ErrMalformed},
-		{name: "digit 1", args: args{raw: "1bcdefghijkl"}, wantErr: credential.ErrMalformed},
-		{name: "digit 9", args: args{raw: "abcdefghijk9"}, wantErr: credential.ErrMalformed},
-		{name: "upper", args: args{raw: "abcdefGhijkl"}, wantErr: credential.ErrMalformed},
-		{name: "whole token", args: args{raw: validZeroToken}, wantErr: credential.ErrMalformed},
+		{name: "every letter and digit", args: args{
+			raw: "az234567mnop",
+		}, want: "az234567mnop"},
+		{name: "short", args: args{
+			raw: firstIDText[1:],
+		}, wantErr: credential.ErrMalformed},
+		{name: "long", args: args{
+			raw: firstIDText + "a",
+		}, wantErr: credential.ErrMalformed},
+		{name: "digit 1", args: args{
+			raw: "1bcdefghijkl",
+		}, wantErr: credential.ErrMalformed},
+		{name: "digit 9", args: args{
+			raw: "abcdefghijk9",
+		}, wantErr: credential.ErrMalformed},
+		{name: "upper", args: args{
+			raw: "abcdefGhijkl",
+		}, wantErr: credential.ErrMalformed},
+		{name: "whole token", args: args{
+			raw: validZeroToken,
+		}, wantErr: credential.ErrMalformed},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

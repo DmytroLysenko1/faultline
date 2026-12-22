@@ -33,25 +33,42 @@ func TestCandidateIsTheLatestEndNotLaterThanTheReceiveTime(t *testing.T) {
 		Args func(t *testing.T) batch.Batch
 		Want want
 	}{
-		{Name: "heartbeat is its receive time", Args: func(*testing.T) batch.Batch { return batch.Heartbeat(receivedAt) },
-			Want: want{Candidate: receivedAt, Known: true}},
+		{Name: "heartbeat is its receive time", Args: func(*testing.T) batch.Batch {
+			return batch.Heartbeat(receivedAt)
+		},
+			Want: want{
+				Candidate: receivedAt,
+				Known:     true,
+			}},
 		{Name: "latest end of timed spans", Args: func(t *testing.T) batch.Batch {
 			return mustBatch(t, receivedAt, spanEndingAt(t, 1, 50*time.Second), spanEndingAt(t, 2, 80*time.Second))
-		}, Want: want{Candidate: time.Unix(80, 0), Known: true}},
+		}, Want: want{
+			Candidate: time.Unix(80, 0),
+			Known:     true,
+		}},
 		{Name: "end after the receive time is capped", Args: func(t *testing.T) batch.Batch {
 			return mustBatch(t, receivedAt, spanEndingAt(t, 1, 300*time.Second))
-		}, Want: want{Candidate: receivedAt, Known: true}},
+		}, Want: want{
+			Candidate: receivedAt,
+			Known:     true,
+		}},
 		{Name: "untimed spans give no candidate", Args: func(t *testing.T) batch.Batch {
 			return mustBatch(t, receivedAt, spanEndingAt(t, 1, 0))
 		}, Want: want{}},
 		{Name: "untimed spans do not lower the latest end", Args: func(t *testing.T) batch.Batch {
 			return mustBatch(t, receivedAt, spanEndingAt(t, 1, 0), spanEndingAt(t, 2, 70*time.Second))
-		}, Want: want{Candidate: time.Unix(70, 0), Known: true}},
+		}, Want: want{
+			Candidate: time.Unix(70, 0),
+			Known:     true,
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
 			candidate, known := tt.Args(t).Candidate()
-			if diff := cmp.Diff(tt.Want, want{Candidate: candidate, Known: known}); diff != "" {
+			if diff := cmp.Diff(tt.Want, want{
+				Candidate: candidate,
+				Known:     known,
+			}); diff != "" {
 				t.Errorf("candidate mismatch (-want +got):\n%s", diff)
 			}
 		})
@@ -75,9 +92,14 @@ func TestHeartbeatIsABatchWithoutSpans(t *testing.T) {
 		PulseIsHeartbeat, DataIsHeartbeat bool
 		PulseSpans, PulseFootprint        int64
 	}
-	want := observed{PulseIsHeartbeat: true}
-	got := observed{PulseIsHeartbeat: pulse.Heartbeat, DataIsHeartbeat: data.Heartbeat,
-		PulseSpans: int64(len(pulse.Spans)), PulseFootprint: pulse.Footprint()}
+	want := observed{
+		PulseIsHeartbeat: true,
+	}
+	got := observed{
+		PulseIsHeartbeat: pulse.Heartbeat,
+		DataIsHeartbeat:  data.Heartbeat,
+		PulseSpans:       int64(len(pulse.Spans)), PulseFootprint: pulse.Footprint(),
+	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("heartbeat mismatch (-want +got):\n%s", diff)
 	}
@@ -88,7 +110,10 @@ func TestFootprintCountsEachDistinctOperationNameOnce(t *testing.T) {
 		return telemetrytest.MustSpan(t, telemetrytest.ValidResource(), new(telemetrytest.FieldsWith(func(f *span.Fields) {
 			f.SpanID = ids.SpanID{id}
 			if name != "" {
-				f.Operation = operation.Operation{Protocol: operation.ProtocolHTTP, Name: name}
+				f.Operation = operation.Operation{
+					Protocol: operation.ProtocolHTTP,
+					Name:     name,
+				}
 			}
 		})))
 	}

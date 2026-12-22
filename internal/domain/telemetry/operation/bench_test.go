@@ -30,7 +30,10 @@ func BenchmarkNormalize(b *testing.B) {
 func BenchmarkRouteRulesWorst(b *testing.B) {
 	rules, _ := combinationRules(b, 6)
 	normalizer := operation.NewNormalizer(rules)
-	facts := operation.Facts{HTTPMethod: "GET", Path: strings.Repeat("/x", operation.MaxPathSegments-1) + "/y"}
+	facts := operation.Facts{
+		HTTPMethod: "GET",
+		Path:       strings.Repeat("/x", operation.MaxPathSegments-1) + "/y",
+	}
 	b.ReportAllocs()
 	for b.Loop() {
 		normalizer.Normalize(catalog, &facts)

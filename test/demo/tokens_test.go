@@ -155,7 +155,6 @@ func TestTheTokensPodIsHardenedIdleAndShortLived(t *testing.T) {
 	if err := yaml.Unmarshal([]byte(shell.readState(t, tokensPodSpec)), &pod); err != nil {
 		t.Fatalf("decode the tokens pod: %v", err)
 	}
-	noEscalation := false
 	want := tokensPodShape{
 		RestartPolicy:         "Never",
 		ActiveDeadlineSeconds: 300,
@@ -178,7 +177,7 @@ func TestTheTokensPodIsHardenedIdleAndShortLived(t *testing.T) {
 				},
 			},
 			Container: containerContext{
-				AllowPrivilegeEscalation: &noEscalation,
+				AllowPrivilegeEscalation: new(false),
 				ReadOnlyRootFilesystem:   true,
 				Capabilities: struct {
 					Drop []string `yaml:"drop"`

@@ -59,12 +59,10 @@ func TestAFailedStageReportsTheHintItCarries(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			logs := &logtest.Buffer{}
-			outcome := rolestack.Classify(nil, &rolestack.Observed{
+			rolestack.Report(t.Context(), logtest.Logger(logs), new(rolestack.Classify(nil, &rolestack.Observed{
 				Err:   tt.args,
 				Stage: "starting",
-			})
-
-			rolestack.Report(t.Context(), logtest.Logger(logs), &outcome)
+			})))
 
 			got := logtest.Picked(logs.Records(t), "level", "msg", "stage", "error", "hint")
 			if diff := cmp.Diff(tt.want, got); diff != "" {

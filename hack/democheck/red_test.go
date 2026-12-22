@@ -502,8 +502,7 @@ func TestDemoCheckWithREDChecksFinalsAndTheStepTwoAccounting(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
-			given := tt.Args(t)
-			got, stderr := runFixture(t, &given)
+			got, stderr := runFixture(t, new(tt.Args(t)))
 			if diff := cmp.Diff(tt.Want, got); diff != "" {
 				t.Errorf("democheck (-want +got):\n%s\nstderr: %s", diff, stderr)
 			}

@@ -11,10 +11,16 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 )
 
-var catalog = resource.ServiceRef{Namespace: "shop", Name: "catalog"}
+var catalog = resource.ServiceRef{
+	Namespace: "shop",
+	Name:      "catalog",
+}
 
 func httpOp(name string) operation.Operation {
-	return operation.Operation{Protocol: operation.ProtocolHTTP, Name: name}
+	return operation.Operation{
+		Protocol: operation.ProtocolHTTP,
+		Name:     name,
+	}
 }
 
 func cut(name string) string {
@@ -189,7 +195,10 @@ func TestNormalizeCanonicalizesTheHTTPMethod(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := normalize(t, nil, &operation.Facts{HTTPMethod: tt.args, Path: "/"})
+			got := normalize(t, nil, &operation.Facts{
+				HTTPMethod: tt.args,
+				Path:       "/",
+			})
 			if diff := cmp.Diff(httpOp(tt.want), got); diff != "" {
 				t.Errorf("operation mismatch (-want +got):\n%s", diff)
 			}
@@ -198,17 +207,24 @@ func TestNormalizeCanonicalizesTheHTTPMethod(t *testing.T) {
 }
 
 func TestReservedOverflowNameIsUnreachable(t *testing.T) {
-	got := normalize(t, nil, &operation.Facts{RPCMethod: operation.OverflowName})
-	want := operation.Operation{Protocol: operation.ProtocolRPC, Name: "/" + operation.OverflowName}
+	got := normalize(t, nil, &operation.Facts{
+		RPCMethod: operation.OverflowName,
+	})
+	want := operation.Operation{
+		Protocol: operation.ProtocolRPC,
+		Name:     "/" + operation.OverflowName,
+	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("operation mismatch (-want +got):\n%s", diff)
 	}
 }
 
 func TestServiceRulesOverrideTheTemplate(t *testing.T) {
-	rules, err := operation.NewRules([]operation.ServiceRoutes{{Service: catalog, Routes: []string{
-		"/products/{sku}/reviews", "/products/{sku}/{tab}/more", "/products/top/{tab}/more", "/v1/{tenant}/items/{item}",
-	}}})
+	rules, err := operation.NewRules([]operation.ServiceRoutes{{
+		Service: catalog,
+		Routes: []string{
+			"/products/{sku}/reviews", "/products/{sku}/{tab}/more", "/products/top/{tab}/more", "/v1/{tenant}/items/{item}",
+		}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,14 +243,23 @@ func TestServiceRulesOverrideTheTemplate(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := normalize(t, rules, &operation.Facts{HTTPMethod: "GET", Path: tt.args})
+			got := normalize(t, rules, &operation.Facts{
+				HTTPMethod: "GET",
+				Path:       tt.args,
+			})
 			if diff := cmp.Diff(httpOp(tt.want), got); diff != "" {
 				t.Errorf("operation mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}
-	other := resource.ServiceRef{Namespace: "shop", Name: "cart"}
-	got := operation.NewNormalizer(rules).Normalize(other, &operation.Facts{HTTPMethod: "GET", Path: "/products/x/reviews"})
+	other := resource.ServiceRef{
+		Namespace: "shop",
+		Name:      "cart",
+	}
+	got := operation.NewNormalizer(rules).Normalize(other, &operation.Facts{
+		HTTPMethod: "GET",
+		Path:       "/products/x/reviews",
+	})
 	if diff := cmp.Diff(httpOp("GET /products/x/reviews"), got); diff != "" {
 		t.Errorf("rules of catalog applied to cart (-want +got):\n%s", diff)
 	}

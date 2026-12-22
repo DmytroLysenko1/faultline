@@ -13,12 +13,20 @@ func TestMaxFootprintBoundsTheSpansAboveTheirWeight(t *testing.T) {
 	}{
 		{
 			Name: "spans lighter on the wire than in the journal add their difference",
-			Args: args{maxDecoded: 1000, maxSpans: 10, minSpanWeight: 200},
+			Args: args{
+				maxDecoded:    1000,
+				maxSpans:      10,
+				minSpanWeight: 200,
+			},
 			Want: 1560,
 		},
 		{
 			Name: "spans heavier on the wire add nothing",
-			Args: args{maxDecoded: 1000, maxSpans: 10, minSpanWeight: 512},
+			Args: args{
+				maxDecoded:    1000,
+				maxSpans:      10,
+				minSpanWeight: 512,
+			},
 			Want: 1000,
 		},
 	}

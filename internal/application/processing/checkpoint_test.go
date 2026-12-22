@@ -95,9 +95,17 @@ func newProcessor(t *testing.T, args *processorArgs) *processor {
 		Step: receiveStep,
 	}
 	reader.Clock, reader.PerReceive = clock, args.perReceive
-	built := &processor{reader: reader, publisher: &lastPublisher{}, clock: clock}
+	built := &processor{
+		reader:    reader,
+		publisher: &lastPublisher{},
+		clock:     clock,
+	}
 	built.pipeline, err = processing.NewPipeline(reader, args.builder, built.publisher, args.store, clock,
-		processing.Cadence{FirePeriod: neverFire, MaxHeldBytes: publishEach, CheckpointInterval: args.interval})
+		processing.Cadence{
+			FirePeriod:         neverFire,
+			MaxHeldBytes:       publishEach,
+			CheckpointInterval: args.interval,
+		})
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -111,7 +119,12 @@ func stepping(t *testing.T, size int, interval time.Duration) (*processor, *proc
 	log := processingtest.NewRetainedLog(partition, steadyJournal(t, size)[:size])
 	store := processingtest.NewCheckpointStore(t, log)
 	return newProcessor(t, &processorArgs{
-		log: log, from: 1, builder: processingtest.NewBuilder(t), store: store, interval: interval, perReceive: 1,
+		log:        log,
+		from:       1,
+		builder:    processingtest.NewBuilder(t),
+		store:      store,
+		interval:   interval,
+		perReceive: 1,
 	}), store, log
 }
 
@@ -148,7 +161,12 @@ func TestACheckpointCoversExactlyWhatWasPublished(t *testing.T) {
 	log := processingtest.NewRetainedLog(partition, steadyJournal(t, tenBatches))
 	store := processingtest.NewCheckpointStore(t, log)
 	p := newProcessor(t, &processorArgs{
-		log: log, from: 1, builder: processingtest.NewBuilder(t), store: store, interval: 2 * receiveStep, perReceive: 2,
+		log:        log,
+		from:       1,
+		builder:    processingtest.NewBuilder(t),
+		store:      store,
+		interval:   2 * receiveStep,
+		perReceive: 2,
 	})
 	var problems []string
 	store.OnBegin(func(meta *processing.CheckpointMeta) {
@@ -166,7 +184,10 @@ func TestACheckpointCoversExactlyWhatWasPublished(t *testing.T) {
 func coverageProblems(p *processor, log *processingtest.RetainedLog, meta *processing.CheckpointMeta) []string {
 	handedOut := p.reader.HandedOut()
 	var problems []string
-	if want := uint64(len(handedOut)); meta.Position != (processing.Position{Partition: partition, Sequence: want}) {
+	if want := uint64(len(handedOut)); meta.Position != (processing.Position{
+		Partition: partition,
+		Sequence:  want,
+	}) {
 		problems = append(problems, fmt.Sprintf("position %+v, but %d batches were applied", meta.Position, want))
 	}
 	if last := handedOut[len(handedOut)-1].Batch().ReceivedAt; !meta.ReceivedAt.Equal(last) {
@@ -198,7 +219,10 @@ func TestCheckpointsFollowTheInterval(t *testing.T) {
 			lastPeriodic+1)
 	}
 	want := processing.CheckpointStats{
-		Spooled: 4, SpooledThrough: processing.Position{Partition: partition, Sequence: tenBatches},
+		Spooled: 4, SpooledThrough: processing.Position{
+			Partition: partition,
+			Sequence:  tenBatches,
+		},
 	}
 	if diff := gocmp.Diff(want, p.pipeline.CheckpointStats(), cmpopts.EquateErrors()); diff != "" {
 		t.Errorf("stats (-want +got):\n%s", diff)
@@ -217,7 +241,10 @@ func TestCheckpointIsSkippedWhileThePreviousUploads(t *testing.T) {
 
 	assertCommitted(t, store, []uint64{6, 9, tenBatches})
 	want := processing.CheckpointStats{
-		Spooled: 3, Skipped: 1, SpooledThrough: processing.Position{Partition: partition, Sequence: tenBatches},
+		Spooled: 3, Skipped: 1, SpooledThrough: processing.Position{
+			Partition: partition,
+			Sequence:  tenBatches,
+		},
 	}
 	if diff := gocmp.Diff(want, p.pipeline.CheckpointStats(), cmpopts.EquateErrors()); diff != "" {
 		t.Errorf("stats (-want +got):\n%s", diff)
@@ -254,15 +281,24 @@ func TestAFailedCheckpointIsCountedAndProcessingContinues(t *testing.T) {
 					store.FailBegin(failIf(once, errStoreOffline))
 				})
 			},
-			want: want{err: errStoreOffline},
+			want: want{
+				err: errStoreOffline,
+			},
 		},
 		{
 			name: "write fails",
 			args: func(store *processingtest.CheckpointStore, once *failOnce) {
-				store.OnBegin(func(*processing.CheckpointMeta) { once.attempts++ })
-				store.OnWrite(func() error { return failIf(once, errSpoolFull) })
+				store.OnBegin(func(*processing.CheckpointMeta) {
+					once.attempts++
+				})
+				store.OnWrite(func() error {
+					return failIf(once, errSpoolFull)
+				})
 			},
-			want: want{aborted: 1, err: errSpoolFull},
+			want: want{
+				aborted: 1,
+				err:     errSpoolFull,
+			},
 		},
 		{
 			name: "close fails",
@@ -272,7 +308,9 @@ func TestAFailedCheckpointIsCountedAndProcessingContinues(t *testing.T) {
 					store.FailClose(failIf(once, errUploadLost))
 				})
 			},
-			want: want{err: errUploadLost},
+			want: want{
+				err: errUploadLost,
+			},
 		},
 	}
 	for _, tt := range tests {
@@ -400,7 +438,11 @@ func TestNewPipelineRefusesACheckpointCadenceItCannotKeep(t *testing.T) {
 			if tt.store != nil {
 				sink = tt.store
 			}
-			cadence := processing.Cadence{FirePeriod: time.Second, MaxHeldBytes: 1, CheckpointInterval: tt.args}
+			cadence := processing.Cadence{
+				FirePeriod:         time.Second,
+				MaxHeldBytes:       1,
+				CheckpointInterval: tt.args,
+			}
 
 			_, err := processing.NewPipeline(&scriptedFeed{}, processingtest.NewBuilder(t), &lastPublisher{}, sink,
 				clocktest.NewManual(time.Time{}), cadence)
@@ -575,8 +617,14 @@ type abortCounter struct {
 	aborted int
 }
 
-func (*abortCounter) Write(data []byte) (int, error) { return len(data), nil }
-func (*abortCounter) Close() error                   { return nil }
+func (*abortCounter) Write(data []byte) (int, error) {
+	return len(data), nil
+}
+
+func (*abortCounter) Close() error {
+	return nil
+}
+
 func (a *abortCounter) Abort() error {
 	a.aborted++
 	return nil
@@ -605,14 +653,23 @@ func TestAStoreThatBreaksTheBeginContractLeavesNoSpoolAndFails(t *testing.T) {
 		wantAborted int
 		wantErr     error
 	}{
-		{name: "a writer with an error", args: &straySink{writer: &abortCounter{}, err: errStoreOffline},
+		{name: "a writer with an error", args: &straySink{
+			writer: &abortCounter{},
+			err:    errStoreOffline,
+		},
 			wantAborted: 1, wantErr: errStoreOffline},
-		{name: "no writer and no error", args: &straySink{writer: &abortCounter{}, nothing: true}},
+		{name: "no writer and no error", args: &straySink{
+			writer:  &abortCounter{},
+			nothing: true,
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			log := processingtest.NewRetainedLog(partition, steadyJournal(t, 3)[:3])
-			reader, err := log.Open(processing.Position{Partition: partition, Sequence: 1})
+			reader, err := log.Open(processing.Position{
+				Partition: partition,
+				Sequence:  1,
+			})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -621,7 +678,11 @@ func TestAStoreThatBreaksTheBeginContractLeavesNoSpoolAndFails(t *testing.T) {
 					At:   telemetrytest.Epoch(),
 					Step: receiveStep,
 				},
-				processing.Cadence{FirePeriod: neverFire, MaxHeldBytes: publishEach, CheckpointInterval: time.Hour})
+				processing.Cadence{
+					FirePeriod:         neverFire,
+					MaxHeldBytes:       publishEach,
+					CheckpointInterval: time.Hour,
+				})
 			if err != nil {
 				t.Fatalf("NewPipeline: %v", err)
 			}
@@ -701,7 +762,10 @@ func TestTheFinalCheckpointOfTheDrainGetsPastOneStillInFlight(t *testing.T) {
 
 	assertCommitted(t, store, []uint64{3, tenBatches})
 	want := processing.CheckpointStats{
-		Spooled: 2, Skipped: 2, SpooledThrough: processing.Position{Partition: partition, Sequence: tenBatches},
+		Spooled: 2, Skipped: 2, SpooledThrough: processing.Position{
+			Partition: partition,
+			Sequence:  tenBatches,
+		},
 	}
 	if diff := gocmp.Diff(want, p.pipeline.CheckpointStats(), cmpopts.EquateErrors()); diff != "" {
 		t.Errorf("checkpoint stats (-want +got):\n%s", diff)

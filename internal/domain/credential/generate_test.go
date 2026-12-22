@@ -33,30 +33,47 @@ func TestGenerateUsesTheInjectedRandomness(t *testing.T) {
 	}{
 		{
 			name: "sequential symbols",
-			args: args{random: randomness(sequentialID(), secret), tenant: testTenant},
+			args: args{
+				random: randomness(sequentialID(), secret),
+				tenant: testTenant,
+			},
 			want: pairOf(t, "abcdefghijkl", secret, testTenant),
 		},
 		{
 			name: "every byte keeps its low five bits",
-			args: args{random: randomness(wrapping, secret), tenant: testTenant},
+			args: args{
+				random: randomness(wrapping, secret),
+				tenant: testTenant,
+			},
 			want: pairOf(t, "az27az27ag27", secret, testTenant),
 		},
 		{
-			name:    "no id bytes",
-			args:    args{random: bytes.NewReader(nil), tenant: testTenant},
+			name: "no id bytes",
+			args: args{
+				random: bytes.NewReader(nil),
+				tenant: testTenant},
 			wantErr: credential.ErrNoRandomness,
 		},
 		{
-			name:    "short id",
-			args:    args{random: bytes.NewReader(sequentialID()[1:]), tenant: testTenant},
+			name: "short id",
+			args: args{
+				random: bytes.NewReader(sequentialID()[1:]),
+				tenant: testTenant,
+			},
 			wantErr: credential.ErrNoRandomness,
 		},
 		{
-			name:    "short secret",
-			args:    args{random: bytes.NewReader(append(sequentialID(), secret[1:]...)), tenant: testTenant},
+			name: "short secret",
+			args: args{
+				random: bytes.NewReader(append(sequentialID(), secret[1:]...)),
+				tenant: testTenant,
+			},
 			wantErr: credential.ErrNoRandomness,
 		},
-		{name: "no tenant", args: args{random: randomness(sequentialID(), secret)}, wantErr: credential.ErrInvalidGrant},
+		{name: "no tenant", args: args{
+			random: randomness(sequentialID(), secret)},
+			wantErr: credential.ErrInvalidGrant,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -64,7 +81,10 @@ func TestGenerateUsesTheInjectedRandomness(t *testing.T) {
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
-			if diff := cmp.Diff(tt.want, generatedPair{Token: token, Grant: grant}, byText()); diff != "" {
+			if diff := cmp.Diff(tt.want, generatedPair{
+				Token: token,
+				Grant: grant,
+			}, byText()); diff != "" {
 				t.Errorf("mismatch (-want +got):\n%s", diff)
 			}
 		})
@@ -93,7 +113,9 @@ func (r *flakyReader) Read(buffer []byte) (int, error) {
 }
 
 func TestGenerateRefusesAnIDItCouldNotRead(t *testing.T) {
-	reader := &flakyReader{rest: randomness(sequentialID(), markerSecret())}
+	reader := &flakyReader{
+		rest: randomness(sequentialID(), markerSecret()),
+	}
 
 	token, _, err := credential.Generate(reader, testTenant, issuedAt)
 
@@ -109,6 +131,11 @@ func pairOf(t *testing.T, id credential.ID, secret []byte, tenant string) genera
 	t.Helper()
 	return generatedPair{
 		Token: parsed(t, id, secret),
-		Grant: credential.Grant{ID: id, Tenant: tenant, Digest: digestOf(t, secret), IssuedAt: issuedAt},
+		Grant: credential.Grant{
+			ID:       id,
+			Tenant:   tenant,
+			Digest:   digestOf(t, secret),
+			IssuedAt: issuedAt,
+		},
 	}
 }

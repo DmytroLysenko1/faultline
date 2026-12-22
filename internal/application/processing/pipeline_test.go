@@ -60,7 +60,10 @@ type receiveCall struct {
 }
 
 func (f *scriptedFeed) Receive(_ context.Context, limit int, maxWait time.Duration) ([]processing.Delivery, error) {
-	f.calls = append(f.calls, receiveCall{Limit: limit, MaxWait: maxWait})
+	f.calls = append(f.calls, receiveCall{
+		Limit:   limit,
+		MaxWait: maxWait,
+	})
 	if len(f.answers) == 0 {
 		return nil, processing.ErrFeedClosed
 	}
@@ -216,7 +219,10 @@ type runArgs struct {
 func run(ctx context.Context, t *testing.T, args *runArgs) (*scriptedFeed, error) {
 	t.Helper()
 	clock := clocktest.NewManual(telemetrytest.Epoch())
-	feed := &scriptedFeed{clock: clock, answers: args.answers}
+	feed := &scriptedFeed{
+		clock:   clock,
+		answers: args.answers,
+	}
 	args.store.watched = deliveriesOf(args.answers)
 	if args.store.takes > 0 {
 		args.store.clock = clock
@@ -236,10 +242,15 @@ func TestNewPipelineRejectsAnInvalidCadence(t *testing.T) {
 		WantErr error
 	}{
 		{Name: "valid", Args: cadence(1)},
-		{Name: "zero fire period", Args: processing.Cadence{MaxHeldBytes: 1}, WantErr: processing.ErrInvalidCadence},
+		{Name: "zero fire period", Args: processing.Cadence{
+			MaxHeldBytes: 1,
+		}, WantErr: processing.ErrInvalidCadence},
 		{
-			Name:    "negative fire period",
-			Args:    processing.Cadence{FirePeriod: -firePeriod, MaxHeldBytes: 1},
+			Name: "negative fire period",
+			Args: processing.Cadence{
+				FirePeriod:   -firePeriod,
+				MaxHeldBytes: 1,
+			},
 			WantErr: processing.ErrInvalidCadence,
 		},
 		{Name: "no room to hold a batch", Args: cadence(0), WantErr: processing.ErrInvalidCadence},
@@ -284,7 +295,9 @@ func TestReceiveWaitsAtMostUntilTheNextFire(t *testing.T) {
 				answers: []answer{
 					waitedFor(firePeriod),
 				},
-				store: &recordingStore{takes: longPublish},
+				store: &recordingStore{
+					takes: longPublish,
+				},
 			},
 			Want: []time.Duration{firePeriod, 0},
 		},
@@ -320,7 +333,10 @@ func TestPublishesOnlyOnStructureFireAndDrain(t *testing.T) {
 		waitedFor(tick, batches.timedPair(t, 4*tick)),
 	}
 	store := &recordingStore{}
-	if _, err := run(t.Context(), t, &runArgs{answers: answers, store: store}); err != nil {
+	if _, err := run(t.Context(), t, &runArgs{
+		answers: answers,
+		store:   store,
+	}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	want := []published{
@@ -345,7 +361,10 @@ func TestAHeartbeatClosesWindowsWithoutItsOwnPublish(t *testing.T) {
 		waitedFor(firePeriod - 2*tick),
 	}
 	store := &recordingStore{}
-	if _, err := run(t.Context(), t, &runArgs{answers: answers, store: store}); err != nil {
+	if _, err := run(t.Context(), t, &runArgs{
+		answers: answers,
+		store:   store,
+	}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	want := []published{
@@ -366,7 +385,10 @@ func TestAClockThatWentBackStillFires(t *testing.T) {
 		waitedFor(firePeriod / 2),
 	}
 	store := &recordingStore{}
-	if _, err := run(t.Context(), t, &runArgs{answers: answers, store: store}); err != nil {
+	if _, err := run(t.Context(), t, &runArgs{
+		answers: answers,
+		store:   store,
+	}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	want := []published{
@@ -384,7 +406,11 @@ func TestHeldBytesForceAPublishBeforeTheFire(t *testing.T) {
 	first, second, third := batches.pair(t), batches.pair(t), batches.pair(t)
 	answers := []answer{iterationOf(first), iterationOf(second), iterationOf(third)}
 	store := &recordingStore{}
-	args := runArgs{answers: answers, store: store, maxHeld: second.Bytes() + third.Bytes()}
+	args := runArgs{
+		answers: answers,
+		store:   store,
+		maxHeld: second.Bytes() + third.Bytes(),
+	}
 	if _, err := run(t.Context(), t, &args); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -402,7 +428,10 @@ func TestPublishPrecedesEveryRelease(t *testing.T) {
 	var batches scenario
 	iteration := iterationOf(batches.pair(t), batches.pair(t), batches.pair(t))
 	store := &recordingStore{}
-	if _, err := run(t.Context(), t, &runArgs{answers: []answer{iteration}, store: store}); err != nil {
+	if _, err := run(t.Context(), t, &runArgs{
+		answers: []answer{iteration},
+		store:   store,
+	}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	want := []published{
@@ -426,7 +455,10 @@ func TestSnapshotWithoutGraphChangeKeepsRevisionAndUpdatesStats(t *testing.T) {
 		iterationOf(batches.callerHalf(t)),
 	}
 	store := &recordingStore{}
-	if _, err := run(t.Context(), t, &runArgs{answers: answers, store: store}); err != nil {
+	if _, err := run(t.Context(), t, &runArgs{
+		answers: answers,
+		store:   store,
+	}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	want := []published{
@@ -462,8 +494,13 @@ func TestRunStopsWithTheRightOutcome(t *testing.T) {
 	}{
 		{
 			Name: "closed feed ends with the drain",
-			Args: args{answers: single},
-			Want: outcome{Released: 1, Published: 2},
+			Args: args{
+				answers: single,
+			},
+			Want: outcome{
+				Released:  1,
+				Published: 2,
+			},
 		},
 		{
 			Name: "feed failure ignores deliveries returned with it",
@@ -481,7 +518,9 @@ func TestRunStopsWithTheRightOutcome(t *testing.T) {
 			Name: "feed reporting canceled while the run is live is a failure",
 			Args: args{
 				answers: func(*testing.T) []answer {
-					return []answer{{err: context.Canceled}}
+					return []answer{{
+						err: context.Canceled,
+					}}
 				},
 			},
 			WantErr: context.Canceled,
@@ -494,20 +533,32 @@ func TestRunStopsWithTheRightOutcome(t *testing.T) {
 					return []answer{iterationOf(), iterationOf(batches.pair(t))}
 				},
 			},
-			Want: outcome{Released: 1, Published: 2},
+			Want: outcome{
+				Released:  1,
+				Published: 2,
+			},
 		},
 		{
 			Name: "run canceled during publish keeps the iteration unreleased",
-			Args: args{answers: single, cancelOnStore: true},
+			Args: args{
+				answers:       single,
+				cancelOnStore: true,
+			},
 		},
 		{
-			Name:    "publish failure keeps the iteration unreleased",
-			Args:    args{answers: single, publishErr: errPublishBroken},
+			Name: "publish failure keeps the iteration unreleased",
+			Args: args{
+				answers:    single,
+				publishErr: errPublishBroken,
+			},
 			WantErr: errPublishBroken,
 		},
 		{
-			Name:    "publish deadline is a failure, not a stop",
-			Args:    args{answers: single, publishErr: context.DeadlineExceeded},
+			Name: "publish deadline is a failure, not a stop",
+			Args: args{
+				answers:    single,
+				publishErr: context.DeadlineExceeded,
+			},
 			WantErr: context.DeadlineExceeded,
 		},
 		{
@@ -520,7 +571,10 @@ func TestRunStopsWithTheRightOutcome(t *testing.T) {
 				publishErr: errPublishBroken,
 				failFrom:   1,
 			},
-			Want:    outcome{Released: 1, Published: 1},
+			Want: outcome{
+				Released:  1,
+				Published: 1,
+			},
 			WantErr: errPublishBroken,
 		},
 	}
@@ -529,15 +583,24 @@ func TestRunStopsWithTheRightOutcome(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			answers := tt.Args.answers(t)
-			store := &recordingStore{fail: tt.Args.publishErr, failFrom: tt.Args.failFrom}
+			store := &recordingStore{
+				fail:     tt.Args.publishErr,
+				failFrom: tt.Args.failFrom,
+			}
 			if tt.Args.cancelOnStore {
 				store.cancel = cancel
 			}
-			_, err := run(ctx, t, &runArgs{answers: answers, store: store})
+			_, err := run(ctx, t, &runArgs{
+				answers: answers,
+				store:   store,
+			})
 			if !errors.Is(err, tt.WantErr) {
 				t.Fatalf("Run = %v, want %v", err, tt.WantErr)
 			}
-			got := outcome{Released: releasedCount(deliveriesOf(answers)), Published: len(store.published)}
+			got := outcome{
+				Released:  releasedCount(deliveriesOf(answers)),
+				Published: len(store.published),
+			}
 			if diff := gocmp.Diff(tt.Want, got); diff != "" {
 				t.Errorf("outcome (-want +got):\n%s", diff)
 			}
@@ -569,7 +632,9 @@ func startBlocked(t *testing.T, pipeline *processing.Pipeline, feed *blockingFee
 }
 
 func TestCancelWhileWaitingIsANormalStop(t *testing.T) {
-	feed := &blockingFeed{entered: make(chan struct{})}
+	feed := &blockingFeed{
+		entered: make(chan struct{}),
+	}
 	cancel, wait := startBlocked(t, newBlockedPipeline(t, feed), feed)
 	cancel()
 	if err := wait(); err != nil {
@@ -578,7 +643,9 @@ func TestCancelWhileWaitingIsANormalStop(t *testing.T) {
 }
 
 func TestConcurrentSecondRunIsRejected(t *testing.T) {
-	feed := &blockingFeed{entered: make(chan struct{})}
+	feed := &blockingFeed{
+		entered: make(chan struct{}),
+	}
 	pipeline := newBlockedPipeline(t, feed)
 	cancel, wait := startBlocked(t, pipeline, feed)
 	second := pipeline.Run(t.Context())
@@ -620,8 +687,13 @@ func TestPublishedSnapshotIsACopy(t *testing.T) {
 		iterationOf(batches.pair(t)),
 		iterationOf(batches.callerHalf(t)),
 	}
-	store := &recordingStore{afterPublish: corrupt}
-	if _, err := run(t.Context(), t, &runArgs{answers: answers, store: store}); err != nil {
+	store := &recordingStore{
+		afterPublish: corrupt,
+	}
+	if _, err := run(t.Context(), t, &runArgs{
+		answers: answers,
+		store:   store,
+	}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	calls := make([]uint64, 0, len(store.published))
@@ -773,11 +845,16 @@ func TestTheDrainCheckpointGoesThroughTheStopBeginAndIsTimed(t *testing.T) {
 		clock:   clock,
 		answers: []answer{waitedFor(idleWait, batches.pair(t))},
 	}
-	sink := &timedSink{store: processingtest.NewCheckpointStore(t, nil), clock: clock, takes: drainCheckpoint}
+	sink := &timedSink{
+		store: processingtest.NewCheckpointStore(t, nil),
+		clock: clock,
+		takes: drainCheckpoint,
+	}
 	withCheckpoints := cadence(roomyHeld)
 	withCheckpoints.CheckpointInterval = time.Hour
-	pipeline, err := processing.NewPipeline(feed, processingtest.NewBuilder(t), &recordingStore{clock: clock}, sink,
-		clock, withCheckpoints)
+	pipeline, err := processing.NewPipeline(feed, processingtest.NewBuilder(t), &recordingStore{
+		clock: clock,
+	}, sink, clock, withCheckpoints)
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -791,7 +868,10 @@ func TestTheDrainCheckpointGoesThroughTheStopBeginAndIsTimed(t *testing.T) {
 	want := struct {
 		Periodic, OnStop int
 		Timings          processing.Timings
-	}{0, 1, processing.Timings{Iteration: drainCheckpoint, Checkpoint: drainCheckpoint}}
+	}{0, 1, processing.Timings{
+		Iteration:  drainCheckpoint,
+		Checkpoint: drainCheckpoint,
+	}}
 	if diff := gocmp.Diff(want, got); diff != "" {
 		t.Errorf("drain checkpoint (-want +got):\n%s", diff)
 	}

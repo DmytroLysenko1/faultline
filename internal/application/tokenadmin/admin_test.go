@@ -72,7 +72,10 @@ type fakeStore struct {
 }
 
 func newFakeStore(seeded ...credential.Grant) *fakeStore {
-	store := &fakeStore{grants: map[credential.ID]credential.Grant{}, registerEndedAt: bubbleStart}
+	store := &fakeStore{
+		grants:          map[credential.ID]credential.Grant{},
+		registerEndedAt: bubbleStart,
+	}
 	for _, grant := range seeded {
 		store.grants[grant.ID] = grant
 	}
@@ -171,7 +174,11 @@ func (o *fakeOutput) Show(ctx context.Context, token credential.IngestToken) err
 		return o.showErr
 	}
 	_, stored := o.store.grants[token.ID]
-	o.shown = append(o.shown, showing{Token: token, StoredByNow: stored, CallerLive: ctx.Err() == nil})
+	o.shown = append(o.shown, showing{
+		Token:       token,
+		StoredByNow: stored,
+		CallerLive:  ctx.Err() == nil,
+	})
 	return nil
 }
 
@@ -192,7 +199,9 @@ func entropyBytes() []byte {
 
 func newFixture(t *testing.T, store *fakeStore, budget tokenadmin.Budget) fixture {
 	t.Helper()
-	output := &fakeOutput{store: store}
+	output := &fakeOutput{
+		store: store,
+	}
 	random := bytes.NewReader(entropyBytes())
 	admin, err := tokenadmin.NewAdmin(store, random, clocktest.Fixed{
 		At: issuedAt,
@@ -200,11 +209,19 @@ func newFixture(t *testing.T, store *fakeStore, budget tokenadmin.Budget) fixtur
 	if err != nil {
 		t.Fatalf("NewAdmin: %v", err)
 	}
-	return fixture{admin: admin, store: store, output: output, random: random}
+	return fixture{
+		admin:  admin,
+		store:  store,
+		output: output,
+		random: random,
+	}
 }
 
 func defaultBudget() tokenadmin.Budget {
-	return tokenadmin.Budget{Settle: settle, Compensation: compensation}
+	return tokenadmin.Budget{
+		Settle:       settle,
+		Compensation: compensation,
+	}
 }
 
 func seededGrant(t *testing.T) credential.Grant {
@@ -252,8 +269,15 @@ func TestIssueShowsTheTokenOnceAfterItIsStored(t *testing.T) {
 		t.Fatalf("%d tokens shown, want exactly one", len(f.output.shown))
 	}
 	shown := f.output.shown[0]
-	want := credential.Grant{ID: id, Tenant: testTenant, Digest: shown.Token.Digest(), IssuedAt: issuedAt}
-	if diff := cmp.Diff(map[credential.ID]credential.Grant{id: want}, f.store.grants); diff != "" {
+	want := credential.Grant{
+		ID:       id,
+		Tenant:   testTenant,
+		Digest:   shown.Token.Digest(),
+		IssuedAt: issuedAt,
+	}
+	if diff := cmp.Diff(map[credential.ID]credential.Grant{
+		id: want,
+	}, f.store.grants); diff != "" {
 		t.Errorf("stored grants (-want +got):\n%s", diff)
 	}
 	if diff := cmp.Diff([]credential.ID{id}, f.output.announced); diff != "" || f.output.storedBeforeAnnounce {
@@ -298,7 +322,9 @@ func TestIssueRevokesATokenItCouldNotShow(t *testing.T) {
 func TestShowGetsTheCallersContextAfterASlowRegister(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store := newFakeStore()
-		store.register = registerFault{waitsForEnd: true}
+		store.register = registerFault{
+			waitsForEnd: true,
+		}
 		f := newFixture(t, store, defaultBudget())
 
 		id, err := f.admin.Issue(t.Context(), testTenant)
@@ -323,26 +349,40 @@ func TestAnUnknownOutcomeIsReportedAsPossiblyLive(t *testing.T) {
 		wantErr error
 	}{
 		{
-			name:    "written before the reply was lost",
-			args:    args{fault: registerFault{err: tokenadmin.ErrOutcomeUnknown, stores: true}},
+			name: "written before the reply was lost",
+			args: args{
+				fault: registerFault{
+					err:    tokenadmin.ErrOutcomeUnknown,
+					stores: true,
+				}},
 			want:    nil,
 			wantErr: tokenadmin.ErrLiveTokenNotShown,
 		},
 		{
-			name:    "never written",
-			args:    args{fault: registerFault{err: tokenadmin.ErrOutcomeUnknown}},
+			name: "never written",
+			args: args{
+				fault: registerFault{
+					err: tokenadmin.ErrOutcomeUnknown,
+				}},
 			want:    nil,
 			wantErr: tokenadmin.ErrLiveTokenNotShown,
 		},
 		{
-			name:    "an error without a meaning",
-			args:    args{fault: registerFault{err: errDisconnect, stores: true}},
+			name: "an error without a meaning",
+			args: args{
+				fault: registerFault{
+					err:    errDisconnect,
+					stores: true,
+				}},
 			want:    nil,
 			wantErr: tokenadmin.ErrLiveTokenNotShown,
 		},
 		{
-			name:    "unknown outcome next to a store failure",
-			args:    args{fault: registerFault{err: errors.Join(tokenadmin.ErrOutcomeUnknown, tokenadmin.ErrStoreUnavailable)}},
+			name: "unknown outcome next to a store failure",
+			args: args{
+				fault: registerFault{
+					err: errors.Join(tokenadmin.ErrOutcomeUnknown, tokenadmin.ErrStoreUnavailable),
+				}},
 			want:    nil,
 			wantErr: tokenadmin.ErrLiveTokenNotShown,
 		},
@@ -378,26 +418,38 @@ func TestAFailedCompensationIsReportedAsLive(t *testing.T) {
 		wantErr error
 	}{
 		{
-			name:    "store refuses the revocation",
-			args:    args{revoke: revokeFault{err: tokenadmin.ErrRevokeBlocked}},
+			name: "store refuses the revocation",
+			args: args{
+				revoke: revokeFault{
+					err: tokenadmin.ErrRevokeBlocked,
+				}},
 			want:    []credential.ID{firstIssuedID},
 			wantErr: tokenadmin.ErrLiveTokenNotShown,
 		},
 		{
-			name:    "revocation outcome unknown",
-			args:    args{revoke: revokeFault{err: tokenadmin.ErrOutcomeUnknown}},
+			name: "revocation outcome unknown",
+			args: args{
+				revoke: revokeFault{
+					err: tokenadmin.ErrOutcomeUnknown,
+				}},
 			want:    []credential.ID{firstIssuedID},
 			wantErr: tokenadmin.ErrLiveTokenNotShown,
 		},
 		{
-			name:    "key absent after a sent attempt",
-			args:    args{revoke: revokeFault{answer: tokenadmin.Absent}},
+			name: "key absent after a sent attempt",
+			args: args{
+				revoke: revokeFault{
+					answer: tokenadmin.Absent,
+				}},
 			want:    nil,
 			wantErr: tokenadmin.ErrLiveTokenNotShown,
 		},
 		{
-			name:    "nothing to revoke right after the write",
-			args:    args{revoke: revokeFault{answer: tokenadmin.NothingToRevoke}},
+			name: "nothing to revoke right after the write",
+			args: args{
+				revoke: revokeFault{
+					answer: tokenadmin.NothingToRevoke,
+				}},
 			want:    nil,
 			wantErr: tokenadmin.ErrLiveTokenNotShown,
 		},
@@ -460,17 +512,32 @@ func TestCompensationBudgetFitsOneRetry(t *testing.T) {
 		want    []credential.ID
 		wantErr error
 	}{
-		{name: "the default budget", args: args{compensation: compensation}, want: nil},
-		{name: "a budget of five seconds", args: args{compensation: 5 * time.Second}, want: []credential.ID{firstIssuedID}},
-		{name: "a budget of a single attempt", args: args{compensation: writeAttempt}, want: []credential.ID{firstIssuedID}},
+		{name: "the default budget", args: args{
+			compensation: compensation,
+		}, want: nil},
+		{name: "a budget of five seconds", args: args{
+			compensation: 5 * time.Second,
+		}, want: []credential.ID{firstIssuedID}},
+		{name: "a budget of a single attempt", args: args{
+			compensation: writeAttempt,
+		}, want: []credential.ID{firstIssuedID}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				store := newFakeStore()
-				store.register = registerFault{err: tokenadmin.ErrOutcomeUnknown, stores: true, waitsForEnd: true}
-				store.revoke = revokeFault{losesFirstReply: true}
-				f := newFixture(t, store, tokenadmin.Budget{Settle: settle, Compensation: tt.args.compensation})
+				store.register = registerFault{
+					err:         tokenadmin.ErrOutcomeUnknown,
+					stores:      true,
+					waitsForEnd: true,
+				}
+				store.revoke = revokeFault{
+					losesFirstReply: true,
+				}
+				f := newFixture(t, store, tokenadmin.Budget{
+					Settle:       settle,
+					Compensation: tt.args.compensation,
+				})
 				ctx, cancel := context.WithTimeout(t.Context(), callerBudget)
 				defer cancel()
 
@@ -498,22 +565,36 @@ func TestIssueReportsATakenIDWithoutRetrying(t *testing.T) {
 		want    []credential.ID
 		wantErr error
 	}{
-		{name: "id taken", args: args{seeded: []credential.Grant{seeded}}, want: onlyFirst, wantErr: tokenadmin.ErrIDTaken},
+		{name: "id taken", args: args{
+			seeded: []credential.Grant{seeded}},
+			want:    onlyFirst,
+			wantErr: tokenadmin.ErrIDTaken,
+		},
 		{
-			name:    "token limit",
-			args:    args{fault: registerFault{err: tokenadmin.ErrTokenLimit}},
+			name: "token limit",
+			args: args{
+				fault: registerFault{
+					err: tokenadmin.ErrTokenLimit,
+				}},
 			want:    nil,
 			wantErr: tokenadmin.ErrTokenLimit,
 		},
 		{
-			name:    "store unavailable before sending",
-			args:    args{fault: registerFault{err: tokenadmin.ErrStoreUnavailable}},
+			name: "store unavailable before sending",
+			args: args{
+				fault: registerFault{
+					err: tokenadmin.ErrStoreUnavailable,
+				}},
 			want:    nil,
 			wantErr: tokenadmin.ErrStoreUnavailable,
 		},
 		{
-			name:    "store unavailable is trusted to mean nothing was written",
-			args:    args{fault: registerFault{err: tokenadmin.ErrStoreUnavailable, stores: true}},
+			name: "store unavailable is trusted to mean nothing was written",
+			args: args{
+				fault: registerFault{
+					err:    tokenadmin.ErrStoreUnavailable,
+					stores: true,
+				}},
 			want:    []credential.ID{firstIssuedID},
 			wantErr: tokenadmin.ErrStoreUnavailable,
 		},
@@ -556,10 +637,17 @@ func TestRevokeReportsEachRevocation(t *testing.T) {
 		want    tokenadmin.Revocation
 		wantErr error
 	}{
-		{name: "revoked", args: args{seeded: seeded}, want: tokenadmin.Revoked},
-		{name: "absent after a sent attempt", args: args{fault: absent}, want: tokenadmin.Absent},
+		{name: "revoked", args: args{
+			seeded: seeded,
+		}, want: tokenadmin.Revoked},
+		{name: "absent after a sent attempt", args: args{
+			fault: absent,
+		}, want: tokenadmin.Absent},
 		{name: "nothing to revoke", want: tokenadmin.NothingToRevoke, wantErr: tokenadmin.ErrUnknownToken},
-		{name: "blocked", args: args{seeded: seeded, fault: blocked}, wantErr: tokenadmin.ErrRevokeBlocked},
+		{name: "blocked", args: args{
+			seeded: seeded,
+			fault:  blocked,
+		}, wantErr: tokenadmin.ErrRevokeBlocked},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -593,9 +681,15 @@ func TestRevokeRefusesAMalformedIDBeforeTheStore(t *testing.T) {
 		want    []credential.ID
 		wantErr error
 	}{
-		{name: "every subject", args: args{id: "*"}, want: onlyFirst, wantErr: unknown},
-		{name: "every subject below", args: args{id: ">"}, want: onlyFirst, wantErr: unknown},
-		{name: "a dotted subject", args: args{id: "abcdef.ghijk"}, want: onlyFirst, wantErr: unknown},
+		{name: "every subject", args: args{
+			id: "*",
+		}, want: onlyFirst, wantErr: unknown},
+		{name: "every subject below", args: args{
+			id: ">",
+		}, want: onlyFirst, wantErr: unknown},
+		{name: "a dotted subject", args: args{
+			id: "abcdef.ghijk",
+		}, want: onlyFirst, wantErr: unknown},
 		{name: "empty", want: onlyFirst, wantErr: unknown},
 	}
 	for _, tt := range tests {
@@ -625,7 +719,9 @@ func TestRegisterRunsUnderTheSettleDeadline(t *testing.T) {
 		wantErr error
 	}{
 		{name: "caller without a deadline", want: bubbleStart.Add(settle)},
-		{name: "caller with a shorter deadline", args: args{callerBudget: callerBudget}, want: bubbleStart.Add(callerBudget)},
+		{name: "caller with a shorter deadline", args: args{
+			callerBudget: callerBudget,
+		}, want: bubbleStart.Add(callerBudget)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -696,20 +792,34 @@ func TestNewAdminRefusesAZeroBudget(t *testing.T) {
 		want    bool
 		wantErr error
 	}{
-		{name: "both set", args: args{budget: defaultBudget()}, want: true},
+		{name: "both set", args: args{
+			budget: defaultBudget(),
+		}, want: true},
 		{name: "zero budget", args: args{}, wantErr: invalid},
-		{name: "zero settle", args: args{budget: tokenadmin.Budget{Compensation: compensation}}, wantErr: invalid},
-		{name: "zero compensation", args: args{budget: tokenadmin.Budget{Settle: settle}}, wantErr: invalid},
+		{name: "zero settle", args: args{
+			budget: tokenadmin.Budget{
+				Compensation: compensation,
+			}}, wantErr: invalid},
+		{name: "zero compensation", args: args{
+			budget: tokenadmin.Budget{
+				Settle: settle,
+			}}, wantErr: invalid},
 		{
-			name:    "negative compensation",
-			args:    args{budget: tokenadmin.Budget{Settle: settle, Compensation: -compensation}},
+			name: "negative compensation",
+			args: args{
+				budget: tokenadmin.Budget{
+					Settle:       settle,
+					Compensation: -compensation,
+				}},
 			wantErr: invalid,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			store := newFakeStore()
-			output := &fakeOutput{store: store}
+			output := &fakeOutput{
+				store: store,
+			}
 			admin, err := tokenadmin.NewAdmin(store, bytes.NewReader(nil), clocktest.Fixed{
 				At: issuedAt,
 			}, output, tt.args.budget)
@@ -783,7 +893,9 @@ func missingName(admin *tokenadmin.Admin, err error) string {
 
 func TestIssueStopsWhenRandomnessFails(t *testing.T) {
 	store := newFakeStore()
-	output := &fakeOutput{store: store}
+	output := &fakeOutput{
+		store: store,
+	}
 	admin, err := tokenadmin.NewAdmin(store, iotest.ErrReader(errEntropy), clocktest.Fixed{
 		At: issuedAt,
 	}, output, defaultBudget())

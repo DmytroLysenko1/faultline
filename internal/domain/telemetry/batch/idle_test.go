@@ -15,7 +15,9 @@ const idleAfter = 35 * time.Second
 
 var idleStart = time.Date(2026, 11, 13, 9, 0, 0, 0, time.UTC)
 
-func idleAt(offset time.Duration) time.Time { return idleStart.Add(offset) }
+func idleAt(offset time.Duration) time.Time {
+	return idleStart.Add(offset)
+}
 
 func idleBatch(t *testing.T, receivedAt, end time.Time) batch.Batch {
 	t.Helper()
@@ -43,7 +45,10 @@ func TestTheRuleAnswersWhenAHeartbeatIsDue(t *testing.T) {
 		steps func(t *testing.T) []idleStep
 	}{
 		{name: "nothing recorded: never due", steps: func(*testing.T) []idleStep {
-			return []idleStep{{dueAt: idleAt(time.Hour), wantDue: false}}
+			return []idleStep{{
+				dueAt:   idleAt(time.Hour),
+				wantDue: false,
+			}}
 		}},
 		{name: "a heartbeat alone does not start the rule", steps: func(t *testing.T) []idleStep {
 			return []idleStep{

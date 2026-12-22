@@ -49,8 +49,7 @@ func twoExitsRun(t *testing.T, run int) string {
 	})
 	logger := logtest.Logger(logs)
 	Report(ctx, logger, &outcome)
-	late := lateOutcome(&outcome, sup.late(), leaseLossIn(sup.lostLease(), "a", nil), sup.claimLeaseIncident)
-	Report(ctx, logger, &late)
+	Report(ctx, logger, new(lateOutcome(&outcome, sup.late(), leaseLossIn(sup.lostLease(), "a", nil), sup.claimLeaseIncident)))
 	errs := logtest.ErrorLines(t, logs)
 	lines := logs.All(t, EventLeaseLost)
 	if len(errs) != 1 || len(lines) != 1 || lines[0]["partition"] != "p0" || lines[0]["stage"] != "a" ||
@@ -62,15 +61,14 @@ func twoExitsRun(t *testing.T, run int) string {
 }
 
 func TestALateLossAfterRuleOneWritesNothing(t *testing.T) {
-	first := Classify(nil, &Observed{
-		Err:   ErrStakeLease,
-		Stage: "p0",
-	})
 	lateExit := &UnitExitError{
 		Component: "p0/lease",
 		Err:       ErrLeaseGone,
 	}
-	late := lateOutcome(&first, lateExit, leaseLossIn(keptLeaseExit{
+	late := lateOutcome(new(Classify(nil, &Observed{
+		Err:   ErrStakeLease,
+		Stage: "p0",
+	})), lateExit, leaseLossIn(keptLeaseExit{
 		err: lateExit,
 	}, "p0", nil), func() bool {
 		t.Fatal("owes asked after rule 1")

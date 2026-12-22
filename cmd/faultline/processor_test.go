@@ -141,9 +141,8 @@ func TestTheProcessorCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 
 func processorContributions(t *testing.T) []membudget.Contribution {
 	t.Helper()
-	setup := processorAtDefaults(t)
 	logger := logtest.Logger(&logtest.Buffer{})
-	return stackOf(t)(processorStack(&setup, rolestack.NewLifecycle(logger), logger)).Contributions()
+	return stackOf(t)(processorStack(new(processorAtDefaults(t)), rolestack.NewLifecycle(logger), logger)).Contributions()
 }
 
 func processorAtDefaults(t *testing.T) processorSetup {
