@@ -26,8 +26,6 @@ import (
 const (
 	rejectedMessage    = "ingest token rejected"
 	unavailableTokens  = "ingest token directory unavailable"
-	authorization      = "authorization"
-	eventAuthRejected  = "otlp.auth.rejected"
 	eventAuthFailed    = "otlp.auth.failed"
 	authEventPrefix    = "otlp.auth."
 	authSecret         = "SECRET-DIRECTORY-DETAIL"
@@ -40,7 +38,7 @@ const (
 	unparsableTokenID  = "unparsable22"
 	bareTokenID        = "baresentinel"
 	tenantHintHeader   = "x-tenant-hint"
-	tenantHint         = "shop"
+	tenantHint         = "hinted-tenant"
 	bearerPrefix       = "Bearer "
 	otherSchemePrefix  = "Basic  "
 	expectedRejections = 1
@@ -96,7 +94,7 @@ func (s sent) context(ctx context.Context) context.Context {
 		return ctx
 	}
 	return metadata.NewOutgoingContext(ctx, metadata.MD{
-		authorization: s.credentials,
+		otlptest.AuthorizationHeader: s.credentials,
 	})
 }
 
@@ -301,7 +299,7 @@ func TestTheHandlerNeverSeesTheAuthorizationHeader(t *testing.T) {
 		Authorization []string
 		TenantHint    []string
 	}{
-		Authorization: got.Get(authorization),
+		Authorization: got.Get(otlptest.AuthorizationHeader),
 		TenantHint:    got.Get(tenantHintHeader),
 	}
 	if diff := cmp.Diff(want, gotHeaders); diff != "" {
@@ -328,7 +326,7 @@ func TestRejectionFloodWritesOneWarnPerReasonPerInterval(t *testing.T) {
 	warned := func(reason string, suppressed int) map[string]any {
 		return map[string]any{
 			"level":               "WARN",
-			"msg":                 eventAuthRejected,
+			"msg":                 otlptest.AuthRejectedEvent,
 			"reason":              reason,
 			"suppressed_requests": float64(suppressed),
 		}
@@ -341,7 +339,7 @@ func TestRejectionFloodWritesOneWarnPerReasonPerInterval(t *testing.T) {
 		mismatch,
 		warned("missing", floodedRequests-1),
 	}
-	if diff := cmp.Diff(want, withoutPeer(withoutTime(h.Logs.All(t, eventAuthRejected)))); diff != "" {
+	if diff := cmp.Diff(want, withoutPeer(withoutTime(h.Logs.All(t, otlptest.AuthRejectedEvent)))); diff != "" {
 		t.Errorf("rejection log (-want +got):\n%s", diff)
 	}
 }
@@ -349,7 +347,7 @@ func TestRejectionFloodWritesOneWarnPerReasonPerInterval(t *testing.T) {
 func TestARejectionLogNamesItsPeer(t *testing.T) {
 	h := startByToken(t, returning(ingest.AcceptResult{}, nil))
 	carrying().export(t, h)
-	events := h.Logs.All(t, eventAuthRejected)
+	events := h.Logs.All(t, otlptest.AuthRejectedEvent)
 	if len(events) != expectedRejections || events[0]["peer"] != "bufconn" {
 		t.Errorf("rejection events %v, want one naming the peer bufconn", events)
 	}
@@ -442,7 +440,7 @@ func TestAnUnclassifiedRejectionIsUnauthenticatedAndCountedAsFailed(t *testing.T
 		},
 		Stats:    h.Tap.Stats(),
 		Failures: len(h.Logs.All(t, eventAuthFailed)),
-		Warnings: len(h.Logs.All(t, eventAuthRejected)),
+		Warnings: len(h.Logs.All(t, otlptest.AuthRejectedEvent)),
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("mismatch (-want +got):\n%s", diff)

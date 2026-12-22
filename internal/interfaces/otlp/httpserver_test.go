@@ -40,8 +40,10 @@ const (
 	chunkedTransfer      = "Transfer-Encoding: chunked"
 	rateLimitedPerSecond = 1
 	httpRequestLine      = "%s %s HTTP/1.1\r\nHost: otlp\r\n"
-	headerLineEnd        = "\r\n"
-	contentLengthLine    = "Content-Length: %d\r\n"
+	headerLine           = "%s\r\n"
+	lastHeaderLine       = "%s\r\n\r\n"
+	chunkFrame           = "%x\r\n%s\r\n"
+	contentLengthLine    = "Content-Length: %d\r\n\r\n"
 	stopNever            = -1
 	paddingHeaderName    = "X-Padding: "
 	oversizedHeaderBytes = 24 << 10
@@ -53,7 +55,6 @@ const (
 	spdyProtocol         = "spdy/3"
 	expectUnknown        = "Expect: foo"
 	refusedPerKind       = 10
-	authRejectedEvent    = "otlp.auth.rejected"
 	serverFailedEvent    = "otlp.http.server.failed"
 	garbageHandshakes    = 500
 	garbageHandshake     = "not a TLS client hello\r\n\r\n"
@@ -315,15 +316,14 @@ func (r rawRequest) encoded() []byte {
 	var stream bytes.Buffer
 	fmt.Fprintf(&stream, httpRequestLine, r.method, r.target)
 	for _, header := range r.headers {
-		stream.WriteString(header + headerLineEnd)
+		fmt.Fprintf(&stream, headerLine, header)
 	}
 	if r.chunked {
-		stream.WriteString(chunkedTransfer + headerLineEnd + headerLineEnd)
+		fmt.Fprintf(&stream, lastHeaderLine, chunkedTransfer)
 		stream.Write(chunkedBytes(r.body, r.streaming))
 		return stream.Bytes()
 	}
 	fmt.Fprintf(&stream, contentLengthLine, max(r.declared, len(r.body)))
-	stream.WriteString(headerLineEnd)
 	stream.Write(r.body)
 	return stream.Bytes()
 }
@@ -331,9 +331,7 @@ func (r rawRequest) encoded() []byte {
 func chunkedBytes(body []byte, streaming bool) []byte {
 	var stream bytes.Buffer
 	if len(body) > 0 {
-		fmt.Fprintf(&stream, "%x\r\n", len(body))
-		stream.Write(body)
-		stream.WriteString(headerLineEnd)
+		fmt.Fprintf(&stream, chunkFrame, len(body), body)
 	}
 	if streaming {
 		return stream.Bytes()
@@ -997,16 +995,11 @@ func plainLoopback() loopbackSetup {
 
 func serveLoopback(t *testing.T, fixture runFixture, setup loopbackSetup) loopbackServer {
 	t.Helper()
-	return serveLoopbackWith(t, fixture, setup, keepFixture)
-}
-
-func serveLoopbackWith(t *testing.T, fixture runFixture, setup loopbackSetup, prepare func(*testing.T, serverFixture) serverFixture) loopbackServer {
-	t.Helper()
 	inner := porttest.Listen(t)
 	limited := otlptest.Limited(t, inner, ConnectionLimits(setup.maxConnections), fixture.clock)
 	fixture = fixture.behind(limited)
 	certificate, client := transportOf(t, setup.secure)
-	served := prepare(t, serverWith(t, fixture, certificate))
+	served := serverWith(t, fixture, certificate)
 	accepted := make(chan struct{}, setup.maxConnections)
 	served.serve(t, signallingListener{
 		Listener: limited,
@@ -1243,7 +1236,7 @@ func refusedRequestOf(t *testing.T, kind httpRefusalKind) rawRequest {
 	request := exportOf(t)
 	if kind == refusedUnsupportedMediaType {
 		request.headers = []string{
-			contentTypeHeader.String() + ": " + jsonMediaType,
+			contentTypeHeader.String() + ": " + textMediaType,
 			"Authorization: " + bearerOf(otlptest.Token),
 		}
 		return request
@@ -1314,7 +1307,7 @@ func TestHTTPAuthRejectionsCarryThePeer(t *testing.T) {
 	if diff := cmp.Diff([]int{http.StatusUnauthorized}, statuses); diff != "" {
 		t.Errorf("statuses (-want +got):\n%s", diff)
 	}
-	if diff := cmp.Diff(want, logtest.Picked(server.logs.All(t, authRejectedEvent), "peer")); diff != "" {
+	if diff := cmp.Diff(want, logtest.Picked(server.logs.All(t, otlptest.AuthRejectedEvent), "peer")); diff != "" {
 		t.Errorf("auth rejections (-want +got):\n%s", diff)
 	}
 }

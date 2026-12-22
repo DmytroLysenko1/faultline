@@ -31,7 +31,7 @@ import (
 
 const (
 	malformedBearer  = "Bearer not-a-token"
-	jsonMediaType    = "application/json"
+	textMediaType    = "text/plain"
 	bearerChallenge  = "Bearer"
 	queryTokenParam  = "?access_token="
 	handlerPanicKind = "handler"
@@ -145,8 +145,8 @@ func TestHTTPRejectsBeforeReadingTheBody(t *testing.T) {
 			authorization: []string{bearerOf(otlptest.Token), malformedBearer},
 		},
 		{
-			name:        "no authorization and a JSON body",
-			contentType: jsonMediaType,
+			name:        "no authorization and a text body",
+			contentType: textMediaType,
 		},
 	}
 	want := handlerOutcome{
@@ -169,14 +169,14 @@ func TestHTTPRejectsBeforeReadingTheBody(t *testing.T) {
 
 func TestHTTPRefusesAWrongMediaTypeWithoutTakingASlot(t *testing.T) {
 	args := validExport()
-	args.contentType = jsonMediaType
+	args.contentType = textMediaType
 	want := handlerOutcome{
 		Status:      http.StatusUnsupportedMediaType,
 		ContentType: protobufMediaType.String(),
 		Recovered:   notAbortedText,
 	}
 	if diff := cmp.Diff(want, handleOnce(t, args, accepting)); diff != "" {
-		t.Errorf("request with a JSON body (-want +got):\n%s", diff)
+		t.Errorf("request with a text body (-want +got):\n%s", diff)
 	}
 }
 

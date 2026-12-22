@@ -12,7 +12,8 @@ import (
 
 const (
 	TokenID             = "testtokenid2"
-	authorizationHeader = "authorization"
+	AuthorizationHeader = "authorization"
+	AuthRejectedEvent   = "otlp.auth.rejected"
 	secretFiller        = "A"
 )
 
@@ -66,7 +67,7 @@ type bearerToken struct {
 
 func (b bearerToken) GetRequestMetadata(_ context.Context, _ ...string) (map[string]string, error) {
 	return map[string]string{
-		authorizationHeader: "Bearer " + b.token,
+		AuthorizationHeader: "Bearer " + b.token,
 	}, nil
 }
 

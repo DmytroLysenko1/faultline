@@ -167,7 +167,7 @@ func requestHeaders(t *testing.T) []byte {
 			Value: "trailers",
 		},
 		{
-			Name:  authorization,
+			Name:  otlptest.AuthorizationHeader,
 			Value: bearerPrefix + otlptest.Token,
 		},
 	} {

@@ -176,7 +176,7 @@ func lastIssued(issued string) string {
 func wantRotation(t *testing.T, shell demoShell, exits []int) rotationOutcome {
 	t.Helper()
 	values := readCollectorValues(t)
-	read := values.secretOf(referencedVariable(values.Collector.Config.Exporters[faultlineExporter].Headers[authorizationKey]))
+	read := values.secretOf(referencedVariable(values.Collector.Config.Exporters[faultlineExporter].Headers[otlptest.AuthorizationHeader]))
 	if read == nil {
 		t.Fatalf("the %s exporter reads no Secret", faultlineExporter)
 	}
