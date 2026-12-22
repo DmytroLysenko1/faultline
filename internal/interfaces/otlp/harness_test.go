@@ -84,6 +84,13 @@ func serveGuarded(t *testing.T, acceptor otlptest.AcceptorFunc, guards otlp.Guar
 	t.Helper()
 	received := otlp.NewIngest(t.Context(), acceptor, guards, settings)
 	var serving sync.WaitGroup
+	if guards.HTTP != nil {
+		serving.Go(func() {
+			if err := received.ServeHTTP(); err != nil {
+				t.Errorf("ServeHTTP: %v", err)
+			}
+		})
+	}
 	serving.Go(func() {
 		if err := received.ServeGRPC(); err != nil {
 			t.Errorf("ServeGRPC: %v", err)
