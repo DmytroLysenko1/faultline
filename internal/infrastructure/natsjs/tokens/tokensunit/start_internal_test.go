@@ -17,6 +17,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tenanttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
@@ -162,7 +163,7 @@ func ingesterGuard(t *testing.T, url string, logs *logtest.Buffer) (rolestack.La
 	layer, guard := DirectoryLayer(fixedConn{
 		conn: conn,
 	}, &Config{
-		Tenant:    testTenant,
+		Tenant:    tenanttest.Tenant,
 		APIPrefix: natsjs.LocalAPIPrefix,
 		Clock:     clock.System{},
 		Logger:    logger,

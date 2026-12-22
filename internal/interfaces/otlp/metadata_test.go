@@ -17,6 +17,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 
 	"github.com/google/go-cmp/cmp"
 	"golang.org/x/net/http2"
@@ -293,7 +294,7 @@ func TestHugeMetadataIsRefusedByTheTransport(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var calls, authentications atomic.Int64
-			listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", loopbackAddress)
+			listener, err := new(net.ListenConfig).Listen(t.Context(), porttest.Network, porttest.Loopback)
 			if err != nil {
 				t.Fatalf("listen: %v", err)
 			}

@@ -28,6 +28,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/signaltest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tenanttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
@@ -37,13 +38,11 @@ const (
 	waitedFakeTime    = 61 * time.Second
 	connectingStage   = "conn/dial"
 	streamSubject     = "spans.p0"
-	streamInfoPrefix  = "$JS.API.STREAM.INFO."
 	repeatedAsks      = 12
 	foreignSubject    = "other.p0"
 	fastStop          = 100 * time.Millisecond
 	topologyDrift     = "nats.topology_drift"
 	streamsNotReady   = "nats.streams_not_ready"
-	testTenant        = "default"
 	testPublishBudget = 2 * time.Second
 	testRequestSlots  = 10
 )
@@ -72,7 +71,7 @@ func connLayerOf(
 
 func journalOptions() *journal.Options {
 	return &journal.Options{
-		Tenant:         testTenant,
+		Tenant:         tenanttest.Tenant,
 		Topology:       rightstest.Topology(),
 		PublishTimeout: testPublishBudget,
 		Clock:          clock.System{},
@@ -403,7 +402,7 @@ func TestAServerWithoutJetStreamIsAVisibleWait(t *testing.T) {
 	proxy := natsjstest.StartProxy(t, natsjstest.StartWithoutJetStream(t, rightstest.NamedAuth()))
 	var asked atomic.Int32
 	proxy.Intercept(func(frame *natsjstest.Frame) natsjstest.Verdict {
-		if strings.HasPrefix(frame.Subject, streamInfoPrefix) {
+		if strings.HasPrefix(frame.Subject, natsjstest.StreamInfoAPIPrefix) {
 			asked.Add(1)
 		}
 		return natsjstest.Forward()

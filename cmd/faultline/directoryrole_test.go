@@ -21,15 +21,14 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tenanttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
 const (
-	tokenStream          = "KV_" + tokens.Bucket
 	driftExitWithin      = 30 * time.Second
 	strangerTokenID      = "strangerid22"
 	defaultTenantTokenID = "defaultuser2"
-	shopTenant           = "shop"
 )
 
 func TestIngesterWaitsForTheTokenBucket(t *testing.T) {
@@ -88,7 +87,7 @@ func TestIngesterExitsOnABucketThatInjectsGrants(t *testing.T) {
 	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	createTokenBucket(t, cluster.URLs()...)
-	natsjstest.DriftMaxAge(t, cluster.URLs()[0], tokenStream)
+	natsjstest.DriftMaxAge(t, cluster.URLs()[0], tokens.StreamName)
 	logs := &logtest.Buffer{}
 	setup, _, _ := ingesterOn(t, cluster.URLs())
 	_, done, _ := launchIngester(t, setup, logs)
@@ -107,7 +106,7 @@ func TestOnlyAGrantedTokenIsAcceptedByTheIngester(t *testing.T) {
 	ensureStreams(t, cluster.URLs()...)
 	logs := &logtest.Buffer{}
 	setup, _, otlpAddress := ingesterOn(t, cluster.URLs())
-	setup.Journal.Tenant = shopTenant
+	setup.Journal.Tenant = tenanttest.Tenant
 	grantToken(t, tokenWith(defaultTenantTokenID), defaultTenant, cluster.URLs()...)
 	notify, done, life := serveIngester(t, setup, logs)
 	waittest.Eventually(t, "serving", life.Served)

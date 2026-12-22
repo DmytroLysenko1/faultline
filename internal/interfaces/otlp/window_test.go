@@ -12,6 +12,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 
 	"google.golang.org/grpc"
@@ -33,7 +34,6 @@ const (
 	heldClientAddressEnv  = "HELD_STREAMS_SERVER"
 	heldClientTest        = "-test.run=^TestAStreamBeforeItsSlotClient$"
 	heldClientCallTimeout = time.Hour
-	loopbackListen        = "127.0.0.1:0"
 )
 
 type blockingMarks struct {
@@ -50,7 +50,7 @@ func TestAStreamBeforeItsSlotCostsAtMostTheWindow(t *testing.T) {
 	if os.Getenv(heldClientAddressEnv) != "" {
 		t.Skip("the client process runs TestAStreamBeforeItsSlotClient only")
 	}
-	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", loopbackListen)
+	listener, err := new(net.ListenConfig).Listen(t.Context(), porttest.Network, porttest.Loopback)
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}

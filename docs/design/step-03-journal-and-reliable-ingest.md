@@ -100,7 +100,7 @@ topology.Builder ──► memgraph ──► connectapi GetGraph
 | `internal/application/ingest` | без изменений | как в шаге 2 |
 | `internal/domain/credential`, `internal/application/ingestauth` (3b) | токены и аутентификация | stdlib / `credential` |
 | `internal/application/tokenadmin` (3b-1) | выпуск, отзыв, список: компенсация при сбое показа и неизвестном исходе | `credential` |
-| `internal/infrastructure/idlerule` | правило простоя, общее для `memjournal` и `natsjs/feed` | `batch` |
+| `internal/domain/telemetry/batch/idle.go` | правило простоя, общее для `memjournal` и `natsjs/feed` | `batch` |
 | `internal/infrastructure/natsjs/record` | формат записи v1 (заголовок 32 B), `Encode` (заём буфера), `ReadHeader`, `Decode`, `MsgID`, `PartitionOf` | `domain/telemetry/*`; без `nats.go` |
 | `internal/infrastructure/natsjs` | `Dial` (три соединения), `Topology` (P, R, лимиты), `EnsureTopology` / `VerifyTopology`, `classify` | `nats.go`, `jetstream` |
 | `internal/infrastructure/natsjs/journal` | `Journal` (порт `spanJournal`): разбиение по партициям, `PublishAsync`, бюджет ожидания | `natsjs`, `record`, `ingest` |
@@ -112,11 +112,11 @@ topology.Builder ──► memgraph ──► connectapi GetGraph
 | `internal/interfaces/otlp`, `otlp/otlphttp` (3b) | тап, слоты, OTLP/HTTP | как в шаге 1 + `ingestauth` через порт |
 | `internal/infrastructure/journaltest` | `RunFeedContract`, `RunCheckpointContract` — общие контрактные тесты адаптеров | `processing` |
 | `cmd/faultline` | роли, `tokens` (3b), env, бюджеты ролей, восстановление при старте, шов `drainSource` | всё |
-| `test/natsjs`, `test/natscluster` | встроенный NATS (`make verify`) / testcontainers R3 (тег `integration`) | `nats-server/v2` / `testcontainers-go` только здесь |
+| `internal/infrastructure/natsjs/natsjstest` | встроенный NATS, R1 и R3 в процессе (`make verify`) | `nats-server/v2` — только в тестах, `natsjstest` и `rights/rightstest` (depguard `nats-server-is-a-test-harness`); testcontainers в go.mod нет |
 
 > Рефактор слоёв, шаг 2: `idlerule.Rule` теперь `batch.IdleRule` (`internal/domain/telemetry/batch/idle.go`); ниже по тексту `idlerule` — историческое имя.
 
-**depguard:** `nats-in-adapter-only` (`nats-io` — только `natsjs/**`, `cmd/**`, `test/nats*`); `no-self-tracing-on-ingest` + `natsjs/**`, `idlerule`, `credential`, `otlphttp`; `natsjs-record-pure`; `credential` — лист. **forbidigo:** исключение «only a journal adapter stamps ReceivedAt» — на `natsjs/feed`; `nats.ReconnectBufSize` — только `natsjs/conn.go`.
+**depguard:** `nats-stays-in-natsjs` (`nats-io` в `internal/**` и `pkg/**` — только `natsjs/**` и тесты); `nats-server-is-a-test-harness` (`nats-server` — только тесты, `natsjstest`, `rights/rightstest`); `no-self-tracing-on-ingest` на `application/**`, `interfaces/otlp/**`, `journaltest/**`, `memgraph/**`, `natsjs/**`; `natsjs-record-pure`; `credential-is-a-stdlib-leaf`. **forbidigo:** «only the journals stamp ReceivedAt» — исключение на `journaltest`, `natsjs/feed`, `batch`; `nats.ReconnectBufSize` задаётся только в `natsjs/conn.go` (правила линтера на это нет).
 
 ---
 
@@ -462,7 +462,7 @@ OK на `Export` отдаётся **только** после того, как `
 - E0.5 — только при 50 000 спанов/с, не «при найденном потолке»; все отказы — на профиле `ha`, для `strict` данных отказов нет;
 - **все замеры записи — при P = 1 и записях по 1 440 спанов**, а в проде запрос режется на P записей по партициям (D-8; стенд `natsjournal/journal.go:197–209`) и на стенде публикуется последовательно (`:226–236`) — пересчёт на P = 8 ниже.
 
-Числа — медиана по повторам; разброс и n — в строках. Сырые данные — в архиве; воспроизведение — бандл стенда (`run-all.sh` → `run-fast.sh e01 e01b e03 e02 e04 e05`, агрегатор `summarize.py`); **код стенда в репозиторий не внесён** — перенести в `test/e0/` при повторе в срезе 7.
+Числа — медиана по повторам; разброс и n — в строках. Сырые данные — в архиве; воспроизведение — бандл стенда (`run-all.sh` → `run-fast.sh e01 e01b e03 e02 e04 e05`, агрегатор `summarize.py`); **код стенда в репозиторий не внесён** — перенести в репозиторий при повторе в срезе 7.
 
 **Что стенд может и чего не может.** Ноутбук с общим SSD у трёх реплик не даёт масштабировать P: P1 → P2 — ×1,12, P4 — ×1,13 (n = 1). **Ограничитель записи не установлен**: лидер занят на 148–164 % из 200 %, клиент — 26–34 %, загрузку устройства стенд не снимал, «общий диск» — гипотеза, не замер. Процессор (E0.3) и ингестер (E0.4) мерились на выделенных ядрах.
 
@@ -703,7 +703,7 @@ waitCtx := WithTimeout(ctx, min(publish_timeout (2 s), remaining − publish_res
 - **I13 — нет OK без durability.** Каждый OK по запросу с валидными спанами ⇒ PubAck (или `Duplicate` — только на закоммиченную запись) **каждой** записи запроса. Запрос без валидных спанов — OK с `partial_success` без записи. Ни один путь (под-дедлайн, отмена, разрыв, буфер переподключения — выключен, скрытый повтор, 10158, частично подтверждённый запрос, `GracefulStop`) не даёт OK раньше. Тесты: `TestNoPathAnswersOKWithoutAPubAck`, `TestTwoOfThreeReplicasDownGivesRetryableErrorNotOK`, `TestEveryAcknowledgedKeyIsInAStreamOrACheckpoint`.
 - **I14 — финалы — функция журнала, в том числе через рестарт.** (а) Два прочтения партиции с одной позиции в новых процессах дают байт-в-байт одинаковые финалы; (б) **восстановление из чекпоинта на позиции k + повтор с k + 1 даёт те же финалы, что непрерывный прогон** (kill-тест `TestKilledProcessorProducesTheSameFinalsAsAnUninterruptedRun`: `SIGKILL` в случайный момент 100 раз, включая момент записи spool и загрузки). **Сделано в 3c/3c-app:** домен — `topology.TestKilledProcessorProducesTheSameFinalsAsAnUninterruptedRun` (300 сценариев); через `Pipeline` и `Restore` — `test/restart.TestARestartedPipelinePublishesTheSameFinalsAsAnUninterruptedOne` (100 сценариев: убит на случайном `Receive` или посреди записи spool, ранние панели в половине; финалы привязаны к числу выданных записей, а не к позиции из meta); момент загрузки и CAS — в срезе natsjs/checkpoint на настоящем Object Store. Golden шага 2 — тест ядра на синтетических часах.
 - **I15 — нет потери подтверждённого из-за удержания.** Запись удаляется из стрима только после фиксации чекпоинта (CAS указателя) с позицией ≥ её позиции; `MaxAge = 0`, `DiscardNew`; смена личности стрима — стоп без удержания. Тесты: `TestAFullStreamRejectsNewRecordsAndKeepsEveryAcknowledgedOne`, `TestRetentionNeverPassesTheCommittedCheckpoint` (property), `TestAStaleLeaseHolderCannotMoveTheCheckpointPointer`, `TestARecreatedStreamStopsTheFeedWithoutRetention`.
-- **I16 — изоляция типов и честный счёт правок ядра.** Типы NATS — только `natsjs/**`, `cmd/`, тесты NATS (depguard). **Правки ядра из-за замены журнала = 0 строк** (проверялось `hack/core-diff-check.sh` до закрытия шага 3; инвариант выполнен, проверка удалена — раскладку по слоям держат depguard и проверки размещения). Правки ядра как новые возможности перечислены поимённо: D-26 (чекпоинт домена, `Delivery.Position`, порты `checkpointSink`/`checkpointSource`, `Restore`, каденс), D-10 (3b: `credential`, `ingestauth`), D-12 (строки `selfalert`), D-30 (дефолты `tombstoneTTL`, `max_pending` — `cmd`). Метрика-заместитель, а не цель (ревью pstack): шаги 4, 5, 18 тоже правят порты.
+- **I16 — изоляция типов и честный счёт правок ядра.** Типы NATS — только `natsjs/**`, `cmd/`, тесты NATS (depguard). **Правки ядра из-за замены журнала = 0 строк** (проверялось скриптом core-diff-check до закрытия шага 3; инвариант выполнен, проверка удалена — раскладку по слоям держат depguard и проверки размещения). Правки ядра как новые возможности перечислены поимённо: D-26 (чекпоинт домена, `Delivery.Position`, порты `checkpointSink`/`checkpointSource`, `Restore`, каденс), D-10 (3b: `credential`, `ingestauth`), D-12 (строки `selfalert`), D-30 (дефолты `tombstoneTTL`, `max_pending` — `cmd`). Метрика-заместитель, а не цель (ревью pstack): шаги 4, 5, 18 тоже правят порты.
 - **I17 — учёт приёма.** `RPC/запросов, прошедших тап = подтверждено + дубли + пустые + отказано(стрим полон / бюджет ожидания) + отказано(недоступно, по причинам) + отказано(слишком велик) + прервано(ctx) + отказано(декодирование)`; [3b] `проверено тапом = пропущено + отказано(слоты, доля токена, скорость, аутентификация по причинам)`.
 - **I18 — учёт чтения и чекпоинтов.** `прочитано = доставлено пакетов + пульсов + завершено через DLQ + удерживается до стопа`; `доставлено = освобождено + удерживается Pipeline`; `зафиксированная позиция чекпоинта ≤ последняя применённая ≤ последняя прочитанная`; пропущенное пробелом — отдельно.
 
@@ -750,7 +750,7 @@ waitCtx := WithTimeout(ctx, min(publish_timeout (2 s), remaining − publish_res
 
 **Требование к шагу 4 (ревью pstack 3c-app).** Финалы уходят в `FinalSink` синхронно из `Apply`; буферизованный sink ClickHouse обязан сделать финалы до позиции k долговечными **до** `Close` чекпоинта k (барьер flush в порядке «Publish → Release → flush финалов → Begin»), иначе удержание удалит записи, финалы которых ещё в буфере, и `SIGKILL` потеряет их без возможности пересчёта.
 
-**Проверка архитектуры (шаг 3, выполнена; скрипт удалён после шага 3).** `hack/core-diff-check.sh <v0.1.2>`: правки существующих файлов `internal/domain`, `internal/application`, `pkg/` — только в списке D-26 (сериализация агрегатов, `Delivery.Position`, `checkpointSink`/`checkpointSource`, `Restore`, каденс), D-12, [3b] D-10; иначе — провал DoD.
+**Проверка архитектуры (шаг 3, выполнена; скрипт удалён после шага 3).** Скрипт core-diff-check `<v0.1.2>`: правки существующих файлов `internal/domain`, `internal/application`, `pkg/` — только в списке D-26 (сериализация агрегатов, `Delivery.Position`, `checkpointSink`/`checkpointSource`, `Restore`, каденс), D-12, [3b] D-10; иначе — провал DoD.
 
 ## 4. Бюджет дедлайнов
 
@@ -933,7 +933,7 @@ FSM ингестера — как в ред. 2 (приложение А) с за
 
 | Цель | Команда |
 |---|---|
-| Всё, что гоняет CI | `make verify` (+ `test/natsjs`, fuzz-корпуса) |
+| Всё, что гоняет CI | `make verify` (+ тесты `internal/infrastructure/natsjs` на встроенном сервере, fuzz-корпуса) |
 | Интеграция R3 | `make test-integration` |
 | Лаборатория нагрузки | протокол E0 в разделе «E0: результаты» (код стенда вне репозитория) |
 | Бенчмарки / профиль | `make bench` / `make profile` |
@@ -1586,7 +1586,7 @@ func PartitionOf(traceID ids.TraceID, partitions int) uint16
 - Страж размера проверяется в цикле кодирования с учётом заголовка, тенанта и таблицы (точные длины varint): отказ от пакета больше 6 MiB не строит запись целиком.
 - Замер (M1 Pro, синтетика 500 сервисов × 200 операций, запись 512 спанов): кодирование 134 ns/спан, 6 аллокаций; декодирование 148 ns/спан, ≈ 1,7 аллокации на спан — по одной на различную строку (на дампе OTel Demo их почти нет, отсюда 39 ns спайка); вес записи 82 B/спан (не 52,6 B дампа).
 
-**`internal/infrastructure/idlerule` (срез 1, 13.11):** `type Rule struct{ After time.Duration; Started bool; Candidate, Since time.Time }` с методами `Due(now)`, `DueBefore(next batch.Batch)`, `Record(batch.Batch)` — правило простоя, вынесенное из `memjournal` без изменения его поведения (ревью pocock/pstack/osmani: пульс в `memjournal` возможен только после старта правила, все пути записи сверены). Уточнение по спеке: правило запускает **только запись с данными**, а пульс до первой записи с данными не меняет состояние (пульс прежнего держателя с убежавшей меткой лидера не сдвигает кандидата). **Требования к срезу 3 (`natsjs/feed`):** (1) `After > 0` проверяется при открытии feed — у `Rule` нет конструктора, нулевое `After` давало бы пульс перед каждой записью; (2) открытый вопрос — после восстановления хвост простаивающей партиции может состоять из одних пульсов: правило не стартует, новых пульсов нет, и окна, открытые в чекпоинте, не закроются до первых данных; решение (старт правила по позиции восстановления или по `ReceivedAt` чекпоинта) — в дизайне среза 3 с тестом контракта `journaltest.RunFeedContract` для обоих адаптеров.
+**`idlerule.Rule` (срез 1, 13.11; историческое описание — сейчас это `batch.IdleRule` в `internal/domain/telemetry/batch/idle.go` с конструктором `ResumedIdleRule`):** `type Rule struct{ After time.Duration; Started bool; Candidate, Since time.Time }` с методами `Due(now)`, `DueBefore(next batch.Batch)`, `Record(batch.Batch)` — правило простоя, вынесенное из `memjournal` без изменения его поведения (ревью pocock/pstack/osmani: пульс в `memjournal` возможен только после старта правила, все пути записи сверены). Уточнение по спеке: правило запускает **только запись с данными**, а пульс до первой записи с данными не меняет состояние (пульс прежнего держателя с убежавшей меткой лидера не сдвигает кандидата). **Требования к срезу 3 (`natsjs/feed`):** (1) `After > 0` проверяется при открытии feed — у `Rule` нет конструктора, нулевое `After` давало бы пульс перед каждой записью; (2) открытый вопрос — после восстановления хвост простаивающей партиции может состоять из одних пульсов: правило не стартует, новых пульсов нет, и окна, открытые в чекпоинте, не закроются до первых данных; решение (старт правила по позиции восстановления или по `ReceivedAt` чекпоинта) — в дизайне среза 3 с тестом контракта `journaltest.RunFeedContract` для обоих адаптеров.
 
 **`BenchmarkExport*` (срез 1, M1 Pro, дамп OTel Demo, 740 B/спан OTLP, 119 B/спан gzip):** весь путь gRPC + gzip в одном процессе ≈ 9,5–10,9 µs/спан (вместе с клиентом); доля ингестера без стека gRPC (`BenchmarkExportServerSide`) ≈ 5,3 µs/спан на 512 спанах; параллельно (`BenchmarkExportServerSideParallel`, без журнала): **169 000 спанов/с на 1 CPU, 305 000 на 2 CPU**. Раскладка по стадиям (замер osmani): разбор pdata 37 %, gunzip 33 %, `Weigh` 22 %, `spanmap` + `AcceptBatch` 7 %; GC и `madvise` не доминируют (профиль macOS засчитывает простаивающие потоки). **Для H8** (≥ 250 000 спанов/с на 2 vCPU с журналом): запас до кодирования записи, CRC и публикации — 1,2×, на vCPU Linux меньше; решение — по E0.4 в Linux-контейнере. Дешёвый рычаг, проверенный прототипом: gzip `klauspost/compress` (уже косвенная зависимость), зарегистрированный под именем `gzip` в composition root, −0,5 µs/спан (≈ +10 % пропускной способности) — D-* на апрув после E0.4.
 
@@ -1596,13 +1596,13 @@ func PartitionOf(traceID ids.TraceID, partitions int) uint16
 
 ## Критерии приёмки (Definition of Done)
 
-**Шаг 3:** `make verify` зелёный; goleak; E0 проведён, протокол и решения КТ-0 в документе; I13 (FR-ING-003 встроенный R3 + testcontainers); **I14 через рестарт** (kill-тест); I15 (удержание после фиксации, зомби-держатель); I16 (`hack/core-diff-check.sh` — только D-26, D-12); I17, I18 в демо; FMEA 1–12, 14–25, 34–38 — тесты; бюджет памяти по ролям по КТ-0; сквозной замер R3 по целевым числам; `make demo-3`; fresh-context ревью срезов 2, 3, 3c, 4; тег `v0.1.3`.
+**Шаг 3:** `make verify` зелёный; goleak; E0 проведён, протокол и решения КТ-0 в документе; I13 (FR-ING-003 встроенный R3 + testcontainers); **I14 через рестарт** (kill-тест); I15 (удержание после фиксации, зомби-держатель); I16 (скрипт core-diff-check — только D-26, D-12); I17, I18 в демо; FMEA 1–12, 14–25, 34–38 — тесты; бюджет памяти по ролям по КТ-0; сквозной замер R3 по целевым числам; `make demo-3`; fresh-context ревью срезов 2, 3, 3c, 4; тег `v0.1.3`.
 
 **Шаг 3b:** тег — только при 3b-1 + 3b-2 (решение 6) + 3b-4 (решения 1, 2); FMEA 13, 26–33; FR-SEC-002, FR-ING-005 (HTTP), FR-ING-001 (HTTP трейсов), NFR-SEC-001 (NATS); `make demo-3b`; статусы 9.3, глоссарий, перенос D-25/D-28 в план; тег `v0.1.4`.
 
 ## Зависимости в `go.mod`
 
-Как в ред. 2: `nats.go` v1.55.0 (Apache 2.0, прод); `nats-server/v2` v2.15.2 (Apache 2.0, только тесты); `testcontainers-go` v0.44.0 (MIT, только `test/natscluster`); `golang.org/x/sync` (уже есть). Стенд E0 зависимостей в репозиторий не добавляет.
+Как в ред. 2: `nats.go` v1.55.0 (Apache 2.0, прод); `nats-server/v2` v2.15.2 (Apache 2.0, только тесты); `testcontainers-go` v0.44.0 (MIT, только тесты кластера); `golang.org/x/sync` (уже есть). Стенд E0 зависимостей в репозиторий не добавляет.
 
 ## Риски шага
 
@@ -1665,7 +1665,7 @@ func PartitionOf(traceID ids.TraceID, partitions int) uint16
 | [MEDIUM] Дедуп — pstack — ключ из xxhash64: коллизия = молчаливая потеря подтверждённого пакета | 128 бит SHA-256 (11,3 µs); тенант в хэше |
 | [MEDIUM] Рестарт — pstack — финалы окон, начатых до хвоста повтора, после рестарта неполные, но с тем же id → шаг 4 перезапишет полный неполным | записано в «Границы» и открытый вопрос 2 для шага 4/5 |
 | [MEDIUM] Память — osmani — запись в полёте не входила в строку OTLP | проба `TestHeldRequestDuringPublishStaysWithinTheBudget` (запас 44 − 38,1 = 5,9 MiB ≥ 4,9 MiB); запасной `ExportHeapRatio` 12 |
-| [MEDIUM] Порты — pocock — проверка «ядро не изменилось» в ред. 0 была словами | `hack/core-diff-check.sh` в DoD, список разрешённых путей D-10, D-12 |
+| [MEDIUM] Порты — pocock — проверка «ядро не изменилось» в ред. 0 была словами | скрипт core-diff-check в DoD, список разрешённых путей D-10, D-12 |
 | [LOW] Спайк — osmani — аллокации чтения и публикации мерялись с сервером в процессе | помечены верхней границей; клиентские — C9 в срезе 0 |
 | [LOW] fsync — osmani — `always` на APFS занижен | C7 на ext4, порог 100 ms |
 | [LOW] `docker stop` и ленивый fsync — pstack — ред. 0 считал это потерей для `dev` | page cache ВМ общий для узлов kind; C6 проверяет; потеря — только OS crash ВМ |
@@ -1761,9 +1761,9 @@ pocock — approve after MEDIUM (2 HIGH); osmani — approve after MEDIUM (1 HIG
 | Роли и жизненный цикл | e2e `cmd/faultline` со встроенным NATS | `ingester` + `processor`: OTLP-пара → ребро в `GetGraph`; остановка каждой роли ≤ бюджета; `all` + memory = e2e шага 2; ингестер не стартует при объявленной версии процессора меньше своей; goleak |
 | Бюджет памяти | пробы | по ролям; запись в полёте в `ExportHeapRatio`; сырые байты pull; буфер соединения публикации |
 
-**Пирамида:** unit с fake журнала, моделирующим сервер → встроенный `nats-server` в процессе (`test/natsjs`, `make verify`, R1 и R3) → testcontainers R3 (`test/natscluster`, тег `integration`, ночью и перед тегом) → kind (`make demo-3`). Toxiproxy не вводится.
+**Пирамида:** unit с fake журнала, моделирующим сервер → встроенный `nats-server` в процессе (`internal/infrastructure/natsjs/natsjstest`, `make verify`, R1 и R3) → testcontainers R3 (тег `integration`, ночью и перед тегом) → kind (`make demo-3`). Toxiproxy не вводится.
 
-**goleak.** `goleak.VerifyTestMain` во всех пакетах с соединениями NATS; соединения гасятся `Drain`/`Close` с ожиданием `ClosedHandler`, встроенный сервер — `Shutdown` + `WaitForShutdown`. Остаточные горутины сервера (если будут) — точечный `IgnoreTopFunction` с причиной **только** в `test/natsjs`. testcontainers — `test/natscluster`, Ryuk выключен, `Terminate` в `t.Cleanup`.
+**goleak.** `goleak.VerifyTestMain` в пакетах с соединениями NATS, кроме `internal/infrastructure/natsjs/rights` и `hack/natsaccounts`; соединения гасятся `Drain`/`Close` с ожиданием `ClosedHandler`, встроенный сервер — `Shutdown` + `WaitForShutdown`. Остаточные горутины сервера — точечный `IgnoreTopFunction` с причиной; сейчас он один, в `internal/infrastructure/natsjs/checkpoint/world_internal_test.go`. testcontainers в репозитории нет.
 
 **Fresh-context ревью** (`concurrency-reviewer`) до сдачи кода: срезы 2, 3, 3b (аренда), 4, 5.
 
@@ -1958,7 +1958,7 @@ stateDiagram-v2
 | `REPLAY_TAIL` | `2m` | ≥ `PAIRING_TTL + WATERMARK_DELAY + ALLOWED_LATENESS + IDLE_ADVANCE_AFTER`, ≤ 30 min; по байтам всегда ≤ ¼ `MaxBytes` (константа) |
 | `PURGE_INTERVAL` | `10s` | 1 s … 5 min |
 
-Имена в NATS — константы: стрим `SPANS_P<n>` (партиция; тенант — метка записи, D-3'), `DLQ` (`dlq.>`), KV `ingest_tokens`, `leases`. Аренда: TTL 25 s, продление раз в 2,5 s, держатель считает её потерянной через 20 s без продления — константы `cmd/faultline/partitionopts.go`. Конфигурация сервера NATS (манифесты): `max_payload: 8MB`; `jetstream { sync_interval: always; max_file_store: ≥ 2 × Σ MaxBytes }` в `ha`; `Dial` проверяет `max_payload`, остальное стережёт `test/demo/manifests_test.go`.
+Имена в NATS — константы: стрим `SPANS_P<n>` (партиция; тенант — метка записи, D-3'), `DLQ` (`dlq.>`), KV `ingest_tokens`, `leases`. Аренда: TTL 25 s, продление раз в 2,5 s, держатель считает её потерянной через 20 s без продления — константы `internal/infrastructure/partition/options.go`. Конфигурация сервера NATS (манифесты): `max_payload: 8MB`; `jetstream { sync_interval: always; max_file_store: ≥ 2 × Σ MaxBytes }` в `ha`; `Dial` проверяет `max_payload`, остальное стережёт `test/demo/manifests_test.go`.
 
 ### А.7 Жизненный цикл ролей ред. 2
 
@@ -1987,7 +1987,7 @@ stateDiagram-v2
 | Чей ctx | `signalCtx` — только `run`; OTLP/HTTP — явные `GracefulStop`/`Shutdown`; `Run` справочника — `WithCancel(WithoutCancel(signalCtx))` | `pipelineCtx` — как в шаге 1; насос и обслуживание — свой ctx внутри `Feed` (хранится только cancel — `containedctx`), отменяет `Feed.Close`; ctx `OpenFeed` — только для старта | объединение |
 | `/healthz` (liveness) | Serving | Serving (граф в памяти отдаётся и при стопе насоса) | Serving |
 | `/readyz` | Serving ∧ соединение публикации живо ∧ справочник свеж | Serving ∧ аренда держится ∧ насос не в «стопе» | обе |
-| Остановка | OTLP `GracefulStop` 3,5 s → `Stop` → справочник → `Drain` 0,5 s → HTTP 2 s | `Feed.Close` 0,5 s → `Pipeline` дочитывает канал → `ErrFeedClosed` → `Publish` ≤ 2,5 s (+ 0,5) → аренда `kv.Delete` → `Drain` → HTTP | OTLP → справочник → `Feed.Close` → дренаж → аренда → `Drain` → HTTP |
+| Остановка | OTLP `GracefulStop` 3,5 s → `Stop` → справочник → `Drain` 0,5 s → HTTP 2 s | `Feed.Close` 0,5 s → `Pipeline` дочитывает канал → `ErrFeedClosed` → `Publish` ≤ 2,5 s (+ 0,5) → аренда `kv.Delete` → `Drain` → HTTP | обратный порядку старта, который решает `roleLayers` в `cmd/faultline/roles.go`; p0 останавливается раньше OTLP безопасно: Export подтверждается только после pubAck журнала, а следующий владелец переигрывает журнал; standby `all` принимает OTLP Export, пока ждёт аренду, `/readyz` при этом false |
 | Остаток при выходе | — | Info `lifecycle.feed_unprocessed` (доставлено, но не завершено — в стриме, переиграется) | только при `memory` — `drain_incomplete`, как в шаге 2 |
 | Неожиданный выход | OTLP/справочник → Draining, код 1 | `Pipeline`, насос (личность, аренда, `reset`) → Draining без дренажа, код 1 | `Pipeline` вышел → OTLP остановить; подтверждённое в стриме переживёт процесс |
 
@@ -2001,7 +2001,7 @@ stateDiagram-v2
 
 #### Демо `make demo-3`
 
-1. Как `make demo-2`, манифест `deploy/dev/step3/`: StatefulSet NATS R1 (`nats:2.15.2-alpine`, `max_payload: 8MB`, PVC 4 GiB = 2 × `MaxBytes`), Deployment `faultline ingester` и `faultline processor` (`replicas: 1`, `strategy: Recreate`), Service ingester 4317, processor 8080.
+1. Как `make demo-2`, на манифесте шага 3. Он в репозиторий не внесён; его преемник — `deploy/dev/skeleton/`: NATS R1 как Deployment (`nats:2.15.3`, `max_payload: 8MB`, PVC 6Gi), один Deployment `faultline` в роли `all` (`replicas: 1`, `strategy: Recreate`), один Service с портами 4317 и 8080.
 2. `faultline tokens init`, затем `kubectl exec … -- /faultline tokens issue --stdout` без `-t` → Secret `otel-demo/ingest-token` (ключ `token`; 3b-1 делает это в `make demo-1`); overlay Collector: `headers: {authorization: "Bearer ${env:INGEST_TOKEN}"}`, `extraEnvs` из Secret, `send_batch_max_size: 2048`.
 3. `hack/democheck -red -journal`: проверки шага 2 + I17 и I18 по `pipeline.stats` обеих ролей; `journal.published > 0`; `auth.rejected_* = 0`; `feed.poison_skipped = 0`; `feed.sequence_gap_records = 0`; `feed.lag_seconds < 30`.
 4. Отрицательные проверки: `telemetrygen` без токена → `UNAUTHENTICATED`; отозванный токен через 20 s → `UNAUTHENTICATED`.
@@ -2157,7 +2157,7 @@ func (s *Store) List(ctx context.Context) ([]credential.Grant, error)
 // ErrBucketDrift, ErrNeedsRecreate, ErrIrreversible, ErrNoLeader, ErrNoQuorum, ErrTooManyKeys, ErrUnacceptedGrant
 ```
 
-Тесты среза 2 (`test/natsjs`): `TestAppendWaitsForThePubAck`, `TestRetryOfAnAcknowledgedRequestIsADuplicate`, `TestTwoOfThreeReplicasDownGivesRetryableErrorNotOK`, `TestLeaderWithoutReplicasTimesOutUnavailable`, `TestLeaderChangeKeepsAcknowledgedRecords`, `TestAFullStreamRejectsNewRecordsAndKeepsEveryAcknowledgedOne`, `TestPublishDuringDisconnectFailsFastAndNeverLate`, `TestIngesterExitsWhenNATSIsUnreachableAtStart`, `TestConcurrentStartsConvergeOrFailWithADiff`, `TestStopWhileNATSIsDownAnswersEveryHandlerWithoutOK`, `TestHeldRequestDuringPublishStaysWithinTheBudget`, `TestEveryNATSErrorMapsToOneIngestSentinel` (ответы живого R3); unit: `TestNoPathAnswersOKWithoutAPubAck`, `TestTimeoutAfterApplyIsUnavailableAndTheRetryIsADuplicate`, `TestClientCancelDuringPublishIsCancelledNotOK`, `TestHiddenRetriesStayWithinTheRemainingDeadline`, `TestADoomedPublishIsNotStarted`, `TestSlowPubAckBeyondTheSubDeadlineIsUnavailable`, `TestTimeoutsLandInTheTopBucket`.
+Тесты среза 2 (исторический список плана; под этими именами в коде есть только `TestTwoOfThreeReplicasDownGivesRetryableErrorNotOK` в `internal/infrastructure/natsjs/publisher_test.go` и `TestNoPathAnswersOKWithoutAPubAck` в `internal/infrastructure/natsjs/journal/journal_test.go`): `TestAppendWaitsForThePubAck`, `TestRetryOfAnAcknowledgedRequestIsADuplicate`, `TestTwoOfThreeReplicasDownGivesRetryableErrorNotOK`, `TestLeaderWithoutReplicasTimesOutUnavailable`, `TestLeaderChangeKeepsAcknowledgedRecords`, `TestAFullStreamRejectsNewRecordsAndKeepsEveryAcknowledgedOne`, `TestPublishDuringDisconnectFailsFastAndNeverLate`, `TestIngesterExitsWhenNATSIsUnreachableAtStart`, `TestConcurrentStartsConvergeOrFailWithADiff`, `TestStopWhileNATSIsDownAnswersEveryHandlerWithoutOK`, `TestHeldRequestDuringPublishStaysWithinTheBudget`, `TestEveryNATSErrorMapsToOneIngestSentinel` (ответы живого R3); unit: `TestNoPathAnswersOKWithoutAPubAck`, `TestTimeoutAfterApplyIsUnavailableAndTheRetryIsADuplicate`, `TestClientCancelDuringPublishIsCancelledNotOK`, `TestHiddenRetriesStayWithinTheRemainingDeadline`, `TestADoomedPublishIsNotStarted`, `TestSlowPubAckBeyondTheSubDeadlineIsUnavailable`, `TestTimeoutsLandInTheTopBucket`.
 
 Тесты среза 3–3b: `journaltest.RunFeedContract` (оба адаптера), `TestAFastLeaderClockDoesNotMoveReceivedAt`, `TestAClockStepBackIsClampedToTheLastReceivedAt`, `TestAHeartbeatIsWrittenOnlyAfterTheFirstDataRecord`, `TestALaggingFeedWritesNoHeartbeat`, `TestAStalledFeedWritesNoHeartbeat`, `TestAHeartbeatNeverLandsBeforeAnUnreadRecord`, `TestStarvationCountsOnlyConflictsInARow`, `TestPurgeNeverPassesTheFirstUnfinishedPosition` (property), `TestPurgeKeepsTheReplayTailBoundedByBytes`, `TestPurgeIsChunked`, `TestARecreatedStreamStopsTheFeedWithoutPurging`, `TestOnlyTheLeaseHolderReadsWritesHeartbeatsAndPurges`, `TestALostLeaseStopsPurgeBeforeAnythingElse`, `TestProcessorRestartReplaysTheTailAndLosesNoUnprocessedRecord`, `TestCorruptRecordGoesToTheDLQAndIsSkipped`, `TestSystemicCorruptionHaltsInsteadOfDraining`, `TestDLQOutageStallsVisibly`, `TestUnknownVersionHaltsTheFeedWithoutSkipping`, `TestASequenceGapIsCountedAndAlerted`, `TestRestartDoesNotReportAFalseGap`, `TestFeedResumesWithoutAGapAfterServerRestart`, `TestAStoppedPipelineBoundsTheRawBytesInTheClient`, `TestASlowProcessorTurnsIntoBackpressureNotLoss`, `TestProcessorStopLeavesUnpublishedRecordsInTheStream`, `TestTailReplayTime`, `TestReleaseIsIdempotentAndReturnsTheCredit`, `TestAWeightAboveTheCreditIsCorrupt`; **КТ-2**: `TestTwoReadsOfOneStreamGiveTheSameFinals`.
 
@@ -2193,7 +2193,7 @@ type Grants map[ID]Grant
 func Parse(raw string) (IngestToken, error)
 func ParseID(raw string) (ID, error)
 func Generate(random io.Reader, tenant string, issuedAt time.Time) (IngestToken, Grant, error)
-func Reveal(token IngestToken) string // forbidigo: только internal/infrastructure/natsjs/tokens/tokensrun/output.go
+func Reveal(token IngestToken) string // forbidigo: только internal/interfaces/tokenscli/output.go
 func (g Grants) Admit(token IngestToken, tenant string) (Grant, error) // фиктивное сравнение при промахе (A7)
 ```
 

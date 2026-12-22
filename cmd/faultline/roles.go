@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
@@ -100,7 +101,7 @@ func ingesterStack(setup *ingesterSetup, life *rolestack.Lifecycle, logger *slog
 	if err := errors.Join(tracingErr, connErr, ingestErr); err != nil {
 		return nil, err
 	}
-	role.Layers = roleLayers(role, front, ingest...)
+	role.Layers = roleLayers(role, front, ingest)
 	return role, nil
 }
 
@@ -119,13 +120,18 @@ type frontLayers struct {
 	Conn    rolestack.Layer
 }
 
-func roleLayers(role *rolestack.Stack, front *frontLayers, work ...rolestack.Layer) []rolestack.Layer {
-	return append([]rolestack.Layer{
+func roleLayers(
+	role *rolestack.Stack,
+	front *frontLayers,
+	ingest []rolestack.Layer,
+	work ...rolestack.Layer,
+) []rolestack.Layer {
+	return slices.Concat([]rolestack.Layer{
 		front.Tracing,
 		front.API,
 		front.Conn,
 		role.StatsLayer(),
-	}, work...)
+	}, ingest, work)
 }
 
 func ingestLayers(

@@ -16,7 +16,6 @@ import (
 )
 
 const (
-	servingName    = "otlp"
 	missingKeyFile = "missing-key.pem"
 )
 
@@ -33,7 +32,7 @@ func subjectOf(certificate *tls.Certificate) string {
 }
 
 func TestAListenerOffLoopbackNeedsAReadableTLSPair(t *testing.T) {
-	issued := tlstest.NewAuthority(t).Issue(t, servingName, x509.ExtKeyUsageServerAuth)
+	issued := tlstest.NewAuthority(t).Issue(t, tlstest.ServerName, x509.ExtKeyUsageServerAuth)
 	tests := []struct {
 		name string
 		args otlp.Listen
@@ -125,7 +124,7 @@ func TestAListenerOffLoopbackNeedsAReadableTLSPair(t *testing.T) {
 				KeyFile:  issued.KeyFile,
 			},
 			want: listenWant{
-				Subject: servingName,
+				Subject: tlstest.ServerName,
 			},
 		},
 		{

@@ -12,6 +12,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease/leasetest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
@@ -19,15 +20,13 @@ import (
 )
 
 const (
-	feedMaxBytes      = 64 << 20
-	feedMaxFootprint  = 6 << 20
-	feedPullBytes     = 16 << 20
-	feedIdleAfter     = 35 * time.Second
-	receiveLimit      = 10
-	receiveWait       = time.Second
-	firstPartitionKey = "processor.p0"
-	intruderToken     = "intruder/1"
-	firstPosition     = 1
+	feedMaxBytes     = 64 << 20
+	feedMaxFootprint = 6 << 20
+	feedPullBytes    = 16 << 20
+	feedIdleAfter    = 35 * time.Second
+	receiveLimit     = 10
+	receiveWait      = time.Second
+	firstPosition    = 1
 )
 
 func TestAFeedWhoseLeaseKeyIsTakenSuspendsCommitsThenStopsWithTheLeaseLost(t *testing.T) {
@@ -41,7 +40,7 @@ func TestAFeedWhoseLeaseKeyIsTakenSuspendsCommitsThenStopsWithTheLeaseLost(t *te
 	ran := runUntilTheTestEnds(t, held)
 	opened := openFeed(t, conn, held)
 
-	takeTheKey(t, cluster)
+	leasetest.PlantFirstKey(t, natsjstest.JetStream(t, cluster.URLs()[0]), leasetest.Intruder)
 	waitUntilInvalid(t, held)
 
 	err := opened.Commit(t.Context(), processing.Position{Sequence: firstPosition})
@@ -100,17 +99,6 @@ func openFeed(t *testing.T, conn *natsjs.Conn, held *lease.Lease) *feed.Feed {
 		}
 	})
 	return opened
-}
-
-func takeTheKey(t *testing.T, cluster *natsjstest.Cluster) {
-	t.Helper()
-	kv, err := rawJetStream(t, cluster).KeyValue(t.Context(), lease.Bucket)
-	if err != nil {
-		t.Fatalf("lease bucket: %v", err)
-	}
-	if _, err := kv.Put(t.Context(), firstPartitionKey, []byte(intruderToken)); err != nil {
-		t.Fatalf("take the key: %v", err)
-	}
 }
 
 func waitUntilInvalid(t *testing.T, held *lease.Lease) {

@@ -10,13 +10,13 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
-	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"go.uber.org/goleak"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease/leasetest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
@@ -92,20 +92,6 @@ func dial(t *testing.T, cluster *natsjstest.Cluster) *natsjs.Conn {
 	return conn
 }
 
-func rawJetStream(t *testing.T, cluster *natsjstest.Cluster) jetstream.JetStream {
-	t.Helper()
-	nc, err := nats.Connect(cluster.URLs()[0])
-	if err != nil {
-		t.Fatalf("connect: %v", err)
-	}
-	t.Cleanup(nc.Close)
-	js, err := jetstream.New(nc)
-	if err != nil {
-		t.Fatalf("jetstream: %v", err)
-	}
-	return js
-}
-
 func acquire(t *testing.T, conn *natsjs.Conn, instance string) *lease.Lease {
 	t.Helper()
 	return acquireReplicated(t, conn, instance, oneReplica)
@@ -150,18 +136,8 @@ func renewing(t *testing.T, held *lease.Lease) (stop func() error, returned <-ch
 
 func holderOf(t *testing.T, js jetstream.JetStream) string {
 	t.Helper()
-	kv, err := js.KeyValue(t.Context(), lease.Bucket)
-	if err != nil {
-		t.Fatalf("lease bucket: %v", err)
-	}
-	found, err := kv.Get(t.Context(), "processor.p0")
-	if errors.Is(err, jetstream.ErrKeyNotFound) {
-		return ""
-	}
-	if err != nil {
-		t.Fatalf("get the lease key: %v", err)
-	}
-	instance, _, _ := strings.Cut(string(found.Value()), "/")
+	holder, _ := leasetest.FirstKeyHolder(t, js)
+	instance, _, _ := strings.Cut(holder, "/")
 	return instance
 }
 
@@ -190,7 +166,7 @@ func TestASecondProcessorGetsThePartitionOnlyAfterTheFirstReleasesIt(t *testing.
 				t.Errorf("epochs %d then %d, first still valid %t; want a higher epoch and the first invalid",
 					held.Epoch, got.lease.Epoch, held.Valid())
 			}
-			if holder := holderOf(t, rawJetStream(t, cluster)); holder != second {
+			if holder := holderOf(t, natsjstest.JetStream(t, cluster.URLs()[0])); holder != second {
 				t.Errorf("key held by %q, want %q", holder, second)
 			}
 		})
@@ -216,7 +192,7 @@ func TestAKilledHolderIsTakenOverOnceItsKeyExpiresAndItsLateReleaseLeavesTheNewK
 		t.Errorf("late release = %v with %d release failures, want nil and the refused delete counted",
 			lateRelease, killed.Stats().ReleaseFailures)
 	}
-	if holder := holderOf(t, rawJetStream(t, cluster)); holder != second {
+	if holder := holderOf(t, natsjstest.JetStream(t, cluster.URLs()[0])); holder != second {
 		t.Errorf("key held by %q after the late release, want %q", holder, second)
 	}
 }
@@ -227,7 +203,7 @@ func TestARenewedKeyExpiresTheTTLAfterItsLastRenewal(t *testing.T) {
 	held := acquire(t, cut, first)
 	_, returned := renewing(t, held)
 	time.Sleep(afterTheTTL)
-	stillHeld := holderOf(t, rawJetStream(t, cluster))
+	stillHeld := holderOf(t, natsjstest.JetStream(t, cluster.URLs()[0]))
 
 	cutAt := time.Now()
 	cut.Control.NATS.Close()
@@ -252,7 +228,7 @@ func TestADeletedBucketLosesTheLeaseAtTheTTL(t *testing.T) {
 	_, returned := renewing(t, held)
 	deletedAt := time.Now()
 
-	if err := rawJetStream(t, cluster).DeleteKeyValue(t.Context(), lease.Bucket); err != nil {
+	if err := natsjstest.JetStream(t, cluster.URLs()[0]).DeleteKeyValue(t.Context(), lease.Bucket); err != nil {
 		t.Fatalf("delete the lease bucket: %v", err)
 	}
 	err := <-returned
@@ -290,7 +266,7 @@ func TestAnAcquireRefusesABucketThatIsNotTheProvisionedShape(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
 			cluster := natsjstest.Start(t, tt.Nodes)
-			js := rawJetStream(t, cluster)
+			js := natsjstest.JetStream(t, cluster.URLs()[0])
 			if _, err := js.CreateKeyValue(t.Context(), *tt.Args); err != nil {
 				t.Fatalf("prepare the bucket: %v", err)
 			}
@@ -309,11 +285,7 @@ func TestAnAcquireRefusesABucketThatIsNotTheProvisionedShape(t *testing.T) {
 
 func shapeOf(t *testing.T, js jetstream.JetStream) bucketShape {
 	t.Helper()
-	kv, err := js.KeyValue(t.Context(), lease.Bucket)
-	if err != nil {
-		t.Fatalf("lease bucket: %v", err)
-	}
-	status, err := kv.Status(t.Context())
+	status, err := leasetest.Bucket(t, js).Status(t.Context())
 	if err != nil {
 		t.Fatalf("bucket status: %v", err)
 	}

@@ -9,10 +9,10 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tenanttest"
 )
 
 const (
-	admittingTenant    = "default"
 	admittingStaleness = 45 * time.Second
 )
 
@@ -44,7 +44,7 @@ func AdmittingSource(tb testing.TB) AuthSource {
 	if err != nil {
 		tb.Fatalf("Parse: %v", err)
 	}
-	grant, err := credential.NewGrant(token.ID, admittingTenant, token.Digest(), admittingCheckedAt)
+	grant, err := credential.NewGrant(token.ID, tenanttest.Tenant, token.Digest(), admittingCheckedAt)
 	if err != nil {
 		tb.Fatalf("NewGrant: %v", err)
 	}
@@ -59,7 +59,7 @@ func AdmittingSource(tb testing.TB) AuthSource {
 	checked, err := ingestauth.NewAuthenticator(directory, clocktest.Fixed{
 		At: admittingCheckedAt,
 	}, ingestauth.Policy{
-		Tenant:       admittingTenant,
+		Tenant:       tenanttest.Tenant,
 		MaxStaleness: admittingStaleness,
 		CheckHorizon: admittingStaleness,
 	})

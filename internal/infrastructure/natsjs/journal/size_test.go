@@ -10,13 +10,13 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 )
 
 const (
-	headerStatusLine    = "NATS/1.0\r\n"
+	headerStatusLine    = "NATS/1.0" + natsjstest.CRLF
 	headerSeparator     = ": "
-	headerLineEnd       = "\r\n"
 	widestStream        = "SPANS_P65535"
 	widestTenant        = "tenant-with-a-long-name"
 	minSpanWireBytes    = 24
@@ -60,9 +60,9 @@ func encode(spans []span.Span) encoded {
 
 func headerBytes(msgID string) int {
 	return len(headerStatusLine) +
-		len(jetstream.MsgIDHeader) + len(headerSeparator) + len(msgID) + len(headerLineEnd) +
-		len(jetstream.ExpectedStreamHeader) + len(headerSeparator) + len(widestStream) + len(headerLineEnd) +
-		len(headerLineEnd)
+		len(jetstream.MsgIDHeader) + len(headerSeparator) + len(msgID) + len(natsjstest.CRLF) +
+		len(jetstream.ExpectedStreamHeader) + len(headerSeparator) + len(widestStream) + len(natsjstest.CRLF) +
+		len(natsjstest.CRLF)
 }
 
 func TestAJournalMessageCarriesTheLargestRecordAndTheHeaderBudget(t *testing.T) {

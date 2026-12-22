@@ -19,8 +19,8 @@ import (
 )
 
 const (
+	stubDefaultTenant = "default"
 	bashBinary        = "bash"
-	demoTenant        = "default"
 	otherTenantGrant  = "idother team-b"
 	demoNamespacePin  = "OTEL_DEMO_NAMESPACE="
 	tokenOfPrefix     = "token-of-"
@@ -183,7 +183,7 @@ func wantRotation(t *testing.T, shell demoShell, exits []int) rotationOutcome {
 	current := lastIssued(shell.readState(t, "issued"))
 	return rotationOutcome{
 		Exits: exits,
-		Live:  lines(current + " " + demoTenant + "\n" + otherTenantGrant + "\n"),
+		Live:  lines(current + " " + stubDefaultTenant + "\n" + otherTenantGrant + "\n"),
 		Secret: storedSecret{
 			Namespace: pinnedVersion(t, demoNamespacePin),
 			Name:      read.Name,

@@ -23,14 +23,12 @@ import (
 )
 
 const (
-	purgeTokenStream   = "$JS.API.STREAM.PURGE.KV_ingest_tokens"
+	purgeTokenStream   = natsjstest.StreamPurgeAPIPrefix + "KV_ingest_tokens"
 	probingStage       = "conn/write_probe"
 	notDeniedEvent     = "nats.write_not_denied"
 	inboxDeniedEvent   = "nats.inbox_prefix_denied"
 	probeUnresolved    = "nats.write_probe_unresolved"
 	reconnectedEvent   = "nats.reconnected"
-	streamAPIPrefix    = "$JS.API.STREAM."
-	tokenKeyPrefix     = "$KV.ingest_tokens."
 	clusterNodes       = 3
 	inboxPrefixEnv     = "INBOX_VARIABLE"
 	notDeniedText      = "write to a guarded stream is not denied"
@@ -201,7 +199,7 @@ func TestAnUnreadableScopeExitsWithOneAndNamesTheAccountRead(t *testing.T) {
 func TestASignalDuringTheStartProbeLogsNoUnresolvedLink(t *testing.T) {
 	proxy := natsjstest.StartProxy(t, rightstest.StartNATS(t, singleNode).URLs()[0])
 	notify := signaltest.NewNotify()
-	proxy.SilenceWhere(natsjstest.Prefixed(streamAPIPrefix), notify.Send)
+	proxy.SilenceWhere(natsjstest.Prefixed(natsjstest.StreamAPIPrefix), notify.Send)
 	logs := &logtest.Buffer{}
 	life := rolestack.NewLifecycle(logtest.Logger(logs))
 	conn, _ := connLayerOf(t, probedOptions(t, proxy.URL()), rights.ProcessorName, life, logtest.Logger(logs))
@@ -227,7 +225,7 @@ func TestAStopDuringAHangingProbeEndsWithinTheProbeBudget(t *testing.T) {
 	}, life, logtest.Logger(logs))
 	done := rolestacktest.Start(t, stack, notify.Context)
 	waittest.Eventually(t, "serving", life.Served)
-	proxy.Silence(streamAPIPrefix, tokenKeyPrefix)
+	proxy.Silence(natsjstest.StreamAPIPrefix, rightstest.GrantSubjectPrefix)
 
 	cluster.Stop(0)
 	cluster.Restart(0)

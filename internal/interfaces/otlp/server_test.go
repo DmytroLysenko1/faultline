@@ -38,7 +38,6 @@ const (
 	connectDeadline  = 10 * time.Second
 	heldRequests     = otlp.MaxConcurrentStreams
 	shortRouteBytes  = 16
-	loopbackAddress  = "127.0.0.1:0"
 	fieldResource    = 1
 	fieldScopeSpans  = 2
 	fieldSpans       = 2

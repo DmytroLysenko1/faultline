@@ -11,6 +11,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 
 	"github.com/google/go-cmp/cmp"
 	"go.opentelemetry.io/collector/pdata/ptrace"
@@ -133,7 +134,7 @@ func honestBody(t *testing.T) []byte {
 
 func startDelayed(t *testing.T, acceptor acceptorFunc, delay time.Duration) *grpc.ClientConn {
 	t.Helper()
-	inner, err := new(net.ListenConfig).Listen(t.Context(), "tcp", loopbackAddress)
+	inner, err := new(net.ListenConfig).Listen(t.Context(), porttest.Network, porttest.Loopback)
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}

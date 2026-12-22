@@ -8,7 +8,16 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 )
 
-const DriftedMaxAge = time.Hour
+const (
+	DriftedMaxAge           = time.Hour
+	KVStreamPrefix          = "KV_"
+	StreamAPIPrefix         = "$JS.API.STREAM."
+	StreamPurgeAPIPrefix    = StreamAPIPrefix + "PURGE."
+	StreamMsgGetAPIPrefix   = StreamAPIPrefix + "MSG.GET."
+	StreamInfoAPIPrefix     = StreamAPIPrefix + "INFO."
+	ConsumerCreateAPIPrefix = "$JS.API.CONSUMER.CREATE."
+	DirectGetAPIPrefix      = "$JS.API.DIRECT.GET."
+)
 
 func StreamInfo(tb testing.TB, url, name string) (*jetstream.StreamInfo, bool) {
 	tb.Helper()

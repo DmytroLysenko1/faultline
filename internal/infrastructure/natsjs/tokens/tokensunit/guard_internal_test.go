@@ -21,12 +21,12 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/signaltest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tenanttest"
 )
 
 const (
 	runExitWithin = 30 * time.Millisecond
 	runExitNever  = time.Hour
-	testTenant    = "default"
 )
 
 type exitReportingSupervisor struct {
@@ -52,7 +52,7 @@ type stopOutcome struct {
 func testGuard() (rolestack.Layer, *Guard) {
 	logger := logtest.Logger(&logtest.Buffer{})
 	return DirectoryLayer(nil, &Config{
-		Tenant:    testTenant,
+		Tenant:    tenanttest.Tenant,
 		APIPrefix: natsjs.LocalAPIPrefix,
 		Clock:     clock.System{},
 		Logger:    logger,

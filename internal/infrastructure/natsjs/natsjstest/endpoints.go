@@ -8,13 +8,13 @@ import (
 	"testing"
 
 	"github.com/nats-io/nats-server/v2/server"
+
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 )
 
 const (
-	natsScheme   = "nats://"
-	resetLinger  = 0
-	tcpNetwork   = "tcp"
-	anyLocalPort = "127.0.0.1:0"
+	natsScheme  = "nats://"
+	resetLinger = 0
 )
 
 type answer func(conn net.Conn) bool
@@ -30,28 +30,29 @@ func (e *Endpoint) Accepted() int64 {
 
 func SilentEndpoint(tb testing.TB) *Endpoint {
 	tb.Helper()
-	return serveEndpoint(tb, holdOpen)
+	return answer(holdOpen).serve(tb)
 }
 
 func ClosingEndpoint(tb testing.TB) *Endpoint {
 	tb.Helper()
-	return serveEndpoint(tb, closeAtOnce)
+	return answer(closeAtOnce).serve(tb)
 }
 
 func ResettingEndpoint(tb testing.TB) *Endpoint {
 	tb.Helper()
-	return serveEndpoint(tb, resetAtOnce)
+	return answer(resetAtOnce).serve(tb)
 }
 
 func FlappingEndpoint(tb testing.TB) *Endpoint {
 	tb.Helper()
 	var answered atomic.Int64
-	return serveEndpoint(tb, func(conn net.Conn) bool {
+	alternate := func(conn net.Conn) bool {
 		if answered.Add(1)%2 == 1 {
 			return closeAtOnce(conn)
 		}
 		return resetAtOnce(conn)
-	})
+	}
+	return answer(alternate).serve(tb)
 }
 
 func RefusedURL(tb testing.TB) string {
@@ -64,7 +65,7 @@ func RefusedURL(tb testing.TB) string {
 	return natsScheme + address
 }
 
-func serveEndpoint(tb testing.TB, reply answer) *Endpoint {
+func (a answer) serve(tb testing.TB) *Endpoint {
 	tb.Helper()
 	listener := listenLocal(tb)
 	endpoint := &Endpoint{
@@ -72,7 +73,7 @@ func serveEndpoint(tb testing.TB, reply answer) *Endpoint {
 	}
 	var served sync.WaitGroup
 	served.Go(func() {
-		endpoint.accept(tb, listener, reply)
+		endpoint.accept(tb, listener, a)
 	})
 	tb.Cleanup(func() {
 		if err := listener.Close(); err != nil {
@@ -106,7 +107,7 @@ func closeHeld(tb testing.TB, held *[]net.Conn) {
 
 func listenLocal(tb testing.TB) net.Listener {
 	tb.Helper()
-	listener, err := new(net.ListenConfig).Listen(tb.Context(), tcpNetwork, anyLocalPort)
+	listener, err := new(net.ListenConfig).Listen(tb.Context(), porttest.Network, porttest.Loopback)
 	if err != nil {
 		tb.Fatalf("listen: %v", err)
 	}
@@ -141,7 +142,7 @@ func CloseQuietly(tb testing.TB, conn net.Conn) {
 func StartWithoutJetStream(tb testing.TB, configure ...func(*server.Options)) string {
 	tb.Helper()
 	running, err := server.NewServer(configured(&server.Options{
-		Host:       localHost,
+		Host:       porttest.LoopbackHost,
 		Port:       anyPort,
 		MaxPayload: MaxPayload,
 		NoSigs:     true,

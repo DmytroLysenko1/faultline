@@ -13,6 +13,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 
 	"github.com/google/go-cmp/cmp"
@@ -77,7 +78,7 @@ func asItsID(_ context.Context, token string) (ingestauth.Principal, error) {
 
 func startLimited(t *testing.T, chosen limitedSetup) limitedServer {
 	t.Helper()
-	inner, err := new(net.ListenConfig).Listen(t.Context(), "tcp", loopbackAddress)
+	inner, err := new(net.ListenConfig).Listen(t.Context(), porttest.Network, porttest.Loopback)
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}

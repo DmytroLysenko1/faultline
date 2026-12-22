@@ -39,7 +39,6 @@ const (
 	tokenFileName      = "token"
 	visibleOnIngesters = 22*time.Second + time.Second
 	exportPoll         = 250 * time.Millisecond
-	tokenPurgePrefix   = "$JS.API.STREAM.PURGE." + tokenStream
 	shownAndRevoked    = "issued ingest token could not be shown and was revoked"
 	secondTokenID      = "secondtoken2"
 )
@@ -401,9 +400,9 @@ func TestTheTokensPodNeedsOnlyTheURLAndTheCreds(t *testing.T) {
 	}
 
 	created := tokensHosted(t, tokensPodHostname, values, filetest.Open(t), actionInit)
-	issued := tokensHosted(t, tokensPodHostname, values, filetest.Open(t), actionIssue, "--tenant", "default", "--stdout")
+	issued := tokensHosted(t, tokensPodHostname, values, filetest.Open(t), actionIssue, "--tenant", defaultTenant, "--stdout")
 	listed := tokensHosted(t, tokensPodHostname, values, filetest.Open(t), actionList)
-	config, _ := natsjstest.StreamInfo(t, url, tokenStream)
+	config, _ := natsjstest.StreamInfo(t, url, tokens.StreamName)
 	grants := tokensruntest.BucketGrants(t, url)
 
 	difftest.Assert(t, "codes, init, replicas and the tenant", []any{
@@ -412,7 +411,7 @@ func TestTheTokensPodNeedsOnlyTheURLAndTheCreds(t *testing.T) {
 		exitOK,
 		exitOK,
 		1,
-		[]string{"default"},
+		[]string{defaultTenant},
 	}, []any{
 		created.Code,
 		created.Stderr,

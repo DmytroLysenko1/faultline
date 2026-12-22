@@ -10,15 +10,12 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/tlstest"
 )
 
 const (
-	tlsServerName  = "otlp"
-	loopbackListen = "127.0.0.1:0"
-	loopbackIP     = "127.0.0.1"
-	tcpNetwork     = "tcp"
-	http1Protocol  = "http/1.1"
+	http1Protocol = "http/1.1"
 )
 
 type serverHandshake struct {
@@ -33,7 +30,7 @@ type clientHello struct {
 
 func TestTheServerTLSAcceptsOnlyTLS13WithH2(t *testing.T) {
 	authority := tlstest.NewAuthority(t)
-	issued := authority.Issue(t, tlsServerName, x509.ExtKeyUsageServerAuth)
+	issued := authority.Issue(t, tlstest.ServerName, x509.ExtKeyUsageServerAuth)
 	certificate, err := tls.LoadX509KeyPair(issued.CertFile, issued.KeyFile)
 	if err != nil {
 		t.Fatalf("load the server pair: %v", err)
@@ -84,7 +81,7 @@ func TestTheServerTLSAcceptsOnlyTLS13WithH2(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			client := &tls.Config{
 				RootCAs:    authority.Pool(),
-				ServerName: loopbackIP,
+				ServerName: porttest.LoopbackHost,
 				MinVersion: tls.VersionTLS12,
 				MaxVersion: tt.args.highest,
 				NextProtos: tt.args.protocols,
@@ -106,7 +103,7 @@ func TestTheServerTLSAcceptsOnlyTLS13WithH2(t *testing.T) {
 func handshakeOverLoopback(t *testing.T, server, client *tls.Config) error {
 	t.Helper()
 	var config net.ListenConfig
-	listener, err := config.Listen(t.Context(), tcpNetwork, loopbackListen)
+	listener, err := config.Listen(t.Context(), porttest.Network, porttest.Loopback)
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
@@ -127,7 +124,7 @@ func handshakeOverLoopback(t *testing.T, server, client *tls.Config) error {
 
 func dialClient(t *testing.T, address string, client *tls.Config) {
 	var dialer net.Dialer
-	raw, err := dialer.DialContext(t.Context(), tcpNetwork, address)
+	raw, err := dialer.DialContext(t.Context(), porttest.Network, address)
 	if err != nil {
 		t.Errorf("dial: %v", err)
 		return

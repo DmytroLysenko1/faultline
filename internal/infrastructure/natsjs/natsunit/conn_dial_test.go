@@ -44,7 +44,7 @@ func TestNATSComingUpLateIsJoinedWithoutRestart(t *testing.T) {
 	logs, notify := &logtest.Buffer{}, signaltest.NewNotify()
 	life := rolestack.NewLifecycle(logtest.Logger(logs))
 	port := porttest.FreePort(t)
-	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	address := net.JoinHostPort(porttest.LoopbackHost, strconv.Itoa(port))
 	role := conntest.ConnOnly(
 		t,
 		rightstest.ConnOptions(t, rights.IngesterName, "nats://"+address),
@@ -125,7 +125,7 @@ func TestAConnectionClosedAfterServingIsCodeOne(t *testing.T) {
 	cluster := rightstest.StartNATS(t, singleNode, onPort)
 	logs, notify := &logtest.Buffer{}, signaltest.NewNotify()
 	life := rolestack.NewLifecycle(logtest.Logger(logs))
-	address := "nats://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	address := "nats://" + net.JoinHostPort(porttest.LoopbackHost, strconv.Itoa(port))
 	options := rightstest.ConnOptions(t, rights.IngesterName, address)
 	stack := rolestacktest.With(conntest.ConnOnly(t, options, life, logtest.Logger(logs)), life, logtest.Logger(logs))
 	done := rolestacktest.Start(t, stack, notify.Context)

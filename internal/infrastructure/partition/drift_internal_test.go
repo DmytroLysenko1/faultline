@@ -24,8 +24,7 @@ import (
 const (
 	spansStreamP0        = "SPANS_P0"
 	objectStreamP0       = "OBJ_checkpoints_p0"
-	leaseStream          = "KV_leases"
-	streamAPIPrefix      = "$JS.API.STREAM."
+	leaseStream          = natsjstest.KVStreamPrefix + lease.Bucket
 	configVersionKey     = "config_version"
 	runbookSection       = "runbook streams: changing partitions or replicas"
 	topologyDriftEvent   = "nats.topology_drift"
@@ -79,7 +78,7 @@ func remindedWithHint(t *testing.T, logs *logtest.Buffer) func() bool {
 func streamAPIErrors(t *testing.T, logs *logtest.Buffer) []map[string]any {
 	t.Helper()
 	return lo.Filter(logs.All(t, natsErrorEvent), func(record map[string]any, _ int) bool {
-		return strings.Contains(fmt.Sprint(record["error"]), streamAPIPrefix)
+		return strings.Contains(fmt.Sprint(record["error"]), natsjstest.StreamAPIPrefix)
 	})
 }
 

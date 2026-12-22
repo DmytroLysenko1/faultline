@@ -16,6 +16,8 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 )
 
 type verdictKind uint8
@@ -34,8 +36,7 @@ const (
 	opHPub = "HPUB"
 	opMsg  = "MSG"
 	opHMsg = "HMSG"
-	crlf   = "\r\n"
-	scheme = "nats://"
+	CRLF   = "\r\n"
 
 	publishReplyAt = 2
 	messageReplyAt = 3
@@ -146,7 +147,7 @@ func (r relay) wire(line string, payload []byte, f *Frame) []byte {
 		fields = append(fields, f.Reply)
 	}
 	fields = append(fields, strconv.Itoa(len(r.replacement)))
-	return slices.Concat([]byte(strings.Join(fields, space)+crlf), r.replacement, []byte(crlf))
+	return slices.Concat([]byte(strings.Join(fields, space)+CRLF), r.replacement, []byte(CRLF))
 }
 
 type Proxy struct {
@@ -167,14 +168,14 @@ type Proxy struct {
 func StartProxy(tb testing.TB, url string) *Proxy {
 	tb.Helper()
 	var config net.ListenConfig
-	listener, err := config.Listen(tb.Context(), "tcp", localHost+":0")
+	listener, err := config.Listen(tb.Context(), porttest.Network, porttest.Loopback)
 	if err != nil {
 		tb.Fatalf("proxy listen: %v", err)
 	}
 	p := &Proxy{
 		tb:       tb,
 		listener: listener,
-		target:   strings.TrimPrefix(url, scheme),
+		target:   strings.TrimPrefix(url, natsScheme),
 		done:     make(chan struct{}),
 		answers:  map[string]Verdict{},
 	}
@@ -187,7 +188,7 @@ func StartProxy(tb testing.TB, url string) *Proxy {
 }
 
 func (p *Proxy) URL() string {
-	return scheme + p.listener.Addr().String()
+	return natsScheme + p.listener.Addr().String()
 }
 
 func (p *Proxy) Intercept(inspect func(f *Frame) Verdict) {
@@ -248,7 +249,7 @@ func (p *Proxy) accept(ctx context.Context) {
 
 func (p *Proxy) relay(ctx context.Context, client net.Conn) bool {
 	var dialer net.Dialer
-	server, err := dialer.DialContext(ctx, "tcp", p.target)
+	server, err := dialer.DialContext(ctx, porttest.Network, p.target)
 	if err != nil {
 		p.closeQuietly(client)
 		return true
@@ -474,7 +475,7 @@ func readFrame(reader *bufio.Reader) (string, []byte, *Frame, error) {
 	if err != nil {
 		return "", nil, nil, err
 	}
-	return line, payload, frameOf(fields, payload[:len(payload)-len(crlf)]), nil
+	return line, payload, frameOf(fields, payload[:len(payload)-len(CRLF)]), nil
 }
 
 func readPayload(reader *bufio.Reader, sizeField string) ([]byte, error) {
@@ -482,7 +483,7 @@ func readPayload(reader *bufio.Reader, sizeField string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	payload := make([]byte, size+len(crlf))
+	payload := make([]byte, size+len(CRLF))
 	if _, err := io.ReadFull(reader, payload); err != nil {
 		return nil, err
 	}

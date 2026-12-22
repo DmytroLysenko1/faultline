@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
@@ -36,12 +35,15 @@ const (
 	partitionLayer        = "p0"
 	acceptedBeforeSigterm = 200
 	tinyPairingTTL        = "1ms"
-	leaseLossDeadline     = 40 * time.Second
+	deadOwner             = "dead-owner/1"
+	directoryLayerName    = "directory"
+	injectedComponent     = "directory/injected-exit"
 )
 
 var (
-	errOTLPRefused = errors.New("otlp port refused")
-	allStopOrder   = []any{"otlp", "journal", "directory", "p0", "stats", "conn", "http", "tracing"}
+	errOTLPRefused  = errors.New("otlp port refused")
+	errInjectedExit = errors.New("injected component exit")
+	allStopOrder    = []any{"p0", "otlp", "journal", "directory", "stats", "conn", "http", "tracing"}
 )
 
 type allRun struct {
@@ -100,12 +102,6 @@ func (r *allRun) graphs(t *testing.T) faultlinev1connect.GraphServiceClient {
 func (r *allRun) exporter(t *testing.T) ptraceotlp.GRPCClient {
 	t.Helper()
 	return ptraceotlp.NewGRPCClient(otlptest.Dial(t, r.setup.Config.OTLPAddr))
-}
-
-func (r *allRun) layersUpTo(name string) int {
-	return slices.IndexFunc(r.role.Layers, func(entry rolestack.Layer) bool {
-		return entry.Name == name
-	}) + 1
 }
 
 func (r *allRun) layer(t *testing.T, name string) *rolestack.Layer {
@@ -287,7 +283,7 @@ func (refusedOTLP) Start(context.Context, rolestack.Supervisor) error {
 
 func (refusedOTLP) Stop(context.Context) error { return nil }
 
-func TestAllIngestStartFailureStopsTheProcessorThroughItsLayers(t *testing.T) {
+func TestAllIngestStartFailureStopsBeforeTheProcessorTakesTheLease(t *testing.T) {
 	cluster := provisionedNATS(t)
 	run := buildAll(t, allEnvironment(t, cluster.URLs()))
 	run.layer(t, "otlp").Unit = refusedOTLP{}
@@ -300,45 +296,99 @@ func TestAllIngestStartFailureStopsTheProcessorThroughItsLayers(t *testing.T) {
 		"layer_stopped otlp",
 		"layer_stopped journal",
 		"layer_stopped directory",
-		"layer_stopped p0",
 		"layer_stopped stats",
 		"layer_stopped conn",
 		"layer_stopped http",
 		"layer_stopped tracing",
 	}, rolestacktest.StopLines(t, run.logs))
-	difftest.Assert(t, "lease released", false, leasetest.FirstKeyExists(t, natsjstest.JetStream(t, cluster.URLs()[0])))
+	difftest.Assert(t, "lease taken", false, leasetest.FirstKeyExists(t, natsjstest.JetStream(t, cluster.URLs()[0])))
+	waited := logtest.LineWith(t, run.logs, rolestack.EventState, "state", string(rolestack.StateWaitingLease))
+	difftest.Assert(t, "p0 waited for the lease", false, waited())
 	logtest.AssertNoLine(t, run.logs, rolestack.EventPipelineStats)
 }
 
-func TestALostLeaseWhileAllWaitsForStreamsStopsWithCodeOne(t *testing.T) {
-	if testing.Short() {
-		t.Skip("waits for the lease TTL")
-	}
+func TestAllAcceptsAnExportWhileTheProcessorWaitsForADeadOwnersLease(t *testing.T) {
 	cluster := provisionedNATS(t)
-	run := buildAll(t, allEnvironment(t, cluster.URLs()))
-	run.setup.Journal.Topology.DuplicateWindow = 2 * run.setup.Partition.Streams.DuplicateWindow
-	run.role = stackOf(t)(allStack(run.setup, run.life, logtest.Logger(run.logs)))
-	run.launch(t)
-	waittest.EventuallyWithin(t, "journal waiting for the streams", leaseLossDeadline,
-		logtest.LineWith(t, run.logs, rolestack.EventState, "state", string(rolestack.StateWaitingStreams)))
-	kv := leasetest.Bucket(t, natsjstest.JetStream(t, cluster.URLs()[0]))
+	leasetest.PlantFirstKey(t, natsjstest.JetStream(t, cluster.URLs()[0]), deadOwner)
+	run := buildAll(t, allEnvironment(t, cluster.URLs())).launch(t)
+	waittest.EventuallyLogged(t, "p0 waiting for the lease", waitingLease(t, run.logs), run.logs)
 
-	if _, err := kv.Put(t.Context(), leasetest.FirstPartitionKey, []byte("intruder/1")); err != nil {
-		t.Fatalf("take the key: %v", err)
-	}
+	_, err := run.exporter(t).Export(t.Context(), callRequest(1))
 
-	select {
-	case code := <-run.done:
-		rolestacktest.AssertCode(t, code, rolestack.ExitFailure, run.logs)
-	case <-time.After(leaseLossDeadline):
-		t.Fatalf("all did not stop within %v of losing its lease", leaseLossDeadline)
-	}
-	logtest.AssertErrors(t, run.logs, rolestack.EventLeaseLost)
-	lost := run.logs.Event(t, rolestack.EventLeaseLost)
-	difftest.Assert(t, "lease.lost", []any{"p0", "journal/await_streams"}, []any{lost["partition"], lost["stage"]})
-	difftest.Assert(t, "served", false, run.life.Served())
+	difftest.Assert(t, "Export error", nil, err)
+	difftest.Assert(t, "readyz", http.StatusServiceUnavailable, statusOf(t, run.setup.Config.APIAddr, readyPath))
+	run.sig.Send()
+	rolestacktest.AssertCode(t, <-run.done, rolestack.ExitOK, run.logs)
+	difftest.Assert(t, "stop order", allStopOrder, logtest.Values(run.logs.All(t, rolestack.EventLayerStopped), "layer"))
 	logtest.AssertNoLine(t, run.logs, rolestack.EventPipelineStats)
-	difftest.Assert(t, "layers entered", run.layersUpTo(journalLayerName), len(rolestacktest.StopLines(t, run.logs)))
+}
+
+func TestAnIngestExitWhileAllWaitsForTheLeaseStopsWithCodeOneAndLeavesTheKey(t *testing.T) {
+	cluster := provisionedNATS(t)
+	leasetest.PlantFirstKey(t, natsjstest.JetStream(t, cluster.URLs()[0]), deadOwner)
+	run := buildAll(t, allEnvironment(t, cluster.URLs()))
+	exit := make(chan struct{})
+	exitOn(run.layer(t, directoryLayerName), exit)
+	run.launch(t)
+	waittest.EventuallyLogged(t, "p0 waiting for the lease", waitingLease(t, run.logs), run.logs)
+
+	close(exit)
+
+	rolestacktest.AssertCode(t, <-run.done, rolestack.ExitFailure, run.logs)
+	logtest.AssertErrors(t, run.logs, rolestack.EventComponentExit)
+	difftest.Assert(t, "stop order", allStopOrder, logtest.Values(run.logs.All(t, rolestack.EventLayerStopped), "layer"))
+	difftest.Assert(t, "lease owner", deadOwner, leasetest.FirstKeyOwner(t, natsjstest.JetStream(t, cluster.URLs()[0])))
+	logtest.AssertNoLine(t, run.logs, rolestack.EventPipelineStats)
+}
+
+func TestALeaseLostWhileAllServesStopsWithCodeOneAndLeavesTheIntrudersKey(t *testing.T) {
+	stressOnly(t)
+	cluster := provisionedNATS(t)
+	run := startAll(t, allEnvironment(t, cluster.URLs()))
+
+	leasetest.PlantFirstKey(t, natsjstest.JetStream(t, cluster.URLs()[0]), leasetest.Intruder)
+
+	rolestacktest.AssertCode(t, <-run.done, rolestack.ExitFailure, run.logs)
+	logtest.AssertErrors(t, run.logs, rolestack.EventLeaseLost)
+	difftest.Assert(t, "lease.lost partition", "p0", run.logs.Event(t, rolestack.EventLeaseLost)["partition"])
+	difftest.Assert(t, "stop order", allStopOrder, stoppedLayers(t, run.logs))
+	difftest.Assert(t, "lease owner", leasetest.Intruder, leasetest.FirstKeyOwner(t, natsjstest.JetStream(t, cluster.URLs()[0])))
+}
+
+func stoppedLayers(t *testing.T, logs *logtest.Buffer) []any {
+	t.Helper()
+	return lo.Map(rolestacktest.StopLines(t, logs), func(line string, _ int) any {
+		return line[strings.LastIndex(line, " ")+1:]
+	})
+}
+
+func waitingLease(t *testing.T, logs *logtest.Buffer) func() bool {
+	t.Helper()
+	return logtest.LineWith(t, logs, rolestack.EventState, "state", string(rolestack.StateWaitingLease))
+}
+
+type exitingUnit struct {
+	rolestack.Unit
+	exit <-chan struct{}
+}
+
+func (u *exitingUnit) Start(ctx context.Context, sup rolestack.Supervisor) error {
+	if err := u.Unit.Start(ctx, sup); err != nil {
+		return err
+	}
+	sup.Spawn(injectedComponent, func() error {
+		<-u.exit
+		return errInjectedExit
+	})
+	return nil
+}
+
+func exitOn(layer *rolestack.Layer, exit <-chan struct{}) {
+	layer.Unit = &exitingUnit{
+		Unit: layer.Unit,
+		exit: exit,
+	}
+	layer.Components = append(layer.Components, injectedComponent)
 }
 
 func TestTheAllRoleFitsTheDefaultMemoryLimitWithEveryProcessorAndIngesterContribution(t *testing.T) {

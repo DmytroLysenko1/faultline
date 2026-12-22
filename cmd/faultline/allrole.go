@@ -64,17 +64,12 @@ func loadAll(current *process, roleClock timeSource) (allSetup, error) {
 }
 
 func allStack(setup *allSetup, life *rolestack.Lifecycle, logger *slog.Logger) (*rolestack.Stack, error) {
-	role, conns, processingErr := processingStack(setup.processor(), processingRole{
+	return processingStack(setup.processor(), &processingRole{
 		Name:      rights.AllName,
 		Writes:    allWrites(),
 		OTLPProbe: setup.Config.OTLPAddr,
+		Ingest:    setup.ingestLayers,
 	}, life, logger)
-	ingest, ingestErr := ingestLayers(setup.ingester(), conns, life, logger)
-	if err := errors.Join(processingErr, ingestErr); err != nil {
-		return nil, err
-	}
-	role.Layers = append(role.Layers, ingest...)
-	return role, nil
 }
 
 func (s *allSetup) processor() *processorSetup {
@@ -85,6 +80,14 @@ func (s *allSetup) processor() *processorSetup {
 		Partition: s.Partition,
 		Clock:     s.Clock,
 	}
+}
+
+func (s *allSetup) ingestLayers(
+	conns *natsunit.Conns,
+	life *rolestack.Lifecycle,
+	logger *slog.Logger,
+) ([]rolestack.Layer, error) {
+	return ingestLayers(s.ingester(), conns, life, logger)
 }
 
 func (s *allSetup) ingester() *ingesterSetup {

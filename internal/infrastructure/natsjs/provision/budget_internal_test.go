@@ -20,9 +20,7 @@ import (
 )
 
 const (
-	streamAPIPrefix     = "$JS.API.STREAM."
-	tokenKeyPrefix      = "$KV.ingest_tokens."
-	streamCreateProbe   = "$JS.API.STREAM.CREATE.zz-probe"
+	streamCreateProbe   = natsjstest.StreamAPIPrefix + "CREATE.zz-probe"
 	testConnectTimeout  = time.Second
 	probeOutlivedBudget = natsjs.ProbeBudget / 2
 	spentBudget         = time.Nanosecond
@@ -57,7 +55,7 @@ func TestProvisionStopsWithOneAndReportsTheTimeoutWhenItRunsOutOfItsBudget(t *te
 		{
 			name: "a budget spent while the probe waits for NATS",
 			args: budgetArgs{
-				config: silenced(streamAPIPrefix, tokenKeyPrefix),
+				config: silenced(natsjstest.StreamAPIPrefix, rightstest.GrantSubjectPrefix),
 				within: probeOutlivedBudget,
 			},
 			want: timedOutWith("probe writes: "),
@@ -65,7 +63,7 @@ func TestProvisionStopsWithOneAndReportsTheTimeoutWhenItRunsOutOfItsBudget(t *te
 		{
 			name: "a budget spent during the deny probe",
 			args: budgetArgs{
-				config: silenced(tokenKeyPrefix),
+				config: silenced(rightstest.GrantSubjectPrefix),
 				within: probeOutlivedBudget,
 			},
 			want: timedOutWith("probe writes: "),

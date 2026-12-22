@@ -19,9 +19,7 @@ import (
 )
 
 const (
-	otlpServerName = "otlp"
-	loopbackHost   = "127.0.0.1"
-	http2Protocol  = "h2"
+	http2Protocol = "h2"
 )
 
 type tlsServing struct {
@@ -34,7 +32,7 @@ type tlsServing struct {
 func startTLSLayer(t *testing.T, connections int) tlsServing {
 	t.Helper()
 	authority := tlstest.NewAuthority(t)
-	issued := authority.Issue(t, otlpServerName, x509.ExtKeyUsageServerAuth)
+	issued := authority.Issue(t, tlstest.ServerName, x509.ExtKeyUsageServerAuth)
 	logs, address := &logtest.Buffer{}, porttest.Free(t)
 	config := servingConfig(address, connections, logs)
 	config.TLSCertFile = issued.CertFile
@@ -88,7 +86,7 @@ func answersOverRawTLS(t *testing.T, address string, config *tls.Config) bool {
 func rawTLSConfig(pool *x509.CertPool, highest uint16, protocols []string) *tls.Config {
 	return &tls.Config{
 		RootCAs:    pool,
-		ServerName: loopbackHost,
+		ServerName: porttest.LoopbackHost,
 		MinVersion: tls.VersionTLS12,
 		MaxVersion: highest,
 		NextProtos: protocols,

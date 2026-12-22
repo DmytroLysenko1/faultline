@@ -209,7 +209,7 @@ LEASE_ORDER_STRESS_TIMEOUT := 15m
 STREAM_STRESS_COUNT := 2
 STREAM_STRESS_TIMEOUT := 20m
 KILL_NAMES := TestAKilledProcessorRestartsToTheSameGraphAsAnUninterruptedRun TestAKilledIngesterLosesNoAcknowledgedRequest \
-	TestALeaseLostWhileServingStopsWithoutRelease
+	TestALeaseLostWhileServingStopsWithoutRelease TestALeaseLostWhileAllServesStopsWithCodeOneAndLeavesTheIntrudersKey
 KILL_STRESS_POINTS := 10
 KILL_STRESS_TIMEOUT := 30m
 CONN_FLOOD_TESTS := ^(TestAConnectionFloodDoesNotDisturbAConnectedClient|TestALegitimateClientReconnectsDuringAConnectionFlood|TestARefusedFloodStaysWithinTheConnectionsBudget)$$
@@ -223,7 +223,9 @@ SHUTDOWN_NAMES := TestAServedStackStopsInReverseOnASignal TestRollbackGetsTheFul
 	TestAPartitionServesAndReleasesItsLeaseOnSigterm \
 	TestAStopClosesTheFeedDrainsThePipelineClosesTheStoreAndReleasesTheLeaseInOrder \
 	TestAnAbandonedPartitionStopToleratesTheClosedConnection TestAPipelineExitWhileServingIsCodeOneAndAborting \
-	TestAllRoleServesAnExportedCallAndStopsCleanly TestAllIngestStartFailureStopsTheProcessorThroughItsLayers
+	TestAllRoleServesAnExportedCallAndStopsCleanly TestAllIngestStartFailureStopsBeforeTheProcessorTakesTheLease \
+	TestAllAcceptsAnExportWhileTheProcessorWaitsForADeadOwnersLease \
+	TestAnIngestExitWhileAllWaitsForTheLeaseStopsWithCodeOneAndLeavesTheKey
 SHUTDOWN_TESTS := ^($(subst $(space),|,$(strip $(SHUTDOWN_NAMES))))$$
 SHUTDOWN_PACKAGES := ./cmd/faultline/ ./internal/application/rolestack/ ./internal/interfaces/otlp/otlpunit/ \
 	./internal/application/processing/ ./internal/infrastructure/partition/
