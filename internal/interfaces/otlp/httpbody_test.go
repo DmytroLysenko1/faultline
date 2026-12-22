@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -471,6 +472,19 @@ func TestHTTPBodyReadErrorsAreClassified(t *testing.T) {
 				t.Errorf("outcome mismatch (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+func TestABrokenGzipBodyOfACanceledRequestIsStillBadGzip(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	request := httptest.NewRequestWithContext(ctx, http.MethodPost, tracesURL, strings.NewReader(garbageAfterStream))
+	want := bodyOutcome{
+		Status:  http.StatusBadRequest,
+		Message: badGzipText,
+	}
+	if diff := cmp.Diff(want, readRequestOutcome(t, request, gzipEncoding)); diff != "" {
+		t.Errorf("a body that arrived whole and is not gzip (-want +got):\n%s", diff)
 	}
 }
 
