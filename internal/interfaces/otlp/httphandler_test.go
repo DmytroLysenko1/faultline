@@ -582,7 +582,10 @@ func TestIsAbortMatchesOnlyTheAbortHandlerError(t *testing.T) {
 	}
 }
 
-const partialReason = "span rejected by the test acceptor"
+const (
+	partialReason = "span rejected by the test acceptor"
+	journalDetail = "journal node 10.0.0.7:4222"
+)
 
 type portAnswer struct {
 	Code          codes.Code
@@ -643,6 +646,12 @@ func rejectingAllButOne(_ context.Context, request ptraceotlp.ExportRequest) (in
 		Rejected: rejected,
 		Reasons:  slices.Repeat([]string{partialReason}, min(rejected, 1)),
 	}, nil
+}
+
+func failingAppend(cause error) acceptFunc {
+	return func(context.Context, ptraceotlp.ExportRequest) (ingest.AcceptResult, error) {
+		return ingest.AcceptResult{}, fmt.Errorf("append to %s: %w", journalDetail, cause)
+	}
 }
 
 func grpcAnswerOf(t *testing.T, receiver acceptFunc, wire []byte) portAnswer {
@@ -748,6 +757,33 @@ func TestHTTPMatchesGRPCForTheSameRequest(t *testing.T) {
 			want: portAnswer{
 				Code:    codes.InvalidArgument,
 				Message: batchPanickedText,
+			},
+		},
+		{
+			name:     "a canceled append",
+			spans:    1,
+			receiver: failingAppend(context.Canceled),
+			want: portAnswer{
+				Code:    codes.Canceled,
+				Message: "request canceled",
+			},
+		},
+		{
+			name:     "an append past its deadline",
+			spans:    1,
+			receiver: failingAppend(context.DeadlineExceeded),
+			want: portAnswer{
+				Code:    codes.DeadlineExceeded,
+				Message: "request deadline exceeded",
+			},
+		},
+		{
+			name:     "an append that failed with the status of another service",
+			spans:    1,
+			receiver: failingAppend(status.Error(codes.NotFound, journalDetail)),
+			want: portAnswer{
+				Code:    codes.Internal,
+				Message: "internal error",
 			},
 		},
 	}

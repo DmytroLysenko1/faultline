@@ -74,7 +74,7 @@ func (h *httpHandler) screen(ctx context.Context, request *http.Request) (verdic
 	held := h.export.gate.check(ctx, request.Header.Values(authorizationHeader))
 	request.Header.Del(authorizationHeader)
 	if held.refusal != nil {
-		return held, negotiatedBody{}, h.export.gate.refuse(ctx, held.refusal)
+		return held, negotiatedBody{}, answeredError{h.export.gate.refuse(ctx, held.refusal)}
 	}
 	negotiated, err := negotiate(request.Header, request.ContentLength)
 	return held, negotiated, err

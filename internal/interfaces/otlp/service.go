@@ -9,7 +9,6 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/peer"
-	"google.golang.org/grpc/status"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
@@ -22,6 +21,10 @@ const (
 	exportMethodName  = "Export"
 	traceServiceProto = "opentelemetry/proto/collector/trace/v1/trace_service.proto"
 )
+
+type answeredError struct {
+	error
+}
 
 type exportAcceptor interface {
 	accept(ctx context.Context, request ptraceotlp.ExportRequest) (ingest.AcceptResult, error)
@@ -94,7 +97,10 @@ func grpcBody(held verdict, decode func(any) error) exportBody {
 	return exportBody{
 		read: func() (ptraceotlp.ExportRequest, error) {
 			request := ptraceotlp.NewExportRequest()
-			return request, decode(request)
+			if err := decode(request); err != nil {
+				return request, answeredError{err}
+			}
+			return request, nil
 		},
 		abort: func() {
 			held.cancel(admission.ErrSlotHeldTooLong)
@@ -106,8 +112,8 @@ func (g guardedExport) fail(ctx context.Context, principal ingestauth.Principal,
 	if errors.Is(err, errNotAdmitted) {
 		return g.refuse(ctx, principal, err)
 	}
-	if _, decoded := status.FromError(err); decoded {
-		return err
+	if answered, found := errors.AsType[answeredError](err); found {
+		return answered.error
 	}
 	outcome := failureOf(err)
 	outcome.report(g.events, ctx, err)

@@ -23,6 +23,8 @@ const (
 	tooLargeMessage             = "request exceeds span journal capacity"
 	unavailableMessage          = "span journal unavailable"
 	internalMessage             = "internal error"
+	canceledMessage             = "request canceled"
+	deadlineMessage             = "request deadline exceeded"
 	rejectedMessage             = "ingest token rejected"
 	directoryUnavailableMessage = "ingest token directory unavailable"
 	shareMessage                = "ingest token uses its share of request slots, retry later"
@@ -113,12 +115,12 @@ func contextRules() []failureRule {
 	return []failureRule{
 		{
 			target: context.Canceled,
-			status: status.FromContextError,
+			status: canceledStatus,
 			report: (*events).interrupted,
 		},
 		{
 			target: context.DeadlineExceeded,
-			status: status.FromContextError,
+			status: deadlineStatus,
 			report: (*events).interrupted,
 		},
 	}
@@ -153,6 +155,14 @@ func internalStatus(_ error) *status.Status {
 
 func unavailableStatus(_ error) *status.Status {
 	return status.New(codes.Unavailable, unavailableMessage)
+}
+
+func canceledStatus(_ error) *status.Status {
+	return status.New(codes.Canceled, canceledMessage)
+}
+
+func deadlineStatus(_ error) *status.Status {
+	return status.New(codes.DeadlineExceeded, deadlineMessage)
 }
 
 type authFailure struct {

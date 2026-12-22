@@ -87,7 +87,7 @@ func TestExportMapsEveryAcceptorErrorToItsStatus(t *testing.T) {
 			Args: fmt.Errorf("append: %w", context.Canceled),
 			Want: statusWant{
 				Code:    codes.Canceled,
-				Message: "append: context canceled",
+				Message: "request canceled",
 			},
 		},
 		{
@@ -95,7 +95,7 @@ func TestExportMapsEveryAcceptorErrorToItsStatus(t *testing.T) {
 			Args: context.DeadlineExceeded,
 			Want: statusWant{
 				Code:    codes.DeadlineExceeded,
-				Message: "context deadline exceeded",
+				Message: "request deadline exceeded",
 			},
 		},
 		{
