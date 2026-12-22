@@ -26,6 +26,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/recovery"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
@@ -573,9 +574,9 @@ func TestHTTPRefusesABombHiddenInAGroupBeforeDecoding(t *testing.T) {
 	fixture := newRunFixture(t, received.recording(t, rejectingAllButOne))
 	recorder := httptest.NewRecorder()
 	request := tracesRequestOf(t, validExport(), bytes.NewReader(bomb))
-	before := otlptest.AllocatedBytes()
+	before := heaptest.Allocated()
 	handlerOf(fixture).ServeHTTP(recorder, request)
-	allocated := otlptest.AllocatedBytes() - before
+	allocated := heaptest.Allocated() - before
 	if recorder.Code != 400 {
 		t.Errorf("status = %d, want 400", recorder.Code)
 	}

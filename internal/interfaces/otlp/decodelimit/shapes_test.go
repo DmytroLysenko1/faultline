@@ -9,6 +9,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/decodelimit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 const (
@@ -51,7 +52,7 @@ func weight(t *testing.T, weigher *decodelimit.Weigher, wire []byte) int64 {
 
 func assertBound(t *testing.T, label string, wire []byte) bool {
 	t.Helper()
-	actual, err := decodedBytes(wire, otlptest.HeapInUse)
+	actual, err := decodedBytes(wire, heaptest.InUse)
 	if err != nil {
 		return false
 	}
@@ -63,7 +64,7 @@ func assertBound(t *testing.T, label string, wire []byte) bool {
 
 func assertDecodes(t *testing.T, label string, wire []byte) {
 	t.Helper()
-	if _, err := decodedBytes(wire, otlptest.HeapInUse); err != nil {
+	if _, err := decodedBytes(wire, heaptest.InUse); err != nil {
 		t.Fatalf("%s: pdata rejected a legitimate request: %v", label, err)
 	}
 	assertBound(t, label, wire)

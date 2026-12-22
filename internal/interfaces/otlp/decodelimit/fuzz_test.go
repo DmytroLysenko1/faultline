@@ -7,6 +7,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/decodelimit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 const (
@@ -18,7 +19,7 @@ const (
 func allocatedByPdata(wire []byte, allowed int64) int64 {
 	least := int64(math.MaxInt64)
 	for range meterAttempts {
-		allocated, _ := decodedBytes(wire, otlptest.AllocatedBytes)
+		allocated, _ := decodedBytes(wire, heaptest.Allocated)
 		least = min(least, allocated)
 		if least <= allowed {
 			return least

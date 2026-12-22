@@ -138,6 +138,7 @@ pkg/stream layer=pkg concerns=rule
 pkg/testkit/difftest layer=test concerns=harness
 pkg/testkit/envtabletest layer=test concerns=harness
 pkg/testkit/filetest layer=test concerns=harness
+pkg/testkit/heaptest layer=test concerns=harness
 pkg/testkit/logtest layer=test concerns=harness
 pkg/testkit/manifesttest layer=test concerns=classification,harness
 pkg/testkit/porttest layer=test concerns=classification,harness

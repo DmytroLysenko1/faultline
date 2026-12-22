@@ -53,7 +53,6 @@ const (
 	denyLive         = "          deny:\n            - pkg: m/live\n              desc: one\n"
 	denyGone         = "          deny:\n            - pkg: m/gone\n"
 	leakSource       = "package a\n\nimport \"go.uber.org/goleak\"\n\n"
-	moduleFile       = "go.mod"
 	moduleLine       = "module m\n"
 	livePackage      = "live/live.go"
 	gnuMakefile      = "GNUmakefile"
@@ -98,7 +97,7 @@ func writeTree(t *testing.T, root string, files tree) string {
 func depguardTree(config string) tree {
 	return tree{
 		golangciPath: config,
-		moduleFile:   moduleLine,
+		goModPath:    moduleLine,
 		livePackage:  "package live\n",
 		exemptFile:   "package b\n",
 		sourceFile:   plainSource,
@@ -152,7 +151,7 @@ func conditionalMakefile(command string) string {
 func importingTool(internal string) tree {
 	return tree{
 		makefilePath:           toolMakefile,
-		moduleFile:             moduleLine,
+		goModPath:              moduleLine,
 		toolSource:             "package main\n\nimport _ \"m/hack/internal/x\"\n",
 		"hack/internal/x/x.go": "package x\n\nimport _ \"m/pkg/envaccepted\"\n",
 		"pkg/envaccepted/a.go": internal,

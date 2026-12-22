@@ -23,8 +23,8 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 const (
@@ -115,7 +115,7 @@ func refusedFloodPeak(t *testing.T, row refusedFloodRow) int64 {
 	refused := func() uint64 {
 		return server.gate.Admission.Stats().Rejected[admission.ReasonSlots]
 	}
-	base := otlptest.HeapInUse()
+	base := heaptest.InUse()
 	client, output := startRefusedFloodClient(t, server.address, row)
 	peak, err := peakOverPauses(client, refused)
 	if err != nil {
@@ -170,7 +170,7 @@ func pausedHeap(client *os.Process, refused func() uint64) (int64, error) {
 func quietHeap(clientPID int, refused func() uint64) (int64, error) {
 	for {
 		before := refused()
-		heap := otlptest.HeapInUse()
+		heap := heaptest.InUse()
 		if err := stoppedClient(clientPID); err != nil {
 			return 0, err
 		}

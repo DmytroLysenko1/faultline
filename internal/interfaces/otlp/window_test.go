@@ -22,6 +22,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 const (
@@ -62,11 +63,11 @@ func TestAStreamBeforeItsSlotCostsAtMostTheWindow(t *testing.T) {
 		Admission: books,
 		GRPC:      unlimited(t, listener),
 	}, settings)
-	before := liveHeap()
+	before := heaptest.InUse()
 	client := startHeldClient(t, listener.Addr().String())
 	waitForHeldStreams(t, &authenticated)
 	time.Sleep(heldSettle)
-	perStream := (liveHeap() - before) / heldStreams
+	perStream := (heaptest.InUse() - before) / heldStreams
 	stopHeldClient(t, client)
 	close(release)
 	if perStream > heldStreamHeapBytes {

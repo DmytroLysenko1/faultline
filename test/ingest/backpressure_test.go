@@ -8,6 +8,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/journaltest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 func TestExhaustedCreditIsRetryableAndChangesNothing(t *testing.T) {
@@ -106,11 +107,11 @@ func TestQueuedBatchDoesNotPinTheRequest(t *testing.T) {
 		MaxBatches: roomyBatches,
 	})
 	request := ptraceotlpRequest(otlptest.DemoSpans(t))
-	before := otlptest.HeapInUse()
+	before := heaptest.InUse()
 	if _, err := p.Client.Export(t.Context(), request); err != nil {
 		t.Fatalf("Export: %v", err)
 	}
-	retained := otlptest.HeapInUse() - before
+	retained := heaptest.InUse() - before
 	if limit := p.Journal.Stats().Bytes + retentionSlack; retained > limit {
 		t.Errorf("after Export the heap grew by %d bytes, want at most the batch footprint plus slack: %d",
 			retained, limit)

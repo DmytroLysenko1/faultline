@@ -3,7 +3,6 @@ package tokens
 import (
 	"fmt"
 	"maps"
-	"math"
 	"runtime"
 	"slices"
 	"strings"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 const (
@@ -63,23 +63,15 @@ func decodedSnapshot(t *testing.T, subjects map[string]uint64) credential.Grants
 	return grants
 }
 
-func liveHeap() int64 {
-	runtime.GC()
-	runtime.GC()
-	var stats runtime.MemStats
-	runtime.ReadMemStats(&stats)
-	return int64(min(stats.HeapAlloc, math.MaxInt64))
-}
-
 func TestTwoFullSnapshotsAndARereadFitTheirPinnedShare(t *testing.T) {
-	before := liveHeap()
+	before := heaptest.InUse()
 	snapshots := make([]credential.Grants, 0, heldSnapshots)
 	var reread map[string]uint64
 	for seed := range heldSnapshots {
 		reread = streamSubjects(seed)
 		snapshots = append(snapshots, decodedSnapshot(t, reread))
 	}
-	held := liveHeap() - before
+	held := heaptest.InUse() - before
 	runtime.KeepAlive(snapshots)
 	runtime.KeepAlive(reread)
 	for _, snapshot := range snapshots {

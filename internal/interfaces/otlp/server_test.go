@@ -24,6 +24,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 const (
@@ -184,9 +185,9 @@ func TestDecodeLimitRejectsBeforeTheAcceptor(t *testing.T) {
 		t.Run(tt.Name, func(t *testing.T) {
 			acceptor := &countingAcceptor{}
 			h := start(t, acceptor.accept)
-			before := otlptest.AllocatedBytes()
+			before := heaptest.Allocated()
 			err := sendRaw(t.Context(), h.Conn, tt.Args)
-			allocated := otlptest.AllocatedBytes() - before
+			allocated := heaptest.Allocated() - before
 			if got := status.Code(err); got != codes.Internal {
 				t.Fatalf("code = %v, want %v", got, codes.Internal)
 			}
@@ -377,7 +378,7 @@ func heldHeapPerRequest(t *testing.T, wire []byte) int64 {
 	t.Helper()
 	holding := otlptest.NewHolding(heldRequests)
 	h := start(t, holding.Execute)
-	before := otlptest.HeapInUse()
+	before := heaptest.InUse()
 	var senders sync.WaitGroup
 	var signalOnce sync.Once
 	failed := make(chan struct{})
@@ -392,7 +393,7 @@ func heldHeapPerRequest(t *testing.T, wire []byte) int64 {
 		})
 	}
 	holding.WaitArrivals(t, heldRequests, failed)
-	perRequest := (otlptest.HeapInUse() - before) / heldRequests
+	perRequest := (heaptest.InUse() - before) / heldRequests
 	close(holding.Release)
 	senders.Wait()
 	return perRequest

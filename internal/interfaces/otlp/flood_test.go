@@ -2,7 +2,6 @@ package otlp_test
 
 import (
 	"context"
-	"runtime"
 	"testing"
 	"time"
 
@@ -11,6 +10,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 const (
@@ -66,12 +66,12 @@ func TestRejectedCallsWithAFarDeadlineLeaveNothingOnTheHeap(t *testing.T) {
 			h := tt.harness(t, acceptor)
 			body := append(malformed(), 0xff)
 			rejectWithFarDeadline(t, h, body)
-			before := liveHeap()
+			before := heaptest.InUse()
 			answers := map[statusWant]int{}
 			for range floodCalls {
 				answers[rejectWithFarDeadline(t, h, body)]++
 			}
-			grown := liveHeap() - before
+			grown := heaptest.InUse() - before
 			type outcome struct {
 				Answers       map[statusWant]int
 				DecodeEvents  int
@@ -108,12 +108,4 @@ func rejectWithFarDeadline(t *testing.T, h harness, body []byte) statusWant {
 		Message:    st.Message(),
 		RetryDelay: retryDelay(st),
 	}
-}
-
-func liveHeap() int64 {
-	runtime.GC()
-	runtime.GC()
-	var stats runtime.MemStats
-	runtime.ReadMemStats(&stats)
-	return int64(stats.HeapAlloc)
 }
