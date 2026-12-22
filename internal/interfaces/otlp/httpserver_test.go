@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -28,24 +29,29 @@ import (
 )
 
 const (
-	pipeNetwork         = "pipe"
-	unreadBodyBytes     = 100 << 10
-	sentBodyBytes       = 100
-	chunkedTransfer     = "Transfer-Encoding: chunked"
-	httpRequestLine     = "%s %s HTTP/1.1\r\nHost: otlp\r\n"
-	headerLineEnd       = "\r\n"
-	contentLengthLine   = "Content-Length: %d\r\n"
-	stopNever           = -1
-	loopbackConnections = 64
-	h2cPreface          = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
-	spdyProtocol        = "spdy/3"
-	refusedPerKind      = 10
-	authRejectedEvent   = "otlp.auth.rejected"
-	serverFailedEvent   = "otlp.http.server.failed"
-	garbageHandshakes   = 500
-	garbageHandshake    = "not a TLS client hello\r\n\r\n"
-	acceptFailurePrefix = "http: Accept error"
-	acceptFailure       = acceptFailurePrefix + ": accept tcp: too many open files; retrying in 5ms"
+	pipeNetwork          = "pipe"
+	unreadBodyBytes      = 100 << 10
+	sentBodyBytes        = 100
+	chunkedTransfer      = "Transfer-Encoding: chunked"
+	httpRequestLine      = "%s %s HTTP/1.1\r\nHost: otlp\r\n"
+	headerLineEnd        = "\r\n"
+	contentLengthLine    = "Content-Length: %d\r\n"
+	stopNever            = -1
+	paddingHeaderName    = "X-Padding: "
+	oversizedHeaderBytes = 24 << 10
+	fittingHeaderBytes   = 17 << 10
+	pipelinedConnections = 20
+	pipelinedRequests    = 8
+	loopbackConnections  = 64
+	h2cPreface           = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+	spdyProtocol         = "spdy/3"
+	refusedPerKind       = 10
+	authRejectedEvent    = "otlp.auth.rejected"
+	serverFailedEvent    = "otlp.http.server.failed"
+	garbageHandshakes    = 500
+	garbageHandshake     = "not a TLS client hello\r\n\r\n"
+	acceptFailurePrefix  = "http: Accept error"
+	acceptFailure        = acceptFailurePrefix + ": accept tcp: too many open files; retrying in 5ms"
 )
 
 type pipeAddr struct{}
@@ -908,5 +914,150 @@ func TestHTTPAuthRejectionsCarryThePeer(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, logtest.Picked(server.logs.All(t, authRejectedEvent), "peer")); diff != "" {
 		t.Errorf("auth rejections (-want +got):\n%s", diff)
+	}
+}
+
+func padded(request rawRequest, headerBytes int) rawRequest {
+	request.headers = append(request.headers, paddingHeaderName+strings.Repeat("p", headerBytes))
+	return request
+}
+
+type budgetOutcome struct {
+	Statuses []int
+	Cut      bool
+}
+
+type budgetCase struct {
+	name   string
+	rounds func(t *testing.T) [][]rawRequest
+	limit  int
+	plain  budgetOutcome
+	secure budgetOutcome
+}
+
+func budgetCases() []budgetCase {
+	return []budgetCase{
+		{
+			name: "a 24 KiB header",
+			rounds: func(t *testing.T) [][]rawRequest {
+				return [][]rawRequest{{padded(exportOf(t), oversizedHeaderBytes)}}
+			},
+			limit: 2,
+			plain: budgetOutcome{
+				Cut: true,
+			},
+			secure: budgetOutcome{
+				Statuses: []int{http.StatusBadRequest},
+				Cut:      true,
+			},
+		},
+		{
+			name: "a 17 KiB header",
+			rounds: func(t *testing.T) [][]rawRequest {
+				return [][]rawRequest{{padded(exportOf(t), fittingHeaderBytes)}}
+			},
+			limit: 1,
+			plain: budgetOutcome{
+				Statuses: []int{http.StatusOK},
+			},
+			secure: budgetOutcome{
+				Statuses: []int{http.StatusOK},
+			},
+		},
+		{
+			name: "an export, then a 24 KiB header",
+			rounds: func(t *testing.T) [][]rawRequest {
+				return [][]rawRequest{{exportOf(t)}, {padded(exportOf(t), oversizedHeaderBytes)}}
+			},
+			limit: 3,
+			plain: budgetOutcome{
+				Statuses: []int{http.StatusOK},
+				Cut:      true,
+			},
+			secure: budgetOutcome{
+				Statuses: []int{http.StatusOK, http.StatusBadRequest},
+				Cut:      true,
+			},
+		},
+		{
+			name:   "two exports of nearly 4 MiB",
+			rounds: largeExports,
+			limit:  2,
+			plain: budgetOutcome{
+				Statuses: []int{http.StatusOK, http.StatusOK},
+			},
+			secure: budgetOutcome{
+				Statuses: []int{http.StatusOK, http.StatusOK},
+			},
+		},
+	}
+}
+
+func largeExports(t *testing.T) [][]rawRequest {
+	t.Helper()
+	large := exportOf(t)
+	large.body = otlptest.Encode(t, otlptest.MinimalSpans(t))
+	return [][]rawRequest{{large, large}}
+}
+
+func (c *rawClient) exchangeRounds(rounds [][]rawRequest, limit int) budgetOutcome {
+	var answers []answer
+	for _, round := range rounds[:len(rounds)-1] {
+		c.send(round...)
+		answers = append(answers, c.answers(len(round))...)
+	}
+	c.send(rounds[len(rounds)-1]...)
+	last, cut := c.exchange(limit - len(answers))
+	return budgetOutcome{
+		Statuses: statusesOf(append(answers, last...)),
+		Cut:      cut,
+	}
+}
+
+func TestTheHeaderBudgetResetsPerRequest(t *testing.T) {
+	for _, test := range budgetCases() {
+		for _, setup := range []loopbackSetup{plainLoopback(), secureLoopback()} {
+			want := test.plain
+			if setup.secure {
+				want = test.secure
+			}
+			t.Run(fmt.Sprintf("%s over TLS %t", test.name, setup.secure), func(t *testing.T) {
+				rounds := test.rounds(t)
+				server := serveLoopback(t, newRunFixture(t, acceptFunc(accepting)), setup)
+				client := server.dial(t)
+				got := client.exchangeRounds(rounds, test.limit)
+				if diff := cmp.Diff(want, got); diff != "" {
+					t.Errorf("connection (-want +got):\n%s", diff)
+				}
+			})
+		}
+	}
+}
+
+func TestTheHeaderBudgetHoldsForPipelinedConnections(t *testing.T) {
+	server := serveLoopback(t, newRunFixture(t, acceptFunc(accepting)), plainLoopback())
+	request := exportOf(t)
+	request.method = http.MethodGet
+	request.body = nil
+	pipelined := make([]rawRequest, 0, pipelinedRequests)
+	for range pipelinedRequests {
+		pipelined = append(pipelined, request)
+	}
+	got := make([][]int, pipelinedConnections)
+	var clients sync.WaitGroup
+	for index := range pipelinedConnections {
+		client := server.dial(t)
+		clients.Go(func() {
+			client.send(pipelined...)
+			got[index] = client.statuses(pipelinedRequests)
+		})
+	}
+	clients.Wait()
+	want := make([][]int, pipelinedConnections)
+	for index := range want {
+		want[index] = slices.Repeat([]int{http.StatusMethodNotAllowed}, pipelinedRequests)
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("pipelined statuses (-want +got):\n%s", diff)
 	}
 }
