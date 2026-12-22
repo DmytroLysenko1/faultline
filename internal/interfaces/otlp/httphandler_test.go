@@ -109,13 +109,18 @@ func recoveredText(recovered any) string {
 
 func handleOnce(t *testing.T, args handlerCase, receiver acceptFunc) handlerOutcome {
 	t.Helper()
+	return handleBody(t, args, encodedSpans(t), receiver)
+}
+
+func handleBody(t *testing.T, args handlerCase, wire []byte, receiver acceptFunc) handlerOutcome {
+	t.Helper()
 	var accepted atomic.Int64
 	fixture := newRunFixture(t, acceptFunc(func(ctx context.Context, request ptraceotlp.ExportRequest) (ingest.AcceptResult, error) {
 		accepted.Add(1)
 		return receiver(ctx, request)
 	}))
 	body := &countingReader{
-		reader: bytes.NewReader(encodedSpans(t)),
+		reader: bytes.NewReader(wire),
 	}
 	recorder := httptest.NewRecorder()
 	recovered := serveRecovering(handlerOf(fixture), recorder, tracesRequestOf(t, args, body))
@@ -168,6 +173,37 @@ func TestHTTPRejectsBeforeReadingTheBody(t *testing.T) {
 			args.authorization = test.authorization
 			if diff := cmp.Diff(want, handleOnce(t, args, accepting)); diff != "" {
 				t.Errorf("refused request (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestHTTPDecodeLimitsAre400(t *testing.T) {
+	tests := []struct {
+		name   string
+		traces ptrace.Traces
+	}{
+		{
+			name:   "too heavy",
+			traces: otlptest.EmptySpans(MaxSpansPerRequest + 1),
+		},
+		{
+			name:   "too deep",
+			traces: otlptest.NestedValues(MaxNestingDepth + 1),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			wire := otlptest.Encode(t, tt.traces)
+			want := handlerOutcome{
+				Status:      http.StatusBadRequest,
+				ContentType: protobufMediaType.String(),
+				BodyRead:    int64(len(wire)),
+				Admitted:    1,
+				Recovered:   notAbortedText,
+			}
+			if diff := cmp.Diff(want, handleBody(t, validExport(), wire, accepting)); diff != "" {
+				t.Errorf("a request over a decode limit (-want +got):\n%s", diff)
 			}
 		})
 	}

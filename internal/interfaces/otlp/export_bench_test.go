@@ -4,14 +4,18 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
@@ -32,6 +36,8 @@ import (
 var exportSizes = []int{16, 128, 512, 2048}
 
 const exportBatch = 512
+
+var errNotAccepted = errors.New("the export was not answered with 200")
 
 type countingJournal struct {
 	spans atomic.Int64
@@ -80,20 +86,34 @@ func newAcceptor(tb testing.TB, journal *countingJournal) *ingest.AcceptBatch {
 	return ingest.NewAcceptBatch(journal, operation.NewNormalizer(rules))
 }
 
+func benchIngest(b *testing.B, acceptor *ingest.AcceptBatch, listening otlp.Guards) *otlp.Ingest {
+	b.Helper()
+	settings := otlp.DefaultOptions(slog.New(slog.DiscardHandler), clocktest.NewManual(time.Unix(0, 0)))
+	listening.Tap = otlp.NewTap(otlptest.Admitting(), settings)
+	listening.Admission = otlptest.Gate(b, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond)).Admission
+	return otlp.NewIngest(b.Context(), acceptor, listening, settings)
+}
+
+func serveBench(b *testing.B, received *otlp.Ingest, serve func() error) {
+	b.Helper()
+	served := make(chan error, 1)
+	go func() {
+		served <- serve()
+	}()
+	b.Cleanup(func() {
+		if err := errors.Join(received.Close(), <-served); err != nil {
+			b.Errorf("stop the ingest: %v", err)
+		}
+	})
+}
+
 func benchServer(b *testing.B, acceptor *ingest.AcceptBatch) ptraceotlp.GRPCClient {
 	b.Helper()
 	listener := otlptest.ListenInMemory(bufferBytes)
-	clock := clocktest.NewManual(time.Unix(0, 0))
-	settings := otlp.DefaultOptions(slog.New(slog.DiscardHandler), clock)
-	received := otlp.NewIngest(b.Context(), acceptor, otlp.Guards{
-		Tap:       otlp.NewTap(otlptest.Admitting(), settings),
-		Admission: otlptest.Gate(b, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond)).Admission,
-		GRPC:      unlimited(b, listener),
-	}, settings)
-	served := make(chan error, 1)
-	go func() {
-		served <- received.ServeGRPC()
-	}()
+	received := benchIngest(b, acceptor, otlp.Guards{
+		GRPC: unlimited(b, listener),
+	})
+	serveBench(b, received, received.ServeGRPC)
 	conn, err := grpc.NewClient(otlptest.BufconnAddress,
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) }),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -106,25 +126,112 @@ func benchServer(b *testing.B, acceptor *ingest.AcceptBatch) ptraceotlp.GRPCClie
 		if err := conn.Close(); err != nil {
 			b.Errorf("close client: %v", err)
 		}
-		if err := received.Close(); err != nil {
-			b.Errorf("Close: %v", err)
-		}
-		if err := <-served; err != nil {
-			b.Errorf("ServeGRPC: %v", err)
-		}
 	})
 	return ptraceotlp.NewGRPCClient(conn)
 }
 
+type httpExporter struct {
+	client  *http.Client
+	target  string
+	zipped  bytes.Buffer
+	zipper  *gzip.Writer
+	decoded bytes.Buffer
+}
+
+func benchHTTPServer(b *testing.B, acceptor *ingest.AcceptBatch) *httpExporter {
+	b.Helper()
+	listener := porttest.Listen(b)
+	received := benchIngest(b, acceptor, otlp.Guards{
+		GRPC: unlimited(b, otlptest.ListenInMemory(bufferBytes)),
+		HTTP: unlimited(b, listener),
+	})
+	serveBench(b, received, received.ServeHTTP)
+	transport := &http.Transport{}
+	b.Cleanup(transport.CloseIdleConnections)
+	return &httpExporter{
+		client: &http.Client{
+			Transport: transport,
+		},
+		target: "http://" + listener.Addr().String() + "/v1/traces",
+		zipper: gzip.NewWriter(io.Discard),
+	}
+}
+
+func (e *httpExporter) export(ctx context.Context, request ptraceotlp.ExportRequest) (response ptraceotlp.ExportResponse, err error) {
+	response = ptraceotlp.NewExportResponse()
+	post, err := e.request(ctx, request)
+	if err != nil {
+		return response, err
+	}
+	answer, err := e.client.Do(post)
+	if err != nil {
+		return response, err
+	}
+	defer func() {
+		err = errors.Join(err, answer.Body.Close())
+	}()
+	e.decoded.Reset()
+	if _, err := e.decoded.ReadFrom(answer.Body); err != nil {
+		return response, err
+	}
+	if answer.StatusCode != http.StatusOK {
+		return response, fmt.Errorf("status %d: %w", answer.StatusCode, errNotAccepted)
+	}
+	return response, response.UnmarshalProto(e.decoded.Bytes())
+}
+
+func (e *httpExporter) request(ctx context.Context, request ptraceotlp.ExportRequest) (*http.Request, error) {
+	wire, err := request.MarshalProto()
+	if err != nil {
+		return nil, err
+	}
+	e.zipped.Reset()
+	e.zipper.Reset(&e.zipped)
+	if _, err := e.zipper.Write(wire); err != nil {
+		return nil, err
+	}
+	if err := e.zipper.Close(); err != nil {
+		return nil, err
+	}
+	post, err := http.NewRequestWithContext(ctx, http.MethodPost, e.target, bytes.NewReader(e.zipped.Bytes()))
+	if err != nil {
+		return nil, err
+	}
+	post.Header.Set("Authorization", "Bearer "+otlptest.Token)
+	post.Header.Set("Content-Type", "application/x-protobuf")
+	post.Header.Set("Content-Encoding", "gzip")
+	return post, nil
+}
+
 func BenchmarkExport(b *testing.B) {
+	benchmarkExport(b, func(b *testing.B, acceptor *ingest.AcceptBatch) exportCall {
+		b.Helper()
+		client := benchServer(b, acceptor)
+		return func(ctx context.Context, request ptraceotlp.ExportRequest) (ptraceotlp.ExportResponse, error) {
+			return client.Export(ctx, request, grpc.UseCompressor(grpcgzip.Name))
+		}
+	})
+}
+
+func BenchmarkExportHTTP(b *testing.B) {
+	benchmarkExport(b, func(b *testing.B, acceptor *ingest.AcceptBatch) exportCall {
+		b.Helper()
+		return benchHTTPServer(b, acceptor).export
+	})
+}
+
+type exportCall func(ctx context.Context, request ptraceotlp.ExportRequest) (ptraceotlp.ExportResponse, error)
+
+func benchmarkExport(b *testing.B, connect func(b *testing.B, acceptor *ingest.AcceptBatch) exportCall) {
+	b.Helper()
 	for _, size := range exportSizes {
 		b.Run(fmt.Sprintf("spans=%d", size), func(b *testing.B) {
 			journal := &countingJournal{}
-			client := benchServer(b, newAcceptor(b, journal))
+			export := connect(b, newAcceptor(b, journal))
 			request := demoRequest(b, size)
 			b.ReportAllocs()
 			for b.Loop() {
-				response, err := client.Export(b.Context(), request, grpc.UseCompressor(grpcgzip.Name))
+				response, err := export(b.Context(), request)
 				if err != nil {
 					b.Fatalf("Export: %v", err)
 				}
