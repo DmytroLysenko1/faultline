@@ -48,6 +48,8 @@ const (
 	fieldIntValue    = 3
 	tooDeep          = otlp.MaxNestingDepth + 1
 	wrongWireTypeTag = 0x08
+
+	grpcDecodeFailure = "grpc: failed to unmarshal the received message: "
 )
 
 type countingAcceptor struct {
@@ -120,6 +122,14 @@ func malformed() []byte {
 	return otlptest.Message(fieldResource, otlptest.Message(fieldScopeSpans, otlptest.Message(fieldSpans, span)))
 }
 
+func spanWithNumericTraceID() []byte {
+	span := []byte{
+		wrongWireTypeTag,
+		0,
+	}
+	return otlptest.Message(fieldResource, otlptest.Message(fieldScopeSpans, otlptest.Message(fieldSpans, span)))
+}
+
 func nestedValues(depth int) []byte {
 	value := otlptest.Message(fieldIntValue, nil)
 	for range depth - 1 {
@@ -133,6 +143,7 @@ type decodeEvent struct {
 	Reason string
 	Weight bool
 	Limit  any
+	Error  any
 }
 
 func decodeEventOf(record map[string]any) decodeEvent {
@@ -141,14 +152,16 @@ func decodeEventOf(record map[string]any) decodeEvent {
 		Reason: fmt.Sprint(record["reason"]),
 		Weight: weighed,
 		Limit:  record["limit"],
+		Error:  record["error"],
 	}
 }
 
 func TestDecodeLimitRejectsBeforeTheAcceptor(t *testing.T) {
 	tests := []struct {
-		Name string
-		Args []byte
-		Want decodeEvent
+		Name   string
+		Args   []byte
+		Want   decodeEvent
+		Answer string
 	}{
 		{
 			Name: "4 MiB of empty spans",
@@ -157,28 +170,36 @@ func TestDecodeLimitRejectsBeforeTheAcceptor(t *testing.T) {
 				Reason: "too_heavy",
 				Weight: true,
 				Limit:  float64(otlp.MaxDecodedBytes),
+				Error:  "request decodes beyond the memory limit: weight over 33554432 bytes",
 			},
+			Answer: "request decodes beyond the memory limit",
 		},
 		{
 			Name: "values nested past the depth limit",
 			Args: nestedValues(tooDeep),
 			Want: decodeEvent{
 				Reason: "too_deep",
+				Error:  "request nests values beyond the depth limit: depth 33 > 32",
 			},
+			Answer: "request nests values beyond the depth limit",
 		},
 		{
 			Name: "bytes pdata cannot decode",
-			Args: append(malformed(), 0xff),
+			Args: spanWithNumericTraceID(),
 			Want: decodeEvent{
 				Reason: "malformed",
+				Error:  "malformed OTLP request: proto: wrong wireType = 0 for field TraceId",
 			},
+			Answer: "malformed OTLP request",
 		},
 		{
 			Name: "4 MiB of empty spans hidden in a group",
 			Args: otlptest.HiddenInGroup(spanBomb()),
 			Want: decodeEvent{
 				Reason: "malformed",
+				Error:  "malformed OTLP request",
 			},
+			Answer: "malformed OTLP request",
 		},
 	}
 	for _, tt := range tests {
@@ -190,6 +211,9 @@ func TestDecodeLimitRejectsBeforeTheAcceptor(t *testing.T) {
 			allocated := heaptest.Allocated() - before
 			if got := status.Code(err); got != codes.Internal {
 				t.Fatalf("code = %v, want %v", got, codes.Internal)
+			}
+			if diff := cmp.Diff(grpcDecodeFailure+tt.Answer, status.Convert(err).Message()); diff != "" {
+				t.Errorf("answer to the client (-want +got):\n%s", diff)
 			}
 			if allocated > otlp.MaxDecodedBytes {
 				t.Errorf("a refused request allocated %d bytes, want at most the %d-byte limit", allocated, otlp.MaxDecodedBytes)

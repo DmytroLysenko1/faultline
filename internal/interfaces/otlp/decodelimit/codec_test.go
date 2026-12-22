@@ -94,8 +94,15 @@ func TestCodecReportsBytesPdataRejectsAsMalformed(t *testing.T) {
 	if !errors.Is(err, decodelimit.ErrMalformed) {
 		t.Fatalf("err = %v, want %v", err, decodelimit.ErrMalformed)
 	}
+	if diff := cmp.Diff("malformed OTLP request", err.Error()); diff != "" {
+		t.Errorf("error for the client (-want +got):\n%s", diff)
+	}
 	if len(seen.Seen) != 1 || !errors.Is(seen.Seen[0].Err, decodelimit.ErrMalformed) {
-		t.Errorf("onReject saw %+v, want one ErrMalformed", seen.Seen)
+		t.Fatalf("onReject saw %+v, want one ErrMalformed", seen.Seen)
+	}
+	wantCause := "malformed OTLP request: proto: wrong wireType = 0 for field Resource"
+	if diff := cmp.Diff(wantCause, seen.Seen[0].Err.Error()); diff != "" {
+		t.Errorf("error for the log (-want +got):\n%s", diff)
 	}
 }
 
