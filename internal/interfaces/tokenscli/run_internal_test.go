@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -100,6 +101,23 @@ func TestAFailedShowLeavesNoTokenFile(t *testing.T) {
 				t.Errorf("Show = %v, file %v; want %v and no file", showErr, statErr, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestAFailedWriteNamesTheTokenFileOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), tokenFileName)
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	err = writeDurably(file, "token")
+
+	if !errors.Is(err, os.ErrClosed) || strings.Count(err.Error(), path) != 1 {
+		t.Errorf("writeDurably = %v, want os.ErrClosed with %s named once", err, path)
 	}
 }
 

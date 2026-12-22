@@ -2,6 +2,7 @@ package checkpoint
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -46,7 +47,7 @@ func (w *spoolWriter) Close() error {
 		return translate(fmt.Errorf("%w: checkpoint writer closed twice", errStoreState))
 	}
 	w.closed = true
-	if err := errors.Join(w.buffer.Flush(), w.file.Close()); err != nil {
+	if err := cmp.Or(w.buffer.Flush(), w.file.Close()); err != nil {
 		w.up.release(&w.spool)
 		return translate(fmt.Errorf("finish spool: %w", err))
 	}

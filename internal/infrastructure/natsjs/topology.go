@@ -66,24 +66,22 @@ type Compression uint8
 const (
 	CompressionNone Compression = iota
 	CompressionS2
+	compressionKinds
 )
 
 type compressionChoice struct {
 	Name  string
-	Value Compression
 	Store jetstream.StoreCompression
 }
 
-func compressionChoices() []compressionChoice {
-	return []compressionChoice{
-		{
+func compressionChoices() [compressionKinds]compressionChoice {
+	return [compressionKinds]compressionChoice{
+		CompressionNone: {
 			Name:  "none",
-			Value: CompressionNone,
 			Store: jetstream.NoCompression,
 		},
-		{
+		CompressionS2: {
 			Name:  "s2",
-			Value: CompressionS2,
 			Store: jetstream.S2Compression,
 		},
 	}
@@ -92,9 +90,9 @@ func compressionChoices() []compressionChoice {
 func ParseCompression(raw string) (Compression, error) {
 	choices := compressionChoices()
 	names := make([]string, 0, len(choices))
-	for _, choice := range choices {
+	for kind, choice := range choices {
 		if choice.Name == raw {
-			return choice.Value, nil
+			return Compression(kind), nil
 		}
 		names = append(names, choice.Name)
 	}
@@ -102,13 +100,8 @@ func ParseCompression(raw string) (Compression, error) {
 	return CompressionNone, fielderr.Refused(fmt.Errorf("%q %w, want %s", raw, ErrUnknownCompression, wanted))
 }
 
-func (c Compression) store() (jetstream.StoreCompression, bool) {
-	for _, choice := range compressionChoices() {
-		if choice.Value == c {
-			return choice.Store, true
-		}
-	}
-	return jetstream.NoCompression, false
+func (c Compression) store() jetstream.StoreCompression {
+	return compressionChoices()[c].Store
 }
 
 type Topology struct {
@@ -206,7 +199,7 @@ func (t Topology) checkVersion() error {
 }
 
 func (t Topology) checkCompression() error {
-	if _, known := t.Compression.store(); !known {
+	if t.Compression >= compressionKinds {
 		return &fielderr.Error{
 			Field: FieldCompression,
 			Err:   fmt.Errorf("%d %w", t.Compression, ErrUnknownCompression),
@@ -265,7 +258,6 @@ func (t Topology) configs() []jetstream.StreamConfig {
 }
 
 func (t Topology) config(partition uint16) jetstream.StreamConfig {
-	compression, _ := t.Compression.store()
 	return jetstream.StreamConfig{
 		Name:        t.Stream(partition),
 		Subjects:    []string{t.Subject(partition)},
@@ -277,7 +269,7 @@ func (t Topology) config(partition uint16) jetstream.StreamConfig {
 		MaxMsgSize:  MaxMessageBytes,
 		MaxBytes:    t.MaxBytesPerPartition,
 		Duplicates:  t.DuplicateWindow,
-		Compression: compression,
+		Compression: t.Compression.store(),
 		Metadata: map[string]string{
 			metaVersion:    strconv.Itoa(t.ConfigVersion),
 			metaPartitions: strconv.Itoa(t.Partitions),

@@ -1,6 +1,8 @@
 package checkpoint
 
 import (
+	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -23,6 +25,13 @@ func TestASpoolFileFailureNamesTheSpoolOnce(t *testing.T) {
 			name: "close",
 			args: func(writer processing.CheckpointWriter) error {
 				return writer.Close()
+			},
+		},
+		{
+			name: "close with bytes still buffered",
+			args: func(writer processing.CheckpointWriter) error {
+				_, err := writer.Write(make([]byte, 1))
+				return errors.Join(err, writer.Close())
 			},
 		},
 		{
@@ -49,6 +58,9 @@ func TestASpoolFileFailureNamesTheSpoolOnce(t *testing.T) {
 
 			if err == nil || strings.Count(err.Error(), broken.spool.name) != 1 {
 				t.Errorf("error = %v, want one mention of %s", err, broken.spool.name)
+			}
+			if !errors.Is(err, os.ErrClosed) || !errors.Is(err, processing.ErrCheckpointUnavailable) {
+				t.Errorf("error = %v, want os.ErrClosed under ErrCheckpointUnavailable", err)
 			}
 		})
 	}

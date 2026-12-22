@@ -300,6 +300,21 @@ func TestConnSettingsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 				"natsjs.URLs: url 1 must be nats://host:port or tls://host:port",
 			},
 		},
+		{
+			name: "a plaintext remote url next to every other broken rule but the client certificate",
+			args: func(_ *testing.T, o *natsjs.ConnOptions) {
+				o.URLs = []string{remoteURL}
+				o.Name = ""
+				o.Clock = nil
+				o.ConnectTimeout = 0
+			},
+			want: []string{
+				"natsjs.Name: must be set",
+				"a clock is required",
+				"natsjs.Timeouts: 0s must not be below 1s",
+				"natsjs.URLs: url 1 is not a loopback IP literal and needs TLS, use tls:// or set natsjs.TLSCAFile",
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

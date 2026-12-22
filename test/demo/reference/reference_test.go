@@ -2,6 +2,7 @@ package reference_test
 
 import (
 	"errors"
+	"io/fs"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -81,12 +82,48 @@ func TestReadNamesTheBrokenLine(t *testing.T) {
 func TestAFileThatDoesNotLoadIsNamedOnce(t *testing.T) {
 	broken := filetest.Write(t, "broken-reference", []byte("one-field\n"))
 	missing := filepath.Join(t.TempDir(), "missing-reference")
-	for _, path := range []string{broken, missing} {
-		name := filepath.Base(path)
-		t.Run(name, func(t *testing.T) {
-			_, err := reference.Load(path, path)
-			if err == nil || strings.Count(err.Error(), name) != 1 || !strings.Contains(err.Error(), path) {
-				t.Errorf("Load = %v, want %s named once", err, path)
+	valid := filetest.Write(t, "valid-reference", []byte(checkout+" "+cart+"\n"))
+	tests := []struct {
+		name     string
+		required string
+		optional string
+		path     string
+		wantErr  error
+	}{
+		{
+			name:     "a broken required file",
+			required: broken,
+			optional: broken,
+			path:     broken,
+			wantErr:  reference.ErrMalformedLine,
+		},
+		{
+			name:     "a missing required file",
+			required: missing,
+			optional: missing,
+			path:     missing,
+			wantErr:  fs.ErrNotExist,
+		},
+		{
+			name:     "a broken optional file",
+			required: valid,
+			optional: broken,
+			path:     broken,
+			wantErr:  reference.ErrUnjustified,
+		},
+		{
+			name:     "a missing optional file",
+			required: valid,
+			optional: missing,
+			path:     missing,
+			wantErr:  fs.ErrNotExist,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := reference.Load(tt.required, tt.optional)
+			if !errors.Is(err, tt.wantErr) || strings.Count(err.Error(), tt.path) != 1 {
+				t.Errorf("Load = %v, want %v with %s named once", err, tt.wantErr, tt.path)
 			}
 		})
 	}

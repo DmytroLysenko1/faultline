@@ -1,6 +1,7 @@
 package checkpoint
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -126,7 +127,10 @@ func (u *uploader) sendChunks(ctx context.Context, next *spool, written *object)
 		digest: sha256.New(),
 		pace:   newPace(u.store.options.UploadRate, burstChunks*int64(u.store.chunkBytes), u.store.clock.Now()),
 	}
-	return errors.Join(sending.from(ctx, file), file.Close())
+	if err = cmp.Or(sending.from(ctx, file), file.Close()); err != nil {
+		return fmt.Errorf("send chunks: %w", err)
+	}
+	return nil
 }
 
 type chunkSender struct {

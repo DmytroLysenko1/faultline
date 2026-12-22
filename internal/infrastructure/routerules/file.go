@@ -1,7 +1,7 @@
 package routerules
 
 import (
-	"errors"
+	"cmp"
 	"fmt"
 	"hash/crc32"
 	"io"
@@ -70,7 +70,7 @@ func openRules(path string) (io.ReadCloser, error) {
 
 func readClosing(file io.ReadCloser, limit int64) ([]byte, error) {
 	data, readErr := io.ReadAll(io.LimitReader(file, limit+1))
-	if err := errors.Join(readErr, file.Close()); err != nil {
+	if err := cmp.Or(readErr, file.Close()); err != nil {
 		return nil, fmt.Errorf("read: %w", err)
 	}
 	return data, nil

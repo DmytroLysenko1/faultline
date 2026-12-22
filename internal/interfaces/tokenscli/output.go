@@ -1,6 +1,7 @@
 package tokenscli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -102,8 +103,8 @@ func syncDirectory(path string) error {
 	if err != nil {
 		return err
 	}
-	if err := errors.Join(directory.Sync(), directory.Close()); err != nil {
-		return err
+	if err = cmp.Or(directory.Sync(), directory.Close()); err != nil {
+		return fmt.Errorf("make the new name durable: %w", err)
 	}
 	return nil
 }
@@ -143,13 +144,14 @@ func (o *output) storeDurably(file tokenFile, shown string) error {
 }
 
 func writeDurably(file tokenFile, shown string) error {
-	if _, err := io.WriteString(file, shown); err != nil {
-		return errors.Join(err, file.Close())
+	_, err := io.WriteString(file, shown)
+	if err == nil {
+		err = file.Sync()
 	}
-	if err := file.Sync(); err != nil {
-		return errors.Join(err, file.Close())
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
 	}
-	return file.Close()
+	return err
 }
 
 func (o *output) release() error {

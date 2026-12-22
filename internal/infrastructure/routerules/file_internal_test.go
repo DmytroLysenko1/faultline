@@ -14,15 +14,16 @@ import (
 )
 
 type failingFile struct {
-	Path string
+	Path     string
+	CloseErr error
 }
 
 func (f failingFile) Read([]byte) (int, error) {
 	return 0, filetest.SystemFailure(filetest.ReadOp, f.Path)
 }
 
-func (failingFile) Close() error {
-	return nil
+func (f failingFile) Close() error {
+	return f.CloseErr
 }
 
 func TestAFileTheSystemFailsOnIsNoConfigError(t *testing.T) {
@@ -44,6 +45,16 @@ func TestAFileTheSystemFailsOnIsNoConfigError(t *testing.T) {
 			args: func(path string) (io.ReadCloser, error) {
 				return failingFile{
 					Path: path,
+				}, nil
+			},
+			want: string(FieldFile) + ": read: " + filetest.SystemFailure(filetest.ReadOp, path).Error(),
+		},
+		{
+			name: "the read and the close both fail",
+			args: func(path string) (io.ReadCloser, error) {
+				return failingFile{
+					Path:     path,
+					CloseErr: filetest.SystemFailure("close", path),
 				}, nil
 			},
 			want: string(FieldFile) + ": read: " + filetest.SystemFailure(filetest.ReadOp, path).Error(),
