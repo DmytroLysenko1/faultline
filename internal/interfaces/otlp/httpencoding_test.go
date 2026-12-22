@@ -134,6 +134,22 @@ func TestHTTPRefusesEverythingButProtobufWith415(t *testing.T) {
 			want: refused415(),
 		},
 		{
+			name: "x-gzip encoding",
+			args: requestHeaders{
+				contentType: []string{protobufMediaType.String()},
+				encoding:    []string{"x-gzip"},
+			},
+			want: refused415(),
+		},
+		{
+			name: "gzip with a dotted capital I",
+			args: requestHeaders{
+				contentType: []string{protobufMediaType.String()},
+				encoding:    []string{"gzİp"},
+			},
+			want: refused415(),
+		},
+		{
 			name: "mixed case protobuf type",
 			args: requestHeaders{
 				contentType: []string{"Application/X-Protobuf"},
@@ -185,6 +201,28 @@ func TestHTTPRefusesEverythingButProtobufWith415(t *testing.T) {
 			want: negotiation{
 				Status:   http.StatusOK,
 				Encoding: gzipEncoding,
+			},
+		},
+		{
+			name: "upper case gzip encoding",
+			args: requestHeaders{
+				contentType: []string{protobufMediaType.String()},
+				encoding:    []string{"GZIP"},
+			},
+			want: negotiation{
+				Status:   http.StatusOK,
+				Encoding: gzipEncoding,
+			},
+		},
+		{
+			name: "capitalised identity encoding",
+			args: requestHeaders{
+				contentType: []string{protobufMediaType.String()},
+				encoding:    []string{"Identity"},
+			},
+			want: negotiation{
+				Status:   http.StatusOK,
+				Encoding: identityEncoding,
 			},
 		},
 	}

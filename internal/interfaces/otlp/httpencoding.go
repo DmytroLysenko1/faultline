@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
+	"strings"
 )
 
 type mediaType string
@@ -16,6 +17,10 @@ func (m mediaType) String() string {
 }
 
 type contentEncoding string
+
+func (e contentEncoding) names(value string) bool {
+	return strings.EqualFold(value, string(e))
+}
 
 const (
 	identityEncoding contentEncoding = "identity"
@@ -73,10 +78,10 @@ func encodingOf(header http.Header) (contentEncoding, error) {
 	if len(values) > 1 {
 		return absentEncoding, fmt.Errorf("%d content encodings: %w", len(values), errUnsupportedEncoding)
 	}
-	switch encoding := contentEncoding(values[0]); encoding {
-	case absentEncoding, identityEncoding:
+	switch encoding := values[0]; {
+	case absentEncoding.names(encoding), identityEncoding.names(encoding):
 		return identityEncoding, nil
-	case gzipEncoding:
+	case gzipEncoding.names(encoding):
 		return gzipEncoding, nil
 	default:
 		return absentEncoding, fmt.Errorf("%q: %w", encoding, errUnsupportedEncoding)
