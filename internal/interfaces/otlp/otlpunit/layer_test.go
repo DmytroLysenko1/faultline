@@ -60,7 +60,12 @@ func servingConfig(address string, connections int, logs *logtest.Buffer) *Confi
 
 func servingLayer(t *testing.T, connections int, logs *logtest.Buffer) rolestack.Layer {
 	t.Helper()
-	return layerOf(t, servingConfig(porttest.Loopback, connections, logs), tokensSource{
+	return servingLayerOn(t, porttest.Loopback, connections, logs)
+}
+
+func servingLayerOn(t *testing.T, address string, connections int, logs *logtest.Buffer) rolestack.Layer {
+	t.Helper()
+	return layerOf(t, servingConfig(address, connections, logs), tokensSource{
 		AuthSource: otlptest.AdmittingSource(t),
 	})
 }
@@ -156,7 +161,6 @@ func TestTheOTLPLayerRefusesAPlaintextListenerOffLoopbackOrAnUnusablePair(t *tes
 }
 
 type listenCounts struct {
-	Built   int
 	Started int
 	Open    []string
 }
@@ -185,17 +189,16 @@ func TestTheOTLPLayerListensOnlyInStart(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			logs, listens := &logtest.Buffer{}, &porttest.Listens{}
-			current := servingLayer(t, maxConnections, logs)
+			busy := porttest.Listen(t).Addr().String()
+			current := servingLayerOn(t, busy, maxConnections, logs)
 			unit := current.Unit.(*receiver)
 			unit.openListener = listens.Listen
 			tt.args(unit)
-			built := listens.Count()
 
 			rolestacktest.AssertCode(t, rolestacktest.Run(t, logs, current).Stop(), rolestack.ExitFailure, logs)
 
 			difftest.Assert(t, "stage", tt.want, logs.Event(t, rolestack.EventStartFailed)["stage"])
 			difftest.Assert(t, "listens", listenCounts{}, listenCounts{
-				Built:   built,
 				Started: listens.Count(),
 				Open:    listens.Open(),
 			})
@@ -272,8 +275,7 @@ func TestTheOTLPLayerServesUntilStoppedThenClosesItsListener(t *testing.T) {
 func TestTheOTLPLayerNamesTheAddressItCannotListenOn(t *testing.T) {
 	logs := &logtest.Buffer{}
 	busy := porttest.Listen(t).Addr().String()
-	current := servingLayer(t, maxConnections, logs)
-	current.Unit.(*receiver).config.Address = busy
+	current := servingLayerOn(t, busy, maxConnections, logs)
 
 	rolestacktest.AssertCode(t, rolestacktest.Run(t, logs, current).Stop(), rolestack.ExitFailure, logs)
 
