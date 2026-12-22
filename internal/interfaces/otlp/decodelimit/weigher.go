@@ -91,6 +91,9 @@ func (w *walk) skip(
 	wire []byte,
 	spec field,
 ) (int, error) {
+	if wireType == protowire.StartGroupType {
+		return 0, ErrMalformed
+	}
 	valueBytes := protowire.ConsumeFieldValue(number, wireType, wire)
 	if valueBytes < 0 {
 		return 0, ErrMalformed

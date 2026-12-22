@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
@@ -492,12 +494,13 @@ func heldHTTPHeapPerRequest(t *testing.T, wire []byte) int64 {
 	for range heldHTTPRequests {
 		clients = append(clients, server.dial(t))
 	}
-	before := otlptest.HeapInUse()
+	before := heaptest.InUse()
 	for _, client := range clients {
 		client.sendBytes(stream)
 	}
 	holding.WaitArrivals(t, heldHTTPRequests, nil)
-	perRequest := (otlptest.HeapInUse() - before) / heldHTTPRequests
+	perRequest := (heaptest.InUse() - before) / heldHTTPRequests
+	runtime.KeepAlive(stream)
 	close(holding.Release)
 	for _, client := range clients {
 		if diff := cmp.Diff([]int{http.StatusOK}, client.statuses(1)); diff != "" {

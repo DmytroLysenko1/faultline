@@ -26,6 +26,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/recovery"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
@@ -563,6 +564,35 @@ func (r *receivedRequests) recording(t *testing.T, receiver acceptFunc) acceptFu
 		}
 		r.wires = append(r.wires, wire)
 		return receiver(ctx, request)
+	}
+}
+
+func TestHTTPRefusesABombHiddenInAGroupBeforeDecoding(t *testing.T) {
+	bomb := otlptest.HiddenInGroup(otlptest.SpanBomb(1 << 20))
+	received := &receivedRequests{}
+	fixture := newRunFixture(t, received.recording(t, rejectingAllButOne))
+	recorder := httptest.NewRecorder()
+	request := tracesRequestOf(t, validExport(), bytes.NewReader(bomb))
+	before := heaptest.Allocated()
+	handlerOf(fixture).ServeHTTP(recorder, request)
+	allocated := heaptest.Allocated() - before
+	if recorder.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, want %d", recorder.Code, http.StatusBadRequest)
+	}
+	wantEvents := []map[string]any{
+		{
+			"reason": "malformed",
+		},
+	}
+	gotEvents := logtest.Picked(fixture.logs.All(t, "otlp.export.decode_rejected"), "reason")
+	if diff := cmp.Diff(wantEvents, gotEvents); diff != "" {
+		t.Errorf("decode_rejected events (-want +got):\n%s", diff)
+	}
+	if len(received.wires) != 0 {
+		t.Errorf("acceptor received %d requests, want none", len(received.wires))
+	}
+	if allocated > MaxDecodedBytes {
+		t.Errorf("a refused request allocated %d bytes, want at most the %d-byte limit", allocated, MaxDecodedBytes)
 	}
 }
 

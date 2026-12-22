@@ -13,10 +13,10 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tenanttest"
 )
 
 const (
-	testTenant      = "shop"
 	otherTenant     = "bank"
 	zeroSecretText  = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	firstIDText     = "abcdefghijkl"
@@ -190,7 +190,7 @@ func TestParseAcceptsOnlyTheExactFormat(t *testing.T) {
 }
 
 func TestParseReadsBackARevealedToken(t *testing.T) {
-	token, _ := generated(t, sequentialID(), markerSecret(), testTenant)
+	token, _ := generated(t, sequentialID(), markerSecret(), tenanttest.Tenant)
 
 	got, err := credential.Parse(credential.Reveal(token))
 	if err != nil {

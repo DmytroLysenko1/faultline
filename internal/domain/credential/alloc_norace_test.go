@@ -6,12 +6,13 @@ import (
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tenanttest"
 )
 
 const allocationRuns = 100
 
 func TestParseDoesNotAllocate(t *testing.T) {
-	_, grant := generated(t, sequentialID(), make([]byte, credential.SecretBytes), testTenant)
+	_, grant := generated(t, sequentialID(), make([]byte, credential.SecretBytes), tenanttest.Tenant)
 	grants := credential.Grants{
 		grant.ID: grant,
 	}
@@ -21,7 +22,7 @@ func TestParseDoesNotAllocate(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Parse: %v", err)
 		}
-		if _, err := grants.Admit(token, testTenant); err != nil {
+		if _, err := grants.Admit(token, tenanttest.Tenant); err != nil {
 			t.Fatalf("Admit: %v", err)
 		}
 		if _, err := credential.Parse(rejected); err == nil {

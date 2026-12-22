@@ -268,6 +268,7 @@ func (e *events) decodeRejected(err error, weight int64) {
 	}
 	attributes := []any{
 		slog.String("reason", decodeReason(err)),
+		slog.Any("error", err),
 		slog.Int64("suppressed_requests", suppressed.Events),
 	}
 	if errors.Is(err, decodelimit.ErrTooHeavy) {

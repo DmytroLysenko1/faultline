@@ -24,6 +24,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 const (
@@ -32,6 +33,7 @@ const (
 	emptySpanBytes   = 2
 	gzipCompressor   = "gzip"
 	bombSlack        = 64 << 10
+	bombSpans        = (otlp.MaxRecvMsgBytes - bombSlack) / emptySpanBytes
 	shortKeepalive   = 200 * time.Millisecond
 	longKeepalive    = time.Hour
 	connectDeadline  = 10 * time.Second
@@ -47,6 +49,8 @@ const (
 	fieldIntValue    = 3
 	tooDeep          = otlp.MaxNestingDepth + 1
 	wrongWireTypeTag = 0x08
+
+	grpcDecodeFailure = "grpc: failed to unmarshal the received message: "
 )
 
 type countingAcceptor struct {
@@ -107,15 +111,18 @@ func TestOversizedRequestIsRejectedByGRPCWithoutRetryInfo(t *testing.T) {
 	}
 }
 
-func spanBomb() []byte {
-	spans := otlptest.Repeat(otlptest.Message(fieldSpans, nil), (otlp.MaxRecvMsgBytes-bombSlack)/emptySpanBytes)
-	return otlptest.Message(fieldResource, otlptest.Message(fieldScopeSpans, spans))
-}
-
 func malformed() []byte {
 	span := append([]byte{
 		wrongWireTypeTag,
 	}, otlptest.Message(fieldSpanName, nil)...)
+	return otlptest.Message(fieldResource, otlptest.Message(fieldScopeSpans, otlptest.Message(fieldSpans, span)))
+}
+
+func spanWithNumericTraceID() []byte {
+	span := []byte{
+		wrongWireTypeTag,
+		0,
+	}
 	return otlptest.Message(fieldResource, otlptest.Message(fieldScopeSpans, otlptest.Message(fieldSpans, span)))
 }
 
@@ -132,6 +139,7 @@ type decodeEvent struct {
 	Reason string
 	Weight bool
 	Limit  any
+	Error  any
 }
 
 func decodeEventOf(record map[string]any) decodeEvent {
@@ -140,46 +148,71 @@ func decodeEventOf(record map[string]any) decodeEvent {
 		Reason: fmt.Sprint(record["reason"]),
 		Weight: weighed,
 		Limit:  record["limit"],
+		Error:  record["error"],
 	}
 }
 
 func TestDecodeLimitRejectsBeforeTheAcceptor(t *testing.T) {
 	tests := []struct {
-		Name string
-		Args []byte
-		Want decodeEvent
+		Name   string
+		Args   []byte
+		Want   decodeEvent
+		Answer string
 	}{
 		{
 			Name: "4 MiB of empty spans",
-			Args: spanBomb(),
+			Args: otlptest.SpanBomb(bombSpans),
 			Want: decodeEvent{
 				Reason: "too_heavy",
 				Weight: true,
 				Limit:  float64(otlp.MaxDecodedBytes),
+				Error:  "request decodes beyond the memory limit: weight over 33554432 bytes",
 			},
+			Answer: "request decodes beyond the memory limit",
 		},
 		{
 			Name: "values nested past the depth limit",
 			Args: nestedValues(tooDeep),
 			Want: decodeEvent{
 				Reason: "too_deep",
+				Error:  "request nests values beyond the depth limit: depth 33 > 32",
 			},
+			Answer: "request nests values beyond the depth limit",
 		},
 		{
 			Name: "bytes pdata cannot decode",
-			Args: append(malformed(), 0xff),
+			Args: spanWithNumericTraceID(),
 			Want: decodeEvent{
 				Reason: "malformed",
+				Error:  "malformed OTLP request: proto: wrong wireType = 0 for field TraceId",
 			},
+			Answer: "malformed OTLP request",
+		},
+		{
+			Name: "4 MiB of empty spans hidden in a group",
+			Args: otlptest.HiddenInGroup(otlptest.SpanBomb(bombSpans)),
+			Want: decodeEvent{
+				Reason: "malformed",
+				Error:  "malformed OTLP request",
+			},
+			Answer: "malformed OTLP request",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
 			acceptor := &countingAcceptor{}
 			h := start(t, acceptor.accept)
+			before := heaptest.Allocated()
 			err := sendRaw(t.Context(), h.Conn, tt.Args)
+			allocated := heaptest.Allocated() - before
 			if got := status.Code(err); got != codes.Internal {
 				t.Fatalf("code = %v, want %v", got, codes.Internal)
+			}
+			if diff := cmp.Diff(grpcDecodeFailure+tt.Answer, status.Convert(err).Message()); diff != "" {
+				t.Errorf("answer to the client (-want +got):\n%s", diff)
+			}
+			if allocated > otlp.MaxDecodedBytes {
+				t.Errorf("a refused request allocated %d bytes, want at most the %d-byte limit", allocated, otlp.MaxDecodedBytes)
 			}
 			if acceptor.calls.Load() != 0 {
 				t.Errorf("acceptor called %d times for a rejected request", acceptor.calls.Load())
@@ -365,7 +398,7 @@ func heldHeapPerRequest(t *testing.T, wire []byte) int64 {
 	t.Helper()
 	holding := otlptest.NewHolding(heldRequests)
 	h := start(t, holding.Execute)
-	before := otlptest.HeapInUse()
+	before := heaptest.InUse()
 	var senders sync.WaitGroup
 	var signalOnce sync.Once
 	failed := make(chan struct{})
@@ -380,7 +413,7 @@ func heldHeapPerRequest(t *testing.T, wire []byte) int64 {
 		})
 	}
 	holding.WaitArrivals(t, heldRequests, failed)
-	perRequest := (otlptest.HeapInUse() - before) / heldRequests
+	perRequest := (heaptest.InUse() - before) / heldRequests
 	close(holding.Release)
 	senders.Wait()
 	return perRequest

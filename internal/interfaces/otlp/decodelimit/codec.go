@@ -64,9 +64,19 @@ func (c *Codec) Decode(wire []byte, target protoUnmarshaler) error {
 	}
 	if err != nil {
 		c.onReject(err, weight)
-		return fmt.Errorf("decode %d bytes: %w", len(wire), err)
+		return withoutCause(err)
 	}
 	return nil
+}
+
+func withoutCause(err error) error {
+	switch {
+	case errors.Is(err, ErrTooHeavy):
+		return ErrTooHeavy
+	case errors.Is(err, ErrTooDeep):
+		return ErrTooDeep
+	}
+	return ErrMalformed
 }
 
 func (c *Codec) delegateUnmarshal(data mem.BufferSlice, value any) error {

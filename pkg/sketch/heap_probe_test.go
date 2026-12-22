@@ -7,21 +7,18 @@ import (
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/pkg/sketch"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 const overestimateSlackBytes = 32 << 10
 
 func TestWorstCaseHeapBytesBoundsTheMeasuredArena(t *testing.T) {
 	for _, budget := range []int{smallBudget, defaultBudget} {
-		var before, after runtime.MemStats
-		runtime.GC()
-		runtime.ReadMemStats(&before)
+		before := heaptest.InUse()
 		arena := newArena(t, budget)
-		runtime.GC()
-		runtime.ReadMemStats(&after)
+		measured := heaptest.InUse() - before
 		runtime.KeepAlive(arena)
 
-		measured := int64(after.HeapAlloc) - int64(before.HeapAlloc)
 		bound := sketch.WorstCaseHeapBytes(budget)
 		if measured > bound {
 			t.Errorf("budget %d: measured heap %d B > WorstCaseHeapBytes %d B", budget, measured, bound)

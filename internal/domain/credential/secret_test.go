@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tenanttest"
 )
 
 const redactedText = "[redacted]"
@@ -119,7 +120,7 @@ func marshaled(t *testing.T, token credential.IngestToken) []string {
 }
 
 func TestTheSecretPrintsRedactedEverywhere(t *testing.T) {
-	token, _ := generated(t, sequentialID(), markerSecret(), testTenant)
+	token, _ := generated(t, sequentialID(), markerSecret(), tenanttest.Tenant)
 	outputs := append(formatted(token), logged(token)...)
 	outputs = append(outputs, marshaled(t, token)[0],
 		fmt.Errorf("token %v: %w", token, errWrapped).Error(),
@@ -135,7 +136,7 @@ func TestTheSecretPrintsRedactedEverywhere(t *testing.T) {
 }
 
 func TestASecretInAnUnexportedFieldStaysHidden(t *testing.T) {
-	token, _ := generated(t, sequentialID(), markerSecret(), testTenant)
+	token, _ := generated(t, sequentialID(), markerSecret(), tenanttest.Tenant)
 	outputs := append(formattedHidden(token), marshaled(t, token)[1],
 		fmt.Errorf("holder %+v: %w", hiddenHolder{
 			token:  token,
@@ -159,7 +160,7 @@ func expectNoSecret(t *testing.T, output string) {
 }
 
 func TestOnlyRevealPrintsTheSecret(t *testing.T) {
-	token, _ := generated(t, sequentialID(), markerSecret(), testTenant)
+	token, _ := generated(t, sequentialID(), markerSecret(), tenanttest.Tenant)
 
 	revealed := credential.Reveal(token)
 

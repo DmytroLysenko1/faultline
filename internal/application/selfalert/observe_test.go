@@ -14,7 +14,6 @@ import (
 )
 
 const (
-	ownerNamespace  = "shop"
 	ownerLetter     = "s"
 	manyOwners      = 20
 	listedOwners    = 16
@@ -31,7 +30,7 @@ func crowd(count int) []resource.ServiceRef {
 	owners := make([]resource.ServiceRef, 0, count)
 	for index := range count {
 		owners = append(owners, resource.ServiceRef{
-			Namespace: ownerNamespace,
+			Namespace: telemetrytest.Namespace,
 			Name:      strings.Repeat(ownerLetter, index+1),
 		})
 	}

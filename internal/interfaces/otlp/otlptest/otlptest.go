@@ -3,10 +3,8 @@ package otlptest
 import (
 	"bufio"
 	"compress/gzip"
-	"math"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -30,14 +28,23 @@ const (
 	routeLetters    = "ghijklmnopqrstuvwxyz"
 	routeWordBytes  = 6
 	routePad        = "r"
+
+	unknownGroup  protowire.Number = 99
+	unknownFiller protowire.Number = 1
+
+	resourceSpansField protowire.Number = 1
+	scopeSpansField    protowire.Number = 2
+	spansField         protowire.Number = 2
 )
 
-func HeapInUse() int64 {
-	runtime.GC()
-	runtime.GC()
-	var stats runtime.MemStats
-	runtime.ReadMemStats(&stats)
-	return int64(min(stats.HeapAlloc, math.MaxInt64))
+func WireGroup(number protowire.Number, body []byte) []byte {
+	opened := append(protowire.AppendTag(nil, number, protowire.StartGroupType), body...)
+	return protowire.AppendTag(opened, number, protowire.EndGroupType)
+}
+
+func HiddenInGroup(fields []byte) []byte {
+	filler := protowire.AppendVarint(protowire.AppendTag(nil, unknownFiller, protowire.VarintType), 0)
+	return WireGroup(unknownGroup, append(filler, fields...))
 }
 
 func Message(number protowire.Number, body []byte) []byte {
@@ -50,6 +57,10 @@ func Repeat(part []byte, count int) []byte {
 		out = append(out, part...)
 	}
 	return out
+}
+
+func SpanBomb(spans int) []byte {
+	return Message(resourceSpansField, Message(scopeSpansField, Repeat(Message(spansField, nil), spans)))
 }
 
 func Encode(tb testing.TB, traces ptrace.Traces) []byte {

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/decodelimit"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
 
 const (
@@ -14,6 +15,7 @@ const (
 	spreadWireTarget = 256 << 10
 	bombBytes        = 4 << 20
 	emptyMessage     = 2
+	bombSpans        = bombBytes / emptyMessage
 	maxChargeBytes   = 4096
 )
 
@@ -57,19 +59,20 @@ func TestLegitimateRequestsPassUnderTheRealLimit(t *testing.T) {
 	}
 }
 
-func hostileRequests() map[string][]byte {
+func hostileRequests(size int) map[string][]byte {
 	return map[string][]byte{
-		"empty spans":                 inScopeSpans(repeat(message(2, nil), bombBytes/emptyMessage)),
-		"empty spans through 1000":    message(1, message(deprecatedField, repeat(message(2, nil), bombBytes/emptyMessage))),
-		"empty entity refs":           message(1, message(1, repeat(message(3, nil), bombBytes/emptyMessage))),
-		"array of empty bytes values": inArrayValue(repeat(message(1, message(7, nil)), bombBytes/(2*emptyMessage))),
+		"empty spans":                 otlptest.SpanBomb(size / emptyMessage),
+		"empty spans through 1000":    message(1, message(deprecatedField, repeat(message(2, nil), size/emptyMessage))),
+		"empty entity refs":           message(1, message(1, repeat(message(3, nil), size/emptyMessage))),
+		"array of empty bytes values": inArrayValue(repeat(message(1, message(7, nil)), size/(2*emptyMessage))),
 		"scopes of 36 attributes": inResourceSpans(repeat(
-			message(2, message(1, repeat(message(3, nil), 36))), bombBytes/80)),
+			message(2, message(1, repeat(message(3, nil), 36))), size/80)),
+		"empty spans before a wrong wire type": append(otlptest.SpanBomb(size/emptyMessage), varint(1)...),
 	}
 }
 
 func TestHostileRequestsAreRejectedBeforeDecoding(t *testing.T) {
-	for label, wire := range hostileRequests() {
+	for label, wire := range hostileRequests(bombBytes) {
 		t.Run(label, func(t *testing.T) {
 			got, err := production().Weigh(wire)
 			if !errors.Is(err, decodelimit.ErrTooHeavy) {
@@ -79,6 +82,34 @@ func TestHostileRequestsAreRejectedBeforeDecoding(t *testing.T) {
 				t.Errorf("walk stopped at weight %d, want it to stop right after the %d limit", got, realLimit)
 			}
 		})
+	}
+}
+
+func messageLevels() map[string]path {
+	return map[string]path{
+		"request":        inRequest,
+		"resource spans": inResourceSpans,
+		"scope spans":    inScopeSpans,
+		"span":           inSpan,
+		"span attribute": inSpanAttribute,
+		"array value":    inArrayValue,
+	}
+}
+
+func TestGroupsAreMalformedFromTheRequestDownToAnArrayValue(t *testing.T) {
+	groups := map[string][]byte{
+		"empty group under an unknown number": otlptest.WireGroup(deprecatedField+1, nil),
+		"empty group under a known number":    otlptest.WireGroup(1, nil),
+		"bomb hidden in a group":              otlptest.HiddenInGroup(otlptest.SpanBomb(bombSpans)),
+	}
+	for level, at := range messageLevels() {
+		for label, group := range groups {
+			t.Run(level+"/"+label, func(t *testing.T) {
+				if _, err := production().Weigh(at(group)); !errors.Is(err, decodelimit.ErrMalformed) {
+					t.Errorf("err = %v, want %v", err, decodelimit.ErrMalformed)
+				}
+			})
+		}
 	}
 }
 

@@ -22,13 +22,13 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensrun/tokensruntest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tenanttest"
 )
 
 const (
 	singleNode      = 1
 	oneReplica      = 1
 	defaultTenant   = "orders"
-	shopTenant      = "shop"
 	unknownID       = credential.ID("secondtoken2")
 	purgePrefix     = "$JS.API.STREAM.PURGE." + tokens.StreamName
 	runbookHint     = "\nfollow the runbook Tokens / recreate the bucket"
@@ -186,7 +186,7 @@ func TestIssueShowsTheTokenOnceAndListReadsEveryGrant(t *testing.T) {
 	b := newBench(t, url)
 	out := &shownTokens{}
 
-	note, err := b.admin.Issue(t.Context(), out, oneReplica, shopTenant)
+	note, err := b.admin.Issue(t.Context(), out, oneReplica, tenanttest.Tenant)
 	issued := b.outcome(t, note, err)
 	second := b.issue(t)
 	listed, err := b.admin.List(t.Context(), &shownTokens{})
@@ -196,16 +196,16 @@ func TestIssueShowsTheTokenOnceAndListReadsEveryGrant(t *testing.T) {
 
 	id := out.Shown[0]
 	difftest.Assert(t, "announced, shown and the note", []any{
-		[]string{string(id) + " " + shopTenant},
+		[]string{string(id) + " " + tenanttest.Tenant},
 		[]credential.ID{id},
 		outcome{
-			Text: "ingest token " + string(id) + " for tenant shop is stored; " + acceptedWithin,
+			Text: "ingest token " + string(id) + " for tenant " + tenanttest.Tenant + " is stored; " + acceptedWithin,
 		},
 	}, []any{out.Announced, out.Shown, issued})
 	want := storedGrants([]credential.Grant{
 		{
 			ID:       id,
-			Tenant:   shopTenant,
+			Tenant:   tenanttest.Tenant,
 			IssuedAt: issuedAt,
 		},
 		{

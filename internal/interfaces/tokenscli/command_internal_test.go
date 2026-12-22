@@ -129,13 +129,13 @@ func TestEachActionPrintsWhatTheAdminReports(t *testing.T) {
 		},
 		{
 			name: "issue",
-			args: []string{"issue", "--stdout", "--tenant", flaggedTenant},
+			args: []string{"issue", "--stdout", "--tenant", tenanttest.Tenant},
 			want: commandRun{
 				Calls: []string{
-					"issue 1 " + flaggedTenant,
+					"issue 1 " + tenanttest.Tenant,
 				},
 				Stdout: shownTestToken(t),
-				Stderr: "issuing ingest token " + string(token.ID) + " for tenant " + flaggedTenant + "\n" + adminNote + "\n",
+				Stderr: "issuing ingest token " + string(token.ID) + " for tenant " + tenanttest.Tenant + "\n" + adminNote + "\n",
 			},
 		},
 		{

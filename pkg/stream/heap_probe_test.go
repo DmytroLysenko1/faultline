@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/pkg/stream"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 type subjectCell [5]uint64
@@ -36,18 +37,15 @@ func TestWorstCaseHeapBytesBoundsTheMeasuredHeap(t *testing.T) {
 
 func measureHeap(t *testing.T, series int) int64 {
 	t.Helper()
-	var before, after runtime.MemStats
-	runtime.GC()
-	runtime.ReadMemStats(&before)
+	before := heaptest.InUse()
 	windows, err := stream.New[int, subjectCell](config, stream.Options{Capacity: series}, subjectSink{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	fillEverySeries(windows, series)
-	runtime.GC()
-	runtime.ReadMemStats(&after)
+	grown := heaptest.InUse() - before
 	runtime.KeepAlive(windows)
-	return int64(after.HeapAlloc) - int64(before.HeapAlloc)
+	return grown
 }
 
 func fillEverySeries(windows *stream.Windows[int, subjectCell], series int) {

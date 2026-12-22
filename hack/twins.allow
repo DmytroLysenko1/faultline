@@ -9,14 +9,12 @@ func 22 nodes: exited@internal/application/rolestack/rolestacktest/supervised.go
 func 22 nodes: later@internal/domain/topology/red_test.go later@internal/domain/topology/snapshot.go later@internal/domain/topology/traffic/record.go later@test/replay/replay_test.go 1 — baseline 20c1bb2, owner pending
 func 24 nodes: accountGuards@internal/infrastructure/natsjs/rights/rights_test.go accountSubjects@internal/infrastructure/natsjs/tokens/guards_internal_test.go 1 — baseline 20c1bb2, owner pending
 func 26 nodes: shapeOnly@internal/domain/topology/builder_test.go shapeOnly@internal/domain/topology/graph/graph_test.go 1 — baseline 20c1bb2, owner pending
-func 31 nodes: Attributes@internal/domain/telemetry/telemetrytest/telemetrytest.go attributesOf@internal/domain/telemetry/response/response_test.go 1 — baseline 20c1bb2, owner pending
 func 31 nodes: HasCode@internal/infrastructure/natsjs/classify.go refusedWith@internal/infrastructure/natsjs/natsjstest/ready.go 1 — baseline 20c1bb2, owner pending
 func 31 nodes: hasFinalMeaning@internal/infrastructure/natsjs/journal/meaning.go stopCaused@internal/infrastructure/natsjs/checkpoint/stop.go 1 — baseline 20c1bb2, FIX is-any mechanism → natsjs.IsAny; lists stay with their owners (Q8)
 func 32 nodes: latestErr@internal/application/processing/processingtest/sinkcontract.go latestErr@internal/infrastructure/natsjs/checkpoint/store_test.go latestErr@internal/infrastructure/natsjs/checkpoint/world_internal_test.go 1 — baseline 20c1bb2, owner pending
 func 33 nodes: environment@cmd/faultctl/options_test.go environment@cmd/faultline/config_test.go 1 — baseline 20c1bb2, owner pending
 func 33 nodes: fail@cmd/faultctl/app.go failWith@cmd/faultline/app.go 1 — baseline 20c1bb2, FIX pkg/exitline.Write (Q4)
 func 34 nodes: withBudget@internal/infrastructure/natsjs/journal/journal_test.go withOptionalTimeout@internal/application/tokenadmin/admin_test.go 1 — baseline 20c1bb2, owner pending
-func 35 nodes: HeapInUse@internal/interfaces/otlp/otlptest/otlptest.go heapInUse@internal/interfaces/otlp/admission/heap_test.go liveHeap@internal/infrastructure/natsjs/tokens/memory_internal_test.go 1 — baseline 20c1bb2, owner pending
 func 40 nodes: traceOf@internal/infrastructure/natsjs/journal/helpers_test.go traceOf@internal/infrastructure/natsjs/record/helpers_test.go 1 — baseline 20c1bb2, owner pending
 func 42 nodes: spansIn@internal/infrastructure/natsjs/feed/helpers_test.go spansOfDeliveries@internal/infrastructure/journaltest/memory_test.go 1 — baseline 20c1bb2, owner pending
 func 43 nodes: callerContext@internal/infrastructure/natsjs/ensure_internal_test.go stopContext@internal/application/processing/partition_test.go 1 — baseline 20c1bb2, owner pending
