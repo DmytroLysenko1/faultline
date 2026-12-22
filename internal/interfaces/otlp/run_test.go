@@ -3,6 +3,7 @@ package otlp
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -22,6 +23,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/recovery"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
 const (
@@ -281,6 +283,64 @@ func panicOnce(t *testing.T, receiver acceptFunc, decode func(any) error) panicO
 		Records:      logtest.Picked(records, "kind", "type"),
 		StackLogged:  len(records) == 1 && records[0]["stack"] != "",
 		SecretLogged: strings.Contains(fixture.logs.String(), panicSecret),
+	}
+}
+
+func TestAGoroutineExitReleasesTheSlot(t *testing.T) {
+	exitingBody := wholeBody()
+	exitingBody.read = func() (ptraceotlp.ExportRequest, error) {
+		runtime.Goexit()
+		return ptraceotlp.NewExportRequest(), nil
+	}
+	tests := []struct {
+		name     string
+		receiver acceptFunc
+		body     exportBody
+	}{
+		{
+			name:     "while reading the body",
+			receiver: accepting,
+			body:     exitingBody,
+		},
+		{
+			name: "in Execute",
+			receiver: func(context.Context, ptraceotlp.ExportRequest) (ingest.AcceptResult, error) {
+				runtime.Goexit()
+				return ingest.AcceptResult{}, nil
+			},
+			body: wholeBody(),
+		},
+	}
+	type outcome struct {
+		Exited   bool
+		Admitted uint64
+		InUse    int
+	}
+	want := outcome{
+		Exited:   true,
+		Admitted: 1,
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := newRunFixture(t, tt.receiver)
+			recorder := &waittest.FatalRecorder{
+				TB: t,
+			}
+			exited := recorder.Stopped(func() {
+				if err := fixture.run(t, tt.body); err != nil {
+					t.Errorf("run returned %v, want the goroutine gone", err)
+				}
+			})
+			stats := fixture.gate.Admission.Stats()
+			got := outcome{
+				Exited:   exited,
+				Admitted: stats.Admitted,
+				InUse:    stats.InUse,
+			}
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("a request whose goroutine exits (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 
