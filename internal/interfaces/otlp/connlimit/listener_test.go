@@ -78,6 +78,8 @@ func TestTheStatsCountEveryOutcome(t *testing.T) {
 	f.offer("c5")
 	f.mark("c4", "A")
 	f.mark("c5", "A")
+	f.offer("early")
+	f.release("c2", "c3")
 	f.offer("c6")
 	f.mark("c6", "B")
 	f.offer("c7")
@@ -93,7 +95,7 @@ func TestTheStatsCountEveryOutcome(t *testing.T) {
 	}
 	wanted := want{
 		OpenAfterClose: 1,
-		Closed:         []string{"c1", "c2", "c3", "c4", "c7"},
+		Closed:         []string{"c1", "c2", "c3", "c4", "c7", "early"},
 		Stats: connlimit.Stats{
 			Open:                   2,
 			Accepted:               6,
@@ -101,6 +103,8 @@ func TestTheStatsCountEveryOutcome(t *testing.T) {
 			EvictedLapsed:          1,
 			EvictedOverShare:       1,
 			Refused:                1,
+			RefusedUnreleased:      1,
+			Unreleased:             1,
 		},
 	}
 	if diff := cmp.Diff(wanted, got); diff != "" {
@@ -150,8 +154,88 @@ func TestEvictionClosesTheVictimOnceAndOutsideTheLock(t *testing.T) {
 	}
 }
 
+func TestADoubleCloseOfAnEvictedConnectionReleasesOnce(t *testing.T) {
+	type want struct {
+		Open       int
+		Unreleased int
+	}
+	f := newFixture(t, 2)
+	evicted := f.offer("c1")
+	f.offer("c2")
+	f.offer("c3")
+	f.offer("c4")
+	unreleasedOf := func() want {
+		stats := f.listener.Stats()
+		return want{
+			Open:       stats.Open,
+			Unreleased: stats.Unreleased,
+		}
+	}
+	got := []want{unreleasedOf()}
+	for range 2 {
+		if err := evicted.Close(); err != nil {
+			t.Fatalf("close the evicted connection: %v", err)
+		}
+		got = append(got, unreleasedOf())
+	}
+	if diff := cmp.Diff([]want{
+		{
+			Open:       2,
+			Unreleased: 2,
+		},
+		{
+			Open:       2,
+			Unreleased: 1,
+		},
+		{
+			Open:       2,
+			Unreleased: 1,
+		},
+	}, got); diff != "" {
+		t.Errorf("mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestAFullUnreleasedSetRefusesTheNewcomerWithoutAnEviction(t *testing.T) {
+	type want struct {
+		AtTheCap      eviction
+		AfterARelease eviction
+		Unreleased    int
+		Retained      int
+	}
+	f := newFixture(t, limitOfAll)
+	for index := range 2 * limitOfAll {
+		f.offer(fmt.Sprintf("c%d", index))
+	}
+	atTheCap := evictionAt(f, 0)
+	f.release("c0")
+	afterARelease := evictionAt(f, 0)
+	got := want{
+		AtTheCap:      atTheCap,
+		AfterARelease: afterARelease,
+		Unreleased:    f.listener.Stats().Unreleased,
+		Retained:      f.listener.Limits.RetainedConnections(),
+	}
+	wanted := want{
+		AtTheCap: eviction{
+			Closed: []string{newcomerName},
+			Class:  unreleasedCap,
+		},
+		AfterARelease: eviction{
+			Closed: []string{"c4"},
+			Class:  "unauthenticated",
+		},
+		Unreleased: 4,
+		Retained:   8,
+	}
+	if diff := cmp.Diff(wanted, got); diff != "" {
+		t.Errorf("mismatch (-want +got):\n%s", diff)
+	}
+}
+
 type refusal struct {
 	Level      string
+	Reason     string
 	Peer       string
 	Open       float64
 	Max        float64
@@ -164,6 +248,7 @@ func refusalsOf(t *testing.T, f *fixture) []refusal {
 	for _, record := range f.logs.All(t, eventRefused) {
 		refusals = append(refusals, refusal{
 			Level:      fmt.Sprint(record["level"]),
+			Reason:     fmt.Sprint(record["reason"]),
 			Peer:       fmt.Sprint(record["peer"]),
 			Open:       numberOf(record["open"]),
 			Max:        numberOf(record["max_connections"]),
@@ -203,13 +288,15 @@ func TestRefusedNewcomersWriteOneWarnPerInterval(t *testing.T) {
 	wanted := want{
 		Refusals: []refusal{
 			{
-				Level: slog.LevelWarn.String(),
-				Peer:  f.conns["n0"].remote.String(),
-				Open:  1,
-				Max:   1,
+				Level:  slog.LevelWarn.String(),
+				Reason: "no_victim",
+				Peer:   f.conns["n0"].remote.String(),
+				Open:   1,
+				Max:    1,
 			},
 			{
 				Level:      slog.LevelWarn.String(),
+				Reason:     "no_victim",
 				Peer:       string(sharedRemote),
 				Open:       1,
 				Max:        1,
@@ -218,6 +305,24 @@ func TestRefusedNewcomersWriteOneWarnPerInterval(t *testing.T) {
 		},
 	}
 	if diff := cmp.Diff(wanted, got); diff != "" {
+		t.Errorf("mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestARefusalAtTheUnreleasedLimitNamesItsReason(t *testing.T) {
+	f := newFixture(t, 1)
+	f.offer("c1")
+	f.offer("c2")
+	f.offerFrom("c3", sharedRemote)
+	if diff := cmp.Diff([]refusal{
+		{
+			Level:  slog.LevelWarn.String(),
+			Reason: "unreleased",
+			Peer:   string(sharedRemote),
+			Open:   1,
+			Max:    1,
+		},
+	}, refusalsOf(t, f)); diff != "" {
 		t.Errorf("mismatch (-want +got):\n%s", diff)
 	}
 }

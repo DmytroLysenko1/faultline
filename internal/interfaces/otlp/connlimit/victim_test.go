@@ -548,6 +548,7 @@ func (fl *flood) run(staggered, rejoining bool) (int, int) {
 			fl.rejoinReplica(replicaCount - 1)
 		}
 		fl.connectAttacker()
+		fl.f.releaseEvicted()
 		fewestOpen = min(fewestOpen, fl.f.open(fl.current))
 		fl.reconnectEvictedReplicas()
 	}
