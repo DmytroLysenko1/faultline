@@ -41,7 +41,9 @@ func summarized(t *testing.T, args panes) summaryLabels {
 	frontend := service{Namespace: demoNamespace, Name: "frontend"}
 	built := graphOf([]namedNode{{
 		service: frontend,
-	}, {service: cart}}, []call{{
+	}, {
+		service: cart,
+	}}, []call{{
 		source: 0,
 		target: 1,
 		calls:  7,
@@ -278,7 +280,9 @@ func TestNodeAndEdgeEachShowTheirOwnWindows(t *testing.T) {
 	}
 	built := graphOf([]namedNode{{
 		service: frontend,
-	}, {service: cart}}, []call{{
+	}, {
+		service: cart,
+	}}, []call{{
 		source: 0,
 		target: 1,
 		calls:  7,
