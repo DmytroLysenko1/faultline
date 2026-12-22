@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -156,12 +155,6 @@ func serverWith(t *testing.T, fixture runFixture, certificate *tls.Certificate) 
 	handler := handlerOf(fixture)
 	options := DefaultOptions(logtest.Logger(fixture.logs), fixture.clock)
 	server := newHTTPServer(t.Context(), handler, fixture.connections, certificate, options)
-	closed := &atomic.Int64{}
-	server.ConnState = func(_ net.Conn, state http.ConnState) {
-		if state == http.StateClosed {
-			closed.Add(1)
-		}
-	}
 	return serverFixture{
 		runFixture: fixture,
 		handler:    handler,

@@ -425,6 +425,17 @@ func TestAnIdleConnectionLapsesAfterTheActiveWindow(t *testing.T) {
 			},
 		},
 		{
+			name: "the window counts from the millisecond of the last request",
+			args: args{
+				marks:      []time.Duration{time.Millisecond},
+				newcomerAt: time.Millisecond + activeWindow - time.Nanosecond,
+			},
+			want: eviction{
+				Closed: []string{newcomerName},
+				Class:  refusedClass,
+			},
+		},
+		{
 			name: "the window counts from the last request",
 			args: args{
 				marks:      []time.Duration{0, 30 * time.Second},

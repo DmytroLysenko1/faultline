@@ -40,7 +40,6 @@ const (
 	withinTheWindow     = ActiveTokenWindow - time.Second
 	pastTheWindow       = ActiveTokenWindow + time.Second
 	quietPeriods        = 7
-	exportRejectedEvent = "otlp.export.rejected"
 )
 
 var (
@@ -559,6 +558,70 @@ func TestOverShareSparesTheRequestInFlight(t *testing.T) {
 	}
 }
 
+type cancellableAcceptor struct {
+	*parkingAcceptor
+
+	cancelled atomic.Int64
+}
+
+func (a *cancellableAcceptor) accept(ctx context.Context, _ ingest.AcceptCommand) (ingest.AcceptResult, error) {
+	if !a.parking.Load() {
+		return ingest.AcceptResult{}, nil
+	}
+	select {
+	case <-ctx.Done():
+		a.cancelled.Add(1)
+		return ingest.AcceptResult{}, ctx.Err()
+	case <-a.release:
+		return ingest.AcceptResult{}, nil
+	}
+}
+
+func TestAnEvictedConnectionCancelsItsRequestInFlight(t *testing.T) {
+	type want struct {
+		Evicted   exportVerdict
+		Surviving exportVerdict
+		Newcomer  exportVerdict
+		Cancelled int64
+		Stats     connlimit.Stats
+	}
+	for _, tt := range bothPorts() {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				acceptor := &cancellableAcceptor{
+					parkingAcceptor: newParkingAcceptor(),
+				}
+				port := tt.serve(t, portFor(2, acceptor.accept))
+				older := acceptor.park(t, port.dial(t), bearerOf(otlptest.Token))
+				newer := acceptor.park(t, port.dial(t), bearerOf(otlptest.Token))
+				newcomer := port.newcomer(t, bearerOf(otlptest.TokenOf(otlptest.StrangerID)))
+				close(acceptor.release)
+				got := want{
+					Evicted:   <-older,
+					Surviving: <-newer,
+					Newcomer:  newcomer,
+					Cancelled: acceptor.cancelled.Load(),
+					Stats:     port.settled(),
+				}
+				wanted := want{
+					Evicted:   exportUnavailable,
+					Surviving: exportAccepted,
+					Newcomer:  exportAccepted,
+					Cancelled: 1,
+					Stats: connlimit.Stats{
+						Open:             1,
+						Accepted:         3,
+						EvictedOverShare: 1,
+					},
+				}
+				if diff := cmp.Diff(wanted, got); diff != "" {
+					t.Errorf("an eviction with a request in flight (-want +got):\n%s", diff)
+				}
+			})
+		})
+	}
+}
+
 type panickingError struct{}
 
 func (panickingError) Error() string {
@@ -828,7 +891,7 @@ func TestAPanicPastServeEndsTheBracketOnGRPC(t *testing.T) {
 		})
 		setup.logs = panickingLogs{
 			Handler: slog.DiscardHandler,
-			on:      exportRejectedEvent,
+			on:      otlptest.ExportRejectedEvent,
 		}
 		port := serveGRPCPort(t, setup)
 		panicked := export(t, port.dial(t), bearerOf(otlptest.Token))

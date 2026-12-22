@@ -17,6 +17,7 @@ const (
 	longSilence    = 2 * activeWindow
 	parallelVisits = 10
 	visitsEach     = 100
+	freshRounds    = 200
 )
 
 func evictionOfOnly(t *testing.T, serve func(f *fixture)) eviction {
@@ -139,22 +140,26 @@ func TestAStaleServedDoesNotOverwriteANewerIdleTime(t *testing.T) {
 }
 
 func TestParallelVisitsLeaveNoShieldBehind(t *testing.T) {
-	if diff := cmp.Diff(eviction{
+	want := eviction{
 		Closed: []string{"streams"},
 		Class:  "lapsed",
-	}, evictionOfOnly(t, func(f *fixture) {
-		remote := f.remoteOf("streams")
-		var visits sync.WaitGroup
-		for range parallelVisits {
-			visits.Go(func() {
-				for range visitsEach {
-					f.serve(remote, "A").Served()
-				}
-			})
+	}
+	for round := range freshRounds {
+		got := evictionOfOnly(t, func(f *fixture) {
+			remote := f.remoteOf("streams")
+			var visits sync.WaitGroup
+			for range parallelVisits {
+				visits.Go(func() {
+					for range visitsEach {
+						f.serve(remote, "A").Served()
+					}
+				})
+			}
+			visits.Wait()
+		})
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Fatalf("round %d mismatch (-want +got):\n%s", round, diff)
 		}
-		visits.Wait()
-	})); diff != "" {
-		t.Errorf("mismatch (-want +got):\n%s", diff)
 	}
 }
 

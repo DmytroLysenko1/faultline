@@ -15,6 +15,7 @@ const (
 	StrangerID          = "bbbbbbbbbbbb"
 	AuthorizationHeader = "authorization"
 	AuthRejectedEvent   = "otlp.auth.rejected"
+	ExportRejectedEvent = "otlp.export.rejected"
 	secretFiller        = "A"
 )
 
