@@ -59,13 +59,13 @@ func TestCodecRejectsBeforeDecoding(t *testing.T) {
 	}{
 		{
 			name:       "too heavy",
-			wire:       spanBomb(),
+			wire:       otlptest.SpanBomb(bombSpans),
 			want:       decodelimit.ErrTooHeavy,
 			weightOver: realLimit,
 		},
 		{
 			name: "bomb hidden in a group",
-			wire: otlptest.HiddenInGroup(spanBomb()),
+			wire: otlptest.HiddenInGroup(otlptest.SpanBomb(bombSpans)),
 			want: decodelimit.ErrMalformed,
 		},
 	}
@@ -172,7 +172,7 @@ func TestDecodeJudgesABufferAsUnmarshalJudgesItsFrames(t *testing.T) {
 	}{
 		{
 			name: "too heavy",
-			wire: spanBomb(),
+			wire: otlptest.SpanBomb(bombSpans),
 			want: decodelimit.ErrTooHeavy,
 		},
 		{

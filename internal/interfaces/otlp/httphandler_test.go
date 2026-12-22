@@ -568,8 +568,7 @@ func (r *receivedRequests) recording(t *testing.T, receiver acceptFunc) acceptFu
 }
 
 func TestHTTPRefusesABombHiddenInAGroupBeforeDecoding(t *testing.T) {
-	emptySpans := otlptest.Repeat(otlptest.Message(2, nil), 1<<20)
-	bomb := otlptest.HiddenInGroup(otlptest.Message(fieldResourceSpans, otlptest.Message(2, emptySpans)))
+	bomb := otlptest.HiddenInGroup(otlptest.SpanBomb(1 << 20))
 	received := &receivedRequests{}
 	fixture := newRunFixture(t, received.recording(t, rejectingAllButOne))
 	recorder := httptest.NewRecorder()

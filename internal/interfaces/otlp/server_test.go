@@ -33,6 +33,7 @@ const (
 	emptySpanBytes   = 2
 	gzipCompressor   = "gzip"
 	bombSlack        = 64 << 10
+	bombSpans        = (otlp.MaxRecvMsgBytes - bombSlack) / emptySpanBytes
 	shortKeepalive   = 200 * time.Millisecond
 	longKeepalive    = time.Hour
 	connectDeadline  = 10 * time.Second
@@ -110,11 +111,6 @@ func TestOversizedRequestIsRejectedByGRPCWithoutRetryInfo(t *testing.T) {
 	}
 }
 
-func spanBomb() []byte {
-	spans := otlptest.Repeat(otlptest.Message(fieldSpans, nil), (otlp.MaxRecvMsgBytes-bombSlack)/emptySpanBytes)
-	return otlptest.Message(fieldResource, otlptest.Message(fieldScopeSpans, spans))
-}
-
 func malformed() []byte {
 	span := append([]byte{
 		wrongWireTypeTag,
@@ -165,7 +161,7 @@ func TestDecodeLimitRejectsBeforeTheAcceptor(t *testing.T) {
 	}{
 		{
 			Name: "4 MiB of empty spans",
-			Args: spanBomb(),
+			Args: otlptest.SpanBomb(bombSpans),
 			Want: decodeEvent{
 				Reason: "too_heavy",
 				Weight: true,
@@ -194,7 +190,7 @@ func TestDecodeLimitRejectsBeforeTheAcceptor(t *testing.T) {
 		},
 		{
 			Name: "4 MiB of empty spans hidden in a group",
-			Args: otlptest.HiddenInGroup(spanBomb()),
+			Args: otlptest.HiddenInGroup(otlptest.SpanBomb(bombSpans)),
 			Want: decodeEvent{
 				Reason: "malformed",
 				Error:  "malformed OTLP request",
