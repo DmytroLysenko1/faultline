@@ -17,12 +17,13 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 )
 
+const Component = "api"
+
 const (
 	layerName   = "http"
 	stageListen = "http/listen"
 	stageProbe  = "http/probe_otlp"
 	stageRoutes = "http/routes"
-	component   = "api"
 
 	contributionResponses = "api responses"
 
@@ -51,23 +52,30 @@ type Config struct {
 	Logger         *slog.Logger
 }
 
+type openListener func(ctx context.Context, network, address string) (net.Listener, error)
+
 type unit struct {
-	config Config
-	routes Routes
-	sup    rolestack.Supervisor
-	server httpServer
+	config       Config
+	routes       Routes
+	openListener openListener
+	listener     net.Listener
+	sup          rolestack.Supervisor
+	server       httpServer
 }
 
 func Layer(config *Config, routes Routes) rolestack.Layer {
+	served := &unit{
+		config:       *config,
+		routes:       routes,
+		openListener: new(net.ListenConfig).Listen,
+	}
 	return rolestack.Layer{
-		Name: layerName,
-		Unit: &unit{
-			config: *config,
-			routes: routes,
-		},
-		Components:    []string{component},
+		Name:          layerName,
+		Unit:          served,
+		Components:    []string{Component},
 		StopBudget:    httpstop.StopBudget(shutdownGrace),
 		Contributions: contributionsOf(config.ResponseBudget),
+		Listening:     served.listening,
 	}
 }
 
@@ -99,38 +107,47 @@ func (u *unit) Start(ctx context.Context, sup rolestack.Supervisor) error {
 		}
 		return errors.Join(routesErr, listener.Close())
 	}
+	u.listener = listener
 	u.serve(sup, connectapi.NewServer(handler), listener)
 	return nil
+}
+
+func (u *unit) listening() []rolestack.Listening {
+	return []rolestack.Listening{
+		{
+			Component: Component,
+			Address:   u.listener.Addr().String(),
+		},
+	}
 }
 
 func (u *unit) serve(sup rolestack.Supervisor, server httpServer, listener net.Listener) {
 	u.sup = sup
 	u.server = server
-	sup.Spawn(component, func() error {
+	sup.Spawn(Component, func() error {
 		return rolestack.WithoutSentinel(server.Serve(listener), http.ErrServerClosed)
 	})
 }
 
 func (u *unit) listen(ctx context.Context) (net.Listener, error) {
-	var config net.ListenConfig
-	listener, err := config.Listen(ctx, network, u.config.Address)
+	listener, err := u.openListener(ctx, network, u.config.Address)
 	if err != nil {
 		return nil, &rolestack.StageError{
 			Stage: stageListen,
 			Err:   fmt.Errorf("listen api %s: %w", u.config.Address, err),
 		}
 	}
-	if err := u.probeOTLP(ctx, &config); err != nil {
+	if err := u.probeOTLP(ctx); err != nil {
 		return nil, errors.Join(err, listener.Close())
 	}
 	return listener, nil
 }
 
-func (u *unit) probeOTLP(ctx context.Context, config *net.ListenConfig) error {
+func (u *unit) probeOTLP(ctx context.Context) error {
 	if u.config.OTLPProbe == "" {
 		return nil
 	}
-	probe, err := config.Listen(ctx, network, u.config.OTLPProbe)
+	probe, err := new(net.ListenConfig).Listen(ctx, network, u.config.OTLPProbe)
 	if err != nil {
 		return &rolestack.StageError{
 			Stage: stageProbe,
@@ -157,7 +174,7 @@ func (u *unit) Stop(ctx context.Context) error {
 			Grace: shutdownGrace,
 		},
 		Supervisor: u.sup,
-		Component:  component,
+		Component:  Component,
 		Layer:      layerName,
 		Logger:     u.config.Logger,
 	})

@@ -58,9 +58,9 @@ func servingConfig(address string, connections int, logs *logtest.Buffer) *Confi
 	}
 }
 
-func servingLayer(t *testing.T, address string, connections int, logs *logtest.Buffer) rolestack.Layer {
+func servingLayer(t *testing.T, connections int, logs *logtest.Buffer) rolestack.Layer {
 	t.Helper()
-	return layerOf(t, servingConfig(address, connections, logs), tokensSource{
+	return layerOf(t, servingConfig(porttest.Loopback, connections, logs), tokensSource{
 		AuthSource: otlptest.AdmittingSource(t),
 	})
 }
@@ -81,7 +81,7 @@ func export(t *testing.T, client ptraceotlp.GRPCClient) {
 }
 
 func TestTheOTLPLayerRefusesLimitsOutsideTheirRangeBeforeItStarts(t *testing.T) {
-	config := servingConfig(porttest.Free(t), otlp.MaxMaxConnections+1, &logtest.Buffer{})
+	config := servingConfig(porttest.Loopback, otlp.MaxMaxConnections+1, &logtest.Buffer{})
 	config.RequestsPerSecond = admission.MinRequestsPerSecond - 1
 
 	_, err := Layer(config, otlptest.AdmittingSource(t))
@@ -155,34 +155,60 @@ func TestTheOTLPLayerRefusesAPlaintextListenerOffLoopbackOrAnUnusablePair(t *tes
 	}
 }
 
-func assertListenable(t *testing.T, address string) {
-	t.Helper()
-	again, err := new(net.ListenConfig).Listen(t.Context(), porttest.Network, address)
-	if err != nil {
-		t.Fatalf("the refused layer kept %s: %v", address, err)
+type listenCounts struct {
+	Built   int
+	Started int
+	Open    []string
+}
+
+func TestTheOTLPLayerListensOnlyInStart(t *testing.T) {
+	tests := []struct {
+		name string
+		args func(unit *receiver)
+		want string
+	}{
+		{
+			name: "no authenticator",
+			args: func(unit *receiver) {
+				unit.auth = failingSource{}
+			},
+			want: "otlp/tap",
+		},
+		{
+			name: "limits that cannot admit",
+			args: func(unit *receiver) {
+				unit.config.RequestsPerSecond = 0
+			},
+			want: "otlp/admission",
+		},
 	}
-	if err := again.Close(); err != nil {
-		t.Errorf("close: %v", err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs, listens := &logtest.Buffer{}, &porttest.Listens{}
+			current := servingLayer(t, maxConnections, logs)
+			unit := current.Unit.(*receiver)
+			unit.openListener = listens.Listen
+			tt.args(unit)
+			built := listens.Count()
+
+			rolestacktest.AssertCode(t, rolestacktest.Run(t, logs, current).Stop(), rolestack.ExitFailure, logs)
+
+			difftest.Assert(t, "stage", tt.want, logs.Event(t, rolestack.EventStartFailed)["stage"])
+			difftest.Assert(t, "listens", listenCounts{}, listenCounts{
+				Built:   built,
+				Started: listens.Count(),
+				Open:    listens.Open(),
+			})
+		})
 	}
 }
 
-func TestTheOTLPUnitRefusesLimitsThatCannotAdmitWhenItStarts(t *testing.T) {
-	logs := &logtest.Buffer{}
-	address := porttest.Free(t)
-	current := servingLayer(t, address, maxConnections, logs)
-	current.Unit.(*receiver).config.RequestsPerSecond = 0
-
-	rolestacktest.AssertCode(t, rolestacktest.Run(t, logs, current).Stop(), rolestack.ExitFailure, logs)
-
-	difftest.Assert(t, "stage", stageAdmission, logs.Event(t, rolestack.EventStartFailed)["stage"])
-	assertListenable(t, address)
-}
-
-func TestTheOTLPUnitRefusesAConnectionLimitThatHoldsNoConnectionWhenItStarts(t *testing.T) {
-	logs := &logtest.Buffer{}
-	address := porttest.Free(t)
-	current := servingLayer(t, address, maxConnections, logs)
-	current.Unit.(*receiver).config.MaxConnections = 0
+func TestARefusedStartLeavesNoListenerOpen(t *testing.T) {
+	logs, listens := &logtest.Buffer{}, &porttest.Listens{}
+	current := servingLayer(t, maxConnections, logs)
+	unit := current.Unit.(*receiver)
+	unit.openListener = listens.Listen
+	unit.config.MaxConnections = 0
 
 	rolestacktest.AssertCode(t, rolestacktest.Run(t, logs, current).Stop(), rolestack.ExitFailure, logs)
 
@@ -191,13 +217,63 @@ func TestTheOTLPUnitRefusesAConnectionLimitThatHoldsNoConnectionWhenItStarts(t *
 	if !strings.Contains(failed["error"].(string), connlimit.ErrInvalidLimits.Error()) {
 		t.Errorf("start failure %v, want %v", failed, connlimit.ErrInvalidLimits)
 	}
-	assertListenable(t, address)
+	logtest.AssertNoLine(t, logs, rolestack.EventListening)
+	difftest.Assert(t, "listens", listenCounts{
+		Started: 1,
+	}, listenCounts{
+		Started: listens.Count(),
+		Open:    listens.Open(),
+	})
+}
+
+func TestACanceledStartServesUntilItsStop(t *testing.T) {
+	logs, listens, notify := &logtest.Buffer{}, &porttest.Listens{}, signaltest.NewNotify()
+	current := servingLayer(t, maxConnections, logs)
+	current.Unit.(*receiver).openListener = func(ctx context.Context, network, address string) (net.Listener, error) {
+		listener, err := listens.Listen(ctx, network, address)
+		notify.Send()
+		<-ctx.Done()
+		return listener, err
+	}
+	role := &rolestack.Stack{
+		Layers: []rolestack.Layer{current},
+	}
+
+	code := <-rolestacktest.Launch(t, role, notify.Context, logs)
+
+	rolestacktest.AssertCode(t, code, rolestack.ExitOK, logs)
+	states := lo.Map(logs.All(t, rolestack.EventState), func(record map[string]any, _ int) any {
+		return record["state"]
+	})
+	difftest.Assert(t, "states", []any{"starting", "draining", "stopped"}, states)
+	difftest.Assert(t, "listening lines", 1, len(logs.All(t, rolestack.EventListening)))
+	difftest.Assert(t, "listens", listenCounts{
+		Started: 1,
+	}, listenCounts{
+		Started: listens.Count(),
+		Open:    listens.Open(),
+	})
+}
+
+func TestTheOTLPLayerServesUntilStoppedThenClosesItsListener(t *testing.T) {
+	logs, listens := &logtest.Buffer{}, &porttest.Listens{}
+	current := servingLayer(t, maxConnections, logs)
+	current.Unit.(*receiver).openListener = listens.Listen
+	running := rolestacktest.Run(t, logs, current)
+	address := rolestacktest.ListeningAddress(t, logs.Records(t), Component)
+	export(t, ptraceotlp.NewGRPCClient(otlptest.Dial(t, address)))
+	difftest.Assert(t, "open while serving", []string{address}, listens.Open())
+
+	rolestacktest.AssertCode(t, running.Stop(), rolestack.ExitOK, logs)
+
+	difftest.Assert(t, "open after the stop", []string{}, listens.Open())
 }
 
 func TestTheOTLPLayerNamesTheAddressItCannotListenOn(t *testing.T) {
 	logs := &logtest.Buffer{}
-	busy := porttest.Occupy(t)
-	current := servingLayer(t, busy, maxConnections, logs)
+	busy := porttest.Listen(t).Addr().String()
+	current := servingLayer(t, maxConnections, logs)
+	current.Unit.(*receiver).config.Address = busy
 
 	rolestacktest.AssertCode(t, rolestacktest.Run(t, logs, current).Stop(), rolestack.ExitFailure, logs)
 
@@ -210,9 +286,9 @@ func TestTheOTLPLayerNamesTheAddressItCannotListenOn(t *testing.T) {
 
 func TestTheOTLPLayerReportsEveryGroupAfterAnExport(t *testing.T) {
 	logs := &logtest.Buffer{}
-	address := porttest.Free(t)
-	current := servingLayer(t, address, maxConnections, logs)
+	current := servingLayer(t, maxConnections, logs)
 	running := rolestacktest.Run(t, logs, current)
+	address := rolestacktest.ListeningAddress(t, logs.Records(t), Component)
 	export(t, ptraceotlp.NewGRPCClient(otlptest.Dial(t, address)))
 
 	groups := current.StatsGroups(t.Context())
@@ -267,9 +343,9 @@ func TestTheOTLPLayerReportsEveryGroupAfterAnExport(t *testing.T) {
 
 func TestTheOTLPLayerServesWithinItsConnectionLimit(t *testing.T) {
 	logs := &logtest.Buffer{}
-	address := porttest.Free(t)
-	current := servingLayer(t, address, 1, logs)
+	current := servingLayer(t, 1, logs)
 	running := rolestacktest.Run(t, logs, current)
+	address := rolestacktest.ListeningAddress(t, logs.Records(t), Component)
 	first := otlptest.DialRaw(t, address)
 	if !otlptest.Answers(t, first) {
 		t.Fatal("the first connection got no server preface")
@@ -302,9 +378,9 @@ func TestTheOTLPLayerServesWithinItsConnectionLimit(t *testing.T) {
 
 func TestTheOTLPLayerKeepsAnAuthenticatedConnectionAgainstANewcomer(t *testing.T) {
 	logs := &logtest.Buffer{}
-	address := porttest.Free(t)
-	current := servingLayer(t, address, 1, logs)
+	current := servingLayer(t, 1, logs)
 	running := rolestacktest.Run(t, logs, current)
+	address := rolestacktest.ListeningAddress(t, logs.Records(t), Component)
 	client := ptraceotlp.NewGRPCClient(otlptest.Dial(t, address))
 	export(t, client)
 	type want struct {
@@ -329,7 +405,7 @@ func TestTheOTLPLayerKeepsAnAuthenticatedConnectionAgainstANewcomer(t *testing.T
 
 func TestTheOTLPLayerKeepsASignalDuringItsStart(t *testing.T) {
 	logs := &logtest.Buffer{}
-	current := servingLayer(t, porttest.Loopback, maxConnections, logs)
+	current := servingLayer(t, maxConnections, logs)
 	notify := signaltest.NewNotify()
 	notify.Send()
 	role := &rolestack.Stack{

@@ -33,18 +33,19 @@ func startTLSLayer(t *testing.T, connections int) tlsServing {
 	t.Helper()
 	authority := tlstest.NewAuthority(t)
 	issued := authority.Issue(t, tlstest.ServerName, x509.ExtKeyUsageServerAuth)
-	logs, address := &logtest.Buffer{}, porttest.Free(t)
-	config := servingConfig(address, connections, logs)
+	logs := &logtest.Buffer{}
+	config := servingConfig(porttest.Loopback, connections, logs)
 	config.TLSCertFile = issued.CertFile
 	config.TLSKeyFile = issued.KeyFile
 	current := layerOf(t, config, tokensSource{
 		AuthSource: otlptest.AdmittingSource(t),
 	})
+	running := rolestacktest.Run(t, logs, current)
 	return tlsServing{
-		Address: address,
+		Address: rolestacktest.ListeningAddress(t, logs.Records(t), Component),
 		Pool:    authority.Pool(),
 		Layer:   current,
-		Running: rolestacktest.Run(t, logs, current),
+		Running: running,
 	}
 }
 

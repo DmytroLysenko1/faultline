@@ -3,7 +3,6 @@ package apiunit
 import (
 	"context"
 	"errors"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -54,9 +53,16 @@ func layerOn(address, probe string, routes Routes, logs *logtest.Buffer) rolesta
 	}, routes)
 }
 
+func countedLayer(listens *porttest.Listens, probe string, routes Routes, logs *logtest.Buffer) rolestack.Layer {
+	current := layerOn(porttest.Loopback, probe, routes, logs)
+	current.Unit.(*unit).openListener = listens.Listen
+	return current
+}
+
 func servingFake(logs *logtest.Buffer, server httpServer) rolestack.Layer {
 	current := layerOn("", "", apiunittest.HealthRoutes, logs)
 	served := current.Unit.(*unit)
+	current.Listening = nil
 	current.Unit = rolestacktest.Serving{
 		Unit: served,
 		Serve: func(sup rolestack.Supervisor) {
@@ -67,24 +73,23 @@ func servingFake(logs *logtest.Buffer, server httpServer) rolestack.Layer {
 }
 
 func newFakeAPI(events *logtest.EventLog) *httpstoptest.Server {
-	return httpstoptest.NewServer(events, component, http.ErrServerClosed)
+	return httpstoptest.NewServer(events, Component, http.ErrServerClosed)
 }
 
-func TestTheHTTPLayerServesUntilStopped(t *testing.T) {
-	logs := &logtest.Buffer{}
-	address := porttest.Free(t)
-	running := rolestacktest.Run(t, logs, layerOn(address, "", apiunittest.HealthRoutes, logs))
+func TestTheHTTPLayerServesUntilStoppedThenClosesItsListener(t *testing.T) {
+	logs, listens := &logtest.Buffer{}, &porttest.Listens{}
+	running := rolestacktest.Run(t, logs, countedLayer(listens, "", apiunittest.HealthRoutes, logs))
+	address := rolestacktest.ListeningAddress(t, logs.Records(t), Component)
 	client := &http.Client{}
 	if status := getStatus(t, client, address); status != http.StatusOK {
 		t.Errorf("GET %s = %d, want %d", apiunittest.HealthPath, status, http.StatusOK)
 	}
 	client.CloseIdleConnections()
+	difftest.Assert(t, "open while serving", []string{address}, listens.Open())
+
 	rolestacktest.AssertCode(t, running.Stop(), rolestack.ExitOK, logs)
-	var dialer net.Dialer
-	if connection, err := dialer.DialContext(t.Context(), porttest.Network, address); err == nil {
-		closeErr := connection.Close()
-		t.Fatalf("the stopped API still accepts connections (close: %v)", closeErr)
-	}
+
+	difftest.Assert(t, "open after the stop", []string{}, listens.Open())
 }
 
 func getStatus(t *testing.T, client *http.Client, address string) int {
@@ -107,23 +112,11 @@ func getStatus(t *testing.T, client *http.Client, address string) int {
 func TestTheHTTPLayerReturnsItsServersStopError(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := &logtest.Buffer{}
-		server := httpstoptest.NewServer(&logtest.EventLog{}, component, errServe)
+		server := httpstoptest.NewServer(&logtest.EventLog{}, Component, errServe)
 		running := rolestacktest.Run(t, logs, servingFake(logs, server))
 		rolestacktest.AssertCode(t, running.Stop(), rolestack.ExitFailure, logs)
 		assertStopFailure(t, logs, errServe)
 	})
-}
-
-func startedAPI(t *testing.T, address, probe string, routes Routes) map[string]any {
-	t.Helper()
-	logs := &logtest.Buffer{}
-	rolestacktest.Run(t, logs, layerOn(address, probe, routes, logs)).Stop()
-	logtest.AssertNoLine(t, logs, rolestack.EventLayerStopFailed)
-	failed := logs.All(t, rolestack.EventStartFailed)
-	if len(failed) == 0 {
-		return nil
-	}
-	return failed[0]
 }
 
 func assertStopFailure(t *testing.T, logs *logtest.Buffer, want error) {
@@ -134,38 +127,92 @@ func assertStopFailure(t *testing.T, logs *logtest.Buffer, want error) {
 	}
 }
 
-func TestTheOTLPProbeLeavesItsPortFree(t *testing.T) {
-	probe := porttest.Free(t)
-	if failed := startedAPI(t, porttest.Loopback, probe, apiunittest.HealthRoutes); failed != nil {
-		t.Fatalf("start failed: %v", failed)
+func TestAFreeOTLPPortPassesTheProbe(t *testing.T) {
+	logs := &logtest.Buffer{}
+	running := rolestacktest.Run(t, logs, layerOn(porttest.Loopback, porttest.Loopback, apiunittest.HealthRoutes, logs))
+	rolestacktest.AssertCode(t, running.Stop(), rolestack.ExitOK, logs)
+}
+
+type startFailure struct {
+	Stage any
+	Named bool
+	Open  []string
+	Count int
+}
+
+func failureOf(t *testing.T, layer rolestack.Layer, logs *logtest.Buffer, listens *porttest.Listens, cause string) startFailure {
+	t.Helper()
+	rolestacktest.AssertCode(t, rolestacktest.Run(t, logs, layer).Stop(), rolestack.ExitFailure, logs)
+	logtest.AssertNoLine(t, logs, rolestack.EventLayerStopFailed)
+	logtest.AssertNoLine(t, logs, rolestack.EventListening)
+	failed := logs.Event(t, rolestack.EventStartFailed)
+	return startFailure{
+		Stage: failed["stage"],
+		Named: strings.Contains(failed["error"].(string), cause),
+		Open:  listens.Open(),
+		Count: listens.Count(),
 	}
-	porttest.AssertFree(t, probe, "")
 }
 
 func TestABusyAPIPortFailsTheListenStage(t *testing.T) {
-	busy := porttest.Occupy(t)
-	failed := startedAPI(t, busy, "", apiunittest.HealthRoutes)
-	if failed["stage"] != stageListen || !strings.Contains(failed["error"].(string), busy) {
-		t.Fatalf("start failure %v, want the %s stage naming %s", failed, stageListen, busy)
-	}
+	logs, listens := &logtest.Buffer{}, &porttest.Listens{}
+	busy := porttest.Listen(t).Addr().String()
+	layer := countedLayer(listens, "", apiunittest.HealthRoutes, logs)
+	layer.Unit.(*unit).config.Address = busy
+
+	got := failureOf(t, layer, logs, listens, "listen api "+busy+": ")
+
+	difftest.Assert(t, "start failure", startFailure{
+		Stage: "http/listen",
+		Named: true,
+		Count: 1,
+	}, got)
 }
 
-func TestABusyOTLPPortFailsBeforeTheAPIServes(t *testing.T) {
-	address, busy := porttest.Free(t), porttest.Occupy(t)
-	failed := startedAPI(t, address, busy, apiunittest.HealthRoutes)
-	if failed["stage"] != stageProbe || !strings.Contains(failed["error"].(string), busy) {
-		t.Fatalf("start failure %v, want the %s stage naming %s", failed, stageProbe, busy)
+func TestAFailureAfterTheListenClosesTheListener(t *testing.T) {
+	busy := porttest.Listen(t).Addr().String()
+	type args struct {
+		probe  string
+		routes Routes
+		cause  string
 	}
-	porttest.AssertFree(t, address, busy)
-}
+	tests := []struct {
+		name string
+		args args
+		want string
+	}{
+		{
+			name: "a busy otlp port",
+			args: args{
+				probe:  busy,
+				routes: apiunittest.HealthRoutes,
+				cause:  "listen otlp " + busy + ": ",
+			},
+			want: "http/probe_otlp",
+		},
+		{
+			name: "broken routes",
+			args: args{
+				routes: brokenRoutes,
+				cause:  "routes failed",
+			},
+			want: "http/routes",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs, listens := &logtest.Buffer{}, &porttest.Listens{}
+			layer := countedLayer(listens, tt.args.probe, tt.args.routes, logs)
 
-func TestBrokenRoutesFreeTheAPIPort(t *testing.T) {
-	address := porttest.Free(t)
-	failed := startedAPI(t, address, "", brokenRoutes)
-	if failed["stage"] != stageRoutes || !strings.Contains(failed["error"].(string), errRoutes.Error()) {
-		t.Fatalf("start failure %v, want the %s stage carrying %v", failed, stageRoutes, errRoutes)
+			got := failureOf(t, layer, logs, listens, tt.args.cause)
+
+			difftest.Assert(t, "start failure", startFailure{
+				Stage: tt.want,
+				Named: true,
+				Count: 1,
+			}, got)
+		})
 	}
-	porttest.AssertFree(t, address, "")
 }
 
 func TestAStuckShutdownFallsBackToClose(t *testing.T) {
@@ -179,7 +226,7 @@ func TestAStuckShutdownFallsBackToClose(t *testing.T) {
 		elapsed := time.Since(began)
 		rolestacktest.AssertCode(t, code, rolestack.ExitOK, logs)
 		difftest.Assert(t, "stop elapsed", shutdownGrace, elapsed)
-		difftest.Assert(t, "server calls", []string{component + ".shutdown", component + ".close"}, events.List())
+		difftest.Assert(t, "server calls", []string{Component + ".shutdown", Component + ".close"}, events.List())
 		difftest.Assert(t, "forced_stop lines", []map[string]any{{
 			"level": logtest.LevelWarn,
 			"layer": layerName,

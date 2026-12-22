@@ -56,11 +56,12 @@ func stuckLayer(tb testing.TB, logs *logtest.Buffer, server grpcServer) rolestac
 	}, nil)
 	unit := current.Unit.(*receiver)
 	unit.server = server
+	current.Listening = nil
 	current.Unit = rolestacktest.Serving{
 		Unit: unit,
 		Serve: func(sup rolestack.Supervisor) {
 			unit.sup = sup
-			sup.Spawn(component, func() error {
+			sup.Spawn(Component, func() error {
 				return rolestack.WithoutSentinel(server.Serve(nil), grpc.ErrServerStopped)
 			})
 		},
@@ -71,7 +72,7 @@ func stuckLayer(tb testing.TB, logs *logtest.Buffer, server grpcServer) rolestac
 func TestAHangingGracefulStopFallsBackToStopWithAForcedStopWarning(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := &logtest.Buffer{}
-		server := httpstoptest.NewServer(&logtest.EventLog{}, component, grpc.ErrServerStopped)
+		server := httpstoptest.NewServer(&logtest.EventLog{}, Component, grpc.ErrServerStopped)
 		server.HangGraceful = true
 		role := &rolestack.Stack{
 			Layers: []rolestack.Layer{stuckLayer(t, logs, server)},
@@ -93,7 +94,7 @@ func TestAHangingGracefulStopFallsBackToStopWithAForcedStopWarning(t *testing.T)
 func TestTheOTLPLayerReturnsItsServersStopError(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := &logtest.Buffer{}
-		server := httpstoptest.NewServer(&logtest.EventLog{}, component, errServe)
+		server := httpstoptest.NewServer(&logtest.EventLog{}, Component, errServe)
 		running := rolestacktest.Run(t, logs, stuckLayer(t, logs, server))
 
 		rolestacktest.AssertCode(t, running.Stop(), rolestack.ExitFailure, logs)

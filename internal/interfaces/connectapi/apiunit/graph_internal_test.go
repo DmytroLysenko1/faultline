@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -60,8 +59,8 @@ func TestTheGraphRoutesServeWithinTheLayersResponseBudget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("graphRoutes: %v", err)
 	}
-	server := httptest.NewServer(handler)
-	t.Cleanup(server.Close)
+	server := porttest.UnstartedServer(t, handler)
+	server.Start()
 	client := faultlinev1connect.NewGraphServiceClient(server.Client(), server.URL)
 	_, err = client.GetGraph(t.Context(), connect.NewRequest(&faultlinev1.GetGraphRequest{}))
 	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
@@ -76,10 +75,9 @@ type graphAnswer struct {
 
 func TestTheGraphLayerServesTheGraphNextToItsReadiness(t *testing.T) {
 	logs := &logtest.Buffer{}
-	address := porttest.Free(t)
 	logger := logtest.Logger(logs)
 	layer, err := GraphLayer(&Config{
-		Address:        address,
+		Address:        porttest.Loopback,
 		ResponseBudget: graphResponseBudget,
 		Tracer:         apiunittest.NoopTracer{},
 		Logger:         logger,
@@ -94,6 +92,7 @@ func TestTheGraphLayerServesTheGraphNextToItsReadiness(t *testing.T) {
 		t.Fatalf("GraphLayer: %v", err)
 	}
 	running := rolestacktest.Run(t, logs, layer)
+	address := rolestacktest.ListeningAddress(t, logs.Records(t), Component)
 	client := &http.Client{}
 	got := graphAnswer{
 		Ready:    readyStatus(t, client, address),

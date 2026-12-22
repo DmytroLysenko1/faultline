@@ -27,12 +27,13 @@ type timeSource interface {
 	Now() time.Time
 }
 
+const Component = "otlp"
+
 const (
 	layerName      = "otlp"
 	stageListen    = "otlp/listen"
 	stageTap       = "otlp/tap"
 	stageAdmission = "otlp/admission"
-	component      = "otlp"
 	network        = "tcp"
 	handshakeSlack = 500 * time.Millisecond
 	drainGrace     = otlp.ConnectionTimeout + handshakeSlack
@@ -64,13 +65,16 @@ type Config struct {
 	Logger            *slog.Logger
 }
 
+type openListener func(ctx context.Context, network, address string) (net.Listener, error)
+
 type receiver struct {
-	config      Config
-	certificate *tls.Certificate
-	auth        AuthSource
-	sup         rolestack.Supervisor
-	server      grpcServer
-	published   atomic.Pointer[published]
+	config       Config
+	certificate  *tls.Certificate
+	auth         AuthSource
+	openListener openListener
+	sup          rolestack.Supervisor
+	server       grpcServer
+	published    atomic.Pointer[published]
 }
 
 type published struct {
@@ -91,20 +95,22 @@ func Layer(config *Config, auth AuthSource) (rolestack.Layer, error) {
 		return rolestack.Layer{}, err
 	}
 	unit := &receiver{
-		config:      *config,
-		certificate: certificate,
-		auth:        auth,
+		config:       *config,
+		certificate:  certificate,
+		auth:         auth,
+		openListener: new(net.ListenConfig).Listen,
 	}
 	contributions := contributionsOf(config)
 	return rolestack.Layer{
 		Name:        layerName,
 		Unit:        unit,
 		StatsGroups: unit.statsGroups,
-		Components:  []string{component},
+		Components:  []string{Component},
 		StopBudget:  httpstop.StopBudget(drainGrace),
 		Contributions: func() []membudget.Contribution {
 			return contributions
 		},
+		Listening: unit.listening,
 	}, nil
 }
 
@@ -166,8 +172,7 @@ func (u *receiver) admission() (*admission.Admission, error) {
 }
 
 func (u *receiver) listen(ctx context.Context) (*connlimit.Listener, error) {
-	var config net.ListenConfig
-	inner, err := config.Listen(ctx, network, u.config.Address)
+	inner, err := u.openListener(ctx, network, u.config.Address)
 	if err != nil {
 		return nil, &rolestack.StageError{
 			Stage: stageListen,
@@ -175,6 +180,15 @@ func (u *receiver) listen(ctx context.Context) (*connlimit.Listener, error) {
 		}
 	}
 	return u.limit(inner)
+}
+
+func (u *receiver) listening() []rolestack.Listening {
+	return []rolestack.Listening{
+		{
+			Component: Component,
+			Address:   u.published.Load().connections.Addr().String(),
+		},
+	}
 }
 
 func (u *receiver) limit(inner net.Listener) (*connlimit.Listener, error) {
@@ -201,7 +215,7 @@ func (u *receiver) serve(listener *connlimit.Listener, authenticator *ingestauth
 		connections: listener,
 	})
 	u.server = otlp.NewServer(accept, guards, options)
-	u.sup.Spawn(component, func() error {
+	u.sup.Spawn(Component, func() error {
 		return rolestack.WithoutSentinel(u.server.Serve(listener), grpc.ErrServerStopped)
 	})
 }
@@ -237,7 +251,7 @@ func (u *receiver) Stop(ctx context.Context) error {
 			Grace: drainGrace,
 		},
 		Supervisor: u.sup,
-		Component:  component,
+		Component:  Component,
 		Layer:      layerName,
 		Logger:     u.config.Logger,
 	})
