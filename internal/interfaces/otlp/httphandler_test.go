@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
@@ -20,8 +21,10 @@ import (
 	statuspb "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/mem"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
@@ -37,6 +40,9 @@ const (
 	queryTokenParam  = "?access_token="
 	handlerPanicKind = "handler"
 	notAbortedText   = "<nil>"
+
+	resourceSpansField = 1
+	truncatedTag       = 0xff
 )
 
 type handlerOutcome struct {
@@ -543,6 +549,56 @@ func TestHTTPRefusesNewRequestsOnceStopping(t *testing.T) {
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("request after stop (-want +got):\n%s", diff)
 	}
+	refusal := grpcStatusOf(t, recorder)
+	if refusal.Code() != codes.Unavailable || refusal.Message() != "server is stopping, retry later" {
+		t.Errorf("refusal = %v %q, want UNAVAILABLE that says the server is stopping", refusal.Code(), refusal.Message())
+	}
+}
+
+func TestAnUndecodableBodyIsRefusedWithTheCodeOfItsPort(t *testing.T) {
+	undecodable := otlptest.Message(resourceSpansField, []byte{truncatedTag})
+	fixture := newRunFixture(t, acceptFunc(accepting))
+	recorder := httptest.NewRecorder()
+	handlerOf(fixture).ServeHTTP(recorder, tracesRequestOf(t, validExport(), bytes.NewReader(undecodable)))
+	refusal := grpcStatusOf(t, recorder)
+	want := httpRefusal{
+		Status:  400,
+		Code:    codes.InvalidArgument,
+		Message: undecodableText,
+	}
+	got := httpRefusal{
+		Status:  recorder.Code,
+		Code:    refusal.Code(),
+		Message: refusal.Message(),
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("undecodable body over http (-want +got):\n%s", diff)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		client := dialGRPCOf(t, serveIngest(t, portFor(1, acceptingAll)))
+		request := &emptypb.Empty{}
+		request.ProtoReflect().SetUnknown(undecodable)
+		ctx := metadata.AppendToOutgoingContext(t.Context(), authorizationHeader, bearerOf(otlptest.Token))
+		err := client.conn.Invoke(ctx, exportFullMethod, request, &emptypb.Empty{})
+		if got := status.Code(err); got != codes.Internal {
+			t.Errorf("undecodable body over grpc = %v, want %v", got, codes.Internal)
+		}
+	})
+}
+
+type httpRefusal struct {
+	Status  int
+	Code    codes.Code
+	Message string
+}
+
+func dialGRPCOf(t *testing.T, served servedIngest) grpcClient {
+	t.Helper()
+	client, isGRPC := served.grpcPort.dial(t).(grpcClient)
+	if !isGRPC {
+		t.Fatal("the grpc port was dialled by another client")
+	}
+	return client
 }
 
 func TestIsAbortMatchesOnlyTheAbortHandlerError(t *testing.T) {

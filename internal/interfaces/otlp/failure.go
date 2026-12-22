@@ -25,6 +25,7 @@ const (
 	internalMessage             = "internal error"
 	canceledMessage             = "request canceled"
 	deadlineMessage             = "request deadline exceeded"
+	stoppingMessage             = "server is stopping, retry later"
 	rejectedMessage             = "ingest token rejected"
 	directoryUnavailableMessage = "ingest token directory unavailable"
 	shareMessage                = "ingest token uses its share of request slots, retry later"
@@ -163,6 +164,10 @@ func canceledStatus(_ error) *status.Status {
 
 func deadlineStatus(_ error) *status.Status {
 	return status.New(codes.DeadlineExceeded, deadlineMessage)
+}
+
+func stoppingStatus() *status.Status {
+	return status.New(codes.Unavailable, stoppingMessage)
 }
 
 type authFailure struct {

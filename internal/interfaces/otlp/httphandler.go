@@ -44,7 +44,7 @@ func (h *httpHandler) ServeHTTP(writer http.ResponseWriter, request *http.Reques
 		events:  h.export.events,
 	}
 	if !h.inFlight.enter() {
-		exchange.respond(ctx, http.StatusServiceUnavailable, nil, nil)
+		exchange.refuse(ctx, statusFailure(stoppingStatus()))
 		return
 	}
 	defer h.inFlight.leave()
@@ -132,6 +132,10 @@ func (x httpExchange) respondRefused(ctx context.Context, failure httpFailure, d
 	if failure.drainsBody {
 		x.discardBody(ctx, discard)
 	}
+	x.refuse(ctx, failure)
+}
+
+func (x httpExchange) refuse(ctx context.Context, failure httpFailure) {
 	x.respondWith(ctx, failure.code, failure.header, func() ([]byte, error) {
 		return proto.Marshal(failure.status.Proto())
 	})
