@@ -3,7 +3,6 @@ package otlp_test
 import (
 	"context"
 	"fmt"
-	"iter"
 	"net"
 	"strings"
 	"sync"
@@ -15,7 +14,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 
 	"github.com/google/go-cmp/cmp"
-	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -23,7 +21,6 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
@@ -39,7 +36,6 @@ const (
 	longKeepalive    = time.Hour
 	connectDeadline  = 10 * time.Second
 	heldRequests     = otlp.MaxConcurrentStreams
-	shortRouteBytes  = 16
 	fieldResource    = 1
 	fieldScopeSpans  = 2
 	fieldSpans       = 2
@@ -50,7 +46,6 @@ const (
 	fieldArrayValues = 1
 	fieldIntValue    = 3
 	tooDeep          = otlp.MaxNestingDepth + 1
-	arrivalDeadline  = time.Minute
 	wrongWireTypeTag = 0x08
 )
 
@@ -311,45 +306,6 @@ func TestConnectionWithAStuckStreamIsRotatedByAge(t *testing.T) {
 	stuck.Wait()
 }
 
-type holdingCommand struct {
-	inner   ingest.AcceptCommand
-	arrived chan<- struct{}
-	release <-chan struct{}
-}
-
-func (h holdingCommand) Command() ingest.AcceptCommand {
-	return ingest.AcceptCommand{
-		SpanCount: h.inner.SpanCount,
-		Records:   h.records(),
-	}
-}
-
-func (h holdingCommand) records() iter.Seq2[resource.Resource, *ingest.Record] {
-	return func(yield func(resource.Resource, *ingest.Record) bool) {
-		for source, fields := range h.inner.Records {
-			if !yield(source, fields) {
-				return
-			}
-		}
-		h.arrived <- struct{}{}
-		<-h.release
-	}
-}
-
-func waitForArrivals(t *testing.T, arrived <-chan struct{}, failed <-chan struct{}) {
-	t.Helper()
-	deadline := time.After(arrivalDeadline)
-	for range heldRequests {
-		select {
-		case <-arrived:
-		case <-failed:
-			t.Fatalf("a held request failed before reaching its last span")
-		case <-deadline:
-			t.Fatalf("held requests did not reach their last span within %v", arrivalDeadline)
-		}
-	}
-}
-
 type namingJournal struct {
 	mu    sync.Mutex
 	names map[string]struct{}
@@ -379,7 +335,7 @@ func TestRoutedSpansKeepAnOperationNamePerSpan(t *testing.T) {
 	}{
 		{
 			Name: "short routes",
-			Args: shortRouteBytes,
+			Args: otlptest.ShortRouteBytes,
 		},
 		{
 			Name: "the longest routes",
@@ -407,16 +363,8 @@ func TestRoutedSpansKeepAnOperationNamePerSpan(t *testing.T) {
 
 func heldHeapPerRequest(t *testing.T, wire []byte) int64 {
 	t.Helper()
-	arrived := make(chan struct{}, heldRequests)
-	release := make(chan struct{})
-	accept := ingest.NewAcceptBatch(otlptest.DiscardJournal{}, operation.NewNormalizer(nil))
-	h := start(t, func(ctx context.Context, command ingest.AcceptCommand) (ingest.AcceptResult, error) {
-		return accept.Execute(ctx, holdingCommand{
-			inner:   command,
-			arrived: arrived,
-			release: release,
-		}.Command())
-	})
+	holding := otlptest.NewHolding(heldRequests)
+	h := start(t, holding.Execute)
 	before := otlptest.HeapInUse()
 	var senders sync.WaitGroup
 	var signalOnce sync.Once
@@ -431,39 +379,18 @@ func heldHeapPerRequest(t *testing.T, wire []byte) int64 {
 			}
 		})
 	}
-	waitForArrivals(t, arrived, failed)
+	holding.WaitArrivals(t, heldRequests, failed)
 	perRequest := (otlptest.HeapInUse() - before) / heldRequests
-	close(release)
+	close(holding.Release)
 	senders.Wait()
 	return perRequest
 }
 
 func TestHeldRequestsStayWithinTheMemoryBudget(t *testing.T) {
-	tests := []struct {
-		Name string
-		Args func(testing.TB) ptrace.Traces
-	}{
-		{
-			Name: "the most spans without attributes",
-			Args: otlptest.MinimalSpans,
-		},
-		{
-			Name: "short unique routes",
-			Args: func(tb testing.TB) ptrace.Traces {
-				return otlptest.RoutedSpans(tb, shortRouteBytes)
-			},
-		},
-		{
-			Name: "the longest unique routes",
-			Args: func(tb testing.TB) ptrace.Traces {
-				return otlptest.RoutedSpans(tb, operation.MaxNameBytes)
-			},
-		},
-	}
 	budget := int64(otlp.ExportHeapRatio * otlp.MaxRecvMsgBytes)
-	for _, tt := range tests {
-		t.Run(tt.Name, func(t *testing.T) {
-			perRequest := heldHeapPerRequest(t, otlptest.Encode(t, tt.Args(t)))
+	for _, shape := range otlptest.HeapShapes() {
+		t.Run(shape.Name, func(t *testing.T) {
+			perRequest := heldHeapPerRequest(t, otlptest.Encode(t, shape.Traces(t)))
 			if perRequest > budget {
 				t.Errorf("each held request takes %d bytes, budget %d (ExportHeapRatio × MaxRecvMsgBytes)", perRequest, budget)
 			}
