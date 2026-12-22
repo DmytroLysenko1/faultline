@@ -83,18 +83,22 @@ type bodySource struct {
 }
 
 func bodyOf(source bodySource) *httpBody {
-	return &httpBody{
-		transport: &transportReader{
-			reader: http.MaxBytesReader(source.writer, source.request.Body, MaxRecvMsgBytes),
+	handler := &httpHandler{
+		export: guardedExport{
+			holdLimit: SlotHoldLimit,
 		},
-		negotiated: negotiatedBody{
-			Encoding: source.encoding,
-		},
-		request:   source.request,
-		codec:     decodeCodec(source.events),
-		holdLimit: SlotHoldLimit,
-		abort:     source.abort,
+		codec: decodeCodec(source.events),
 	}
+	exchange := httpExchange{
+		writer:  source.writer,
+		request: source.request,
+		events:  source.events,
+	}
+	body := handler.body(source.request.Context(), exchange, negotiatedBody{
+		Encoding: source.encoding,
+	})
+	body.abort = source.abort
+	return body
 }
 
 func readOutcome(t *testing.T, args bodyReadCase) bodyOutcome {
