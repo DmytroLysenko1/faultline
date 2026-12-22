@@ -19,11 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DmytroLysenko1/faultline/pkg/clock"
-	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
-	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
-	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
-
 	"connectrpc.com/connect"
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats.go"
@@ -32,11 +27,11 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/kind"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	faultlinev1 "github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1"
-	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
@@ -49,6 +44,10 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 )
 
 const (
@@ -166,7 +165,6 @@ type killWorld struct {
 	proxy   *natsjstest.Proxy
 	stream  string
 	values  map[string]string
-	graphs  faultlinev1connect.GraphServiceClient
 	feed    *feedGate
 }
 
@@ -180,10 +178,9 @@ func newKillWorld(t *testing.T, proxied bool) *killWorld {
 		world.proxy = natsjstest.StartProxy(t, url)
 		url = world.proxy.URL()
 	}
-	apiAddress := porttest.Free(t)
 	world.values = withIdentity(t, map[string]string{
 		envNATSURL:            url,
-		envAPIAddr:            apiAddress,
+		envAPIAddr:            porttest.Loopback,
 		envCheckpointDir:      t.TempDir(),
 		envCheckpointInterval: killCheckpointEvery.String(),
 		envIdleAdvanceAfter:   killIdleAfter,
@@ -196,7 +193,6 @@ func newKillWorld(t *testing.T, proxied bool) *killWorld {
 		t.Fatalf("loadProcessor: %v", err)
 	}
 	world.stream = setup.Partition.Streams.Stream(0)
-	world.graphs = faultlinev1connect.NewGraphServiceClient(h2cClient(t), "http://"+apiAddress, connect.WithGRPC())
 	return world
 }
 
@@ -453,6 +449,11 @@ func (l *processorLife) reach(t *testing.T, what string, done func() bool) {
 	}
 }
 
+func (l *processorLife) serving(t *testing.T) {
+	t.Helper()
+	l.reach(t, "serving state", logtest.LineWith(t, l.logs, rolestack.EventState, "state", string(rolestack.StateServing)))
+}
+
 func (l *processorLife) kill(t *testing.T) {
 	t.Helper()
 	if err := l.command.Process.Signal(syscall.SIGKILL); err != nil {
@@ -573,9 +574,11 @@ func (w *killWorld) logKilledState(t *testing.T, point string) {
 
 func (w *killWorld) graph(t *testing.T, life *processorLife, done func(v graphView) bool) (graphView, bool) {
 	t.Helper()
+	life.serving(t)
+	graphs := graphsOf(t, life.logs)
 	var last graphView
 	reached := life.poll(t, "the graph", killCatchUpDeadline, func() bool {
-		response, err := w.graphs.GetGraph(t.Context(), connect.NewRequest(&faultlinev1.GetGraphRequest{}))
+		response, err := graphs.GetGraph(t.Context(), connect.NewRequest(&faultlinev1.GetGraphRequest{}))
 		if err != nil {
 			return false
 		}
@@ -957,8 +960,8 @@ func (w *killWorld) ingesterValues(t *testing.T) map[string]string {
 	t.Helper()
 	return withIdentity(t, map[string]string{
 		envNATSURL:  w.values[envNATSURL],
-		envAPIAddr:  porttest.Free(t),
-		envOTLPAddr: porttest.Free(t),
+		envAPIAddr:  porttest.Loopback,
+		envOTLPAddr: porttest.Loopback,
 	}, rights.IngesterName)
 }
 
@@ -1011,12 +1014,13 @@ func (w *killWorld) exportUntilKilled(t *testing.T, ingester *processorLife, exp
 func TestAKilledIngesterLosesNoAcknowledgedRequest(t *testing.T) {
 	stressOnly(t)
 	world := newKillWorld(t, true)
-	values := world.ingesterValues(t)
-	ingester := startRole(t, commandIngester, values)
+	ingester := startRole(t, commandIngester, world.ingesterValues(t))
+	ingester.serving(t)
+	api := apiAddressOf(t, ingester.logs)
 	ingester.reach(t, "ready ingester", func() bool {
-		return statusOf(t, values[envAPIAddr], readyPath) == http.StatusOK
+		return statusOf(t, api, readyPath) == http.StatusOK
 	})
-	exporter := ptraceotlp.NewGRPCClient(otlptest.Dial(t, values[envOTLPAddr]))
+	exporter := ptraceotlp.NewGRPCClient(otlptest.Dial(t, otlpAddressOf(t, ingester.logs)))
 	acknowledged := world.exportUntilKilled(t, ingester, exporter)
 
 	processor := world.start(t)

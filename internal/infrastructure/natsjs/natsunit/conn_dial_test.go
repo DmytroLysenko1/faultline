@@ -1,9 +1,13 @@
 package natsunit_test
 
 import (
+	"crypto/rand"
+	"errors"
+	"math/big"
 	"net"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -25,24 +29,26 @@ import (
 )
 
 const (
-	singleNode        = 1
-	eventUnreachable  = "nats.unreachable"
-	connectingStage   = "conn/dial"
-	componentConn     = "conn"
-	connectionClosed  = "nats connection closed outside its stop"
-	natsUser          = "faultline"
-	natsPassword      = "secret"
-	missingNATSHost   = "nats://faultline-missing.invalid:4222"
-	badCredentialRuns = 5
-	threeNodes        = 3
-	clientUnverified  = false
-	waitedFakeTime    = 61 * time.Second
+	singleNode           = 1
+	eventUnreachable     = "nats.unreachable"
+	connectingStage      = "conn/dial"
+	componentConn        = "conn"
+	connectionClosed     = "nats connection closed outside its stop"
+	natsUser             = "faultline"
+	natsPassword         = "secret"
+	missingNATSHost      = "nats://faultline-missing.invalid:4222"
+	badCredentialRuns    = 5
+	threeNodes           = 3
+	clientUnverified     = false
+	waitedFakeTime       = 61 * time.Second
+	firstReleasedPort    = 20000
+	releasedPorts        = 10000
+	releasedPickAttempts = 64
 )
 
-func TestNATSComingUpLateIsJoinedWithoutRestart(t *testing.T) {
+func natsComingUpLateIsJoinedWithoutRestart(t *testing.T, port int) {
 	logs, notify := &logtest.Buffer{}, signaltest.NewNotify()
 	life := rolestack.NewLifecycle(logtest.Logger(logs))
-	port := porttest.FreePort(t)
 	address := net.JoinHostPort(porttest.LoopbackHost, strconv.Itoa(port))
 	role := conntest.ConnOnly(
 		t,
@@ -116,8 +122,7 @@ func TestASignalInterruptsTheURLPass(t *testing.T) {
 	)
 }
 
-func TestAConnectionClosedAfterServingIsCodeOne(t *testing.T) {
-	port := porttest.FreePort(t)
+func connectionClosedAfterServingIsCodeOne(t *testing.T, port int) {
 	onPort := func(options *server.Options) {
 		options.Port = port
 	}
@@ -251,4 +256,78 @@ func TestTheConnLayerKeepsASignalDuringItsWait(t *testing.T) {
 		difftest.Assert(t, "canceled stage", connectingStage, logs.Event(t, rolestack.EventStartCanceled)["stage"])
 		logtest.AssertNoLine(t, logs, rolestack.EventStartFailed)
 	})
+}
+
+type portSource func(t *testing.T) int
+
+func TestNATSOnAPortPickedAndReleasedBeforeItsBind(t *testing.T) {
+	bandPort := func(t *testing.T) int {
+		t.Helper()
+		offset, err := rand.Int(rand.Reader, big.NewInt(releasedPorts))
+		if err != nil {
+			t.Fatalf("pick a port: %v", err)
+		}
+		return firstReleasedPort + int(offset.Int64())
+	}
+	pick := func(t *testing.T, next portSource) int {
+		t.Helper()
+		for range releasedPickAttempts {
+			port := next(t)
+			address := net.JoinHostPort(porttest.LoopbackHost, strconv.Itoa(port))
+			listener, err := new(net.ListenConfig).Listen(t.Context(), porttest.Network, address)
+			if errors.Is(err, syscall.EADDRINUSE) {
+				continue
+			}
+			if err != nil {
+				t.Fatalf("pick port %d: %v", port, err)
+			}
+			if err := listener.Close(); err != nil {
+				t.Fatalf("release the picked port %d: %v", port, err)
+			}
+			return port
+		}
+		t.Fatalf("no free port among %d picks from %d on", releasedPickAttempts, firstReleasedPort)
+		return 0
+	}
+	t.Run("NATS coming up late is joined without restart", func(t *testing.T) {
+		natsComingUpLateIsJoinedWithoutRestart(t, pick(t, bandPort))
+	})
+	t.Run("a connection closed after serving is code one", func(t *testing.T) {
+		connectionClosedAfterServingIsCodeOne(t, pick(t, bandPort))
+	})
+	t.Run("a held port is skipped", func(t *testing.T) {
+		held, free := heldPort(t), pick(t, bandPort)
+		if !inBand(free) {
+			t.Fatalf("band pick returned port %d, want %d-%d", free, firstReleasedPort, firstReleasedPort+releasedPorts-1)
+		}
+		if port := pick(t, sequence(held, free)); port != free {
+			t.Fatalf("pick returned port %d, want the free band port %d after the held %d", port, free, held)
+		}
+	})
+}
+
+func inBand(port int) bool {
+	return port >= firstReleasedPort && port < firstReleasedPort+releasedPorts
+}
+
+func heldPort(t *testing.T) int {
+	t.Helper()
+	address, ok := porttest.Listen(t).Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatalf("held listener address is not TCP")
+	}
+	return address.Port
+}
+
+func sequence(ports ...int) portSource {
+	next := 0
+	return func(t *testing.T) int {
+		t.Helper()
+		if next == len(ports) {
+			t.Fatalf("pick asked for port %d of %d", next+1, len(ports))
+		}
+		port := ports[next]
+		next++
+		return port
+	}
 }

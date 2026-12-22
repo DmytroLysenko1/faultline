@@ -179,15 +179,14 @@ func TestASecondSignalReachesTheSystemThroughTheIngesterWiring(t *testing.T) {
 	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	grantTestToken(t, defaultTenant, cluster.URLs()...)
-	otlpAddress := porttest.Free(t)
 	ctx, cancel := context.WithTimeout(t.Context(), secondSignalCap)
 	defer cancel()
 	command := exec.CommandContext(ctx, os.Args[0], commandIngester)
 	command.Env = append(os.Environ(),
 		reexecFlag+"=1",
 		envNATSURL+"="+cluster.URLs()[0],
-		envAPIAddr+"="+porttest.Free(t),
-		envOTLPAddr+"="+otlpAddress,
+		envAPIAddr+"="+porttest.Loopback,
+		envOTLPAddr+"="+porttest.Loopback,
 	)
 	command.Env = append(command.Env, identityEnv(t, rights.IngesterName)...)
 	stderr, err := command.StderrPipe()
@@ -198,8 +197,8 @@ func TestASecondSignalReachesTheSystemThroughTheIngesterWiring(t *testing.T) {
 		t.Fatalf("start: %v", err)
 	}
 	lines := bufio.NewScanner(stderr)
-	awaitState(t, lines, rolestack.StateServing)
-	silent := otlptest.DialRaw(t, otlpAddress)
+	serving := awaitState(t, lines, rolestack.StateServing)
+	silent := otlptest.DialRaw(t, otlpAddressOf(t, serving))
 	if !otlptest.Answers(t, silent) {
 		t.Fatal("the silent OTLP connection was not accepted")
 	}

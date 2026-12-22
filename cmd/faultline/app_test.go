@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -25,6 +26,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
 const (
@@ -267,15 +269,20 @@ func TestASecondSignalIsLeftToTheSystem(t *testing.T) {
 	}
 }
 
-func awaitState(t *testing.T, lines *bufio.Scanner, state rolestack.State) {
+func awaitState(t *testing.T, lines *bufio.Scanner, state rolestack.State) *logtest.Buffer {
 	t.Helper()
-	want := `"state":"` + string(state) + `"`
+	logs := &logtest.Buffer{}
+	reached := logtest.LineWith(t, logs, rolestack.EventState, "state", string(state))
 	for lines.Scan() {
-		if strings.Contains(lines.Text(), want) {
-			return
+		if _, err := fmt.Fprintln(logs, lines.Text()); err != nil {
+			t.Fatalf("keep the child's line: %v", err)
+		}
+		if reached() {
+			return logs
 		}
 	}
-	t.Fatalf("the child never logged %s: %v", want, lines.Err())
+	t.Fatalf("the child never logged the state %s: %v\n%s", state, lines.Err(), logs.String())
+	return nil
 }
 
 func signalChild(t *testing.T, command *exec.Cmd) {

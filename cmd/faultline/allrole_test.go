@@ -9,6 +9,15 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/samber/lo"
+	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
+
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease/leasetest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
@@ -16,18 +25,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/signaltest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
-
-	"connectrpc.com/connect"
-	"github.com/samber/lo"
-	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
-
-	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
-	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
-	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease/leasetest"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
 
 const (
@@ -92,11 +89,6 @@ func startAll(t *testing.T, values map[string]string) *allRun {
 	run := buildAll(t, values).launch(t)
 	waittest.EventuallyLogged(t, "all serving", run.life.Served, run.logs)
 	return run
-}
-
-func (r *allRun) graphs(t *testing.T) faultlinev1connect.GraphServiceClient {
-	t.Helper()
-	return faultlinev1connect.NewGraphServiceClient(h2cClient(t), "http://"+apiAddressOf(t, r.logs), connect.WithGRPC())
 }
 
 func (r *allRun) exporter(t *testing.T) ptraceotlp.GRPCClient {
@@ -190,7 +182,7 @@ func TestAllRoleServesAnExportedCallAndStopsCleanly(t *testing.T) {
 	if _, err := run.exporter(t).Export(t.Context(), callRequest(1)); err != nil {
 		t.Fatalf("Export: %v", err)
 	}
-	graphs := run.graphs(t)
+	graphs := graphsOf(t, run.logs)
 	waittest.Eventually(t, "the call in GetGraph", func() bool {
 		return calls(t, graphs) == 1
 	})
@@ -226,7 +218,7 @@ func TestEverythingAllAcceptedBeforeSigtermIsInTheGraphAfterARestart(t *testing.
 	rolestacktest.AssertCode(t, <-first.done, rolestack.ExitOK, first.logs)
 	second := startAll(t, values)
 
-	graphs := second.graphs(t)
+	graphs := graphsOf(t, second.logs)
 	waittest.Eventually(t, "every accepted export in the graph", func() bool {
 		return calls(t, graphs) == acceptedBeforeSigterm
 	})

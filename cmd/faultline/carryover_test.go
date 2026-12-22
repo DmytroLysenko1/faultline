@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"connectrpc.com/connect"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
@@ -19,7 +18,6 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
-	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal/natsjournaltest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition/partitiontest"
@@ -266,7 +264,7 @@ func TestIngestPathIsNotTracedOnNATS(t *testing.T) {
 			t.Fatalf("Export %d: %v", exported, err)
 		}
 	}
-	graphs := faultlinev1connect.NewGraphServiceClient(h2cClient(t), "http://"+roles.processorAPI, connect.WithGRPC())
+	graphs := graphsOf(t, roles.processor.Logs)
 	polls := 0
 	waittest.Eventually(t, "every export in the graph", func() bool {
 		polls++

@@ -5,8 +5,11 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
+
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
@@ -48,6 +51,11 @@ func apiAddressOf(t *testing.T, logs *logtest.Buffer) string {
 func otlpAddressOf(t *testing.T, logs *logtest.Buffer) string {
 	t.Helper()
 	return rolestacktest.ListeningAddress(t, logs.Records(t), otlpunit.Component)
+}
+
+func graphsOf(t *testing.T, logs *logtest.Buffer) faultlinev1connect.GraphServiceClient {
+	t.Helper()
+	return faultlinev1connect.NewGraphServiceClient(h2cClient(t), "http://"+apiAddressOf(t, logs), connect.WithGRPC())
 }
 
 func statusOf(t *testing.T, address, path string) int {
