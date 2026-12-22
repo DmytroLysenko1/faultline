@@ -44,9 +44,10 @@ const (
 	contributionHTTPConnections = "otlp http connections"
 )
 
-type ingestStopper interface {
+type ingestServer interface {
 	Shutdown(ctx context.Context) error
 	Close() error
+	Stats() otlp.IngestStats
 }
 
 type AuthSource interface {
@@ -125,7 +126,6 @@ type receiver struct {
 	auth         AuthSource
 	openListener openListener
 	sup          rolestack.Supervisor
-	ingest       ingestStopper
 	published    atomic.Pointer[published]
 }
 
@@ -135,6 +135,7 @@ type published struct {
 	accepted *ingest.AcceptBatch
 	admitted *admission.Admission
 	open     ports
+	received ingestServer
 }
 
 func Layer(config *Config, auth AuthSource) (rolestack.Layer, error) {
@@ -302,15 +303,15 @@ func (u *receiver) serve(
 	options := u.options()
 	guards := u.guards(open, authenticator, books, options)
 	accept := ingest.NewAcceptBatch(u.config.Journal(), operation.NewNormalizer(u.config.Rules))
+	received := otlp.NewIngest(ctx, accept, guards, options)
 	u.published.Store(&published{
 		gate:     guards.Tap,
 		checked:  authenticator,
 		accepted: accept,
 		admitted: books,
 		open:     open,
+		received: received,
 	})
-	received := otlp.NewIngest(ctx, accept, guards, options)
-	u.ingest = received
 	u.sup.Spawn(Component, received.ServeGRPC)
 	if open.HTTP != nil {
 		u.sup.Spawn(ComponentHTTP, received.ServeHTTP)
@@ -338,13 +339,14 @@ func (u *receiver) options() otlp.Options {
 }
 
 func (u *receiver) Stop(ctx context.Context) error {
-	if u.ingest == nil {
+	current := u.published.Load()
+	if current == nil {
 		return nil
 	}
 	return httpstop.StopAndAwait(ctx, &httpstop.Running{
 		Server: httpstop.Server{
-			Soft:  u.ingest.Shutdown,
-			Hard:  u.ingest.Close,
+			Soft:  current.received.Shutdown,
+			Hard:  current.received.Close,
 			Grace: otlp.StopGrace,
 		},
 		Supervisor: u.sup,
@@ -359,10 +361,22 @@ func (u *receiver) statsGroups(ctx context.Context) []slog.Attr {
 	if current == nil {
 		return nil
 	}
-	return []slog.Attr{
+	received := current.received.Stats()
+	return append([]slog.Attr{
 		authGroup(current.gate.Stats(), current.checked.Stats(ctx), u.auth.TokensGroup(ctx)),
 		ingestGroup(current.accepted.Stats()),
+		failuresGroup(received),
 		admissionGroup(current.admitted.Stats()),
-		connectionsGroup(current.open.GRPC.Stats()),
+		connectionsGroup(groupConnections, current.open.GRPC.Stats()),
+	}, current.open.statsGroupsHTTP(received)...)
+}
+
+func (p ports) statsGroupsHTTP(received otlp.IngestStats) []slog.Attr {
+	if p.HTTP == nil {
+		return nil
+	}
+	return []slog.Attr{
+		httpGroup(received),
+		connectionsGroup(groupHTTPConnections, p.HTTP.Stats()),
 	}
 }

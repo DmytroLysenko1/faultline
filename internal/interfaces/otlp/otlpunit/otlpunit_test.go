@@ -64,8 +64,17 @@ func layerOf(tb testing.TB, config *Config, auth AuthSource) rolestack.Layer {
 }
 
 type servedIngest interface {
-	ingestStopper
+	Shutdown(ctx context.Context) error
+	Close() error
 	Serve(listener net.Listener) error
+}
+
+type uncountedIngest struct {
+	servedIngest
+}
+
+func (uncountedIngest) Stats() otlp.IngestStats {
+	return otlp.IngestStats{}
 }
 
 func stuckLayer(tb testing.TB, logs *logtest.Buffer, server servedIngest) rolestack.Layer {
@@ -77,7 +86,11 @@ func stuckLayer(tb testing.TB, logs *logtest.Buffer, server servedIngest) rolest
 		Logger:            logtest.Logger(logs),
 	}, nil)
 	unit := current.Unit.(*receiver)
-	unit.ingest = server
+	unit.published.Store(&published{
+		received: uncountedIngest{
+			servedIngest: server,
+		},
+	})
 	current.Listening = nil
 	served := make(chan struct{})
 	current.Unit = rolestacktest.Serving{
@@ -217,7 +230,7 @@ func (e *exportingStack) postOver(t *testing.T, listener *otlptest.MemoryListene
 		},
 	})
 	go func() {
-		status, err := postOneSpan(t.Context(), client, "http://bufconn")
+		status, err := postOneSpan(t.Context(), client, "http://bufconn"+tracesPath)
 		if err != nil {
 			status = 0
 		}

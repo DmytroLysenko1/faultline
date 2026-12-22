@@ -63,7 +63,7 @@ func TestTheConnectionsGroupNamesEveryCounter(t *testing.T) {
 		"refused_unreleased":      uint64(7),
 		"unreleased":              int64(8),
 	}
-	difftest.Assert(t, "connections group", want, logtest.AttrValues(connectionsGroup(stats).Value.Group()))
+	difftest.Assert(t, "connections group", want, logtest.AttrValues(connectionsGroup(groupConnections, stats).Value.Group()))
 }
 
 func TestTheOTLPConnectionsContributionFollowsTheLimit(t *testing.T) {
@@ -190,4 +190,34 @@ func TestTheIngestGroupNamesEveryCounter(t *testing.T) {
 		"too_large_responses":  int64(4),
 	}
 	difftest.Assert(t, "ingest group", want, logtest.AttrValues(ingestGroup(stats).Value.Group()))
+}
+
+func TestTheFailuresGroupNamesEveryCounter(t *testing.T) {
+	stats := otlp.IngestStats{
+		ServerErrors: 1,
+		Panics:       2,
+		Interrupted:  3,
+	}
+	want := map[string]any{
+		"server_errors": uint64(1),
+		"panics":        uint64(2),
+		"interrupted":   uint64(3),
+	}
+	difftest.Assert(t, "failures group", want, logtest.AttrValues(failuresGroup(stats).Value.Group()))
+}
+
+func TestTheHTTPGroupListsRefusalsByName(t *testing.T) {
+	stats := otlp.IngestStats{
+		Refused: map[string]uint64{
+			"path_not_found": 1,
+			"bad_gzip":       2,
+			"body_too_large": 3,
+		},
+	}
+	want := slog.Group("otlp_http", slog.Group("refused",
+		slog.Uint64("bad_gzip", 2),
+		slog.Uint64("body_too_large", 3),
+		slog.Uint64("path_not_found", 1),
+	))
+	difftest.Assert(t, "http group", want.String(), httpGroup(stats).String())
 }
