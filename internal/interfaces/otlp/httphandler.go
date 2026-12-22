@@ -158,12 +158,13 @@ func (x httpExchange) respond(ctx context.Context, code int, header http.Header,
 	x.writer.Header().Set(contentLengthHeader.String(), strconv.Itoa(len(body)))
 	controller := http.NewResponseController(x.writer)
 	x.resumeWriting(ctx, controller)
-	dog := armWatchdog(ConnectionTimeout, func() {
+	cut := func() {
 		x.stopWriting(ctx, controller)
+	}
+	fired, err := watched(ConnectionTimeout, cut, func() error {
+		return x.send(controller, code, body)
 	})
-	x.writer.WriteHeader(code)
-	err := x.send(controller, body)
-	if dog.stop() {
+	if fired {
 		err = errors.Join(errResponseStalled, err)
 	}
 	if err != nil {
@@ -172,7 +173,8 @@ func (x httpExchange) respond(ctx context.Context, code int, header http.Header,
 	}
 }
 
-func (x httpExchange) send(controller *http.ResponseController, body []byte) error {
+func (x httpExchange) send(controller *http.ResponseController, code int, body []byte) error {
+	x.writer.WriteHeader(code)
 	if _, err := x.writer.Write(body); err != nil {
 		return fmt.Errorf("write the response: %w", err)
 	}

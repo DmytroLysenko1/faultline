@@ -86,13 +86,19 @@ func (b *httpBody) classify(err error) error {
 }
 
 func (b *httpBody) discard() error {
-	dog := armWatchdog(b.holdLimit, b.abort)
-	_, err := io.Copy(io.Discard, io.LimitReader(b.transport, MaxRecvMsgBytes+1))
-	if dog.stop() {
+	fired, err := watched(b.holdLimit, b.abort, b.drain)
+	if fired {
 		return fmt.Errorf("discard the body: %w", errors.Join(errBodyInterrupted, err))
 	}
 	if err != nil {
 		return b.classify(err)
+	}
+	return nil
+}
+
+func (b *httpBody) drain() error {
+	if _, err := io.Copy(io.Discard, io.LimitReader(b.transport, MaxRecvMsgBytes+1)); err != nil {
+		return fmt.Errorf("drain the body: %w", err)
 	}
 	return nil
 }

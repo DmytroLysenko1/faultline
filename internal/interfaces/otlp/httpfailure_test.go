@@ -2,7 +2,6 @@ package otlp
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -297,23 +296,14 @@ func TestHTTPResponseToAReaderThatStallsIsAborted(t *testing.T) {
 		}
 		failure, _ := httpFailureOf(errPathNotFound)
 		started := time.Now()
-		recovered := respondRecovering(t.Context(), exchange, failure)
-		if !errors.Is(recovered, http.ErrAbortHandler) {
+		recovered := recoveredFrom(func() {
+			exchange.respondRefused(t.Context(), failure, noDiscard)
+		})
+		if !isAbort(recovered) {
 			t.Fatalf("respond ended with %v, want http.ErrAbortHandler", recovered)
 		}
 		if waited := time.Since(started); waited != ConnectionTimeout {
 			t.Errorf("aborted after %v, want the connection timeout %v", waited, ConnectionTimeout)
 		}
 	})
-}
-
-func respondRecovering(ctx context.Context, exchange httpExchange, failure httpFailure) (recovered error) {
-	defer func() {
-		caught, isError := recover().(error)
-		if isError {
-			recovered = caught
-		}
-	}()
-	exchange.respondRefused(ctx, failure, noDiscard)
-	return nil
 }

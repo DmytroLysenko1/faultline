@@ -52,12 +52,11 @@ func (g guardedExport) receive(ctx context.Context, body exportBody) (ptraceotlp
 }
 
 func (g guardedExport) watchedRead(body exportBody) (request ptraceotlp.ExportRequest, fired bool, err error) {
-	dog := armWatchdog(g.holdLimit, body.abort)
-	defer func() {
-		fired = dog.stop()
-	}()
-	defer recovery.Catch(&err)
-	request, err = body.read()
+	fired, err = watched(g.holdLimit, body.abort, func() (failure error) {
+		defer recovery.Catch(&failure)
+		request, failure = body.read()
+		return failure
+	})
 	return request, fired, err
 }
 

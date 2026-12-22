@@ -89,12 +89,10 @@ func validExport() handlerCase {
 	}
 }
 
-func serveRecovering(handler http.Handler, writer http.ResponseWriter, request *http.Request) (recovered any) {
-	defer func() {
-		recovered = recover()
-	}()
-	handler.ServeHTTP(writer, request)
-	return nil
+func serveRecovering(handler http.Handler, writer http.ResponseWriter, request *http.Request) any {
+	return recoveredFrom(func() {
+		handler.ServeHTTP(writer, request)
+	})
 }
 
 func recoveredText(recovered any) string {
