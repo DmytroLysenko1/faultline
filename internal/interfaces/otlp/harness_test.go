@@ -24,6 +24,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
 
@@ -75,18 +76,24 @@ func defaultGate(t *testing.T) *admission.Gate {
 
 func serveTapped(t *testing.T, listener net.Listener, acceptor acceptorFunc, gate *otlp.Tap, settings otlp.Options) {
 	t.Helper()
-	serveGuarded(t, listener, acceptor, otlp.Guards{
-		Tap:  gate,
-		Gate: defaultGate(t),
+	serveGuarded(t, acceptor, otlp.Guards{
+		Tap:       gate,
+		Admission: defaultGate(t).Admission,
+		GRPC:      unlimited(t, listener),
 	}, settings)
 }
 
-func serveGuarded(t *testing.T, listener net.Listener, acceptor acceptorFunc, guards otlp.Guards, settings otlp.Options) {
+func unlimited(tb testing.TB, listener net.Listener) *connlimit.Listener {
+	tb.Helper()
+	return otlptest.Limited(tb, listener, otlp.ConnectionLimits(otlp.MaxMaxConnections), clocktest.NewManual(time.Unix(0, 0)))
+}
+
+func serveGuarded(t *testing.T, acceptor acceptorFunc, guards otlp.Guards, settings otlp.Options) {
 	t.Helper()
 	server := otlp.NewServer(acceptor, guards, settings)
 	var serving sync.WaitGroup
 	serving.Go(func() {
-		if err := server.Serve(listener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+		if err := server.Serve(guards.GRPC); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
 			t.Errorf("Serve: %v", err)
 		}
 	})
@@ -122,11 +129,13 @@ func startWith(t *testing.T, chosen setup) harness {
 	listener := bufconn.Listen(bufferBytes)
 	settings := options(logs, clock)
 	settings.SlotHoldLimit = cmp.Or(chosen.holdLimit, settings.SlotHoldLimit)
+	gate := cmp.Or(chosen.gate, defaultGate(t))
 	guards := otlp.Guards{
-		Tap:  otlp.NewTap(chosen.authenticator, settings),
-		Gate: cmp.Or(chosen.gate, defaultGate(t)),
+		Tap:       otlp.NewTap(chosen.authenticator, settings),
+		Admission: gate.Admission,
+		GRPC:      unlimited(t, listener),
 	}
-	serveGuarded(t, listener, chosen.acceptor, guards, settings)
+	serveGuarded(t, chosen.acceptor, guards, settings)
 	conn := dialWith(t, func(ctx context.Context, _ string) (net.Conn, error) {
 		return listener.DialContext(ctx)
 	}, chosen.credentials...)
@@ -136,7 +145,7 @@ func startWith(t *testing.T, chosen setup) harness {
 		Logs:   logs,
 		Clock:  clock,
 		Tap:    guards.Tap,
-		Gate:   guards.Gate,
+		Gate:   gate,
 	}
 }
 

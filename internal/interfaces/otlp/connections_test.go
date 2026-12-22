@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"sync"
 	"testing"
@@ -52,10 +51,12 @@ type connClock interface {
 }
 
 type limitedSetup struct {
-	maxConnections int
-	acceptor       acceptorFunc
-	keepalive      *otlp.Keepalive
-	clock          connClock
+	maxConnections    int
+	requestsPerSecond int
+	acceptor          acceptorFunc
+	authenticator     otlptest.AuthenticatorFunc
+	keepalive         *otlp.Keepalive
+	clock             connClock
 }
 
 type limitedServer struct {
@@ -83,15 +84,20 @@ func startLimited(t *testing.T, chosen limitedSetup) limitedServer {
 	if chosen.keepalive != nil {
 		settings.Keepalive = *chosen.keepalive
 	}
-	listener, err := connlimit.NewListener(inner, otlp.ConnectionLimits(chosen.maxConnections), chosen.clock,
-		slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatalf("NewListener: %v", err)
+	authenticator := chosen.authenticator
+	if authenticator == nil {
+		authenticator = asItsID
 	}
-	gate := gateWith(t, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond), listener)
-	serveGuarded(t, listener, chosen.acceptor, otlp.Guards{
-		Tap:  otlp.NewTap(otlptest.AuthenticatorFunc(asItsID), settings),
-		Gate: gate,
+	requestsPerSecond := chosen.requestsPerSecond
+	if requestsPerSecond == 0 {
+		requestsPerSecond = otlp.MaxRequestsPerSecond
+	}
+	listener := otlptest.Limited(t, inner, otlp.ConnectionLimits(chosen.maxConnections), chosen.clock)
+	gate := frozenGate(t, requestsPerSecond)
+	serveGuarded(t, chosen.acceptor, otlp.Guards{
+		Tap:       otlp.NewTap(authenticator, settings),
+		Admission: gate.Admission,
+		GRPC:      listener,
 	}, settings)
 	return limitedServer{
 		address:  inner.Addr().String(),
@@ -102,10 +108,13 @@ func startLimited(t *testing.T, chosen limitedSetup) limitedServer {
 
 func clientOf(t *testing.T, address, id string) *grpc.ClientConn {
 	t.Helper()
-	conn, err := grpc.NewClient("passthrough:///"+address,
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		otlptest.WithToken(tokenWith(id)),
-	)
+	return clientWith(t, address, otlptest.WithToken(tokenWith(id)))
+}
+
+func clientWith(t *testing.T, address string, dialOptions ...grpc.DialOption) *grpc.ClientConn {
+	t.Helper()
+	plaintext := grpc.WithTransportCredentials(insecure.NewCredentials())
+	conn, err := grpc.NewClient("passthrough:///"+address, append(dialOptions, plaintext)...)
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}

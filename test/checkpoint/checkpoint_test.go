@@ -129,13 +129,15 @@ func (s *system) startOTLP(t *testing.T) ptraceotlp.GRPCClient {
 	}
 	settings := otlp.DefaultOptions(slog.New(slog.DiscardHandler), clock)
 	accept := ingest.NewAcceptBatch(s.journal, operation.NewNormalizer(nil))
-	s.otlp = otlp.NewServer(accept, otlp.Guards{
-		Tap:  otlp.NewTap(otlptest.Admitting(), settings),
-		Gate: otlptest.Gate(t, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond)),
-	}, settings)
 	listener := bufconn.Listen(bufferBytes)
+	limited := otlptest.Limited(t, listener, otlp.ConnectionLimits(otlp.DefaultMaxConnections), clock)
+	s.otlp = otlp.NewServer(accept, otlp.Guards{
+		Tap:       otlp.NewTap(otlptest.Admitting(), settings),
+		Admission: otlptest.Gate(t, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond)).Admission,
+		GRPC:      limited,
+	}, settings)
 	s.serving.Go(func() {
-		if err := s.otlp.Serve(listener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+		if err := s.otlp.Serve(limited); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
 			t.Errorf("Serve: %v", err)
 		}
 	})

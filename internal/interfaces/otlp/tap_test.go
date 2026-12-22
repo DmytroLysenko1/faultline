@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -104,7 +106,12 @@ func (s sent) context(ctx context.Context) context.Context {
 
 func (s sent) export(t *testing.T, h harness) *status.Status {
 	t.Helper()
-	_, err := h.Client.Export(s.context(t.Context()), requestOf(1))
+	return s.exportOn(t, h.Conn)
+}
+
+func (s sent) exportOn(t *testing.T, conn *grpc.ClientConn) *status.Status {
+	t.Helper()
+	_, err := ptraceotlp.NewGRPCClient(conn).Export(s.context(t.Context()), requestOf(1))
 	return status.Convert(err)
 }
 

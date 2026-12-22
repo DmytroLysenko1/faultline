@@ -10,27 +10,33 @@ import (
 	"google.golang.org/grpc/keepalive"
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/decodelimit"
 )
 
 var (
 	errNoTap          = errors.New("otlp server needs a token tap")
-	errNoGate         = errors.New("otlp server needs an admission gate")
+	errNoAdmission    = errors.New("otlp server needs an admission")
+	errNoGRPCListener = errors.New("otlp server needs the connection listener of its grpc port")
 	errInvalidOptions = errors.New("invalid otlp server options")
 )
 
 type Guards struct {
 	Tap         *Tap
-	Gate        *admission.Gate
+	Admission   *admission.Admission
 	Certificate *tls.Certificate
+	GRPC        *connlimit.Listener
 }
 
 func NewServer(acceptor spanAcceptor, guards Guards, options Options) *grpc.Server {
 	if guards.Tap == nil {
 		panic(errNoTap)
 	}
-	if guards.Gate == nil {
-		panic(errNoGate)
+	if guards.Admission == nil {
+		panic(errNoAdmission)
+	}
+	if guards.GRPC == nil {
+		panic(errNoGRPCListener)
 	}
 	if err := options.validate(); err != nil {
 		panic(err)
@@ -41,8 +47,11 @@ func NewServer(acceptor spanAcceptor, guards Guards, options Options) *grpc.Serv
 		acceptor: acceptor,
 	}
 	server.RegisterService(traceServiceDesc(guardedExport{
-		gate:      guards.Tap,
-		admission: guards.Gate,
+		gate: guards.Tap,
+		admission: &admission.Gate{
+			Admission: guards.Admission,
+			Marks:     guards.GRPC,
+		},
 		receiver:  receiver,
 		events:    shared,
 		holdLimit: options.SlotHoldLimit,
