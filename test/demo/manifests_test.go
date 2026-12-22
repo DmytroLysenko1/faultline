@@ -50,9 +50,10 @@ type document struct {
 		Name string `yaml:"name"`
 	} `yaml:"metadata"`
 	Spec struct {
-		Selector    selector `yaml:"selector"`
-		Replicas    int      `yaml:"replicas"`
-		AccessModes []string `yaml:"accessModes"`
+		Selector    selector      `yaml:"selector"`
+		Ports       []servicePort `yaml:"ports"`
+		Replicas    int           `yaml:"replicas"`
+		AccessModes []string      `yaml:"accessModes"`
 		Resources   struct {
 			Requests struct {
 				Storage string `yaml:"storage"`
@@ -68,6 +69,11 @@ type document struct {
 			Spec podSpec `yaml:"spec"`
 		} `yaml:"template"`
 	} `yaml:"spec"`
+}
+
+type servicePort struct {
+	Port       int    `yaml:"port"`
+	TargetPort string `yaml:"targetPort"`
 }
 
 type podSpec struct {
@@ -180,6 +186,7 @@ type skeleton struct {
 	ConfigMaps  manifesttest.ConfigMaps
 	Deployments map[string]document
 	Selectors   map[string]labelSet
+	Ports       map[string][]servicePort
 	Claims      map[string]claim
 }
 
@@ -197,6 +204,7 @@ func renderSkeleton(t *testing.T) skeleton {
 		ConfigMaps:  manifesttest.ConfigMaps{},
 		Deployments: map[string]document{},
 		Selectors:   map[string]labelSet{},
+		Ports:       map[string][]servicePort{},
 		Claims:      map[string]claim{},
 	}
 	documents := manifesttest.Decode[document](t, path, rendered)
@@ -214,6 +222,7 @@ func (s *skeleton) add(doc *document) {
 		s.Deployments[doc.Metadata.Name] = *doc
 	case serviceKind:
 		s.Selectors[doc.Metadata.Name] = doc.Spec.Selector.Labels
+		s.Ports[doc.Metadata.Name] = doc.Spec.Ports
 	case claimKind:
 		s.Claims[doc.Metadata.Name] = claim{
 			AccessModes: doc.Spec.AccessModes,
@@ -233,6 +242,15 @@ func (s *skeleton) pod(t *testing.T, name string) podSpec {
 		t.Fatalf("%s containers = %d, want 1", name, len(spec.Containers))
 	}
 	return spec
+}
+
+func (p *podSpec) containerPortNamed(name string) int {
+	for _, port := range p.Containers[0].Ports {
+		if port.Name == name {
+			return port.ContainerPort
+		}
+	}
+	return 0
 }
 
 func (p *podSpec) diskAt(path string) disk {
@@ -361,6 +379,7 @@ func TestSkeletonDeploymentIsHardenedAndFitsTheMemoryBudget(t *testing.T) {
 		MemoryLimit: "2Gi",
 		Env: manifesttest.Env{
 			"OTLP_GRPC_ADDR":      "0.0.0.0:4317",
+			"OTLP_HTTP_ADDR":      "0.0.0.0:4318",
 			"OTLP_TLS_CERT_FILE":  "/otlp-tls/tls.crt",
 			"OTLP_TLS_KEY_FILE":   "/otlp-tls/tls.key",
 			"API_ADDR":            "0.0.0.0:8080",
@@ -459,6 +478,23 @@ func TestSkeletonServicesSelectOnlyTheirOwnPods(t *testing.T) {
 	}
 }
 
+func TestSkeletonServicePublishesBothOTLPPortsAndTheAPI(t *testing.T) {
+	rendered := renderSkeleton(t)
+	spec := rendered.pod(t, roleName)
+	want := map[int]int{
+		4317: 4317,
+		4318: 4318,
+		8080: 8080,
+	}
+	got := map[int]int{}
+	for _, published := range rendered.Ports[roleName] {
+		got[published.Port] = spec.containerPortNamed(published.TargetPort)
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("service port to container port (-want +got):\n%s", diff)
+	}
+}
+
 type natsShape struct {
 	Image         string
 	ReadyOn       string
@@ -503,11 +539,7 @@ func TestSkeletonNATSServesJetStreamFromItsClaim(t *testing.T) {
 		StoreClaim:    spec.claimAt(storeDir),
 	}
 	got.Claim = rendered.Claims[got.StoreClaim]
-	for _, port := range container.Ports {
-		if port.Name == got.ReadyPort {
-			got.MonitorPort = port.ContainerPort
-		}
-	}
+	got.MonitorPort = spec.containerPortNamed(got.ReadyPort)
 	want := natsShape{
 		Image:         pinnedVersion(t, natsImagePin),
 		ReadyOn:       natsReadiness,

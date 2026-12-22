@@ -30,6 +30,8 @@ spec:
           env:
             - name: OTLP_GRPC_ADDR
               value: 0.0.0.0:4317
+            - name: OTLP_HTTP_ADDR
+              value: 0.0.0.0:4318
             - name: API_ADDR
               value: 0.0.0.0:8080
             - name: GOMEMLIMIT
@@ -54,6 +56,8 @@ spec:
           ports:
             - name: otlp-grpc
               containerPort: 4317
+            - name: otlp-http
+              containerPort: 4318
             - name: http
               containerPort: 8080
           readinessProbe:

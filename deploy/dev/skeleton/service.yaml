@@ -11,6 +11,9 @@ spec:
       port: 4317
       targetPort: otlp-grpc
       appProtocol: grpc
+    - name: otlp-http
+      port: 4318
+      targetPort: otlp-http
     - name: http
       port: 8080
       targetPort: http

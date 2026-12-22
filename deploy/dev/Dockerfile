@@ -24,5 +24,5 @@ FROM ${RUNTIME_IMAGE} AS runtime
 COPY --from=build /out/faultline /faultline
 
 USER 65532:65532
-EXPOSE 4317 8080
+EXPOSE 4317 4318 8080
 ENTRYPOINT ["/faultline", "all"]
