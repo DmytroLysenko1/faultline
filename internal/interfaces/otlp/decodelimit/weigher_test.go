@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/decodelimit"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
 
 const (
@@ -79,6 +80,38 @@ func TestHostileRequestsAreRejectedBeforeDecoding(t *testing.T) {
 				t.Errorf("walk stopped at weight %d, want it to stop right after the %d limit", got, realLimit)
 			}
 		})
+	}
+}
+
+func spanBomb() []byte {
+	return hostileRequests()["empty spans"]
+}
+
+func messageLevels() map[string]path {
+	return map[string]path{
+		"request":        inRequest,
+		"resource spans": inResourceSpans,
+		"scope spans":    inScopeSpans,
+		"span":           inSpan,
+		"span attribute": inSpanAttribute,
+		"array value":    inArrayValue,
+	}
+}
+
+func TestGroupsAreMalformedAtEveryNestingLevel(t *testing.T) {
+	groups := map[string][]byte{
+		"empty group under an unknown number": otlptest.WireGroup(deprecatedField+1, nil),
+		"empty group under a known number":    otlptest.WireGroup(1, nil),
+		"bomb hidden in a group":              otlptest.HiddenInGroup(spanBomb()),
+	}
+	for level, at := range messageLevels() {
+		for label, group := range groups {
+			t.Run(level+"/"+label, func(t *testing.T) {
+				if _, err := production().Weigh(at(group)); !errors.Is(err, decodelimit.ErrMalformed) {
+					t.Errorf("err = %v, want %v", err, decodelimit.ErrMalformed)
+				}
+			})
+		}
 	}
 }
 

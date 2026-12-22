@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/decodelimit"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
 
 type rejection struct {
@@ -50,17 +51,39 @@ func buffers(wire []byte) mem.BufferSlice {
 }
 
 func TestCodecRejectsBeforeDecoding(t *testing.T) {
-	var seen rejections
-	target := &countingTarget{}
-	err := newCodec(&seen).Unmarshal(buffers(hostileRequests()["empty spans"]), target)
-	if !errors.Is(err, decodelimit.ErrTooHeavy) {
-		t.Fatalf("err = %v, want %v", err, decodelimit.ErrTooHeavy)
+	tests := []struct {
+		name       string
+		wire       []byte
+		want       error
+		weightOver int64
+	}{
+		{
+			name:       "too heavy",
+			wire:       spanBomb(),
+			want:       decodelimit.ErrTooHeavy,
+			weightOver: realLimit,
+		},
+		{
+			name: "bomb hidden in a group",
+			wire: otlptest.HiddenInGroup(spanBomb()),
+			want: decodelimit.ErrMalformed,
+		},
 	}
-	if target.Calls != 0 {
-		t.Errorf("UnmarshalProto called %d times for a rejected request, want 0", target.Calls)
-	}
-	if len(seen.Seen) != 1 || !errors.Is(seen.Seen[0].Err, decodelimit.ErrTooHeavy) || seen.Seen[0].Weight <= realLimit {
-		t.Errorf("onReject saw %+v, want one ErrTooHeavy with the weight over the limit", seen.Seen)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var seen rejections
+			target := &countingTarget{}
+			err := newCodec(&seen).Unmarshal(buffers(tt.wire), target)
+			if !errors.Is(err, tt.want) {
+				t.Fatalf("err = %v, want %v", err, tt.want)
+			}
+			if target.Calls != 0 {
+				t.Errorf("UnmarshalProto called %d times for a rejected request, want 0", target.Calls)
+			}
+			if len(seen.Seen) != 1 || !errors.Is(seen.Seen[0].Err, tt.want) || seen.Seen[0].Weight <= tt.weightOver {
+				t.Errorf("onReject saw %+v, want one %v with a weight over %d", seen.Seen, tt.want, tt.weightOver)
+			}
+		})
 	}
 }
 
@@ -142,7 +165,7 @@ func TestDecodeJudgesABufferAsUnmarshalJudgesItsFrames(t *testing.T) {
 	}{
 		{
 			name: "too heavy",
-			wire: hostileRequests()["empty spans"],
+			wire: spanBomb(),
 			want: decodelimit.ErrTooHeavy,
 		},
 		{

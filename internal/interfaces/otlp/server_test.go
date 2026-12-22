@@ -172,14 +172,26 @@ func TestDecodeLimitRejectsBeforeTheAcceptor(t *testing.T) {
 				Reason: "malformed",
 			},
 		},
+		{
+			Name: "4 MiB of empty spans hidden in a group",
+			Args: otlptest.HiddenInGroup(spanBomb()),
+			Want: decodeEvent{
+				Reason: "malformed",
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
 			acceptor := &countingAcceptor{}
 			h := start(t, acceptor.accept)
+			before := otlptest.AllocatedBytes()
 			err := sendRaw(t.Context(), h.Conn, tt.Args)
+			allocated := otlptest.AllocatedBytes() - before
 			if got := status.Code(err); got != codes.Internal {
 				t.Fatalf("code = %v, want %v", got, codes.Internal)
+			}
+			if allocated > otlp.MaxDecodedBytes {
+				t.Errorf("a refused request allocated %d bytes, want at most the %d-byte limit", allocated, otlp.MaxDecodedBytes)
 			}
 			if acceptor.calls.Load() != 0 {
 				t.Errorf("acceptor called %d times for a rejected request", acceptor.calls.Load())

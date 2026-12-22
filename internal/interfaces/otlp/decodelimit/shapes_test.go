@@ -31,15 +31,13 @@ func production() *decodelimit.Weigher {
 	})
 }
 
-func decodedHeap(wire []byte) (int64, bool) {
-	before := otlptest.HeapInUse()
+func decodedBytes(wire []byte, meter func() int64) (int64, error) {
+	before := meter()
 	request := ptraceotlp.NewExportRequest()
-	if err := request.UnmarshalProto(wire); err != nil {
-		return 0, false
-	}
-	grown := otlptest.HeapInUse() - before
+	err := request.UnmarshalProto(wire)
+	grown := meter() - before
 	runtime.KeepAlive(request)
-	return grown, true
+	return grown, err
 }
 
 func weight(t *testing.T, weigher *decodelimit.Weigher, wire []byte) int64 {
@@ -53,8 +51,8 @@ func weight(t *testing.T, weigher *decodelimit.Weigher, wire []byte) int64 {
 
 func assertBound(t *testing.T, label string, wire []byte) bool {
 	t.Helper()
-	actual, decoded := decodedHeap(wire)
-	if !decoded {
+	actual, err := decodedBytes(wire, otlptest.HeapInUse)
+	if err != nil {
 		return false
 	}
 	if bound := weight(t, unbounded(), wire); actual > bound {
@@ -65,8 +63,8 @@ func assertBound(t *testing.T, label string, wire []byte) bool {
 
 func assertDecodes(t *testing.T, label string, wire []byte) {
 	t.Helper()
-	if _, decoded := decodedHeap(wire); !decoded {
-		t.Fatalf("%s: pdata rejected a legitimate request", label)
+	if _, err := decodedBytes(wire, otlptest.HeapInUse); err != nil {
+		t.Fatalf("%s: pdata rejected a legitimate request: %v", label, err)
 	}
 	assertBound(t, label, wire)
 }

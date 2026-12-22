@@ -30,6 +30,9 @@ const (
 	routeLetters    = "ghijklmnopqrstuvwxyz"
 	routeWordBytes  = 6
 	routePad        = "r"
+
+	unknownGroup  protowire.Number = 99
+	unknownFiller protowire.Number = 1
 )
 
 func HeapInUse() int64 {
@@ -38,6 +41,22 @@ func HeapInUse() int64 {
 	var stats runtime.MemStats
 	runtime.ReadMemStats(&stats)
 	return int64(min(stats.HeapAlloc, math.MaxInt64))
+}
+
+func AllocatedBytes() int64 {
+	var stats runtime.MemStats
+	runtime.ReadMemStats(&stats)
+	return int64(min(stats.TotalAlloc, math.MaxInt64))
+}
+
+func WireGroup(number protowire.Number, body []byte) []byte {
+	opened := append(protowire.AppendTag(nil, number, protowire.StartGroupType), body...)
+	return protowire.AppendTag(opened, number, protowire.EndGroupType)
+}
+
+func HiddenInGroup(fields []byte) []byte {
+	filler := protowire.AppendVarint(protowire.AppendTag(nil, unknownFiller, protowire.VarintType), 0)
+	return WireGroup(unknownGroup, append(filler, fields...))
 }
 
 func Message(number protowire.Number, body []byte) []byte {

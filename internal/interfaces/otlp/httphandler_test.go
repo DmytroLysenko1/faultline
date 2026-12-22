@@ -566,6 +566,27 @@ func (r *receivedRequests) recording(t *testing.T, receiver acceptFunc) acceptFu
 	}
 }
 
+func TestHTTPRefusesABombHiddenInAGroupBeforeDecoding(t *testing.T) {
+	emptySpans := otlptest.Repeat(otlptest.Message(2, nil), 1<<20)
+	bomb := otlptest.HiddenInGroup(otlptest.Message(fieldResourceSpans, otlptest.Message(2, emptySpans)))
+	received := &receivedRequests{}
+	fixture := newRunFixture(t, received.recording(t, rejectingAllButOne))
+	recorder := httptest.NewRecorder()
+	request := tracesRequestOf(t, validExport(), bytes.NewReader(bomb))
+	before := otlptest.AllocatedBytes()
+	handlerOf(fixture).ServeHTTP(recorder, request)
+	allocated := otlptest.AllocatedBytes() - before
+	if recorder.Code != 400 {
+		t.Errorf("status = %d, want 400", recorder.Code)
+	}
+	if len(received.wires) != 0 {
+		t.Errorf("acceptor received %d requests, want none", len(received.wires))
+	}
+	if allocated > MaxDecodedBytes {
+		t.Errorf("a refused request allocated %d bytes, want at most the %d-byte limit", allocated, MaxDecodedBytes)
+	}
+}
+
 func rejectingAllButOne(_ context.Context, request ptraceotlp.ExportRequest) (ingest.AcceptResult, error) {
 	rejected := max(request.Traces().SpanCount()-1, 0)
 	return ingest.AcceptResult{
