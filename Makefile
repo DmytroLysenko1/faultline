@@ -212,8 +212,8 @@ KILL_NAMES := TestAKilledProcessorRestartsToTheSameGraphAsAnUninterruptedRun Tes
 	TestALeaseLostWhileServingStopsWithoutRelease TestALeaseLostWhileAllServesStopsWithCodeOneAndLeavesTheIntrudersKey
 KILL_STRESS_POINTS := 10
 KILL_STRESS_TIMEOUT := 30m
-CONN_FLOOD_TESTS := ^(TestAConnectionFloodDoesNotDisturbAConnectedClient|TestALegitimateClientReconnectsDuringAConnectionFlood|TestARefusedFloodStaysWithinTheConnectionsBudget)$$
-CONN_FLOOD_TIMEOUT := 10m
+CONN_FLOOD_TESTS := ^(TestAConnectionFloodDoesNotDisturbAConnectedClient|TestALegitimateClientReconnectsDuringAConnectionFlood|TestARefusedFloodStaysWithinTheConnectionsBudget|TestARefusedHTTPFloodStaysWithinTheConnectionsBudget)$$
+CONN_FLOOD_TIMEOUT := 50m
 empty :=
 space := $(empty) $(empty)
 SHUTDOWN_NAMES := TestAServedStackStopsInReverseOnASignal TestRollbackGetsTheFullBudgetAfterASignal \
@@ -225,7 +225,8 @@ SHUTDOWN_NAMES := TestAServedStackStopsInReverseOnASignal TestRollbackGetsTheFul
 	TestAnAbandonedPartitionStopToleratesTheClosedConnection TestAPipelineExitWhileServingIsCodeOneAndAborting \
 	TestAllRoleServesAnExportedCallAndStopsCleanly TestAllIngestStartFailureStopsBeforeTheProcessorTakesTheLease \
 	TestAllAcceptsAnExportWhileTheProcessorWaitsForADeadOwnersLease \
-	TestAnIngestExitWhileAllWaitsForTheLeaseStopsWithCodeOneAndLeavesTheKey
+	TestAnIngestExitWhileAllWaitsForTheLeaseStopsWithCodeOneAndLeavesTheKey \
+	TestAHandlerIgnoringItsContextFailsTheOTLPStop TestAnExecutePanicFailsTheOTLPStop TestStopDrainsTheOTLPLayer
 SHUTDOWN_TESTS := ^($(subst $(space),|,$(strip $(SHUTDOWN_NAMES))))$$
 SHUTDOWN_PACKAGES := ./cmd/faultline/ ./internal/application/rolestack/ ./internal/interfaces/otlp/otlpunit/ \
 	./internal/application/processing/ ./internal/infrastructure/partition/
