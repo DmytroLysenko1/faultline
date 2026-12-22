@@ -17,22 +17,16 @@ import (
 )
 
 const (
-	MaxPayload    = 8 << 20
-	readyTimeout  = 10 * time.Second
-	leaderPoll    = 20 * time.Millisecond
-	ClusterName   = "test"
-	anyPort       = -1
-	nodeFormat    = "n%d"
-	routeScheme   = "nats-route"
-	startAttempts = 3
-	attemptFormat = "%s/attempt%d"
+	MaxPayload   = 8 << 20
+	readyTimeout = 10 * time.Second
+	leaderPoll   = 20 * time.Millisecond
+	ClusterName  = "test"
+	anyPort      = -1
+	nodeFormat   = "n%d"
+	routeScheme  = "nats-route"
 )
 
-var (
-	errRoutePortTaken = errors.New("route port taken by another process")
-	errStartFailed    = errors.New("nats server stopped during start")
-	errNotReady       = errors.New("nats server not ready")
-)
+var errStartFailed = errors.New("nats server stopped during start")
 
 type Cluster struct {
 	tb      testing.TB
@@ -48,33 +42,16 @@ func Start(tb testing.TB, nodes int, configure ...func(*server.Options)) *Cluste
 	}
 	store := tb.TempDir()
 	tb.Cleanup(cluster.stopAll)
-	for attempt := range startAttempts {
-		err := cluster.boot(fmt.Sprintf(attemptFormat, store, attempt), nodes, configure)
-		if err == nil {
-			cluster.AwaitLeader()
-			return cluster
-		}
-		if !errors.Is(err, errRoutePortTaken) {
-			tb.Fatalf("start nats: %v", err)
-		}
-		cluster.reset()
-	}
-	tb.Fatalf("start nats: %v in %d attempts", errRoutePortTaken, startAttempts)
-	return nil
-}
-
-func (c *Cluster) boot(store string, nodes int, configure []func(*server.Options)) error {
-	c.tb.Helper()
-	ports := clusterPorts(c.tb, nodes)
 	for node := range nodes {
-		c.launch(node, configured(nodeOptions(store, node, ports), configure))
-	}
-	for node := range nodes {
-		if err := c.ready(node); err != nil {
-			return fmt.Errorf("node %d: %w", node, err)
+		options := nodeOptions(store, node)
+		if nodes > 1 {
+			joinCluster(options, cluster.seedRoute())
 		}
+		cluster.launch(node, configured(options, configure))
+		cluster.awaitReady(node)
 	}
-	return nil
+	cluster.AwaitLeader()
+	return cluster
 }
 
 func configured(options *server.Options, configure []func(*server.Options)) *server.Options {
@@ -91,15 +68,8 @@ func (c *Cluster) launch(node int, options *server.Options) {
 	c.run(node)
 }
 
-func (c *Cluster) reset() {
-	c.stopAll()
-	c.Servers = nil
-	c.options = nil
-	c.logs = nil
-}
-
-func nodeOptions(store string, node int, ports []int) *server.Options {
-	options := &server.Options{
+func nodeOptions(store string, node int) *server.Options {
+	return &server.Options{
 		Host:       porttest.LoopbackHost,
 		Port:       anyPort,
 		ServerName: fmt.Sprintf(nodeFormat, node),
@@ -109,41 +79,27 @@ func nodeOptions(store string, node int, ports []int) *server.Options {
 		NoSigs:     true,
 		NoLog:      true,
 	}
-	if len(ports) > 1 {
-		options.Cluster = server.ClusterOpts{
-			Name: ClusterName,
-			Host: porttest.LoopbackHost,
-			Port: ports[node],
-		}
-		options.Routes = routesTo(ports, node)
-	}
-	return options
 }
 
-func clusterPorts(tb testing.TB, nodes int) []int {
-	tb.Helper()
-	ports := make([]int, nodes)
-	for node := range nodes {
-		ports[node] = porttest.FreePort(tb)
+func joinCluster(options *server.Options, route string) {
+	options.Cluster = server.ClusterOpts{
+		Name: ClusterName,
+		Host: porttest.LoopbackHost,
+		Port: anyPort,
 	}
-	return ports
+	options.Routes = []*url.URL{
+		{
+			Scheme: routeScheme,
+			Host:   route,
+		},
+	}
 }
 
-func routesTo(ports []int, node int) []*url.URL {
-	var routes []*url.URL
-	for other, port := range ports {
-		if other != node {
-			routes = append(routes, &url.URL{
-				Scheme: routeScheme,
-				Host:   loopbackAt(port),
-			})
-		}
+func (c *Cluster) seedRoute() string {
+	if len(c.options) == 0 {
+		return porttest.Refused
 	}
-	return routes
-}
-
-func loopbackAt(port int) string {
-	return net.JoinHostPort(porttest.LoopbackHost, strconv.Itoa(port))
+	return net.JoinHostPort(porttest.LoopbackHost, strconv.Itoa(c.options[0].Cluster.Port))
 }
 
 func (c *Cluster) URLs() []string {
@@ -186,34 +142,15 @@ func (c *Cluster) awaitReady(node int) {
 }
 
 func (c *Cluster) ready(node int) error {
-	deadline := time.Now().Add(readyTimeout)
-	for !c.Servers[node].ReadyForConnections(leaderPoll) {
-		select {
-		case <-c.logs[node].failed:
-			return c.startFailure(node)
-		default:
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("%w after %s", errNotReady, readyTimeout)
-		}
+	c.tb.Helper()
+	log := c.logs[node]
+	c.await(fmt.Sprintf("nats server %d ready or stopped", node), func() bool {
+		return log.stopped() || c.Servers[node].ReadyForConnections(leaderPoll)
+	})
+	if log.stopped() {
+		return fmt.Errorf("%w: %s", errStartFailed, log.reason())
 	}
 	return nil
-}
-
-func (c *Cluster) startFailure(node int) error {
-	port := c.options[node].Cluster.Port
-	if port > 0 && c.taken(port) {
-		return fmt.Errorf("%w: %d", errRoutePortTaken, port)
-	}
-	return fmt.Errorf("%w: %s", errStartFailed, c.logs[node].reason())
-}
-
-func (c *Cluster) taken(port int) bool {
-	listener, err := new(net.ListenConfig).Listen(c.tb.Context(), porttest.Network, loopbackAt(port))
-	if err != nil {
-		return true
-	}
-	return listener.Close() != nil
 }
 
 func (c *Cluster) run(node int) {
@@ -293,6 +230,15 @@ func (l *fatalLog) Fatalf(format string, v ...any) {
 	}
 	l.message = fmt.Sprintf(format, v...)
 	close(l.failed)
+}
+
+func (l *fatalLog) stopped() bool {
+	select {
+	case <-l.failed:
+		return true
+	default:
+		return false
+	}
 }
 
 func (l *fatalLog) reason() string {
