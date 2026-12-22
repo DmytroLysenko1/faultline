@@ -50,7 +50,7 @@ type ingestServer interface {
 	Stats() otlp.IngestStats
 }
 
-type AuthSource interface {
+type authSource interface {
 	Authenticator() (*ingestauth.Authenticator, error)
 	TokensGroup(ctx context.Context) slog.Attr
 }
@@ -123,7 +123,7 @@ type ports struct {
 type receiver struct {
 	config       Config
 	certificate  *tls.Certificate
-	auth         AuthSource
+	auth         authSource
 	openListener openListener
 	sup          rolestack.Supervisor
 	published    atomic.Pointer[published]
@@ -138,7 +138,7 @@ type published struct {
 	received ingestServer
 }
 
-func Layer(config *Config, auth AuthSource) (rolestack.Layer, error) {
+func Layer(config *Config, auth authSource) (rolestack.Layer, error) {
 	addresses := config.listen()
 	certificate, listenErr := otlp.ListenCertificate(addresses)
 	if err := errors.Join(listenErr, config.validate(addresses)); err != nil {

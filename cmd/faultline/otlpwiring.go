@@ -3,7 +3,6 @@ package main
 import (
 	"log/slog"
 
-	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
@@ -11,15 +10,14 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 )
 
-func otlpLayer(
+func otlpConfig(
 	cfg *Config,
 	limits ingestConfig,
 	opened func() *journal.Journal,
-	auth otlpunit.AuthSource,
 	roleClock timeSource,
 	logger *slog.Logger,
-) (rolestack.Layer, error) {
-	return otlpunit.Layer(&otlpunit.Config{
+) *otlpunit.Config {
+	return &otlpunit.Config{
 		Address:            cfg.OTLPAddr,
 		HTTPAddress:        cfg.OTLPHTTPAddr,
 		RequestsPerSecond:  limits.RequestsPerSecond,
@@ -32,7 +30,7 @@ func otlpLayer(
 		Journal:            journal.SpanSource(opened),
 		Clock:              roleClock,
 		Logger:             logger,
-	}, auth)
+	}
 }
 
 func otlpProbes(cfg *Config) []netaddr.Listener {

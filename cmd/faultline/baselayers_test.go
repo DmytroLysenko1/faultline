@@ -6,6 +6,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
@@ -73,7 +74,7 @@ func baseStack(t *testing.T, life *rolestack.Lifecycle, logs *logtest.Buffer) *r
 	return role
 }
 
-func apiLayer(address netaddr.ListenAddress, tracer apiunit.TracerSource, logger *slog.Logger) (rolestack.Layer, error) {
+func apiLayer(address netaddr.ListenAddress, tracer *selftraceunit.Unit, logger *slog.Logger) (rolestack.Layer, error) {
 	return apiunit.Layer(&apiunit.Config{
 		Address: address,
 		Tracer:  tracer,

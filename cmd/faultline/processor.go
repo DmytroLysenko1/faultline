@@ -13,6 +13,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
@@ -160,7 +161,7 @@ func processingStack(
 func graphAPILayer(
 	cfg *Config,
 	limits *graphConfig,
-	tracer apiunit.TracerSource,
+	tracer *selftraceunit.Unit,
 	graph *memgraph.Store,
 	ready func() bool,
 	otlpProbes []netaddr.Listener,

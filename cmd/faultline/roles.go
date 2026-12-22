@@ -15,6 +15,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlpunit"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 )
@@ -109,7 +110,7 @@ func ingesterStack(setup *ingesterSetup, life *rolestack.Lifecycle, logger *slog
 func probesLayer(
 	cfg *Config,
 	role *rolestack.Stack,
-	tracer apiunit.TracerSource,
+	tracer *selftraceunit.Unit,
 	logger *slog.Logger,
 ) (rolestack.Layer, error) {
 	return apiunit.Layer(&apiunit.Config{
@@ -148,7 +149,7 @@ func ingestLayers(
 ) ([]rolestack.Layer, error) {
 	publishing, journals, journalErr := journalLayer(conns, &setup.Journal, life, logger)
 	guard, taps := directoryLayer(conns, setup.Journal.Tenant, setup.NATS.APIPrefix, setup.Clock, life, logger)
-	receiver, receiverErr := otlpLayer(&setup.Config, setup.Ingest, journals.Opened, taps, setup.Clock, logger)
+	receiver, receiverErr := otlpunit.Layer(otlpConfig(&setup.Config, setup.Ingest, journals.Opened, setup.Clock, logger), taps)
 	return []rolestack.Layer{
 		guard,
 		publishing,

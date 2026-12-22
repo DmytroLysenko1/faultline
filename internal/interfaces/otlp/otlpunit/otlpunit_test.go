@@ -54,7 +54,7 @@ func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m)
 }
 
-func layerOf(tb testing.TB, config *Config, auth AuthSource) rolestack.Layer {
+func layerOf(tb testing.TB, config *Config, auth authSource) rolestack.Layer {
 	tb.Helper()
 	current, err := Layer(config, auth)
 	if err != nil {

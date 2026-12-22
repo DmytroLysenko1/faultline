@@ -47,7 +47,7 @@ type httpServer interface {
 
 type Routes func(tracer trace.TracerProvider) (http.Handler, error)
 
-type TracerSource interface {
+type tracerSource interface {
 	TracerProvider() trace.TracerProvider
 }
 
@@ -55,7 +55,7 @@ type Config struct {
 	Address        netaddr.ListenAddress
 	OTLPProbes     []netaddr.Listener
 	ResponseBudget int64
-	Tracer         TracerSource
+	Tracer         tracerSource
 	Logger         *slog.Logger
 }
 

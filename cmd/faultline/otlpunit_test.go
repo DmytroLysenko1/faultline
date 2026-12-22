@@ -9,6 +9,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal/natsjournaltest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensunit"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlpunit"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
@@ -38,10 +39,10 @@ func acceptingJournal(t *testing.T) openedJournal {
 
 func TestTheOTLPLayerRefusesToStartBeforeTheTokenDirectory(t *testing.T) {
 	logs := &logtest.Buffer{}
-	current := layerOf(t)(otlpLayer(&Config{
+	current := layerOf(t)(otlpunit.Layer(otlpConfig(&Config{
 		OTLPAddr:     porttest.LoopbackAddress(),
 		OTLPHTTPAddr: porttest.LoopbackAddress(),
-	}, testIngest(), acceptingJournal(t).Opened, &tokensunit.Guard{}, clock.System{}, logtest.Logger(logs)))
+	}, testIngest(), acceptingJournal(t).Opened, clock.System{}, logtest.Logger(logs)), &tokensunit.Guard{}))
 
 	running := rolestacktest.Run(t, logs, current)
 
