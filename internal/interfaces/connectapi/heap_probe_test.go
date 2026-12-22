@@ -9,15 +9,19 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
+	faultlinev1 "github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphmap"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
@@ -179,15 +183,27 @@ func TestWorstCaseHeapCoversOneGetGraphOnTheRealHandler(t *testing.T) {
 	}
 }
 
+func responseTree(t *testing.T, snapshot *topology.Snapshot) *faultlinev1.GetGraphResponse {
+	t.Helper()
+	mapped, err := graphmap.Graph(snapshot)
+	if err != nil {
+		t.Fatalf("Graph: %v", err)
+	}
+	return &faultlinev1.GetGraphResponse{
+		Graph: mapped,
+	}
+}
+
+func treeBytes(t *testing.T, snapshot *topology.Snapshot) uint64 {
+	t.Helper()
+	return telemetrytest.HeapGrowth(func() any {
+		return responseTree(t, snapshot)
+	})
+}
+
 func TestResponseTreeModelCoversTheWorstMapping(t *testing.T) {
 	snapshot := snapshotOf(randomServices())
-	grown := telemetrytest.HeapGrowth(func() any {
-		mapped, err := graphmap.Graph(snapshot)
-		if err != nil {
-			t.Fatalf("Graph: %v", err)
-		}
-		return mapped
-	})
+	grown := treeBytes(t, snapshot)
 	runtime.KeepAlive(snapshot)
 	if model := graphservice.ResponseTreeBytes(probeNodes, probeEdges); int64(grown) > model {
 		t.Errorf("the worst response tree took %d bytes, model %d", grown, model)
@@ -196,9 +212,19 @@ func TestResponseTreeModelCoversTheWorstMapping(t *testing.T) {
 
 const slowReaderWindow = time.Second
 
+func treeAndJSONBytes(t *testing.T, snapshot *topology.Snapshot) int64 {
+	t.Helper()
+	encoded, err := protojson.Marshal(responseTree(t, snapshot))
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	return int64(treeBytes(t, snapshot)) + int64(len(encoded))
+}
+
 func TestASlowReaderHoldsOnlyTheWrittenWeight(t *testing.T) {
 	snapshot := snapshotOf(randomServices())
 	written := graphservice.WrittenWeight(probeNodes, probeEdges)
+	treeAndJSON := treeAndJSONBytes(t, snapshot)
 	tests := []struct {
 		Name string
 		Args string
@@ -211,6 +237,7 @@ func TestASlowReaderHoldsOnlyTheWrittenWeight(t *testing.T) {
 		t.Run(tt.Name, func(t *testing.T) {
 			server := startGraphServer(t, &staticReader{Snapshot: snapshot}, defaultOptions())
 			before := heaptest.InUse()
+			defer debug.SetGCPercent(debug.SetGCPercent(-1))
 			response := openWithoutReading(t, server.URL, server.Client(), tt.Args)
 			sampler := telemetrytest.StartPeakSampler(t)
 			time.Sleep(slowReaderWindow)
@@ -222,8 +249,8 @@ func TestASlowReaderHoldsOnlyTheWrittenWeight(t *testing.T) {
 			if held > tt.Want {
 				t.Errorf("a slow reader held %d bytes, written weight %d", held, tt.Want)
 			}
-			if tree := graphservice.ResponseTreeBytes(probeNodes, probeEdges); held < tree {
-				t.Errorf("a slow reader held %d bytes, less than the response tree %d: the probe missed the write", held, tree)
+			if held < treeAndJSON {
+				t.Errorf("a slow reader held %d bytes, less than its tree and JSON %d: the probe missed memory", held, treeAndJSON)
 			}
 		})
 	}

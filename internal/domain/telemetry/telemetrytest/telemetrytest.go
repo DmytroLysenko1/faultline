@@ -205,7 +205,7 @@ func (s *PeakSampler) sample() {
 }
 
 func (s *PeakSampler) record() {
-	atomicmax.Raise(&s.peak, heaptest.InUse())
+	atomicmax.Raise(&s.peak, heaptest.InUseWithPools())
 }
 
 func (s *PeakSampler) halt() {

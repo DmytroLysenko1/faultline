@@ -7,6 +7,10 @@ import (
 
 func InUse() int64 {
 	runtime.GC()
+	return InUseWithPools()
+}
+
+func InUseWithPools() int64 {
 	runtime.GC()
 	var stats runtime.MemStats
 	runtime.ReadMemStats(&stats)
