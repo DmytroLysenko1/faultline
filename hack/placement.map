@@ -131,6 +131,7 @@ pkg/keypair layer=pkg concerns=rule
 pkg/membudget layer=pkg concerns=rule
 pkg/membudget/membudgettest layer=test concerns=harness
 pkg/netaddr layer=pkg concerns=rule
+pkg/recovery layer=pkg concerns=rule
 pkg/retry layer=pkg concerns=rule,timer
 pkg/size layer=pkg concerns=rule
 pkg/sketch layer=pkg concerns=rule

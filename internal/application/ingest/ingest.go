@@ -13,6 +13,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
+	"github.com/DmytroLysenko1/faultline/pkg/recovery"
 )
 
 var (
@@ -21,6 +22,7 @@ var (
 	ErrUnavailable   = errors.New("span journal unavailable")
 	ErrNotAttempted  = errors.New("span journal did not attempt the write")
 	ErrNoRecords     = errors.New("accept command counts spans but carries no records")
+	ErrBatchPanicked = errors.New("normalising the batch panicked")
 )
 
 const MaxReasons = 16
@@ -106,7 +108,10 @@ func (a *AcceptBatch) Execute(ctx context.Context, command AcceptCommand) (Accep
 	if command.Records == nil {
 		return AcceptResult{}, command.missingRecords()
 	}
-	valid, result := a.partition(command)
+	valid, result, err := a.partitionGuarded(command)
+	if err != nil {
+		return AcceptResult{}, err
+	}
 	if err := a.enqueue(ctx, valid); err != nil {
 		return AcceptResult{}, err
 	}
@@ -148,6 +153,36 @@ func (a *AcceptBatch) Stats() Stats {
 		RejectedSpans:       a.rejected.Load(),
 		OverloadedResponses: a.overloaded.Load(),
 		TooLargeResponses:   a.tooLarge.Load(),
+	}
+}
+
+type BatchPanicError struct {
+	Panic *recovery.PanicError
+}
+
+func (b *BatchPanicError) Error() string {
+	return ErrBatchPanicked.Error() + ": " + b.Panic.Error()
+}
+
+func (b *BatchPanicError) Unwrap() []error {
+	return []error{
+		ErrBatchPanicked,
+		b.Panic,
+	}
+}
+
+func (a *AcceptBatch) partitionGuarded(command AcceptCommand) (valid []span.Span, result AcceptResult, err error) {
+	defer asBatchPanic(&err)
+	defer recovery.Catch(&err)
+	valid, result = a.partition(command)
+	return valid, result, nil
+}
+
+func asBatchPanic(err *error) {
+	if caught, found := errors.AsType[*recovery.PanicError](*err); found {
+		*err = &BatchPanicError{
+			Panic: caught,
+		}
 	}
 }
 

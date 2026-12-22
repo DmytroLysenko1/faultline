@@ -517,6 +517,7 @@ pkg/ctxtime - 1.407
 pkg/fielderr - 1.415
 pkg/membudget - 1.408
 pkg/netaddr - 1.397
+pkg/recovery - 1.9
 pkg/retry - 1.404
 pkg/size - 1.411
 pkg/sketch - 12.032
