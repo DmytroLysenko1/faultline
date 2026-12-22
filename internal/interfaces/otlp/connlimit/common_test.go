@@ -23,6 +23,7 @@ const (
 	eventRefused  = "otlp.connections.refused"
 	newcomerName  = "newcomer"
 	refusedClass  = "refused"
+	unreleasedCap = "unreleased"
 	noEviction    = "none"
 )
 
@@ -191,6 +192,25 @@ func (f *fixture) mark(name string, id credential.ID) {
 	f.listener.Authenticated(accepted.RemoteAddr(), id)
 }
 
+func (f *fixture) release(names ...string) {
+	f.t.Helper()
+	for _, name := range names {
+		if err := f.accepted[name].Close(); err != nil {
+			f.t.Fatalf("the transport closes %s: %v", name, err)
+		}
+		delete(f.accepted, name)
+	}
+}
+
+func (f *fixture) releaseEvicted() {
+	f.t.Helper()
+	for name := range f.accepted {
+		if f.conns[name].closes > 0 {
+			f.release(name)
+		}
+	}
+}
+
 func (f *fixture) closedByTheListener() []string {
 	var closed []string
 	for name, raw := range f.conns {
@@ -221,6 +241,8 @@ func classOf(before, after connlimit.Stats) string {
 		return "over share"
 	case after.Refused > before.Refused:
 		return refusedClass
+	case after.RefusedUnreleased > before.RefusedUnreleased:
+		return unreleasedCap
 	}
 	return noEviction
 }

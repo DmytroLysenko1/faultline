@@ -48,6 +48,8 @@ func TestTheConnectionsGroupNamesEveryCounter(t *testing.T) {
 		EvictedLapsed:          4,
 		EvictedOverShare:       5,
 		Refused:                6,
+		RefusedUnreleased:      7,
+		Unreleased:             8,
 	}
 	want := map[string]any{
 		"open":                    int64(1),
@@ -56,6 +58,8 @@ func TestTheConnectionsGroupNamesEveryCounter(t *testing.T) {
 		"evicted_lapsed":          uint64(4),
 		"evicted_over_share":      uint64(5),
 		"refused":                 uint64(6),
+		"refused_unreleased":      uint64(7),
+		"unreleased":              int64(8),
 	}
 	difftest.Assert(t, "connections group", want, logtest.AttrValues(connectionsGroup(stats).Value.Group()))
 }
