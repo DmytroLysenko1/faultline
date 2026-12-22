@@ -6,7 +6,7 @@ if [ "$#" -ne 1 ]; then
 fi
 run_id=$1
 repo=${GH_REPO:?rerun-flaky: GH_REPO is not set}
-network_pattern="Couldn't connect to server|Failed to connect to github.com port 443|Could not resolve host: github.com"
+network_pattern="Couldn't connect to server|Failed to connect to github.com port 443|Could not resolve host: github.com|Failed to CreateArtifact: Unable to make request: ETIMEDOUT"
 failed_jobs=$(gh api "repos/$repo/actions/runs/$run_id/jobs?filter=latest&per_page=100" \
 	--jq '.jobs[] | select(.conclusion == "failure") | .id')
 if [ -z "$failed_jobs" ]; then
