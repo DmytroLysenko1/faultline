@@ -96,3 +96,10 @@ func (b *httpBody) discard() error {
 	}
 	return nil
 }
+
+func (b *httpBody) export() exportBody {
+	return exportBody{
+		read:  b.read,
+		abort: b.abort,
+	}
+}
