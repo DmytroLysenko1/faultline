@@ -429,7 +429,7 @@ func TestEveryTapOutcomeMovesTheMarkAsRuled(t *testing.T) {
 	}{
 		{
 			name: "an admitted token marks",
-			args: carrying(bearerPrefix + otlptest.Token),
+			args: carrying(otlptest.BearerScheme + otlptest.Token),
 			want: marked,
 		},
 		{
@@ -547,7 +547,7 @@ func TestAnUnauthenticatedRequestTakesNoSlotNoRateNoMark(t *testing.T) {
 	}
 	got := outcome{
 		Stats:        server.gate.Stats(),
-		FirstGranted: carrying(bearerPrefix+otlptest.Token).exportOn(t, clientWith(t, server.address)).Code(),
+		FirstGranted: carrying(otlptest.BearerScheme+otlptest.Token).exportOn(t, clientWith(t, server.address)).Code(),
 		Connections:  decidedOn(t, server.listener, 2),
 	}
 	if diff := cmp.Diff(want, got); diff != "" {

@@ -52,7 +52,7 @@ func Post(ctx context.Context, client *http.Client, url string, request ptraceot
 	if err != nil {
 		return 0, err
 	}
-	post.Header.Set(AuthorizationHeader, bearerScheme+Token)
+	post.Header.Set(AuthorizationHeader, BearerScheme+Token)
 	post.Header.Set("Content-Type", "application/x-protobuf")
 	response, err := client.Do(post)
 	if err != nil {

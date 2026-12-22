@@ -8,6 +8,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 )
 
 const (
@@ -15,7 +16,6 @@ const (
 	fieldSecond fielderr.Name = "second"
 	fieldThird  fielderr.Name = "third"
 
-	loopback = "127.0.0.1"
 	otlpPort = "4317"
 )
 
@@ -39,8 +39,8 @@ func TestDistinctRefusesListenersSharingAPort(t *testing.T) {
 		{
 			name: "equal addresses",
 			args: args{
-				first:  at(loopback, otlpPort),
-				second: at(loopback, otlpPort),
+				first:  at(porttest.LoopbackHost, otlpPort),
+				second: at(porttest.LoopbackHost, otlpPort),
 			},
 			want: []string{`second: "127.0.0.1:4317" shares port 4317 and must differ from first ("127.0.0.1:4317")`},
 		},
@@ -48,14 +48,14 @@ func TestDistinctRefusesListenersSharingAPort(t *testing.T) {
 			name: "the first is the ipv4 wildcard",
 			args: args{
 				first:  at("0.0.0.0", otlpPort),
-				second: at(loopback, otlpPort),
+				second: at(porttest.LoopbackHost, otlpPort),
 			},
 			want: []string{`second: "127.0.0.1:4317" shares port 4317 and must differ from first ("0.0.0.0:4317")`},
 		},
 		{
 			name: "the second is the ipv6 wildcard",
 			args: args{
-				first:  at(loopback, otlpPort),
+				first:  at(porttest.LoopbackHost, otlpPort),
 				second: at("::", otlpPort),
 			},
 			want: []string{`second: "[::]:4317" shares port 4317 and must differ from first ("127.0.0.1:4317")`},
@@ -63,7 +63,7 @@ func TestDistinctRefusesListenersSharingAPort(t *testing.T) {
 		{
 			name: "another spelling of the ipv6 wildcard",
 			args: args{
-				first:  at(loopback, otlpPort),
+				first:  at(porttest.LoopbackHost, otlpPort),
 				second: at("::0", otlpPort),
 			},
 			want: []string{`second: "[::0]:4317" shares port 4317 and must differ from first ("127.0.0.1:4317")`},
@@ -71,7 +71,7 @@ func TestDistinctRefusesListenersSharingAPort(t *testing.T) {
 		{
 			name: "the ipv4 wildcard mapped into ipv6",
 			args: args{
-				first:  at(loopback, otlpPort),
+				first:  at(porttest.LoopbackHost, otlpPort),
 				second: at("::ffff:0.0.0.0", otlpPort),
 			},
 			want: []string{`second: "[::ffff:0.0.0.0]:4317" shares port 4317 and must differ from first ("127.0.0.1:4317")`},
@@ -79,7 +79,7 @@ func TestDistinctRefusesListenersSharingAPort(t *testing.T) {
 		{
 			name: "a wildcard with a zone",
 			args: args{
-				first:  at(loopback, otlpPort),
+				first:  at(porttest.LoopbackHost, otlpPort),
 				second: at("::%lo0", otlpPort),
 			},
 			want: []string{`second: "[::%lo0]:4317" shares port 4317 and must differ from first ("127.0.0.1:4317")`},
@@ -87,7 +87,7 @@ func TestDistinctRefusesListenersSharingAPort(t *testing.T) {
 		{
 			name: "no host",
 			args: args{
-				first:  at(loopback, otlpPort),
+				first:  at(porttest.LoopbackHost, otlpPort),
 				second: at("", otlpPort),
 			},
 			want: []string{`second: ":4317" shares port 4317 and must differ from first ("127.0.0.1:4317")`},
@@ -95,7 +95,7 @@ func TestDistinctRefusesListenersSharingAPort(t *testing.T) {
 		{
 			name: "zero as a host is no literal",
 			args: args{
-				first:  at(loopback, otlpPort),
+				first:  at(porttest.LoopbackHost, otlpPort),
 				second: at("0", otlpPort),
 			},
 			want: []string{`second: "0:4317" shares port 4317 and must differ from first ("127.0.0.1:4317")`},
@@ -104,7 +104,7 @@ func TestDistinctRefusesListenersSharingAPort(t *testing.T) {
 			name: "a hexadecimal host is no literal",
 			args: args{
 				first:  at("0x0.0.0.0", otlpPort),
-				second: at(loopback, otlpPort),
+				second: at(porttest.LoopbackHost, otlpPort),
 			},
 			want: []string{`second: "127.0.0.1:4317" shares port 4317 and must differ from first ("0x0.0.0.0:4317")`},
 		},
@@ -120,7 +120,7 @@ func TestDistinctRefusesListenersSharingAPort(t *testing.T) {
 			name: "one address mapped into ipv6",
 			args: args{
 				first:  at("::ffff:127.0.0.1", otlpPort),
-				second: at(loopback, otlpPort),
+				second: at(porttest.LoopbackHost, otlpPort),
 			},
 			want: []string{`second: "127.0.0.1:4317" shares port 4317 and must differ from first ("[::ffff:127.0.0.1]:4317")`},
 		},
@@ -135,8 +135,8 @@ func TestDistinctRefusesListenersSharingAPort(t *testing.T) {
 		{
 			name: "one port with a leading zero",
 			args: args{
-				first:  at(loopback, otlpPort),
-				second: at(loopback, "04317"),
+				first:  at(porttest.LoopbackHost, otlpPort),
+				second: at(porttest.LoopbackHost, "04317"),
 			},
 			want: []string{`second: "127.0.0.1:04317" shares port 4317 and must differ from first ("127.0.0.1:4317")`},
 		},
@@ -150,21 +150,21 @@ func TestDistinctRefusesListenersSharingAPort(t *testing.T) {
 		{
 			name: "port zero is any free port",
 			args: args{
-				first:  at(loopback, "0"),
-				second: at(loopback, "0"),
+				first:  at(porttest.LoopbackHost, "0"),
+				second: at(porttest.LoopbackHost, "0"),
 			},
 		},
 		{
 			name: "two loopback literals",
 			args: args{
-				first:  at(loopback, otlpPort),
+				first:  at(porttest.LoopbackHost, otlpPort),
 				second: at("127.0.0.2", otlpPort),
 			},
 		},
 		{
 			name: "the loopbacks of two families",
 			args: args{
-				first:  at(loopback, otlpPort),
+				first:  at(porttest.LoopbackHost, otlpPort),
 				second: at("::1", otlpPort),
 			},
 		},
@@ -199,7 +199,7 @@ func TestDistinctRefusesListenersSharingAPort(t *testing.T) {
 func TestDistinctReportsEveryPairOnce(t *testing.T) {
 	err := netaddr.Distinct(netaddr.Listener{
 		Field:   fieldFirst,
-		Address: at(loopback, otlpPort),
+		Address: at(porttest.LoopbackHost, otlpPort),
 	}, netaddr.Listener{
 		Field:   fieldSecond,
 		Address: at("::1", otlpPort),
@@ -232,7 +232,7 @@ func TestSameComparesCanonicalLiterals(t *testing.T) {
 			name: "equal literals",
 			args: args{
 				endpoint: "127.0.0.1:4317",
-				listener: at(loopback, otlpPort),
+				listener: at(porttest.LoopbackHost, otlpPort),
 			},
 			want: true,
 		},
@@ -240,7 +240,7 @@ func TestSameComparesCanonicalLiterals(t *testing.T) {
 			name: "one address mapped into ipv6",
 			args: args{
 				endpoint: "[::ffff:127.0.0.1]:4317",
-				listener: at(loopback, otlpPort),
+				listener: at(porttest.LoopbackHost, otlpPort),
 			},
 			want: true,
 		},
@@ -256,7 +256,7 @@ func TestSameComparesCanonicalLiterals(t *testing.T) {
 			name: "one port with a leading zero",
 			args: args{
 				endpoint: "127.0.0.1:04317",
-				listener: at(loopback, otlpPort),
+				listener: at(porttest.LoopbackHost, otlpPort),
 			},
 			want: true,
 		},
@@ -287,7 +287,7 @@ func TestSameComparesCanonicalLiterals(t *testing.T) {
 			name: "a wildcard endpoint is no loopback listener",
 			args: args{
 				endpoint: "0.0.0.0:4317",
-				listener: at(loopback, otlpPort),
+				listener: at(porttest.LoopbackHost, otlpPort),
 			},
 		},
 		{
@@ -302,14 +302,14 @@ func TestSameComparesCanonicalLiterals(t *testing.T) {
 			name: "a host name against a literal",
 			args: args{
 				endpoint: "collector:4317",
-				listener: at(loopback, otlpPort),
+				listener: at(porttest.LoopbackHost, otlpPort),
 			},
 		},
 		{
 			name: "another port",
 			args: args{
 				endpoint: "127.0.0.1:4318",
-				listener: at(loopback, otlpPort),
+				listener: at(porttest.LoopbackHost, otlpPort),
 			},
 		},
 		{

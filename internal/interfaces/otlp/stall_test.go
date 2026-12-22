@@ -167,7 +167,7 @@ func requestHeaders(t *testing.T) []byte {
 		},
 		{
 			Name:  otlptest.AuthorizationHeader,
-			Value: bearerPrefix + otlptest.Token,
+			Value: otlptest.BearerScheme + otlptest.Token,
 		},
 	} {
 		if err := encoder.WriteField(field); err != nil {

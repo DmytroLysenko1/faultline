@@ -16,13 +16,12 @@ import (
 	faultlinev1 "github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/tracing"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 )
 
 const (
 	traceparentHeader = "traceparent"
-	remoteTraceID     = "4bf92f3577b34da6a3ce929d0e0e4736"
-	remoteParent      = "00-" + remoteTraceID + "-00f067aa0ba902b7-01"
 	tracerName        = "tracing_test"
 )
 
@@ -89,7 +88,7 @@ func spanOf(t *testing.T, recorder *tracetest.SpanRecorder) span {
 		Name:        ended[0].Name(),
 		Kind:        ended[0].SpanKind(),
 		HasParent:   ended[0].Parent().IsValid(),
-		RemoteTrace: ended[0].SpanContext().TraceID().String() == remoteTraceID,
+		RemoteTrace: ended[0].SpanContext().TraceID().String() == otlptest.TraceID,
 		Status:      ended[0].Status().Code,
 		Attributes:  attributes,
 	}
@@ -184,7 +183,7 @@ func TestInterceptorRecordsOneRootServerSpanPerCall(t *testing.T) {
 			recorder := tracetest.NewSpanRecorder()
 			client := serve(t, recorder, tt.Args)
 			request := connect.NewRequest(&faultlinev1.GetGraphRequest{})
-			request.Header().Set(traceparentHeader, remoteParent)
+			request.Header().Set(traceparentHeader, otlptest.Traceparent)
 			if _, err := client.GetGraph(t.Context(), request); err != nil && connect.CodeOf(err) == connect.CodeUnknown {
 				t.Fatalf("GetGraph transport failure: %v", err)
 			}

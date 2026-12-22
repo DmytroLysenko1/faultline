@@ -28,8 +28,8 @@ const (
 	drainPatience = time.Second
 	watchRounds   = 100
 	exposedHost   = "0.0.0.0"
-	grpcPortName  = "grpc"
-	httpPortName  = "http"
+	grpcPortName  = "grpc port"
+	httpPortName  = "http port"
 )
 
 type running struct {

@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	mappedServerName = "nats"
+	mappedServerName = "mapped-server"
 	mappedNode       = 1
 	subjectPrefix    = "CN="
 	clientVerified   = true
