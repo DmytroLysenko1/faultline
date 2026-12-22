@@ -10,22 +10,32 @@ import (
 	"testing/synctest"
 	"time"
 
+	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"go.uber.org/goleak"
 	"google.golang.org/grpc"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop/httpstoptest"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/signaltest"
 )
 
-const maxGrants = 1024
+const (
+	maxGrants         = 1024
+	memoryBufferBytes = 64 << 10
+)
 
 var (
 	errServe           = errors.New("serve failed on stop")
@@ -68,12 +78,18 @@ func stuckLayer(tb testing.TB, logs *logtest.Buffer, server servedIngest) rolest
 	unit := current.Unit.(*receiver)
 	unit.ingest = server
 	current.Listening = nil
+	served := make(chan struct{})
 	current.Unit = rolestacktest.Serving{
 		Unit: unit,
 		Serve: func(sup rolestack.Supervisor) {
 			unit.sup = sup
 			sup.Spawn(Component, func() error {
+				defer close(served)
 				return rolestack.WithoutSentinel(server.Serve(nil), grpc.ErrServerStopped)
+			})
+			sup.Spawn(componentFatal, func() error {
+				<-served
+				return nil
 			})
 		},
 	}
@@ -113,6 +129,147 @@ func TestTheOTLPLayerReturnsItsServersStopError(t *testing.T) {
 		if !strings.Contains(failed["error"].(string), errServe.Error()) {
 			t.Errorf("stop failure %v, want the server's own error", failed)
 		}
+	})
+}
+
+type blockingJournal struct {
+	release chan struct{}
+	outcome func() error
+}
+
+func (j *blockingJournal) Append(context.Context, []span.Span) error {
+	<-j.release
+	return j.outcome()
+}
+
+type exportingStack struct {
+	journal  *blockingJournal
+	logs     *logtest.Buffer
+	notify   *signaltest.Notify
+	exported chan error
+	code     <-chan rolestack.ExitCode
+}
+
+func holdOneExport(t *testing.T, outcome func() error) *exportingStack {
+	t.Helper()
+	held := &exportingStack{
+		journal: &blockingJournal{
+			release: make(chan struct{}),
+			outcome: outcome,
+		},
+		logs:     &logtest.Buffer{},
+		notify:   signaltest.NewNotify(),
+		exported: make(chan error, 1),
+	}
+	listener := otlptest.ListenInMemory(memoryBufferBytes)
+	held.code = rolestacktest.Launch(t, &rolestack.Stack{
+		Layers: []rolestack.Layer{held.layerOn(t, listener)},
+	}, held.notify.Context, held.logs)
+	client := ptraceotlp.NewGRPCClient(otlptest.Dial(t, "bufconn", grpc.WithContextDialer(
+		func(ctx context.Context, _ string) (net.Conn, error) {
+			return listener.DialContext(ctx)
+		},
+	)))
+	go func() {
+		_, err := client.Export(t.Context(), oneSpanRequest())
+		held.exported <- err
+	}()
+	synctest.Wait()
+	return held
+}
+
+func (e *exportingStack) layerOn(t *testing.T, listener net.Listener) rolestack.Layer {
+	t.Helper()
+	config := servingConfig(unservedAddress(), maxConnections, e.logs)
+	config.Journal = func() ingest.SpanJournal {
+		return e.journal
+	}
+	current := layerOf(t, config, tokensSource{
+		AuthSource: otlptest.AdmittingSource(t),
+	})
+	current.Unit.(*receiver).openListener = func(context.Context, string, string) (net.Listener, error) {
+		return listener, nil
+	}
+	return current
+}
+
+func (e *exportingStack) failedStop(t *testing.T) map[string]any {
+	t.Helper()
+	failed := e.logs.All(t, rolestack.EventStopFailed)
+	difftest.Assert(t, "stop failures", []map[string]any{
+		{
+			"level":  logtest.LevelError,
+			"layers": []any{layerName},
+		},
+	}, logtest.Picked(failed, "level", "layers"))
+	return failed[0]
+}
+
+func panicking() error {
+	panic("the journal broke")
+}
+
+func TestAnExecutePanicFailsTheOTLPStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		held := holdOneExport(t, panicking)
+		held.notify.Send()
+		synctest.Wait()
+
+		close(held.journal.release)
+
+		rolestacktest.AssertCode(t, <-held.code, rolestack.ExitFailure, held.logs)
+		if err := <-held.exported; err == nil {
+			t.Error("the export whose journal panicked was accepted")
+		}
+		logtest.AssertNoLine(t, held.logs, rolestack.EventComponentExit)
+		difftest.Assert(t, "stop error", layerName+": "+otlp.ErrExecutePanicked.Error(), held.failedStop(t)["error"])
+	})
+}
+
+func TestAnExecutePanicWhileServingEndsTheRole(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		held := holdOneExport(t, panicking)
+
+		close(held.journal.release)
+
+		rolestacktest.AssertCode(t, <-held.code, rolestack.ExitFailure, held.logs)
+		if err := <-held.exported; err == nil {
+			t.Error("the export whose journal panicked was accepted")
+		}
+		difftest.Assert(t, "component exits", []map[string]any{
+			{
+				"level":     logtest.LevelError,
+				"component": componentFatal,
+			},
+		}, logtest.Picked(held.logs.All(t, rolestack.EventComponentExit), "level", "component"))
+	})
+}
+
+func TestAHandlerIgnoringItsContextFailsTheOTLPStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		held := holdOneExport(t, func() error {
+			return nil
+		})
+		held.notify.Send()
+
+		rolestacktest.AssertCode(t, <-held.code, rolestack.ExitFailure, held.logs)
+		close(held.journal.release)
+
+		if err := <-held.exported; err == nil {
+			t.Error("the export of an abandoned stop was accepted")
+		}
+		difftest.Assert(t, "failed layers", []map[string]any{
+			{
+				"level": logtest.LevelWarn,
+				"layer": layerName,
+			},
+		}, logtest.Picked(held.logs.All(t, rolestack.EventLayerStopFailed), "level", "layer"))
+		failed := held.failedStop(t)["error"].(string)
+		difftest.Assert(t, "abandoned step, outliving watch, hard stop", []bool{true, true, false}, []bool{
+			strings.Contains(failed, ctxtime.ErrStepAbandoned.Error()),
+			strings.Contains(failed, componentFatal+": "),
+			strings.Contains(held.logs.String(), httpstop.ErrHardStillRunning.Error()),
+		})
 	})
 }
 

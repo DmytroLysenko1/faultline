@@ -26,7 +26,10 @@ type timeSource interface {
 	Now() time.Time
 }
 
-const Component = "otlp"
+const (
+	Component      = "otlp"
+	componentFatal = "otlp-fatal"
+)
 
 const (
 	layerName      = "otlp"
@@ -113,7 +116,7 @@ func Layer(config *Config, auth AuthSource) (rolestack.Layer, error) {
 		Name:        layerName,
 		Unit:        unit,
 		StatsGroups: unit.statsGroups,
-		Components:  []string{Component},
+		Components:  []string{Component, componentFatal},
 		StopBudget:  httpstop.StopBudget(otlp.StopGrace),
 		Contributions: func() []membudget.Contribution {
 			return contributions
@@ -230,6 +233,7 @@ func (u *receiver) serve(
 	received := otlp.NewIngest(ctx, accept, guards, options)
 	u.ingest = received
 	u.sup.Spawn(Component, received.ServeGRPC)
+	u.sup.Spawn(componentFatal, received.WatchFatal)
 }
 
 func (u *receiver) guards(
@@ -261,7 +265,7 @@ func (u *receiver) Stop(ctx context.Context) error {
 			Grace: otlp.StopGrace,
 		},
 		Supervisor: u.sup,
-		Component:  Component,
+		Component:  componentFatal,
 		Layer:      layerName,
 		Logger:     u.config.Logger,
 	})

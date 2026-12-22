@@ -51,22 +51,10 @@ func startTLSLayer(t *testing.T, connections int) tlsServing {
 
 func dialTLS(t *testing.T, address string, pool *x509.CertPool) *grpc.ClientConn {
 	t.Helper()
-	conn, err := grpc.NewClient("passthrough:///"+address,
-		grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
-			RootCAs:    pool,
-			MinVersion: tls.VersionTLS13,
-		})),
-		otlptest.WithTestToken(),
-	)
-	if err != nil {
-		t.Fatalf("NewClient: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := conn.Close(); err != nil {
-			t.Errorf("close client: %v", err)
-		}
-	})
-	return conn
+	return otlptest.Dial(t, address, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
+		RootCAs:    pool,
+		MinVersion: tls.VersionTLS13,
+	})))
 }
 
 func exportedOver(t *testing.T, conn *grpc.ClientConn) bool {

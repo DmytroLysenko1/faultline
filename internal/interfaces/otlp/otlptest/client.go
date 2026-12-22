@@ -21,12 +21,12 @@ const (
 	prefaceBytes   = 1
 )
 
-func Dial(tb testing.TB, address string) *grpc.ClientConn {
+func Dial(tb testing.TB, address string, settings ...grpc.DialOption) *grpc.ClientConn {
 	tb.Helper()
-	conn, err := grpc.NewClient("passthrough:///"+address,
+	conn, err := grpc.NewClient("passthrough:///"+address, append([]grpc.DialOption{
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		WithTestToken(),
-	)
+	}, settings...)...)
 	if err != nil {
 		tb.Fatalf("NewClient: %v", err)
 	}
