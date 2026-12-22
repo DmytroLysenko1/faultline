@@ -15,6 +15,8 @@ import (
 )
 
 const (
+	TraceID         = "4bf92f3577b34da6a3ce929d0e0e4736"
+	Traceparent     = "00-" + TraceID + "-00f067aa0ba902b7-01"
 	MaxRequestBytes = 4 << 20
 	requestSlack    = 64 << 10
 	maxDumpLine     = 64 << 20

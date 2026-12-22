@@ -739,7 +739,7 @@ func exportThenOverDrain(t *testing.T) []rawRequest {
 func notFoundThenExport(t *testing.T) []rawRequest {
 	t.Helper()
 	notFound := exportOf(t)
-	notFound.target = "/v1/logs"
+	offTheRoute(&notFound)
 	notFound.body = nil
 	return []rawRequest{notFound, exportOf(t)}
 }
@@ -2155,4 +2155,71 @@ func TestTheUnreleasedCapRefusesWhileBusyVictimsHold(t *testing.T) {
 			t.Errorf("a full port whose evicted requests still run (-want +got):\n%s", diff)
 		}
 	})
+}
+
+func unchanged(*rawRequest) {}
+
+func withoutHeaders(request *rawRequest) {
+	request.headers = nil
+}
+
+func offTheRoute(request *rawRequest) {
+	request.target = "/v1/logs"
+}
+
+func tracedExport(t *testing.T, adjust func(*rawRequest)) rawRequest {
+	t.Helper()
+	request := exportOf(t)
+	request.body = spansOf(t, 2)
+	adjust(&request)
+	request.headers = append(request.headers, "traceparent: "+otlptest.Traceparent)
+	return request
+}
+
+func TestHTTPEventsCarryTheCallerTraceID(t *testing.T) {
+	tests := []struct {
+		name    string
+		prepare func(t *testing.T, fixture serverFixture) serverFixture
+		adjust  func(*rawRequest)
+		event   string
+	}{
+		{
+			name:    "rejected spans",
+			prepare: keepFixture,
+			adjust:  unchanged,
+			event:   otlptest.ExportRejectedEvent,
+		},
+		{
+			name:    "a refused token",
+			prepare: keepFixture,
+			adjust:  withoutHeaders,
+			event:   otlptest.AuthRejectedEvent,
+		},
+		{
+			name:    "a refused path",
+			prepare: keepFixture,
+			adjust:  offTheRoute,
+			event:   "otlp.http.refused",
+		},
+		{
+			name:    "a panic outside the handler",
+			prepare: muxPanicking,
+			adjust:  unchanged,
+			event:   "otlp.panic",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fixture := tt.prepare(t, serverOf(t, newRunFixture(t, acceptFunc(rejectingAllButOne))))
+				client := fixture.servePipes(t).dial(t)
+				client.send(tracedExport(t, tt.adjust))
+				client.answers(1)
+				got := logtest.Values(fixture.logs.All(t, tt.event), "trace_id")
+				if diff := cmp.Diff([]any{otlptest.TraceID}, got); diff != "" {
+					t.Errorf("trace_id of %s (-want +got):\n%s", tt.event, diff)
+				}
+			})
+		})
+	}
 }

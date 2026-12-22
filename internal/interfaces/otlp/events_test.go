@@ -17,10 +17,8 @@ import (
 )
 
 const (
-	validTraceID     = "4bf92f3577b34da6a3ce929d0e0e4736"
-	validTraceparent = "00-" + validTraceID + "-00f067aa0ba902b7-01"
-	rejectedSpans    = 3
-	overloadRounds   = 6
+	rejectedSpans  = 3
+	overloadRounds = 6
 )
 
 func withTraceparent(ctx context.Context, header string) context.Context {
@@ -45,7 +43,7 @@ func exportOK(t *testing.T, h harness, ctx context.Context) {
 
 func TestRejectedSpansAreLoggedWithTheCallerTraceID(t *testing.T) {
 	h := start(t, rejecting(rejectedSpans))
-	exportOK(t, h, withTraceparent(t.Context(), validTraceparent))
+	exportOK(t, h, withTraceparent(t.Context(), otlptest.Traceparent))
 	want := []map[string]any{
 		{
 			"level":               "WARN",
@@ -54,7 +52,7 @@ func TestRejectedSpansAreLoggedWithTheCallerTraceID(t *testing.T) {
 			"reason":              "invalid span: trace_id: zero",
 			"suppressed_requests": float64(0),
 			"suppressed_spans":    float64(0),
-			"trace_id":            validTraceID,
+			"trace_id":            otlptest.TraceID,
 		},
 	}
 	got := h.Logs.All(t, otlptest.ExportRejectedEvent)
@@ -112,13 +110,13 @@ func exportUnavailable(t *testing.T, h harness) {
 
 func TestInvalidTraceparentAddsNoTraceID(t *testing.T) {
 	for _, header := range []string{
-		"01-" + validTraceID + "-00f067aa0ba902b7-01",
+		"01-" + otlptest.TraceID + "-00f067aa0ba902b7-01",
 		"00-4BF92F3577B34DA6A3CE929D0E0E4736-00f067aa0ba902b7-01",
 		"00-00000000000000000000000000000000-00f067aa0ba902b7-01",
-		"00-" + validTraceID + "-0000000000000000-01",
-		"00-" + validTraceID + "-00f067aa0ba902b7-1",
-		"00-" + validTraceID + "-00f067aa0ba902b7-01-extra",
-		"00-" + validTraceID + "-00f067aa0ba902b7-0g",
+		"00-" + otlptest.TraceID + "-0000000000000000-01",
+		"00-" + otlptest.TraceID + "-00f067aa0ba902b7-1",
+		"00-" + otlptest.TraceID + "-00f067aa0ba902b7-01-extra",
+		"00-" + otlptest.TraceID + "-00f067aa0ba902b7-0g",
 	} {
 		t.Run(fmt.Sprintf("%q", header), func(t *testing.T) {
 			h := start(t, rejecting(1))

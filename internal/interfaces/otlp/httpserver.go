@@ -130,7 +130,7 @@ func guardConnection(next http.Handler, shared *events, connections *connlimit.L
 }
 
 func (g connectionGuard) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
-	ctx := request.Context()
+	ctx := withTraceparentOf(request.Context(), request.Header)
 	visit := g.connections.Serving(remoteOf(ctx))
 	defer visit.Served()
 	if budget, found := budgetOf(ctx); found {

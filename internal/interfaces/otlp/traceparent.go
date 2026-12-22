@@ -2,6 +2,7 @@ package otlp
 
 import (
 	"context"
+	"net/http"
 	"strings"
 
 	"google.golang.org/grpc/metadata"
@@ -18,6 +19,16 @@ const (
 	lowerHexDigits       = "0123456789abcdef"
 	zeroDigit            = "0"
 )
+
+func withTraceparentOf(ctx context.Context, header http.Header) context.Context {
+	values := header.Values(traceparentHeader)
+	if len(values) == 0 {
+		return ctx
+	}
+	return metadata.NewIncomingContext(ctx, metadata.MD{
+		traceparentHeader: values,
+	})
+}
 
 func traceIDFrom(ctx context.Context) (string, bool) {
 	headers := metadata.ValueFromIncomingContext(ctx, traceparentHeader)
