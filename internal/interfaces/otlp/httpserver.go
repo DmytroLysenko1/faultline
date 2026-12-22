@@ -17,28 +17,35 @@ import (
 
 const (
 	netHTTPHeaderSlackBytes = 4 << 10
-	headerBudgetBytes       = MaxHeaderListBytes + netHTTPHeaderSlackBytes - 1
+	readBudgetBytes         = MaxHeaderListBytes + netHTTPHeaderSlackBytes - 1
 	liftedBudgetBytes       = math.MaxInt64
 	maxHeaderValues         = 500
 	readOperation           = "read"
 )
 
-var errHeaderBudgetSpent = errors.New("request header budget of the connection is spent")
+var errReadBudgetSpent = errors.New("read budget of the connection is spent")
 
 type connKey struct{}
 
 type budgetConn struct {
 	net.Conn
-	left atomic.Int64
-	cut  atomic.Bool
+	liftedBytes int64
+	lifted      atomic.Bool
+	left        atomic.Int64
+	cut         atomic.Bool
 }
 
-func newBudgetConn(conn net.Conn) *budgetConn {
+func newBudgetConn(conn net.Conn, liftedBytes int64) *budgetConn {
 	budget := &budgetConn{
-		Conn: conn,
+		Conn:        conn,
+		liftedBytes: liftedBytes,
 	}
 	budget.arm()
 	return budget
+}
+
+func readUnwrapped(conn net.Conn, p []byte) (int, error) {
+	return conn.Read(p) //nolint:wrapcheck // net/http compares the read error with io.EOF, a wrapped one breaks it
 }
 
 func (b *budgetConn) Read(p []byte) (int, error) {
@@ -49,24 +56,51 @@ func (b *budgetConn) Read(p []byte) (int, error) {
 			Net:    b.LocalAddr().Network(),
 			Source: b.LocalAddr(),
 			Addr:   b.RemoteAddr(),
-			Err:    errHeaderBudgetSpent,
+			Err:    errReadBudgetSpent,
 		}
 	}
-	n, err := b.Conn.Read(p[:min(int64(len(p)), left)])
+	n, err := readUnwrapped(b.Conn, p[:min(int64(len(p)), left)])
 	b.left.Add(-int64(n))
-	return n, err //nolint:wrapcheck // net/http compares the read error with io.EOF and net.Error, a wrapped error breaks both
+	return n, err
 }
 
 func (b *budgetConn) lift() {
-	b.left.Store(liftedBudgetBytes)
+	b.lifted.Store(true)
+	b.renew()
+}
+
+func (b *budgetConn) renew() {
+	if b.lifted.Load() {
+		b.left.Store(b.liftedBytes)
+	}
 }
 
 func (b *budgetConn) arm() {
-	b.left.Store(headerBudgetBytes)
+	b.lifted.Store(false)
+	b.left.Store(readBudgetBytes)
+}
+
+type securedConn struct {
+	*tls.Conn
+	budget *budgetConn
+}
+
+func newSecuredConn(conn net.Conn, config *tls.Config) *securedConn {
+	budget := newBudgetConn(conn, readBudgetBytes)
+	return &securedConn{
+		Conn:   tls.Server(budget, config),
+		budget: budget,
+	}
+}
+
+func (s *securedConn) Read(p []byte) (int, error) {
+	s.budget.renew()
+	return readUnwrapped(s.Conn, p)
 }
 
 type budgetListener struct {
 	net.Listener
+	security *tls.Config
 }
 
 func (l budgetListener) Accept() (net.Conn, error) {
@@ -74,7 +108,10 @@ func (l budgetListener) Accept() (net.Conn, error) {
 	if err != nil {
 		return nil, err //nolint:wrapcheck // http.Server retries an accept error only when it asserts to net.Error
 	}
-	return newBudgetConn(conn), nil
+	if l.security != nil {
+		return newSecuredConn(conn, l.security), nil
+	}
+	return newBudgetConn(conn, liftedBudgetBytes), nil
 }
 
 func connContext(ctx context.Context, conn net.Conn) context.Context {
@@ -85,15 +122,13 @@ func connContext(ctx context.Context, conn net.Conn) context.Context {
 }
 
 func budgetOf(ctx context.Context) (*budgetConn, bool) {
-	conn, stored := ctx.Value(connKey{}).(net.Conn)
-	if !stored {
-		return nil, false
+	switch conn := ctx.Value(connKey{}).(type) {
+	case *budgetConn:
+		return conn, true
+	case *securedConn:
+		return conn.budget, true
 	}
-	if secured, isTLS := conn.(*tls.Conn); isTLS {
-		conn = secured.NetConn()
-	}
-	budget, found := conn.(*budgetConn)
-	return budget, found
+	return nil, false
 }
 
 func readingCut(ctx context.Context) bool {
@@ -215,9 +250,7 @@ func httpTransportSecurity(certificate *tls.Certificate) *tls.Config {
 func serveHTTP(server *http.Server, listener net.Listener) error {
 	budgeted := budgetListener{
 		Listener: listener,
-	}
-	if server.TLSConfig != nil {
-		return fmt.Errorf("serve otlp http over tls: %w", server.ServeTLS(budgeted, "", ""))
+		security: server.TLSConfig,
 	}
 	return fmt.Errorf("serve otlp http: %w", server.Serve(budgeted))
 }

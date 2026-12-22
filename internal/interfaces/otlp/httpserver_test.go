@@ -27,6 +27,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/tlstest"
@@ -57,6 +58,8 @@ const (
 	refusedPerKind       = 10
 	serverFailedEvent    = "otlp.http.server.failed"
 	garbageHandshakes    = 500
+	plainRequest         = "GET / HTTP/1.1\r\nHost: otlp\r\n\r\n"
+	plainHTTPRefusal     = "HTTP/1.0 400 Bad Request\r\n\r\nClient sent an HTTP request to an HTTPS server.\n"
 	garbageHandshake     = "not a TLS client hello\r\n\r\n"
 	acceptFailurePrefix  = "http: Accept error"
 	pipelinedFlood       = 64
@@ -67,6 +70,14 @@ const (
 	brokenHeader         = "header without a colon"
 	longestPublish       = 3 * time.Second
 	justInTime           = time.Millisecond
+	bodyWrittenAhead     = 1
+	stalledBodyBytes     = 1000
+	fittingMessageBytes  = 16_000
+	fillingMessageBytes  = 20_000
+	tinyRecordBytes      = 100
+	slowRecordBytes      = 4 << 10
+	slowRecordPause      = 10 * time.Millisecond
+	largestMessageBytes  = 256 << 10
 	acceptFailure        = acceptFailurePrefix + ": accept tcp: too many open files; retrying in 5ms"
 )
 
@@ -1261,6 +1272,104 @@ func TestHTTPServerErrorsAreThrottledButAcceptErrorsStayVisible(t *testing.T) {
 	}
 }
 
+type failedHandshakeOutcome struct {
+	ClosedAfter time.Duration
+	Taken       int
+	Answer      string
+	Logged      int
+}
+
+type failedHandshakeCase struct {
+	name   string
+	stream []byte
+	want   failedHandshakeOutcome
+}
+
+func failedHandshakeCases() []failedHandshakeCase {
+	plain := []byte(plainRequest)
+	garbage := []byte(garbageHandshake)
+	started := unfinishedClientHello(fittingMessageBytes)
+	return []failedHandshakeCase{
+		{
+			name: "nothing sent",
+			want: failedHandshakeOutcome{
+				ClosedAfter: ConnectionTimeout,
+				Logged:      1,
+			},
+		},
+		{
+			name:   "a client hello that never ends",
+			stream: started,
+			want: failedHandshakeOutcome{
+				ClosedAfter: ConnectionTimeout,
+				Taken:       len(started),
+				Logged:      1,
+			},
+		},
+		{
+			name:   "a client hello over the read budget",
+			stream: unfinishedClientHello(maxClientHelloBytes),
+			want: failedHandshakeOutcome{
+				Taken:  readBudgetBytes,
+				Logged: 1,
+			},
+		},
+		{
+			name:   "garbage",
+			stream: garbage,
+			want: failedHandshakeOutcome{
+				Taken:  len(garbage),
+				Logged: 1,
+			},
+		},
+		{
+			name:   "plain HTTP",
+			stream: plain,
+			want: failedHandshakeOutcome{
+				Taken:  len(plain),
+				Answer: plainHTTPRefusal,
+				Logged: 1,
+			},
+		},
+	}
+}
+
+func failHandshake(t *testing.T, port httpPort, stream []byte) failedHandshakeOutcome {
+	t.Helper()
+	client := newRawClient(t, port.inner.connect())
+	started := time.Now()
+	var taken int
+	client.writers.Go(func() {
+		taken, _ = client.conn.Write(stream)
+	})
+	answered, err := io.ReadAll(client.conn)
+	if err != nil {
+		t.Errorf("read until the server closes: %v", err)
+	}
+	closedAfter := time.Since(started)
+	client.writers.Wait()
+	synctest.Wait()
+	return failedHandshakeOutcome{
+		ClosedAfter: closedAfter,
+		Taken:       taken,
+		Answer:      string(answered),
+		Logged:      serverErrorLinesOf(t, port.fixture.logs).Handshakes,
+	}
+}
+
+func TestAFailedHandshakeEndsTheConnection(t *testing.T) {
+	for _, test := range failedHandshakeCases() {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				port := serveHTTPPort(t, portFor(1, acceptingAll), true)
+				if diff := cmp.Diff(test.want, failHandshake(t, port, test.stream)); diff != "" {
+					t.Errorf("failed handshake (-want +got):\n%s", diff)
+				}
+			})
+		})
+	}
+}
+
 type loopbackServer struct {
 	serverFixture
 	address  string
@@ -1747,6 +1856,269 @@ func TestTheHeaderBudgetHoldsForPipelinedConnections(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("pipelined statuses (-want +got):\n%s", diff)
+	}
+}
+
+func stalledExport(t *testing.T) []byte {
+	t.Helper()
+	request := exportOf(t)
+	request.body = make([]byte, bodyWrittenAhead)
+	request.declared = stalledBodyBytes
+	return request.encoded()
+}
+
+type unfinishedMessageOutcome struct {
+	InFlight   int
+	Open       int
+	OverBudget int64
+}
+
+type unfinishedStream func(t *testing.T, records *recordConn) error
+
+type unfinishedMessageCase struct {
+	name   string
+	stream unfinishedStream
+	want   func(connections int) unfinishedMessageOutcome
+}
+
+func messageOf(size int) unfinishedStream {
+	return func(_ *testing.T, records *recordConn) error {
+		return records.writeUnfinishedCertificate(size)
+	}
+}
+
+func messageInsideAnExport(size int) unfinishedStream {
+	return messageAfter(stalledExport, size)
+}
+
+func messageAfter(request func(*testing.T) []byte, size int) unfinishedStream {
+	return func(t *testing.T, records *recordConn) error {
+		t.Helper()
+		if _, err := records.Write(request(t)); err != nil {
+			return err
+		}
+		return records.writeUnfinishedCertificate(size)
+	}
+}
+
+func wholeExport(t *testing.T) []byte {
+	t.Helper()
+	return exportOf(t).encoded()
+}
+
+func connectionsLeft(open, inFlight int) func(int) unfinishedMessageOutcome {
+	return func(connections int) unfinishedMessageOutcome {
+		return unfinishedMessageOutcome{
+			InFlight: inFlight * connections,
+			Open:     open * connections,
+		}
+	}
+}
+
+func unfinishedMessageCases() []unfinishedMessageCase {
+	return []unfinishedMessageCase{
+		{
+			name:   "that fits, before a request",
+			stream: messageOf(fittingMessageBytes),
+			want:   connectionsLeft(1, 0),
+		},
+		{
+			name:   "of 256 KiB, before a request",
+			stream: messageOf(largestMessageBytes),
+			want:   connectionsLeft(0, 0),
+		},
+		{
+			name:   "that fits, inside a request",
+			stream: messageInsideAnExport(fittingMessageBytes),
+			want:   connectionsLeft(1, 1),
+		},
+		{
+			name:   "that fills the budget, inside a request",
+			stream: messageInsideAnExport(fillingMessageBytes),
+			want:   connectionsLeft(1, 1),
+		},
+		{
+			name:   "of 256 KiB, inside a request",
+			stream: messageInsideAnExport(largestMessageBytes),
+			want:   connectionsLeft(0, 0),
+		},
+	}
+}
+
+func drainAnswers(t *testing.T, client net.Conn) {
+	t.Helper()
+	if _, err := io.Copy(io.Discard, client); err != nil && !closedByThePeer(err) {
+		t.Errorf("read what the server answers: %v", err)
+	}
+}
+
+type legalTraffic struct {
+	name string
+	send func(records *recordConn, stream []byte) error
+}
+
+func inRecordsOf(size int, pause time.Duration) func(*recordConn, []byte) error {
+	return func(records *recordConn, stream []byte) error {
+		for part := range slices.Chunk(stream, size) {
+			if _, err := records.Write(part); err != nil {
+				return err
+			}
+			synctest.Sleep(pause)
+		}
+		return nil
+	}
+}
+
+func withKeyUpdates(records *recordConn, stream []byte) error {
+	for part := range slices.Chunk(stream, maxRecordPayloadBytes) {
+		sealed := append(records.sealKeyUpdate(), records.seal(dataRecord, part)...)
+		if _, err := records.NetConn().Write(sealed); err != nil {
+			return fmt.Errorf("write after a key update: %w", err)
+		}
+	}
+	return nil
+}
+
+func legalTraffics() []legalTraffic {
+	return []legalTraffic{
+		{
+			name: "in records of 100 bytes",
+			send: inRecordsOf(tinyRecordBytes, 0),
+		},
+		{
+			name: "from a client that takes ten seconds",
+			send: inRecordsOf(slowRecordBytes, slowRecordPause),
+		},
+		{
+			name: "with a key update before every record",
+			send: withKeyUpdates,
+		},
+	}
+}
+
+func largestExports(t *testing.T) map[string]rawRequest {
+	t.Helper()
+	request := exportOf(t)
+	request.body = requestOfExactlyTheLimit(t)
+	chunked := request
+	chunked.chunked = true
+	return map[string]rawRequest{
+		"declared": request,
+		"chunked":  chunked,
+	}
+}
+
+func TestTheLargestExportPassesOverTLSTwice(t *testing.T) {
+	for framing, request := range largestExports(t) {
+		for _, traffic := range legalTraffics() {
+			t.Run(framing+" "+traffic.name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					port := serveHTTPPort(t, portFor(1, acceptingAll), true)
+					records := dialRecords(t, port.inner.connect(), port.trusting)
+					client := newRawClient(t, records)
+					client.writers.Go(func() {
+						for range 2 {
+							if err := traffic.send(records, request.encoded()); err != nil {
+								t.Errorf("send the export: %v", err)
+							}
+						}
+					})
+					if diff := cmp.Diff([]int{http.StatusOK, http.StatusOK}, client.statuses(2)); diff != "" {
+						t.Errorf("two exports of 4 MiB on one connection (-want +got):\n%s", diff)
+					}
+				})
+			})
+		}
+	}
+}
+
+func leaveUnfinished(t *testing.T, port httpPort, stream unfinishedStream) {
+	t.Helper()
+	conn := port.inner.connect()
+	records := dialRecords(t, conn, port.trusting)
+	client := newRawClient(t, conn)
+	client.writers.Go(func() {
+		drainAnswers(t, conn)
+	})
+	client.writers.Go(func() {
+		if err := stream(t, records); err != nil && !closedByThePeer(err) {
+			t.Errorf("leave a message unfinished: %v", err)
+		}
+	})
+	synctest.Wait()
+}
+
+func fillTwice(t *testing.T, port httpPort, connections int, leave func()) unfinishedMessageOutcome {
+	t.Helper()
+	before := heaptest.InUse()
+	for range 2 * connections {
+		leave()
+	}
+	grown := heaptest.InUse() - before
+	budget := HTTPConnectionsHeapBytes(connections)
+	t.Logf("%d bytes of heap per connection, budget %d", grown/int64(connections), budget/int64(connections))
+	return unfinishedMessageOutcome{
+		InFlight:   port.fixture.handlersInFlight(),
+		Open:       port.listener.Stats().Open,
+		OverBudget: max(0, grown-budget),
+	}
+}
+
+func TestAnUnfinishedHandshakeMessageStaysWithinTheConnectionsBudget(t *testing.T) {
+	for _, test := range unfinishedMessageCases() {
+		for _, connections := range []int{DefaultAllMaxConnections, DefaultMaxConnections} {
+			t.Run(fmt.Sprintf("%s, %d connections", test.name, connections), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					port := serveHTTPPort(t, portFor(connections, acceptingAll), true)
+					got := fillTwice(t, port, connections, func() {
+						leaveUnfinished(t, port, test.stream)
+					})
+					if diff := cmp.Diff(test.want(connections), got); diff != "" {
+						t.Errorf("connections with an unfinished handshake message (-want +got):\n%s", diff)
+					}
+				})
+			})
+		}
+	}
+}
+
+func TestAnUnfinishedClientHelloStaysWithinTheConnectionsBudget(t *testing.T) {
+	for _, connections := range []int{DefaultAllMaxConnections, DefaultMaxConnections} {
+		t.Run(fmt.Sprintf("%d connections", connections), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				port := serveHTTPPort(t, portFor(connections, acceptingAll), true)
+				got := fillTwice(t, port, connections, func() {
+					newRawClient(t, port.inner.connect()).sendBytes(unfinishedClientHello(fillingMessageBytes))
+					synctest.Wait()
+				})
+				if diff := cmp.Diff(connectionsLeft(1, 0)(connections), got); diff != "" {
+					t.Errorf("connections with an unfinished client hello (-want +got):\n%s", diff)
+				}
+			})
+		})
+	}
+}
+
+func TestEvictedHandlersWithAnUnfinishedHandshakeMessageStayWithinTheConnectionsBudget(t *testing.T) {
+	for _, size := range []int{fillingMessageBytes, largestMessageBytes} {
+		t.Run(fmt.Sprintf("message of %d bytes", size), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				acceptor := newParkingAcceptor()
+				acceptor.parking.Store(true)
+				port := serveHTTPPort(t, portFor(DefaultAllMaxConnections, acceptor.accept), true)
+				got := fillTwice(t, port, DefaultAllMaxConnections, func() {
+					leaveUnfinished(t, port, messageAfter(wholeExport, size))
+				})
+				close(acceptor.release)
+				want := unfinishedMessageOutcome{
+					InFlight: 2 * DefaultAllMaxConnections,
+					Open:     DefaultAllMaxConnections,
+				}
+				if diff := cmp.Diff(want, got); diff != "" {
+					t.Errorf("open and evicted connections with a running handler (-want +got):\n%s", diff)
+				}
+			})
+		})
 	}
 }
 

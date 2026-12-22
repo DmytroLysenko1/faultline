@@ -249,6 +249,8 @@ func authorizedBy(request rawRequest, authorization string) rawRequest {
 type httpPort struct {
 	limitedPort
 	fixture  serverFixture
+	inner    *pipeListener
+	trusting *tls.Config
 	dialHTTP func(t *testing.T) httpClient
 }
 
@@ -277,6 +279,8 @@ func serveHTTPPort(t *testing.T, setup portSetup, secure bool) httpPort {
 			},
 		},
 		fixture:  served,
+		inner:    inner,
+		trusting: trusting,
 		dialHTTP: dial,
 	}
 }
