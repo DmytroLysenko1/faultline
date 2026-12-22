@@ -15,23 +15,8 @@ type spanAcceptor interface {
 
 type traceReceiver struct {
 	acceptor spanAcceptor
-	events   *events
 }
 
-func (r *traceReceiver) Export(
-	ctx context.Context,
-	request ptraceotlp.ExportRequest,
-) (ptraceotlp.ExportResponse, error) {
-	result, err := r.acceptor.Execute(ctx, spanmap.AcceptCommand(request.Traces()))
-	if err != nil {
-		return ptraceotlp.NewExportResponse(), r.fail(ctx, err)
-	}
-	r.events.accepted(ctx, result)
-	return responseOf(result), nil
-}
-
-func (r *traceReceiver) fail(ctx context.Context, err error) error {
-	outcome := failureOf(err)
-	outcome.report(r.events, ctx, err)
-	return outcome.status.Err()
+func (r *traceReceiver) accept(ctx context.Context, request ptraceotlp.ExportRequest) (ingest.AcceptResult, error) {
+	return r.acceptor.Execute(ctx, spanmap.AcceptCommand(request.Traces()))
 }

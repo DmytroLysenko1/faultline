@@ -28,6 +28,8 @@ const (
 	idAlphabet     = "abcdefghijklmnopqrstuvwxyz234567"
 )
 
+const exportFullMethod = "/" + traceServiceName + "/" + exportMethodName
+
 var errBrokenDirectory = errors.New("broken directory")
 
 func benchOptions() Options {
