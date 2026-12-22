@@ -3,7 +3,9 @@ package checkpoint
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"maps"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -347,6 +349,33 @@ func (r *fakeRetention) last() (processing.Position, bool) {
 	}, true
 }
 
+func droppedText(stats Stats) string {
+	never := func(_ string, count uint64) bool {
+		return count == 0
+	}
+	maps.DeleteFunc(stats.Skipped, never)
+	maps.DeleteFunc(stats.Failed, never)
+	maps.DeleteFunc(stats.UploadFailed, never)
+	return fmt.Sprintf("skipped %v, failed %v, upload failed %v, last failure: %v",
+		stats.Skipped, stats.Failed, stats.UploadFailed, stats.LastFailure)
+}
+
+func TestARefusedUploadIsExplainedWhenTheContractFails(t *testing.T) {
+	w := startWorld(t)
+	sink, _ := w.started(t)
+	w.once(isChunk, natsjstest.AlterReply("stream"))
+	if err := spoolCheckpoint(t, sink, firstPosition, checkpointImage(t)); err != nil {
+		t.Fatalf("spool: %v", err)
+	}
+	stats := w.settled(t, failedFor("upload"))
+
+	want := "skipped map[], failed map[upload:1], upload failed map[foreign_stream:1], last failure: " +
+		stats.LastFailure.Error()
+	if diff := cmp.Diff(want, droppedText(stats)); diff != "" {
+		t.Errorf("dropped (-want +got):\n%s", diff)
+	}
+}
+
 func TestTheStoreKeepsTheSinkContract(t *testing.T) {
 	processingtest.RunCheckpointSinkContract(t, func(t *testing.T) processingtest.SinkHarness {
 		w := startWorld(t)
@@ -374,6 +403,9 @@ func TestTheStoreKeepsTheSinkContract(t *testing.T) {
 				return w.store.Latest(ctx, testPartition)
 			},
 			Retained: retention.last,
+			Dropped: func() string {
+				return droppedText(w.store.Stats())
+			},
 		}
 	})
 }

@@ -52,6 +52,9 @@ func TestTheFakeStoreKeepsTheSinkContract(t *testing.T) {
 				return store.Latest(ctx, 0)
 			},
 			Retained: retention.last,
+			Dropped: func() string {
+				return "none, the fake commits on Close"
+			},
 		}
 	})
 }

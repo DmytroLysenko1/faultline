@@ -25,6 +25,7 @@ type SinkHarness struct {
 	Stop      func(ctx context.Context) error
 	Latest    func(ctx context.Context) (processing.CheckpointMeta, io.ReadCloser, error)
 	Retained  func() (processing.Position, bool)
+	Dropped   func() string
 }
 
 type contractRow struct {
@@ -42,8 +43,17 @@ func RunCheckpointSinkContract(t *testing.T, open func(t *testing.T) SinkHarness
 		{name: "a begin with a canceled context takes no slot and no final", run: canceledTakesNothing},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			row.run(t, new(open(t)))
+			harness := open(t)
+			defer explainDrops(t, &harness)
+			row.run(t, &harness)
 		})
+	}
+}
+
+func explainDrops(t *testing.T, harness *SinkHarness) {
+	t.Helper()
+	if t.Failed() {
+		t.Logf("checkpoints the sink dropped: %s", harness.Dropped())
 	}
 }
 
