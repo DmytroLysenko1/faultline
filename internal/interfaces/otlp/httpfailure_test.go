@@ -278,7 +278,9 @@ func (s *stalledWriter) Write([]byte) (int, error) {
 }
 
 func (s *stalledWriter) SetWriteDeadline(deadline time.Time) error {
-	s.deadline <- deadline
+	if !deadline.IsZero() {
+		s.deadline <- deadline
+	}
 	return nil
 }
 

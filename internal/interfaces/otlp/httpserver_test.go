@@ -21,7 +21,9 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
@@ -62,6 +64,9 @@ const (
 	slowReads            = 4
 	floodNewcomers       = 6
 	unsentTailBytes      = 10
+	brokenHeader         = "header without a colon"
+	longestPublish       = 3 * time.Second
+	justInTime           = time.Millisecond
 	acceptFailure        = acceptFailurePrefix + ": accept tcp: too many open files; retrying in 5ms"
 )
 
@@ -449,6 +454,16 @@ func expectingContinue(request rawRequest) rawRequest {
 	return request
 }
 
+func expectingUnknown(request rawRequest) rawRequest {
+	request.headers = append(request.headers, expectUnknown)
+	return request
+}
+
+func sendingABrokenHeader(request rawRequest) rawRequest {
+	request.headers = append(request.headers, brokenHeader)
+	return request
+}
+
 func closedConnectionCases() []connectionCase {
 	return []connectionCase{
 		{
@@ -613,6 +628,17 @@ func unauthenticated(request rawRequest) rawRequest {
 func rateLimitedServer(t *testing.T, fixture serverFixture) serverFixture {
 	t.Helper()
 	fixture.gate.Admission = otlptest.Gate(t, AdmissionLimits(rateLimitedPerSecond)).Admission
+	return fixture
+}
+
+func rateSpentServer(t *testing.T, fixture serverFixture) serverFixture {
+	t.Helper()
+	fixture = rateLimitedServer(t, fixture)
+	release, err := fixture.gate.Enter(otlptest.TokenID, nil)
+	if err != nil {
+		t.Fatalf("spend the rate of the token: %v", err)
+	}
+	release()
 	return fixture
 }
 
@@ -794,6 +820,118 @@ func TestHTTPExpectContinueGetsNoContinueWhenRejected(t *testing.T) {
 	})
 }
 
+func closingOf(server *http.Server) <-chan struct{} {
+	closed := make(chan struct{})
+	server.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateClosed {
+			close(closed)
+		}
+	}
+	return closed
+}
+
+func TestTheLongestLegitimateExportStillGetsItsAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		publishing := acceptFunc(func(context.Context, ptraceotlp.ExportRequest) (ingest.AcceptResult, error) {
+			synctest.Sleep(longestPublish)
+			return ingest.AcceptResult{}, nil
+		})
+		fixture := serverOf(t, newRunFixture(t, publishing))
+		client := fixture.servePipes(t).dial(t)
+		stream := exportOf(t).encoded()
+		sent := len(stream) - unsentTailBytes
+		client.sendBytes(stream[:sent])
+		synctest.Sleep(SlotHoldLimit - justInTime)
+		client.sendBytes(stream[sent:])
+		synctest.Sleep(longestPublish + ConnectionTimeout - justInTime)
+		if diff := cmp.Diff([]int{http.StatusOK}, client.statuses(1)); diff != "" {
+			t.Errorf("an export held, published and read for as long as allowed (-want +got):\n%s", diff)
+		}
+	})
+}
+
+type unreadContinueCase struct {
+	name     string
+	prepare  func(t *testing.T, fixture serverFixture) serverFixture
+	requests func(t *testing.T) []rawRequest
+	want     unreadContinueOutcome
+}
+
+type unreadContinueOutcome struct {
+	ClosedAfter time.Duration
+	TooSlow     uint64
+	InUse       int
+	InFlight    int
+}
+
+func unreadContinueCases() []unreadContinueCase {
+	return []unreadContinueCase{
+		{
+			name:     "100 Continue before the body of an export",
+			prepare:  keepFixture,
+			requests: exportsOf(1, expectingContinue),
+			want: unreadContinueOutcome{
+				ClosedAfter: SlotHoldLimit,
+				TooSlow:     1,
+			},
+		},
+		{
+			name:     "100 Continue while a 429 drains the body",
+			prepare:  rateSpentServer,
+			requests: exportsOf(1, expectingContinue),
+			want: unreadContinueOutcome{
+				ClosedAfter: SlotHoldLimit,
+			},
+		},
+		{
+			name:     "417 for an unknown expectation",
+			prepare:  keepFixture,
+			requests: exportsOf(1, expectingUnknown),
+			want: unreadContinueOutcome{
+				ClosedAfter: SlotHoldLimit,
+			},
+		},
+		{
+			name:     "400 for a header that does not parse",
+			prepare:  keepFixture,
+			requests: exportsOf(1, sendingABrokenHeader),
+			want: unreadContinueOutcome{
+				ClosedAfter: SlotHoldLimit,
+			},
+		},
+	}
+}
+
+func TestAnAnswerOfTheServerItselfThatIsNeverReadHasAnEnd(t *testing.T) {
+	for _, test := range unreadContinueCases() {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fixture := test.prepare(t, serverOf(t, newRunFixture(t, acceptFunc(accepting))))
+				closed := closingOf(fixture.server)
+				client := fixture.servePipes(t).dial(t)
+				started := time.Now()
+				client.send(test.requests(t)...)
+				select {
+				case <-closed:
+				case <-time.After(2 * SlotHoldLimit):
+				}
+				closedAfter := time.Since(started)
+				synctest.Wait()
+				stats := fixture.gate.Admission.Stats()
+				got := unreadContinueOutcome{
+					ClosedAfter: closedAfter,
+					TooSlow:     stats.TooSlow,
+					InUse:       stats.InUse,
+					InFlight:    fixture.handlersInFlight(),
+				}
+				if diff := cmp.Diff(test.want, got); diff != "" {
+					t.Errorf("a client that never reads (-want +got):\n%s", diff)
+				}
+			})
+		})
+	}
+}
+
 type slowBodyOutcome struct {
 	Answers     []answer
 	ClosedAfter time.Duration
@@ -802,35 +940,59 @@ type slowBodyOutcome struct {
 }
 
 func TestHTTPSlowBodyFreesTheSlotWith503(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		fixture := serverOf(t, newRunFixture(t, acceptFunc(accepting)))
-		client := fixture.servePipes(t).dial(t)
-		request := exportOf(t)
-		request.declared = unreadBodyBytes
-		request.body = make([]byte, sentBodyBytes)
-		started := time.Now()
-		client.send(request)
-		answers := client.answers(stopNever)
-		stats := fixture.gate.Admission.Stats()
-		got := slowBodyOutcome{
-			Answers:     answers,
-			ClosedAfter: time.Since(started),
-			TooSlow:     stats.TooSlow,
-			InUse:       stats.InUse,
-		}
-		want := slowBodyOutcome{
-			Answers: []answer{
+	tests := []struct {
+		name  string
+		shape func(rawRequest) rawRequest
+		want  []answer
+	}{
+		{
+			name:  "sent at once",
+			shape: asIs,
+			want: []answer{
 				{
 					Status: http.StatusServiceUnavailable,
 				},
 			},
-			ClosedAfter: SlotHoldLimit,
-			TooSlow:     1,
-		}
-		if diff := cmp.Diff(want, got); diff != "" {
-			t.Errorf("slow body (-want +got):\n%s", diff)
-		}
-	})
+		},
+		{
+			name:  "sent after 100 Continue",
+			shape: expectingContinue,
+			want: []answer{
+				{
+					Status: http.StatusContinue,
+				},
+				{
+					Status: http.StatusServiceUnavailable,
+				},
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fixture := serverOf(t, newRunFixture(t, acceptFunc(accepting)))
+				client := fixture.servePipes(t).dial(t)
+				started := time.Now()
+				client.send(test.shape(partialOf(tracesPath.String())))
+				answers := client.answers(stopNever)
+				stats := fixture.gate.Admission.Stats()
+				got := slowBodyOutcome{
+					Answers:     answers,
+					ClosedAfter: time.Since(started),
+					TooSlow:     stats.TooSlow,
+					InUse:       stats.InUse,
+				}
+				want := slowBodyOutcome{
+					Answers:     test.want,
+					ClosedAfter: SlotHoldLimit,
+					TooSlow:     1,
+				}
+				if diff := cmp.Diff(want, got); diff != "" {
+					t.Errorf("slow body (-want +got):\n%s", diff)
+				}
+			})
+		})
+	}
 }
 
 type stalledReaderOutcome struct {
@@ -856,12 +1018,7 @@ func TestHTTPWriteWatchdogCutsASlowReader(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				fixture := serverOf(t, newRunFixture(t, acceptFunc(accepting)))
-				closed := make(chan struct{})
-				fixture.server.ConnState = func(_ net.Conn, state http.ConnState) {
-					if state == http.StateClosed {
-						close(closed)
-					}
-				}
+				closed := closingOf(fixture.server)
 				client := fixture.servePipes(t).dial(t)
 				started := time.Now()
 				client.send(test.requests(t)...)
@@ -913,6 +1070,7 @@ func TestHTTPServerSettings(t *testing.T) {
 		MaxHeaderBytes:               16384,
 		ReadHeaderTimeout:            3 * time.Second,
 		ReadTimeout:                  18 * time.Second,
+		WriteTimeout:                 15 * time.Second,
 		IdleTimeout:                  time.Minute,
 		DisableGeneralOptionsHandler: true,
 		HTTP1:                        true,

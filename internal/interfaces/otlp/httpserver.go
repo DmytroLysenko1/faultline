@@ -201,6 +201,7 @@ func newHTTPServer(
 		Protocols:                    protocols,
 		ReadHeaderTimeout:            ConnectionTimeout,
 		ReadTimeout:                  options.SlotHoldLimit + ConnectionTimeout,
+		WriteTimeout:                 options.SlotHoldLimit,
 		IdleTimeout:                  options.Keepalive.MaxConnectionIdle,
 		MaxHeaderBytes:               MaxHeaderListBytes,
 		DisableGeneralOptionsHandler: true,

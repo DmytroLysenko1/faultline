@@ -157,6 +157,7 @@ func (x httpExchange) respond(ctx context.Context, code int, header http.Header,
 	x.writer.Header().Set(contentTypeHeader.String(), protobufMediaType.String())
 	x.writer.Header().Set(contentLengthHeader.String(), strconv.Itoa(len(body)))
 	controller := http.NewResponseController(x.writer)
+	x.resumeWriting(ctx, controller)
 	dog := armWatchdog(ConnectionTimeout, func() {
 		x.stopWriting(ctx, controller)
 	})
@@ -179,6 +180,12 @@ func (x httpExchange) send(controller *http.ResponseController, body []byte) err
 		return fmt.Errorf("flush the response: %w", err)
 	}
 	return nil
+}
+
+func (x httpExchange) resumeWriting(ctx context.Context, controller *http.ResponseController) {
+	if err := controller.SetWriteDeadline(time.Time{}); err != nil {
+		x.events.interrupted(ctx, fmt.Errorf("resume writing: %w", err))
+	}
 }
 
 func (x httpExchange) stopWriting(ctx context.Context, controller *http.ResponseController) {
