@@ -230,7 +230,7 @@ func (e *exportingStack) postOver(t *testing.T, listener *otlptest.MemoryListene
 		},
 	})
 	go func() {
-		status, err := postOneSpan(t.Context(), client, "http://bufconn"+tracesPath)
+		status, err := postOneSpan(t.Context(), client, "http://bufconn"+otlptest.TracesPath)
 		if err != nil {
 			status = 0
 		}

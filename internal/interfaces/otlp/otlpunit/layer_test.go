@@ -1,7 +1,6 @@
 package otlpunit
 
 import (
-	"bytes"
 	"context"
 	"crypto/x509"
 	"errors"
@@ -41,7 +40,6 @@ const (
 	maxConnections    = 64
 	httpConnections   = 4
 	tokenGrants       = 3
-	tracesPath        = "/v1/traces"
 )
 
 func everyInterface() netaddr.ListenAddress {
@@ -105,22 +103,8 @@ func export(t *testing.T, client ptraceotlp.GRPCClient) {
 	}
 }
 
-func postOneSpan(ctx context.Context, client *http.Client, address string) (int, error) {
-	body, err := oneSpanRequest().MarshalProto()
-	if err != nil {
-		return 0, err
-	}
-	post, err := http.NewRequestWithContext(ctx, http.MethodPost, address, bytes.NewReader(body))
-	if err != nil {
-		return 0, err
-	}
-	post.Header.Set("Authorization", "Bearer "+otlptest.Token)
-	post.Header.Set("Content-Type", "application/x-protobuf")
-	response, err := client.Do(post)
-	if err != nil {
-		return 0, err
-	}
-	return response.StatusCode, response.Body.Close()
+func postOneSpan(ctx context.Context, client *http.Client, url string) (int, error) {
+	return otlptest.Post(ctx, client, url, oneSpanRequest())
 }
 
 func clientOver(t *testing.T, transport *http.Transport) *http.Client {
@@ -366,7 +350,7 @@ func TestTheOTLPLayerServesBothPortsUntilStopped(t *testing.T) {
 	address := rolestacktest.ListeningAddress(t, logs.Records(t), Component)
 	httpAddress := rolestacktest.ListeningAddress(t, logs.Records(t), ComponentHTTP)
 	export(t, ptraceotlp.NewGRPCClient(otlptest.Dial(t, address)))
-	status, err := postOneSpan(t.Context(), clientOver(t, &http.Transport{}), "http://"+httpAddress+tracesPath)
+	status, err := postOneSpan(t.Context(), clientOver(t, &http.Transport{}), "http://"+httpAddress+otlptest.TracesPath)
 	if err != nil {
 		t.Fatalf("post a span: %v", err)
 	}

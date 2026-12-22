@@ -66,7 +66,7 @@ func clientTLS(pool *x509.CertPool) *tls.Config {
 
 func postedOver(t *testing.T, transport *http.Transport, origin string) bool {
 	t.Helper()
-	status, err := postOneSpan(t.Context(), clientOver(t, transport), origin+tracesPath)
+	status, err := postOneSpan(t.Context(), clientOver(t, transport), origin+otlptest.TracesPath)
 	return err == nil && status == http.StatusOK
 }
 
