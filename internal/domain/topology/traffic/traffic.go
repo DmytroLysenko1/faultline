@@ -87,7 +87,7 @@ func (l *Limits) ValidateServed() error {
 }
 
 func (l *Limits) validate(limits *bounds) error {
-	return fielderr.Independent(
+	return errors.Join(
 		limits.window.Check(l.Windows.Size),
 		limits.delay.Check(l.Windows.Delay),
 		limits.lateness.Check(l.Windows.AllowedLateness),

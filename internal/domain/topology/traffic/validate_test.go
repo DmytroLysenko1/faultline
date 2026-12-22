@@ -299,7 +299,7 @@ func TestLimitsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			limits := testLimits()
 			tt.args(limits)
-			if diff := cmp.Diff(tt.want, fielderrtest.Lines(limits.Validate())); diff != "" {
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(limits.Validate())); diff != "" {
 				t.Errorf("leaves mismatch (-want +got):\n%s", diff)
 			}
 		})
@@ -619,7 +619,7 @@ func TestServedLimitsRefuseEveryValueOutsideTheServedRange(t *testing.T) {
 			limits := testLimits()
 			limits.SketchEntries = sketch.MinServedEntries
 			tt.args(limits)
-			if diff := cmp.Diff(tt.want, fielderrtest.Lines(limits.ValidateServed())); diff != "" {
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(limits.ValidateServed())); diff != "" {
 				t.Errorf("leaves mismatch (-want +got):\n%s", diff)
 			}
 		})
