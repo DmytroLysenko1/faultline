@@ -3,7 +3,6 @@ package ingest_test
 import (
 	"cmp"
 	"context"
-	"errors"
 	"log/slog"
 	"net"
 	"sync"
@@ -20,7 +19,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
-	"google.golang.org/grpc/test/bufconn"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
@@ -63,21 +61,22 @@ func startPipeline(t *testing.T, limits journaltest.Limits) pipeline {
 	}
 	settings := otlp.DefaultOptions(slog.New(slog.DiscardHandler), clock)
 	accept := ingest.NewAcceptBatch(journal, operation.NewNormalizer(nil))
-	listener := bufconn.Listen(bufferBytes)
-	limited := otlptest.Limited(t, listener, otlp.ConnectionLimits(otlp.DefaultMaxConnections), clock)
-	server := otlp.NewServer(accept, otlp.Guards{
+	listener := otlptest.ListenInMemory(bufferBytes)
+	received := otlp.NewIngest(t.Context(), accept, otlp.Guards{
 		Tap:       otlp.NewTap(otlptest.Admitting(), settings),
 		Admission: otlptest.Gate(t, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond)).Admission,
-		GRPC:      limited,
+		GRPC:      otlptest.Limited(t, listener, otlp.ConnectionLimits(otlp.DefaultMaxConnections), clock),
 	}, settings)
 	var serving sync.WaitGroup
 	serving.Go(func() {
-		if err := server.Serve(limited); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
-			t.Errorf("Serve: %v", err)
+		if err := received.ServeGRPC(); err != nil {
+			t.Errorf("ServeGRPC: %v", err)
 		}
 	})
 	t.Cleanup(func() {
-		server.Stop()
+		if err := received.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
 		serving.Wait()
 	})
 	return pipeline{
@@ -86,7 +85,7 @@ func startPipeline(t *testing.T, limits journaltest.Limits) pipeline {
 	}
 }
 
-func dial(t *testing.T, listener *bufconn.Listener) *grpc.ClientConn {
+func dial(t *testing.T, listener *otlptest.MemoryListener) *grpc.ClientConn {
 	t.Helper()
 	conn, err := grpc.NewClient(otlptest.BufconnAddress,
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {

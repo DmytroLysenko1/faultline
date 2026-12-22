@@ -10,8 +10,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"google.golang.org/grpc"
-
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
@@ -40,10 +38,9 @@ const (
 	contributionConnections = "otlp connections"
 )
 
-type grpcServer interface {
-	Serve(listener net.Listener) error
-	GracefulStop()
-	Stop()
+type ingestStopper interface {
+	Shutdown(ctx context.Context) error
+	Close() error
 }
 
 type AuthSource interface {
@@ -87,7 +84,7 @@ type receiver struct {
 	auth         AuthSource
 	openListener openListener
 	sup          rolestack.Supervisor
-	server       grpcServer
+	ingest       ingestStopper
 	published    atomic.Pointer[published]
 }
 
@@ -156,7 +153,7 @@ func (u *receiver) Start(ctx context.Context, sup rolestack.Supervisor) error {
 	if err != nil {
 		return err
 	}
-	u.serve(listener, authenticator, books)
+	u.serve(ctx, listener, authenticator, books)
 	return nil
 }
 
@@ -214,7 +211,12 @@ func (u *receiver) limit(inner net.Listener) (*connlimit.Listener, error) {
 	return listener, nil
 }
 
-func (u *receiver) serve(listener *connlimit.Listener, authenticator *ingestauth.Authenticator, books *admission.Admission) {
+func (u *receiver) serve(
+	ctx context.Context,
+	listener *connlimit.Listener,
+	authenticator *ingestauth.Authenticator,
+	books *admission.Admission,
+) {
 	options := u.options()
 	guards := u.guards(listener, authenticator, books, options)
 	accept := ingest.NewAcceptBatch(u.config.Journal(), operation.NewNormalizer(u.config.Rules))
@@ -225,10 +227,9 @@ func (u *receiver) serve(listener *connlimit.Listener, authenticator *ingestauth
 		admitted:    books,
 		connections: listener,
 	})
-	u.server = otlp.NewServer(accept, guards, options)
-	u.sup.Spawn(Component, func() error {
-		return rolestack.WithoutSentinel(u.server.Serve(listener), grpc.ErrServerStopped)
-	})
+	received := otlp.NewIngest(ctx, accept, guards, options)
+	u.ingest = received
+	u.sup.Spawn(Component, received.ServeGRPC)
 }
 
 func (u *receiver) guards(
@@ -250,13 +251,13 @@ func (u *receiver) options() otlp.Options {
 }
 
 func (u *receiver) Stop(ctx context.Context) error {
-	if u.server == nil {
+	if u.ingest == nil {
 		return nil
 	}
 	return httpstop.StopAndAwait(ctx, &httpstop.Running{
 		Server: httpstop.Server{
-			Soft:  httpstop.Blocking(u.server.GracefulStop),
-			Hard:  u.hardStop,
+			Soft:  u.ingest.Shutdown,
+			Hard:  u.ingest.Close,
 			Grace: otlp.StopGrace,
 		},
 		Supervisor: u.sup,
@@ -264,11 +265,6 @@ func (u *receiver) Stop(ctx context.Context) error {
 		Layer:      layerName,
 		Logger:     u.config.Logger,
 	})
-}
-
-func (u *receiver) hardStop() error {
-	u.server.Stop()
-	return nil
 }
 
 func (u *receiver) statsGroups(ctx context.Context) []slog.Attr {

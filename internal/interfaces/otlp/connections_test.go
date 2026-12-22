@@ -22,7 +22,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
-	"google.golang.org/grpc/test/bufconn"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
@@ -201,7 +200,7 @@ func TestAcceptNeverReturnsAnErrorForARefusal(t *testing.T) {
 	}
 }
 
-func newcomerOn(t *testing.T, listener *bufconn.Listener) {
+func newcomerOn(t *testing.T, listener *otlptest.MemoryListener) {
 	t.Helper()
 	conn, err := listener.DialContext(t.Context())
 	if err != nil {
@@ -239,7 +238,7 @@ func TestAStalledBodyHoldsItsConnectionOnlyUntilItsSlotIsFreed(t *testing.T) {
 	}
 	synctest.Test(t, func(t *testing.T) {
 		settings := options(&logtest.Buffer{}, clocktest.NewManual(time.Unix(0, 0)))
-		inner := bufconn.Listen(bufferBytes)
+		inner := otlptest.ListenInMemory(bufferBytes)
 		listener := otlptest.Limited(t, inner, otlp.ConnectionLimits(1), clock.System{})
 		gate := frozenGate(t, otlp.MaxRequestsPerSecond)
 		serveGuarded(t, returning(ingest.AcceptResult{}, nil), otlp.Guards{

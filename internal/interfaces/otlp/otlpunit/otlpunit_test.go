@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -51,7 +52,12 @@ func layerOf(tb testing.TB, config *Config, auth AuthSource) rolestack.Layer {
 	return current
 }
 
-func stuckLayer(tb testing.TB, logs *logtest.Buffer, server grpcServer) rolestack.Layer {
+type servedIngest interface {
+	ingestStopper
+	Serve(listener net.Listener) error
+}
+
+func stuckLayer(tb testing.TB, logs *logtest.Buffer, server servedIngest) rolestack.Layer {
 	current := layerOf(tb, &Config{
 		Address:           unservedAddress(),
 		RequestsPerSecond: requestsPerSecond,
@@ -60,7 +66,7 @@ func stuckLayer(tb testing.TB, logs *logtest.Buffer, server grpcServer) rolestac
 		Logger:            logtest.Logger(logs),
 	}, nil)
 	unit := current.Unit.(*receiver)
-	unit.server = server
+	unit.ingest = server
 	current.Listening = nil
 	current.Unit = rolestacktest.Serving{
 		Unit: unit,
@@ -78,13 +84,12 @@ func TestAHangingGracefulStopFallsBackToStopWithAForcedStopWarning(t *testing.T)
 	synctest.Test(t, func(t *testing.T) {
 		logs := &logtest.Buffer{}
 		server := httpstoptest.NewServer(&logtest.EventLog{}, Component, grpc.ErrServerStopped)
-		server.HangGraceful = true
+		server.HangShutdown = true
 		role := &rolestack.Stack{
 			Layers: []rolestack.Layer{stuckLayer(t, logs, server)},
 		}
 
 		code := rolestacktest.SignalServed(t, role, logs)
-		server.Release()
 
 		rolestacktest.AssertCode(t, code, rolestack.ExitOK, logs)
 		difftest.Assert(t, "forced stop lines", []map[string]any{

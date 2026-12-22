@@ -1,10 +1,6 @@
 package otlp
 
-import (
-	"context"
-	"fmt"
-	"sync"
-)
+import "sync"
 
 type handlersInFlight struct {
 	mu     sync.Mutex
@@ -52,11 +48,6 @@ func (f *handlersInFlight) closeIdleWhenDone() {
 	}
 }
 
-func (f *handlersInFlight) wait(ctx context.Context) error {
-	select {
-	case <-f.idle:
-		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("wait for the http handlers in flight: %w", context.Cause(ctx))
-	}
+func (f *handlersInFlight) wait() {
+	<-f.idle
 }

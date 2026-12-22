@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"net"
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
@@ -84,6 +85,17 @@ func ListenCertificate(listen *Listen) (*tls.Certificate, error) {
 		return nil, err
 	}
 	return &certificate, nil
+}
+
+func plaintextServed(field fielderr.Name, served net.Addr) error {
+	address, err := netaddr.ParseListen(served.String())
+	if err != nil {
+		return &fielderr.Error{
+			Field: field,
+			Err:   fmt.Errorf("%q: %w", served, err),
+		}
+	}
+	return plaintextListen(field, address)
 }
 
 func plaintextListen(field fielderr.Name, address netaddr.ListenAddress) error {

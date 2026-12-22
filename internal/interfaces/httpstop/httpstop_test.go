@@ -229,23 +229,3 @@ func TestAnExitedServerReturnsItsOwnError(t *testing.T) {
 		t.Errorf("stop = %v, want only the server's own error", err)
 	}
 }
-
-func TestABlockingStopEndsAtItsDeadline(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(t.Context(), grace)
-		defer cancel()
-		release := make(chan struct{})
-		err := httpstop.Blocking(func() {
-			<-release
-		})(ctx)
-		close(release)
-		synctest.Wait()
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("blocking stop = %v, want its deadline", err)
-		}
-		finished := httpstop.Blocking(func() {})(t.Context())
-		if finished != nil {
-			t.Errorf("blocking stop = %v, want nil once it returns", finished)
-		}
-	})
-}

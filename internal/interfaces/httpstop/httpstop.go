@@ -44,16 +44,6 @@ func StopAndAwait(ctx context.Context, running *Running) error {
 	return err
 }
 
-func Blocking(stop func()) func(ctx context.Context) error {
-	return func(ctx context.Context) error {
-		_, err := ctxtime.FinishedWithin(ctx, func() error {
-			stop()
-			return nil
-		})
-		return err
-	}
-}
-
 func forceAfter(ctx context.Context, cause error, stop func() error) error {
 	if cause == nil {
 		return nil

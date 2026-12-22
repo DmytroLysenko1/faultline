@@ -50,6 +50,14 @@ func newHTTPEvents(shared *events, options Options) *httpEvents {
 	return created
 }
 
+func (h *httpEvents) counts() map[string]uint64 {
+	counted := make(map[string]uint64, httpRefusalCount)
+	for kind := range httpRefusalCount {
+		counted[kind.String()] = h.refused[kind].Load()
+	}
+	return counted
+}
+
 type httpReporter func(h *httpEvents, ctx context.Context, id credential.ID, err error)
 
 func refusedAs(kind httpRefusalKind) httpReporter {

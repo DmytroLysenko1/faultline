@@ -36,15 +36,6 @@ type httpHandler struct {
 	codec    *decodelimit.Codec
 }
 
-func newHTTPHandler(export guardedExport, codec *decodelimit.Codec, options Options) *httpHandler {
-	return &httpHandler{
-		export:   export,
-		events:   newHTTPEvents(export.events, options),
-		inFlight: newHandlersInFlight(),
-		codec:    codec,
-	}
-}
-
 func (h *httpHandler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	ctx := request.Context()
 	exchange := httpExchange{

@@ -62,7 +62,12 @@ func bearerOf(token string) string {
 
 func handlerOf(fixture runFixture) *httpHandler {
 	options := DefaultOptions(logtest.Logger(fixture.logs), fixture.clock)
-	return newHTTPHandler(fixture.export, decodeCodec(fixture.export.events), options)
+	return &httpHandler{
+		export:   fixture.export,
+		events:   newHTTPEvents(fixture.export.events, options),
+		inFlight: newHandlersInFlight(),
+		codec:    decodeCodec(fixture.export.events),
+	}
 }
 
 func tracesRequestOf(t *testing.T, args handlerCase, body io.Reader) *http.Request {

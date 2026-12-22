@@ -31,7 +31,6 @@ import (
 )
 
 const (
-	pipeNetwork          = "pipe"
 	unreadBodyBytes      = 100 << 10
 	sentBodyBytes        = 100
 	overDrainLimitBytes  = MaxRecvMsgBytes + 1<<20
@@ -66,16 +65,6 @@ const (
 	acceptFailure        = acceptFailurePrefix + ": accept tcp: too many open files; retrying in 5ms"
 )
 
-type pipeAddr struct{}
-
-func (pipeAddr) Network() string {
-	return pipeNetwork
-}
-
-func (pipeAddr) String() string {
-	return pipeNetwork
-}
-
 type pipeListener struct {
 	conns  chan net.Conn
 	closed chan struct{}
@@ -106,7 +95,7 @@ func (l *pipeListener) Close() error {
 }
 
 func (l *pipeListener) Addr() net.Addr {
-	return pipeAddr{}
+	return otlptest.LoopbackAddr()
 }
 
 func (l *pipeListener) connect() net.Conn {
@@ -141,8 +130,9 @@ func (c *rawClient) waitAtMost(patience time.Duration) {
 
 type serverFixture struct {
 	runFixture
-	handler *httpHandler
-	server  *http.Server
+	handler     *httpHandler
+	server      *http.Server
+	certificate *tls.Certificate
 }
 
 func serverOf(t *testing.T, fixture runFixture) serverFixture {
@@ -156,24 +146,32 @@ func serverWith(t *testing.T, fixture runFixture, certificate *tls.Certificate) 
 	options := DefaultOptions(logtest.Logger(fixture.logs), fixture.clock)
 	server := newHTTPServer(t.Context(), handler, fixture.connections, certificate, options)
 	return serverFixture{
-		runFixture: fixture,
-		handler:    handler,
-		server:     server,
+		runFixture:  fixture,
+		handler:     handler,
+		server:      server,
+		certificate: certificate,
 	}
 }
 
-func (f serverFixture) serve(t *testing.T, listener net.Listener) {
+func (f serverFixture) serve(t *testing.T, listener *connlimit.Listener) {
 	t.Helper()
+	ingest := &Ingest{
+		guards: Guards{
+			Certificate: f.certificate,
+			HTTP:        listener,
+		},
+		httpServer: f.server,
+	}
 	served := make(chan error, 1)
 	go func() {
-		served <- serveHTTP(f.server, listener)
+		served <- ingest.ServeHTTP()
 	}()
 	t.Cleanup(func() {
 		if err := f.server.Close(); err != nil {
 			t.Errorf("close the server: %v", err)
 		}
-		if err := <-served; !errors.Is(err, http.ErrServerClosed) {
-			t.Errorf("serve ended with %v, want http.ErrServerClosed", err)
+		if err := <-served; err != nil {
+			t.Errorf("ServeHTTP ended with %v, want nil", err)
 		}
 	})
 }
@@ -181,7 +179,7 @@ func (f serverFixture) serve(t *testing.T, listener net.Listener) {
 func (f serverFixture) servePipes(t *testing.T) *pipeListener {
 	t.Helper()
 	listener := newPipeListener()
-	f.serve(t, listener)
+	f.serve(t, otlptest.Limited(t, listener, ConnectionLimits(MaxMaxConnections), f.clock))
 	return listener
 }
 
@@ -748,6 +746,39 @@ func TestAPanicBeforeTheHandlerIsLoggedOnce(t *testing.T) {
 	})
 }
 
+func TestARepeatedPanicOutsideRunLogsOncePerWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fixture := muxPanicking(t, serverOf(t, newRunFixture(t, acceptFunc(accepting))))
+		listener := fixture.servePipes(t)
+		panicOnce := func() {
+			client := listener.dial(t)
+			client.send(unreadOf(http.MethodPost, tracesPath.String()))
+			client.statuses(stopNever)
+		}
+		for range repeatedPanics {
+			panicOnce()
+		}
+		fixture.clock.Advance(LogInterval)
+		panicOnce()
+		want := []map[string]any{
+			{
+				"kind":                handlerPanicKind,
+				"suppressed_requests": float64(0),
+			},
+			{
+				"kind":                handlerPanicKind,
+				"suppressed_requests": float64(repeatedPanics - 1),
+			},
+		}
+		if diff := cmp.Diff(want, logtest.Picked(fixture.logs.All(t, panicEvent), "kind", "suppressed_requests")); diff != "" {
+			t.Errorf("panics outside run in one window, then one in the next (-want +got):\n%s", diff)
+		}
+		if counted := fixture.export.events.panicCount.Load(); counted != repeatedPanics+1 {
+			t.Errorf("%d panics counted, want %d", counted, repeatedPanics+1)
+		}
+	})
+}
+
 func TestHTTPExpectContinueGetsNoContinueWhenRejected(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fixture := serverOf(t, newRunFixture(t, acceptFunc(accepting)))
@@ -963,21 +994,16 @@ type loopbackSetup struct {
 	maxConnections int
 }
 
-type signallingListener struct {
-	net.Listener
-	accepted chan<- struct{}
-}
-
-func (l signallingListener) Accept() (net.Conn, error) {
-	conn, err := l.Listener.Accept()
-	if err != nil {
-		return conn, err
+func signalNewConnections(server *http.Server, accepted chan<- struct{}) {
+	server.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state != http.StateNew {
+			return
+		}
+		select {
+		case accepted <- struct{}{}:
+		default:
+		}
 	}
-	select {
-	case l.accepted <- struct{}{}:
-	default:
-	}
-	return conn, nil
 }
 
 func plainLoopback() loopbackSetup {
@@ -994,10 +1020,8 @@ func serveLoopback(t *testing.T, fixture runFixture, setup loopbackSetup) loopba
 	certificate, client := transportOf(t, setup.secure)
 	served := serverWith(t, fixture, certificate)
 	accepted := make(chan struct{}, setup.maxConnections)
-	served.serve(t, signallingListener{
-		Listener: limited,
-		accepted: accepted,
-	})
+	signalNewConnections(served.server, accepted)
+	served.serve(t, limited)
 	return loopbackServer{
 		serverFixture: served,
 		address:       inner.Addr().String(),

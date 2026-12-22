@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -20,7 +19,6 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	grpcgzip "google.golang.org/grpc/encoding/gzip"
 	"google.golang.org/grpc/mem"
-	"google.golang.org/grpc/test/bufconn"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
@@ -84,17 +82,18 @@ func newAcceptor(tb testing.TB, journal *countingJournal) *ingest.AcceptBatch {
 
 func benchServer(b *testing.B, acceptor *ingest.AcceptBatch) ptraceotlp.GRPCClient {
 	b.Helper()
-	listener := bufconn.Listen(bufferBytes)
+	listener := otlptest.ListenInMemory(bufferBytes)
 	clock := clocktest.NewManual(time.Unix(0, 0))
 	settings := otlp.DefaultOptions(slog.New(slog.DiscardHandler), clock)
-	limited := unlimited(b, listener)
-	server := otlp.NewServer(acceptor, otlp.Guards{
+	received := otlp.NewIngest(b.Context(), acceptor, otlp.Guards{
 		Tap:       otlp.NewTap(otlptest.Admitting(), settings),
 		Admission: otlptest.Gate(b, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond)).Admission,
-		GRPC:      limited,
+		GRPC:      unlimited(b, listener),
 	}, settings)
 	served := make(chan error, 1)
-	go func() { served <- server.Serve(limited) }()
+	go func() {
+		served <- received.ServeGRPC()
+	}()
 	conn, err := grpc.NewClient(otlptest.BufconnAddress,
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) }),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -107,9 +106,11 @@ func benchServer(b *testing.B, acceptor *ingest.AcceptBatch) ptraceotlp.GRPCClie
 		if err := conn.Close(); err != nil {
 			b.Errorf("close client: %v", err)
 		}
-		server.Stop()
-		if err := <-served; err != nil && !errors.Is(err, grpc.ErrServerStopped) {
-			b.Errorf("Serve: %v", err)
+		if err := received.Close(); err != nil {
+			b.Errorf("Close: %v", err)
+		}
+		if err := <-served; err != nil {
+			b.Errorf("ServeGRPC: %v", err)
 		}
 	})
 	return ptraceotlp.NewGRPCClient(conn)

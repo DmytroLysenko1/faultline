@@ -18,10 +18,10 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
-	"google.golang.org/grpc/test/bufconn"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
@@ -107,6 +107,7 @@ type portSetup struct {
 	authenticator  authenticator
 	admission      admission.Limits
 	logs           slog.Handler
+	secure         bool
 }
 
 func portFor(maxConnections int, acceptor otlptest.AcceptorFunc) portSetup {
@@ -127,7 +128,7 @@ type portCase struct {
 func bothPorts() []portCase {
 	return []portCase{
 		{
-			name: "http",
+			name: httpPortName,
 			serve: func(t *testing.T, setup portSetup) limitedPort {
 				t.Helper()
 				return serveHTTPPort(t, setup, false).limitedPort
@@ -141,7 +142,7 @@ func bothPorts() []portCase {
 			},
 		},
 		{
-			name:  "grpc",
+			name:  grpcPortName,
 			serve: serveGRPCPort,
 		},
 	}
@@ -175,34 +176,10 @@ func (c grpcClient) hangUp() {
 
 func serveGRPCPort(t *testing.T, setup portSetup) limitedPort {
 	t.Helper()
-	inner := bufconn.Listen(listenerBufferBytes)
-	listener := otlptest.Limited(t, inner, ConnectionLimits(setup.maxConnections), wallclock.System{})
-	options := DefaultOptions(slog.New(setup.logs), wallclock.System{})
-	server := NewServer(setup.acceptor, Guards{
-		Tap:       NewTap(setup.authenticator, options),
-		Admission: otlptest.Gate(t, setup.admission).Admission,
-		GRPC:      listener,
-	}, options)
-	served := make(chan error, 1)
-	go func() {
-		served <- server.Serve(listener)
-	}()
-	t.Cleanup(func() {
-		server.Stop()
-		if err := <-served; err != nil {
-			t.Errorf("serve ended with %v", err)
-		}
-	})
-	return limitedPort{
-		listener: listener,
-		dial: func(t *testing.T) portClient {
-			t.Helper()
-			return dialGRPC(t, inner)
-		},
-	}
+	return serveIngest(t, setup).grpcPort
 }
 
-func dialGRPC(t *testing.T, listener *bufconn.Listener) grpcClient {
+func dialGRPC(t *testing.T, listener *otlptest.MemoryListener, trusting *tls.Config) grpcClient {
 	t.Helper()
 	var dialled atomic.Bool
 	conn, err := grpc.NewClient(otlptest.BufconnAddress,
@@ -212,7 +189,7 @@ func dialGRPC(t *testing.T, listener *bufconn.Listener) grpcClient {
 			}
 			return listener.DialContext(ctx)
 		}),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithTransportCredentials(transportCredentials(trusting)),
 	)
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
@@ -223,6 +200,15 @@ func dialGRPC(t *testing.T, listener *bufconn.Listener) grpcClient {
 	}
 	t.Cleanup(client.hangUp)
 	return client
+}
+
+func transportCredentials(trusting *tls.Config) credentials.TransportCredentials {
+	if trusting == nil {
+		return insecure.NewCredentials()
+	}
+	secured := trusting.Clone()
+	secured.NextProtos = nil
+	return credentials.NewTLS(secured)
 }
 
 type httpClient struct {
