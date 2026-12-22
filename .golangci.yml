@@ -555,6 +555,8 @@ linters:
           msg: "thin cmd: listeners and servers are owned by their unit"
         - pattern: ^(selfalert|selftrace|sketch|cardinality|tombstone|graphservice|decodelimit|tokens|otlp|admission|topology|checkpoint|natsjs|partition|membudget|connectapi|tokenadmin|processing|rolestack|natsunit|otlpunit|apiunit|tokensunit|record|feed|journal|routerules)\.[A-Za-z]*(Budget|Bytes|Thresholds)$
           msg: "thin cmd: sizing and thresholds are contributed by the layer that holds them"
+        - pattern: ^(net\.(Listen|ListenTCP|ListenUDP|ListenIP|ListenPacket|ListenMulticastUDP|ListenUnix|ListenUnixgram|FileListener|ListenConfig)|net\.ListenConfig\.(Listen|ListenPacket)|syscall\.Bind|httptest\.(NewServer|NewTLSServer|NewUnstartedServer|NewTestServer)|http\.(ListenAndServe|ListenAndServeTLS|Server\.ListenAndServe|Server\.ListenAndServeTLS))$
+          msg: "tests bind only through porttest.Listen: it closes the port when the test ends and fails a close before that"
         - pattern: ^time\.Sleep$
           msg: "tests wait through pkg/testkit/waittest: a bare sleep is a second poll loop or a guess at a delay"
         - pattern: ^fmt\.Print(|f|ln)$
@@ -697,6 +699,19 @@ linters:
         linters:
           - forbidigo
         text: "thin cmd:"
+      - path-except: (_test\.go$|/[a-z]+test/|^test/)
+        linters:
+          - forbidigo
+        text: "tests bind only through porttest.Listen"
+      - path: ^pkg/testkit/porttest/porttest\.go$
+        linters:
+          - forbidigo
+        text: "tests bind only through porttest.Listen"
+      - path: ^internal/infrastructure/natsjs/natsunit/conn_dial_test\.go$
+        source: '^\s*listener, err := new\(net\.ListenConfig\)\.Listen\(t\.Context\(\), porttest\.Network, address\)$'
+        linters:
+          - forbidigo
+        text: "tests bind only through porttest.Listen"
       - path-except: (_test\.go$|/[a-z]+test/)
         linters:
           - forbidigo
