@@ -128,7 +128,7 @@ func (r *envReader) address(name, fallback string) string {
 	if !set {
 		return fallback
 	}
-	return r.validAddress(name, raw, fallback)
+	return r.validAddress(name, raw, fallback, netaddr.ValidateListen(raw))
 }
 
 func (r *envReader) endpoint(name string) string {
@@ -136,11 +136,11 @@ func (r *envReader) endpoint(name string) string {
 	if !set || raw == "" {
 		return ""
 	}
-	return r.validAddress(name, raw, "")
+	return r.validAddress(name, raw, "", netaddr.Validate(raw))
 }
 
-func (r *envReader) validAddress(name, raw, fallback string) string {
-	if err := netaddr.Validate(raw); err != nil {
+func (r *envReader) validAddress(name, raw, fallback string, err error) string {
+	if err != nil {
 		r.refuse(name, fmt.Errorf("%w %q (%w), want %s", errAddress, raw, err, addressFormat))
 		return fallback
 	}

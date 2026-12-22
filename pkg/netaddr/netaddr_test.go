@@ -148,3 +148,57 @@ func TestValidateRefusesAnAddressWithoutAPortAsAnAddressError(t *testing.T) {
 		t.Errorf("Validate(\"collector\") = %v, want a *net.AddrError", err)
 	}
 }
+
+func TestValidateListenAllowsOnlyPortZeroMore(t *testing.T) {
+	tests := []struct {
+		name    string
+		address string
+		wantErr error
+	}{
+		{
+			name:    "port zero",
+			address: "127.0.0.1:0",
+		},
+		{
+			name:    "the lowest port",
+			address: "127.0.0.1:1",
+		},
+		{
+			name:    "the highest port",
+			address: "127.0.0.1:65535",
+		},
+		{
+			name:    "a port past the highest",
+			address: "127.0.0.1:65536",
+			wantErr: netaddr.ErrListenPort,
+		},
+		{
+			name:    "a negative port",
+			address: "127.0.0.1:-1",
+			wantErr: netaddr.ErrListenPort,
+		},
+		{
+			name:    "an empty port",
+			address: "127.0.0.1:",
+			wantErr: netaddr.ErrListenPort,
+		},
+		{
+			name:    "no host before port zero",
+			address: ":0",
+			wantErr: netaddr.ErrEmptyHost,
+		},
+		{
+			name:    "whitespace before port zero",
+			address: " 127.0.0.1:0",
+			wantErr: netaddr.ErrWhitespace,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := netaddr.ValidateListen(tt.address)
+			if !errors.Is(err, tt.wantErr) {
+				t.Errorf("ValidateListen(%q) = %v, want %v", tt.address, err, tt.wantErr)
+			}
+		})
+	}
+}

@@ -11,8 +11,9 @@ import (
 )
 
 const (
-	minPort = 1
-	maxPort = 65535
+	minListenPort = 0
+	minPort       = 1
+	maxPort       = 65535
 )
 
 var (
@@ -20,6 +21,7 @@ var (
 	ErrWhitespace  = errors.New("contains whitespace")
 	ErrEmptyHost   = errors.New("host is empty")
 	ErrPort        = errors.New("port must be 1 … 65535")
+	ErrListenPort  = errors.New("listen port must be 0 … 65535")
 )
 
 func LoopbackLiteral(address string) bool {
@@ -32,6 +34,14 @@ func LoopbackLiteral(address string) bool {
 }
 
 func Validate(address string) error {
+	return validate(address, minPort, ErrPort)
+}
+
+func ValidateListen(address string) error {
+	return validate(address, minListenPort, ErrListenPort)
+}
+
+func validate(address string, lowest int64, refusal error) error {
 	if strings.ContainsFunc(address, unicode.IsSpace) {
 		return ErrWhitespace
 	}
@@ -42,13 +52,13 @@ func Validate(address string) error {
 	if host == "" {
 		return ErrEmptyHost
 	}
-	return validatePort(port)
-}
-
-func validatePort(port string) error {
-	number, err := size.ParseUnsigned(port)
-	if err != nil || number < minPort || number > maxPort {
-		return ErrPort
+	if !portInRange(port, lowest) {
+		return refusal
 	}
 	return nil
+}
+
+func portInRange(port string, lowest int64) bool {
+	number, err := size.ParseUnsigned(port)
+	return err == nil && lowest <= number && number <= maxPort
 }

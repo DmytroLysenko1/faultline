@@ -346,11 +346,28 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 			WantErr: netaddr.ErrEmptyHost,
 		},
 		{
-			Name: "address with port zero",
+			Name: "listen address without host",
 			Args: map[string]string{
-				envAPIAddr: "127.0.0.1:0",
+				envAPIAddr: ":0",
 			},
-			Want:    `API_ADDR: invalid address "127.0.0.1:0" (port must be 1 … 65535), want host:port`,
+			Want:    `API_ADDR: invalid address ":0" (host is empty), want host:port`,
+			WantErr: netaddr.ErrEmptyHost,
+		},
+		{
+			Name: "listen address with port out of range",
+			Args: map[string]string{
+				envAPIAddr: "127.0.0.1:65536",
+			},
+			Want:    `API_ADDR: invalid address "127.0.0.1:65536" (listen port must be 0 … 65535), want host:port`,
+			WantErr: netaddr.ErrListenPort,
+		},
+		{
+			Name: "endpoint with port zero",
+			Args: map[string]string{
+				envSelfTracing: "127.0.0.1:0",
+			},
+			Want: `SELF_TRACING_ENDPOINT: invalid address "127.0.0.1:0" ` +
+				"(port must be 1 … 65535), want host:port",
 			WantErr: netaddr.ErrPort,
 		},
 		{
