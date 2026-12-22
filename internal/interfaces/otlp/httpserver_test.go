@@ -983,14 +983,8 @@ func serveLoopback(t *testing.T, fixture runFixture, setup loopbackSetup) loopba
 
 func serveLoopbackWith(t *testing.T, fixture runFixture, setup loopbackSetup, prepare func(*testing.T, serverFixture) serverFixture) loopbackServer {
 	t.Helper()
-	inner, err := new(net.ListenConfig).Listen(t.Context(), porttest.Network, porttest.Loopback)
-	if err != nil {
-		t.Fatalf("listen on the loopback: %v", err)
-	}
-	limited, err := connlimit.NewListener(inner, ConnectionLimits(setup.maxConnections), fixture.clock, slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatalf("limit the connections: %v", err)
-	}
+	inner := porttest.Listen(t)
+	limited := otlptest.Limited(t, inner, ConnectionLimits(setup.maxConnections), fixture.clock)
 	fixture.gate.Marks = limited
 	certificate, client := transportOf(t, setup.secure)
 	served := prepare(t, serverWith(t, fixture, certificate))
