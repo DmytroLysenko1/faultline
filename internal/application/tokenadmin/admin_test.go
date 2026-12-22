@@ -18,10 +18,10 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/tokenadmin"
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tenanttest"
 )
 
 const (
-	testTenant     = "shop"
 	otherTenant    = "bank"
 	settle         = 7 * time.Second
 	compensation   = 6 * time.Second
@@ -260,7 +260,7 @@ func expectOnlyTheLiveTokenMeaning(t *testing.T, err error) {
 func TestIssueShowsTheTokenOnceAfterItIsStored(t *testing.T) {
 	f := newFixture(t, newFakeStore(), defaultBudget())
 
-	id, err := f.admin.Issue(t.Context(), testTenant)
+	id, err := f.admin.Issue(t.Context(), tenanttest.Tenant)
 	if err != nil {
 		t.Fatalf("Issue: %v", err)
 	}
@@ -271,7 +271,7 @@ func TestIssueShowsTheTokenOnceAfterItIsStored(t *testing.T) {
 	shown := f.output.shown[0]
 	want := credential.Grant{
 		ID:       id,
-		Tenant:   testTenant,
+		Tenant:   tenanttest.Tenant,
 		Digest:   shown.Token.Digest(),
 		IssuedAt: issuedAt,
 	}
@@ -284,7 +284,7 @@ func TestIssueShowsTheTokenOnceAfterItIsStored(t *testing.T) {
 		t.Errorf("announced %v (already stored: %v), want the id alone and before storing",
 			f.output.announced, f.output.storedBeforeAnnounce)
 	}
-	if diff := cmp.Diff([]string{testTenant}, f.output.announcedTenants); diff != "" {
+	if diff := cmp.Diff([]string{tenanttest.Tenant}, f.output.announcedTenants); diff != "" {
 		t.Errorf("announced tenants (-want +got):\n%s", diff)
 	}
 	if shown.Token.ID != id || !shown.StoredByNow || !shown.CallerLive {
@@ -296,7 +296,7 @@ func TestIssueStoresNothingWhenTheIDCannotBeAnnounced(t *testing.T) {
 	f := newFixture(t, newFakeStore(), defaultBudget())
 	f.output.announceErr = errAnnounce
 
-	id, err := f.admin.Issue(t.Context(), testTenant)
+	id, err := f.admin.Issue(t.Context(), tenanttest.Tenant)
 
 	expectErrors(t, err, tokenadmin.ErrNotAnnounced, errAnnounce)
 	if id != "" || len(f.store.grants) != 0 || len(f.output.shown) != 0 {
@@ -308,7 +308,7 @@ func TestIssueRevokesATokenItCouldNotShow(t *testing.T) {
 	f := newFixture(t, newFakeStore(), defaultBudget())
 	f.output.showErr = errShow
 
-	id, err := f.admin.Issue(t.Context(), testTenant)
+	id, err := f.admin.Issue(t.Context(), tenanttest.Tenant)
 
 	expectErrors(t, err, tokenadmin.ErrNotShown, errShow)
 	if errors.Is(err, tokenadmin.ErrLiveTokenNotShown) {
@@ -327,7 +327,7 @@ func TestShowGetsTheCallersContextAfterASlowRegister(t *testing.T) {
 		}
 		f := newFixture(t, store, defaultBudget())
 
-		id, err := f.admin.Issue(t.Context(), testTenant)
+		id, err := f.admin.Issue(t.Context(), tenanttest.Tenant)
 		if err != nil {
 			t.Fatalf("Issue after a register that used the whole settle budget: %v", err)
 		}
@@ -392,7 +392,7 @@ func TestAnUnknownOutcomeIsReportedAsPossiblyLive(t *testing.T) {
 			f := newFixture(t, newFakeStore(), defaultBudget())
 			f.store.register = tt.args.fault
 
-			id, err := f.admin.Issue(t.Context(), testTenant)
+			id, err := f.admin.Issue(t.Context(), tenanttest.Tenant)
 
 			expectErrors(t, err, tt.wantErr)
 			expectOnlyTheLiveTokenMeaning(t, err)
@@ -460,7 +460,7 @@ func TestAFailedCompensationIsReportedAsLive(t *testing.T) {
 			f.output.showErr = errShow
 			f.store.revoke = tt.args.revoke
 
-			_, err := f.admin.Issue(t.Context(), testTenant)
+			_, err := f.admin.Issue(t.Context(), tenanttest.Tenant)
 
 			expectErrors(t, err, tt.wantErr)
 			expectOnlyTheLiveTokenMeaning(t, err)
@@ -489,7 +489,7 @@ func TestCompensationSurvivesACanceledCommand(t *testing.T) {
 		f.output.cancel = cancel
 		f.output.showErr = context.Canceled
 
-		_, err := f.admin.Issue(ctx, testTenant)
+		_, err := f.admin.Issue(ctx, tenanttest.Tenant)
 
 		expectErrors(t, err, tokenadmin.ErrNotShown)
 		if f.store.revokeCanceled || !f.store.revokeDeadline.Equal(bubbleStart.Add(compensation)) {
@@ -541,7 +541,7 @@ func TestCompensationBudgetFitsOneRetry(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), callerBudget)
 				defer cancel()
 
-				_, err := f.admin.Issue(ctx, testTenant)
+				_, err := f.admin.Issue(ctx, tenanttest.Tenant)
 
 				expectErrors(t, err, tokenadmin.ErrLiveTokenNotShown)
 				if diff := cmp.Diff(tt.want, f.store.storedIDs()); diff != "" {
@@ -606,7 +606,7 @@ func TestIssueReportsATakenIDWithoutRetrying(t *testing.T) {
 			f := newFixture(t, store, defaultBudget())
 			f.random.Reset(append(entropyBytes(), entropyBytes()...))
 
-			_, err := f.admin.Issue(t.Context(), testTenant)
+			_, err := f.admin.Issue(t.Context(), tenanttest.Tenant)
 
 			expectErrors(t, err, tt.wantErr)
 			if errors.Is(err, tokenadmin.ErrLiveTokenNotShown) || len(f.output.shown) != 0 || !f.store.revokeDeadline.IsZero() {
@@ -730,7 +730,7 @@ func TestRegisterRunsUnderTheSettleDeadline(t *testing.T) {
 				ctx, cancel := withOptionalTimeout(t.Context(), tt.args.callerBudget)
 				defer cancel()
 
-				_, err := f.admin.Issue(ctx, testTenant)
+				_, err := f.admin.Issue(ctx, tenanttest.Tenant)
 				if !errors.Is(err, tt.wantErr) {
 					t.Fatalf("err = %v, want %v", err, tt.wantErr)
 				}
@@ -903,7 +903,7 @@ func TestIssueStopsWhenRandomnessFails(t *testing.T) {
 		t.Fatalf("NewAdmin: %v", err)
 	}
 
-	id, err := admin.Issue(t.Context(), testTenant)
+	id, err := admin.Issue(t.Context(), tenanttest.Tenant)
 
 	expectErrors(t, err, credential.ErrNoRandomness, errEntropy)
 	if id != "" || len(output.announced) != 0 || len(store.grants) != 0 || len(output.shown) != 0 {

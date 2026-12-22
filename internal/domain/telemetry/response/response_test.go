@@ -6,6 +6,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/response"
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 )
 
 func TestFailed(t *testing.T) {
@@ -332,7 +333,7 @@ func TestFailedDoesNotAllocate(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
-			attributes := attributesOf(tt.Args)
+			attributes := telemetrytest.Attributes(tt.Args)
 			allocations := testing.AllocsPerRun(runs, func() {
 				attributes.Failed(false)
 			})
@@ -424,20 +425,12 @@ func TestEveryRelevantAttributeChangesTheDecision(t *testing.T) {
 	}
 }
 
-func attributesOf(values map[string]string) response.Attributes {
-	var attributes response.Attributes
-	for key, value := range values {
-		attributes.Set(key, value)
-	}
-	return attributes
-}
-
 func failed(values map[string]string, statusError bool) bool {
-	attributes := attributesOf(values)
+	attributes := telemetrytest.Attributes(values)
 	return attributes.Failed(statusError)
 }
 
 func callsExternalSystem(values map[string]string) bool {
-	attributes := attributesOf(values)
+	attributes := telemetrytest.Attributes(values)
 	return attributes.CallsExternalSystem()
 }

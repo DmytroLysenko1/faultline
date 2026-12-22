@@ -18,6 +18,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal/natsjournaltest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition/partitiontest"
@@ -36,7 +37,6 @@ import (
 
 const (
 	routedService     = "catalog"
-	routedNamespace   = "shop"
 	routedPath        = "/products/ABC123/reviews"
 	routedTemplate    = "GET /products/{sku}/reviews"
 	routedRaw         = "GET " + routedPath
@@ -95,7 +95,7 @@ func routedRequest() ptraceotlp.ExportRequest {
 	traces := ptrace.NewTraces()
 	resourceSpans := traces.ResourceSpans().AppendEmpty()
 	resourceSpans.Resource().Attributes().PutStr(attrServiceName, routedService)
-	resourceSpans.Resource().Attributes().PutStr(attrNamespace, routedNamespace)
+	resourceSpans.Resource().Attributes().PutStr(attrNamespace, telemetrytest.Namespace)
 	served := resourceSpans.ScopeSpans().AppendEmpty().Spans().AppendEmpty()
 	served.SetTraceID(pcommon.TraceID{1})
 	served.SetSpanID(pcommon.SpanID{calleeSpan})

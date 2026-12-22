@@ -13,12 +13,12 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/cliusage"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tenanttest"
 )
 
 const (
 	oneReplica     = 1
 	envTenant      = "orders"
-	flaggedTenant  = "shop"
 	revokedID      = "secondtoken2"
 	groupReadable  = fs.FileMode(0o640)
 	worldReadable  = fs.FileMode(0o604)
@@ -148,12 +148,12 @@ func TestParseReadsEachActionAndRefusesWhatItCannotRun(t *testing.T) {
 		{
 			name: "the tenant flag overrides the environment",
 			args: parseArgs{
-				Command:   []string{"issue", "--stdout", "--tenant=" + flaggedTenant},
+				Command:   []string{"issue", "--stdout", "--tenant=" + tenanttest.Tenant},
 				TenantErr: errTenant,
 			},
 			want: parsed{
 				Replicas: oneReplica,
-				Tenant:   flaggedTenant,
+				Tenant:   tenanttest.Tenant,
 				Dials:    true,
 			},
 		},
@@ -228,7 +228,7 @@ func TestParseReadsEachActionAndRefusesWhatItCannotRun(t *testing.T) {
 		{
 			name: "issue with a stray argument",
 			args: parseArgs{
-				Command: []string{"issue", "--stdout", flaggedTenant},
+				Command: []string{"issue", "--stdout", tenanttest.Tenant},
 			},
 			want: parsed{
 				Dials:   true,

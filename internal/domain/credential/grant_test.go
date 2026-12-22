@@ -8,6 +8,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tenanttest"
 )
 
 func otherSecret() []byte {
@@ -15,8 +16,8 @@ func otherSecret() []byte {
 }
 
 func TestGrantsAdmitTable(t *testing.T) {
-	token, grant := generated(t, sequentialID(), markerSecret(), testTenant)
-	stranger, _ := generated(t, []byte("zzzzzzzzzzzz"), markerSecret(), testTenant)
+	token, grant := generated(t, sequentialID(), markerSecret(), tenanttest.Tenant)
+	stranger, _ := generated(t, []byte("zzzzzzzzzzzz"), markerSecret(), tenanttest.Tenant)
 	guess := parsed(t, token.ID, otherSecret())
 	foreign, foreignGrant := generated(t, []byte("mmmmmmmmmmmm"), otherSecret(), otherTenant)
 	foreignGuess := parsed(t, foreign.ID, markerSecret())
@@ -78,7 +79,7 @@ func TestGrantsAdmitTable(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := tt.args.grants.Admit(tt.args.token, testTenant)
+			got, err := tt.args.grants.Admit(tt.args.token, tenanttest.Tenant)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
@@ -90,7 +91,7 @@ func TestGrantsAdmitTable(t *testing.T) {
 }
 
 func TestAGuessLearnsNeitherTenantNorGrant(t *testing.T) {
-	token, grant := generated(t, sequentialID(), markerSecret(), testTenant)
+	token, grant := generated(t, sequentialID(), markerSecret(), tenanttest.Tenant)
 	grants := credential.Grants{
 		grant.ID: grant,
 	}
@@ -120,7 +121,7 @@ func TestAGuessLearnsNeitherTenantNorGrant(t *testing.T) {
 }
 
 func TestNewGrantRefusesAnInvalidGrant(t *testing.T) {
-	_, valid := generated(t, sequentialID(), markerSecret(), testTenant)
+	_, valid := generated(t, sequentialID(), markerSecret(), tenanttest.Tenant)
 	invalid := credential.ErrInvalidGrant
 	type args struct {
 		id     credential.ID
@@ -135,16 +136,16 @@ func TestNewGrantRefusesAnInvalidGrant(t *testing.T) {
 	}{
 		{name: "valid", args: args{
 			id:     valid.ID,
-			tenant: testTenant,
+			tenant: tenanttest.Tenant,
 			digest: valid.Digest,
 		}, want: valid},
 		{name: "malformed id", args: args{
 			id:     "ABCDEFGHIJKL",
-			tenant: testTenant,
+			tenant: tenanttest.Tenant,
 			digest: valid.Digest,
 		}, wantErr: invalid},
 		{name: "empty id", args: args{
-			tenant: testTenant,
+			tenant: tenanttest.Tenant,
 			digest: valid.Digest,
 		}, wantErr: invalid},
 		{name: "no tenant", args: args{
@@ -153,7 +154,7 @@ func TestNewGrantRefusesAnInvalidGrant(t *testing.T) {
 		}, wantErr: invalid},
 		{name: "zero digest", args: args{
 			id:     valid.ID,
-			tenant: testTenant,
+			tenant: tenanttest.Tenant,
 		}, wantErr: invalid},
 	}
 	for _, tt := range tests {
@@ -170,11 +171,11 @@ func TestNewGrantRefusesAnInvalidGrant(t *testing.T) {
 }
 
 func TestAnEmptySecretMatchesNoDigest(t *testing.T) {
-	token, grant := generated(t, sequentialID(), markerSecret(), testTenant)
+	token, grant := generated(t, sequentialID(), markerSecret(), tenanttest.Tenant)
 	withoutDigest := credential.Grants{
 		token.ID: {
 			ID:     token.ID,
-			Tenant: testTenant,
+			Tenant: tenanttest.Tenant,
 		},
 	}
 	type args struct {
@@ -215,7 +216,7 @@ func TestAnEmptySecretMatchesNoDigest(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := tt.args.grants.Admit(tt.args.token, testTenant)
+			got, err := tt.args.grants.Admit(tt.args.token, tenanttest.Tenant)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
@@ -233,7 +234,7 @@ func TestAnEmptySecretMatchesNoDigest(t *testing.T) {
 }
 
 func TestParseDigestAcceptsOnlyAFullNonZeroDigest(t *testing.T) {
-	_, grant := generated(t, sequentialID(), markerSecret(), testTenant)
+	_, grant := generated(t, sequentialID(), markerSecret(), tenanttest.Tenant)
 	text := digestText(grant.Digest)
 	type args struct {
 		text string
@@ -276,7 +277,7 @@ func TestParseDigestAcceptsOnlyAFullNonZeroDigest(t *testing.T) {
 }
 
 func TestDigestEqualComparesEveryByte(t *testing.T) {
-	_, grant := generated(t, sequentialID(), markerSecret(), testTenant)
+	_, grant := generated(t, sequentialID(), markerSecret(), tenanttest.Tenant)
 	text := digestText(grant.Digest)
 	lastSymbol := "0"
 	if strings.HasSuffix(text, lastSymbol) {

@@ -9,6 +9,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tenanttest"
 )
 
 var errTransient = errors.New("entropy source busy")
@@ -35,30 +36,30 @@ func TestGenerateUsesTheInjectedRandomness(t *testing.T) {
 			name: "sequential symbols",
 			args: args{
 				random: randomness(sequentialID(), secret),
-				tenant: testTenant,
+				tenant: tenanttest.Tenant,
 			},
-			want: pairOf(t, "abcdefghijkl", secret, testTenant),
+			want: pairOf(t, "abcdefghijkl", secret, tenanttest.Tenant),
 		},
 		{
 			name: "every byte keeps its low five bits",
 			args: args{
 				random: randomness(wrapping, secret),
-				tenant: testTenant,
+				tenant: tenanttest.Tenant,
 			},
-			want: pairOf(t, "az27az27ag27", secret, testTenant),
+			want: pairOf(t, "az27az27ag27", secret, tenanttest.Tenant),
 		},
 		{
 			name: "no id bytes",
 			args: args{
 				random: bytes.NewReader(nil),
-				tenant: testTenant},
+				tenant: tenanttest.Tenant},
 			wantErr: credential.ErrNoRandomness,
 		},
 		{
 			name: "short id",
 			args: args{
 				random: bytes.NewReader(sequentialID()[1:]),
-				tenant: testTenant,
+				tenant: tenanttest.Tenant,
 			},
 			wantErr: credential.ErrNoRandomness,
 		},
@@ -66,7 +67,7 @@ func TestGenerateUsesTheInjectedRandomness(t *testing.T) {
 			name: "short secret",
 			args: args{
 				random: bytes.NewReader(append(sequentialID(), secret[1:]...)),
-				tenant: testTenant,
+				tenant: tenanttest.Tenant,
 			},
 			wantErr: credential.ErrNoRandomness,
 		},
@@ -92,7 +93,7 @@ func TestGenerateUsesTheInjectedRandomness(t *testing.T) {
 }
 
 func TestGenerateKeepsTheReaderFailure(t *testing.T) {
-	_, _, err := credential.Generate(bytes.NewReader(nil), testTenant, issuedAt)
+	_, _, err := credential.Generate(bytes.NewReader(nil), tenanttest.Tenant, issuedAt)
 
 	if !errors.Is(err, io.EOF) {
 		t.Errorf("err = %v, want it to carry io.EOF", err)
@@ -117,7 +118,7 @@ func TestGenerateRefusesAnIDItCouldNotRead(t *testing.T) {
 		rest: randomness(sequentialID(), markerSecret()),
 	}
 
-	token, _, err := credential.Generate(reader, testTenant, issuedAt)
+	token, _, err := credential.Generate(reader, tenanttest.Tenant, issuedAt)
 
 	if !errors.Is(err, credential.ErrNoRandomness) || !errors.Is(err, errTransient) {
 		t.Errorf("err = %v, want ErrNoRandomness carrying %v", err, errTransient)

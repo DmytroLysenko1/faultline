@@ -13,10 +13,10 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tenanttest"
 )
 
 const (
-	tenant       = "shop"
 	otherTenant  = "bank"
 	maxStaleness = 45 * time.Second
 	checkHorizon = 37 * time.Second
@@ -54,7 +54,7 @@ func issue(t *testing.T, seed byte, owner string) issued {
 
 func policy() ingestauth.Policy {
 	return ingestauth.Policy{
-		Tenant:       tenant,
+		Tenant:       tenanttest.Tenant,
 		MaxStaleness: maxStaleness,
 		CheckHorizon: checkHorizon,
 	}
@@ -83,8 +83,8 @@ func withSecretOf(owner, secretSource issued) string {
 }
 
 func TestAuthenticateTable(t *testing.T) {
-	shop := issue(t, 1, tenant)
-	stranger := issue(t, 2, tenant)
+	shop := issue(t, 1, tenanttest.Tenant)
+	stranger := issue(t, 2, tenanttest.Tenant)
 	bank := issue(t, 3, otherTenant)
 	grants := grantsOf(shop, bank)
 	type args struct {
@@ -191,8 +191,8 @@ func TestAuthenticateTable(t *testing.T) {
 }
 
 func TestUnknownIDAndWrongSecretLookTheSame(t *testing.T) {
-	shop := issue(t, 1, tenant)
-	stranger := issue(t, 2, tenant)
+	shop := issue(t, 1, tenanttest.Tenant)
+	stranger := issue(t, 2, tenanttest.Tenant)
 	authenticator := newAuthenticator(t, grantsOf(shop), time.Second)
 	_, unknown := authenticator.Authenticate(t.Context(), stranger.raw)
 	_, mismatch := authenticator.Authenticate(t.Context(), withSecretOf(shop, stranger))
@@ -212,8 +212,8 @@ func TestUnknownIDAndWrongSecretLookTheSame(t *testing.T) {
 }
 
 func TestAStaleDirectoryRejectsEveryoneAsUnavailable(t *testing.T) {
-	shop := issue(t, 1, tenant)
-	stranger := issue(t, 2, tenant)
+	shop := issue(t, 1, tenanttest.Tenant)
+	stranger := issue(t, 2, tenanttest.Tenant)
 	tests := []struct {
 		name      string
 		checkedAt time.Time
@@ -248,7 +248,7 @@ func TestAStaleDirectoryRejectsEveryoneAsUnavailable(t *testing.T) {
 }
 
 func TestANegativeAgeIsStale(t *testing.T) {
-	shop := issue(t, 1, tenant)
+	shop := issue(t, 1, tenanttest.Tenant)
 	authenticator := newAuthenticator(t, grantsOf(shop), -time.Nanosecond)
 	if _, err := authenticator.Authenticate(t.Context(), shop.raw); !errors.Is(err, ingestauth.ErrDirectoryStale) {
 		t.Fatalf("Authenticate = %v, want ErrDirectoryStale", err)
@@ -259,7 +259,7 @@ func TestANegativeAgeIsStale(t *testing.T) {
 }
 
 func TestFreshFollowsTheDirectory(t *testing.T) {
-	shop := issue(t, 1, tenant)
+	shop := issue(t, 1, tenanttest.Tenant)
 	directory := &fakeDirectory{snapshot: ingestauth.Snapshot{Grants: grantsOf(shop), CheckedAt: checkedAt}}
 	clock := clocktest.NewManual(checkedAt.Add(maxStaleness))
 	authenticator, err := ingestauth.NewAuthenticator(directory, clock, policy())
@@ -285,7 +285,11 @@ func TestPolicyMustCoverTheCheckHorizon(t *testing.T) {
 		{name: "the defaults", args: policy()},
 		{
 			name: "horizon equal to staleness",
-			args: ingestauth.Policy{Tenant: tenant, MaxStaleness: time.Minute, CheckHorizon: time.Minute},
+			args: ingestauth.Policy{
+				Tenant:       tenanttest.Tenant,
+				MaxStaleness: time.Minute,
+				CheckHorizon: time.Minute,
+			},
 		},
 		{
 			name:    "no tenant",
@@ -293,23 +297,38 @@ func TestPolicyMustCoverTheCheckHorizon(t *testing.T) {
 			wantErr: ingestauth.ErrInvalidPolicy,
 		},
 		{
-			name:    "zero horizon",
-			args:    ingestauth.Policy{Tenant: tenant, MaxStaleness: maxStaleness},
+			name: "zero horizon",
+			args: ingestauth.Policy{
+				Tenant:       tenanttest.Tenant,
+				MaxStaleness: maxStaleness,
+			},
 			wantErr: ingestauth.ErrInvalidPolicy,
 		},
 		{
-			name:    "negative horizon",
-			args:    ingestauth.Policy{Tenant: tenant, MaxStaleness: maxStaleness, CheckHorizon: -time.Second},
+			name: "negative horizon",
+			args: ingestauth.Policy{
+				Tenant:       tenanttest.Tenant,
+				MaxStaleness: maxStaleness,
+				CheckHorizon: -time.Second,
+			},
 			wantErr: ingestauth.ErrInvalidPolicy,
 		},
 		{
-			name:    "horizon past staleness",
-			args:    ingestauth.Policy{Tenant: tenant, MaxStaleness: checkHorizon, CheckHorizon: maxStaleness},
+			name: "horizon past staleness",
+			args: ingestauth.Policy{
+				Tenant:       tenanttest.Tenant,
+				MaxStaleness: checkHorizon,
+				CheckHorizon: maxStaleness,
+			},
 			wantErr: ingestauth.ErrInvalidPolicy,
 		},
 		{
-			name:    "staleness past the revocation limit",
-			args:    ingestauth.Policy{Tenant: tenant, MaxStaleness: time.Minute + time.Nanosecond, CheckHorizon: checkHorizon},
+			name: "staleness past the revocation limit",
+			args: ingestauth.Policy{
+				Tenant:       tenanttest.Tenant,
+				MaxStaleness: time.Minute + time.Nanosecond,
+				CheckHorizon: checkHorizon,
+			},
 			wantErr: ingestauth.ErrInvalidPolicy,
 		},
 	}
@@ -349,7 +368,7 @@ func TestReasonNames(t *testing.T) {
 
 func FuzzAuthenticate(f *testing.F) {
 	seed := bytes.Repeat([]byte{7}, tokenBytes)
-	token, grant, err := credential.Generate(bytes.NewReader(seed), tenant, checkedAt)
+	token, grant, err := credential.Generate(bytes.NewReader(seed), tenanttest.Tenant, checkedAt)
 	if err != nil {
 		f.Fatalf("Generate: %v", err)
 	}

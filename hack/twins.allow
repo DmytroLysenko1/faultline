@@ -9,7 +9,6 @@ func 22 nodes: exited@internal/application/rolestack/rolestacktest/supervised.go
 func 22 nodes: later@internal/domain/topology/red_test.go later@internal/domain/topology/snapshot.go later@internal/domain/topology/traffic/record.go later@test/replay/replay_test.go 1 — baseline 20c1bb2, owner pending
 func 24 nodes: accountGuards@internal/infrastructure/natsjs/rights/rights_test.go accountSubjects@internal/infrastructure/natsjs/tokens/guards_internal_test.go 1 — baseline 20c1bb2, owner pending
 func 26 nodes: shapeOnly@internal/domain/topology/builder_test.go shapeOnly@internal/domain/topology/graph/graph_test.go 1 — baseline 20c1bb2, owner pending
-func 31 nodes: Attributes@internal/domain/telemetry/telemetrytest/telemetrytest.go attributesOf@internal/domain/telemetry/response/response_test.go 1 — baseline 20c1bb2, owner pending
 func 31 nodes: HasCode@internal/infrastructure/natsjs/classify.go refusedWith@internal/infrastructure/natsjs/natsjstest/ready.go 1 — baseline 20c1bb2, owner pending
 func 31 nodes: hasFinalMeaning@internal/infrastructure/natsjs/journal/meaning.go stopCaused@internal/infrastructure/natsjs/checkpoint/stop.go 1 — baseline 20c1bb2, FIX is-any mechanism → natsjs.IsAny; lists stay with their owners (Q8)
 func 32 nodes: latestErr@internal/application/processing/processingtest/sinkcontract.go latestErr@internal/infrastructure/natsjs/checkpoint/store_test.go latestErr@internal/infrastructure/natsjs/checkpoint/world_internal_test.go 1 — baseline 20c1bb2, owner pending
