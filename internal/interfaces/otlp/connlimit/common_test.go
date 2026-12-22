@@ -18,7 +18,7 @@ import (
 
 const (
 	startSeconds  = 1_000_000
-	markLifetime  = 60 * time.Second
+	activeWindow  = 60 * time.Second
 	lockProbeWait = time.Second
 	eventRefused  = "otlp.connections.refused"
 	newcomerName  = "newcomer"
@@ -97,8 +97,8 @@ func (b *probedLogs) Write(p []byte) (int, error) {
 }
 
 type fixture struct {
-	t        *testing.T
-	clock    *clocktest.Manual
+	t        testing.TB
+	clock    *clocktest.Hooked
 	base     time.Time
 	inner    *queuedListener
 	logs     *probedLogs
@@ -109,11 +109,13 @@ type fixture struct {
 	locked   int
 }
 
-func newFixture(t *testing.T, maxConnections int) *fixture {
+func newFixture(t testing.TB, maxConnections int) *fixture {
 	t.Helper()
 	f := &fixture{
-		t:        t,
-		clock:    clocktest.NewManual(time.Unix(startSeconds, 0)),
+		t: t,
+		clock: &clocktest.Hooked{
+			Manual: clocktest.NewManual(time.Unix(startSeconds, 0)),
+		},
 		inner:    &queuedListener{},
 		logs:     &probedLogs{},
 		conns:    map[string]*fakeConn{},
@@ -124,7 +126,7 @@ func newFixture(t *testing.T, maxConnections int) *fixture {
 	}))
 	listener, err := connlimit.NewListener(f.inner, connlimit.Limits{
 		MaxConnections:     maxConnections,
-		MarkLifetime:       markLifetime,
+		ActiveWindow:       activeWindow,
 		RefusalLogInterval: warnInterval,
 	}, f.clock, logger)
 	if err != nil {
@@ -183,13 +185,24 @@ func (f *fixture) offerFrom(name string, remote fakeAddr) net.Conn {
 	return accepted
 }
 
-func (f *fixture) mark(name string, id credential.ID) {
+func (f *fixture) remoteOf(name string) net.Addr {
 	f.t.Helper()
 	accepted, found := f.accepted[name]
 	if !found {
 		f.t.Fatalf("%s was never accepted", name)
 	}
-	f.listener.Authenticated(accepted.RemoteAddr(), id)
+	return accepted.RemoteAddr()
+}
+
+func (f *fixture) serve(remote net.Addr, id credential.ID) connlimit.Visit {
+	visit := f.listener.Serving(remote)
+	f.listener.Authenticated(remote, id)
+	return visit
+}
+
+func (f *fixture) mark(name string, id credential.ID) {
+	f.t.Helper()
+	f.serve(f.remoteOf(name), id).Served()
 }
 
 func (f *fixture) release(names ...string) {

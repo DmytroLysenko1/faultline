@@ -10,6 +10,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
@@ -81,17 +82,15 @@ func defaultGraph() graphConfig {
 	}
 }
 
-func defaultVariables() loadedVariables {
-	return loadedVariables{
+func defaultVariables(edits ...func(loaded *loadedVariables)) loadedVariables {
+	loaded := loadedVariables{
 		Shared:       defaultConfig(),
 		Graph:        defaultGraph(),
 		FeedMaxBytes: 64 << 20,
 	}
-}
-
-func variablesWith(edit func(loaded *loadedVariables)) loadedVariables {
-	loaded := defaultVariables()
-	edit(&loaded)
+	for _, edit := range edits {
+		edit(&loaded)
+	}
 	return loaded
 }
 
@@ -190,7 +189,7 @@ func TestLoadReadsEveryVariable(t *testing.T) {
 			Args: map[string]string{
 				envFeedMaxBytes: "512MiB",
 			},
-			Want: variablesWith(func(loaded *loadedVariables) {
+			Want: defaultVariables(func(loaded *loadedVariables) {
 				loaded.FeedMaxBytes = 512 << 20
 			}),
 		},
@@ -199,7 +198,7 @@ func TestLoadReadsEveryVariable(t *testing.T) {
 			Args: map[string]string{
 				envFeedMaxBytes: "50331648B",
 			},
-			Want: variablesWith(func(loaded *loadedVariables) {
+			Want: defaultVariables(func(loaded *loadedVariables) {
 				loaded.FeedMaxBytes = 48 << 20
 			}),
 		},
@@ -208,7 +207,7 @@ func TestLoadReadsEveryVariable(t *testing.T) {
 			Args: map[string]string{
 				envFeedMaxBytes: "131072KiB",
 			},
-			Want: variablesWith(func(loaded *loadedVariables) {
+			Want: defaultVariables(func(loaded *loadedVariables) {
 				loaded.FeedMaxBytes = 128 << 20
 			}),
 		},
@@ -218,7 +217,7 @@ func TestLoadReadsEveryVariable(t *testing.T) {
 				envPairingTTL:   "30s",
 				envTombstoneTTL: "30s",
 			},
-			Want: variablesWith(func(loaded *loadedVariables) {
+			Want: defaultVariables(func(loaded *loadedVariables) {
 				loaded.Graph.Topology.PairingTTL = 30 * time.Second
 				loaded.Graph.Topology.TombstoneTTL = 30 * time.Second
 			}),
@@ -580,7 +579,7 @@ func TestTheProcessorReportsEveryRuleThatFailsInLoadAndBuildAtOnce(t *testing.T)
 		envSketchEntries:     "3000000",
 		envIdleAdvanceAfter:  "500ms",
 		envAPIResponseBudget: "128MiB",
-		envSelfTracing:       defaultOTLPAddr,
+		envSelfTracing:       otlp.DefaultAddress,
 	}), processorRole())
 	want := []string{
 		"TOMBSTONE_TTL: 20s must not be below PAIRING_TTL (30s)",
@@ -646,7 +645,7 @@ func TestASelfTracingEndpointAtTheIngestAddressRefusesToStartNamingBothVariables
 	for _, command := range []string{commandIngester, commandProcessor, commandAll} {
 		t.Run(command, func(t *testing.T) {
 			values := processorEnvironment(t, map[string]string{
-				envSelfTracing: defaultOTLPAddr,
+				envSelfTracing: otlp.DefaultAddress,
 			})
 			want := `SELF_TRACING_ENDPOINT: "127.0.0.1:4317" must differ from OTLP_GRPC_ADDR`
 			assertRefusedWithTheLine(t, command, values, want)

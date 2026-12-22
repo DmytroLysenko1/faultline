@@ -26,8 +26,6 @@ import (
 const (
 	rejectedMessage    = "ingest token rejected"
 	unavailableTokens  = "ingest token directory unavailable"
-	authorization      = "authorization"
-	eventAuthRejected  = "otlp.auth.rejected"
 	eventAuthFailed    = "otlp.auth.failed"
 	authEventPrefix    = "otlp.auth."
 	authSecret         = "SECRET-DIRECTORY-DETAIL"
@@ -40,17 +38,13 @@ const (
 	unparsableTokenID  = "unparsable22"
 	bareTokenID        = "baresentinel"
 	tenantHintHeader   = "x-tenant-hint"
-	tenantHint         = "shop"
+	tenantHint         = "hinted-tenant"
 	bearerPrefix       = "Bearer "
 	otherSchemePrefix  = "Basic  "
 	expectedRejections = 1
 )
 
 var errDirectoryBroken = errors.New(authSecret)
-
-func tokenWith(id string) string {
-	return credential.Prefix + id + otlptest.Token[len(credential.Prefix)+credential.IDLength:]
-}
 
 func rejection(reason ingestauth.Reason, id string) error {
 	return ingestauth.RejectionError{
@@ -60,13 +54,13 @@ func rejection(reason ingestauth.Reason, id string) error {
 }
 
 var tokenOutcomes = map[string]error{
-	tokenWith(unparsableTokenID): rejection(ingestauth.ReasonMalformed, ""),
-	tokenWith(unknownTokenID):    rejection(ingestauth.ReasonUnknown, unknownTokenID),
-	tokenWith(mismatchedTokenID): rejection(ingestauth.ReasonMismatch, mismatchedTokenID),
-	tokenWith(foreignTokenID):    rejection(ingestauth.ReasonTenant, foreignTokenID),
-	tokenWith(staleTokenID):      fmt.Errorf("snapshot: %w", ingestauth.ErrDirectoryStale),
-	tokenWith(brokenTokenID):     errDirectoryBroken,
-	tokenWith(bareTokenID):       ingestauth.ErrUnauthenticated,
+	otlptest.TokenOf(unparsableTokenID): rejection(ingestauth.ReasonMalformed, ""),
+	otlptest.TokenOf(unknownTokenID):    rejection(ingestauth.ReasonUnknown, unknownTokenID),
+	otlptest.TokenOf(mismatchedTokenID): rejection(ingestauth.ReasonMismatch, mismatchedTokenID),
+	otlptest.TokenOf(foreignTokenID):    rejection(ingestauth.ReasonTenant, foreignTokenID),
+	otlptest.TokenOf(staleTokenID):      fmt.Errorf("snapshot: %w", ingestauth.ErrDirectoryStale),
+	otlptest.TokenOf(brokenTokenID):     errDirectoryBroken,
+	otlptest.TokenOf(bareTokenID):       ingestauth.ErrUnauthenticated,
 }
 
 func byToken(ctx context.Context, token string) (ingestauth.Principal, error) {
@@ -76,7 +70,7 @@ func byToken(ctx context.Context, token string) (ingestauth.Principal, error) {
 	return otlptest.AdmitToken(ctx, token)
 }
 
-func startByToken(t *testing.T, acceptor acceptorFunc) harness {
+func startByToken(t *testing.T, acceptor otlptest.AcceptorFunc) harness {
 	t.Helper()
 	return startGuarded(t, acceptor, byToken)
 }
@@ -92,7 +86,7 @@ func carrying(values ...string) sent {
 }
 
 func bearing(id string) sent {
-	return carrying(bearerPrefix + tokenWith(id))
+	return carrying(bearerPrefix + otlptest.TokenOf(id))
 }
 
 func (s sent) context(ctx context.Context) context.Context {
@@ -100,7 +94,7 @@ func (s sent) context(ctx context.Context) context.Context {
 		return ctx
 	}
 	return metadata.NewOutgoingContext(ctx, metadata.MD{
-		authorization: s.credentials,
+		otlptest.AuthorizationHeader: s.credentials,
 	})
 }
 
@@ -305,7 +299,7 @@ func TestTheHandlerNeverSeesTheAuthorizationHeader(t *testing.T) {
 		Authorization []string
 		TenantHint    []string
 	}{
-		Authorization: got.Get(authorization),
+		Authorization: got.Get(otlptest.AuthorizationHeader),
 		TenantHint:    got.Get(tenantHintHeader),
 	}
 	if diff := cmp.Diff(want, gotHeaders); diff != "" {
@@ -332,7 +326,7 @@ func TestRejectionFloodWritesOneWarnPerReasonPerInterval(t *testing.T) {
 	warned := func(reason string, suppressed int) map[string]any {
 		return map[string]any{
 			"level":               "WARN",
-			"msg":                 eventAuthRejected,
+			"msg":                 otlptest.AuthRejectedEvent,
 			"reason":              reason,
 			"suppressed_requests": float64(suppressed),
 		}
@@ -345,7 +339,7 @@ func TestRejectionFloodWritesOneWarnPerReasonPerInterval(t *testing.T) {
 		mismatch,
 		warned("missing", floodedRequests-1),
 	}
-	if diff := cmp.Diff(want, withoutPeer(withoutTime(h.Logs.All(t, eventAuthRejected)))); diff != "" {
+	if diff := cmp.Diff(want, withoutPeer(withoutTime(h.Logs.All(t, otlptest.AuthRejectedEvent)))); diff != "" {
 		t.Errorf("rejection log (-want +got):\n%s", diff)
 	}
 }
@@ -353,7 +347,7 @@ func TestRejectionFloodWritesOneWarnPerReasonPerInterval(t *testing.T) {
 func TestARejectionLogNamesItsPeer(t *testing.T) {
 	h := startByToken(t, returning(ingest.AcceptResult{}, nil))
 	carrying().export(t, h)
-	events := h.Logs.All(t, eventAuthRejected)
+	events := h.Logs.All(t, otlptest.AuthRejectedEvent)
 	if len(events) != expectedRejections || events[0]["peer"] != "bufconn" {
 		t.Errorf("rejection events %v, want one naming the peer bufconn", events)
 	}
@@ -413,7 +407,7 @@ func TestAnAdmittedTokenReachesTheAcceptor(t *testing.T) {
 	acceptor := &countingAcceptor{}
 	h := startGuarded(t, acceptor.accept, otlptest.Admitting())
 	carrying(bearerPrefix+otlptest.Token).export(t, h)
-	carrying(bearerPrefix+tokenWith(unknownTokenID)).export(t, h)
+	carrying(bearerPrefix+otlptest.TokenOf(unknownTokenID)).export(t, h)
 	if got := acceptor.calls.Load(); got != 1 {
 		t.Errorf("acceptor called %d times, want once for the admitted token", got)
 	}
@@ -446,7 +440,7 @@ func TestAnUnclassifiedRejectionIsUnauthenticatedAndCountedAsFailed(t *testing.T
 		},
 		Stats:    h.Tap.Stats(),
 		Failures: len(h.Logs.All(t, eventAuthFailed)),
-		Warnings: len(h.Logs.All(t, eventAuthRejected)),
+		Warnings: len(h.Logs.All(t, otlptest.AuthRejectedEvent)),
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("mismatch (-want +got):\n%s", diff)

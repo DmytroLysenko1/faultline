@@ -19,6 +19,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/recovery"
@@ -42,10 +43,11 @@ func (f acceptFunc) accept(ctx context.Context, request ptraceotlp.ExportRequest
 }
 
 type runFixture struct {
-	export guardedExport
-	gate   *admission.Gate
-	logs   *logtest.Buffer
-	clock  *clocktest.Manual
+	export      guardedExport
+	gate        *admission.Gate
+	connections *connlimit.Listener
+	logs        *logtest.Buffer
+	clock       *clocktest.Manual
 }
 
 func newRunFixture(t *testing.T, receiver exportAcceptor) runFixture {
@@ -66,6 +68,12 @@ func newRunFixture(t *testing.T, receiver exportAcceptor) runFixture {
 		logs:  logs,
 		clock: clock,
 	}
+}
+
+func (f runFixture) behind(listener *connlimit.Listener) runFixture {
+	f.connections = listener
+	f.gate.Marks = listener
+	return f
 }
 
 func (f runFixture) run(t *testing.T, body exportBody) error {
@@ -89,7 +97,14 @@ func (f runFixture) mustFail(t *testing.T, body exportBody) {
 func (f runFixture) handle(t *testing.T, decode func(any) error) (any, error) {
 	t.Helper()
 	ctx := f.export.gate.decide(t.Context(), metadata.Pairs(authorizationHeader, "Bearer "+otlptest.Token))
-	return f.export.handle(nil, ctx, decode, nil)
+	return f.onGRPC().handle(nil, ctx, decode, nil)
+}
+
+func (f runFixture) onGRPC() grpcExport {
+	return grpcExport{
+		export:      f.export,
+		connections: f.connections,
+	}
 }
 
 func (f runFixture) handleError(t *testing.T, decode func(any) error) error {

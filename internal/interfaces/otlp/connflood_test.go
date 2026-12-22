@@ -175,15 +175,15 @@ func TestALegitimateClientReconnectsDuringAConnectionFlood(t *testing.T) {
 		},
 		{
 			name: "all, 500 conn/s, no delay",
-			args: args{limitOfAllRole, floodRate, 0},
+			args: args{otlp.DefaultAllMaxConnections, floodRate, 0},
 		},
 		{
 			name: "all, 100 conn/s, 20 ms to the first stream",
-			args: args{limitOfAllRole, 100, 20 * time.Millisecond},
+			args: args{otlp.DefaultAllMaxConnections, 100, 20 * time.Millisecond},
 		},
 		{
 			name: "all, 50 conn/s, 50 ms to the first stream",
-			args: args{limitOfAllRole, 50, 50 * time.Millisecond},
+			args: args{otlp.DefaultAllMaxConnections, 50, 50 * time.Millisecond},
 		},
 	}
 	for _, tt := range tests {
@@ -210,7 +210,7 @@ func reconnect(t *testing.T, address string, firstStream time.Duration) (time.Du
 	t.Helper()
 	client, err := grpc.NewClient("passthrough:///"+address,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		otlptest.WithToken(tokenWith(tokenOfA)),
+		otlptest.WithToken(otlptest.TokenOf(tokenOfA)),
 		delayedDialer(firstStream),
 	)
 	if err != nil {

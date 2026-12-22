@@ -88,7 +88,7 @@ func startPipeline(t *testing.T, limits journaltest.Limits) pipeline {
 
 func dial(t *testing.T, listener *bufconn.Listener) *grpc.ClientConn {
 	t.Helper()
-	conn, err := grpc.NewClient("passthrough:///bufconn",
+	conn, err := grpc.NewClient(otlptest.BufconnAddress,
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
 			return listener.DialContext(ctx)
 		}),

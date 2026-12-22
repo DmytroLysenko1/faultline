@@ -116,7 +116,7 @@ func headerBlock(t *testing.T, padding padding) []byte {
 			Value: "trailers",
 		},
 		{
-			Name:  "authorization",
+			Name:  otlptest.AuthorizationHeader,
 			Value: "Bearer " + otlptest.Token,
 		},
 	} {

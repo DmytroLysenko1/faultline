@@ -167,7 +167,7 @@ func requestHeaders(t *testing.T) []byte {
 			Value: "trailers",
 		},
 		{
-			Name:  authorization,
+			Name:  otlptest.AuthorizationHeader,
 			Value: bearerPrefix + otlptest.Token,
 		},
 	} {
@@ -218,7 +218,7 @@ type stallServer struct {
 	logs     *logtest.Buffer
 }
 
-func serveStalling(t *testing.T, acceptor acceptorFunc, holdLimit time.Duration) stallServer {
+func serveStalling(t *testing.T, acceptor otlptest.AcceptorFunc, holdLimit time.Duration) stallServer {
 	t.Helper()
 	logs := &logtest.Buffer{}
 	settings := options(logs, clocktest.NewManual(time.Unix(0, 0)))

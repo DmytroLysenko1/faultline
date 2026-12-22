@@ -36,8 +36,6 @@ const (
 	stageTap       = "otlp/tap"
 	stageAdmission = "otlp/admission"
 	network        = "tcp"
-	handshakeSlack = 500 * time.Millisecond
-	drainGrace     = otlp.ConnectionTimeout + handshakeSlack
 
 	contributionConnections = "otlp connections"
 )
@@ -66,6 +64,21 @@ type Config struct {
 	Logger            *slog.Logger
 }
 
+func (c *Config) listen() *otlp.Listen {
+	return &otlp.Listen{
+		Address:  c.Address,
+		CertFile: c.TLSCertFile,
+		KeyFile:  c.TLSKeyFile,
+	}
+}
+
+func (c *Config) limits() otlp.IngestLimits {
+	return otlp.IngestLimits{
+		RequestsPerSecond: c.RequestsPerSecond,
+		MaxConnections:    c.MaxConnections,
+	}
+}
+
 type openListener func(ctx context.Context, network, address string) (net.Listener, error)
 
 type receiver struct {
@@ -87,12 +100,9 @@ type published struct {
 }
 
 func Layer(config *Config, auth AuthSource) (rolestack.Layer, error) {
-	certificate, listenErr := otlp.ListenCertificate(otlp.Listen{
-		Address:  config.Address,
-		CertFile: config.TLSCertFile,
-		KeyFile:  config.TLSKeyFile,
-	})
-	if err := errors.Join(listenErr, otlp.ValidateAdmission(config.RequestsPerSecond, config.MaxConnections)); err != nil {
+	addresses := config.listen()
+	certificate, listenErr := otlp.ListenCertificate(addresses)
+	if err := errors.Join(listenErr, otlp.ValidateAdmission(config.limits(), addresses.HTTPEnabled())); err != nil {
 		return rolestack.Layer{}, err
 	}
 	unit := &receiver{
@@ -107,7 +117,7 @@ func Layer(config *Config, auth AuthSource) (rolestack.Layer, error) {
 		Unit:        unit,
 		StatsGroups: unit.statsGroups,
 		Components:  []string{Component},
-		StopBudget:  httpstop.StopBudget(drainGrace),
+		StopBudget:  httpstop.StopBudget(otlp.StopGrace),
 		Contributions: func() []membudget.Contribution {
 			return contributions
 		},
@@ -247,7 +257,7 @@ func (u *receiver) Stop(ctx context.Context) error {
 		Server: httpstop.Server{
 			Soft:  httpstop.Blocking(u.server.GracefulStop),
 			Hard:  u.hardStop,
-			Grace: drainGrace,
+			Grace: otlp.StopGrace,
 		},
 		Supervisor: u.sup,
 		Component:  Component,

@@ -15,7 +15,6 @@ import (
 const (
 	faultlineValues   = "otel-demo-faultline-values.yaml"
 	faultlineExporter = "otlp_grpc/faultline"
-	authorizationKey  = "authorization"
 	envReferenceStart = "${env:"
 	envReferenceEnd   = "}"
 )
@@ -81,7 +80,7 @@ func referencedVariable(header string) string {
 
 func TestTheCollectorSendsTheIngestTokenFromItsSecret(t *testing.T) {
 	values := readCollectorValues(t)
-	header := values.Collector.Config.Exporters[faultlineExporter].Headers[authorizationKey]
+	header := values.Collector.Config.Exporters[faultlineExporter].Headers[otlptest.AuthorizationHeader]
 	got := collectorAuth{
 		Header: header,
 		Secret: values.secretOf(referencedVariable(header)),

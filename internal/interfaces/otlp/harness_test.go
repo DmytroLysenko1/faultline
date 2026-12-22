@@ -31,19 +31,12 @@ import (
 const (
 	exportMethod = "/opentelemetry.proto.collector.trace.v1.TraceService/Export"
 	bufferBytes  = 256 << 10
-	bufconnAddr  = "passthrough:///bufconn"
 )
 
 var errNotRaw = errors.New("raw codec carries only *rawMessage")
 
 func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m)
-}
-
-type acceptorFunc func(ctx context.Context, command ingest.AcceptCommand) (ingest.AcceptResult, error)
-
-func (f acceptorFunc) Execute(ctx context.Context, command ingest.AcceptCommand) (ingest.AcceptResult, error) {
-	return f(ctx, command)
 }
 
 type harness struct {
@@ -56,7 +49,7 @@ type harness struct {
 }
 
 type setup struct {
-	acceptor      acceptorFunc
+	acceptor      otlptest.AcceptorFunc
 	authenticator otlptest.AuthenticatorFunc
 	gate          *admission.Gate
 	holdLimit     time.Duration
@@ -74,7 +67,7 @@ func defaultGate(t *testing.T) *admission.Gate {
 	return otlptest.Gate(t, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond))
 }
 
-func serveTapped(t *testing.T, listener net.Listener, acceptor acceptorFunc, gate *otlp.Tap, settings otlp.Options) {
+func serveTapped(t *testing.T, listener net.Listener, acceptor otlptest.AcceptorFunc, gate *otlp.Tap, settings otlp.Options) {
 	t.Helper()
 	serveGuarded(t, acceptor, otlp.Guards{
 		Tap:       gate,
@@ -88,7 +81,7 @@ func unlimited(tb testing.TB, listener net.Listener) *connlimit.Listener {
 	return otlptest.Limited(tb, listener, otlp.ConnectionLimits(otlp.MaxMaxConnections), clocktest.NewManual(time.Unix(0, 0)))
 }
 
-func serveGuarded(t *testing.T, acceptor acceptorFunc, guards otlp.Guards, settings otlp.Options) {
+func serveGuarded(t *testing.T, acceptor otlptest.AcceptorFunc, guards otlp.Guards, settings otlp.Options) {
 	t.Helper()
 	server := otlp.NewServer(acceptor, guards, settings)
 	var serving sync.WaitGroup
@@ -103,14 +96,14 @@ func serveGuarded(t *testing.T, acceptor acceptorFunc, guards otlp.Guards, setti
 	})
 }
 
-func start(t *testing.T, acceptor acceptorFunc) harness {
+func start(t *testing.T, acceptor otlptest.AcceptorFunc) harness {
 	t.Helper()
 	return startGuarded(t, acceptor, otlptest.Admitting(), otlptest.WithTestToken())
 }
 
 func startGuarded(
 	t *testing.T,
-	acceptor acceptorFunc,
+	acceptor otlptest.AcceptorFunc,
 	authenticator otlptest.AuthenticatorFunc,
 	credentials ...grpc.DialOption,
 ) harness {
@@ -164,7 +157,7 @@ func dialWith(
 		grpc.WithContextDialer(dialer),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 	}, credentials...)
-	conn, err := grpc.NewClient(bufconnAddr, settings...)
+	conn, err := grpc.NewClient(otlptest.BufconnAddress, settings...)
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
@@ -176,7 +169,7 @@ func dialWith(
 	return conn
 }
 
-func returning(result ingest.AcceptResult, err error) acceptorFunc {
+func returning(result ingest.AcceptResult, err error) otlptest.AcceptorFunc {
 	return func(context.Context, ingest.AcceptCommand) (ingest.AcceptResult, error) {
 		return result, err
 	}

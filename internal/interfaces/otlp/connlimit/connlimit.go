@@ -45,14 +45,14 @@ type admittance struct {
 
 type Limits struct {
 	MaxConnections     int
-	MarkLifetime       time.Duration
+	ActiveWindow       time.Duration
 	RefusalLogInterval time.Duration
 }
 
 func (l Limits) validate() error {
-	if l.MaxConnections < MinConnections || l.MarkLifetime <= 0 || l.RefusalLogInterval <= 0 {
-		return fmt.Errorf("max connections %d, mark lifetime %s, refusal log interval %s: %w",
-			l.MaxConnections, l.MarkLifetime, l.RefusalLogInterval, ErrInvalidLimits)
+	if l.MaxConnections < MinConnections || l.ActiveWindow <= 0 || l.RefusalLogInterval <= 0 {
+		return fmt.Errorf("max connections %d, active window %s, refusal log interval %s: %w",
+			l.MaxConnections, l.ActiveWindow, l.RefusalLogInterval, ErrInvalidLimits)
 	}
 	return nil
 }
@@ -72,11 +72,22 @@ type Stats struct {
 	Unreleased             int
 }
 
+type Visit struct {
+	conn *trackedConn
+}
+
+func (v Visit) Served() {
+	if v.conn != nil {
+		v.conn.served()
+	}
+}
+
 type Listener struct {
 	Inner      net.Listener
 	Limits     Limits
 	Clock      clock
 	Logger     *slog.Logger
+	epoch      time.Time
 	refusals   *throttle.Throttle
 	lock       sync.Mutex
 	conns      map[*trackedConn]struct{}
@@ -101,6 +112,7 @@ func NewListener(
 		Limits:     limits,
 		Clock:      clock,
 		Logger:     logger,
+		epoch:      clock.Now(),
 		refusals:   throttle.New(limits.RefusalLogInterval, clock),
 		conns:      map[*trackedConn]struct{}{},
 		unreleased: map[*trackedConn]struct{}{},
@@ -128,13 +140,36 @@ func (l *Listener) Addr() net.Addr {
 }
 
 func (l *Listener) Authenticated(remote net.Addr, id credential.ID) {
-	addr, tracked := remote.(trackedAddr)
-	if !tracked || addr.conn.owner != l {
+	conn, ours := l.tracked(remote)
+	if !ours {
 		return
 	}
 	l.lock.Lock()
 	defer l.lock.Unlock()
-	addr.conn.mark(id, l.Clock.Now().Add(l.Limits.MarkLifetime))
+	conn.mark(id)
+}
+
+func (l *Listener) Serving(remote net.Addr) Visit {
+	conn, ours := l.tracked(remote)
+	if !ours {
+		return Visit{}
+	}
+	conn.serving()
+	return Visit{
+		conn: conn,
+	}
+}
+
+func (l *Listener) tracked(remote net.Addr) (*trackedConn, bool) {
+	addr, tracked := remote.(trackedAddr)
+	if !tracked || addr.conn.owner != l {
+		return nil, false
+	}
+	return addr.conn, true
+}
+
+func (l *Listener) sinceEpoch() time.Duration {
+	return l.Clock.Now().Sub(l.epoch)
 }
 
 func (l *Listener) Stats() Stats {
@@ -163,7 +198,7 @@ func (l *Listener) admit(conn net.Conn) (*trackedConn, bool) {
 func (l *Listener) register(conn net.Conn) admittance {
 	l.lock.Lock()
 	defer l.lock.Unlock()
-	evicted, refused := l.makeRoom(l.Clock.Now())
+	evicted, refused := l.makeRoom(l.sinceEpoch())
 	if refused != notRefused {
 		l.countRefusal(refused)
 		return admittance{
@@ -178,14 +213,14 @@ func (l *Listener) register(conn net.Conn) admittance {
 	}
 }
 
-func (l *Listener) makeRoom(now time.Time) (*trackedConn, refusalReason) {
+func (l *Listener) makeRoom(sinceEpoch time.Duration) (*trackedConn, refusalReason) {
 	if len(l.conns) < l.Limits.MaxConnections {
 		return nil, notRefused
 	}
 	if len(l.conns)+len(l.unreleased) >= l.Limits.RetainedConnections() {
 		return nil, refusedUnreleased
 	}
-	evicted := l.victim(now)
+	evicted := l.victim(sinceEpoch)
 	if evicted == nil {
 		return nil, refusedNoVictim
 	}

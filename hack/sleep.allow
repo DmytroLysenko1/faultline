@@ -48,7 +48,6 @@ internal/infrastructure/partition/integration_internal_test.go 1 — baseline 20
 internal/interfaces/connectapi/connectapi_test.go 2 — baseline 20c1bb2, owner pending
 internal/interfaces/connectapi/graphservice/slowreader_test.go 1 — baseline 20c1bb2, owner pending
 internal/interfaces/connectapi/heap_probe_test.go 1 — baseline 20c1bb2, owner pending
-internal/interfaces/otlp/connections_test.go 1 — baseline 20c1bb2, owner pending
 internal/interfaces/otlp/connflood_test.go 4 — baseline 20c1bb2, owner pending
 internal/interfaces/otlp/connlimit/common_test.go 1 — baseline 20c1bb2, owner pending
 internal/interfaces/otlp/otlptest/holding.go 1 — WaitArrivals moved from server_test.go (baseline 20c1bb2), owner pending

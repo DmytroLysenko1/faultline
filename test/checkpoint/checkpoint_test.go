@@ -141,7 +141,7 @@ func (s *system) startOTLP(t *testing.T) ptraceotlp.GRPCClient {
 			t.Errorf("Serve: %v", err)
 		}
 	})
-	conn, err := grpc.NewClient("passthrough:///bufconn",
+	conn, err := grpc.NewClient(otlptest.BufconnAddress,
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
 			return listener.DialContext(ctx)
 		}),

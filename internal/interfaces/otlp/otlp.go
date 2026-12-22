@@ -25,10 +25,13 @@ const (
 	MaxConnectionAge      = 5 * time.Minute
 	MaxConnectionAgeGrace = 10 * time.Second
 	ConnectionTimeout     = 3 * time.Second
+	StopGrace             = ConnectionTimeout + handshakeSlack
 	RetryDelay            = time.Second
 	LogInterval           = 10 * time.Second
 	MaxErrorMessageBytes  = 1 << 10
 	MaxSpansPerRequest    = MaxDecodedBytes / decodelimit.MinSpanWeight
+
+	handshakeSlack = 500 * time.Millisecond
 
 	RequestSlots             = 10
 	MinTokenShare            = 2
@@ -42,11 +45,21 @@ const (
 	ConnWindowBytes          = MaxConcurrentStreams * MaxRecvMsgBytes
 
 	DefaultMaxConnections         = 64
+	DefaultAllMaxConnections      = 4
 	MaxMaxConnections             = 1024
-	MarkLifetime                  = MaxConnectionIdle
 	ConnectionHeapBytes           = 80 << 10
 	RefusalHeapBaseBytes          = 12 << 20
 	RefusalHeapPerConnectionBytes = 2 << 20
+
+	httpBufferBytes           = 4 << 10
+	httpBuffers               = 2
+	httpTLSRecordBytes        = 16_645
+	httpConnectionStructBytes = 4 << 10
+	httpPooledStructBytes     = 2 << 10
+	httpPoolGenerations       = 2
+	httpConnectionBytes       = headerBudgetBytes + httpBuffers*httpBufferBytes + httpTLSRecordBytes + httpConnectionStructBytes
+	httpPooledBytes           = headerBudgetBytes + httpBuffers*httpBufferBytes + httpPooledStructBytes
+	httpRetainedBytes         = httpConnectionBytes + httpPoolGenerations*httpPooledBytes
 )
 
 func MaxBatchFootprint() int64 {
@@ -114,11 +127,16 @@ func WorstHeapBytes() int64 {
 func ConnectionLimits(maxConnections int) connlimit.Limits {
 	return connlimit.Limits{
 		MaxConnections:     maxConnections,
-		MarkLifetime:       MarkLifetime,
+		ActiveWindow:       ActiveTokenWindow,
 		RefusalLogInterval: LogInterval,
 	}
 }
 
 func ConnectionsHeapBytes(maxConnections int) int64 {
 	return int64(maxConnections)*(ConnectionHeapBytes+RefusalHeapPerConnectionBytes) + RefusalHeapBaseBytes
+}
+
+func HTTPConnectionsHeapBytes(maxConnections int) int64 {
+	retained := ConnectionLimits(maxConnections).RetainedConnections()
+	return int64(maxConnections)*ConnectionHeapBytes + int64(retained)*httpRetainedBytes
 }

@@ -11,12 +11,12 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 )
 
 const (
 	defaultAllSketchEntries = 2 << 20
 	defaultAllTombstoneTTL  = 15 * time.Second
-	defaultAllConnections   = 4
 )
 
 type allSetup struct {
@@ -43,7 +43,7 @@ func allDefaults(lookup lookupFunc) lookupFunc {
 	return withDefaults(lookup, map[string]string{
 		envSketchEntries:   strconv.Itoa(defaultAllSketchEntries),
 		envTombstoneTTL:    defaultAllTombstoneTTL.String(),
-		envOTLPConnections: strconv.Itoa(defaultAllConnections),
+		envOTLPConnections: strconv.Itoa(otlp.DefaultAllMaxConnections),
 	})
 }
 

@@ -59,7 +59,6 @@ const (
 	envIngestRequestRate = "INGEST_MAX_REQUESTS_PER_SEC"
 	envOTLPConnections   = "OTLP_GRPC_MAX_CONNECTIONS"
 
-	defaultOTLPAddr          = "127.0.0.1:4317"
 	defaultAPIAddr           = "127.0.0.1:8080"
 	defaultIdleAdvanceAfter  = 35 * time.Second
 	defaultPairingTTL        = 10 * time.Second
@@ -152,7 +151,7 @@ func loadGraph(lookup lookupFunc) (graphConfig, error) {
 
 func sharedConfig(reader *envReader) Config {
 	cfg := Config{
-		OTLPAddr:            reader.address(envOTLPAddr, defaultOTLPAddr),
+		OTLPAddr:            reader.address(envOTLPAddr, otlp.DefaultAddress),
 		APIAddr:             reader.address(envAPIAddr, defaultAPIAddr),
 		RouteRulesFile:      reader.path(envRouteRulesFile),
 		LogLevel:            reader.level(envLogLevel, slog.LevelInfo),

@@ -39,8 +39,10 @@ const (
 	chunkedTransfer      = "Transfer-Encoding: chunked"
 	rateLimitedPerSecond = 1
 	httpRequestLine      = "%s %s HTTP/1.1\r\nHost: otlp\r\n"
-	headerLineEnd        = "\r\n"
-	contentLengthLine    = "Content-Length: %d\r\n"
+	headerLine           = "%s\r\n"
+	lastHeaderLine       = "%s\r\n\r\n"
+	chunkFrame           = "%x\r\n%s\r\n"
+	contentLengthLine    = "Content-Length: %d\r\n\r\n"
 	stopNever            = -1
 	paddingHeaderName    = "X-Padding: "
 	oversizedHeaderBytes = 24 << 10
@@ -52,11 +54,15 @@ const (
 	spdyProtocol         = "spdy/3"
 	expectUnknown        = "Expect: foo"
 	refusedPerKind       = 10
-	authRejectedEvent    = "otlp.auth.rejected"
 	serverFailedEvent    = "otlp.http.server.failed"
 	garbageHandshakes    = 500
 	garbageHandshake     = "not a TLS client hello\r\n\r\n"
 	acceptFailurePrefix  = "http: Accept error"
+	pipelinedFlood       = 64
+	slowReadEvery        = 250 * time.Millisecond
+	slowReads            = 4
+	floodNewcomers       = 6
+	unsentTailBytes      = 10
 	acceptFailure        = acceptFailurePrefix + ": accept tcp: too many open files; retrying in 5ms"
 )
 
@@ -103,6 +109,12 @@ func (l *pipeListener) Addr() net.Addr {
 	return pipeAddr{}
 }
 
+func (l *pipeListener) connect() net.Conn {
+	client, server := net.Pipe()
+	l.conns <- server
+	return client
+}
+
 func (l *pipeListener) dial(t *testing.T) *rawClient {
 	t.Helper()
 	return l.dialWith(t, nil)
@@ -110,8 +122,7 @@ func (l *pipeListener) dial(t *testing.T) *rawClient {
 
 func (l *pipeListener) dialWith(t *testing.T, secure *tls.Config) *rawClient {
 	t.Helper()
-	client, server := net.Pipe()
-	l.conns <- server
+	client := l.connect()
 	if secure == nil {
 		return newRawClient(t, client)
 	}
@@ -143,7 +154,7 @@ func serverWith(t *testing.T, fixture runFixture, certificate *tls.Certificate) 
 	t.Helper()
 	handler := handlerOf(fixture)
 	options := DefaultOptions(logtest.Logger(fixture.logs), fixture.clock)
-	server := newHTTPServer(t.Context(), handler, certificate, options)
+	server := newHTTPServer(t.Context(), handler, fixture.connections, certificate, options)
 	return serverFixture{
 		runFixture: fixture,
 		handler:    handler,
@@ -195,12 +206,16 @@ func newRawClient(t *testing.T, conn net.Conn) *rawClient {
 		reader: bufio.NewReader(conn),
 	}
 	t.Cleanup(func() {
-		if err := conn.Close(); err != nil && !closedByThePeer(err) {
-			t.Errorf("close the client conn: %v", err)
-		}
+		client.hangUp()
 		client.writers.Wait()
 	})
 	return client
+}
+
+func (c *rawClient) hangUp() {
+	if err := c.conn.Close(); err != nil && !closedByThePeer(err) {
+		c.t.Errorf("close the client conn: %v", err)
+	}
 }
 
 func endedByThePeer(err error) bool {
@@ -294,15 +309,14 @@ func (r rawRequest) encoded() []byte {
 	var stream bytes.Buffer
 	fmt.Fprintf(&stream, httpRequestLine, r.method, r.target)
 	for _, header := range r.headers {
-		stream.WriteString(header + headerLineEnd)
+		fmt.Fprintf(&stream, headerLine, header)
 	}
 	if r.chunked {
-		stream.WriteString(chunkedTransfer + headerLineEnd + headerLineEnd)
+		fmt.Fprintf(&stream, lastHeaderLine, chunkedTransfer)
 		stream.Write(chunkedBytes(r.body, r.streaming))
 		return stream.Bytes()
 	}
 	fmt.Fprintf(&stream, contentLengthLine, max(r.declared, len(r.body)))
-	stream.WriteString(headerLineEnd)
 	stream.Write(r.body)
 	return stream.Bytes()
 }
@@ -310,9 +324,7 @@ func (r rawRequest) encoded() []byte {
 func chunkedBytes(body []byte, streaming bool) []byte {
 	var stream bytes.Buffer
 	if len(body) > 0 {
-		fmt.Fprintf(&stream, "%x\r\n", len(body))
-		stream.Write(body)
-		stream.WriteString(headerLineEnd)
+		fmt.Fprintf(&stream, chunkFrame, len(body), body)
 	}
 	if streaming {
 		return stream.Bytes()
@@ -602,9 +614,7 @@ func unauthenticated(request rawRequest) rawRequest {
 
 func rateLimitedServer(t *testing.T, fixture serverFixture) serverFixture {
 	t.Helper()
-	gate := otlptest.Gate(t, AdmissionLimits(rateLimitedPerSecond))
-	fixture.gate = gate
-	fixture.handler.export.admission = gate
+	fixture.gate.Admission = otlptest.Gate(t, AdmissionLimits(rateLimitedPerSecond)).Admission
 	return fixture
 }
 
@@ -617,7 +627,7 @@ func routePanicking(_ *testing.T, fixture serverFixture) serverFixture {
 func muxPanicking(_ *testing.T, fixture serverFixture) serverFixture {
 	fixture.server.Handler = guardConnection(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		panic(panicSecret)
-	}), fixture.export.events)
+	}), fixture.export.events, fixture.connections)
 	return fixture
 }
 
@@ -625,7 +635,7 @@ func readPanicking(_ *testing.T, fixture serverFixture) serverFixture {
 	fixture.server.Handler = guardConnection(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		request.Body = io.NopCloser(panickingReader{})
 		fixture.handler.ServeHTTP(writer, request)
-	}), fixture.export.events)
+	}), fixture.export.events, fixture.connections)
 	return fixture
 }
 
@@ -676,7 +686,7 @@ func watchdogAfterEOF(_ *testing.T, fixture serverFixture) serverFixture {
 				close(stopped)
 			}),
 		}, request)
-	}), fixture.export.events)
+	}), fixture.export.events, fixture.connections)
 	return fixture
 }
 
@@ -978,16 +988,11 @@ func plainLoopback() loopbackSetup {
 
 func serveLoopback(t *testing.T, fixture runFixture, setup loopbackSetup) loopbackServer {
 	t.Helper()
-	return serveLoopbackWith(t, fixture, setup, keepFixture)
-}
-
-func serveLoopbackWith(t *testing.T, fixture runFixture, setup loopbackSetup, prepare func(*testing.T, serverFixture) serverFixture) loopbackServer {
-	t.Helper()
 	inner := porttest.Listen(t)
 	limited := otlptest.Limited(t, inner, ConnectionLimits(setup.maxConnections), fixture.clock)
-	fixture.gate.Marks = limited
+	fixture = fixture.behind(limited)
 	certificate, client := transportOf(t, setup.secure)
-	served := prepare(t, serverWith(t, fixture, certificate))
+	served := serverWith(t, fixture, certificate)
 	accepted := make(chan struct{}, setup.maxConnections)
 	served.serve(t, signallingListener{
 		Listener: limited,
@@ -1224,7 +1229,7 @@ func refusedRequestOf(t *testing.T, kind httpRefusalKind) rawRequest {
 	request := exportOf(t)
 	if kind == refusedUnsupportedMediaType {
 		request.headers = []string{
-			contentTypeHeader.String() + ": " + jsonMediaType,
+			contentTypeHeader.String() + ": " + textMediaType,
 			"Authorization: " + bearerOf(otlptest.Token),
 		}
 		return request
@@ -1295,7 +1300,7 @@ func TestHTTPAuthRejectionsCarryThePeer(t *testing.T) {
 	if diff := cmp.Diff([]int{http.StatusUnauthorized}, statuses); diff != "" {
 		t.Errorf("statuses (-want +got):\n%s", diff)
 	}
-	if diff := cmp.Diff(want, logtest.Picked(server.logs.All(t, authRejectedEvent), "peer")); diff != "" {
+	if diff := cmp.Diff(want, logtest.Picked(server.logs.All(t, otlptest.AuthRejectedEvent), "peer")); diff != "" {
 		t.Errorf("auth rejections (-want +got):\n%s", diff)
 	}
 }
@@ -1576,4 +1581,281 @@ func TestAnUnknownExpectationWaitsForEviction(t *testing.T) {
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("unknown expectation (-want +got):\n%s", diff)
 	}
+}
+
+func bodyless(method, target, authorization string) rawRequest {
+	return authorizedBy(rawRequest{
+		method:  method,
+		target:  target,
+		headers: exportHeaders(),
+	}, authorization)
+}
+
+type rejectedRequest struct {
+	name    string
+	request rawRequest
+	status  int
+}
+
+func rejectedRequests() []rejectedRequest {
+	return []rejectedRequest{
+		{
+			name:    "bad token",
+			request: bodyless(http.MethodPost, tracesPath.String(), bearerOf(unparsableToken)),
+			status:  http.StatusUnauthorized,
+		},
+		{
+			name:    "unknown path",
+			request: bodyless(http.MethodPost, "/v1/metrics", bearerOf(otlptest.Token)),
+			status:  http.StatusNotFound,
+		},
+		{
+			name:    "foreign method",
+			request: bodyless(http.MethodGet, tracesPath.String(), bearerOf(otlptest.Token)),
+			status:  http.StatusMethodNotAllowed,
+		},
+	}
+}
+
+func TestARejectedRequestDoesNotKeepAConnectionFresh(t *testing.T) {
+	for _, tt := range rejectedRequests() {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				port := serveHTTPPort(t, portFor(1, acceptingAll), false)
+				veteran := port.dialHTTP(t)
+				mustAccept(t, veteran, bearerOf(otlptest.Token))
+				for range quietPeriods {
+					synctest.Sleep(withinTheWindow)
+					veteran.send(tt.request)
+					if diff := cmp.Diff([]int{tt.status}, veteran.statuses(1)); diff != "" {
+						t.Fatalf("the rejected request (-want +got):\n%s", diff)
+					}
+				}
+				got := portOutcome{
+					Newcomer: port.newcomer(t, bearerOf(otlptest.Token)),
+					Stats:    port.settled(),
+				}
+				if diff := cmp.Diff(veteranLapsed(), got); diff != "" {
+					t.Errorf("rejected requests within every window (-want +got):\n%s", diff)
+				}
+			})
+		})
+	}
+}
+
+func (c httpClient) readSlowly(t *testing.T, answers, status int) {
+	t.Helper()
+	for range answers {
+		synctest.Sleep(slowReadEvery)
+		if diff := cmp.Diff([]int{status}, c.statuses(1)); diff != "" {
+			t.Fatalf("an answer of the pipeline (-want +got):\n%s", diff)
+		}
+	}
+}
+
+func pipelineOf(request rawRequest) []rawRequest {
+	return slices.Repeat([]rawRequest{request}, pipelinedFlood)
+}
+
+type rejectFloodCase struct {
+	rejectedRequest
+	prepare  func(port httpPort)
+	newcomer exportVerdict
+}
+
+func rejectFloodCases() []rejectFloodCase {
+	var cases []rejectFloodCase
+	for _, rejected := range rejectedRequests() {
+		cases = append(cases, rejectFloodCase{
+			rejectedRequest: rejected,
+			prepare:         func(httpPort) {},
+			newcomer:        exportAccepted,
+		})
+	}
+	foreignMedia := bodyless(http.MethodPost, tracesPath.String(), bearerOf(otlptest.Token))
+	foreignMedia.headers[0] = contentTypeHeader.String() + ": text/plain"
+	return append(cases, rejectFloodCase{
+		rejectedRequest: rejectedRequest{
+			name:    "foreign media type",
+			request: foreignMedia,
+			status:  http.StatusUnsupportedMediaType,
+		},
+		prepare:  func(httpPort) {},
+		newcomer: exportAccepted,
+	}, rejectFloodCase{
+		rejectedRequest: rejectedRequest{
+			name:    "handler shutting down",
+			request: bodyless(http.MethodPost, tracesPath.String(), bearerOf(otlptest.Token)),
+			status:  http.StatusServiceUnavailable,
+		},
+		prepare: func(port httpPort) {
+			port.fixture.handler.inFlight.close()
+		},
+		newcomer: exportUnavailable,
+	})
+}
+
+func TestAPipelinedRejectFloodDoesNotKeepALapsedConnectionFresh(t *testing.T) {
+	for _, tt := range rejectFloodCases() {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				port := serveHTTPPort(t, portFor(1, acceptingAll), false)
+				veteran := port.dialHTTP(t)
+				mustAccept(t, veteran, bearerOf(otlptest.Token))
+				tt.prepare(port)
+				synctest.Sleep(pastTheWindow)
+				veteran.send(pipelineOf(tt.request)...)
+				veteran.readSlowly(t, slowReads, tt.status)
+				got := portOutcome{
+					Newcomer: port.newcomer(t, bearerOf(otlptest.Token)),
+					Stats:    port.settled(),
+				}
+				want := veteranLapsed()
+				want.Newcomer = tt.newcomer
+				if diff := cmp.Diff(want, got); diff != "" {
+					t.Errorf("a newcomer beside a pipeline of rejected requests (-want +got):\n%s", diff)
+				}
+			})
+		})
+	}
+}
+
+func TestARejectFloodOnALapsedTokenSparesAnHonestToken(t *testing.T) {
+	type want struct {
+		Newcomer exportVerdict
+		Honest   []exportVerdict
+		Stats    connlimit.Stats
+	}
+	synctest.Test(t, func(t *testing.T) {
+		port := serveHTTPPort(t, portFor(3, acceptingAll), false)
+		flooding := port.dialHTTP(t)
+		mustAccept(t, flooding, bearerOf(otlptest.Token))
+		synctest.Sleep(pastTheWindow)
+		honest := []portClient{port.dial(t), port.dial(t)}
+		for _, client := range honest {
+			mustAccept(t, client, bearerOf(otlptest.TokenOf(otlptest.StrangerID)))
+		}
+		flooding.send(pipelineOf(bodyless(http.MethodGet, tracesPath.String(), bearerOf(otlptest.Token)))...)
+		flooding.readSlowly(t, slowReads, http.StatusMethodNotAllowed)
+		got := want{
+			Newcomer: port.newcomer(t, bearerOf(otlptest.Token)),
+			Stats:    port.settled(),
+		}
+		for _, client := range honest {
+			got.Honest = append(got.Honest, export(t, client, bearerOf(otlptest.TokenOf(otlptest.StrangerID))))
+		}
+		wanted := want{
+			Newcomer: exportAccepted,
+			Honest:   []exportVerdict{exportAccepted, exportAccepted},
+			Stats: connlimit.Stats{
+				Open:          2,
+				Accepted:      4,
+				EvictedLapsed: 1,
+			},
+		}
+		if diff := cmp.Diff(wanted, got); diff != "" {
+			t.Errorf("a full port with a flood on a lapsed token (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func TestAPipelinedAuthenticatedFloodKeepsAConnectionFresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		port := serveHTTPPort(t, portFor(1, acceptingAll), false)
+		veteran := port.dialHTTP(t)
+		veteran.send(pipelineOf(exportOf(t))...)
+		veteran.readSlowly(t, int(pastTheWindow/slowReadEvery), http.StatusOK)
+		var newcomers []exportVerdict
+		for range floodNewcomers {
+			newcomers = append(newcomers, port.newcomer(t, bearerOf(otlptest.Token)))
+		}
+		if diff := cmp.Diff(slices.Repeat([]exportVerdict{exportUnavailable}, floodNewcomers), newcomers); diff != "" {
+			t.Errorf("newcomers beside a slowly read pipeline of exports (-want +got):\n%s", diff)
+		}
+		want := connlimit.Stats{
+			Open:     1,
+			Accepted: 1,
+			Refused:  floodNewcomers,
+		}
+		if diff := cmp.Diff(want, port.settled()); diff != "" {
+			t.Errorf("the port after the newcomers (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func TestADrainingRefusalIsNeverLapsed(t *testing.T) {
+	for _, secure := range []bool{false, true} {
+		t.Run(fmt.Sprintf("tls %t", secure), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				setup := portFor(1, acceptingAll)
+				setup.admission = AdmissionLimits(rateLimitedPerSecond)
+				port := serveHTTPPort(t, setup, secure)
+				draining := port.dialHTTP(t)
+				mustAccept(t, draining, bearerOf(otlptest.Token))
+				stream := exportOf(t).encoded()
+				sent := len(stream) - unsentTailBytes
+				draining.sendBytes(stream[:sent])
+				synctest.Sleep(pastTheWindow)
+				newcomer := port.newcomer(t, bearerOf(otlptest.Token))
+				draining.sendBytes(stream[sent:])
+				got := portOutcome{
+					Newcomer: newcomer,
+					Veteran:  <-draining.verdict(),
+					Stats:    port.settled(),
+				}
+				want := newcomerRefused()
+				want.Veteran = exportThrottled
+				if diff := cmp.Diff(want, got); diff != "" {
+					t.Errorf("a refusal draining its body for longer than the window (-want +got):\n%s", diff)
+				}
+			})
+		})
+	}
+}
+
+func TestTheUnreleasedCapRefusesWhileBusyVictimsHold(t *testing.T) {
+	type want struct {
+		Evicted   []exportVerdict
+		Refused   exportVerdict
+		Surviving []exportVerdict
+		Holding   connlimit.Stats
+		Released  connlimit.Stats
+	}
+	synctest.Test(t, func(t *testing.T) {
+		acceptor := newParkingAcceptor()
+		port := serveHTTPPort(t, portFor(2, acceptor.accept), false)
+		var inFlight []<-chan exportVerdict
+		for range 4 {
+			inFlight = append(inFlight, acceptor.park(t, port.dial(t), bearerOf(otlptest.Token)))
+		}
+		got := want{
+			Evicted: []exportVerdict{<-inFlight[0], <-inFlight[1]},
+			Refused: port.newcomer(t, bearerOf(otlptest.Token)),
+			Holding: port.settled(),
+		}
+		close(acceptor.release)
+		got.Surviving = []exportVerdict{<-inFlight[2], <-inFlight[3]}
+		got.Released = port.settled()
+		wanted := want{
+			Evicted:   []exportVerdict{exportUnavailable, exportUnavailable},
+			Refused:   exportUnavailable,
+			Surviving: []exportVerdict{exportAccepted, exportAccepted},
+			Holding: connlimit.Stats{
+				Open:              2,
+				Accepted:          4,
+				EvictedOverShare:  2,
+				RefusedUnreleased: 1,
+				Unreleased:        2,
+			},
+			Released: connlimit.Stats{
+				Open:              2,
+				Accepted:          4,
+				EvictedOverShare:  2,
+				RefusedUnreleased: 1,
+			},
+		}
+		if diff := cmp.Diff(wanted, got); diff != "" {
+			t.Errorf("a full port whose evicted requests still run (-want +got):\n%s", diff)
+		}
+	})
 }

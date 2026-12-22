@@ -129,7 +129,7 @@ func TestIngesterRaisesAuthAlerts(t *testing.T) {
 	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	grantTestToken(t, defaultTenant, cluster.URLs()...)
-	grantToken(t, tokenWith(secondTokenID), defaultTenant, cluster.URLs()...)
+	grantToken(t, otlptest.TokenOf(secondTokenID), defaultTenant, cluster.URLs()...)
 	logs := &logtest.Buffer{}
 	setup := ingesterOn(t, cluster.URLs())
 	notify, done, life := tunedIngester(t, setup, logs, quickDirectory)
