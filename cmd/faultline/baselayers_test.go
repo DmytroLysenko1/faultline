@@ -61,15 +61,19 @@ func baseStack(t *testing.T, life *rolestack.Lifecycle, logs *logtest.Buffer) *r
 	if err != nil {
 		t.Fatalf("selfTracing = %v", err)
 	}
+	api, err := apiLayer(cfg.APIAddr, traced, logger)
+	if err != nil {
+		t.Fatalf("apiLayer = %v", err)
+	}
 	role.Layers = []rolestack.Layer{
 		tracing,
-		apiLayer(cfg.APIAddr, traced, logger),
+		api,
 		role.StatsLayer(),
 	}
 	return role
 }
 
-func apiLayer(address netaddr.ListenAddress, tracer apiunit.TracerSource, logger *slog.Logger) rolestack.Layer {
+func apiLayer(address netaddr.ListenAddress, tracer apiunit.TracerSource, logger *slog.Logger) (rolestack.Layer, error) {
 	return apiunit.Layer(&apiunit.Config{
 		Address: address,
 		Tracer:  tracer,

@@ -17,6 +17,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/tokenscli"
@@ -59,7 +60,6 @@ const (
 	envIngestRequestRate = "INGEST_MAX_REQUESTS_PER_SEC"
 	envOTLPConnections   = "OTLP_GRPC_MAX_CONNECTIONS"
 
-	defaultAPIAddr           = "127.0.0.1:8080"
 	defaultIdleAdvanceAfter  = 35 * time.Second
 	defaultPairingTTL        = 10 * time.Second
 	defaultMaxPending        = 100_000
@@ -152,7 +152,7 @@ func loadGraph(lookup lookupFunc) (graphConfig, error) {
 func sharedConfig(reader *envReader) Config {
 	cfg := Config{
 		OTLPAddr:            reader.address(envOTLPAddr, otlp.DefaultAddress),
-		APIAddr:             reader.address(envAPIAddr, defaultAPIAddr),
+		APIAddr:             reader.address(envAPIAddr, apiunit.DefaultAddress),
 		RouteRulesFile:      reader.path(envRouteRulesFile),
 		LogLevel:            reader.level(envLogLevel, slog.LevelInfo),
 		SelfTracingEndpoint: reader.endpoint(envSelfTracing),
@@ -183,6 +183,7 @@ func graphFieldEnv() fieldNames {
 		cardinality.FieldMaxPerService:    envOperationsEach,
 		sketch.FieldMaxEntries:            envSketchEntries,
 		graphservice.FieldResponseBudget:  envAPIResponseBudget,
+		apiunit.FieldAddress:              envAPIAddr,
 		partition.FieldIdleAfter:          envIdleAdvanceAfter,
 		partition.FieldCheckpointDir:      envCheckpointDir,
 		partition.FieldFeedMaxBytes:       envFeedMaxBytes,

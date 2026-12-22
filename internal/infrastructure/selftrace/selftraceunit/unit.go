@@ -2,7 +2,6 @@ package selftraceunit
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
+	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 )
 
 const (
@@ -24,21 +24,19 @@ const (
 	FieldIngestAddress fielderr.Name = "selftraceunit.IngestAddress"
 )
 
-var ErrSameAddress = errors.New("must differ from")
-
 type Config struct {
 	Endpoint      string
-	IngestAddress string
+	IngestAddress netaddr.ListenAddress
 	Logger        *slog.Logger
 }
 
 func (c *Config) Validate() error {
-	if c.Endpoint == "" || c.Endpoint != c.IngestAddress {
+	if c.Endpoint == "" || !netaddr.Same(c.Endpoint, c.IngestAddress) {
 		return nil
 	}
 	return &fielderr.Error{
 		Field: FieldEndpoint,
-		Err:   fmt.Errorf("%q %w", c.Endpoint, ErrSameAddress),
+		Err:   fmt.Errorf("%q %w", c.Endpoint, netaddr.ErrSameAddress),
 		Bound: fielderr.Bound{
 			Field: FieldIngestAddress,
 		},

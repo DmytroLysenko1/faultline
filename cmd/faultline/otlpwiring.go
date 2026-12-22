@@ -6,7 +6,9 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlpunit"
+	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 )
 
 func otlpLayer(
@@ -29,4 +31,13 @@ func otlpLayer(
 		Clock:             roleClock,
 		Logger:            logger,
 	}, auth)
+}
+
+func otlpProbes(cfg *Config) []netaddr.Listener {
+	return []netaddr.Listener{
+		{
+			Field:   otlp.FieldAddress,
+			Address: cfg.OTLPAddr,
+		},
+	}
 }

@@ -54,8 +54,13 @@ func LoopbackLiteral(address string) bool {
 }
 
 func loopbackHost(host string) bool {
+	parsed, literal := addressOf(host)
+	return literal && parsed.IsLoopback()
+}
+
+func addressOf(host string) (address netip.Addr, literal bool) {
 	parsed, err := netip.ParseAddr(host)
-	return err == nil && parsed.IsLoopback()
+	return parsed.WithZone("").Unmap(), err == nil
 }
 
 func Validate(address string) error {

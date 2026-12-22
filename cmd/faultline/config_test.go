@@ -652,3 +652,16 @@ func TestASelfTracingEndpointAtTheIngestAddressRefusesToStartNamingBothVariables
 		})
 	}
 }
+
+func TestAnAPIAddressSharingTheIngestPortRefusesToStartNamingBothVariables(t *testing.T) {
+	for _, command := range []string{commandIngester, commandAll} {
+		t.Run(command, func(t *testing.T) {
+			values := processorEnvironment(t, map[string]string{
+				envOTLPAddr: "127.0.0.1:4317",
+				envAPIAddr:  "0.0.0.0:4317",
+			})
+			want := `API_ADDR: "0.0.0.0:4317" shares port 4317 and must differ from OTLP_GRPC_ADDR ("127.0.0.1:4317")`
+			assertRefusedWithTheLine(t, command, values, want)
+		})
+	}
+}

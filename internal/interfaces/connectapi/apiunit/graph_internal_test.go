@@ -20,6 +20,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
@@ -182,6 +183,29 @@ func TestTheGraphLayerRefusesABudgetBelowTheWorstResponseAtItsLimits(t *testing.
 			}
 			difftest.Assert(t, "refused field", refusedField(tt.wantErr), fieldOf(err))
 		})
+	}
+}
+
+func TestTheGraphLayerReportsItsBudgetAndItsAddressTogether(t *testing.T) {
+	shared := netaddr.ListenAddress{
+		Host: "127.0.0.1",
+		Port: "4317",
+	}
+	logger := logtest.Logger(&logtest.Buffer{})
+	_, err := GraphLayer(&Config{
+		Address:        shared,
+		OTLPProbes:     []netaddr.Listener{otlpAt(shared)},
+		ResponseBudget: tooSmallResponseBudget,
+		Logger:         logger,
+	}, &Graph{
+		Service:  graphservice.NewHandler(oneServiceGraph{}, logger),
+		Clock:    clock.System{},
+		MaxNodes: limitNodes,
+		MaxEdges: limitEdges,
+	})
+
+	if !errors.Is(err, fielderr.ErrBelow) || !errors.Is(err, netaddr.ErrSameAddress) {
+		t.Errorf("GraphLayer = %v, want both %v and %v", err, fielderr.ErrBelow, netaddr.ErrSameAddress)
 	}
 }
 
