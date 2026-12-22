@@ -38,6 +38,19 @@ func (l *Listen) HTTPEnabled() bool {
 	return l.HTTPAddress != netaddr.ListenAddress{}
 }
 
+func (l *Listen) Distinct() error {
+	return netaddr.Distinct(
+		netaddr.Listener{
+			Field:   FieldAddress,
+			Address: l.Address,
+		},
+		netaddr.Listener{
+			Field:   FieldHTTPAddress,
+			Address: l.HTTPAddress,
+		},
+	)
+}
+
 func (l *Listen) plaintext() error {
 	return errors.Join(plaintextListen(FieldAddress, l.Address), l.httpPlaintext())
 }

@@ -10,8 +10,10 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
+	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 )
 
 func TestTheAdmissionGroupNamesEveryCounter(t *testing.T) {
@@ -100,6 +102,38 @@ func TestTheOTLPConnectionsContributionFollowsTheLimit(t *testing.T) {
 				got[part.Name] = part.Bytes
 			}
 			difftest.Assert(t, contributionConnections, tt.want, got[contributionConnections])
+		})
+	}
+}
+
+func TestContributionsCountHTTPConnections(t *testing.T) {
+	tests := []struct {
+		name string
+		args int
+		want int64
+	}{
+		{
+			name: "the limit of all",
+			args: 4,
+			want: 1_214_480,
+		},
+		{
+			name: "the limit of the ingester",
+			args: 64,
+			want: 19_431_680,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parts := contributionsOf(&Config{
+				HTTPAddress:        porttest.LoopbackAddress(),
+				MaxConnections:     1,
+				HTTPMaxConnections: tt.args,
+			})
+			difftest.Assert(t, "last contribution", membudget.Contribution{
+				Name:  contributionHTTPConnections,
+				Bytes: tt.want,
+			}, parts[len(parts)-1])
 		})
 	}
 }
