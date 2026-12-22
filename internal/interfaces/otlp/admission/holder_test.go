@@ -28,7 +28,7 @@ type topHolder struct {
 
 func rejectionOf(t *testing.T, gate admission.Gate, id credential.ID) topHolder {
 	t.Helper()
-	_, err := gate.Enter(id, nil)
+	_, err := gate.Enter(id)
 	rejection, refused := errors.AsType[admission.RejectionError](err)
 	if !refused {
 		t.Fatalf("%s: %v, want a rejection", id, err)

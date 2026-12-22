@@ -43,11 +43,10 @@ func (f acceptFunc) accept(ctx context.Context, request ptraceotlp.ExportRequest
 }
 
 type runFixture struct {
-	export      guardedExport
-	gate        *admission.Gate
-	connections *connlimit.Listener
-	logs        *logtest.Buffer
-	clock       *clocktest.Manual
+	export guardedExport
+	gate   *admission.Gate
+	logs   *logtest.Buffer
+	clock  *clocktest.Manual
 }
 
 func newRunFixture(t *testing.T, receiver exportAcceptor) runFixture {
@@ -71,8 +70,7 @@ func newRunFixture(t *testing.T, receiver exportAcceptor) runFixture {
 }
 
 func (f runFixture) behind(listener *connlimit.Listener) runFixture {
-	f.connections = listener
-	f.gate.Marks = listener
+	f.export.connections = listener
 	return f
 }
 
@@ -83,7 +81,7 @@ func (f runFixture) run(t *testing.T, body exportBody) error {
 			TokenID: grantedTokenID,
 		},
 	}
-	_, err := f.export.run(t.Context(), held, nil, body)
+	_, err := f.export.run(t.Context(), held, body)
 	return err
 }
 
@@ -102,8 +100,7 @@ func (f runFixture) handle(t *testing.T, decode func(any) error) (any, error) {
 
 func (f runFixture) onGRPC() grpcExport {
 	return grpcExport{
-		export:      f.export,
-		connections: f.connections,
+		export: f.export,
 	}
 }
 

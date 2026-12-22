@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
@@ -16,10 +15,6 @@ type timeSource interface {
 	Now() time.Time
 }
 
-type NoMarks struct{}
-
-func (NoMarks) Authenticated(_ net.Addr, _ credential.ID) {}
-
 func Gate(tb testing.TB, limits admission.Limits) *admission.Gate {
 	tb.Helper()
 	books, err := admission.New(limits, clock.System{})
@@ -28,7 +23,6 @@ func Gate(tb testing.TB, limits admission.Limits) *admission.Gate {
 	}
 	return &admission.Gate{
 		Admission: books,
-		Marks:     NoMarks{},
 	}
 }
 

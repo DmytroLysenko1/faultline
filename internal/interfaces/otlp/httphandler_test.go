@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
@@ -27,7 +29,10 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/recovery"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
@@ -458,7 +463,7 @@ func TestAPanicOutsideRunIsLoggedByTypeOnly(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := newRunFixture(t, acceptFunc(accepting))
 			request := tracesRequestOf(t, validExport(), bytes.NewReader(encodedSpans(t)))
-			guarded := guardConnection(handlerOf(fixture), fixture.export.events, fixture.connections)
+			guarded := guardConnection(handlerOf(fixture), fixture.export.events)
 			recovered := serveRecovering(guarded, test.writer, request)
 			got := handlerPanic{
 				Recovered: recoveredText(recovered),
@@ -470,6 +475,147 @@ func TestAPanicOutsideRunIsLoggedByTypeOnly(t *testing.T) {
 				t.Errorf("handler panic (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+func TestAPanicWhileAnsweringEndsTheBracketOnHTTP(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		inner := newPipeListener()
+		listener := otlptest.Limited(t, inner, ConnectionLimits(1), wallclock.System{})
+		accepted := acceptingInBackground(t, listener)
+		inner.dial(t)
+		fixture := newRunFixture(t, acceptFunc(accepting)).behind(listener)
+		request := tracesRequestOf(t, validExport(), bytes.NewReader(encodedSpans(t)))
+		request = request.WithContext(connContext(request.Context(), <-accepted))
+		guarded := guardConnection(handlerOf(fixture), fixture.export.events)
+		if diff := cmp.Diff(http.ErrAbortHandler.Error(), recoveredText(serveRecovering(guarded, panickingWriter{}, request))); diff != "" {
+			t.Fatalf("the handler ended with (-want +got):\n%s", diff)
+		}
+		synctest.Sleep(pastTheWindow)
+		inner.dial(t)
+		synctest.Wait()
+		want := connlimit.Stats{
+			Open:          1,
+			Unreleased:    1,
+			Accepted:      2,
+			EvictedLapsed: 1,
+		}
+		if diff := cmp.Diff(want, listener.Stats()); diff != "" {
+			t.Errorf("a newcomer after a request that panicked while it was answered (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func acceptingInBackground(t *testing.T, listener net.Listener) <-chan net.Conn {
+	t.Helper()
+	accepted := make(chan net.Conn, 2)
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			accepted <- conn
+		}
+	}()
+	t.Cleanup(func() {
+		if err := listener.Close(); err != nil {
+			t.Errorf("close the listener: %v", err)
+		}
+		<-ended
+	})
+	return accepted
+}
+
+type unfinishedAnswer struct {
+	name      string
+	admission admission.Limits
+	unsent    int
+	answersIn time.Duration
+	status    int
+}
+
+type besideAnswer struct {
+	Newcomer exportVerdict
+	Veteran  []int
+	Stats    connlimit.Stats
+}
+
+func unfinishedAnswers() []unfinishedAnswer {
+	return []unfinishedAnswer{
+		{
+			name:      "200",
+			admission: AdmissionLimits(unlimitedRate),
+			status:    http.StatusOK,
+		},
+		{
+			name:      "429",
+			admission: AdmissionLimits(rateLimitedPerSecond),
+			status:    http.StatusTooManyRequests,
+		},
+		{
+			name:      "429 with a body still to drain",
+			admission: AdmissionLimits(rateLimitedPerSecond),
+			unsent:    unsentTailBytes,
+			status:    http.StatusTooManyRequests,
+		},
+		{
+			name:      "503 for a slow body",
+			admission: AdmissionLimits(unlimitedRate),
+			unsent:    unsentTailBytes,
+			answersIn: SlotHoldLimit,
+			status:    http.StatusServiceUnavailable,
+		},
+	}
+}
+
+func (u unfinishedAnswer) evictionBeside(t *testing.T, secure bool) besideAnswer {
+	t.Helper()
+	setup := portFor(2, acceptingAll)
+	setup.admission = u.admission
+	port := serveHTTPPort(t, setup, secure)
+	veteran := port.dialHTTP(t)
+	mustAccept(t, veteran, bearerOf(otlptest.Token))
+	stream := exportOf(t).encoded()
+	sent := len(stream) - u.unsent
+	veteran.sendBytes(stream[:sent])
+	synctest.Sleep(u.answersIn + time.Second)
+	mustAccept(t, port.dial(t), bearerOf(otlptest.Token))
+	synctest.Sleep(time.Second)
+	newcomer := port.newcomer(t, bearerOf(otlptest.TokenOf(otlptest.StrangerID)))
+	beside := port.settled()
+	if u.unsent > 0 {
+		veteran.sendBytes(stream[sent:])
+	}
+	return besideAnswer{
+		Newcomer: newcomer,
+		Veteran:  veteran.statuses(stopNever),
+		Stats:    beside,
+	}
+}
+
+func TestAnAnswerThatIsNotFinishedKeepsItsConnection(t *testing.T) {
+	for _, secure := range []bool{false, true} {
+		for _, tt := range unfinishedAnswers() {
+			t.Run(fmt.Sprintf("%s over TLS %t", tt.name, secure), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					want := besideAnswer{
+						Newcomer: exportAccepted,
+						Veteran:  []int{tt.status},
+						Stats: connlimit.Stats{
+							Open:             1,
+							Accepted:         3,
+							EvictedOverShare: 1,
+						},
+					}
+					if diff := cmp.Diff(want, tt.evictionBeside(t, secure)); diff != "" {
+						t.Errorf("a token over its share, its older answer unfinished (-want +got):\n%s", diff)
+					}
+				})
+			})
+		}
 	}
 }
 

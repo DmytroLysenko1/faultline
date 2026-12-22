@@ -3,7 +3,6 @@ package admission_test
 import (
 	"errors"
 	"fmt"
-	"net"
 	"testing"
 	"time"
 
@@ -22,26 +21,6 @@ const (
 	neverRefused   = "never refused"
 	attemptCap     = 100_000
 )
-
-type mark struct {
-	Remote string
-	Token  credential.ID
-}
-
-type recordingMarks struct {
-	marks []mark
-}
-
-func (r *recordingMarks) Authenticated(remote net.Addr, id credential.ID) {
-	r.marks = append(r.marks, mark{
-		Remote: remote.String(),
-		Token:  id,
-	})
-}
-
-type noMarks struct{}
-
-func (noMarks) Authenticated(net.Addr, credential.ID) {}
 
 func defaultLimits() admission.Limits {
 	return admission.Limits{
@@ -67,7 +46,6 @@ func newGate(t testing.TB, limits admission.Limits, clock *clocktest.Manual) adm
 	}
 	return admission.Gate{
 		Admission: books,
-		Marks:     noMarks{},
 	}
 }
 
@@ -80,7 +58,7 @@ func numbered(index int) credential.ID {
 }
 
 func enter(gate admission.Gate, id credential.ID) (func(), string) {
-	release, err := gate.Enter(id, nil)
+	release, err := gate.Enter(id)
 	return release, outcomeOf(err)
 }
 

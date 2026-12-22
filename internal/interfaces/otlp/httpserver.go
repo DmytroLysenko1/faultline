@@ -13,8 +13,6 @@ import (
 	"sync/atomic"
 
 	"google.golang.org/grpc/peer"
-
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
 )
 
 const (
@@ -117,23 +115,19 @@ func (b *trackedBody) Read(p []byte) (int, error) {
 }
 
 type connectionGuard struct {
-	next        http.Handler
-	events      *events
-	connections *connlimit.Listener
+	next   http.Handler
+	events *events
 }
 
-func guardConnection(next http.Handler, shared *events, connections *connlimit.Listener) http.Handler {
+func guardConnection(next http.Handler, shared *events) http.Handler {
 	return connectionGuard{
-		next:        next,
-		events:      shared,
-		connections: connections,
+		next:   next,
+		events: shared,
 	}
 }
 
 func (g connectionGuard) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	ctx := withTraceparentOf(request.Context(), request.Header)
-	visit := g.connections.Serving(remoteOf(ctx))
-	defer visit.Served()
 	if budget, found := budgetOf(ctx); found {
 		budget.lift()
 		defer budget.arm()
@@ -187,14 +181,13 @@ func (x httpExchange) abortConnection(ctx context.Context, controller *http.Resp
 func newHTTPServer(
 	ctx context.Context,
 	handler *httpHandler,
-	connections *connlimit.Listener,
 	certificate *tls.Certificate,
 	options Options,
 ) *http.Server {
 	protocols := &http.Protocols{}
 	protocols.SetHTTP1(true)
 	return &http.Server{
-		Handler:                      guardConnection(handler, handler.export.events, connections),
+		Handler:                      guardConnection(handler, handler.export.events),
 		TLSConfig:                    httpTransportSecurity(certificate),
 		Protocols:                    protocols,
 		ReadHeaderTimeout:            ConnectionTimeout,

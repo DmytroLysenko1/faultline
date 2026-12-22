@@ -35,36 +35,16 @@ func (c *trackedConn) Close() error {
 func (c *trackedConn) mark(id credential.ID) {
 	c.token = id
 	c.everAuthenticated = true
-	c.shield()
-}
-
-func (c *trackedConn) shield() {
-	for {
-		seen := c.current()
-		if seen.authenticatedOpen() >= seen.open() || c.replace(seen, seen+shieldedVisit) {
-			return
-		}
-	}
-}
-
-func (c *trackedConn) serving() {
 	c.state.Add(uint64(openVisit))
 }
 
 func (c *trackedConn) served() {
 	for {
 		seen := c.current()
-		if c.replace(seen, c.afterServed(seen)) {
+		if c.replace(seen, seen.withIdleSince(c.owner.sinceEpoch())-openVisit) {
 			return
 		}
 	}
-}
-
-func (c *trackedConn) afterServed(seen connState) connState {
-	if !seen.shielded() {
-		return seen - openVisit
-	}
-	return seen.withIdleSince(c.owner.sinceEpoch()) - openVisit - shieldedVisit
 }
 
 func (c *trackedConn) current() connState {

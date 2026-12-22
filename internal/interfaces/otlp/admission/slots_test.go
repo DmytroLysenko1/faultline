@@ -2,7 +2,6 @@ package admission_test
 
 import (
 	"errors"
-	"net"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -114,7 +113,7 @@ func TestASecondReleaseChangesNothing(t *testing.T) {
 	}
 }
 
-func TestEnterMarksTheConnectionEvenWhenRefused(t *testing.T) {
+func TestARefusedTokenIsCountedAmongTheActiveOnes(t *testing.T) {
 	limits := admission.Limits{
 		Slots:             2,
 		MinShare:          1,
@@ -126,29 +125,21 @@ func TestEnterMarksTheConnectionEvenWhenRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	marks := &recordingMarks{}
 	gate := admission.Gate{
 		Admission: books,
-		Marks:     marks,
-	}
-	remote := &net.TCPAddr{
-		IP:   net.IPv4(10, 0, 0, 7),
-		Port: 40001,
 	}
 	tokens := []string{"tokenA000000", "tokenA000000", "tokenA000000", "tokenB000000", "tokenC000000"}
 	outcomes := make([]string, 0, len(tokens))
 	for _, name := range tokens {
-		_, err := gate.Enter(token(name), remote)
+		_, err := gate.Enter(token(name))
 		outcomes = append(outcomes, outcomeOf(err))
 	}
 	type outcome struct {
 		Outcomes []string
-		Marks    []mark
 		Stats    admission.Stats
 	}
 	want := outcome{
 		Outcomes: []string{admitted, admitted, refusedByShare, refusedBySlots, refusedBySlots},
-		Marks:    marksOf(remote.String(), tokens),
 		Stats: admission.Stats{
 			InUse:        2,
 			ActiveTokens: 3,
@@ -158,23 +149,11 @@ func TestEnterMarksTheConnectionEvenWhenRefused(t *testing.T) {
 	}
 	got := outcome{
 		Outcomes: outcomes,
-		Marks:    marks.marks,
 		Stats:    books.Stats(),
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("five entries on two slots (-want +got):\n%s", diff)
 	}
-}
-
-func marksOf(remote string, tokens []string) []mark {
-	marks := make([]mark, 0, len(tokens))
-	for _, name := range tokens {
-		marks = append(marks, mark{
-			Remote: remote,
-			Token:  token(name),
-		})
-	}
-	return marks
 }
 
 func TestNewRefusesLimitsThatCannotAdmit(t *testing.T) {

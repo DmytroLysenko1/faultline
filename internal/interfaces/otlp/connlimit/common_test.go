@@ -195,9 +195,7 @@ func (f *fixture) remoteOf(name string) net.Addr {
 }
 
 func (f *fixture) serve(remote net.Addr, id credential.ID) connlimit.Visit {
-	visit := f.listener.Serving(remote)
-	f.listener.Authenticated(remote, id)
-	return visit
+	return f.listener.Authenticated(remote, id)
 }
 
 func (f *fixture) mark(name string, id credential.ID) {

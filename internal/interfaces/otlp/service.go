@@ -32,16 +32,16 @@ type exportAcceptor interface {
 }
 
 type guardedExport struct {
-	gate      *Tap
-	admission *admission.Gate
-	receiver  exportAcceptor
-	events    *events
-	holdLimit time.Duration
+	gate        *Tap
+	connections *connlimit.Listener
+	admission   *admission.Gate
+	receiver    exportAcceptor
+	events      *events
+	holdLimit   time.Duration
 }
 
 type grpcExport struct {
-	export      guardedExport
-	connections *connlimit.Listener
+	export guardedExport
 }
 
 func traceServiceDesc(export grpcExport) *grpc.ServiceDesc {
@@ -74,10 +74,9 @@ func (e grpcExport) serve(ctx context.Context, decode func(any) error) (any, err
 	if err != nil {
 		return nil, err
 	}
-	remote := remoteOf(ctx)
-	visit := e.connections.Serving(remote)
+	visit := e.export.connections.Authenticated(remoteOf(ctx), held.principal.TokenID)
 	defer visit.Served()
-	result, err := e.export.run(ctx, held, remote, grpcBody(held, decode))
+	result, err := e.export.run(ctx, held, grpcBody(held, decode))
 	if err != nil {
 		return nil, e.export.fail(ctx, held.principal, err)
 	}

@@ -3,7 +3,6 @@ package admission
 import (
 	"errors"
 	"fmt"
-	"net"
 	"sync"
 	"time"
 
@@ -69,10 +68,6 @@ func (r Reason) sentinel() error {
 
 type clock interface {
 	Now() time.Time
-}
-
-type connectionMarks interface {
-	Authenticated(remote net.Addr, id credential.ID)
 }
 
 type RejectionError struct {
@@ -223,10 +218,8 @@ func (a *Admission) release(held *entry) {
 
 type Gate struct {
 	Admission *Admission
-	Marks     connectionMarks
 }
 
-func (g Gate) Enter(id credential.ID, remote net.Addr) (func(), error) {
-	g.Marks.Authenticated(remote, id)
+func (g Gate) Enter(id credential.ID) (func(), error) {
 	return g.Admission.admit(id)
 }

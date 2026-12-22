@@ -70,15 +70,15 @@ func (i *Ingest) buildServers(ctx context.Context, receiver exportAcceptor, opti
 		return
 	}
 	handler := i.httpHandler(i.exportOn(i.guards.HTTP, receiver, options), codec)
-	i.httpServer = newHTTPServer(ctx, handler, i.guards.HTTP, i.guards.Certificate, options)
+	i.httpServer = newHTTPServer(ctx, handler, i.guards.Certificate, options)
 }
 
 func (i *Ingest) exportOn(port *connlimit.Listener, receiver exportAcceptor, options Options) guardedExport {
 	return guardedExport{
-		gate: i.guards.Tap,
+		gate:        i.guards.Tap,
+		connections: port,
 		admission: &admission.Gate{
 			Admission: i.guards.Admission,
-			Marks:     port,
 		},
 		receiver:  receiver,
 		events:    i.events,

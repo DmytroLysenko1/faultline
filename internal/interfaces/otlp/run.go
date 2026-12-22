@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 
@@ -24,8 +23,8 @@ type exportBody struct {
 	abort func()
 }
 
-func (g guardedExport) run(ctx context.Context, held verdict, peer net.Addr, body exportBody) (ingest.AcceptResult, error) {
-	release, err := g.admission.Enter(held.principal.TokenID, peer)
+func (g guardedExport) run(ctx context.Context, held verdict, body exportBody) (ingest.AcceptResult, error) {
+	release, err := g.admission.Enter(held.principal.TokenID)
 	if err != nil {
 		return ingest.AcceptResult{}, fmt.Errorf("%w: %w", errNotAdmitted, err)
 	}

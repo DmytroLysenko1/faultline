@@ -49,8 +49,7 @@ func (g Guards) validate() error {
 func newGRPCServer(export guardedExport, guards Guards, codec *decodelimit.Codec, options Options) *grpc.Server {
 	server := grpc.NewServer(serverOptions(guards, codec, options)...)
 	server.RegisterService(traceServiceDesc(grpcExport{
-		export:      export,
-		connections: guards.GRPC,
+		export: export,
 	}), export.receiver)
 	return server
 }

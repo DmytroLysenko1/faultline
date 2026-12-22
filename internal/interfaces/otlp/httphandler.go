@@ -58,7 +58,9 @@ func (h *httpHandler) serve(ctx context.Context, x httpExchange) {
 		h.fail(ctx, x, held.principal, err, body)
 		return
 	}
-	result, err := h.export.run(ctx, held, remoteOf(ctx), body.export())
+	visit := h.export.connections.Authenticated(remoteOf(ctx), held.principal.TokenID)
+	defer visit.Served()
+	result, err := h.export.run(ctx, held, body.export())
 	if err != nil {
 		h.fail(ctx, x, held.principal, err, body)
 		return

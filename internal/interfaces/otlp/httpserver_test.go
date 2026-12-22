@@ -149,7 +149,7 @@ func serverWith(t *testing.T, fixture runFixture, certificate *tls.Certificate) 
 	t.Helper()
 	handler := handlerOf(fixture)
 	options := DefaultOptions(logtest.Logger(fixture.logs), fixture.clock)
-	server := newHTTPServer(t.Context(), handler, fixture.connections, certificate, options)
+	server := newHTTPServer(t.Context(), handler, certificate, options)
 	return serverFixture{
 		runFixture:  fixture,
 		handler:     handler,
@@ -643,7 +643,7 @@ func rateLimitedServer(t *testing.T, fixture serverFixture) serverFixture {
 func rateSpentServer(t *testing.T, fixture serverFixture) serverFixture {
 	t.Helper()
 	fixture = rateLimitedServer(t, fixture)
-	release, err := fixture.gate.Enter(otlptest.TokenID, nil)
+	release, err := fixture.gate.Enter(otlptest.TokenID)
 	if err != nil {
 		t.Fatalf("spend the rate of the token: %v", err)
 	}
@@ -660,7 +660,7 @@ func routePanicking(_ *testing.T, fixture serverFixture) serverFixture {
 func muxPanicking(_ *testing.T, fixture serverFixture) serverFixture {
 	fixture.server.Handler = guardConnection(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		panic(panicSecret)
-	}), fixture.export.events, fixture.connections)
+	}), fixture.export.events)
 	return fixture
 }
 
@@ -668,7 +668,7 @@ func readPanicking(_ *testing.T, fixture serverFixture) serverFixture {
 	fixture.server.Handler = guardConnection(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		request.Body = io.NopCloser(panickingReader{})
 		fixture.handler.ServeHTTP(writer, request)
-	}), fixture.export.events, fixture.connections)
+	}), fixture.export.events)
 	return fixture
 }
 
@@ -719,7 +719,7 @@ func watchdogAfterEOF(_ *testing.T, fixture serverFixture) serverFixture {
 				close(stopped)
 			}),
 		}, request)
-	}), fixture.export.events, fixture.connections)
+	}), fixture.export.events)
 	return fixture
 }
 

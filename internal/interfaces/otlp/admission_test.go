@@ -57,14 +57,13 @@ func frozenGate(t *testing.T, requestsPerSecond int) *admission.Gate {
 	}
 	return &admission.Gate{
 		Admission: books,
-		Marks:     otlptest.NoMarks{},
 	}
 }
 
 func holdDirectly(t *testing.T, gate admission.Gate, id credential.ID, count int) {
 	t.Helper()
 	for index := range count {
-		if _, err := gate.Enter(id, nil); err != nil {
+		if _, err := gate.Enter(id); err != nil {
 			t.Fatalf("%s hold %d: %v", id, index+1, err)
 		}
 	}
@@ -84,7 +83,7 @@ func slotsTaken(t *testing.T, gate admission.Gate) {
 
 func rateSpent(t *testing.T, gate admission.Gate) {
 	t.Helper()
-	release, err := gate.Enter(otlptest.TokenID, nil)
+	release, err := gate.Enter(otlptest.TokenID)
 	if err != nil {
 		t.Fatalf("spend the only token of the budget: %v", err)
 	}
@@ -625,7 +624,7 @@ func (r refusalRound) overShare() {
 	r.t.Helper()
 	var releases []func()
 	for {
-		release, err := r.gate.Enter(otlptest.TokenID, nil)
+		release, err := r.gate.Enter(otlptest.TokenID)
 		if err != nil {
 			break
 		}
@@ -641,7 +640,7 @@ func (r refusalRound) slotsFull() {
 	r.t.Helper()
 	var releases []func()
 	for index := 0; r.gate.Admission.Stats().InUse < otlp.RequestSlots; index++ {
-		release, err := r.gate.Enter(otherToken(index), nil)
+		release, err := r.gate.Enter(otherToken(index))
 		if err != nil {
 			r.t.Fatalf("fill slot %d: %v", index, err)
 		}
@@ -656,7 +655,7 @@ func (r refusalRound) slotsFull() {
 func (r refusalRound) rateSpent() {
 	r.t.Helper()
 	for {
-		release, err := r.gate.Enter(otlptest.TokenID, nil)
+		release, err := r.gate.Enter(otlptest.TokenID)
 		if err != nil {
 			break
 		}
@@ -696,7 +695,6 @@ func TestAdmissionRejectionsWriteOneWarnPerReasonPerInterval(t *testing.T) {
 	}
 	gate := &admission.Gate{
 		Admission: books,
-		Marks:     otlptest.NoMarks{},
 	}
 	h := startWith(t, setup{
 		acceptor:      returning(ingest.AcceptResult{}, nil),
