@@ -19,11 +19,13 @@ var (
 )
 
 type transportReader struct {
-	reader io.Reader
-	err    error
+	reader  io.Reader
+	started bool
+	err     error
 }
 
 func (t *transportReader) Read(p []byte) (int, error) {
+	t.started = true
 	n, err := t.reader.Read(p)
 	if err != nil && t.err == nil && !errors.Is(err, io.EOF) {
 		t.err = err
@@ -86,18 +88,22 @@ func (b *httpBody) classify(err error) error {
 }
 
 func (b *httpBody) discard() error {
+	if b.awaitsContinue() {
+		return nil
+	}
 	fired, err := watched(b.holdLimit, b.abort, b.drain)
-	if fired {
-		return fmt.Errorf("discard the body: %w", errors.Join(errBodyInterrupted, err))
+	if !fired && err == nil {
+		return nil
 	}
-	if err != nil {
-		return b.classify(err)
-	}
-	return nil
+	return fmt.Errorf("discard the body: %w", errors.Join(errBodyInterrupted, err))
+}
+
+func (b *httpBody) awaitsContinue() bool {
+	return !b.transport.started && b.request.Header.Get(expectHeader.String()) != ""
 }
 
 func (b *httpBody) drain() error {
-	if _, err := io.Copy(io.Discard, io.LimitReader(b.transport, MaxRecvMsgBytes+1)); err != nil {
+	if _, err := io.Copy(io.Discard, io.LimitReader(b.request.Body, MaxRecvMsgBytes+1)); err != nil {
 		return fmt.Errorf("drain the body: %w", err)
 	}
 	return nil

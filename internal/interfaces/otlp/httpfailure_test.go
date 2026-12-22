@@ -12,8 +12,9 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
-	"google.golang.org/genproto/googleapis/rpc/status"
+	statuspb "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/decodelimit"
@@ -32,7 +33,7 @@ type refusalAnswer struct {
 
 func refusalAnswerOf(t *testing.T, recorder *httptest.ResponseRecorder) refusalAnswer {
 	t.Helper()
-	decoded := &status.Status{}
+	decoded := &statuspb.Status{}
 	if err := proto.Unmarshal(recorder.Body.Bytes(), decoded); err != nil {
 		t.Fatalf("decode the refusal body: %v", err)
 	}
@@ -206,17 +207,56 @@ func TestHTTPTooManyRequestsDrainsTheBody(t *testing.T) {
 	}
 }
 
-func TestHTTPRefusalsBesides429LeaveTheBodyUnread(t *testing.T) {
-	discarded := false
-	exchange, _ := refusedExchange(t, http.NoBody)
-	failure, _ := httpFailureOf(errUnsupportedMediaType)
-	exchange.respondRefused(t.Context(), failure, func() error {
-		discarded = true
-		return nil
-	})
-	if discarded {
-		t.Errorf("a 415 drained the body, want only 429 to drain it")
+func TestARefusalBeforeTheTokenOrOneWorthARetryLeavesTheBodyUnread(t *testing.T) {
+	tests := []struct {
+		name string
+		args httpFailure
+		want int
+	}{
+		{
+			name: "path not found",
+			args: ruleOf(errPathNotFound),
+			want: http.StatusNotFound,
+		},
+		{
+			name: "method not allowed",
+			args: ruleOf(errMethodNotAllowed),
+			want: http.StatusMethodNotAllowed,
+		},
+		{
+			name: "body interrupted",
+			args: ruleOf(errBodyInterrupted),
+			want: http.StatusBadRequest,
+		},
+		{
+			name: "unauthenticated",
+			args: statusFailure(status.New(codes.Unauthenticated, "")),
+			want: http.StatusUnauthorized,
+		},
+		{
+			name: "unavailable",
+			args: statusFailure(status.New(codes.Unavailable, "")),
+			want: http.StatusServiceUnavailable,
+		},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			discarded := false
+			exchange, recorder := refusedExchange(t, http.NoBody)
+			exchange.respondRefused(t.Context(), tt.args, func() error {
+				discarded = true
+				return nil
+			})
+			if discarded || recorder.Code != tt.want {
+				t.Errorf("status %d, body drained: %t, want %d with the body unread", recorder.Code, discarded, tt.want)
+			}
+		})
+	}
+}
+
+func ruleOf(target error) httpFailure {
+	failure, _ := httpFailureOf(target)
+	return failure
 }
 
 type stalledBody struct {

@@ -23,6 +23,7 @@ const (
 	contentTypeHeader     httpHeader = "Content-Type"
 	contentEncodingHeader httpHeader = "Content-Encoding"
 	contentLengthHeader   httpHeader = "Content-Length"
+	expectHeader          httpHeader = "Expect"
 	allowHeader           httpHeader = "Allow"
 )
 

@@ -129,7 +129,7 @@ type httpExchange struct {
 }
 
 func (x httpExchange) respondRefused(ctx context.Context, failure httpFailure, discard func() error) {
-	if failure.code == http.StatusTooManyRequests {
+	if failure.drainsBody {
 		x.discardBody(ctx, discard)
 	}
 	x.respondWith(ctx, failure.code, failure.header, func() ([]byte, error) {

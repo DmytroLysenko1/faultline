@@ -497,16 +497,19 @@ func closedConnectionCases() []connectionCase {
 			want:     closedAt(http.StatusNotFound),
 		},
 		{
-			name:    "413 for a declared length over the limit",
-			prepare: keepFixture,
-			requests: requestsOf(rawRequest{
-				method:   http.MethodPost,
-				target:   tracesPath.String(),
-				headers:  exportHeaders(),
-				body:     make([]byte, sentBodyBytes),
-				declared: MaxRecvMsgBytes + 1,
-			}),
-			want: closedAt(http.StatusRequestEntityTooLarge),
+			name:     "413 with a body over the drain limit",
+			prepare:  keepFixture,
+			requests: requestsOf(refusedMidBody(overTheDrainLimit)),
+			want:     closedAt(http.StatusRequestEntityTooLarge),
+		},
+		{
+			name:     "413 with a body that stops",
+			prepare:  keepFixture,
+			requests: requestsOf(refusedMidBody(thatStops)),
+			want: connectionOutcome{
+				Statuses:    []int{http.StatusRequestEntityTooLarge},
+				ClosedAfter: SlotHoldLimit,
+			},
 		},
 		{
 			name:     "404 with an unread chunked body still streaming",
@@ -548,6 +551,12 @@ func openConnectionCases() []connectionCase {
 			prepare:  keepFixture,
 			requests: notFoundThenExport,
 			want:     openFor(http.StatusNotFound, http.StatusOK),
+		},
+		{
+			name:     "413 with a drained body",
+			prepare:  keepFixture,
+			requests: requestsOf(refusedMidBody(overTheLimit)),
+			want:     openFor(http.StatusRequestEntityTooLarge),
 		},
 		{
 			name:     "429 with a drained body",
@@ -751,6 +760,86 @@ func TestAnUnreadBodyClosesTheConnectionWithoutLinger(t *testing.T) {
 	}
 }
 
+func refusedMidBody(adjust func(request *rawRequest)) rawRequest {
+	request := unreadOf(http.MethodPost, tracesPath.String())
+	request.body = make([]byte, MaxRecvMsgBytes)
+	adjust(&request)
+	return request
+}
+
+func asText(request *rawRequest) {
+	request.headers[0] = contentTypeHeader.String() + ": " + textMediaType
+}
+
+func overTheLimit(request *rawRequest) {
+	request.body = make([]byte, MaxRecvMsgBytes+1)
+}
+
+func overTheDrainLimit(request *rawRequest) {
+	request.body = make([]byte, overDrainLimitBytes)
+}
+
+func thatStops(request *rawRequest) {
+	overTheLimit(request)
+	request.declared = len(request.body)
+	request.body = request.body[:sentBodyBytes]
+}
+
+func TestAPermanentRefusalReachesAClientThatSendsItsWholeBodyFirst(t *testing.T) {
+	tests := []struct {
+		name   string
+		adjust func(request *rawRequest)
+		want   int
+	}{
+		{
+			name:   "415 for a media type",
+			adjust: asText,
+			want:   http.StatusUnsupportedMediaType,
+		},
+		{
+			name: "415 for an encoding",
+			adjust: func(request *rawRequest) {
+				request.headers = append(request.headers, "Content-Encoding: br")
+			},
+			want: http.StatusUnsupportedMediaType,
+		},
+		{
+			name:   "413 for a declared length",
+			adjust: overTheLimit,
+			want:   http.StatusRequestEntityTooLarge,
+		},
+		{
+			name: "413 for a chunked body",
+			adjust: func(request *rawRequest) {
+				request.chunked = true
+				request.body = make([]byte, chunkedOverLimit)
+			},
+			want: http.StatusRequestEntityTooLarge,
+		},
+		{
+			name: "400 for a body that is not gzip",
+			adjust: func(request *rawRequest) {
+				request.headers = append(request.headers, "Content-Encoding: gzip")
+			},
+			want: http.StatusBadRequest,
+		},
+	}
+	for _, test := range tests {
+		for _, setup := range []loopbackSetup{plainLoopback(), secureLoopback()} {
+			t.Run(fmt.Sprintf("%s over TLS %t", test.name, setup.secure), func(t *testing.T) {
+				server := serveLoopback(t, newRunFixture(t, acceptFunc(accepting)), setup)
+				client := server.dial(t)
+				if _, err := client.conn.Write(refusedMidBody(test.adjust).encoded()); err != nil {
+					t.Errorf("the server closed on a client that is still sending: %v", err)
+				}
+				if diff := cmp.Diff([]int{test.want}, client.statuses(1)); diff != "" {
+					t.Errorf("statuses (-want +got):\n%s", diff)
+				}
+			})
+		}
+	}
+}
+
 func TestAPanicBeforeTheHandlerIsLoggedOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fixture := muxPanicking(t, serverOf(t, newRunFixture(t, acceptFunc(accepting))))
@@ -805,19 +894,49 @@ func TestARepeatedPanicOutsideRunLogsOncePerWindow(t *testing.T) {
 	})
 }
 
+func awaitingContinue(request rawRequest) rawRequest {
+	request = expectingContinue(request)
+	request.declared = max(request.declared, len(request.body))
+	request.body = nil
+	return request
+}
+
 func TestHTTPExpectContinueGetsNoContinueWhenRejected(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		fixture := serverOf(t, newRunFixture(t, acceptFunc(accepting)))
-		client := fixture.servePipes(t).dial(t)
-		request := unauthenticated(exportOf(t))
-		request.headers = append(request.headers, expectContinue)
-		request.declared = len(request.body)
-		request.body = nil
-		client.send(request)
-		if diff := cmp.Diff([]int{http.StatusUnauthorized}, client.statuses(stopNever)); diff != "" {
-			t.Errorf("statuses (-want +got):\n%s", diff)
-		}
-	})
+	tests := []connectionCase{
+		{
+			name:     "401 for a missing token",
+			prepare:  keepFixture,
+			requests: requestsOf(awaitingContinue(unauthenticated(unreadOf(http.MethodPost, tracesPath.String())))),
+			want:     closedAt(http.StatusUnauthorized),
+		},
+		{
+			name:     "415 for a media type",
+			prepare:  keepFixture,
+			requests: requestsOf(awaitingContinue(refusedMidBody(asText))),
+			want:     closedAt(http.StatusUnsupportedMediaType),
+		},
+		{
+			name:     "413 for a declared length",
+			prepare:  keepFixture,
+			requests: requestsOf(awaitingContinue(refusedMidBody(overTheLimit))),
+			want:     closedAt(http.StatusRequestEntityTooLarge),
+		},
+		{
+			name:     "429 for a spent rate",
+			prepare:  rateSpentServer,
+			requests: exportsOf(1, awaitingContinue),
+			want:     closedAt(http.StatusTooManyRequests),
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				if diff := cmp.Diff(test.want, connectionOutcomeOf(t, test)); diff != "" {
+					t.Errorf("connection (-want +got):\n%s", diff)
+				}
+			})
+		})
+	}
 }
 
 func closingOf(server *http.Server) <-chan struct{} {
@@ -876,11 +995,11 @@ func unreadContinueCases() []unreadContinueCase {
 			},
 		},
 		{
-			name:     "100 Continue while a 429 drains the body",
+			name:     "429 instead of 100 Continue",
 			prepare:  rateSpentServer,
 			requests: exportsOf(1, expectingContinue),
 			want: unreadContinueOutcome{
-				ClosedAfter: SlotHoldLimit,
+				ClosedAfter: ConnectionTimeout,
 			},
 		},
 		{
@@ -1408,15 +1527,11 @@ func (s loopbackServer) waitAccepted(t *testing.T) {
 
 func refusedRequestOf(t *testing.T, kind httpRefusalKind) rawRequest {
 	t.Helper()
-	request := exportOf(t)
-	if kind == refusedUnsupportedMediaType {
-		request.headers = []string{
-			contentTypeHeader.String() + ": " + textMediaType,
-			"Authorization: " + bearerOf(otlptest.Token),
-		}
-		return request
+	if kind == refusedBodyTooLarge {
+		return awaitingContinue(refusedMidBody(overTheLimit))
 	}
-	request.declared = MaxRecvMsgBytes + 1
+	request := exportOf(t)
+	asText(&request)
 	return request
 }
 

@@ -213,6 +213,7 @@ func TestHTTPRefusesAWrongMediaTypeWithoutTakingASlot(t *testing.T) {
 	want := handlerOutcome{
 		Status:      http.StatusUnsupportedMediaType,
 		ContentType: protobufMediaType.String(),
+		BodyRead:    int64(len(encodedSpans(t))),
 		Recovered:   notAbortedText,
 	}
 	if diff := cmp.Diff(want, handleOnce(t, args, accepting)); diff != "" {
