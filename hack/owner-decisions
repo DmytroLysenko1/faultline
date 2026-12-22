@@ -62,3 +62,9 @@ d74 tool hack/natsaccounts/accounts.go b10a9811a134 b6f1ccdc6ae1
 d67 golangci .golangci.yml linters.exclusions.rules[] {"linters":["forbidigo"],"path":"^pkg/testkit/porttest/porttest\\.go$"} - 1
 d68 golangci .golangci.yml linters.exclusions.rules[] {"linters":["forbidigo"],"path-except":"(_test\\.go$|/[a-z]+test/|^test/)"} - 1
 d69 golangci .golangci.yml linters.exclusions.rules[] {"linters":["forbidigo"],"path":"^internal/infrastructure/natsjs/natsunit/conn_dial_test\\.go$","source":"^\\s*listener, err := new\\(net\\.ListenConfig\\)\\.Listen\\(t\\.Context\\(\\), porttest\\.Network, address\\)$"} - 1
+d75 allow hack/clock-twins.allow pkg/clock/clocktest/clocktest.go Hooked - 1
+d76 allow hack/sleep.allow internal/interfaces/otlp/otlptest/holding.go - 1
+d77 map hack/placement.map internal/interfaces/otlp max - 2507
+d78 map hack/placement.map internal/interfaces/otlp split-plan - TBD
+d79 map hack/placement.map internal/interfaces/otlp/recovery layer interfaces -
+d80 nolint internal/interfaces/otlp/httpserver.go wrapcheck - 2

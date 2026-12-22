@@ -15,6 +15,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/response"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/spanmap"
 )
 
@@ -31,22 +32,6 @@ const (
 	startNanos = pcommon.Timestamp(1_700_000_000_000_000_000)
 	endNanos   = startNanos + 12_000_000
 )
-
-type pair struct {
-	Resource resource.Resource
-	Record   ingest.Record
-}
-
-func collect(command ingest.AcceptCommand) []pair {
-	var pairs []pair
-	for observed, record := range command.Records {
-		pairs = append(pairs, pair{
-			Resource: observed,
-			Record:   *record,
-		})
-	}
-	return pairs
-}
 
 func newSpan(scope ptrace.ScopeSpans, id byte) ptrace.Span {
 	created := scope.Spans().AppendEmpty()
@@ -122,7 +107,7 @@ func TestSourceMapsResourceAndSpanFields(t *testing.T) {
 	observed.Status().SetCode(ptrace.StatusCodeError)
 	observed.Attributes().PutInt("rpc.grpc.status_code", unavailableCode)
 	observed.Attributes().PutStr("http.route", "/cart")
-	want := []pair{
+	want := []otlptest.AcceptedRecord{
 		{
 			Resource: resource.Resource{
 				ServiceName:      "checkout",
@@ -155,7 +140,7 @@ func TestSourceMapsResourceAndSpanFields(t *testing.T) {
 			},
 		},
 	}
-	if diff := cmp.Diff(want, collect(spanmap.AcceptCommand(traces))); diff != "" {
+	if diff := cmp.Diff(want, otlptest.RecordsOf(spanmap.AcceptCommand(traces))); diff != "" {
 		t.Errorf("mapped spans (-want +got):\n%s", diff)
 	}
 }
@@ -196,7 +181,7 @@ func TestKindsOutsideOTLPBecomeUnspecified(t *testing.T) {
 		t.Run(tt.Name, func(t *testing.T) {
 			traces := ptrace.NewTraces()
 			newSpan(newResource(traces, "cart"), 1).SetKind(tt.Args)
-			got := collect(spanmap.AcceptCommand(traces))
+			got := otlptest.RecordsOf(spanmap.AcceptCommand(traces))
 			if diff := cmp.Diff(tt.Want, got[0].Record.Fields.Kind); diff != "" {
 				t.Errorf("kind (-want +got):\n%s", diff)
 			}
@@ -209,7 +194,7 @@ func TestNonStringIdentityIsMissingNotStringified(t *testing.T) {
 	resourceSpans := traces.ResourceSpans().AppendEmpty()
 	resourceSpans.Resource().Attributes().PutInt("service.name", unavailableCode)
 	newSpan(resourceSpans.ScopeSpans().AppendEmpty(), 1)
-	got := collect(spanmap.AcceptCommand(traces))
+	got := otlptest.RecordsOf(spanmap.AcceptCommand(traces))
 	if got[0].Resource.ServiceName != "" {
 		t.Errorf("ServiceName = %q, want empty for a non-string attribute", got[0].Resource.ServiceName)
 	}
@@ -218,7 +203,7 @@ func TestNonStringIdentityIsMissingNotStringified(t *testing.T) {
 func TestSpanWithoutDecidingAttributesAllocatesNothing(t *testing.T) {
 	routeOnly := func(observed ptrace.Span) { observed.Attributes().PutStr("http.route", "/cart") }
 
-	got := collect(spanmap.AcceptCommand(spansShaped(1, routeOnly)))
+	got := otlptest.RecordsOf(spanmap.AcceptCommand(spansShaped(1, routeOnly)))
 
 	if got[0].Record.Fields.Attributes != (response.Attributes{}) {
 		t.Errorf("Attributes = %+v, want zero when no attribute decides the outcome", got[0].Record.Fields.Attributes)
@@ -236,7 +221,7 @@ func TestSourceWalksEveryResourceAndScopeInOrder(t *testing.T) {
 	newSpan(secondResource.ScopeSpans().AppendEmpty(), 3)
 	newSpan(secondResource.ScopeSpans().AppendEmpty(), 4)
 	command := spanmap.AcceptCommand(traces)
-	got := collect(command)
+	got := otlptest.RecordsOf(command)
 	services := make([]string, 0, len(got))
 	for _, mapped := range got {
 		services = append(services, mapped.Resource.ServiceName)
@@ -269,7 +254,7 @@ func TestIteratorStopsWhenYieldReturnsFalse(t *testing.T) {
 
 func TestEmptyRequestYieldsNothing(t *testing.T) {
 	command := spanmap.AcceptCommand(ptrace.NewTraces())
-	if diff := cmp.Diff([]pair{}, collect(command), cmpopts.EquateEmpty()); diff != "" {
+	if diff := cmp.Diff([]otlptest.AcceptedRecord{}, otlptest.RecordsOf(command), cmpopts.EquateEmpty()); diff != "" {
 		t.Errorf("empty request (-want +got):\n%s", diff)
 	}
 	if command.SpanCount != 0 {
@@ -287,7 +272,7 @@ func TestNonScalarRelevantAttributeIsIgnoredWithoutAllocation(t *testing.T) {
 		observed.Attributes().PutEmptyBytes("rpc.response.status_code").FromRaw([]byte("UNAVAILABLE"))
 	}
 
-	got := collect(spanmap.AcceptCommand(spansShaped(1, nonScalar)))[0].Record.Fields.Attributes
+	got := otlptest.RecordsOf(spanmap.AcceptCommand(spansShaped(1, nonScalar)))[0].Record.Fields.Attributes
 
 	if got != (response.Attributes{}) {
 		t.Errorf("Attributes = %+v, want zero: only scalar values decide the outcome", got)
@@ -309,7 +294,7 @@ func TestSourceReadsOperationFactsInBothSemanticConventionForms(t *testing.T) {
 	deprecated.Attributes().PutInt("http.route", 7)
 
 	got := []operation.Facts{}
-	for _, mapped := range collect(spanmap.AcceptCommand(traces)) {
+	for _, mapped := range otlptest.RecordsOf(spanmap.AcceptCommand(traces)) {
 		got = append(got, mapped.Record.Facts)
 	}
 

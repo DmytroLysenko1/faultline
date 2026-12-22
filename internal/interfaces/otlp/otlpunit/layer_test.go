@@ -344,6 +344,8 @@ func TestTheOTLPLayerReportsEveryGroupAfterAnExport(t *testing.T) {
 			"evicted_lapsed":          uint64(0),
 			"evicted_over_share":      uint64(0),
 			"refused":                 uint64(0),
+			"refused_unreleased":      uint64(0),
+			"unreleased":              int64(0),
 		},
 	}
 	difftest.Assert(t, "stats groups after one export", want, logtest.AttrValues(groups))
@@ -362,24 +364,29 @@ func TestTheOTLPLayerServesWithinItsConnectionLimit(t *testing.T) {
 	type want struct {
 		SecondServed bool
 		FirstClosed  bool
-		Connections  map[string]any
+		OpenServing  any
+		AfterTheStop map[string]any
 	}
 	got := want{
 		SecondServed: otlptest.Answers(t, second),
 		FirstClosed:  otlptest.ClosedByThePeer(t, first),
-		Connections:  otlptest.Group(t, current.StatsGroups(t.Context()), "connections"),
+		OpenServing:  otlptest.Group(t, current.StatsGroups(t.Context()), "connections")["open"],
 	}
 	rolestacktest.AssertCode(t, running.Stop(), rolestack.ExitOK, logs)
+	got.AfterTheStop = otlptest.Group(t, current.StatsGroups(t.Context()), "connections")
 	difftest.Assert(t, "a silent second connection at the limit of one", want{
 		SecondServed: true,
 		FirstClosed:  true,
-		Connections: map[string]any{
-			"open":                    int64(1),
+		OpenServing:  int64(1),
+		AfterTheStop: map[string]any{
+			"open":                    int64(0),
 			"accepted":                uint64(2),
 			"evicted_unauthenticated": uint64(1),
 			"evicted_lapsed":          uint64(0),
 			"evicted_over_share":      uint64(0),
 			"refused":                 uint64(0),
+			"refused_unreleased":      uint64(0),
+			"unreleased":              int64(0),
 		},
 	}, got)
 }

@@ -228,9 +228,10 @@ func serveStalling(t *testing.T, acceptor acceptorFunc, holdLimit time.Duration)
 		gate:     frozenGate(t, otlp.MaxRequestsPerSecond),
 		logs:     logs,
 	}
-	serveGuarded(t, served.listener, acceptor, otlp.Guards{
-		Tap:  otlp.NewTap(otlptest.Admitting(), settings),
-		Gate: served.gate,
+	serveGuarded(t, acceptor, otlp.Guards{
+		Tap:       otlp.NewTap(otlptest.Admitting(), settings),
+		Admission: served.gate.Admission,
+		GRPC:      unlimited(t, served.listener),
 	}, settings)
 	return served
 }

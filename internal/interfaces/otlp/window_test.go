@@ -2,7 +2,6 @@ package otlp_test
 
 import (
 	"context"
-	"net"
 	"os"
 	"os/exec"
 	"sync"
@@ -19,8 +18,9 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
-	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
+	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
 
@@ -36,37 +36,39 @@ const (
 	heldClientCallTimeout = time.Hour
 )
 
-type blockingMarks struct {
-	entered atomic.Int64
-	release chan struct{}
-}
-
-func (m *blockingMarks) Authenticated(net.Addr, credential.ID) {
-	m.entered.Add(1)
-	<-m.release
-}
-
 func TestAStreamBeforeItsSlotCostsAtMostTheWindow(t *testing.T) {
 	if os.Getenv(heldClientAddressEnv) != "" {
 		t.Skip("the client process runs TestAStreamBeforeItsSlotClient only")
 	}
 	listener := porttest.Listen(t)
-	marks := &blockingMarks{
-		release: make(chan struct{}),
+	release := make(chan struct{})
+	blocking := &clocktest.Hooked{
+		Manual: clocktest.NewManual(time.Time{}),
 	}
-	gate := gateWith(t, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond), marks)
+	books, err := admission.New(otlp.AdmissionLimits(otlp.MaxRequestsPerSecond), blocking)
+	if err != nil {
+		t.Fatalf("admission.New: %v", err)
+	}
+	blocking.AfterRead = func() {
+		<-release
+	}
+	var authenticated atomic.Int64
 	settings := options(&logtest.Buffer{}, clocktest.NewManual(time.Time{}))
-	serveGuarded(t, listener, returning(ingest.AcceptResult{}, nil), otlp.Guards{
-		Tap:  otlp.NewTap(otlptest.Admitting(), settings),
-		Gate: gate,
+	serveGuarded(t, returning(ingest.AcceptResult{}, nil), otlp.Guards{
+		Tap: otlp.NewTap(otlptest.AuthenticatorFunc(func(ctx context.Context, token string) (ingestauth.Principal, error) {
+			authenticated.Add(1)
+			return otlptest.AdmitToken(ctx, token)
+		}), settings),
+		Admission: books,
+		GRPC:      unlimited(t, listener),
 	}, settings)
 	before := liveHeap()
 	client := startHeldClient(t, listener.Addr().String())
-	waitForHeldStreams(t, marks)
+	waitForHeldStreams(t, &authenticated)
 	time.Sleep(heldSettle)
 	perStream := (liveHeap() - before) / heldStreams
 	stopHeldClient(t, client)
-	close(marks.release)
+	close(release)
 	if perStream > heldStreamHeapBytes {
 		t.Errorf("%d streams held before their slot cost %d B of live heap each, want at most %d B",
 			heldStreams, perStream, heldStreamHeapBytes)
@@ -93,10 +95,10 @@ func stopHeldClient(t *testing.T, client *exec.Cmd) {
 	}
 }
 
-func waitForHeldStreams(t *testing.T, marks *blockingMarks) {
+func waitForHeldStreams(t *testing.T, authenticated *atomic.Int64) {
 	t.Helper()
 	waittest.EventuallyEvery(t, "every held stream at the gate", heldArrivalDeadline, releasePoll, func() bool {
-		return marks.entered.Load() >= heldStreams
+		return authenticated.Load() >= heldStreams
 	})
 }
 

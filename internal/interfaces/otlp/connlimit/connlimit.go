@@ -18,6 +18,8 @@ const (
 	eventCloseFailed = "otlp.connections.close_failed"
 
 	MinConnections = 1
+
+	retainedPerConnection = 2
 )
 
 var ErrInvalidLimits = errors.New("invalid connection limits")
@@ -26,9 +28,18 @@ type clock interface {
 	Now() time.Time
 }
 
+type refusalReason string
+
+const (
+	notRefused        refusalReason = ""
+	refusedNoVictim   refusalReason = "no_victim"
+	refusedUnreleased refusalReason = "unreleased"
+)
+
 type admittance struct {
 	tracked *trackedConn
 	evicted *trackedConn
+	refused refusalReason
 	open    int
 }
 
@@ -46,6 +57,10 @@ func (l Limits) validate() error {
 	return nil
 }
 
+func (l Limits) RetainedConnections() int {
+	return retainedPerConnection * l.MaxConnections
+}
+
 type Stats struct {
 	Open                   int
 	Accepted               uint64
@@ -53,17 +68,20 @@ type Stats struct {
 	EvictedLapsed          uint64
 	EvictedOverShare       uint64
 	Refused                uint64
+	RefusedUnreleased      uint64
+	Unreleased             int
 }
 
 type Listener struct {
-	Inner    net.Listener
-	Limits   Limits
-	Clock    clock
-	Logger   *slog.Logger
-	refusals *throttle.Throttle
-	lock     sync.Mutex
-	conns    map[*trackedConn]struct{}
-	stats    Stats
+	Inner      net.Listener
+	Limits     Limits
+	Clock      clock
+	Logger     *slog.Logger
+	refusals   *throttle.Throttle
+	lock       sync.Mutex
+	conns      map[*trackedConn]struct{}
+	unreleased map[*trackedConn]struct{}
+	stats      Stats
 }
 
 func NewListener(
@@ -79,12 +97,13 @@ func NewListener(
 		return nil, err
 	}
 	return &Listener{
-		Inner:    inner,
-		Limits:   limits,
-		Clock:    clock,
-		Logger:   logger,
-		refusals: throttle.New(limits.RefusalLogInterval, clock),
-		conns:    map[*trackedConn]struct{}{},
+		Inner:      inner,
+		Limits:     limits,
+		Clock:      clock,
+		Logger:     logger,
+		refusals:   throttle.New(limits.RefusalLogInterval, clock),
+		conns:      map[*trackedConn]struct{}{},
+		unreleased: map[*trackedConn]struct{}{},
 	}, nil
 }
 
@@ -123,15 +142,16 @@ func (l *Listener) Stats() Stats {
 	defer l.lock.Unlock()
 	stats := l.stats
 	stats.Open = len(l.conns)
+	stats.Unreleased = len(l.unreleased)
 	return stats
 }
 
 func (l *Listener) admit(conn net.Conn) (*trackedConn, bool) {
 	admitted := l.register(conn)
-	if admitted.tracked == nil {
+	if admitted.refused != notRefused {
 		peer := conn.RemoteAddr().String()
 		l.closeLogged(conn)
-		l.warnRefused(peer, admitted.open)
+		l.warnRefused(peer, admitted)
 		return nil, false
 	}
 	if admitted.evicted != nil {
@@ -143,12 +163,12 @@ func (l *Listener) admit(conn net.Conn) (*trackedConn, bool) {
 func (l *Listener) register(conn net.Conn) admittance {
 	l.lock.Lock()
 	defer l.lock.Unlock()
-	now := l.Clock.Now()
-	evicted, room := l.makeRoom(now)
-	if !room {
-		l.stats.Refused++
+	evicted, refused := l.makeRoom(l.Clock.Now())
+	if refused != notRefused {
+		l.countRefusal(refused)
 		return admittance{
-			open: len(l.conns),
+			refused: refused,
+			open:    len(l.conns),
 		}
 	}
 	return admittance{
@@ -158,16 +178,28 @@ func (l *Listener) register(conn net.Conn) admittance {
 	}
 }
 
-func (l *Listener) makeRoom(now time.Time) (*trackedConn, bool) {
+func (l *Listener) makeRoom(now time.Time) (*trackedConn, refusalReason) {
 	if len(l.conns) < l.Limits.MaxConnections {
-		return nil, true
+		return nil, notRefused
+	}
+	if len(l.conns)+len(l.unreleased) >= l.Limits.RetainedConnections() {
+		return nil, refusedUnreleased
 	}
 	evicted := l.victim(now)
 	if evicted == nil {
-		return nil, false
+		return nil, refusedNoVictim
 	}
 	delete(l.conns, evicted)
-	return evicted, true
+	l.unreleased[evicted] = struct{}{}
+	return evicted, notRefused
+}
+
+func (l *Listener) countRefusal(reason refusalReason) {
+	if reason == refusedUnreleased {
+		l.stats.RefusedUnreleased++
+		return
+	}
+	l.stats.Refused++
 }
 
 func (l *Listener) track(conn net.Conn) *trackedConn {
@@ -189,16 +221,18 @@ func (l *Listener) forget(conn *trackedConn) {
 	l.lock.Lock()
 	defer l.lock.Unlock()
 	delete(l.conns, conn)
+	delete(l.unreleased, conn)
 }
 
-func (l *Listener) warnRefused(peer string, open int) {
+func (l *Listener) warnRefused(peer string, refusal admittance) {
 	suppressed, admitted := l.refusals.Admit(0)
 	if !admitted {
 		return
 	}
 	l.Logger.LogAttrs(context.Background(), slog.LevelWarn, eventRefused,
+		slog.String("reason", string(refusal.refused)),
 		slog.String("peer", peer),
-		slog.Int("open", open),
+		slog.Int("open", refusal.open),
 		slog.Int("max_connections", l.Limits.MaxConnections),
 		slog.Int64("suppressed_connections", suppressed.Events),
 	)

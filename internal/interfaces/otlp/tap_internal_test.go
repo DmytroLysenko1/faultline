@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/tap"
+	"google.golang.org/grpc/test/bufconn"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
@@ -27,6 +28,8 @@ const (
 	benchGrants    = 1024
 	idAlphabet     = "abcdefghijklmnopqrstuvwxyz234567"
 )
+
+const exportFullMethod = "/" + traceServiceName + "/" + exportMethodName
 
 var errBrokenDirectory = errors.New("broken directory")
 
@@ -291,18 +294,33 @@ func TestAServerWithoutATapRefusesToBeBuilt(t *testing.T) {
 	t.Errorf("NewServer without a tap returned a server")
 }
 
-func TestAServerWithoutAGateRefusesToBeBuilt(t *testing.T) {
+func TestAServerWithoutAnAdmissionRefusesToBeBuilt(t *testing.T) {
 	defer func() {
 		recovered := recover()
 		err, isError := recovered.(error)
-		if !isError || !errors.Is(err, errNoGate) {
-			t.Errorf("NewServer without a gate recovered %v, want %v", recovered, errNoGate)
+		if !isError || !errors.Is(err, errNoAdmission) {
+			t.Errorf("NewServer without an admission recovered %v, want %v", recovered, errNoAdmission)
 		}
 	}()
 	NewServer(nil, Guards{
 		Tap: NewTap(otlptest.Admitting(), benchOptions()),
 	}, benchOptions())
-	t.Errorf("NewServer without a gate returned a server")
+	t.Errorf("NewServer without an admission returned a server")
+}
+
+func TestAServerWithoutItsListenerRefusesToBeBuilt(t *testing.T) {
+	defer func() {
+		recovered := recover()
+		err, isError := recovered.(error)
+		if !isError || !errors.Is(err, errNoGRPCListener) {
+			t.Errorf("NewServer without a listener recovered %v, want %v", recovered, errNoGRPCListener)
+		}
+	}()
+	NewServer(nil, Guards{
+		Tap:       NewTap(otlptest.Admitting(), benchOptions()),
+		Admission: otlptest.Gate(t, AdmissionLimits(unlimitedRate)).Admission,
+	}, benchOptions())
+	t.Errorf("NewServer without a listener returned a server")
 }
 
 func builtWith(t *testing.T, options Options) (err error) {
@@ -319,8 +337,9 @@ func builtWith(t *testing.T, options Options) (err error) {
 	}()
 	settings := benchOptions()
 	NewServer(nil, Guards{
-		Tap:  NewTap(otlptest.Admitting(), settings),
-		Gate: otlptest.Gate(t, AdmissionLimits(unlimitedRate)),
+		Tap:       NewTap(otlptest.Admitting(), settings),
+		Admission: otlptest.Gate(t, AdmissionLimits(unlimitedRate)).Admission,
+		GRPC:      otlptest.Limited(t, bufconn.Listen(1), ConnectionLimits(MaxMaxConnections), clocktest.NewManual(time.Unix(0, 0))),
 	}, options)
 	return nil
 }

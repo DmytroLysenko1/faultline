@@ -62,5 +62,7 @@ func connectionsGroup(stats connlimit.Stats) slog.Attr {
 		slog.Uint64("evicted_lapsed", stats.EvictedLapsed),
 		slog.Uint64("evicted_over_share", stats.EvictedOverShare),
 		slog.Uint64("refused", stats.Refused),
+		slog.Uint64("refused_unreleased", stats.RefusedUnreleased),
+		slog.Int("unreleased", stats.Unreleased),
 	)
 }

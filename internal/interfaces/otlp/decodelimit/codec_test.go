@@ -133,3 +133,56 @@ func TestCodecMarshalsAnExportResponse(t *testing.T) {
 		t.Errorf("rejected spans (-want +got):\n%s", diff)
 	}
 }
+
+func TestDecodeJudgesABufferAsUnmarshalJudgesItsFrames(t *testing.T) {
+	tests := []struct {
+		name string
+		wire []byte
+		want error
+	}{
+		{
+			name: "too heavy",
+			wire: hostileRequests()["empty spans"],
+			want: decodelimit.ErrTooHeavy,
+		},
+		{
+			name: "malformed",
+			wire: message(1, varint(1)),
+			want: decodelimit.ErrMalformed,
+		},
+		{
+			name: "legitimate",
+			wire: demoRequest(t),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var decodeSeen, unmarshalSeen rejections
+			decoded := ptraceotlp.NewExportRequest()
+			unmarshalled := ptraceotlp.NewExportRequest()
+			decodeErr := newCodec(&decodeSeen).Decode(tt.wire, &decoded)
+			unmarshalErr := newCodec(&unmarshalSeen).Unmarshal(buffers(tt.wire), &unmarshalled)
+			type outcome struct {
+				Rejected bool
+				Spans    int
+				Reports  int
+			}
+			want := outcome{
+				Rejected: tt.want != nil,
+				Spans:    unmarshalled.Traces().SpanCount(),
+				Reports:  len(unmarshalSeen.Seen),
+			}
+			got := outcome{
+				Rejected: errors.Is(decodeErr, tt.want) && decodeErr != nil,
+				Spans:    decoded.Traces().SpanCount(),
+				Reports:  len(decodeSeen.Seen),
+			}
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("Decode against Unmarshal (-want +got):\n%s; decode err = %v, unmarshal err = %v", diff, decodeErr, unmarshalErr)
+			}
+			if !errors.Is(unmarshalErr, tt.want) {
+				t.Errorf("Unmarshal err = %v, want %v", unmarshalErr, tt.want)
+			}
+		})
+	}
+}

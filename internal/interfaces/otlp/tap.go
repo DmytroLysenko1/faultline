@@ -84,14 +84,19 @@ func (t *Tap) handle(ctx context.Context, info *tap.Info) (context.Context, erro
 }
 
 func (t *Tap) decide(ctx context.Context, header metadata.MD) context.Context {
-	principal, refusal := t.authenticate(ctx, header)
+	checked := t.check(ctx, header.Get(authorizationHeader))
 	held, cancel := context.WithCancelCause(ctx)
+	checked.cancel = cancel
 	stripped := metadata.NewIncomingContext(held, withoutAuthorization(header))
-	return context.WithValue(stripped, verdictKey{}, verdict{
+	return context.WithValue(stripped, verdictKey{}, checked)
+}
+
+func (t *Tap) check(ctx context.Context, values []string) verdict {
+	principal, refusal := t.authenticate(ctx, values)
+	return verdict{
 		refusal:   refusal,
 		principal: principal,
-		cancel:    cancel,
-	})
+	}
 }
 
 func (t *Tap) enforce(ctx context.Context) (verdict, error) {
@@ -99,9 +104,13 @@ func (t *Tap) enforce(ctx context.Context) (verdict, error) {
 	if found.refusal == nil {
 		return found, nil
 	}
-	outcome := authFailureOf(found.refusal)
-	outcome.report(t, ctx, found.refusal)
-	return found, outcome.status.Err()
+	return found, t.refuse(ctx, found.refusal)
+}
+
+func (t *Tap) refuse(ctx context.Context, refusal error) error {
+	outcome := authFailureOf(refusal)
+	outcome.report(t, ctx, refusal)
+	return outcome.status.Err()
 }
 
 func verdictOf(ctx context.Context) verdict {
@@ -114,8 +123,8 @@ func verdictOf(ctx context.Context) verdict {
 	return found
 }
 
-func (t *Tap) authenticate(ctx context.Context, header metadata.MD) (ingestauth.Principal, error) {
-	token, err := bearer.Credential(header.Get(authorizationHeader))
+func (t *Tap) authenticate(ctx context.Context, values []string) (ingestauth.Principal, error) {
+	token, err := bearer.Credential(values)
 	if err != nil {
 		return ingestauth.Principal{}, err
 	}

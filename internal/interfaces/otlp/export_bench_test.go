@@ -87,12 +87,14 @@ func benchServer(b *testing.B, acceptor *ingest.AcceptBatch) ptraceotlp.GRPCClie
 	listener := bufconn.Listen(bufferBytes)
 	clock := clocktest.NewManual(time.Unix(0, 0))
 	settings := otlp.DefaultOptions(slog.New(slog.DiscardHandler), clock)
+	limited := unlimited(b, listener)
 	server := otlp.NewServer(acceptor, otlp.Guards{
-		Tap:  otlp.NewTap(otlptest.Admitting(), settings),
-		Gate: otlptest.Gate(b, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond)),
+		Tap:       otlp.NewTap(otlptest.Admitting(), settings),
+		Admission: otlptest.Gate(b, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond)).Admission,
+		GRPC:      limited,
 	}, settings)
 	served := make(chan error, 1)
-	go func() { served <- server.Serve(listener) }()
+	go func() { served <- server.Serve(limited) }()
 	conn, err := grpc.NewClient(bufconnAddr,
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) }),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),

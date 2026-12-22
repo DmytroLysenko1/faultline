@@ -2,13 +2,16 @@ package otlp
 
 import (
 	"context"
+	"errors"
 	"net"
 	"time"
 
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/peer"
+	"google.golang.org/grpc/status"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 )
@@ -16,18 +19,17 @@ import (
 const (
 	traceServiceName  = "opentelemetry.proto.collector.trace.v1.TraceService"
 	exportMethodName  = "Export"
-	exportFullMethod  = "/" + traceServiceName + "/" + exportMethodName
 	traceServiceProto = "opentelemetry/proto/collector/trace/v1/trace_service.proto"
 )
 
-type traceExporter interface {
-	Export(ctx context.Context, request ptraceotlp.ExportRequest) (ptraceotlp.ExportResponse, error)
+type exportAcceptor interface {
+	accept(ctx context.Context, request ptraceotlp.ExportRequest) (ingest.AcceptResult, error)
 }
 
 type guardedExport struct {
 	gate      *Tap
 	admission *admission.Gate
-	receiver  traceExporter
+	receiver  exportAcceptor
 	events    *events
 	holdLimit time.Duration
 }
@@ -35,7 +37,7 @@ type guardedExport struct {
 func traceServiceDesc(export guardedExport) *grpc.ServiceDesc {
 	return &grpc.ServiceDesc{
 		ServiceName: traceServiceName,
-		HandlerType: (*traceExporter)(nil),
+		HandlerType: (*exportAcceptor)(nil),
 		Methods: []grpc.MethodDesc{
 			{
 				MethodName: exportMethodName,
@@ -50,43 +52,57 @@ func (g guardedExport) handle(
 	_ any,
 	ctx context.Context,
 	decode func(any) error,
-	interceptor grpc.UnaryServerInterceptor,
-) (any, error) {
-	verdict, err := g.gate.enforce(ctx)
-	defer verdict.stop()
-	if err != nil {
-		return nil, err
-	}
-	release, err := g.admission.Enter(verdict.principal.TokenID, remoteOf(ctx))
-	if err != nil {
-		return nil, g.refuse(ctx, verdict.principal, err)
-	}
-	defer release()
-	request, err := g.receive(ctx, verdict, decode)
-	if err != nil {
-		return nil, err
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     g.receiver,
-		FullMethod: exportFullMethod,
-	}
-	return interceptor(ctx, request, info, func(ctx context.Context, _ any) (any, error) {
-		return g.receiver.Export(ctx, request)
-	})
+	_ grpc.UnaryServerInterceptor,
+) (response any, err error) {
+	defer g.catchPanic(ctx, &err)
+	return g.serve(ctx, decode)
 }
 
-func (g guardedExport) receive(ctx context.Context, held verdict, decode func(any) error) (ptraceotlp.ExportRequest, error) {
-	watchdog := time.AfterFunc(g.holdLimit, func() {
-		held.cancel(admission.ErrSlotHeldTooLong)
-	})
-	defer watchdog.Stop()
-	request := ptraceotlp.NewExportRequest()
-	err := decode(request)
-	if !watchdog.Stop() {
-		g.admission.Admission.SlotHeldTooLong()
-		return request, g.refuse(ctx, held.principal, admission.ErrSlotHeldTooLong)
+func (g guardedExport) serve(ctx context.Context, decode func(any) error) (any, error) {
+	held, err := g.gate.enforce(ctx)
+	defer held.stop()
+	if err != nil {
+		return nil, err
 	}
-	return request, err
+	result, err := g.run(ctx, held, remoteOf(ctx), grpcBody(held, decode))
+	if err != nil {
+		return nil, g.fail(ctx, held.principal, err)
+	}
+	g.events.accepted(ctx, result)
+	return responseOf(result), nil
+}
+
+func (g guardedExport) catchPanic(ctx context.Context, err *error) {
+	recovered := recover()
+	if recovered == nil {
+		return
+	}
+	g.events.handlerPanicked(ctx, recovered)
+	*err = internalStatus(nil).Err()
+}
+
+func grpcBody(held verdict, decode func(any) error) exportBody {
+	return exportBody{
+		read: func() (ptraceotlp.ExportRequest, error) {
+			request := ptraceotlp.NewExportRequest()
+			return request, decode(request)
+		},
+		abort: func() {
+			held.cancel(admission.ErrSlotHeldTooLong)
+		},
+	}
+}
+
+func (g guardedExport) fail(ctx context.Context, principal ingestauth.Principal, err error) error {
+	if errors.Is(err, errNotAdmitted) {
+		return g.refuse(ctx, principal, err)
+	}
+	if _, decoded := status.FromError(err); decoded {
+		return err
+	}
+	outcome := failureOf(err)
+	outcome.report(g.events, ctx, err)
+	return outcome.status.Err()
 }
 
 func (g guardedExport) refuse(ctx context.Context, principal ingestauth.Principal, err error) error {

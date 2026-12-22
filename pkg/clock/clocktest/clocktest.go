@@ -68,6 +68,20 @@ func (c *Manual) Advance(by time.Duration) {
 	c.at = c.at.Add(by)
 }
 
+type Hooked struct {
+	*Manual
+
+	AfterRead func()
+}
+
+func (c *Hooked) Now() time.Time {
+	read := c.Manual.Now()
+	if c.AfterRead != nil {
+		c.AfterRead()
+	}
+	return read
+}
+
 type Shifted struct {
 	Step   time.Duration
 	offset atomic.Int64

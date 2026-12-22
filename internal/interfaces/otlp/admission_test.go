@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -23,6 +22,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
 
@@ -45,32 +45,20 @@ var errAcceptorFailed = errors.New("acceptor failed")
 
 type gateSetup func(t *testing.T, gate admission.Gate)
 
-type admissionMarks interface {
-	Authenticated(remote net.Addr, id credential.ID)
-}
-
-func gateWith(t *testing.T, limits admission.Limits, marks admissionMarks) *admission.Gate {
-	t.Helper()
-	books, err := admission.New(limits, clocktest.NewManual(time.Unix(0, 0)))
-	if err != nil {
-		t.Fatalf("admission.New: %v", err)
-	}
-	if marks == nil {
-		marks = otlptest.NoMarks{}
-	}
-	return &admission.Gate{
-		Admission: books,
-		Marks:     marks,
-	}
-}
-
 func tokenCredentials() []grpc.DialOption {
 	return []grpc.DialOption{otlptest.WithTestToken()}
 }
 
 func frozenGate(t *testing.T, requestsPerSecond int) *admission.Gate {
 	t.Helper()
-	return gateWith(t, otlp.AdmissionLimits(requestsPerSecond), nil)
+	books, err := admission.New(otlp.AdmissionLimits(requestsPerSecond), clocktest.NewManual(time.Unix(0, 0)))
+	if err != nil {
+		t.Fatalf("admission.New: %v", err)
+	}
+	return &admission.Gate{
+		Admission: books,
+		Marks:     otlptest.NoMarks{},
+	}
 }
 
 func holdDirectly(t *testing.T, gate admission.Gate, id credential.ID, count int) {
@@ -416,23 +404,6 @@ func settledStats(tb testing.TB, gate *admission.Gate) admission.Stats {
 	return stats
 }
 
-type markRecorder struct {
-	lock  sync.Mutex
-	marks []string
-}
-
-func (m *markRecorder) Authenticated(remote net.Addr, id credential.ID) {
-	m.lock.Lock()
-	defer m.lock.Unlock()
-	m.marks = append(m.marks, remote.String()+" "+string(id))
-}
-
-func (m *markRecorder) recorded() []string {
-	m.lock.Lock()
-	defer m.lock.Unlock()
-	return append([]string(nil), m.marks...)
-}
-
 func grantingAnother(ctx context.Context, token string) (ingestauth.Principal, error) {
 	principal, err := byToken(ctx, token)
 	if err != nil {
@@ -444,62 +415,115 @@ func grantingAnother(ctx context.Context, token string) (ingestauth.Principal, e
 }
 
 func TestEveryTapOutcomeMovesTheMarkAsRuled(t *testing.T) {
+	marked := connlimit.Stats{
+		Open:     1,
+		Accepted: 1,
+		Refused:  1,
+	}
+	unmarked := connlimit.Stats{
+		Open:                   1,
+		Accepted:               2,
+		EvictedUnauthenticated: 1,
+	}
 	tests := []struct {
 		name string
 		args sent
-		want []string
+		want connlimit.Stats
 	}{
 		{
-			name: "an admitted token marks with the id of its grant",
+			name: "an admitted token marks",
 			args: carrying(bearerPrefix + otlptest.Token),
-			want: []string{"bufconn " + grantedTokenID},
+			want: marked,
 		},
 		{
 			name: "no authorization header",
 			args: carrying(),
+			want: unmarked,
 		},
 		{
 			name: "another scheme",
 			args: carrying(otherSchemePrefix + otlptest.Token),
+			want: unmarked,
 		},
 		{
 			name: "a rejected token",
 			args: bearing(unknownTokenID),
+			want: unmarked,
 		},
 		{
 			name: "a stale directory",
 			args: bearing(staleTokenID),
+			want: unmarked,
 		},
 		{
 			name: "a broken directory",
 			args: bearing(brokenTokenID),
+			want: unmarked,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			marks := &markRecorder{}
-			gate := gateWith(t, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond), marks)
-			h := startWith(t, setup{
-				acceptor:      returning(ingest.AcceptResult{}, nil),
-				authenticator: grantingAnother,
-				gate:          gate,
+			server := startLimited(t, limitedSetup{
+				maxConnections: 1,
+				acceptor:       returning(ingest.AcceptResult{}, nil),
+				authenticator:  grantingAnother,
+				clock:          clocktest.NewManual(time.Time{}),
 			})
-			tt.args.export(t, h)
-			if diff := cmp.Diff(tt.want, marks.recorded()); diff != "" {
-				t.Errorf("marks (-want +got):\n%s", diff)
+			tt.args.exportOn(t, clientWith(t, server.address))
+			dialTCP(t, server.address)
+			if diff := cmp.Diff(tt.want, decidedOn(t, server.listener, 2)); diff != "" {
+				t.Errorf("the connection that sent the request, then a newcomer (-want +got):\n%s", diff)
 			}
 		})
 	}
 }
 
+func TestTheMarkCarriesTheIDOfTheGrant(t *testing.T) {
+	server := startLimited(t, limitedSetup{
+		maxConnections: 3,
+		acceptor:       returning(ingest.AcceptResult{}, nil),
+		authenticator: func(ctx context.Context, token string) (ingestauth.Principal, error) {
+			if token == tokenWith(staleTokenID) {
+				return asItsID(ctx, token)
+			}
+			return ingestauth.Principal{
+				TokenID: grantedTokenID,
+			}, nil
+		},
+		clock: clocktest.NewManual(time.Time{}),
+	})
+	for _, id := range []string{tokenOfA, tokenOfB, staleTokenID} {
+		if err := exportWithinOn(t.Context(), clientOf(t, server.address, id), connectDeadline); err != nil {
+			t.Fatalf("export of %s: %v", id, err)
+		}
+	}
+	dialTCP(t, server.address)
+	want := connlimit.Stats{
+		Open:             3,
+		Accepted:         4,
+		EvictedOverShare: 1,
+	}
+	if diff := cmp.Diff(want, decidedOn(t, server.listener, 4)); diff != "" {
+		t.Errorf("two connections of one grant beside another, then a newcomer (-want +got):\n%s", diff)
+	}
+}
+
+func decidedOn(t *testing.T, listener *connlimit.Listener, connections uint64) connlimit.Stats {
+	t.Helper()
+	waittest.EventuallyEvery(t, "every connection admitted or refused and every evicted one released", openWithin, openPoll, func() bool {
+		stats := listener.Stats()
+		return stats.Accepted+stats.Refused == connections && stats.Unreleased == 0
+	})
+	return listener.Stats()
+}
+
 func TestAnUnauthenticatedRequestTakesNoSlotNoRateNoMark(t *testing.T) {
-	marks := &markRecorder{}
-	limits := otlp.AdmissionLimits(1)
-	gate := gateWith(t, limits, marks)
-	h := startWith(t, setup{
-		acceptor:      returning(ingest.AcceptResult{}, nil),
-		authenticator: byToken,
-		gate:          gate,
+	server := startLimited(t, limitedSetup{
+		maxConnections:    1,
+		requestsPerSecond: 1,
+		acceptor:          returning(ingest.AcceptResult{}, nil),
+		authenticator:     byToken,
+		clock:             clocktest.NewManual(time.Time{}),
 	})
 	refusals := []sent{
 		carrying(),
@@ -507,27 +531,30 @@ func TestAnUnauthenticatedRequestTakesNoSlotNoRateNoMark(t *testing.T) {
 		bearing(unknownTokenID),
 		bearing(staleTokenID),
 	}
-	for _, refused := range refusals {
-		refused.export(t, h)
+	refused := clientWith(t, server.address)
+	for _, refusal := range refusals {
+		refusal.exportOn(t, refused)
 	}
-	untouched := gate.Admission.Stats()
-	marksBefore := marks.recorded()
-	admittedAfter := carrying(bearerPrefix+otlptest.Token).export(t, h).Code()
 	type outcome struct {
 		Stats        admission.Stats
-		Marks        []string
 		FirstGranted codes.Code
+		Connections  connlimit.Stats
 	}
 	want := outcome{
 		FirstGranted: codes.OK,
+		Connections: connlimit.Stats{
+			Open:                   1,
+			Accepted:               2,
+			EvictedUnauthenticated: 1,
+		},
 	}
 	got := outcome{
-		Stats:        untouched,
-		Marks:        marksBefore,
-		FirstGranted: admittedAfter,
+		Stats:        server.gate.Admission.Stats(),
+		FirstGranted: carrying(bearerPrefix+otlptest.Token).exportOn(t, clientWith(t, server.address)).Code(),
+		Connections:  decidedOn(t, server.listener, 2),
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("four refused requests, then the first granted one (-want +got):\n%s", diff)
+		t.Errorf("four refused requests, then the first granted one from a newcomer (-want +got):\n%s", diff)
 	}
 }
 

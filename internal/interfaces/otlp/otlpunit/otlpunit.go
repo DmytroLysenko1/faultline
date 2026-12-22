@@ -228,12 +228,10 @@ func (u *receiver) guards(
 	options otlp.Options,
 ) otlp.Guards {
 	return otlp.Guards{
-		Tap: otlp.NewTap(authenticator, options),
-		Gate: &admission.Gate{
-			Admission: books,
-			Marks:     listener,
-		},
+		Tap:         otlp.NewTap(authenticator, options),
+		Admission:   books,
 		Certificate: u.certificate,
+		GRPC:        listener,
 	}
 }
 
