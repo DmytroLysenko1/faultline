@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"net"
@@ -28,6 +29,7 @@ type connKey struct{}
 type budgetConn struct {
 	net.Conn
 	left atomic.Int64
+	cut  atomic.Bool
 }
 
 func newBudgetConn(conn net.Conn) *budgetConn {
@@ -93,29 +95,96 @@ func budgetOf(ctx context.Context) (*budgetConn, bool) {
 	return budget, found
 }
 
-type connectionGuard struct {
-	next http.Handler
+func readingCut(ctx context.Context) bool {
+	budget, found := budgetOf(ctx)
+	return found && budget.cut.Load()
 }
 
-func guardConnection(next http.Handler) http.Handler {
+type trackedBody struct {
+	io.ReadCloser
+	atEOF bool
+}
+
+func (b *trackedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if errors.Is(err, io.EOF) {
+		b.atEOF = true
+	}
+	return n, err
+}
+
+type connectionGuard struct {
+	next   http.Handler
+	events *events
+}
+
+func guardConnection(next http.Handler, shared *events) http.Handler {
 	return connectionGuard{
-		next: next,
+		next:   next,
+		events: shared,
 	}
 }
 
 func (g connectionGuard) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
-	if budget, found := budgetOf(request.Context()); found {
+	ctx := request.Context()
+	if budget, found := budgetOf(ctx); found {
 		budget.lift()
 		defer budget.arm()
 	}
-	g.next.ServeHTTP(writer, request)
+	exchange := httpExchange{
+		writer:  writer,
+		request: request,
+		events:  g.events,
+	}
+	controller := http.NewResponseController(writer)
+	body := &trackedBody{
+		ReadCloser: request.Body,
+		atEOF:      request.Body == http.NoBody,
+	}
+	defer exchange.exit(ctx, controller, body)
+	exchange.enableFullDuplex(ctx, controller)
+	tracked := request.WithContext(ctx)
+	tracked.Body = body
+	g.next.ServeHTTP(writer, tracked)
+}
+
+func (x httpExchange) enableFullDuplex(ctx context.Context, controller *http.ResponseController) {
+	if err := controller.EnableFullDuplex(); err != nil {
+		x.events.interrupted(ctx, fmt.Errorf("enable full duplex: %w", err))
+		panic(http.ErrAbortHandler)
+	}
+}
+
+func (x httpExchange) exit(ctx context.Context, controller *http.ResponseController, body *trackedBody) {
+	recovered := recover()
+	if recovered == nil {
+		x.answered(ctx, controller, body)
+		return
+	}
+	x.countPanic(ctx, recovered)
+	x.abortConnection(ctx, controller)
+}
+
+func (x httpExchange) answered(ctx context.Context, controller *http.ResponseController, body *trackedBody) {
+	if body.atEOF && !readingCut(ctx) {
+		return
+	}
+	if err := controller.Flush(); err != nil {
+		x.events.interrupted(ctx, fmt.Errorf("flush before closing: %w", err))
+	}
+	x.abortConnection(ctx, controller)
+}
+
+func (x httpExchange) abortConnection(ctx context.Context, controller *http.ResponseController) {
+	x.stopReading(ctx, controller)
+	panic(http.ErrAbortHandler)
 }
 
 func newHTTPServer(ctx context.Context, handler *httpHandler, certificate *tls.Certificate, options Options) *http.Server {
 	protocols := &http.Protocols{}
 	protocols.SetHTTP1(true)
 	return &http.Server{
-		Handler:                      guardConnection(handler),
+		Handler:                      guardConnection(handler, handler.export.events),
 		TLSConfig:                    httpTransportSecurity(certificate),
 		Protocols:                    protocols,
 		ReadHeaderTimeout:            ConnectionTimeout,
