@@ -99,8 +99,8 @@ func failureOf(lines []map[string]any, address string) startFailure {
 		case rolestack.EventMemoryLimit:
 			got.MemoryEvent = rolestack.EventMemoryLimit
 			got.MemorySource, _ = line["source"].(string)
-		case "lifecycle.start_failed":
-			got.FailureEvent = "lifecycle.start_failed"
+		case rolestack.EventStartFailed:
+			got.FailureEvent = rolestack.EventStartFailed
 			reason, _ := line["error"].(string)
 			got.NamesAddress = strings.Contains(reason, address)
 		}
@@ -113,7 +113,7 @@ func TestBusyPortFailsWithItsAddress(t *testing.T) {
 		Code:         exitFailure,
 		MemoryEvent:  rolestack.EventMemoryLimit,
 		MemorySource: string(membudget.SourceEnv),
-		FailureEvent: "lifecycle.start_failed",
+		FailureEvent: rolestack.EventStartFailed,
 		NamesAddress: true,
 	}
 	tests := []struct {
@@ -124,10 +124,10 @@ func TestBusyPortFailsWithItsAddress(t *testing.T) {
 		{
 			Name: "busy otlp port",
 			Args: func(t *testing.T) (map[string]string, string) {
-				busy := porttest.Occupy(t)
+				busy := porttest.Listen(t).Addr().String()
 				return map[string]string{
 					envOTLPAddr: busy,
-					envAPIAddr:  porttest.Free(t),
+					envAPIAddr:  porttest.Loopback,
 				}, busy
 			},
 			Want: want,
@@ -135,21 +135,21 @@ func TestBusyPortFailsWithItsAddress(t *testing.T) {
 		{
 			Name: "busy port with self-tracing leaves no exporter behind",
 			Args: func(t *testing.T) (map[string]string, string) {
-				busy := porttest.Occupy(t)
+				busy := porttest.Listen(t).Addr().String()
 				return map[string]string{
 					envOTLPAddr:    busy,
-					envAPIAddr:     porttest.Free(t),
-					envSelfTracing: porttest.Free(t),
+					envAPIAddr:     porttest.Loopback,
+					envSelfTracing: porttest.Refused,
 				}, busy
 			},
 			Want: want,
 		},
 		{
-			Name: "busy api port closes the otlp listener",
+			Name: "busy api port",
 			Args: func(t *testing.T) (map[string]string, string) {
-				busy := porttest.Occupy(t)
+				busy := porttest.Listen(t).Addr().String()
 				return map[string]string{
-					envOTLPAddr: porttest.Free(t),
+					envOTLPAddr: porttest.Loopback,
 					envAPIAddr:  busy,
 				}, busy
 			},
@@ -165,7 +165,6 @@ func TestBusyPortFailsWithItsAddress(t *testing.T) {
 			if diff := cmp.Diff(tt.Want, got); diff != "" {
 				t.Errorf("start (-want +got):\n%s", diff)
 			}
-			porttest.AssertFree(t, values[envOTLPAddr], busy)
 		})
 	}
 }

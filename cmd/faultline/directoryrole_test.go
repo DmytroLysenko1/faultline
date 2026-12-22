@@ -35,13 +35,14 @@ func TestIngesterWaitsForTheTokenBucket(t *testing.T) {
 	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	logs := &logtest.Buffer{}
-	setup, api, _ := ingesterOn(t, cluster.URLs())
+	setup := ingesterOn(t, cluster.URLs())
 	notify, done, life := launchIngester(t, setup, logs)
 	waittest.Eventually(
 		t,
 		"waiting for the tokens",
 		logtest.LineWith(t, logs, rolestack.EventState, "state", string(rolestack.StateWaitingTokens)),
 	)
+	api := apiAddressOf(t, logs)
 	difftest.Assert(t, "health and readiness while waiting", []int{http.StatusOK, http.StatusServiceUnavailable}, []int{
 		statusOf(t, api, healthPath),
 		statusOf(t, api, readyPath),
@@ -68,7 +69,7 @@ func TestASignalWhileWaitingForTheTokenBucketExitsZero(t *testing.T) {
 	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	logs := &logtest.Buffer{}
-	setup, _, _ := ingesterOn(t, cluster.URLs())
+	setup := ingesterOn(t, cluster.URLs())
 	notify, done, _ := launchIngester(t, setup, logs)
 	waittest.Eventually(
 		t,
@@ -89,7 +90,7 @@ func TestIngesterExitsOnABucketThatInjectsGrants(t *testing.T) {
 	createTokenBucket(t, cluster.URLs()...)
 	natsjstest.DriftMaxAge(t, cluster.URLs()[0], tokens.StreamName)
 	logs := &logtest.Buffer{}
-	setup, _, _ := ingesterOn(t, cluster.URLs())
+	setup := ingesterOn(t, cluster.URLs())
 	_, done, _ := launchIngester(t, setup, logs)
 
 	select {
@@ -105,11 +106,12 @@ func TestOnlyAGrantedTokenIsAcceptedByTheIngester(t *testing.T) {
 	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	logs := &logtest.Buffer{}
-	setup, _, otlpAddress := ingesterOn(t, cluster.URLs())
+	setup := ingesterOn(t, cluster.URLs())
 	setup.Journal.Tenant = tenanttest.Tenant
 	grantToken(t, tokenWith(defaultTenantTokenID), defaultTenant, cluster.URLs()...)
 	notify, done, life := serveIngester(t, setup, logs)
 	waittest.Eventually(t, "serving", life.Served)
+	otlpAddress := otlpAddressOf(t, logs)
 
 	got := []codes.Code{
 		exportOnce(t, otlpAddress, otlptest.WithTestToken()),

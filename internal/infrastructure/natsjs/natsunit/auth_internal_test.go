@@ -175,7 +175,7 @@ func TestAClosedSecondURLLeavesTheIdentityUnresolved(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			refused := natsjstest.RefusedURL(t)
+			refused := natsjstest.RefusedURL
 
 			got := authOutcomeOf(t, tt.args.options(t, refused), eventAuthProbeUnresolved, "level", "stage", "error")
 

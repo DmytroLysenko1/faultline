@@ -33,7 +33,6 @@ const (
 	natsUser          = "faultline"
 	natsPassword      = "secret"
 	missingNATSHost   = "nats://faultline-missing.invalid:4222"
-	refusedAdvertised = "127.0.0.1:1"
 	badCredentialRuns = 5
 	threeNodes        = 3
 	clientUnverified  = false
@@ -177,7 +176,7 @@ func TestBadCredentialsBehindAnotherFailingServerExitOne(t *testing.T) {
 		{
 			name: "a refused second url",
 			args: func(t *testing.T) []string {
-				return []string{natsjstest.RefusedURL(t)}
+				return []string{natsjstest.RefusedURL}
 			},
 			runs: badCredentialRuns,
 		},
@@ -215,7 +214,7 @@ func TestBadCredentialsBehindAnotherFailingServerExitOne(t *testing.T) {
 		}
 	})
 	t.Run("one url whose neighbour advertises an unreachable address", func(t *testing.T) {
-		cluster := authCluster(t, threeNodes, refusedAdvertised)
+		cluster := authCluster(t, threeNodes, porttest.Refused)
 		assertBadCredentialsExitOne(t, rightstest.ConnOptions(t, rights.IngesterName, cluster.URLs()[0]))
 	})
 }
@@ -236,7 +235,7 @@ func assertBadCredentialsExitOne(t *testing.T, options *natsjs.ConnOptions) {
 }
 
 func TestTheConnLayerKeepsASignalDuringItsWait(t *testing.T) {
-	refused := natsjstest.RefusedURL(t)
+	refused := natsjstest.RefusedURL
 	synctest.Test(t, func(t *testing.T) {
 		logs, notify := &logtest.Buffer{}, signaltest.NewNotify()
 		life := rolestack.NewLifecycle(logtest.Logger(logs))

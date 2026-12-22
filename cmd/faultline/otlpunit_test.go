@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"net"
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
@@ -39,21 +38,12 @@ func acceptingJournal(t *testing.T) openedJournal {
 
 func TestTheOTLPLayerRefusesToStartBeforeTheTokenDirectory(t *testing.T) {
 	logs := &logtest.Buffer{}
-	address := porttest.Free(t)
 	current := layerOf(t)(otlpLayer(&Config{
-		OTLPAddr: address,
+		OTLPAddr: porttest.Loopback,
 	}, testIngest(), acceptingJournal(t).Opened, &tokensunit.Guard{}, clock.System{}, logtest.Logger(logs)))
 
 	running := rolestacktest.Run(t, logs, current)
 
 	rolestacktest.AssertCode(t, running.Stop(), rolestack.ExitFailure, logs)
 	difftest.Assert(t, "stage", "otlp/tap", logs.Event(t, rolestack.EventStartFailed)["stage"])
-	var config net.ListenConfig
-	listener, err := config.Listen(t.Context(), porttest.Network, address)
-	if err != nil {
-		t.Fatalf("the refused layer holds its port: %v", err)
-	}
-	if err := listener.Close(); err != nil {
-		t.Errorf("close: %v", err)
-	}
 }

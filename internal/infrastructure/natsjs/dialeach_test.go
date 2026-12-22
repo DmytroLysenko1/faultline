@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
-	"net"
 	"net/url"
 	"testing"
 	"time"
@@ -16,6 +15,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/tlstest"
 )
 
@@ -51,7 +51,7 @@ func probedOf(failures []natsjs.URLFailure) []probed {
 
 func TestDialEachNamesEveryFailingURLByItsHost(t *testing.T) {
 	cluster := natsjstest.Start(t, singleNode)
-	refused := natsjstest.RefusedURL(t)
+	refused := natsjstest.RefusedURL
 	silent := natsjstest.SilentEndpoint(t).URL
 	auth := authServer(t)
 	options := quickOptions(t, refused, cluster.URLs()[0], silent, auth)
@@ -84,7 +84,7 @@ func TestDialEachNamesEveryFailingURLByItsHost(t *testing.T) {
 }
 
 func TestDialEachSeesTheAuthFailureThatDialHides(t *testing.T) {
-	options := quickOptions(t, authServer(t), natsjstest.RefusedURL(t))
+	options := quickOptions(t, authServer(t), natsjstest.RefusedURL)
 	hidden := 0
 	for range passRuns {
 		_, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, options))
@@ -109,7 +109,7 @@ func TestDialEachIgnoresTheServersANeighbourAdvertises(t *testing.T) {
 	cluster := natsjstest.Start(t, threeNodes, func(options *server.Options) {
 		options.Username = authUser
 		options.Password = authPassword
-		options.ClientAdvertise = net.JoinHostPort("127.0.0.1", "1")
+		options.ClientAdvertise = porttest.Refused
 	})
 	options := quickOptions(t, cluster.URLs()[0])
 	_, dialErr := natsjs.Dial(t.Context(), natsunittest.Settings(t, options))

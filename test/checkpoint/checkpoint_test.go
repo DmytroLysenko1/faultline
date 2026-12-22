@@ -5,12 +5,12 @@ import (
 	"errors"
 	"log/slog"
 	"net"
-	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 
 	"connectrpc.com/connect"
 	"github.com/google/go-cmp/cmp"
@@ -116,10 +116,9 @@ func startAPI(t *testing.T, store *memgraph.Store) faultlinev1connect.GraphServi
 	if err != nil {
 		t.Fatalf("NewMux: %v", err)
 	}
-	server := httptest.NewUnstartedServer(mux)
+	server := porttest.UnstartedServer(t, mux)
 	server.EnableHTTP2 = true
 	server.StartTLS()
-	t.Cleanup(server.Close)
 	return faultlinev1connect.NewGraphServiceClient(server.Client(), server.URL, connect.WithGRPC())
 }
 

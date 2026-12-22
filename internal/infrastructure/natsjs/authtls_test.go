@@ -20,6 +20,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/tlstest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
@@ -476,7 +477,7 @@ func TestProveAuthOnTLSConfigs(t *testing.T) {
 			name: "E': allow_non_tls behind a loopback URL",
 			args: args{
 				prove: func(t *testing.T, a *authTLS) proved {
-					return a.proveOnURL(t, tlsScheme, "127.0.0.1", mappedRole, allowNonTLS)
+					return a.proveOnURL(t, tlsScheme, porttest.LoopbackHost, mappedRole, allowNonTLS)
 				},
 			},
 			want: want{
@@ -503,7 +504,7 @@ func TestProveAuthOnTLSConfigs(t *testing.T) {
 			name: "E''-plain: a plaintext link skips the TLS check",
 			args: args{
 				prove: func(t *testing.T, a *authTLS) proved {
-					return a.proveRawLink(t, plainScheme, "127.0.0.1")
+					return a.proveRawLink(t, plainScheme, porttest.LoopbackHost)
 				},
 			},
 		},

@@ -179,7 +179,7 @@ func TestUnreachableClassifiesWhatDialMeets(t *testing.T) {
 		{
 			name: "a refused port",
 			args: func(t *testing.T) string {
-				return natsjstest.RefusedURL(t)
+				return natsjstest.RefusedURL
 			},
 			want: reachableAs(natsjs.DialNoServers),
 		},

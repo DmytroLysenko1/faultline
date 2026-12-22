@@ -167,11 +167,7 @@ type Proxy struct {
 
 func StartProxy(tb testing.TB, url string) *Proxy {
 	tb.Helper()
-	var config net.ListenConfig
-	listener, err := config.Listen(tb.Context(), porttest.Network, porttest.Loopback)
-	if err != nil {
-		tb.Fatalf("proxy listen: %v", err)
-	}
+	listener := porttest.Listen(tb)
 	p := &Proxy{
 		tb:       tb,
 		listener: listener,
@@ -180,10 +176,15 @@ func StartProxy(tb testing.TB, url string) *Proxy {
 		answers:  map[string]Verdict{},
 	}
 	ctx := tb.Context()
-	p.wg.Go(func() {
+	var accepting sync.WaitGroup
+	accepting.Go(func() {
 		p.accept(ctx)
 	})
 	tb.Cleanup(p.close)
+	tb.Cleanup(func() {
+		p.closeQuietly(listener)
+		accepting.Wait()
+	})
 	return p
 }
 
@@ -254,11 +255,21 @@ func (p *Proxy) relay(ctx context.Context, client net.Conn) bool {
 		p.closeQuietly(client)
 		return true
 	}
-	if !p.track(client, server) {
+	if !p.start(client, server) {
 		p.closeQuietly(client)
 		p.closeQuietly(server)
 		return false
 	}
+	return true
+}
+
+func (p *Proxy) start(client, server net.Conn) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return false
+	}
+	p.conns = append(p.conns, client, server)
 	toServer := &lockedConn{
 		Conn: server,
 	}
@@ -273,18 +284,7 @@ func (p *Proxy) relay(ctx context.Context, client net.Conn) bool {
 	return true
 }
 
-func (p *Proxy) track(conns ...net.Conn) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.closed {
-		return false
-	}
-	p.conns = append(p.conns, conns...)
-	return true
-}
-
 func (p *Proxy) close() {
-	p.closeQuietly(p.listener)
 	p.mu.Lock()
 	if !p.closed {
 		close(p.done)

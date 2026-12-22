@@ -870,7 +870,7 @@ func TestProvisionRequiresOnlyTheInboxPrefix(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			values := anonymousEnvironment(t, tt.args)
-			values[envNATSURL] = natsjstest.RefusedURL(t)
+			values[envNATSURL] = natsjstest.RefusedURL
 			values[envNATSCredsFile] = natsjstest.WriteCreds(t)
 			var stderr bytes.Buffer
 

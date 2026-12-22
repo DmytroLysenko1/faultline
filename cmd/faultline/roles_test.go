@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -19,7 +18,6 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
@@ -42,17 +40,16 @@ import (
 
 const ingesterTightLimit = 512 * size.MiB
 
-func ingesterOn(t *testing.T, urls []string) (*ingesterSetup, string, string) {
+func ingesterOn(t *testing.T, urls []string) *ingesterSetup {
 	t.Helper()
 	rules, err := routerules.LoadFile("")
 	if err != nil {
 		t.Fatalf("rules: %v", err)
 	}
-	api, otlpAddress := porttest.Free(t), porttest.Free(t)
-	setup := &ingesterSetup{
+	return &ingesterSetup{
 		Config: Config{
-			APIAddr:    api,
-			OTLPAddr:   otlpAddress,
+			APIAddr:    porttest.Loopback,
+			OTLPAddr:   porttest.Loopback,
 			RouteRules: rules.Rules,
 		},
 		Ingest:  testIngest(),
@@ -60,7 +57,6 @@ func ingesterOn(t *testing.T, urls []string) (*ingesterSetup, string, string) {
 		Journal: *testJournalOptions(),
 		Clock:   clock.System{},
 	}
-	return setup, api, otlpAddress
 }
 
 func serveIngester(
@@ -90,7 +86,7 @@ func TestIngesterStopOrder(t *testing.T) {
 	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	logs := &logtest.Buffer{}
-	setup, _, _ := ingesterOn(t, cluster.URLs())
+	setup := ingesterOn(t, cluster.URLs())
 	notify, done, life := serveIngester(t, setup, logs)
 	waittest.Eventually(t, "serving", life.Served)
 
@@ -107,10 +103,10 @@ func TestIngesterStopOrder(t *testing.T) {
 	}
 }
 
-func TestOTLPBeforeServingIsRefusedNotHung(t *testing.T) {
+func TestTheOTLPPortOpensOnlyWithServing(t *testing.T) {
 	cluster := startNATS(t, singleNATSNode)
 	logs := &logtest.Buffer{}
-	setup, api, otlpAddress := ingesterOn(t, cluster.URLs())
+	setup := ingesterOn(t, cluster.URLs())
 	notify, done, _ := serveIngester(t, setup, logs)
 	waittest.Eventually(
 		t,
@@ -118,16 +114,9 @@ func TestOTLPBeforeServingIsRefusedNotHung(t *testing.T) {
 		logtest.LineWith(t, logs, rolestack.EventState, "state", string(rolestack.StateWaitingStreams)),
 	)
 
-	var dialer net.Dialer
-	conn, err := dialer.DialContext(t.Context(), porttest.Network, otlpAddress)
-
-	if err == nil {
-		natsjstest.CloseQuietly(t, conn)
-		t.Fatal("the OTLP port accepted a connection before the ingester serves")
-	}
-	if !errors.Is(err, syscall.ECONNREFUSED) {
-		t.Errorf("dial OTLP before serving = %v, want refused", err)
-	}
+	api := apiAddressOf(t, logs)
+	difftest.Assert(t, "listening components while waiting", []any{"api"},
+		logtest.Values(logs.All(t, rolestack.EventListening), "component"))
 	difftest.Assert(t, "health and readiness while waiting", []int{http.StatusOK, http.StatusServiceUnavailable}, []int{
 		statusOf(t, api, healthPath),
 		statusOf(t, api, readyPath),

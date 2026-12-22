@@ -124,12 +124,7 @@ func TestTheHTTPTLSIsTLS13WithHTTP1AndNoProtocolCheck(t *testing.T) {
 
 func handshakeOverLoopback(t *testing.T, server, client *tls.Config) error {
 	t.Helper()
-	var config net.ListenConfig
-	listener, err := config.Listen(t.Context(), porttest.Network, porttest.Loopback)
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	defer closeOrReport(t, listener)
+	listener := porttest.Listen(t)
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		dialClient(t, listener.Addr().String(), client)

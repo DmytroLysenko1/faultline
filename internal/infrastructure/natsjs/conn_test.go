@@ -123,7 +123,7 @@ func TestConnSettingsRefuseOptionsDialCannotKeep(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			options := optionsFor(t, []string{"nats://127.0.0.1:1"})
+			options := optionsFor(t, []string{natsjstest.RefusedURL})
 			tt.args(options)
 
 			_, err := natsjs.NewConnSettings(options)
@@ -157,7 +157,7 @@ func TestDialStaysWithinItsDeadline(t *testing.T) {
 	cluster := natsjstest.Start(t, singleNode)
 	urls := cluster.URLs()
 	cluster.Stop(0)
-	dead := []string{urls[0], natsjstest.RefusedURL(t), natsjstest.RefusedURL(t)}
+	dead := []string{urls[0], natsjstest.RefusedURL, natsjstest.RefusedOtherURL}
 	ctx, cancel := context.WithTimeout(t.Context(), dialDeadline)
 	defer cancel()
 	started := time.Now()

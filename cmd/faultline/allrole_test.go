@@ -59,8 +59,8 @@ func allEnvironment(t *testing.T, urls []string) map[string]string {
 	t.Helper()
 	return processorEnvironment(t, map[string]string{
 		envNATSURL:  strings.Join(urls, ","),
-		envAPIAddr:  porttest.Free(t),
-		envOTLPAddr: porttest.Free(t),
+		envAPIAddr:  porttest.Loopback,
+		envOTLPAddr: porttest.Loopback,
 	})
 }
 
@@ -96,12 +96,12 @@ func startAll(t *testing.T, values map[string]string) *allRun {
 
 func (r *allRun) graphs(t *testing.T) faultlinev1connect.GraphServiceClient {
 	t.Helper()
-	return faultlinev1connect.NewGraphServiceClient(h2cClient(t), "http://"+r.setup.Config.APIAddr, connect.WithGRPC())
+	return faultlinev1connect.NewGraphServiceClient(h2cClient(t), "http://"+apiAddressOf(t, r.logs), connect.WithGRPC())
 }
 
 func (r *allRun) exporter(t *testing.T) ptraceotlp.GRPCClient {
 	t.Helper()
-	return ptraceotlp.NewGRPCClient(otlptest.Dial(t, r.setup.Config.OTLPAddr))
+	return ptraceotlp.NewGRPCClient(otlptest.Dial(t, otlpAddressOf(t, r.logs)))
 }
 
 func (r *allRun) layer(t *testing.T, name string) *rolestack.Layer {
@@ -167,8 +167,8 @@ func TestAnIngesterWithAOneMillisecondPairingTTLReachesServing(t *testing.T) {
 	cluster := provisionedNATS(t)
 	setup, err := loadIngester(processOf(withIdentity(t, map[string]string{
 		envNATSURL:    strings.Join(cluster.URLs(), ","),
-		envAPIAddr:    porttest.Free(t),
-		envOTLPAddr:   porttest.Free(t),
+		envAPIAddr:    porttest.Loopback,
+		envOTLPAddr:   porttest.Loopback,
 		envPairingTTL: tinyPairingTTL,
 	}, rights.IngesterName)), clock.System{})
 	if err != nil {
@@ -178,7 +178,7 @@ func TestAnIngesterWithAOneMillisecondPairingTTLReachesServing(t *testing.T) {
 	notify, done, life := serveIngester(t, &setup, logs)
 
 	waittest.Eventually(t, "ingester serving", life.Served)
-	difftest.Assert(t, "readyz", http.StatusOK, statusOf(t, setup.Config.APIAddr, readyPath))
+	difftest.Assert(t, "readyz", http.StatusOK, statusOf(t, apiAddressOf(t, logs), readyPath))
 
 	notify.Send()
 	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
@@ -194,7 +194,7 @@ func TestAllRoleServesAnExportedCallAndStopsCleanly(t *testing.T) {
 	waittest.Eventually(t, "the call in GetGraph", func() bool {
 		return calls(t, graphs) == 1
 	})
-	difftest.Assert(t, "healthz", http.StatusOK, statusOf(t, run.setup.Config.APIAddr, healthPath))
+	difftest.Assert(t, "healthz", http.StatusOK, statusOf(t, apiAddressOf(t, run.logs), healthPath))
 
 	run.sig.Send()
 
@@ -242,7 +242,7 @@ func TestAllIsReadyOnlyWhileServingAndEveryLayerIsReady(t *testing.T) {
 	gateReady(run.layer(t, journalLayerName), &journalDown)
 	run.launch(t)
 	waittest.EventuallyLogged(t, "all serving", run.life.Served, run.logs)
-	address := run.setup.Config.APIAddr
+	address := apiAddressOf(t, run.logs)
 
 	got := []int{statusOf(t, address, readyPath)}
 	partitionDown.Store(true)
@@ -316,7 +316,7 @@ func TestAllAcceptsAnExportWhileTheProcessorWaitsForADeadOwnersLease(t *testing.
 	_, err := run.exporter(t).Export(t.Context(), callRequest(1))
 
 	difftest.Assert(t, "Export error", nil, err)
-	difftest.Assert(t, "readyz", http.StatusServiceUnavailable, statusOf(t, run.setup.Config.APIAddr, readyPath))
+	difftest.Assert(t, "readyz", http.StatusServiceUnavailable, statusOf(t, apiAddressOf(t, run.logs), readyPath))
 	run.sig.Send()
 	rolestacktest.AssertCode(t, <-run.done, rolestack.ExitOK, run.logs)
 	difftest.Assert(t, "stop order", allStopOrder, logtest.Values(run.logs.All(t, rolestack.EventLayerStopped), "layer"))

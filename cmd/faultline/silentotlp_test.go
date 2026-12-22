@@ -14,9 +14,10 @@ func TestASilentOTLPConnectionDoesNotFailTheIngesterStop(t *testing.T) {
 	cluster := startNATS(t, singleNATSNode)
 	ensureStreams(t, cluster.URLs()...)
 	logs := &logtest.Buffer{}
-	setup, _, otlpAddress := ingesterOn(t, cluster.URLs())
+	setup := ingesterOn(t, cluster.URLs())
 	notify, done, life := serveIngester(t, setup, logs)
 	waittest.Eventually(t, "serving", life.Served)
+	otlpAddress := otlpAddressOf(t, logs)
 	silent := otlptest.DialRaw(t, otlpAddress)
 	if !otlptest.Answers(t, silent) {
 		t.Fatal("the silent connection was not accepted")

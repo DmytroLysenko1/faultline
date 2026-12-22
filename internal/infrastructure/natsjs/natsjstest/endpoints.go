@@ -13,8 +13,10 @@ import (
 )
 
 const (
-	natsScheme  = "nats://"
-	resetLinger = 0
+	natsScheme      = "nats://"
+	RefusedURL      = natsScheme + porttest.Refused
+	RefusedOtherURL = natsScheme + porttest.RefusedOther
+	resetLinger     = 0
 )
 
 type answer func(conn net.Conn) bool
@@ -55,19 +57,9 @@ func FlappingEndpoint(tb testing.TB) *Endpoint {
 	return answer(alternate).serve(tb)
 }
 
-func RefusedURL(tb testing.TB) string {
-	tb.Helper()
-	listener := listenLocal(tb)
-	address := listener.Addr().String()
-	if err := listener.Close(); err != nil {
-		tb.Fatalf("close the refused port: %v", err)
-	}
-	return natsScheme + address
-}
-
 func (a answer) serve(tb testing.TB) *Endpoint {
 	tb.Helper()
-	listener := listenLocal(tb)
+	listener := porttest.Listen(tb)
 	endpoint := &Endpoint{
 		URL: natsScheme + listener.Addr().String(),
 	}
@@ -103,15 +95,6 @@ func closeHeld(tb testing.TB, held *[]net.Conn) {
 	for _, conn := range *held {
 		CloseQuietly(tb, conn)
 	}
-}
-
-func listenLocal(tb testing.TB) net.Listener {
-	tb.Helper()
-	listener, err := new(net.ListenConfig).Listen(tb.Context(), porttest.Network, porttest.Loopback)
-	if err != nil {
-		tb.Fatalf("listen: %v", err)
-	}
-	return listener
 }
 
 func holdOpen(net.Conn) bool {

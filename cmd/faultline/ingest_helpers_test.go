@@ -6,11 +6,15 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlpunit"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
 const (
@@ -34,6 +38,16 @@ func testJournalOptions() *journal.Options {
 func ensureStreams(t *testing.T, urls ...string) {
 	t.Helper()
 	rightstest.EnsureStreams(t, urls...)
+}
+
+func apiAddressOf(t *testing.T, logs *logtest.Buffer) string {
+	t.Helper()
+	return rolestacktest.ListeningAddress(t, logs.Records(t), apiunit.Component)
+}
+
+func otlpAddressOf(t *testing.T, logs *logtest.Buffer) string {
+	t.Helper()
+	return rolestacktest.ListeningAddress(t, logs.Records(t), otlpunit.Component)
 }
 
 func statusOf(t *testing.T, address, path string) int {

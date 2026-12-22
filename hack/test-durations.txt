@@ -70,7 +70,7 @@ cmd/faultline TestLoadReportsEveryErrorAtOnce 0
 cmd/faultline TestLoadStreamsDefaults 0
 cmd/faultline TestLoadStreamsRefusesWhatTheStreamsCannotKeep 0
 cmd/faultline TestLoadStreamsTakesEveryValue 0
-cmd/faultline TestOTLPBeforeServingIsRefusedNotHung 0.04
+cmd/faultline TestTheOTLPPortOpensOnlyWithServing 0.04
 cmd/faultline TestOnlyAGrantedTokenIsAcceptedByTheIngester 0.14
 cmd/faultline TestProcessExitCodeIsTwoForAnInvalidVariable 0.03
 cmd/faultline TestProcessorStopOrderAndReadiness 0.16

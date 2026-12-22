@@ -180,7 +180,7 @@ func TestTokensRefusesItsArgumentsWithCodeTwo(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			run := tokensOn(t, natsjstest.RefusedURL(t), tt.args...)
+			run := tokensOn(t, natsjstest.RefusedURL, tt.args...)
 
 			difftest.Assert(t, "refusal", tokensRun{
 				Code:   exitConfig,
@@ -277,7 +277,7 @@ func TestIssuedTokenIsAcceptedAndRevokedOneIsNot(t *testing.T) {
 	ensureStreams(t, url)
 	first := shownToken(t, tokensOn(t, url, actionIssue, "--stdout").Stdout)
 	logs := &logtest.Buffer{}
-	setup, _, otlpAddress := ingesterOn(t, cluster.URLs())
+	setup := ingesterOn(t, cluster.URLs())
 	var wired tokens.DirectoryOptions
 	notify, done, life := tunedIngester(t, setup, logs, func(directory *tokensunit.Guard) {
 		wired = directory.Options
@@ -286,6 +286,7 @@ func TestIssuedTokenIsAcceptedAndRevokedOneIsNot(t *testing.T) {
 	difftest.Assert(t, "the wired directory shows a token change within visibleOnIngesters", true,
 		visibleAfter(wired) <= visibleOnIngesters)
 	waittest.Eventually(t, "serving", life.Served)
+	otlpAddress := otlpAddressOf(t, logs)
 	firstCode := exportOnce(t, otlpAddress, otlptest.WithToken(credential.Reveal(first)))
 
 	second := shownToken(t, tokensOn(t, url, actionIssue, "--stdout").Stdout)
@@ -347,9 +348,10 @@ func TestTheTokenNeverAppearsInLogsErrorsOrStats(t *testing.T) {
 	token := shownToken(t, issued.Stdout)
 	secret := secretOf(token)
 	logs := &logtest.Buffer{}
-	setup, _, otlpAddress := ingesterOn(t, cluster.URLs())
+	setup := ingesterOn(t, cluster.URLs())
 	notify, done, life := launchIngester(t, setup, logs)
 	waittest.Eventually(t, "serving", life.Served)
+	otlpAddress := otlpAddressOf(t, logs)
 	codesSeen := []codes.Code{
 		exportOnce(t, otlpAddress, otlptest.WithToken(credential.Reveal(token))),
 		exportOnce(t, otlpAddress, otlptest.WithToken(tamperedSecret(t, token))),
@@ -423,7 +425,7 @@ func TestTheTokensPodNeedsOnlyTheURLAndTheCreds(t *testing.T) {
 }
 
 func TestIssueRefusesAnEnvironmentTenantTheRecordsCannotCarryNamingItsVariable(t *testing.T) {
-	values := tokensEnvironment(t, natsjstest.RefusedURL(t))
+	values := tokensEnvironment(t, natsjstest.RefusedURL)
 	values[envTenant] = brokenTenant
 
 	run := tokensWith(t, values, filetest.Open(t), actionIssue, "--stdout")
@@ -453,7 +455,7 @@ func TestIssueRefusesAnEmptyVariableItReadsWithCodeTwo(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			values := tokensEnvironment(t, natsjstest.RefusedURL(t))
+			values := tokensEnvironment(t, natsjstest.RefusedURL)
 			values[tt.args] = ""
 
 			run := tokensWith(t, values, filetest.Open(t), actionIssue, "--stdout")
@@ -469,7 +471,7 @@ func TestIssueRefusesAnEmptyVariableItReadsWithCodeTwo(t *testing.T) {
 func TestIssueToAnExistingOutputFileExitsTwoWithOneLineNamingItAndKeepsIt(t *testing.T) {
 	path := filetest.Write(t, tokenFileName, []byte("taken\n"))
 
-	run := tokensOn(t, natsjstest.RefusedURL(t), actionIssue, "--output-file", path)
+	run := tokensOn(t, natsjstest.RefusedURL, actionIssue, "--output-file", path)
 
 	kept, err := os.ReadFile(path)
 	if err != nil {
@@ -498,7 +500,7 @@ func TestIssueToAStdoutItCannotStatExitsWithOne(t *testing.T) {
 		t.Fatalf("close stdout: %v", err)
 	}
 
-	run := tokensWith(t, tokensEnvironment(t, natsjstest.RefusedURL(t)), stdout, actionIssue, "--stdout")
+	run := tokensWith(t, tokensEnvironment(t, natsjstest.RefusedURL), stdout, actionIssue, "--stdout")
 
 	difftest.Assert(t, "failure", tokensRun{
 		Code:   exitFailure,

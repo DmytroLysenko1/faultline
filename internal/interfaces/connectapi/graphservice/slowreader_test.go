@@ -20,6 +20,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
@@ -78,11 +79,10 @@ func slowServer(t *testing.T, http2 bool) (*httptest.Server, *graphservice.Admis
 	if err != nil {
 		t.Fatalf("NewAdmission: %v", err)
 	}
-	server := httptest.NewUnstartedServer(admission)
+	server := porttest.UnstartedServer(t, admission)
 	server.Listener = fixedSendBuffers{Listener: server.Listener, t: t}
 	server.EnableHTTP2 = http2
 	server.StartTLS()
-	t.Cleanup(server.Close)
 	return server, admission
 }
 

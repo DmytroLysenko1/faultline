@@ -238,7 +238,7 @@ func TestProcessorStopOrderAndReadiness(t *testing.T) {
 	cluster := provisionedNATS(t)
 	values := processorEnvironment(t, map[string]string{
 		envNATSURL: strings.Join(cluster.URLs(), ","),
-		envAPIAddr: porttest.Free(t),
+		envAPIAddr: porttest.Loopback,
 	})
 	setup, err := loadProcessor(processOf(values), clock.System{})
 	if err != nil {
@@ -255,11 +255,12 @@ func TestProcessorStopOrderAndReadiness(t *testing.T) {
 	}
 	done := rolestacktest.Start(t, rolestacktest.With(role, life, logtest.Logger(logs)), notify.Context)
 	waittest.Eventually(t, "serving", life.Served)
-	difftest.Assert(t, "readyz", 200, statusOf(t, setup.Config.APIAddr, readyPath))
+	api := apiAddressOf(t, logs)
+	difftest.Assert(t, "readyz", 200, statusOf(t, api, readyPath))
 	down.Store(true)
-	difftest.Assert(t, "readyz while p0 is not ready", 503, statusOf(t, setup.Config.APIAddr, readyPath))
+	difftest.Assert(t, "readyz while p0 is not ready", 503, statusOf(t, api, readyPath))
 	down.Store(false)
-	difftest.Assert(t, "readyz once p0 is ready again", 200, statusOf(t, setup.Config.APIAddr, readyPath))
+	difftest.Assert(t, "readyz once p0 is ready again", 200, statusOf(t, api, readyPath))
 
 	notify.Send()
 
@@ -298,7 +299,7 @@ func startProcessor(t *testing.T, urls []string) *partitiontest.Run {
 	t.Helper()
 	values := processorEnvironment(t, map[string]string{
 		envNATSURL: strings.Join(urls, ","),
-		envAPIAddr: porttest.Free(t),
+		envAPIAddr: porttest.Loopback,
 	})
 	setup, err := loadProcessor(processOf(values), clock.System{})
 	if err != nil {

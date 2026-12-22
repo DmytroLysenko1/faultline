@@ -29,7 +29,7 @@ func TestTheRealLayersStopWithoutALateExit(t *testing.T) {
 				cluster := startNATS(t, singleNATSNode)
 				ensureStreams(t, cluster.URLs()...)
 				grantTestToken(t, defaultTenant, cluster.URLs()...)
-				setup, _, _ := ingesterOn(t, cluster.URLs())
+				setup := ingesterOn(t, cluster.URLs())
 				return stackOf(t)(ingesterStack(setup, life, logtest.Logger(logs)))
 			},
 		},

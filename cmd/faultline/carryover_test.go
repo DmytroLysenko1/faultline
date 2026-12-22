@@ -138,14 +138,15 @@ func TestTheIngesterNamesOperationsWithItsRouteRules(t *testing.T) {
 			}
 			publisher := &capturingPublisher{}
 			opened := natsjournaltest.Open(t, publisher, testJournalOptions())
-			logs, address := &logtest.Buffer{}, porttest.Free(t)
+			logs := &logtest.Buffer{}
 			current := layerOf(t)(otlpLayer(&Config{
-				OTLPAddr:   address,
+				OTLPAddr:   porttest.Loopback,
 				RouteRules: rules.Rules,
 			}, testIngest(), openedJournal{
 				journal: opened,
 			}.Opened, otlptest.AdmittingSource(t), clock.System{}, logtest.Logger(logs)))
 			running := rolestacktest.Run(t, logs, current)
+			address := otlpAddressOf(t, logs)
 			response, err := ptraceotlp.NewGRPCClient(otlptest.Dial(t, address)).Export(t.Context(), routedRequest())
 			if err != nil {
 				t.Fatalf("Export: %v", err)
@@ -222,13 +223,12 @@ type tracedRoles struct {
 func startTracedRoles(t *testing.T, urls []string) *tracedRoles {
 	t.Helper()
 	traced := &tracedRoles{
-		processorAPI: porttest.Free(t),
 		ingesterLogs: &logtest.Buffer{},
 		ingester:     signaltest.NewNotify(),
 	}
 	values := processorEnvironment(t, map[string]string{
 		envNATSURL: strings.Join(urls, ","),
-		envAPIAddr: traced.processorAPI,
+		envAPIAddr: porttest.Loopback,
 	})
 	setup, err := loadProcessor(processOf(values), clock.System{})
 	if err != nil {
@@ -239,9 +239,9 @@ func startTracedRoles(t *testing.T, urls []string) *tracedRoles {
 	traced.processorSpan = recordTracing(t, processor)
 	traced.processor.Launch(t, processor)
 	waittest.Eventually(t, "processor serving", traced.processor.Life.Served)
-	ingester, api, otlpAddress := ingesterOn(t, urls)
+	traced.processorAPI = apiAddressOf(t, traced.processor.Logs)
+	ingester := ingesterOn(t, urls)
 	ingester.Journal.Topology = setup.Partition.Streams
-	traced.ingesterAPI, traced.ingesterOTLP = api, otlpAddress
 	grantTestToken(t, ingester.Journal.Tenant, urls...)
 	life := rolestack.NewLifecycle(logtest.Logger(traced.ingesterLogs))
 	role := stackOf(t)(ingesterStack(ingester, life, logtest.Logger(traced.ingesterLogs)))
@@ -252,6 +252,8 @@ func startTracedRoles(t *testing.T, urls []string) *tracedRoles {
 		traced.ingester.Context,
 	)
 	waittest.Eventually(t, "ingester serving", life.Served)
+	traced.ingesterAPI = apiAddressOf(t, traced.ingesterLogs)
+	traced.ingesterOTLP = otlpAddressOf(t, traced.ingesterLogs)
 	return traced
 }
 
@@ -285,7 +287,7 @@ func TestIngestPathIsNotTracedOnNATS(t *testing.T) {
 }
 
 func TestTheIngesterStopFitsTenSeconds(t *testing.T) {
-	setup, _, _ := ingesterOn(t, []string{testNATSURL})
+	setup := ingesterOn(t, []string{testNATSURL})
 	role := stackOf(t)(ingesterStack(
 		setup,
 		rolestack.NewLifecycle(logtest.Logger(&logtest.Buffer{})),

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net"
 	"sync"
 	"testing"
 	"time"
@@ -16,11 +15,10 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 )
 
 const (
-	loopback      = "127.0.0.1:0"
-	network       = "tcp"
 	flushBudget   = 200 * time.Millisecond
 	returnBudget  = time.Second
 	spanName      = "faultline.v1.GraphService/GetGraph"
@@ -70,11 +68,7 @@ func (c *collector) spans() []exported {
 
 func serveCollector(t *testing.T) (*collector, string) {
 	t.Helper()
-	var config net.ListenConfig
-	listener, err := config.Listen(t.Context(), network, loopback)
-	if err != nil {
-		t.Fatalf("Listen: %v", err)
-	}
+	listener := porttest.Listen(t)
 	server := grpc.NewServer()
 	received := &collector{}
 	ptraceotlp.RegisterGRPCServer(server, received)
@@ -89,20 +83,6 @@ func serveCollector(t *testing.T) (*collector, string) {
 		serving.Wait()
 	})
 	return received, listener.Addr().String()
-}
-
-func closedAddress(t *testing.T) string {
-	t.Helper()
-	var config net.ListenConfig
-	probe, err := config.Listen(t.Context(), network, loopback)
-	if err != nil {
-		t.Fatalf("Listen: %v", err)
-	}
-	address := probe.Addr().String()
-	if err := probe.Close(); err != nil {
-		t.Fatalf("close probe: %v", err)
-	}
-	return address
 }
 
 func emitSpan(ctx context.Context, tracing *selftrace.Tracing) {
@@ -156,7 +136,7 @@ func TestShutdownFlushesSpansToTheCollector(t *testing.T) {
 
 func TestUnreachableCollectorIsLoggedAndDoesNotHoldShutdown(t *testing.T) {
 	logs := &logtest.Buffer{}
-	tracing, err := selftrace.New(t.Context(), closedAddress(t), slog.New(slog.NewJSONHandler(logs, nil)))
+	tracing, err := selftrace.New(t.Context(), porttest.Refused, slog.New(slog.NewJSONHandler(logs, nil)))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

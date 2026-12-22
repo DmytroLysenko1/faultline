@@ -95,11 +95,13 @@ func TestAStaleDirectoryNeverAffectsLivenessOrReadiness(t *testing.T) {
 		return natsjstest.Forward()
 	})
 	logs := &logtest.Buffer{}
-	setup, api, otlpAddress := ingesterOn(t, []string{proxy.URL()})
+	setup := ingesterOn(t, []string{proxy.URL()})
 	clock := &clocktest.Shifted{}
 	setup.Clock = clock
 	notify, done, life := tunedIngester(t, setup, logs, quickDirectory)
 	waittest.Eventually(t, "serving", life.Served)
+	api := apiAddressOf(t, logs)
+	otlpAddress := otlpAddressOf(t, logs)
 
 	checksLost.Store(true)
 	clock.Shift(pastMaxStaleness)
@@ -129,7 +131,7 @@ func TestIngesterRaisesAuthAlerts(t *testing.T) {
 	grantTestToken(t, defaultTenant, cluster.URLs()...)
 	grantToken(t, tokenWith(secondTokenID), defaultTenant, cluster.URLs()...)
 	logs := &logtest.Buffer{}
-	setup, _, _ := ingesterOn(t, cluster.URLs())
+	setup := ingesterOn(t, cluster.URLs())
 	notify, done, life := tunedIngester(t, setup, logs, quickDirectory)
 	waittest.Eventually(t, "serving", life.Served)
 	js := natsjstest.JetStream(t, cluster.URLs()[0])
@@ -161,9 +163,10 @@ func TestIngesterStartsOnAnIrreversibleBucketAndAlerts(t *testing.T) {
 		config.DenyPurge = true
 	})
 	logs := &logtest.Buffer{}
-	setup, _, otlpAddress := ingesterOn(t, cluster.URLs())
+	setup := ingesterOn(t, cluster.URLs())
 	notify, done, life := tunedIngester(t, setup, logs, quickDirectory)
 	waittest.Eventually(t, "serving", life.Served)
+	otlpAddress := otlpAddressOf(t, logs)
 	waittest.Eventually(t, "the revoke blocked alert", logtest.LineWith(t, logs, blockedAlertEvent, "state", alertRaised))
 	exported := exportOnce(t, otlpAddress, otlptest.WithTestToken())
 
@@ -219,7 +222,7 @@ func TestAnOpenWriteRaisesTheWriteAlert(t *testing.T) {
 	ensureStreams(t, cluster.URLs()...)
 	grantTestToken(t, defaultTenant, cluster.URLs()...)
 	logs := &logtest.Buffer{}
-	setup, _, _ := ingesterOn(t, cluster.URLs())
+	setup := ingesterOn(t, cluster.URLs())
 	notify, done, life := tunedIngester(t, setup, logs, quickDirectory)
 	waittest.Eventually(t, "serving", life.Served)
 	opened.Store(true)

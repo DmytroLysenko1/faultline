@@ -294,10 +294,7 @@ func TestHugeMetadataIsRefusedByTheTransport(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var calls, authentications atomic.Int64
-			listener, err := new(net.ListenConfig).Listen(t.Context(), porttest.Network, porttest.Loopback)
-			if err != nil {
-				t.Fatalf("listen: %v", err)
-			}
+			listener := porttest.Listen(t)
 			settings := options(&logtest.Buffer{}, clocktest.NewManual(time.Time{}))
 			counted := func(ctx context.Context, token string) (ingestauth.Principal, error) {
 				authentications.Add(1)

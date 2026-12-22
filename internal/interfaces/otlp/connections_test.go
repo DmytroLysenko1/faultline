@@ -78,10 +78,7 @@ func asItsID(_ context.Context, token string) (ingestauth.Principal, error) {
 
 func startLimited(t *testing.T, chosen limitedSetup) limitedServer {
 	t.Helper()
-	inner, err := new(net.ListenConfig).Listen(t.Context(), porttest.Network, porttest.Loopback)
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
+	inner := porttest.Listen(t)
 	settings := options(&logtest.Buffer{}, clocktest.NewManual(time.Time{}))
 	if chosen.keepalive != nil {
 		settings.Keepalive = *chosen.keepalive

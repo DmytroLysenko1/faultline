@@ -40,6 +40,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/limit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/recovery"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 )
 
 const (
@@ -160,10 +161,9 @@ func newMux(t *testing.T, graphs reader, options *connectapi.Options) *http.Serv
 
 func startServer(t *testing.T, handler http.Handler, http2 bool) *httptest.Server {
 	t.Helper()
-	server := httptest.NewUnstartedServer(handler)
+	server := porttest.UnstartedServer(t, handler)
 	server.EnableHTTP2 = http2
 	server.StartTLS()
-	t.Cleanup(server.Close)
 	return server
 }
 

@@ -58,7 +58,7 @@ func TestAMappedCertificateWithRoleRightsServesAndIsReady(t *testing.T) {
 	url := mapped.Start(t, clientVerified, rightstest.MappedRoles)
 	base := processorEnvironment(t, map[string]string{
 		envNATSURL: url,
-		envAPIAddr: porttest.Free(t),
+		envAPIAddr: porttest.Loopback,
 	})
 	provisioning := mapped.values(t, base, rights.ProvisionerName, mapped.provisioner)
 	if got := provisionWithValues(provisioning); got.Code != exitOK {
@@ -74,7 +74,7 @@ func TestAMappedCertificateWithRoleRightsServesAndIsReady(t *testing.T) {
 	done := rolestacktest.Start(t, stack, notify.Context)
 	waittest.Eventually(t, "serving", life.Served)
 
-	difftest.Assert(t, "readyz", 200, statusOf(t, setup.Config.APIAddr, readyPath))
+	difftest.Assert(t, "readyz", 200, statusOf(t, apiAddressOf(t, logs), readyPath))
 	notify.Send()
 	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
 }
@@ -153,8 +153,8 @@ func anonymousRoleValues(t *testing.T, url string) map[string]string {
 	t.Helper()
 	return processorEnvironment(t, map[string]string{
 		envNATSURL:  url,
-		envAPIAddr:  porttest.Free(t),
-		envOTLPAddr: porttest.Free(t),
+		envAPIAddr:  porttest.Loopback,
+		envOTLPAddr: porttest.Loopback,
 	})
 }
 

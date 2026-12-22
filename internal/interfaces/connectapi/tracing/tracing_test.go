@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -17,6 +16,7 @@ import (
 	faultlinev1 "github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/tracing"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 )
 
 const (
@@ -70,8 +70,8 @@ func serve(t *testing.T, recorder *tracetest.SpanRecorder, handler graphHandler)
 		connect.WithInterceptors(tracing.Interceptor(provider.Tracer(tracerName))),
 		connect.WithRecover(recoverPanic),
 	))
-	server := httptest.NewServer(mux)
-	t.Cleanup(server.Close)
+	server := porttest.UnstartedServer(t, mux)
+	server.Start()
 	return faultlinev1connect.NewGraphServiceClient(server.Client(), server.URL)
 }
 

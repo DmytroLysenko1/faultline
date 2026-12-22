@@ -21,6 +21,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/limit"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 )
 
 const admissionNodes = 3
@@ -72,8 +73,8 @@ func admittedServer(t *testing.T, query *gatedQuery, budget int64) *httptest.Ser
 	if err != nil {
 		t.Fatalf("NewAdmission: %v", err)
 	}
-	server := httptest.NewServer(admitted)
-	t.Cleanup(server.Close)
+	server := porttest.UnstartedServer(t, admitted)
+	server.Start()
 	return server
 }
 
@@ -169,8 +170,8 @@ func TestAPanickingResponseStillReleasesItsWeight(t *testing.T) {
 
 func TestAHandlerWithoutAdmissionFailsClosed(t *testing.T) {
 	_, handler := faultlinev1connect.NewGraphServiceHandler(graphservice.NewHandler(&gatedQuery{}, silentLogger()))
-	server := httptest.NewServer(handler)
-	t.Cleanup(server.Close)
+	server := porttest.UnstartedServer(t, handler)
+	server.Start()
 	if err := call(t.Context(), server); codeOf(err) != connect.CodeInternal {
 		t.Errorf("GetGraph without admission = %v, want internal", err)
 	}

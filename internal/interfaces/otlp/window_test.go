@@ -50,10 +50,7 @@ func TestAStreamBeforeItsSlotCostsAtMostTheWindow(t *testing.T) {
 	if os.Getenv(heldClientAddressEnv) != "" {
 		t.Skip("the client process runs TestAStreamBeforeItsSlotClient only")
 	}
-	listener, err := new(net.ListenConfig).Listen(t.Context(), porttest.Network, porttest.Loopback)
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
+	listener := porttest.Listen(t)
 	marks := &blockingMarks{
 		release: make(chan struct{}),
 	}

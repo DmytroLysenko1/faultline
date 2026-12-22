@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -60,8 +59,8 @@ func serveGraph(t *testing.T, answer func(ctx context.Context) (*faultlinev1.Gra
 	mux := http.NewServeMux()
 	mux.Handle(faultlinev1connect.NewGraphServiceHandler(graphService{answer: answer},
 		connect.WithSendMaxBytes(connectapi.SendMaxBytes)))
-	server := httptest.NewServer(mux)
-	t.Cleanup(server.Close)
+	server := porttest.UnstartedServer(t, mux)
+	server.Start()
 	return server.URL
 }
 
@@ -177,7 +176,7 @@ func TestFailedCallsExitWithOneAndPrintNothing(t *testing.T) {
 		{
 			Name: "nothing listens on the port",
 			Args: func(t *testing.T) string {
-				return "http://" + porttest.Free(t)
+				return "http://" + porttest.Refused
 			},
 			Want: unavailableCode,
 		},

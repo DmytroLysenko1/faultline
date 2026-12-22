@@ -134,10 +134,7 @@ func honestBody(t *testing.T) []byte {
 
 func startDelayed(t *testing.T, acceptor acceptorFunc, delay time.Duration) *grpc.ClientConn {
 	t.Helper()
-	inner, err := new(net.ListenConfig).Listen(t.Context(), porttest.Network, porttest.Loopback)
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
+	inner := porttest.Listen(t)
 	var pumps sync.WaitGroup
 	t.Cleanup(pumps.Wait)
 	listener := delayedListener{

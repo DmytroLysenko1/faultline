@@ -332,7 +332,7 @@ func TestIssueNeverRepairsADriftedBucketAndShowsNothing(t *testing.T) {
 }
 
 func TestAnIssueThatCannotReachNATSFailsAndShowsNothing(t *testing.T) {
-	b := newBench(t, natsjstest.RefusedURL(t))
+	b := newBench(t, natsjstest.RefusedURL)
 	out := &shownTokens{}
 
 	_, err := b.admin.Issue(t.Context(), out, oneReplica, defaultTenant)

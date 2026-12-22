@@ -32,7 +32,7 @@ func TestASignalWhileTheTokenDirectoryOpensExitsZero(t *testing.T) {
 		return natsjstest.Forward()
 	})
 	logs := &logtest.Buffer{}
-	setup, _, _ := ingesterOn(t, []string{proxy.URL()})
+	setup := ingesterOn(t, []string{proxy.URL()})
 	notify, done, _ := launchIngester(t, setup, logs)
 	waittest.Eventually(t, "the held token stream info", seen.Load)
 
