@@ -16,6 +16,10 @@ const (
 	lineBreak     = "\n"
 	allMatches    = -1
 	firstSubmatch = 1
+	urlTail       = `[^\s)\]>|\x60]*`
+	schemeURL     = `\b[A-Za-z][A-Za-z0-9+.-]*://` + urlTail
+	hostURL       = `(^|[^A-Za-z0-9_./-])(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?::[0-9]+)?/` + urlTail
+	urlBlank      = "${1} "
 )
 
 type reference struct {
@@ -28,6 +32,7 @@ type matchers struct {
 	pathReference *regexp.Regexp
 	symbolSuffix  *regexp.Regexp
 	bareFile      *regexp.Regexp
+	url           *regexp.Regexp
 }
 
 type docScan struct {
@@ -42,6 +47,7 @@ func newMatchers() matchers {
 		pathReference: regexp.MustCompile(`\b(?:cmd|internal|pkg|hack|test|deploy|docs)/[A-Za-z0-9_./-]*[A-Za-z0-9_/]`),
 		symbolSuffix:  regexp.MustCompile(`\.[A-Z][A-Za-z0-9_]*$`),
 		bareFile:      regexp.MustCompile(`(?:^|[\s(\x60])([A-Za-z0-9_]+\.(?:go|sh|allow|yml|map))\b`),
+		url:           regexp.MustCompile(schemeURL + "|" + hostURL),
 	}
 }
 
@@ -55,7 +61,7 @@ func referencesIn(ctx context.Context, scanner matchers, repo, ref, doc string) 
 		doc:      doc,
 	}
 	for index, text := range strings.Split(string(output), lineBreak) {
-		scan.line(index+1, text)
+		scan.line(index+1, scanner.url.ReplaceAllString(text, urlBlank))
 	}
 	return scan.references, nil
 }

@@ -24,6 +24,8 @@ const (
 	docBText      = "# untouched\n\nmentions internal/gone/x.go from long ago\n"
 	directoryMode = 0o755
 	baseRef       = "HEAD~1"
+	docLinks      = "docs/links.md"
+	neverReported = "docs/links.md:1 names missing internal/a/never.go\n"
 )
 
 type files map[string]string
@@ -162,6 +164,115 @@ func TestDocsNamingGoneOrMissingPathsDrift(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := repositoryWith(t, tt.args)
+			got := tooltest.Exited(tooltest.InContext(t, run), "-repo", repo, "-base", baseRef, "-head", "HEAD")
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestURLsAreNotRepositoryPaths(t *testing.T) {
+	tests := []struct {
+		name string
+		args string
+		want want
+	}{
+		{
+			name: "a link target with a scheme is not a path",
+			args: "[tracker](https://tracker.debian.org/pkg/src:golang-github-cilium-ebpf) and internal/a/never.go\n",
+			want: want{
+				Exit:   1,
+				Stdout: neverReported,
+			},
+		},
+		{
+			name: "a code span with a host is not a path",
+			args: "`golang.org/x/perf/cmd/benchstat` and `internal/a/never.go`\n",
+			want: want{
+				Exit:   1,
+				Stdout: neverReported,
+			},
+		},
+		{
+			name: "a host with a port is not a path",
+			args: "see example.org:8443/pkg/x and internal/a/never.go\n",
+			want: want{
+				Exit:   1,
+				Stdout: neverReported,
+			},
+		},
+		{
+			name: "a host ending in go is not a bare file",
+			args: "# internal/a\n\nSee `pkg.go.dev/net/http` and `old.go`.\n",
+			want: want{
+				Exit: 0,
+			},
+		},
+		{
+			name: "a link target after a URL text is a path",
+			args: "[https://example.org/docs/x](internal/a/never.go)\n",
+			want: want{
+				Exit:   1,
+				Stdout: neverReported,
+			},
+		},
+		{
+			name: "a path after a URL link is a path",
+			args: "[x](https://example.org/pkg/x),internal/a/never.go\n",
+			want: want{
+				Exit:   1,
+				Stdout: neverReported,
+			},
+		},
+		{
+			name: "a code span after a URL code span is a path",
+			args: "`https://example.org/pkg/x`,`internal/a/never.go`\n",
+			want: want{
+				Exit:   1,
+				Stdout: neverReported,
+			},
+		},
+		{
+			name: "a path after an autolink is a path",
+			args: "<https://example.org/pkg/x>,internal/a/never.go\n",
+			want: want{
+				Exit:   1,
+				Stdout: neverReported,
+			},
+		},
+		{
+			name: "a table cell after a URL cell is a path",
+			args: "|https://example.org/pkg/x|internal/a/never.go|\n",
+			want: want{
+				Exit:   1,
+				Stdout: neverReported,
+			},
+		},
+		{
+			name: "a dotted directory inside a path is not a host",
+			args: "see internal/site.old/pkg/never.go\n",
+			want: want{
+				Exit:   1,
+				Stdout: "docs/links.md:1 names missing internal/site.old/pkg/never.go\n",
+			},
+		},
+		{
+			name: "a path from the current directory is not a host",
+			args: "go run ./internal/a/never.go\n",
+			want: want{
+				Exit:   1,
+				Stdout: neverReported,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := repositoryWith(t, change{
+				write: files{
+					docLinks: tt.args,
+				},
+			})
 			got := tooltest.Exited(tooltest.InContext(t, run), "-repo", repo, "-base", baseRef, "-head", "HEAD")
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("mismatch (-want +got):\n%s", diff)
