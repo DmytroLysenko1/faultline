@@ -44,6 +44,7 @@ const (
 	fieldSchemaURL       = 3
 	boundaryFramingBytes = 10
 	schemaURLFiller      = 'a'
+	heldHTTPRequests     = RequestSlots
 )
 
 type countingReader struct {
@@ -466,5 +467,47 @@ func TestHTTPBodyReadErrorsAreClassified(t *testing.T) {
 func clientGone() failingReader {
 	return failingReader{
 		err: errClientGone,
+	}
+}
+
+func heldHTTPHeapPerRequest(t *testing.T, wire []byte) int64 {
+	t.Helper()
+	holding := otlptest.NewHolding(heldHTTPRequests)
+	receiver := &traceReceiver{
+		acceptor: holding,
+	}
+	server := serveLoopback(t, newRunFixture(t, receiver), plainLoopback())
+	request := exportOf(t)
+	request.body = wire
+	stream := request.encoded()
+	clients := make([]*rawClient, 0, heldHTTPRequests)
+	for range heldHTTPRequests {
+		clients = append(clients, server.dial(t))
+	}
+	before := otlptest.HeapInUse()
+	for _, client := range clients {
+		client.sendBytes(stream)
+	}
+	holding.WaitArrivals(t, heldHTTPRequests, nil)
+	perRequest := (otlptest.HeapInUse() - before) / heldHTTPRequests
+	close(holding.Release)
+	for _, client := range clients {
+		if diff := cmp.Diff([]int{http.StatusOK}, client.statuses(1)); diff != "" {
+			t.Errorf("held request statuses (-want +got):\n%s", diff)
+		}
+	}
+	return perRequest
+}
+
+func TestHeldHTTPRequestsStayWithinTheMemoryBudget(t *testing.T) {
+	budget := int64(ExportHeapRatio * MaxRecvMsgBytes)
+	for _, shape := range otlptest.HeapShapes() {
+		t.Run(shape.Name, func(t *testing.T) {
+			perRequest := heldHTTPHeapPerRequest(t, otlptest.Encode(t, shape.Traces(t)))
+			if perRequest > budget {
+				t.Errorf("each held request takes %d bytes, budget %d (ExportHeapRatio × MaxRecvMsgBytes)", perRequest, budget)
+			}
+			t.Logf("held heap per HTTP request before the last span is validated: %.1f MiB", float64(perRequest)/(1<<20))
+		})
 	}
 }
