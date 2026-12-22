@@ -16,7 +16,6 @@ import (
 var (
 	ErrExecutePanicked = errors.New("otlp span acceptor panicked, the span journal can no longer be trusted")
 	errPanic           = errors.New("otlp request panicked")
-	errExecutePanic    = errors.New("otlp span acceptor panicked")
 	errNotAdmitted     = errors.New("otlp request not admitted")
 )
 
@@ -69,7 +68,7 @@ func (g guardedExport) accept(ctx context.Context, request ptraceotlp.ExportRequ
 	if caught, panicked := errors.AsType[*recovery.PanicError](err); panicked {
 		g.events.panicked(ctx, panicExecute, caught)
 		g.events.executePanicked()
-		return result, fmt.Errorf("%w: %w: %w", errExecutePanic, errPanic, caught)
+		return result, fmt.Errorf("accept the spans: %w: %w", errPanic, caught)
 	}
 	return result, err
 }

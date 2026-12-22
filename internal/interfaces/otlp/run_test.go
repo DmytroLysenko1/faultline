@@ -442,7 +442,7 @@ func TestReadPanicsDoNotSilenceAnExecutePanic(t *testing.T) {
 	if diff := cmp.Diff(want, logtest.Picked(fixture.logs.All(t, panicEvent), "kind")); diff != "" {
 		t.Errorf("five read panics, then an Execute panic in the same window (-want +got):\n%s", diff)
 	}
-	if !errors.Is(err, errExecutePanic) || !errors.Is(err, errPanic) {
-		t.Errorf("err = %v, want errExecutePanic wrapping errPanic", err)
+	if !errors.Is(err, errPanic) {
+		t.Errorf("err = %v, want errPanic in its chain", err)
 	}
 }
