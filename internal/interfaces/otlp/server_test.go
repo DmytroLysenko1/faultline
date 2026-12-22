@@ -10,9 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
-	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
-
 	"github.com/google/go-cmp/cmp"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/grpc"
@@ -20,11 +17,14 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
+	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
 const (
@@ -79,6 +79,42 @@ func TestPanicInAcceptorIsInternalAndTheServerKeepsServing(t *testing.T) {
 	}
 	if got := len(h.Logs.All(t, "otlp.panic")); got != 1 || strings.Contains(h.Logs.String(), journalSecret) {
 		t.Errorf("%d otlp.panic events, want 1 without the panic value:\n%s", got, h.Logs.String())
+	}
+}
+
+func panickingFirst(calls *atomic.Int64) otlptest.AuthenticatorFunc {
+	return func(ctx context.Context, token string) (ingestauth.Principal, error) {
+		if calls.Add(1) == 1 {
+			panic(authSecret)
+		}
+		return otlptest.AdmitToken(ctx, token)
+	}
+}
+
+func TestPanicInTheAuthenticatorIsInternalAndTheConnectionKeepsServing(t *testing.T) {
+	var calls atomic.Int64
+	h := startGuarded(t, returning(ingest.AcceptResult{}, nil), panickingFirst(&calls), otlptest.WithTestToken())
+	_, err := h.Client.Export(withTraceparent(t.Context(), otlptest.Traceparent), requestOf(1))
+	if st := status.Convert(err); st.Code() != codes.Internal || st.Message() != "internal error" {
+		t.Fatalf("panic answered %v %q, want INTERNAL without the panic value", st.Code(), st.Message())
+	}
+	if _, err := h.Client.Export(t.Context(), requestOf(1)); err != nil {
+		t.Errorf("Export after a panic: %v", err)
+	}
+	want := []map[string]any{
+		{
+			"kind":     "handler",
+			"type":     "string",
+			"trace_id": otlptest.TraceID,
+		},
+	}
+	got := logtest.Picked(h.Logs.All(t, "otlp.panic"), "kind", "type", "trace_id")
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("otlp.panic events (-want +got):\n%s", diff)
+	}
+	logtest.AssertNoLine(t, h.Logs, "otlp.auth.failed")
+	if strings.Contains(h.Logs.String(), authSecret) {
+		t.Errorf("the panic value reached the log:\n%s", h.Logs.String())
 	}
 }
 

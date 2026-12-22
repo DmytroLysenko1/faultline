@@ -14,6 +14,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
+	"github.com/DmytroLysenko1/faultline/pkg/recovery"
 )
 
 const (
@@ -68,7 +69,7 @@ func (e grpcExport) handle(
 }
 
 func (e grpcExport) serve(ctx context.Context, decode func(any) error) (any, error) {
-	held, err := e.export.gate.enforce(ctx)
+	held, err := e.enforce(ctx)
 	defer held.stop()
 	if err != nil {
 		return nil, err
@@ -84,13 +85,25 @@ func (e grpcExport) serve(ctx context.Context, decode func(any) error) (any, err
 	return responseOf(result), nil
 }
 
+func (e grpcExport) enforce(ctx context.Context) (verdict, error) {
+	found := verdictOf(ctx)
+	if caught, panicked := errors.AsType[*recovery.PanicError](found.refusal); panicked {
+		return found, e.export.panicked(ctx, caught)
+	}
+	return e.export.gate.enforce(ctx)
+}
+
 func (g guardedExport) catchPanic(ctx context.Context, err *error) {
 	recovered := recover()
 	if recovered == nil {
 		return
 	}
-	g.events.handlerPanicked(ctx, recovered)
-	*err = internalStatus(nil).Err()
+	*err = g.panicked(ctx, recovery.Recovered(recovered))
+}
+
+func (g guardedExport) panicked(ctx context.Context, caught *recovery.PanicError) error {
+	g.events.panicked(ctx, panicHandler, caught)
+	return internalStatus(nil).Err()
 }
 
 func grpcBody(held verdict, decode func(any) error) exportBody {
