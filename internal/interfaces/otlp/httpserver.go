@@ -175,9 +175,6 @@ func (x httpExchange) answered(ctx context.Context, controller *http.ResponseCon
 	if body.atEOF && !readingCut(ctx) {
 		return
 	}
-	if err := controller.Flush(); err != nil {
-		x.events.interrupted(ctx, fmt.Errorf("flush before closing: %w", err))
-	}
 	x.abortConnection(ctx, controller)
 }
 

@@ -81,7 +81,7 @@ func (b *httpBody) classify(err error) error {
 	if _, tooLarge := errors.AsType[*http.MaxBytesError](b.transport.err); tooLarge {
 		return fmt.Errorf("read the body: %w", errors.Join(errBodyTooLarge, err))
 	}
-	if b.transport.err != nil || b.request.Context().Err() != nil {
+	if b.transport.err != nil {
 		return fmt.Errorf("read the body: %w", errors.Join(errBodyInterrupted, err))
 	}
 	return fmt.Errorf("read the body: %w", errors.Join(errBadGzip, err))
