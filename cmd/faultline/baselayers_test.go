@@ -8,6 +8,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
+	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/signaltest"
@@ -53,7 +54,7 @@ func TestTheRealLayersStopWithoutALateExit(t *testing.T) {
 func baseStack(t *testing.T, life *rolestack.Lifecycle, logs *logtest.Buffer) *rolestack.Stack {
 	logger := logtest.Logger(logs)
 	cfg := &Config{
-		APIAddr: porttest.Loopback,
+		APIAddr: porttest.LoopbackAddress(),
 	}
 	role := rolestacktest.With(&rolestack.Stack{}, life, logger)
 	tracing, traced, err := selfTracing(cfg, logger)
@@ -68,7 +69,7 @@ func baseStack(t *testing.T, life *rolestack.Lifecycle, logs *logtest.Buffer) *r
 	return role
 }
 
-func apiLayer(address string, tracer apiunit.TracerSource, logger *slog.Logger) rolestack.Layer {
+func apiLayer(address netaddr.ListenAddress, tracer apiunit.TracerSource, logger *slog.Logger) rolestack.Layer {
 	return apiunit.Layer(&apiunit.Config{
 		Address: address,
 		Tracer:  tracer,

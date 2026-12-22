@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/samber/lo"
+
+	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 )
 
 const (
@@ -63,6 +65,22 @@ func UnstartedServer(tb testing.TB, handler http.Handler) *httptest.Server {
 	}
 	tb.Cleanup(server.Close)
 	return server
+}
+
+func LoopbackAddress() netaddr.ListenAddress {
+	return netaddr.ListenAddress{
+		Host: LoopbackHost,
+		Port: "0",
+	}
+}
+
+func BusyAddress(tb testing.TB) netaddr.ListenAddress {
+	tb.Helper()
+	busy, err := netaddr.ParseListen(Listen(tb).Addr().String())
+	if err != nil {
+		tb.Fatalf("busy address: %v", err)
+	}
+	return busy
 }
 
 type Listens struct {

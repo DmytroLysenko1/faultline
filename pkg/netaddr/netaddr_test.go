@@ -149,23 +149,52 @@ func TestValidateRefusesAnAddressWithoutAPortAsAnAddressError(t *testing.T) {
 	}
 }
 
-func TestValidateListenAllowsOnlyPortZeroMore(t *testing.T) {
+func TestParseListenAllowsOnlyPortZeroMore(t *testing.T) {
 	tests := []struct {
 		name    string
 		address string
+		want    netaddr.ListenAddress
 		wantErr error
 	}{
 		{
 			name:    "port zero",
 			address: "127.0.0.1:0",
+			want: netaddr.ListenAddress{
+				Host: "127.0.0.1",
+				Port: "0",
+			},
 		},
 		{
 			name:    "the lowest port",
 			address: "127.0.0.1:1",
+			want: netaddr.ListenAddress{
+				Host: "127.0.0.1",
+				Port: "1",
+			},
 		},
 		{
 			name:    "the highest port",
 			address: "127.0.0.1:65535",
+			want: netaddr.ListenAddress{
+				Host: "127.0.0.1",
+				Port: "65535",
+			},
+		},
+		{
+			name:    "ipv6 with a zone",
+			address: "[::1%lo0]:4317",
+			want: netaddr.ListenAddress{
+				Host: "::1%lo0",
+				Port: "4317",
+			},
+		},
+		{
+			name:    "a host name",
+			address: "localhost:4317",
+			want: netaddr.ListenAddress{
+				Host: "localhost",
+				Port: "4317",
+			},
 		},
 		{
 			name:    "a port past the highest",
@@ -195,9 +224,47 @@ func TestValidateListenAllowsOnlyPortZeroMore(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := netaddr.ValidateListen(tt.address)
+			got, err := netaddr.ParseListen(tt.address)
 			if !errors.Is(err, tt.wantErr) {
-				t.Errorf("ValidateListen(%q) = %v, want %v", tt.address, err, tt.wantErr)
+				t.Errorf("ParseListen(%q) = %v, want %v", tt.address, err, tt.wantErr)
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("mismatch (-want +got):\n%s", diff)
+			}
+			if err == nil && got.String() != tt.address {
+				t.Errorf("String() = %q, want the parsed text %q", got.String(), tt.address)
+			}
+		})
+	}
+}
+
+func TestAListenAddressIsLoopbackOnlyByItsHostLiteral(t *testing.T) {
+	tests := []struct {
+		name string
+		host string
+		want bool
+	}{
+		{
+			name: "ipv6 loopback with a zone",
+			host: "::1%lo0",
+			want: true,
+		},
+		{
+			name: "localhost is a name",
+			host: "localhost",
+		},
+		{
+			name: "no host",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			address := netaddr.ListenAddress{
+				Host: tt.host,
+				Port: "0",
+			}
+			if diff := cmp.Diff(tt.want, address.Loopback()); diff != "" {
+				t.Errorf("mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}

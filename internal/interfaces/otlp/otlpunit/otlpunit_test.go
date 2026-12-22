@@ -19,19 +19,24 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop/httpstoptest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
-const (
-	maxGrants       = 1024
-	unservedAddress = "127.0.0.1:4317"
-)
+const maxGrants = 1024
 
 var (
 	errServe           = errors.New("serve failed on stop")
 	errNoAuthenticator = errors.New("no authenticator")
 )
+
+func unservedAddress() netaddr.ListenAddress {
+	return netaddr.ListenAddress{
+		Host: "127.0.0.1",
+		Port: "4317",
+	}
+}
 
 func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m)
@@ -48,7 +53,7 @@ func layerOf(tb testing.TB, config *Config, auth AuthSource) rolestack.Layer {
 
 func stuckLayer(tb testing.TB, logs *logtest.Buffer, server grpcServer) rolestack.Layer {
 	current := layerOf(tb, &Config{
-		Address:           unservedAddress,
+		Address:           unservedAddress(),
 		RequestsPerSecond: requestsPerSecond,
 		MaxConnections:    maxConnections,
 		MaxGrants:         maxGrants,
@@ -109,7 +114,7 @@ func TestTheOTLPLayerReturnsItsServersStopError(t *testing.T) {
 func TestAStopBeforeServingStopsNothing(t *testing.T) {
 	logs := &logtest.Buffer{}
 	current := layerOf(t, &Config{
-		Address:           unservedAddress,
+		Address:           unservedAddress(),
 		RequestsPerSecond: requestsPerSecond,
 		MaxConnections:    maxConnections,
 		Logger:            logtest.Logger(logs),
@@ -122,7 +127,7 @@ func TestAStopBeforeServingStopsNothing(t *testing.T) {
 
 func TestTheLayerBudgetCoversTheDrainGraceAndTheCloseWait(t *testing.T) {
 	current := layerOf(t, &Config{
-		Address:           unservedAddress,
+		Address:           unservedAddress(),
 		RequestsPerSecond: requestsPerSecond,
 		MaxConnections:    maxConnections,
 		Logger:            logtest.Logger(&logtest.Buffer{}),
@@ -136,7 +141,7 @@ func TestTheDrainGraceIsTheHandshakeTimeoutAndHalfASecond(t *testing.T) {
 
 func TestTheAdmissionTokensReserveTwoEntriesPerGrant(t *testing.T) {
 	current := layerOf(t, &Config{
-		Address:           unservedAddress,
+		Address:           unservedAddress(),
 		RequestsPerSecond: requestsPerSecond,
 		MaxConnections:    maxConnections,
 		MaxGrants:         maxGrants,
@@ -153,12 +158,12 @@ func TestTheLayerKeepsTheConfigItWasBuiltWith(t *testing.T) {
 	config := &Config{
 		RequestsPerSecond: requestsPerSecond,
 		MaxConnections:    maxConnections,
-		Address:           unservedAddress,
+		Address:           unservedAddress(),
 		Logger:            logtest.Logger(&logtest.Buffer{}),
 	}
 	current := layerOf(t, config, nil)
-	config.Address = "127.0.0.1:4318"
-	difftest.Assert(t, "address", unservedAddress, current.Unit.(*receiver).config.Address)
+	config.Address.Port = "4318"
+	difftest.Assert(t, "address", unservedAddress(), current.Unit.(*receiver).config.Address)
 }
 
 type failingSource struct{}
@@ -173,7 +178,7 @@ func (failingSource) TokensGroup(context.Context) slog.Attr {
 
 func TestAnAuthenticatorTheSourceCannotGiveFailsTheTapStage(t *testing.T) {
 	current := layerOf(t, &Config{
-		Address:           unservedAddress,
+		Address:           unservedAddress(),
 		RequestsPerSecond: requestsPerSecond,
 		MaxConnections:    maxConnections,
 		Clock:             clocktest.NewManual(time.Unix(0, 0)),

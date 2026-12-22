@@ -39,7 +39,7 @@ func acceptingJournal(t *testing.T) openedJournal {
 func TestTheOTLPLayerRefusesToStartBeforeTheTokenDirectory(t *testing.T) {
 	logs := &logtest.Buffer{}
 	current := layerOf(t)(otlpLayer(&Config{
-		OTLPAddr: porttest.Loopback,
+		OTLPAddr: porttest.LoopbackAddress(),
 	}, testIngest(), acceptingJournal(t).Opened, &tokensunit.Guard{}, clock.System{}, logtest.Logger(logs)))
 
 	running := rolestacktest.Run(t, logs, current)

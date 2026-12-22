@@ -20,6 +20,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/tokenscli"
+	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
 	"github.com/DmytroLysenko1/faultline/pkg/sketch"
 	"github.com/DmytroLysenko1/faultline/pkg/stream"
@@ -79,8 +80,8 @@ const (
 )
 
 type Config struct {
-	OTLPAddr            string
-	APIAddr             string
+	OTLPAddr            netaddr.ListenAddress
+	APIAddr             netaddr.ListenAddress
 	RouteRulesFile      string
 	RouteRules          *operation.Rules
 	LogLevel            slog.Level

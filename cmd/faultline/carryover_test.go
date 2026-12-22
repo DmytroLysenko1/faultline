@@ -138,7 +138,7 @@ func TestTheIngesterNamesOperationsWithItsRouteRules(t *testing.T) {
 			opened := natsjournaltest.Open(t, publisher, testJournalOptions())
 			logs := &logtest.Buffer{}
 			current := layerOf(t)(otlpLayer(&Config{
-				OTLPAddr:   porttest.Loopback,
+				OTLPAddr:   porttest.LoopbackAddress(),
 				RouteRules: rules.Rules,
 			}, testIngest(), openedJournal{
 				journal: opened,

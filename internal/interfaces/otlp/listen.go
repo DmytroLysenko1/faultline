@@ -28,7 +28,7 @@ func ValidateAdmission(requestsPerSecond, maxConnections int) error {
 }
 
 type Listen struct {
-	Address  string
+	Address  netaddr.ListenAddress
 	CertFile string
 	KeyFile  string
 }
@@ -52,8 +52,8 @@ func ListenCertificate(listen Listen) (*tls.Certificate, error) {
 	return &certificate, nil
 }
 
-func plaintextListen(address string) error {
-	if netaddr.LoopbackLiteral(address) {
+func plaintextListen(address netaddr.ListenAddress) error {
+	if address.Loopback() {
 		return nil
 	}
 	return &fielderr.Error{

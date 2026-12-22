@@ -48,8 +48,8 @@ func ingesterOn(t *testing.T, urls []string) *ingesterSetup {
 	}
 	return &ingesterSetup{
 		Config: Config{
-			APIAddr:    porttest.Loopback,
-			OTLPAddr:   porttest.Loopback,
+			APIAddr:    porttest.LoopbackAddress(),
+			OTLPAddr:   porttest.LoopbackAddress(),
 			RouteRules: rules.Rules,
 		},
 		Ingest:  testIngest(),

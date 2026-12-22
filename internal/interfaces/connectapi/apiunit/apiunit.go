@@ -15,6 +15,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
+	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 )
 
 const Component = "api"
@@ -45,8 +46,8 @@ type TracerSource interface {
 }
 
 type Config struct {
-	Address        string
-	OTLPProbe      string
+	Address        netaddr.ListenAddress
+	OTLPProbe      netaddr.ListenAddress
 	ResponseBudget int64
 	Tracer         TracerSource
 	Logger         *slog.Logger
@@ -130,7 +131,7 @@ func (u *unit) serve(sup rolestack.Supervisor, server httpServer, listener net.L
 }
 
 func (u *unit) listen(ctx context.Context) (net.Listener, error) {
-	listener, err := u.openListener(ctx, network, u.config.Address)
+	listener, err := u.openListener(ctx, network, u.config.Address.String())
 	if err != nil {
 		return nil, &rolestack.StageError{
 			Stage: stageListen,
@@ -144,10 +145,10 @@ func (u *unit) listen(ctx context.Context) (net.Listener, error) {
 }
 
 func (u *unit) probeOTLP(ctx context.Context) error {
-	if u.config.OTLPProbe == "" {
+	if u.config.OTLPProbe == (netaddr.ListenAddress{}) {
 		return nil
 	}
-	probe, err := new(net.ListenConfig).Listen(ctx, network, u.config.OTLPProbe)
+	probe, err := new(net.ListenConfig).Listen(ctx, network, u.config.OTLPProbe.String())
 	if err != nil {
 		return &rolestack.StageError{
 			Stage: stageProbe,

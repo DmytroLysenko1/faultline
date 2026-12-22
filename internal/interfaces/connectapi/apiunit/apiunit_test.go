@@ -19,6 +19,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop/httpstoptest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
+	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
@@ -44,7 +45,7 @@ func brokenRoutes(trace.TracerProvider) (http.Handler, error) {
 	return nil, errRoutes
 }
 
-func layerOn(address, probe string, routes Routes, logs *logtest.Buffer) rolestack.Layer {
+func layerOn(address, probe netaddr.ListenAddress, routes Routes, logs *logtest.Buffer) rolestack.Layer {
 	return Layer(&Config{
 		Address:   address,
 		OTLPProbe: probe,
@@ -53,14 +54,19 @@ func layerOn(address, probe string, routes Routes, logs *logtest.Buffer) rolesta
 	}, routes)
 }
 
-func countedLayer(listens *porttest.Listens, probe string, routes Routes, logs *logtest.Buffer) rolestack.Layer {
-	current := layerOn(porttest.Loopback, probe, routes, logs)
+func countedLayer(
+	listens *porttest.Listens,
+	probe netaddr.ListenAddress,
+	routes Routes,
+	logs *logtest.Buffer,
+) rolestack.Layer {
+	current := layerOn(porttest.LoopbackAddress(), probe, routes, logs)
 	current.Unit.(*unit).openListener = listens.Listen
 	return current
 }
 
 func servingFake(logs *logtest.Buffer, server httpServer) rolestack.Layer {
-	current := layerOn("", "", apiunittest.HealthRoutes, logs)
+	current := layerOn(netaddr.ListenAddress{}, netaddr.ListenAddress{}, apiunittest.HealthRoutes, logs)
 	served := current.Unit.(*unit)
 	current.Listening = nil
 	current.Unit = rolestacktest.Serving{
@@ -78,7 +84,7 @@ func newFakeAPI(events *logtest.EventLog) *httpstoptest.Server {
 
 func TestTheHTTPLayerServesUntilStoppedThenClosesItsListener(t *testing.T) {
 	logs, listens := &logtest.Buffer{}, &porttest.Listens{}
-	running := rolestacktest.Run(t, logs, countedLayer(listens, "", apiunittest.HealthRoutes, logs))
+	running := rolestacktest.Run(t, logs, countedLayer(listens, netaddr.ListenAddress{}, apiunittest.HealthRoutes, logs))
 	address := rolestacktest.ListeningAddress(t, logs.Records(t), Component)
 	client := &http.Client{}
 	if status := getStatus(t, client, address); status != http.StatusOK {
@@ -129,7 +135,8 @@ func assertStopFailure(t *testing.T, logs *logtest.Buffer, want error) {
 
 func TestAFreeOTLPPortPassesTheProbe(t *testing.T) {
 	logs := &logtest.Buffer{}
-	running := rolestacktest.Run(t, logs, layerOn(porttest.Loopback, porttest.Loopback, apiunittest.HealthRoutes, logs))
+	probed := layerOn(porttest.LoopbackAddress(), porttest.LoopbackAddress(), apiunittest.HealthRoutes, logs)
+	running := rolestacktest.Run(t, logs, probed)
 	rolestacktest.AssertCode(t, running.Stop(), rolestack.ExitOK, logs)
 }
 
@@ -156,11 +163,11 @@ func failureOf(t *testing.T, layer rolestack.Layer, logs *logtest.Buffer, listen
 
 func TestABusyAPIPortFailsTheListenStage(t *testing.T) {
 	logs, listens := &logtest.Buffer{}, &porttest.Listens{}
-	busy := porttest.Listen(t).Addr().String()
-	layer := countedLayer(listens, "", apiunittest.HealthRoutes, logs)
+	busy := porttest.BusyAddress(t)
+	layer := countedLayer(listens, netaddr.ListenAddress{}, apiunittest.HealthRoutes, logs)
 	layer.Unit.(*unit).config.Address = busy
 
-	got := failureOf(t, layer, logs, listens, "listen api "+busy+": ")
+	got := failureOf(t, layer, logs, listens, "listen api "+busy.String()+": ")
 
 	difftest.Assert(t, "start failure", startFailure{
 		Stage: "http/listen",
@@ -170,9 +177,9 @@ func TestABusyAPIPortFailsTheListenStage(t *testing.T) {
 }
 
 func TestAFailureAfterTheListenClosesTheListener(t *testing.T) {
-	busy := porttest.Listen(t).Addr().String()
+	busy := porttest.BusyAddress(t)
 	type args struct {
-		probe  string
+		probe  netaddr.ListenAddress
 		routes Routes
 		cause  string
 	}
@@ -186,7 +193,7 @@ func TestAFailureAfterTheListenClosesTheListener(t *testing.T) {
 			args: args{
 				probe:  busy,
 				routes: apiunittest.HealthRoutes,
-				cause:  "listen otlp " + busy + ": ",
+				cause:  "listen otlp " + busy.String() + ": ",
 			},
 			want: "http/probe_otlp",
 		},
@@ -254,7 +261,7 @@ func TestAFailedCloseJoinsTheForcedStopLine(t *testing.T) {
 }
 
 func TestTheLayerBudgetCoversTheGraceAndTheCloseWait(t *testing.T) {
-	current := layerOn("", "", apiunittest.HealthRoutes, &logtest.Buffer{})
+	current := layerOn(netaddr.ListenAddress{}, netaddr.ListenAddress{}, apiunittest.HealthRoutes, &logtest.Buffer{})
 	difftest.Assert(t, "stop budget", shutdownGrace+httpstop.CloseWait, current.StopBudget)
 }
 
@@ -346,7 +353,7 @@ func TestTheHTTPLayerKeepsASignalDuringItsStart(t *testing.T) {
 	logs, notify := &logtest.Buffer{}, signaltest.NewNotify()
 	notify.Send()
 	role := &rolestack.Stack{
-		Layers: []rolestack.Layer{layerOn(porttest.Loopback, "", apiunittest.HealthRoutes, logs)},
+		Layers: []rolestack.Layer{layerOn(porttest.LoopbackAddress(), netaddr.ListenAddress{}, apiunittest.HealthRoutes, logs)},
 	}
 
 	code := <-rolestacktest.Launch(t, role, notify.Context, logs)

@@ -21,6 +21,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
+	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 )
 
 type timeSource interface {
@@ -53,7 +54,7 @@ type AuthSource interface {
 }
 
 type Config struct {
-	Address           string
+	Address           netaddr.ListenAddress
 	RequestsPerSecond int
 	MaxConnections    int
 	TLSCertFile       string
@@ -172,7 +173,7 @@ func (u *receiver) admission() (*admission.Admission, error) {
 }
 
 func (u *receiver) listen(ctx context.Context) (*connlimit.Listener, error) {
-	inner, err := u.openListener(ctx, network, u.config.Address)
+	inner, err := u.openListener(ctx, network, u.config.Address.String())
 	if err != nil {
 		return nil, &rolestack.StageError{
 			Stage: stageListen,

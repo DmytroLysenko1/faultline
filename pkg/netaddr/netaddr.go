@@ -24,38 +24,60 @@ var (
 	ErrListenPort  = errors.New("listen port must be 0 … 65535")
 )
 
+type ListenAddress struct {
+	Host string
+	Port string
+}
+
+func ParseListen(address string) (ListenAddress, error) {
+	host, port, err := split(address, minListenPort, ErrListenPort)
+	if err != nil {
+		return ListenAddress{}, err
+	}
+	return ListenAddress{
+		Host: host,
+		Port: port,
+	}, nil
+}
+
+func (a ListenAddress) String() string {
+	return net.JoinHostPort(a.Host, a.Port)
+}
+
+func (a ListenAddress) Loopback() bool {
+	return loopbackHost(a.Host)
+}
+
 func LoopbackLiteral(address string) bool {
 	host, _, err := net.SplitHostPort(address)
-	if err != nil {
-		return false
-	}
+	return err == nil && loopbackHost(host)
+}
+
+func loopbackHost(host string) bool {
 	parsed, err := netip.ParseAddr(host)
 	return err == nil && parsed.IsLoopback()
 }
 
 func Validate(address string) error {
-	return validate(address, minPort, ErrPort)
+	_, _, err := split(address, minPort, ErrPort)
+	return err
 }
 
-func ValidateListen(address string) error {
-	return validate(address, minListenPort, ErrListenPort)
-}
-
-func validate(address string, lowest int64, refusal error) error {
+func split(address string, lowest int64, refusal error) (host, port string, err error) {
 	if strings.ContainsFunc(address, unicode.IsSpace) {
-		return ErrWhitespace
+		return "", "", ErrWhitespace
 	}
-	host, port, err := net.SplitHostPort(address)
+	host, port, err = net.SplitHostPort(address)
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	if host == "" {
-		return ErrEmptyHost
+		return "", "", ErrEmptyHost
 	}
 	if !portInRange(port, lowest) {
-		return refusal
+		return "", "", refusal
 	}
-	return nil
+	return host, port, nil
 }
 
 func portInRange(port string, lowest int64) bool {

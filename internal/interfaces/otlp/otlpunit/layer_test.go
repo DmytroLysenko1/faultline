@@ -22,6 +22,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
@@ -30,11 +31,16 @@ import (
 )
 
 const (
-	everyInterface    = ":4317"
 	requestsPerSecond = 2000
 	maxConnections    = 64
 	tokenGrants       = 3
 )
+
+func everyInterface() netaddr.ListenAddress {
+	return netaddr.ListenAddress{
+		Port: "4317",
+	}
+}
 
 type tokensSource struct {
 	otlptest.AuthSource
@@ -44,7 +50,7 @@ func (tokensSource) TokensGroup(context.Context) slog.Attr {
 	return slog.Group("tokens", slog.Int("grants", tokenGrants))
 }
 
-func servingConfig(address string, connections int, logs *logtest.Buffer) *Config {
+func servingConfig(address netaddr.ListenAddress, connections int, logs *logtest.Buffer) *Config {
 	return &Config{
 		Address:           address,
 		RequestsPerSecond: requestsPerSecond,
@@ -60,10 +66,10 @@ func servingConfig(address string, connections int, logs *logtest.Buffer) *Confi
 
 func servingLayer(t *testing.T, connections int, logs *logtest.Buffer) rolestack.Layer {
 	t.Helper()
-	return servingLayerOn(t, porttest.Loopback, connections, logs)
+	return servingLayerOn(t, porttest.LoopbackAddress(), connections, logs)
 }
 
-func servingLayerOn(t *testing.T, address string, connections int, logs *logtest.Buffer) rolestack.Layer {
+func servingLayerOn(t *testing.T, address netaddr.ListenAddress, connections int, logs *logtest.Buffer) rolestack.Layer {
 	t.Helper()
 	return layerOf(t, servingConfig(address, connections, logs), tokensSource{
 		AuthSource: otlptest.AdmittingSource(t),
@@ -86,7 +92,7 @@ func export(t *testing.T, client ptraceotlp.GRPCClient) {
 }
 
 func TestTheOTLPLayerRefusesLimitsOutsideTheirRangeBeforeItStarts(t *testing.T) {
-	config := servingConfig(porttest.Loopback, otlp.MaxMaxConnections+1, &logtest.Buffer{})
+	config := servingConfig(porttest.LoopbackAddress(), otlp.MaxMaxConnections+1, &logtest.Buffer{})
 	config.RequestsPerSecond = admission.MinRequestsPerSecond - 1
 
 	_, err := Layer(config, otlptest.AdmittingSource(t))
@@ -146,7 +152,7 @@ func TestTheOTLPLayerRefusesAPlaintextListenerOffLoopbackOrAnUnusablePair(t *tes
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			config := servingConfig(everyInterface, maxConnections, &logtest.Buffer{})
+			config := servingConfig(everyInterface(), maxConnections, &logtest.Buffer{})
 			config.TLSCertFile = tt.args.certFile
 			config.TLSKeyFile = tt.args.keyFile
 
@@ -189,7 +195,7 @@ func TestTheOTLPLayerListensOnlyInStart(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			logs, listens := &logtest.Buffer{}, &porttest.Listens{}
-			busy := porttest.Listen(t).Addr().String()
+			busy := porttest.BusyAddress(t)
 			current := servingLayerOn(t, busy, maxConnections, logs)
 			unit := current.Unit.(*receiver)
 			unit.openListener = listens.Listen
@@ -274,14 +280,14 @@ func TestTheOTLPLayerServesUntilStoppedThenClosesItsListener(t *testing.T) {
 
 func TestTheOTLPLayerNamesTheAddressItCannotListenOn(t *testing.T) {
 	logs := &logtest.Buffer{}
-	busy := porttest.Listen(t).Addr().String()
+	busy := porttest.BusyAddress(t)
 	current := servingLayerOn(t, busy, maxConnections, logs)
 
 	rolestacktest.AssertCode(t, rolestacktest.Run(t, logs, current).Stop(), rolestack.ExitFailure, logs)
 
 	failed := logs.Event(t, rolestack.EventStartFailed)
 	difftest.Assert(t, "stage", stageListen, failed["stage"])
-	if !strings.Contains(failed["error"].(string), "listen otlp "+busy+": ") {
+	if !strings.Contains(failed["error"].(string), "listen otlp "+busy.String()+": ") {
 		t.Errorf("start failure %v, want it to name %s", failed, busy)
 	}
 }

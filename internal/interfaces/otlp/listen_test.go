@@ -12,6 +12,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
 	"github.com/DmytroLysenko1/faultline/pkg/keypair"
+	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/tlstest"
 )
 
@@ -41,37 +42,55 @@ func TestAListenerOffLoopbackNeedsAReadableTLSPair(t *testing.T) {
 		{
 			name: "plaintext on a loopback IP literal",
 			args: otlp.Listen{
-				Address: "127.0.0.1:4317",
+				Address: netaddr.ListenAddress{
+					Host: "127.0.0.1",
+					Port: "4317",
+				},
 			},
 		},
 		{
 			name: "plaintext on another loopback IP literal",
 			args: otlp.Listen{
-				Address: "127.0.0.2:4317",
+				Address: netaddr.ListenAddress{
+					Host: "127.0.0.2",
+					Port: "4317",
+				},
 			},
 		},
 		{
 			name: "plaintext on the v6 loopback",
 			args: otlp.Listen{
-				Address: "[::1]:4317",
+				Address: netaddr.ListenAddress{
+					Host: "::1",
+					Port: "4317",
+				},
 			},
 		},
 		{
 			name: "plaintext on the v6 loopback with a zone",
 			args: otlp.Listen{
-				Address: "[::1%lo0]:4317",
+				Address: netaddr.ListenAddress{
+					Host: "::1%lo0",
+					Port: "4317",
+				},
 			},
 		},
 		{
 			name: "plaintext on the v4 loopback mapped into v6",
 			args: otlp.Listen{
-				Address: "[::ffff:127.0.0.1]:4317",
+				Address: netaddr.ListenAddress{
+					Host: "::ffff:127.0.0.1",
+					Port: "4317",
+				},
 			},
 		},
 		{
 			name: "plaintext on a short form of the loopback",
 			args: otlp.Listen{
-				Address: "127.1:4317",
+				Address: netaddr.ListenAddress{
+					Host: "127.1",
+					Port: "4317",
+				},
 			},
 			want: listenWant{
 				Refusals: []string{
@@ -83,7 +102,10 @@ func TestAListenerOffLoopbackNeedsAReadableTLSPair(t *testing.T) {
 		{
 			name: "plaintext on every v6 interface",
 			args: otlp.Listen{
-				Address: "[::]:4317",
+				Address: netaddr.ListenAddress{
+					Host: "::",
+					Port: "4317",
+				},
 			},
 			want: listenWant{
 				Refusals: []string{
@@ -95,7 +117,10 @@ func TestAListenerOffLoopbackNeedsAReadableTLSPair(t *testing.T) {
 		{
 			name: "plaintext on every interface renders as the config check does",
 			args: otlp.Listen{
-				Address: ":4317",
+				Address: netaddr.ListenAddress{
+					Host: "",
+					Port: "4317",
+				},
 			},
 			want: listenWant{
 				Refusals: []string{
@@ -107,7 +132,10 @@ func TestAListenerOffLoopbackNeedsAReadableTLSPair(t *testing.T) {
 		{
 			name: "plaintext on localhost",
 			args: otlp.Listen{
-				Address: "localhost:4317",
+				Address: netaddr.ListenAddress{
+					Host: "localhost",
+					Port: "4317",
+				},
 			},
 			want: listenWant{
 				Refusals: []string{
@@ -119,7 +147,10 @@ func TestAListenerOffLoopbackNeedsAReadableTLSPair(t *testing.T) {
 		{
 			name: "tls on every interface",
 			args: otlp.Listen{
-				Address:  ":4317",
+				Address: netaddr.ListenAddress{
+					Host: "",
+					Port: "4317",
+				},
 				CertFile: issued.CertFile,
 				KeyFile:  issued.KeyFile,
 			},
@@ -130,7 +161,10 @@ func TestAListenerOffLoopbackNeedsAReadableTLSPair(t *testing.T) {
 		{
 			name: "a key file that does not exist is named on the key field",
 			args: otlp.Listen{
-				Address:  ":4317",
+				Address: netaddr.ListenAddress{
+					Host: "",
+					Port: "4317",
+				},
 				CertFile: issued.CertFile,
 				KeyFile:  missingKeyFile,
 			},
@@ -141,7 +175,10 @@ func TestAListenerOffLoopbackNeedsAReadableTLSPair(t *testing.T) {
 		{
 			name: "a certificate without its key is refused before the address",
 			args: otlp.Listen{
-				Address:  ":4317",
+				Address: netaddr.ListenAddress{
+					Host: "",
+					Port: "4317",
+				},
 				CertFile: issued.CertFile,
 			},
 			want: listenWant{
@@ -151,7 +188,10 @@ func TestAListenerOffLoopbackNeedsAReadableTLSPair(t *testing.T) {
 		{
 			name: "a key without its certificate is refused before the address",
 			args: otlp.Listen{
-				Address: ":4317",
+				Address: netaddr.ListenAddress{
+					Host: "",
+					Port: "4317",
+				},
 				KeyFile: issued.KeyFile,
 			},
 			want: listenWant{
@@ -265,7 +305,10 @@ func TestAdmissionLimitsAreRefusedOutsideTheirRanges(t *testing.T) {
 func TestAnUnreadablePairIsRefusedOnTheCertificateAndNotOnTheAddress(t *testing.T) {
 	garbage := tlstest.GarbagePEM(t)
 	certificate, err := otlp.ListenCertificate(otlp.Listen{
-		Address:  ":4317",
+		Address: netaddr.ListenAddress{
+			Host: "",
+			Port: "4317",
+		},
 		CertFile: garbage,
 		KeyFile:  garbage,
 	})

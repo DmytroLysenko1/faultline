@@ -16,6 +16,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
+	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
@@ -111,7 +112,7 @@ func (r *envReader) recovery(name string, parse func(raw string) (*processing.Di
 type processingRole struct {
 	Name      string
 	Writes    []natsunit.Write
-	OTLPProbe string
+	OTLPProbe netaddr.ListenAddress
 	Ingest    ingestBuilder
 }
 
@@ -162,7 +163,7 @@ func graphAPILayer(
 	tracer apiunit.TracerSource,
 	graph *memgraph.Store,
 	ready func() bool,
-	otlpProbe string,
+	otlpProbe netaddr.ListenAddress,
 	clock timeSource,
 	logger *slog.Logger,
 ) (rolestack.Layer, error) {

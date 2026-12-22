@@ -34,7 +34,7 @@ func startTLSLayer(t *testing.T, connections int) tlsServing {
 	authority := tlstest.NewAuthority(t)
 	issued := authority.Issue(t, tlstest.ServerName, x509.ExtKeyUsageServerAuth)
 	logs := &logtest.Buffer{}
-	config := servingConfig(porttest.Loopback, connections, logs)
+	config := servingConfig(porttest.LoopbackAddress(), connections, logs)
 	config.TLSCertFile = issued.CertFile
 	config.TLSKeyFile = issued.KeyFile
 	current := layerOf(t, config, tokensSource{

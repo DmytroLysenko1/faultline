@@ -221,7 +221,7 @@ func roleLogger(stderr io.Writer, level slog.Level) *slog.Logger {
 func selfTracing(cfg *Config, logger *slog.Logger) (rolestack.Layer, *selftraceunit.Unit, error) {
 	return selftraceunit.Layer(selftraceunit.Config{
 		Endpoint:      cfg.SelfTracingEndpoint,
-		IngestAddress: cfg.OTLPAddr,
+		IngestAddress: cfg.OTLPAddr.String(),
 		Logger:        logger,
 	})
 }

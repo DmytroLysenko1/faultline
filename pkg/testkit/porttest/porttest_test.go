@@ -304,3 +304,7 @@ func TestListensCountsEveryListenAndNamesTheOpenOnes(t *testing.T) {
 		Count: 2,
 	}, closed)
 }
+
+func TestTheLoopbackAddressIsTheLoopbackText(t *testing.T) {
+	difftest.Assert(t, "loopback address", porttest.Loopback, porttest.LoopbackAddress().String())
+}

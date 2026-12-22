@@ -77,7 +77,7 @@ func TestTheGraphLayerServesTheGraphNextToItsReadiness(t *testing.T) {
 	logs := &logtest.Buffer{}
 	logger := logtest.Logger(logs)
 	layer, err := GraphLayer(&Config{
-		Address:        porttest.Loopback,
+		Address:        porttest.LoopbackAddress(),
 		ResponseBudget: graphResponseBudget,
 		Tracer:         apiunittest.NoopTracer{},
 		Logger:         logger,

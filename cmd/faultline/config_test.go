@@ -44,8 +44,14 @@ func loadVariables(t *testing.T, values map[string]string) (loadedVariables, err
 
 func defaultConfig() Config {
 	return Config{
-		OTLPAddr: "127.0.0.1:4317",
-		APIAddr:  "127.0.0.1:8080",
+		OTLPAddr: netaddr.ListenAddress{
+			Host: "127.0.0.1",
+			Port: "4317",
+		},
+		APIAddr: netaddr.ListenAddress{
+			Host: "127.0.0.1",
+			Port: "8080",
+		},
 		LogLevel: slog.LevelInfo,
 	}
 }
@@ -135,8 +141,14 @@ func TestLoadReadsEveryVariable(t *testing.T) {
 			},
 			Want: loadedVariables{
 				Shared: Config{
-					OTLPAddr:            "0.0.0.0:4317",
-					APIAddr:             "[::1]:8081",
+					OTLPAddr: netaddr.ListenAddress{
+						Host: "0.0.0.0",
+						Port: "4317",
+					},
+					APIAddr: netaddr.ListenAddress{
+						Host: "::1",
+						Port: "8081",
+					},
 					RouteRulesFile:      "/etc/faultline/routes.yaml",
 					LogLevel:            slog.LevelDebug,
 					SelfTracingEndpoint: "collector:4317",
@@ -610,6 +622,23 @@ func TestCrossCheckIsSkippedWhenAnInputFailed(t *testing.T) {
 	}
 	if !errors.Is(err, fielderr.ErrAbove) {
 		t.Errorf("Load = %v, want only the pairing ttl range error", err)
+	}
+}
+
+func TestEveryRoleRefusesABrokenAddressWithOneLineEach(t *testing.T) {
+	for _, command := range []string{commandIngester, commandProcessor, commandAll} {
+		t.Run(command, func(t *testing.T) {
+			values := processorEnvironment(t, map[string]string{
+				envOTLPAddr:    ":4317",
+				envAPIAddr:     "127.0.0.1:65536",
+				envSelfTracing: "127.0.0.1:0",
+			})
+			assertRefusedWithTheLines(t, command, values, []string{
+				`OTLP_GRPC_ADDR: invalid address ":4317" (host is empty), want host:port`,
+				`API_ADDR: invalid address "127.0.0.1:65536" (listen port must be 0 … 65535), want host:port`,
+				`SELF_TRACING_ENDPOINT: invalid address "127.0.0.1:0" (port must be 1 … 65535), want host:port`,
+			})
+		})
 	}
 }
 

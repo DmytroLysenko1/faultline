@@ -123,12 +123,13 @@ func (r *envReader) rawDuration(name string, fallback time.Duration) time.Durati
 	return parsed
 }
 
-func (r *envReader) address(name, fallback string) string {
+func (r *envReader) address(name, fallback string) netaddr.ListenAddress {
 	raw, set := r.value(name)
 	if !set {
-		return fallback
+		raw = fallback
 	}
-	return r.validAddress(name, raw, fallback, netaddr.ValidateListen(raw))
+	parsed, err := netaddr.ParseListen(raw)
+	return r.validAddress(name, raw, parsed, err)
 }
 
 func (r *envReader) endpoint(name string) string {
@@ -136,15 +137,16 @@ func (r *envReader) endpoint(name string) string {
 	if !set || raw == "" {
 		return ""
 	}
-	return r.validAddress(name, raw, "", netaddr.Validate(raw))
+	return r.validAddress(name, raw, raw, netaddr.Validate(raw))
 }
 
-func (r *envReader) validAddress(name, raw, fallback string, err error) string {
+func (r *envReader) validAddress[T any](name, raw string, parsed T, err error) T {
 	if err != nil {
+		var none T
 		r.refuse(name, fmt.Errorf("%w %q (%w), want %s", errAddress, raw, err, addressFormat))
-		return fallback
+		return none
 	}
-	return raw
+	return parsed
 }
 
 func (r *envReader) level(name string, fallback slog.Level) slog.Level {
