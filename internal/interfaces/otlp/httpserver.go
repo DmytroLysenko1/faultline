@@ -179,6 +179,7 @@ func (g connectionGuard) ServeHTTP(writer http.ResponseWriter, request *http.Req
 	}
 	defer exchange.exit(ctx, controller, body)
 	exchange.enableFullDuplex(ctx, controller)
+	exchange.resumeReading(ctx, controller)
 	tracked := request.WithContext(ctx)
 	tracked.Body = body
 	g.next.ServeHTTP(writer, tracked)
@@ -226,7 +227,7 @@ func newHTTPServer(
 		TLSConfig:                    httpTransportSecurity(certificate),
 		Protocols:                    protocols,
 		ReadHeaderTimeout:            ConnectionTimeout,
-		ReadTimeout:                  options.SlotHoldLimit + ConnectionTimeout,
+		ReadTimeout:                  options.SlotHoldLimit,
 		WriteTimeout:                 options.SlotHoldLimit,
 		IdleTimeout:                  options.Keepalive.MaxConnectionIdle,
 		MaxHeaderBytes:               MaxHeaderListBytes,

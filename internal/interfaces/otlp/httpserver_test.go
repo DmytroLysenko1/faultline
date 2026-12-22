@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -72,6 +73,11 @@ const (
 	justInTime            = time.Millisecond
 	bodyWrittenAhead      = 1
 	stalledBodyBytes      = 1000
+	silentClientPatience  = time.Minute
+	dripEvery             = time.Second
+	keepAlivePause        = 5 * time.Second
+	slowAuthentication    = 2 * time.Millisecond
+	shutdownPollSlack     = time.Second
 	fittingMessageBytes   = 16_000
 	fillingMessageBytes   = 20_000
 	tinyRecordBytes       = 100
@@ -1203,7 +1209,7 @@ func TestHTTPServerSettings(t *testing.T) {
 		MaxHeaderBytes:               16384,
 		MaxHeaderValueCount:          500,
 		ReadHeaderTimeout:            3 * time.Second,
-		ReadTimeout:                  18 * time.Second,
+		ReadTimeout:                  15 * time.Second,
 		WriteTimeout:                 15 * time.Second,
 		IdleTimeout:                  time.Minute,
 		DisableGeneralOptionsHandler: true,
@@ -2131,7 +2137,7 @@ type abortOutcome struct {
 
 type abortCase struct {
 	prepare func(*testing.T, serverFixture) serverFixture
-	target  string
+	request rawRequest
 	secure  bool
 }
 
@@ -2140,9 +2146,9 @@ func abortOutcomeOf(t *testing.T, args abortCase) abortOutcome {
 	certificate, secure := transportOf(t, args.secure)
 	fixture := args.prepare(t, serverWith(t, newRunFixture(t, acceptFunc(accepting)), certificate))
 	client := fixture.servePipes(t).dialWith(t, secure)
-	client.waitAtMost(fixture.server.ReadTimeout)
+	client.waitAtMost(silentClientPatience)
 	started := time.Now()
-	client.send(partialOf(args.target))
+	client.send(args.request)
 	answers, ended := client.exchange(stopNever)
 	return abortOutcome{
 		Statuses:    statusesOf(answers),
@@ -2152,41 +2158,70 @@ func abortOutcomeOf(t *testing.T, args abortCase) abortOutcome {
 }
 
 func TestAnAbortedRequestClosesBeforeTheClientSendsMore(t *testing.T) {
+	stoppingText := partialOf(tracesPath.String())
+	asText(&stoppingText)
 	tests := []struct {
 		name        string
 		prepare     func(*testing.T, serverFixture) serverFixture
-		target      string
+		request     rawRequest
 		want        []int
 		closedAfter time.Duration
 	}{
 		{
 			name:    "404",
 			prepare: keepFixture,
-			target:  "/v1/logs",
+			request: partialOf("/v1/logs"),
 			want:    []int{http.StatusNotFound},
+		},
+		{
+			name:    "401",
+			prepare: keepFixture,
+			request: unauthenticated(partialOf(tracesPath.String())),
+			want:    []int{http.StatusUnauthorized},
+		},
+		{
+			name:        "429 with a body that stops",
+			prepare:     rateSpentServer,
+			request:     partialOf(tracesPath.String()),
+			want:        []int{http.StatusTooManyRequests},
+			closedAfter: SlotHoldLimit,
+		},
+		{
+			name:        "415 with a body that stops",
+			prepare:     keepFixture,
+			request:     stoppingText,
+			want:        []int{http.StatusUnsupportedMediaType},
+			closedAfter: SlotHoldLimit,
+		},
+		{
+			name:        "413 with a body that stops",
+			prepare:     keepFixture,
+			request:     refusedMidBody(thatStops),
+			want:        []int{http.StatusRequestEntityTooLarge},
+			closedAfter: SlotHoldLimit,
 		},
 		{
 			name:    "503 while stopping",
 			prepare: stopping,
-			target:  tracesPath.String(),
+			request: partialOf(tracesPath.String()),
 			want:    []int{http.StatusServiceUnavailable},
 		},
 		{
 			name:        "503 from the watchdog while the body is unread",
 			prepare:     keepFixture,
-			target:      tracesPath.String(),
+			request:     partialOf(tracesPath.String()),
 			want:        []int{http.StatusServiceUnavailable},
 			closedAfter: SlotHoldLimit,
 		},
 		{
 			name:    "a panic while routing",
 			prepare: routePanicking,
-			target:  tracesPath.String(),
+			request: partialOf(tracesPath.String()),
 		},
 		{
 			name:    "a panic while reading the body in run",
 			prepare: readPanicking,
-			target:  tracesPath.String(),
+			request: partialOf(tracesPath.String()),
 		},
 	}
 	for _, test := range tests {
@@ -2195,7 +2230,7 @@ func TestAnAbortedRequestClosesBeforeTheClientSendsMore(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					got := abortOutcomeOf(t, abortCase{
 						prepare: test.prepare,
-						target:  test.target,
+						request: test.request,
 						secure:  secure,
 					})
 					want := abortOutcome{
@@ -2253,6 +2288,207 @@ func TestAnUnknownExpectationWaitsForEviction(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("unknown expectation (-want +got):\n%s", diff)
+	}
+}
+
+func keepSilent(*rawClient) {}
+
+func dripBytes(client *rawClient) {
+	client.writers.Go(func() {
+		for {
+			synctest.Sleep(dripEvery)
+			if _, err := client.conn.Write([]byte{0}); err != nil {
+				return
+			}
+		}
+	})
+}
+
+func exportsAnswered(t *testing.T, client *rawClient, exports int) {
+	t.Helper()
+	for range exports {
+		client.send(exportOf(t))
+		if diff := cmp.Diff([]int{http.StatusOK}, client.statuses(1)); diff != "" {
+			t.Fatalf("an export before the request under test (-want +got):\n%s", diff)
+		}
+		synctest.Sleep(keepAlivePause)
+	}
+}
+
+type unhandledCase struct {
+	name        string
+	request     []byte
+	keepSending func(client *rawClient)
+	want        []int
+	endsAfter   time.Duration
+}
+
+func unhandledCases() []unhandledCase {
+	expecting := expectingUnknown(partialOf(tracesPath.String()))
+	return []unhandledCase{
+		{
+			name:        "417 and a body that stops",
+			request:     expecting.encoded(),
+			keepSending: keepSilent,
+			want:        []int{http.StatusExpectationFailed},
+			endsAfter:   SlotHoldLimit,
+		},
+		{
+			name:        "417 and a chunked body that stops",
+			request:     asStillStreaming(expecting).encoded(),
+			keepSending: keepSilent,
+			want:        []int{http.StatusExpectationFailed},
+			endsAfter:   SlotHoldLimit,
+		},
+		{
+			name:        "417 and a byte of the body every second",
+			request:     expecting.encoded(),
+			keepSending: dripBytes,
+			want:        []int{http.StatusExpectationFailed},
+			endsAfter:   SlotHoldLimit,
+		},
+		{
+			name:        "a header that stops after a whole line",
+			request:     []byte("POST /v1/traces HTTP/1.1\r\n"),
+			keepSending: keepSilent,
+			endsAfter:   ConnectionTimeout,
+		},
+	}
+}
+
+func TestARequestThatNeverReachesTheHandlerHasAnEnd(t *testing.T) {
+	for _, test := range unhandledCases() {
+		for _, exports := range []int{0, 1} {
+			for _, secure := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s after %d exports over TLS %t", test.name, exports, secure), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						certificate, trusting := transportOf(t, secure)
+						fixture := serverWith(t, newRunFixture(t, acceptFunc(accepting)), certificate)
+						client := fixture.servePipes(t).dialWith(t, trusting)
+						exportsAnswered(t, client, exports)
+						client.waitAtMost(silentClientPatience)
+						started := time.Now()
+						client.sendBytes(test.request)
+						test.keepSending(client)
+						answers, ended := client.exchange(stopNever)
+						got := abortOutcome{
+							Statuses:    statusesOf(answers),
+							Ended:       ended,
+							ClosedAfter: time.Since(started),
+						}
+						want := abortOutcome{
+							Statuses:    test.want,
+							Ended:       true,
+							ClosedAfter: test.endsAfter,
+						}
+						if diff := cmp.Diff(want, got); diff != "" {
+							t.Errorf("a request the server answers itself (-want +got):\n%s", diff)
+						}
+					})
+				})
+			}
+		}
+	}
+}
+
+func TestABodyThatStopsAfterASlowHeaderIsAskedToRetry(t *testing.T) {
+	for _, secure := range []bool{false, true} {
+		t.Run(fmt.Sprintf("over TLS %t", secure), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				certificate, trusting := transportOf(t, secure)
+				fixture := serverWith(t, newRunFixture(t, acceptFunc(accepting)), certificate)
+				slow := otlptest.AuthenticatorFunc(func(ctx context.Context, token string) (ingestauth.Principal, error) {
+					synctest.Sleep(slowAuthentication)
+					return otlptest.AdmitToken(ctx, token)
+				})
+				fixture.handler.export.gate = NewTap(slow, DefaultOptions(logtest.Logger(fixture.logs), fixture.clock))
+				client := fixture.servePipes(t).dialWith(t, trusting)
+				client.waitAtMost(silentClientPatience)
+				stream := partialOf(tracesPath.String()).encoded()
+				started := time.Now()
+				client.sendBytes(stream[:1])
+				synctest.Sleep(ConnectionTimeout - justInTime)
+				client.sendBytes(stream[1:])
+				answers, ended := client.exchange(stopNever)
+				got := abortOutcome{
+					Statuses:    statusesOf(answers),
+					Ended:       ended,
+					ClosedAfter: time.Since(started),
+				}
+				want := abortOutcome{
+					Statuses:    []int{http.StatusServiceUnavailable},
+					Ended:       true,
+					ClosedAfter: ConnectionTimeout - justInTime + slowAuthentication + SlotHoldLimit,
+				}
+				if diff := cmp.Diff(want, got); diff != "" {
+					t.Errorf("a body that stops after a header that took almost its limit (-want +got):\n%s", diff)
+				}
+			})
+		})
+	}
+}
+
+func TestAGracefulStopWaitsForAnUnknownExpectationOnlyUntilTheHoldLimit(t *testing.T) {
+	tests := []struct {
+		name     string
+		patience time.Duration
+		want     error
+	}{
+		{
+			name:     "the hold limit passes",
+			patience: SlotHoldLimit + shutdownPollSlack,
+		},
+		{
+			name:     "the stop grace of the layer is shorter",
+			patience: StopGrace,
+			want:     context.DeadlineExceeded,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fixture := serverOf(t, newRunFixture(t, acceptFunc(accepting)))
+				client := fixture.servePipes(t).dial(t)
+				client.send(expectingUnknown(partialOf(tracesPath.String())))
+				client.statuses(1)
+				ctx, cancel := context.WithTimeout(t.Context(), test.patience)
+				defer cancel()
+				if err := fixture.server.Shutdown(ctx); !errors.Is(err, test.want) {
+					t.Errorf("shutdown beside a request answered 417 = %v, want %v", err, test.want)
+				}
+			})
+		})
+	}
+}
+
+type fixedDeadlines struct {
+	*httptest.ResponseRecorder
+}
+
+func (fixedDeadlines) EnableFullDuplex() error {
+	return nil
+}
+
+func TestADeadlineThatCannotBeResetIsReportedAndTheRequestAnswered(t *testing.T) {
+	fixture := newRunFixture(t, acceptFunc(accepting))
+	writer := fixedDeadlines{
+		ResponseRecorder: httptest.NewRecorder(),
+	}
+	request := tracesRequestOf(t, validExport(), bytes.NewReader(encodedSpans(t)))
+	guardConnection(handlerOf(fixture), fixture.export.events).ServeHTTP(writer, request)
+	want := []map[string]any{
+		{
+			"error": "resume reading: feature not supported",
+		},
+		{
+			"error": "resume writing: feature not supported",
+		},
+	}
+	if diff := cmp.Diff(want, logtest.Picked(fixture.logs.All(t, "otlp.export.interrupted"), "error")); diff != "" {
+		t.Errorf("reported deadlines (-want +got):\n%s", diff)
+	}
+	if writer.Code != http.StatusOK {
+		t.Errorf("status %d, want 200", writer.Code)
 	}
 }
 

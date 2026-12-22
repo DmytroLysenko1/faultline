@@ -190,6 +190,12 @@ func (x httpExchange) send(controller *http.ResponseController, code int, body [
 	return nil
 }
 
+func (x httpExchange) resumeReading(ctx context.Context, controller *http.ResponseController) {
+	if err := controller.SetReadDeadline(time.Time{}); err != nil {
+		x.events.interrupted(ctx, fmt.Errorf("resume reading: %w", err))
+	}
+}
+
 func (x httpExchange) resumeWriting(ctx context.Context, controller *http.ResponseController) {
 	if err := controller.SetWriteDeadline(time.Time{}); err != nil {
 		x.events.interrupted(ctx, fmt.Errorf("resume writing: %w", err))
