@@ -3,7 +3,6 @@ package otlp
 import (
 	"crypto/tls"
 	"errors"
-	"fmt"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
@@ -19,10 +18,7 @@ var (
 	errNoTap          = errors.New("otlp server needs a token tap")
 	errNoGate         = errors.New("otlp server needs an admission gate")
 	errInvalidOptions = errors.New("invalid otlp server options")
-	errNoHTTP2        = errors.New("the client did not negotiate h2 over ALPN")
 )
-
-const http2Protocol = "h2"
 
 type Guards struct {
 	Tap         *Tap
@@ -80,25 +76,7 @@ func transportSecurity(certificate *tls.Certificate) grpc.ServerOption {
 	if certificate == nil {
 		return grpc.EmptyServerOption{}
 	}
-	return grpc.Creds(credentials.NewTLS(serverTLS(certificate)))
-}
-
-func serverTLS(certificate *tls.Certificate) *tls.Config {
-	return &tls.Config{
-		Certificates: []tls.Certificate{*certificate},
-		MinVersion:   tls.VersionTLS13,
-		NextProtos:   []string{http2Protocol},
-		VerifyConnection: func(state tls.ConnectionState) error {
-			return requireHTTP2(state.NegotiatedProtocol)
-		},
-	}
-}
-
-func requireHTTP2(negotiated string) error {
-	if negotiated != http2Protocol {
-		return fmt.Errorf("%q: %w", negotiated, errNoHTTP2)
-	}
-	return nil
+	return grpc.Creds(credentials.NewTLS(grpcTLS(certificate)))
 }
 
 func decodeCodec(shared *events) *decodelimit.Codec {

@@ -14,10 +14,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/tlstest"
 )
 
-const (
-	http1Protocol = "http/1.1"
-)
-
 type serverHandshake struct {
 	Accepted bool
 	NoHTTP2  bool
@@ -44,7 +40,7 @@ func TestTheServerTLSAcceptsOnlyTLS13WithH2(t *testing.T) {
 			name: "TLS 1.3 with h2 is accepted",
 			args: clientHello{
 				highest:   tls.VersionTLS13,
-				protocols: []string{http2Protocol},
+				protocols: []string{http2Protocol.String()},
 			},
 			want: serverHandshake{
 				Accepted: true,
@@ -54,7 +50,7 @@ func TestTheServerTLSAcceptsOnlyTLS13WithH2(t *testing.T) {
 			name: "TLS 1.2 with h2 is refused",
 			args: clientHello{
 				highest:   tls.VersionTLS12,
-				protocols: []string{http2Protocol},
+				protocols: []string{http2Protocol.String()},
 			},
 		},
 		{
@@ -70,7 +66,7 @@ func TestTheServerTLSAcceptsOnlyTLS13WithH2(t *testing.T) {
 			name: "TLS 1.3 offering only http/1.1 is refused",
 			args: clientHello{
 				highest:   tls.VersionTLS13,
-				protocols: []string{http1Protocol},
+				protocols: []string{http1Protocol.String()},
 			},
 			want: serverHandshake{
 				NoHTTP2: true,
@@ -87,7 +83,7 @@ func TestTheServerTLSAcceptsOnlyTLS13WithH2(t *testing.T) {
 				NextProtos: tt.args.protocols,
 			}
 
-			err := handshakeOverLoopback(t, serverTLS(&certificate), client)
+			err := handshakeOverLoopback(t, grpcTLS(&certificate), client)
 
 			got := serverHandshake{
 				Accepted: err == nil,
@@ -97,6 +93,32 @@ func TestTheServerTLSAcceptsOnlyTLS13WithH2(t *testing.T) {
 				t.Errorf("server handshake (-want +got):\n%s; err = %v", diff, err)
 			}
 		})
+	}
+}
+
+type pinnedTLS struct {
+	MinVersion       uint16
+	NextProtos       []string
+	VerifyConnection bool
+	Certificates     int
+}
+
+func TestTheHTTPTLSIsTLS13WithHTTP1AndNoProtocolCheck(t *testing.T) {
+	certificate := tls.Certificate{}
+	config := httpTLS(&certificate)
+	want := pinnedTLS{
+		MinVersion:   tls.VersionTLS13,
+		NextProtos:   []string{"http/1.1"},
+		Certificates: 1,
+	}
+	got := pinnedTLS{
+		MinVersion:       config.MinVersion,
+		NextProtos:       config.NextProtos,
+		VerifyConnection: config.VerifyConnection != nil,
+		Certificates:     len(config.Certificates),
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("the 4318 TLS config (-want +got):\n%s", diff)
 	}
 }
 
