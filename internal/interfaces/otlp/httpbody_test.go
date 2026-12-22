@@ -92,12 +92,9 @@ func bodyOf(source bodySource) *httpBody {
 		},
 		codec: decodeCodec(source.events),
 	}
-	exchange := httpExchange{
-		writer:  source.writer,
-		request: source.request,
-		events:  source.events,
-	}
-	body := handler.body(source.request.Context(), exchange, negotiatedBody{
+	ctx := source.request.Context()
+	exchange := newHTTPExchange(ctx, source.writer, source.request, source.events)
+	body := handler.body(ctx, exchange, negotiatedBody{
 		Encoding: source.encoding,
 	})
 	body.abort = source.abort

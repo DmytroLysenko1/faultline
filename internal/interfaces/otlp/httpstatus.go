@@ -25,9 +25,13 @@ const (
 	contentLengthHeader   httpHeader = "Content-Length"
 	expectHeader          httpHeader = "Expect"
 	allowHeader           httpHeader = "Allow"
+	connectionHeader      httpHeader = "Connection"
 )
 
-const decimalBase = 10
+const (
+	decimalBase     = 10
+	closeConnection = "close"
+)
 
 func (h httpHeader) String() string {
 	return string(h)

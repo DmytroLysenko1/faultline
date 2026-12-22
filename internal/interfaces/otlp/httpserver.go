@@ -149,12 +149,14 @@ func (b *trackedBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
+type exchangeFunc func(ctx context.Context, x httpExchange)
+
 type connectionGuard struct {
-	next   http.Handler
+	next   exchangeFunc
 	events *events
 }
 
-func guardConnection(next http.Handler, shared *events) http.Handler {
+func guardConnection(next exchangeFunc, shared *events) http.Handler {
 	return connectionGuard{
 		next:   next,
 		events: shared,
@@ -167,22 +169,12 @@ func (g connectionGuard) ServeHTTP(writer http.ResponseWriter, request *http.Req
 		budget.lift()
 		defer budget.arm()
 	}
-	exchange := httpExchange{
-		writer:  writer,
-		request: request,
-		events:  g.events,
-	}
+	exchange := newHTTPExchange(ctx, writer, request, g.events)
 	controller := http.NewResponseController(writer)
-	body := &trackedBody{
-		ReadCloser: request.Body,
-		atEOF:      request.Body == http.NoBody,
-	}
-	defer exchange.exit(ctx, controller, body)
+	defer exchange.exit(ctx, controller)
 	exchange.enableFullDuplex(ctx, controller)
 	exchange.resumeReading(ctx, controller)
-	tracked := request.WithContext(ctx)
-	tracked.Body = body
-	g.next.ServeHTTP(writer, tracked)
+	g.next(ctx, exchange)
 }
 
 func (x httpExchange) enableFullDuplex(ctx context.Context, controller *http.ResponseController) {
@@ -192,21 +184,24 @@ func (x httpExchange) enableFullDuplex(ctx context.Context, controller *http.Res
 	}
 }
 
-func (x httpExchange) exit(ctx context.Context, controller *http.ResponseController, body *trackedBody) {
+func (x httpExchange) exit(ctx context.Context, controller *http.ResponseController) {
 	recovered := recover()
 	if recovered == nil {
-		x.answered(ctx, controller, body)
+		x.answered(ctx, controller)
 		return
 	}
 	x.countPanic(ctx, recovered)
 	x.abortConnection(ctx, controller)
 }
 
-func (x httpExchange) answered(ctx context.Context, controller *http.ResponseController, body *trackedBody) {
-	if body.atEOF && !readingCut(ctx) {
-		return
+func (x httpExchange) answered(ctx context.Context, controller *http.ResponseController) {
+	if x.closesAfterAnswer(ctx) {
+		x.abortConnection(ctx, controller)
 	}
-	x.abortConnection(ctx, controller)
+}
+
+func (x httpExchange) closesAfterAnswer(ctx context.Context) bool {
+	return !x.body.atEOF || readingCut(ctx)
 }
 
 func (x httpExchange) abortConnection(ctx context.Context, controller *http.ResponseController) {
@@ -223,7 +218,7 @@ func newHTTPServer(
 	protocols := &http.Protocols{}
 	protocols.SetHTTP1(true)
 	return &http.Server{
-		Handler:                      guardConnection(handler, handler.export.events),
+		Handler:                      guardConnection(handler.serve, handler.export.events),
 		TLSConfig:                    httpTransportSecurity(certificate),
 		Protocols:                    protocols,
 		ReadHeaderTimeout:            ConnectionTimeout,

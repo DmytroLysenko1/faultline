@@ -81,6 +81,13 @@ func handlerOf(fixture runFixture) *httpHandler {
 	}
 }
 
+func unguarded(handler *httpHandler) http.Handler {
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		ctx := request.Context()
+		handler.serve(ctx, newHTTPExchange(ctx, writer, request, handler.export.events))
+	})
+}
+
 func tracesRequestOf(t *testing.T, args handlerCase, body io.Reader) *http.Request {
 	t.Helper()
 	request := httptest.NewRequestWithContext(t.Context(), args.method, "http://otlp"+args.target, body)
@@ -132,7 +139,7 @@ func handleBody(t *testing.T, args handlerCase, wire []byte, receiver acceptFunc
 		reader: bytes.NewReader(wire),
 	}
 	recorder := httptest.NewRecorder()
-	recovered := serveRecovering(handlerOf(fixture), recorder, tracesRequestOf(t, args, body))
+	recovered := serveRecovering(unguarded(handlerOf(fixture)), recorder, tracesRequestOf(t, args, body))
 	return handlerOutcome{
 		Status:      recorder.Code,
 		Challenge:   recorder.Header().Get(authenticateHeader.String()),
@@ -374,7 +381,7 @@ func TestHTTPNeverLogsTheBearer(t *testing.T) {
 			args.target = tracesPath.String() + queryTokenParam + secretToken
 			args.authorization = []string{authorization}
 			request := tracesRequestOf(t, args, bytes.NewReader(encodedSpans(t)))
-			serveRecovering(handlerOf(fixture), httptest.NewRecorder(), request)
+			serveRecovering(unguarded(handlerOf(fixture)), httptest.NewRecorder(), request)
 			if values := request.Header.Values(authorizationHeader); len(values) != 0 {
 				t.Errorf("authorization left in the request headers: %d values", len(values))
 			}
@@ -463,7 +470,7 @@ func TestAPanicOutsideRunIsLoggedByTypeOnly(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := newRunFixture(t, acceptFunc(accepting))
 			request := tracesRequestOf(t, validExport(), bytes.NewReader(encodedSpans(t)))
-			guarded := guardConnection(handlerOf(fixture), fixture.export.events)
+			guarded := guardConnection(handlerOf(fixture).serve, fixture.export.events)
 			recovered := serveRecovering(guarded, test.writer, request)
 			got := handlerPanic{
 				Recovered: recoveredText(recovered),
@@ -487,7 +494,7 @@ func TestAPanicWhileAnsweringEndsTheBracketOnHTTP(t *testing.T) {
 		fixture := newRunFixture(t, acceptFunc(accepting)).behind(listener)
 		request := tracesRequestOf(t, validExport(), bytes.NewReader(encodedSpans(t)))
 		request = request.WithContext(connContext(request.Context(), <-accepted))
-		guarded := guardConnection(handlerOf(fixture), fixture.export.events)
+		guarded := guardConnection(handlerOf(fixture).serve, fixture.export.events)
 		if diff := cmp.Diff(http.ErrAbortHandler.Error(), recoveredText(serveRecovering(guarded, panickingWriter{}, request))); diff != "" {
 			t.Fatalf("the handler ended with (-want +got):\n%s", diff)
 		}
@@ -663,7 +670,7 @@ func TestHTTPReleasesTheSlotBeforeWriting(t *testing.T) {
 				},
 			}
 			request := tracesRequestOf(t, validExport(), bytes.NewReader(encodedSpans(t)))
-			serveRecovering(handlerOf(fixture), writer, request)
+			serveRecovering(unguarded(handlerOf(fixture)), writer, request)
 			if diff := cmp.Diff([]int{0}, writer.seen); diff != "" {
 				t.Errorf("slots in use when the status was written (-want +got):\n%s", diff)
 			}
@@ -679,7 +686,7 @@ func TestHTTPRefusesNewRequestsOnceStopping(t *testing.T) {
 		reader: bytes.NewReader(encodedSpans(t)),
 	}
 	recorder := httptest.NewRecorder()
-	serveRecovering(handler, recorder, tracesRequestOf(t, validExport(), body))
+	serveRecovering(unguarded(handler), recorder, tracesRequestOf(t, validExport(), body))
 	want := handlerOutcome{
 		Status:      http.StatusServiceUnavailable,
 		ContentType: protobufMediaType.String(),
@@ -705,7 +712,7 @@ func TestAnUndecodableBodyIsRefusedWithTheCodeOfItsPort(t *testing.T) {
 	undecodable := otlptest.Message(resourceSpansField, []byte{truncatedTag})
 	fixture := newRunFixture(t, acceptFunc(accepting))
 	recorder := httptest.NewRecorder()
-	handlerOf(fixture).ServeHTTP(recorder, tracesRequestOf(t, validExport(), bytes.NewReader(undecodable)))
+	unguarded(handlerOf(fixture)).ServeHTTP(recorder, tracesRequestOf(t, validExport(), bytes.NewReader(undecodable)))
 	refusal := grpcStatusOf(t, recorder)
 	want := httpRefusal{
 		Status:  400,
@@ -819,7 +826,7 @@ func TestHTTPRefusesABombHiddenInAGroupBeforeDecoding(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	request := tracesRequestOf(t, validExport(), bytes.NewReader(bomb))
 	before := heaptest.Allocated()
-	handlerOf(fixture).ServeHTTP(recorder, request)
+	unguarded(handlerOf(fixture)).ServeHTTP(recorder, request)
 	allocated := heaptest.Allocated() - before
 	if recorder.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, want %d", recorder.Code, http.StatusBadRequest)
@@ -883,7 +890,7 @@ func httpAnswerOf(t *testing.T, receiver acceptFunc, wire []byte) portAnswer {
 	received := &receivedRequests{}
 	fixture := newRunFixture(t, received.recording(t, receiver))
 	recorder := httptest.NewRecorder()
-	handlerOf(fixture).ServeHTTP(recorder, tracesRequestOf(t, validExport(), bytes.NewReader(wire)))
+	unguarded(handlerOf(fixture)).ServeHTTP(recorder, tracesRequestOf(t, validExport(), bytes.NewReader(wire)))
 	answer := grpcStatusOf(t, recorder)
 	exported := ptraceotlp.NewExportResponse()
 	if answer.Code() == codes.OK {

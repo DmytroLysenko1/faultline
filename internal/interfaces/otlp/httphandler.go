@@ -36,22 +36,16 @@ type httpHandler struct {
 	codec    *decodelimit.Codec
 }
 
-func (h *httpHandler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
-	ctx := request.Context()
-	exchange := httpExchange{
-		writer:  writer,
-		request: request,
-		events:  h.export.events,
-	}
+func (h *httpHandler) serve(ctx context.Context, x httpExchange) {
 	if !h.inFlight.enter() {
-		exchange.refuse(ctx, statusFailure(stoppingStatus()))
+		x.refuse(ctx, statusFailure(stoppingStatus()))
 		return
 	}
 	defer h.inFlight.leave()
-	h.serve(ctx, exchange)
+	h.answer(ctx, x)
 }
 
-func (h *httpHandler) serve(ctx context.Context, x httpExchange) {
+func (h *httpHandler) answer(ctx context.Context, x httpExchange) {
 	held, negotiated, err := h.screen(ctx, x.request)
 	body := h.body(ctx, x, negotiated)
 	if err != nil {
@@ -127,7 +121,23 @@ func pastDeadline() time.Time {
 type httpExchange struct {
 	writer  http.ResponseWriter
 	request *http.Request
+	body    *trackedBody
 	events  *events
+}
+
+func newHTTPExchange(ctx context.Context, writer http.ResponseWriter, request *http.Request, shared *events) httpExchange {
+	body := &trackedBody{
+		ReadCloser: request.Body,
+		atEOF:      request.Body == http.NoBody,
+	}
+	tracked := request.WithContext(ctx)
+	tracked.Body = body
+	return httpExchange{
+		writer:  writer,
+		request: tracked,
+		body:    body,
+		events:  shared,
+	}
 }
 
 func (x httpExchange) respondRefused(ctx context.Context, failure httpFailure, discard func() error) {
@@ -162,6 +172,9 @@ func (x httpExchange) respond(ctx context.Context, code int, header http.Header,
 	maps.Copy(x.writer.Header(), header)
 	x.writer.Header().Set(contentTypeHeader.String(), protobufMediaType.String())
 	x.writer.Header().Set(contentLengthHeader.String(), strconv.Itoa(len(body)))
+	if x.closesAfterAnswer(ctx) {
+		x.writer.Header().Set(connectionHeader.String(), closeConnection)
+	}
 	controller := http.NewResponseController(x.writer)
 	x.resumeWriting(ctx, controller)
 	cut := func() {

@@ -52,11 +52,8 @@ func refusalAnswerOf(t *testing.T, recorder *httptest.ResponseRecorder) refusalA
 func refusedExchange(t *testing.T, body io.Reader) (httpExchange, *httptest.ResponseRecorder) {
 	t.Helper()
 	recorder := httptest.NewRecorder()
-	return httpExchange{
-		writer:  recorder,
-		request: httptest.NewRequestWithContext(t.Context(), http.MethodPost, tracesURL, body),
-		events:  newEvents(testOptions()),
-	}, recorder
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, tracesURL, body)
+	return newHTTPExchange(t.Context(), recorder, request, newEvents(testOptions())), recorder
 }
 
 func noDiscard() error {
@@ -275,11 +272,9 @@ func TestHTTPTooManyRequestsStopsDrainingAStalledBody(t *testing.T) {
 			released: make(chan struct{}),
 		}
 		recorder := httptest.NewRecorder()
-		exchange := httpExchange{
-			writer:  recorder,
-			request: httptest.NewRequestWithContext(t.Context(), http.MethodPost, tracesURL, stalled),
-			events:  newEvents(DefaultOptions(logtest.Logger(logs), testOptions().Clock)),
-		}
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, tracesURL, stalled)
+		shared := newEvents(DefaultOptions(logtest.Logger(logs), testOptions().Clock))
+		exchange := newHTTPExchange(t.Context(), recorder, request, shared)
 		body := bodyOf(bodySource{
 			writer:   recorder,
 			request:  exchange.request,
@@ -329,11 +324,8 @@ func TestHTTPResponseToAReaderThatStallsIsAborted(t *testing.T) {
 			header:   http.Header{},
 			deadline: make(chan time.Time, 1),
 		}
-		exchange := httpExchange{
-			writer:  writer,
-			request: httptest.NewRequestWithContext(t.Context(), http.MethodPost, tracesURL, http.NoBody),
-			events:  newEvents(testOptions()),
-		}
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, tracesURL, http.NoBody)
+		exchange := newHTTPExchange(t.Context(), writer, request, newEvents(testOptions()))
 		failure, _ := httpFailureOf(errPathNotFound)
 		started := time.Now()
 		recovered := recoveredFrom(func() {

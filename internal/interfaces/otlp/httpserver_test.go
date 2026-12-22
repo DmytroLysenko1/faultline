@@ -78,6 +78,7 @@ const (
 	keepAlivePause        = 5 * time.Second
 	slowAuthentication    = 2 * time.Millisecond
 	shutdownPollSlack     = time.Second
+	netHTTPLinger         = 500 * time.Millisecond
 	fittingMessageBytes   = 16_000
 	fillingMessageBytes   = 20_000
 	tinyRecordBytes       = 100
@@ -273,6 +274,7 @@ func (c *rawClient) sendBytes(stream []byte) {
 type answer struct {
 	Status     int
 	RetryAfter string
+	Closes     bool
 }
 
 func (c *rawClient) answers(limit int) []answer {
@@ -295,6 +297,7 @@ func (c *rawClient) exchange(limit int) ([]answer, bool) {
 		read = append(read, answer{
 			Status:     response.StatusCode,
 			RetryAfter: response.Header.Get(retryAfterHeader.String()),
+			Closes:     response.Close,
 		})
 		if err := discardBody(response); err != nil {
 			return read, c.ended(err)
@@ -391,6 +394,7 @@ func (panickingReader) Read([]byte) (int, error) {
 
 type connectionOutcome struct {
 	Statuses    []int
+	Announced   []int
 	ClosedAfter time.Duration
 	Panics      uint64
 	InUse       int
@@ -413,18 +417,26 @@ func connectionOutcomeOf(t *testing.T, args connectionCase) connectionOutcome {
 	client := fixture.servePipes(t).dial(t)
 	started := time.Now()
 	client.send(args.requests(t)...)
-	codes := client.statuses(stopNever)
+	answers := client.answers(stopNever)
 	return connectionOutcome{
-		Statuses:    codes,
+		Statuses:    statusesOf(answers),
+		Announced:   announcedBy(answers),
 		ClosedAfter: time.Since(started),
 		Panics:      fixture.export.events.panicCount.Load(),
 		InUse:       fixture.gate.Stats().InUse,
 	}
 }
 
+func announcedBy(answers []answer) []int {
+	return statusesOf(slices.DeleteFunc(slices.Clone(answers), func(read answer) bool {
+		return !read.Closes
+	}))
+}
+
 func closedAt(codes ...int) connectionOutcome {
 	return connectionOutcome{
-		Statuses: codes,
+		Statuses:  codes,
+		Announced: codes[len(codes)-1:],
 	}
 }
 
@@ -525,6 +537,7 @@ func closedConnectionCases() []connectionCase {
 			requests: requestsOf(refusedMidBody(thatStops)),
 			want: connectionOutcome{
 				Statuses:    []int{http.StatusRequestEntityTooLarge},
+				Announced:   []int{http.StatusRequestEntityTooLarge},
 				ClosedAfter: SlotHoldLimit,
 			},
 		},
@@ -574,6 +587,19 @@ func openConnectionCases() []connectionCase {
 			prepare:  keepFixture,
 			requests: requestsOf(refusedMidBody(overTheLimit)),
 			want:     openFor(http.StatusRequestEntityTooLarge),
+		},
+		{
+			name:    "413 for a chunked body over the limit",
+			prepare: keepFixture,
+			requests: requestsOf(refusedMidBody(func(request *rawRequest) {
+				request.chunked = true
+				request.body = make([]byte, chunkedOverLimit)
+			})),
+			want: connectionOutcome{
+				Statuses:    []int{http.StatusRequestEntityTooLarge},
+				Announced:   []int{http.StatusRequestEntityTooLarge},
+				ClosedAfter: netHTTPLinger,
+			},
 		},
 		{
 			name:     "429 with a drained body",
@@ -634,7 +660,27 @@ func abortedConnectionCases() []connectionCase {
 			requests: exportsOf(2, asIs),
 			want: connectionOutcome{
 				Statuses:    []int{http.StatusServiceUnavailable},
+				Announced:   []int{http.StatusServiceUnavailable},
 				ClosedAfter: SlotHoldLimit,
+			},
+		},
+		{
+			name:     "503 from a watchdog that cut the body",
+			prepare:  keepFixture,
+			requests: requestsOf(partialOf(tracesPath.String())),
+			want: connectionOutcome{
+				Statuses:    []int{http.StatusServiceUnavailable},
+				Announced:   []int{http.StatusServiceUnavailable},
+				ClosedAfter: SlotHoldLimit,
+			},
+		},
+		{
+			name:     "a delivered answer whose write watchdog fired before it was stopped",
+			prepare:  stalledAfterFlush,
+			requests: exportsOf(2, asIs),
+			want: connectionOutcome{
+				Statuses:    []int{http.StatusOK},
+				ClosedAfter: ConnectionTimeout,
 			},
 		},
 		{
@@ -676,17 +722,17 @@ func routePanicking(_ *testing.T, fixture serverFixture) serverFixture {
 }
 
 func muxPanicking(_ *testing.T, fixture serverFixture) serverFixture {
-	fixture.server.Handler = guardConnection(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	fixture.server.Handler = guardConnection(func(context.Context, httpExchange) {
 		panic(panicSecret)
-	}), fixture.export.events)
+	}, fixture.export.events)
 	return fixture
 }
 
 func readPanicking(_ *testing.T, fixture serverFixture) serverFixture {
-	fixture.server.Handler = guardConnection(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		request.Body = io.NopCloser(panickingReader{})
-		fixture.handler.ServeHTTP(writer, request)
-	}), fixture.export.events)
+	fixture.server.Handler = guardConnection(func(ctx context.Context, x httpExchange) {
+		x.request.Body = io.NopCloser(panickingReader{})
+		fixture.handler.serve(ctx, x)
+	}, fixture.export.events)
 	return fixture
 }
 
@@ -725,19 +771,55 @@ func (s stallingAfterEOF) Read(buffer []byte) (int, error) {
 }
 
 func watchdogAfterEOF(_ *testing.T, fixture serverFixture) serverFixture {
-	fixture.server.Handler = guardConnection(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+	fixture.server.Handler = guardConnection(func(ctx context.Context, x httpExchange) {
 		stopped := make(chan struct{})
-		request.Body = stallingAfterEOF{
-			ReadCloser: request.Body,
+		x.request.Body = stallingAfterEOF{
+			ReadCloser: x.request.Body,
 			stopped:    stopped,
 		}
-		fixture.handler.ServeHTTP(readStopWriter{
-			ResponseWriter: writer,
+		x.writer = readStopWriter{
+			ResponseWriter: x.writer,
 			stopped: sync.OnceFunc(func() {
 				close(stopped)
 			}),
-		}, request)
-	}), fixture.export.events)
+		}
+		fixture.handler.serve(ctx, x)
+	}, fixture.export.events)
+	return fixture
+}
+
+type flushedThenStalled struct {
+	http.ResponseWriter
+	stopped chan struct{}
+}
+
+func (w flushedThenStalled) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+func (w flushedThenStalled) FlushError() error {
+	if err := http.NewResponseController(w.ResponseWriter).Flush(); err != nil {
+		return err
+	}
+	<-w.stopped
+	return nil
+}
+
+func (w flushedThenStalled) SetWriteDeadline(deadline time.Time) error {
+	if !deadline.IsZero() {
+		close(w.stopped)
+	}
+	return http.NewResponseController(w.ResponseWriter).SetWriteDeadline(deadline)
+}
+
+func stalledAfterFlush(_ *testing.T, fixture serverFixture) serverFixture {
+	fixture.server.Handler = guardConnection(func(ctx context.Context, x httpExchange) {
+		x.writer = flushedThenStalled{
+			ResponseWriter: x.writer,
+			stopped:        make(chan struct{}),
+		}
+		fixture.handler.serve(ctx, x)
+	}, fixture.export.events)
 	return fixture
 }
 
@@ -1088,6 +1170,7 @@ func TestHTTPSlowBodyFreesTheSlotWith503(t *testing.T) {
 			want: []answer{
 				{
 					Status: http.StatusServiceUnavailable,
+					Closes: true,
 				},
 			},
 		},
@@ -1100,6 +1183,7 @@ func TestHTTPSlowBodyFreesTheSlotWith503(t *testing.T) {
 				},
 				{
 					Status: http.StatusServiceUnavailable,
+					Closes: true,
 				},
 			},
 		},
@@ -2475,7 +2559,7 @@ func TestADeadlineThatCannotBeResetIsReportedAndTheRequestAnswered(t *testing.T)
 		ResponseRecorder: httptest.NewRecorder(),
 	}
 	request := tracesRequestOf(t, validExport(), bytes.NewReader(encodedSpans(t)))
-	guardConnection(handlerOf(fixture), fixture.export.events).ServeHTTP(writer, request)
+	guardConnection(handlerOf(fixture).serve, fixture.export.events).ServeHTTP(writer, request)
 	want := []map[string]any{
 		{
 			"error": "resume reading: feature not supported",
