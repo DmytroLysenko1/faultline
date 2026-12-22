@@ -267,12 +267,18 @@ fuzz: ## Run every Fuzz* target for FUZZTIME each (default 60s); seed corpora al
 	./hack/fuzz.sh
 
 .PHONY: test-stress
-test-stress: ## Repeat concurrency-sensitive tests under the race detector (nightly CI, before a tag)
+test-stress: test-stress-races test-stress-floods ## Every stress run (nightly CI as two jobs, before a tag)
+
+.PHONY: test-stress-floods
+test-stress-floods: ## Connection floods against the OTLP ports, the heap budgets on Linux only
+	TEST_CONN_FLOOD=1 go test -count=1 -timeout=$(CONN_FLOOD_TIMEOUT) -run '$(CONN_FLOOD_TESTS)' ./internal/interfaces/otlp/
+
+.PHONY: test-stress-races
+test-stress-races: ## Repeat concurrency-sensitive tests under the race detector, then the kill tests
 	go test -race -count=$(STRESS_COUNT) -timeout=$(STRESS_TIMEOUT) $(STRESS_PACKAGES)
 	go test -race -count=$(STRESS_COUNT) -timeout=$(SHUTDOWN_STRESS_TIMEOUT) -run '$(SHUTDOWN_TESTS)' $(SHUTDOWN_PACKAGES)
 	go test -race -count=$(LEASE_ORDER_STRESS_COUNT) -timeout=$(LEASE_ORDER_STRESS_TIMEOUT) -run '$(LEASE_ORDER_TESTS)' $(LEASE_ORDER_PACKAGES)
 	go test -race -count=$(STREAM_STRESS_COUNT) -timeout=$(STREAM_STRESS_TIMEOUT) ./pkg/stream/...
-	TEST_CONN_FLOOD=1 go test -count=1 -timeout=$(CONN_FLOOD_TIMEOUT) -run '$(CONN_FLOOD_TESTS)' ./internal/interfaces/otlp/
 	TEST_KILL_STRESS=1 TEST_KILL_RANDOM_POINTS=$(KILL_STRESS_POINTS) TEST_KILL_REAL_TTL=1 go test -count=1 -timeout=$(KILL_STRESS_TIMEOUT) -run '$(KILL_TEST)' ./cmd/faultline/
 
 .PHONY: cover-check
