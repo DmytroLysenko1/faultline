@@ -1,7 +1,6 @@
 package rolestacktest
 
 import (
-	"fmt"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -54,8 +53,8 @@ func TestAWaitOnAHungStackFailsTheTestAtItsBound(t *testing.T) {
 				running.awaitServing()
 			},
 			want: waitResult{
-				Failure: fmt.Sprintf("the stack neither served nor ended within %v", ServeWait),
-				Waited:  ServeWait,
+				Failure: "the stack neither served nor ended within 30s",
+				Waited:  30 * time.Second,
 			},
 		},
 		{
@@ -64,7 +63,7 @@ func TestAWaitOnAHungStackFailsTheTestAtItsBound(t *testing.T) {
 				running.Stop()
 			},
 			want: waitResult{
-				Failure: fmt.Sprintf("the stack did not stop within %v of the signal", hungStopWait),
+				Failure: "the stack did not stop within 3s of the signal",
 				Waited:  hungStopWait,
 			},
 		},

@@ -53,6 +53,7 @@ type Layer struct {
 	StatsGroups   func(ctx context.Context) []slog.Attr
 	Sample        func(ctx context.Context, sample *selfalert.Sample)
 	Ready         func() bool
+	Listening     func() []Listening
 }
 
 func (l *Layer) StopWithin() time.Duration {
@@ -181,7 +182,11 @@ func (s *Stack) enter(ctx context.Context, sup *supervisor, index int) error {
 	}
 	s.entered = index + 1
 	current := &s.Layers[index]
-	return current.Unit.Start(ctx, current.supervisedBy(sup))
+	if err := current.Unit.Start(ctx, current.supervisedBy(sup)); err != nil {
+		return err
+	}
+	s.logListening(ctx, current)
+	return nil
 }
 
 func (s *Stack) stop(base context.Context, sup *supervisor) []StopFailure {

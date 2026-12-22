@@ -21,6 +21,11 @@ const (
 
 var errNotYet = errors.New("the stream has no leader yet")
 
+func TestTheDefaultBoundsAreTheDesignedOnes(t *testing.T) {
+	difftest.Assert(t, "wait and poll", []time.Duration{20 * time.Second, 10 * time.Millisecond},
+		[]time.Duration{waittest.Within, waittest.Poll})
+}
+
 func TestEventuallyReturnsAtTheFirstPollAfterTheConditionHolds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
@@ -57,7 +62,7 @@ func TestSettleFailsAtTheDeadlineNamingTheLastError(t *testing.T) {
 
 		difftest.Assert(t, "failure and waited", []any{
 			"the leader not reached within 1s: the stream has no leader yet",
-			giveUpAfter,
+			time.Second,
 			true,
 		}, []any{
 			recorder.Failure,

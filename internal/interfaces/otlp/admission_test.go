@@ -561,6 +561,23 @@ func TestTheAdmissionLimitsAreTheDesignedOnes(t *testing.T) {
 	}
 }
 
+func TestTheKeepaliveLimitsAreTheDesignedOnes(t *testing.T) {
+	want := map[string]time.Duration{
+		"min time": 10 * time.Second,
+		"time":     30 * time.Second,
+		"timeout":  10 * time.Second,
+	}
+	settings := otlp.DefaultOptions(nil, nil).Keepalive
+	got := map[string]time.Duration{
+		"min time": otlp.KeepaliveMinTime,
+		"time":     settings.Time,
+		"timeout":  settings.Timeout,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("keepalive limits (-want +got):\n%s", diff)
+	}
+}
+
 type refusalRound struct {
 	t     *testing.T
 	h     harness

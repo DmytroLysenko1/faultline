@@ -136,7 +136,7 @@ func TestRollbackGetsTheFullBudgetAfterASignal(t *testing.T) {
 		want := []map[string]any{
 			{
 				"layer":           "b",
-				"elapsed_seconds": rolestacktest.Budget.Seconds(),
+				"elapsed_seconds": float64(1),
 			},
 			{
 				"layer":           "a",

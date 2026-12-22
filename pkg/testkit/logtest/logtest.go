@@ -56,7 +56,9 @@ func (b *Buffer) Records(t *testing.T) []map[string]any {
 	b.lock.Lock()
 	defer b.lock.Unlock()
 	var records []map[string]any
-	scanner := bufio.NewScanner(bytes.NewReader(b.buffer.Bytes()))
+	written := b.buffer.Bytes()
+	complete := written[:bytes.LastIndexByte(written, '\n')+1]
+	scanner := bufio.NewScanner(bytes.NewReader(complete))
 	for scanner.Scan() {
 		record := map[string]any{}
 		if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {
