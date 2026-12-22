@@ -16,6 +16,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/response"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/pkg/atomicmax"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 const (
@@ -23,6 +24,12 @@ const (
 	CallerSpanID     = 1
 	calleeSpanID     = 2
 	epochUnixSeconds = 1_700_000_000
+)
+
+const (
+	SteadyStateRounds = 3
+	worstIndexDigits  = 7
+	worstCharacter    = `"`
 )
 
 type SpanSpec struct {
@@ -169,15 +176,8 @@ func NumberedSpan(tb testing.TB, spanKind kind.Kind, n uint64, serviceName strin
 	}, &fields)
 }
 
-func HeapInUse() uint64 {
-	runtime.GC()
-	var stats runtime.MemStats
-	runtime.ReadMemStats(&stats)
-	return stats.HeapAlloc
-}
-
 type PeakSampler struct {
-	peak     atomic.Uint64
+	peak     atomic.Int64
 	stop     chan struct{}
 	halted   sync.Once
 	sampling sync.WaitGroup
@@ -205,7 +205,7 @@ func (s *PeakSampler) sample() {
 }
 
 func (s *PeakSampler) record() {
-	atomicmax.Raise(&s.peak, HeapInUse())
+	atomicmax.Raise(&s.peak, heaptest.InUse())
 }
 
 func (s *PeakSampler) halt() {
@@ -215,17 +215,11 @@ func (s *PeakSampler) halt() {
 	s.sampling.Wait()
 }
 
-func (s *PeakSampler) Stop() uint64 {
+func (s *PeakSampler) Stop() int64 {
 	s.halt()
 	s.record()
 	return s.peak.Load()
 }
-
-const (
-	SteadyStateRounds = 3
-	worstIndexDigits  = 7
-	worstCharacter    = `"`
-)
 
 func WorstResource(index int) resource.Resource {
 	suffix := fmt.Sprintf("%0*d", worstIndexDigits, index)
@@ -240,12 +234,9 @@ func WorstService(index int) resource.ServiceRef {
 }
 
 func HeapGrowth(build func() any) uint64 {
-	before := HeapInUse()
+	before := heaptest.InUse()
 	built := build()
-	after := HeapInUse()
+	grown := heaptest.InUse() - before
 	runtime.KeepAlive(built)
-	if after < before {
-		return 0
-	}
-	return after - before
+	return uint64(max(grown, 0))
 }

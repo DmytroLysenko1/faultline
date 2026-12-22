@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"math"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -14,6 +13,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 func readRecord(data []byte, maxWeight int64) ([]span.Span, error) {
@@ -252,17 +252,13 @@ func TestCountsBeyondTheWeightAllocateNothing(t *testing.T) {
 			raw := validRaw()
 			tt.mutate(&raw)
 			data := raw.bytes()
-			var before, after runtime.MemStats
-			runtime.GC()
-			runtime.ReadMemStats(&before)
-
+			before := heaptest.Allocated()
 			_, err := readRecord(data, noWeightLimit)
-
-			runtime.ReadMemStats(&after)
+			allocated := heaptest.Allocated() - before
 			if !errors.Is(err, record.ErrCorrupt) {
 				t.Fatalf("err = %v, want ErrCorrupt", err)
 			}
-			if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 1<<20 {
+			if allocated > 1<<20 {
 				t.Errorf("rejecting the record allocated %d KiB, want under 1 MiB", allocated>>10)
 			}
 		})

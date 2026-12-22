@@ -21,6 +21,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphmap"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 const (
@@ -93,10 +94,10 @@ func serverPeak(t *testing.T, snapshot *topology.Snapshot, encoding string) int6
 	}, defaultOptions())
 	var worst int64
 	for range probeRequests {
-		before := int64(telemetrytest.HeapInUse())
+		before := heaptest.InUse()
 		sampler := telemetrytest.StartPeakSampler(t)
 		discardResponse(t, server.URL, server.Client(), encoding)
-		worst = max(worst, int64(sampler.Stop())-before)
+		worst = max(worst, sampler.Stop()-before)
 	}
 	runtime.KeepAlive(snapshot)
 	return worst
@@ -209,11 +210,11 @@ func TestASlowReaderHoldsOnlyTheWrittenWeight(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
 			server := startGraphServer(t, &staticReader{Snapshot: snapshot}, defaultOptions())
-			before := int64(telemetrytest.HeapInUse())
+			before := heaptest.InUse()
 			response := openWithoutReading(t, server.URL, server.Client(), tt.Args)
 			sampler := telemetrytest.StartPeakSampler(t)
 			time.Sleep(slowReaderWindow)
-			held := int64(sampler.Stop()) - before
+			held := sampler.Stop() - before
 			if err := response.Body.Close(); err != nil {
 				t.Errorf("close response: %v", err)
 			}

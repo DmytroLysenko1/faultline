@@ -3,7 +3,6 @@ package record_test
 import (
 	"errors"
 	"fmt"
-	"runtime"
 	"testing"
 	"time"
 
@@ -11,6 +10,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 const maxRequestBytes = 4 << 20
@@ -101,14 +101,9 @@ func TestAnOversizedBatchStopsEncodingAtTheGuard(t *testing.T) {
 		spans[i] = minimalSpan(uint64(i))
 	}
 	encoder := new(record.Encoder)
-	var before, after runtime.MemStats
-	runtime.GC()
-	runtime.ReadMemStats(&before)
-
+	before := heaptest.Allocated()
 	err := encoder.Encode(testTenant, 0, spans, writtenAt, 0, func([]byte, string) error { return nil })
-
-	runtime.ReadMemStats(&after)
-	allocated := after.TotalAlloc - before.TotalAlloc
+	allocated := heaptest.Allocated() - before
 	if !errors.Is(err, record.ErrTooLarge) {
 		t.Fatalf("err = %v, want ErrTooLarge", err)
 	}

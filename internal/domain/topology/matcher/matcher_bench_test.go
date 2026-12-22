@@ -11,6 +11,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/matcher"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 const benchPendingHalves = 100_000
@@ -26,7 +27,7 @@ func BenchmarkHeapPerPendingHalf(b *testing.B) {
 		MaxTombstones: 1,
 	}
 	for b.Loop() {
-		before := telemetrytest.HeapInUse()
+		before := heaptest.InUse()
 		pairing, err := matcher.New(limits)
 		if err != nil {
 			b.Fatalf("matcher.New: %v", err)
@@ -34,7 +35,7 @@ func BenchmarkHeapPerPendingHalf(b *testing.B) {
 		for _, observed := range spans {
 			pairing.Match(&observed, telemetrytest.Epoch())
 		}
-		b.ReportMetric(float64(telemetrytest.HeapInUse()-before)/benchPendingHalves, "B/half")
+		b.ReportMetric(float64(heaptest.InUse()-before)/benchPendingHalves, "B/half")
 		runtime.KeepAlive(pairing)
 	}
 }

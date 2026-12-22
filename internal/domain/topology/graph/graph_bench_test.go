@@ -11,6 +11,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/call"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 const (
@@ -40,14 +41,14 @@ func BenchmarkHeapPerGraphEdge(b *testing.B) {
 		MaxEdges: benchEdges,
 	}
 	for b.Loop() {
-		before := telemetrytest.HeapInUse()
+		before := heaptest.InUse()
 		services, err := graph.New(limits, telemetrytest.Epoch())
 		if err != nil {
 			b.Fatalf("graph.New: %v", err)
 		}
 		services.Apply(&change)
 		services.CurrentView()
-		b.ReportMetric(float64(telemetrytest.HeapInUse()-before)/benchEdges, "B/edge(+nodes+view)")
+		b.ReportMetric(float64(heaptest.InUse()-before)/benchEdges, "B/edge(+nodes+view)")
 		b.ReportMetric(float64(len(services.Edges)), "edges")
 		runtime.KeepAlive(services)
 	}

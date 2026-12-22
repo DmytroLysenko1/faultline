@@ -8,13 +8,14 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/ids"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/tombstone"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 const benchTombstones = 1_000_000
 
 func BenchmarkHeapPerTombstone(b *testing.B) {
 	for b.Loop() {
-		before := telemetrytest.HeapInUse()
+		before := heaptest.InUse()
 		stones, err := tombstone.New(benchTombstones)
 		if err != nil {
 			b.Fatalf("tombstone.New: %v", err)
@@ -24,7 +25,7 @@ func BenchmarkHeapPerTombstone(b *testing.B) {
 				1,
 			}), tombstone.BothSides, time.Minute)
 		}
-		b.ReportMetric(float64(telemetrytest.HeapInUse()-before)/benchTombstones, "B/tombstone")
+		b.ReportMetric(float64(heaptest.InUse()-before)/benchTombstones, "B/tombstone")
 		runtime.KeepAlive(&stones)
 	}
 }

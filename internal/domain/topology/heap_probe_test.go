@@ -14,6 +14,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 const (
@@ -48,11 +49,11 @@ func TestWorstCaseHeapCoversApplyOfTheLargestBatch(t *testing.T) {
 	}
 	builder.Apply(halves(t, kind.Client, "frontend"))
 	closing := halves(t, kind.Server, "checkout")
-	before := int64(telemetrytest.HeapInUse())
+	before := heaptest.InUse()
 	sampler := telemetrytest.StartPeakSampler(t)
 	builder.Apply(closing)
-	peak := int64(sampler.Stop())
-	after := int64(telemetrytest.HeapInUse())
+	peak := sampler.Stop()
+	after := heaptest.InUse()
 	runtime.KeepAlive(builder)
 	runtime.KeepAlive(closing)
 	if transient := peak - max(before, after); transient > topology.ApplyHeapBytes(largestRequestSpans) {
