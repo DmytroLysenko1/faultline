@@ -16,8 +16,8 @@ import (
 const (
 	longSilence    = 2 * activeWindow
 	parallelVisits = 10
-	visitsEach     = 100
-	freshRounds    = 200
+	visitsEach     = 20
+	freshRounds    = 1000
 )
 
 func evictionOfOnly(t *testing.T, serve func(f *fixture)) eviction {

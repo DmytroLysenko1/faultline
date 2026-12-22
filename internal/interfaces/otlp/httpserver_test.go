@@ -34,51 +34,51 @@ import (
 )
 
 const (
-	unreadBodyBytes      = 100 << 10
-	sentBodyBytes        = 100
-	overDrainLimitBytes  = MaxRecvMsgBytes + 1<<20
-	expectContinue       = "Expect: 100-continue"
-	chunkedTransfer      = "Transfer-Encoding: chunked"
-	rateLimitedPerSecond = 1
-	httpRequestLine      = "%s %s HTTP/1.1\r\nHost: otlp\r\n"
-	headerLine           = "%s\r\n"
-	lastHeaderLine       = "%s\r\n\r\n"
-	chunkFrame           = "%x\r\n%s\r\n"
-	contentLengthLine    = "Content-Length: %d\r\n\r\n"
-	stopNever            = -1
-	paddingHeaderName    = "X-Padding: "
-	oversizedHeaderBytes = 24 << 10
-	fittingHeaderBytes   = 17 << 10
-	pipelinedConnections = 20
-	pipelinedRequests    = 8
-	loopbackConnections  = 64
-	h2cPreface           = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
-	spdyProtocol         = "spdy/3"
-	expectUnknown        = "Expect: foo"
-	refusedPerKind       = 10
-	serverFailedEvent    = "otlp.http.server.failed"
-	garbageHandshakes    = 500
-	plainRequest         = "GET / HTTP/1.1\r\nHost: otlp\r\n\r\n"
-	plainHTTPRefusal     = "HTTP/1.0 400 Bad Request\r\n\r\nClient sent an HTTP request to an HTTPS server.\n"
-	garbageHandshake     = "not a TLS client hello\r\n\r\n"
-	acceptFailurePrefix  = "http: Accept error"
-	pipelinedFlood       = 64
-	slowReadEvery        = 250 * time.Millisecond
-	slowReads            = 4
-	floodNewcomers       = 6
-	unsentTailBytes      = 10
-	brokenHeader         = "header without a colon"
-	longestPublish       = 3 * time.Second
-	justInTime           = time.Millisecond
-	bodyWrittenAhead     = 1
-	stalledBodyBytes     = 1000
-	fittingMessageBytes  = 16_000
-	fillingMessageBytes  = 20_000
-	tinyRecordBytes      = 100
-	slowRecordBytes      = 4 << 10
-	slowRecordPause      = 10 * time.Millisecond
-	largestMessageBytes  = 256 << 10
-	acceptFailure        = acceptFailurePrefix + ": accept tcp: too many open files; retrying in 5ms"
+	unreadBodyBytes       = 100 << 10
+	sentBodyBytes         = 100
+	overDrainLimitBytes   = MaxRecvMsgBytes + 1<<20
+	expectContinue        = "Expect: 100-continue"
+	chunkedTransfer       = "Transfer-Encoding: chunked"
+	rateLimitedPerSecond  = 1
+	httpRequestLine       = "%s %s HTTP/1.1\r\nHost: otlp\r\n"
+	headerLine            = "%s\r\n"
+	lastHeaderLine        = "%s\r\n\r\n"
+	chunkFrame            = "%x\r\n%s\r\n"
+	lastContentLengthLine = "Content-Length: %d\r\n\r\n"
+	stopNever             = -1
+	paddingHeaderName     = "X-Padding: "
+	oversizedHeaderBytes  = 24 << 10
+	fittingHeaderBytes    = 17 << 10
+	pipelinedConnections  = 20
+	pipelinedRequests     = 8
+	loopbackConnections   = 64
+	h2cPreface            = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+	spdyProtocol          = "spdy/3"
+	expectUnknown         = "Expect: foo"
+	refusedPerKind        = 10
+	serverFailedEvent     = "otlp.http.server.failed"
+	garbageHandshakes     = 500
+	plainRequest          = "GET / HTTP/1.1\r\nHost: otlp\r\n\r\n"
+	plainHTTPRefusal      = "HTTP/1.0 400 Bad Request\r\n\r\nClient sent an HTTP request to an HTTPS server.\n"
+	garbageHandshake      = "not a TLS client hello\r\n\r\n"
+	acceptFailurePrefix   = "http: Accept error"
+	pipelinedFlood        = 64
+	slowReadEvery         = 250 * time.Millisecond
+	slowReads             = 4
+	floodNewcomers        = 6
+	unsentTailBytes       = 10
+	brokenHeader          = "header without a colon"
+	longestPublish        = 3 * time.Second
+	justInTime            = time.Millisecond
+	bodyWrittenAhead      = 1
+	stalledBodyBytes      = 1000
+	fittingMessageBytes   = 16_000
+	fillingMessageBytes   = 20_000
+	tinyRecordBytes       = 100
+	slowRecordBytes       = 4 << 10
+	slowRecordPause       = 10 * time.Millisecond
+	largestMessageBytes   = 256 << 10
+	acceptFailure         = acceptFailurePrefix + ": accept tcp: too many open files; retrying in 5ms"
 )
 
 type pipeListener struct {
@@ -330,7 +330,7 @@ func (r rawRequest) encoded() []byte {
 		stream.Write(chunkedBytes(r.body, r.streaming))
 		return stream.Bytes()
 	}
-	fmt.Fprintf(&stream, contentLengthLine, max(r.declared, len(r.body)))
+	fmt.Fprintf(&stream, lastContentLengthLine, max(r.declared, len(r.body)))
 	stream.Write(r.body)
 	return stream.Bytes()
 }
@@ -2346,7 +2346,7 @@ func rejectFloodCases() []rejectFloodCase {
 		})
 	}
 	foreignMedia := bodyless(http.MethodPost, tracesPath.String(), bearerOf(otlptest.Token))
-	foreignMedia.headers[0] = contentTypeHeader.String() + ": text/plain"
+	foreignMedia.headers[0] = contentTypeHeader.String() + ": " + textMediaType
 	return append(cases, rejectFloodCase{
 		rejectedRequest: rejectedRequest{
 			name:    "foreign media type",
