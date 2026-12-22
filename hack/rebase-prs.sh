@@ -75,6 +75,11 @@ rebase_branch() {
 		echo "#$number: conflicts with $base, labelled $label"
 		return 0
 	fi
+	if [ "$(git rev-parse HEAD)" = "$(git rev-parse "origin/$base")" ]; then
+		echo "#$number: $ref has no commits of its own left on $base, not pushed"
+		drop_label "$number" "$labelled"
+		return 0
+	fi
 	if git_push -q --force-with-lease="refs/heads/$ref:$sha" origin "HEAD:refs/heads/$ref"; then
 		drop_label "$number" "$labelled"
 		echo "#$number: rebased onto $base"
