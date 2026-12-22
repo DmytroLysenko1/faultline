@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -499,6 +500,7 @@ func heldHTTPHeapPerRequest(t *testing.T, wire []byte) int64 {
 	}
 	holding.WaitArrivals(t, heldHTTPRequests, nil)
 	perRequest := (heaptest.InUse() - before) / heldHTTPRequests
+	runtime.KeepAlive(stream)
 	close(holding.Release)
 	for _, client := range clients {
 		if diff := cmp.Diff([]int{http.StatusOK}, client.statuses(1)); diff != "" {

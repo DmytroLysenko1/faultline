@@ -26,6 +26,7 @@ func TestABookEntryFitsItsHeapBudget(t *testing.T) {
 	}
 	grown := heaptest.InUse() - before
 	runtime.KeepAlive(gate)
+	runtime.KeepAlive(ids)
 	if perEntry := grown / heapEntries; perEntry > admission.EntryHeapBytes {
 		t.Errorf("%d entries grew the heap by %d B, %d B an entry, want at most %d", heapEntries, grown, perEntry,
 			admission.EntryHeapBytes)

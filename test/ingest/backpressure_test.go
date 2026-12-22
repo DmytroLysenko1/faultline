@@ -1,6 +1,7 @@
 package ingest_test
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -112,6 +113,7 @@ func TestQueuedBatchDoesNotPinTheRequest(t *testing.T) {
 		t.Fatalf("Export: %v", err)
 	}
 	retained := heaptest.InUse() - before
+	runtime.KeepAlive(request)
 	if limit := p.Journal.Stats().Bytes + retentionSlack; retained > limit {
 		t.Errorf("after Export the heap grew by %d bytes, want at most the batch footprint plus slack: %d",
 			retained, limit)
