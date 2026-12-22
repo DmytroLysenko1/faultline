@@ -277,6 +277,7 @@ What you see: Warn `otlp.connections.refused{reason, peer, open, max_connections
 | `415` | another content type than protobuf, another encoding than gzip | no |
 | `429` with `Retry-After: 1` | `share`, `slots`, `rate`, or the stream is full: see [Refusals with `RESOURCE_EXHAUSTED`](#refusals-with-resource_exhausted) | yes |
 | `503` | the journal does not answer, the body was too slow, the role is stopping; with `Retry-After: 5` the token directory is stale | yes |
+| `504` | the deadline of the request expired before the journal acknowledged it; 4318 sets no deadline itself, and a journal that does not answer in `PUBLISH_TIMEOUT` is `503` | yes |
 | `500` | an unexpected error, with an Error line in the log | no |
 
 `404`, `405`, `413`, `415` and the broken gzip log Warn `otlp.http.refused{reason, token_id, peer, suppressed_requests}`, one per `reason` per 10 s; `404` and `405` are answered before the token is read, so their `token_id` is empty. In `pipeline.stats`:
