@@ -83,6 +83,21 @@ func TestAManualClockIsSafeToMoveWhileItIsRead(t *testing.T) {
 	}
 }
 
+func TestAHookedClockReturnsTheReadingItTookBeforeItsHook(t *testing.T) {
+	hooked := &clocktest.Hooked{
+		Manual: clocktest.NewManual(epoch),
+	}
+	got := []time.Time{hooked.Now()}
+	hooked.AfterRead = func() {
+		hooked.Advance(step)
+	}
+	got = append(got, hooked.Now(), hooked.Now())
+	want := []time.Time{epoch, epoch, epoch.Add(step)}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("readings mismatch (-want +got):\n%s", diff)
+	}
+}
+
 func TestAShiftedClockReadsTheWallClockPlusItsShiftAndSteps(t *testing.T) {
 	tests := []struct {
 		name string

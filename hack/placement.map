@@ -104,7 +104,7 @@ internal/interfaces/connectapi/timeout layer=interfaces concerns=rule
 internal/interfaces/connectapi/tracing layer=interfaces concerns=rule
 internal/interfaces/httpstop layer=interfaces concerns=rule
 internal/interfaces/httpstop/httpstoptest layer=test concerns=harness
-internal/interfaces/otlp layer=interfaces concerns=classification,rule,timer
+internal/interfaces/otlp layer=interfaces concerns=classification,rule,timer split-plan=TBD max=2507
 internal/interfaces/otlp/admission layer=interfaces concerns=rule
 internal/interfaces/otlp/bearer layer=interfaces concerns=rule
 internal/interfaces/otlp/connlimit layer=interfaces concerns=rule

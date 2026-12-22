@@ -63,14 +63,16 @@ func startPipeline(t *testing.T, limits journaltest.Limits) pipeline {
 	}
 	settings := otlp.DefaultOptions(slog.New(slog.DiscardHandler), clock)
 	accept := ingest.NewAcceptBatch(journal, operation.NewNormalizer(nil))
-	server := otlp.NewServer(accept, otlp.Guards{
-		Tap:  otlp.NewTap(otlptest.Admitting(), settings),
-		Gate: otlptest.Gate(t, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond)),
-	}, settings)
 	listener := bufconn.Listen(bufferBytes)
+	limited := otlptest.Limited(t, listener, otlp.ConnectionLimits(otlp.DefaultMaxConnections), clock)
+	server := otlp.NewServer(accept, otlp.Guards{
+		Tap:       otlp.NewTap(otlptest.Admitting(), settings),
+		Admission: otlptest.Gate(t, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond)).Admission,
+		GRPC:      limited,
+	}, settings)
 	var serving sync.WaitGroup
 	serving.Go(func() {
-		if err := server.Serve(listener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+		if err := server.Serve(limited); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
 			t.Errorf("Serve: %v", err)
 		}
 	})
