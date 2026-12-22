@@ -48,9 +48,10 @@ func ingesterOn(t *testing.T, urls []string) *ingesterSetup {
 	}
 	return &ingesterSetup{
 		Config: Config{
-			APIAddr:    porttest.LoopbackAddress(),
-			OTLPAddr:   porttest.LoopbackAddress(),
-			RouteRules: rules.Rules,
+			APIAddr:      porttest.LoopbackAddress(),
+			OTLPAddr:     porttest.LoopbackAddress(),
+			OTLPHTTPAddr: porttest.LoopbackAddress(),
+			RouteRules:   rules.Rules,
 		},
 		Ingest:  testIngest(),
 		NATS:    *natsSetup(t, rights.IngesterName, urls...),
@@ -187,6 +188,7 @@ func TestASecondSignalReachesTheSystemThroughTheIngesterWiring(t *testing.T) {
 		envNATSURL+"="+cluster.URLs()[0],
 		envAPIAddr+"="+porttest.Loopback,
 		envOTLPAddr+"="+porttest.Loopback,
+		envOTLPHTTPAddr+"="+porttest.Loopback,
 	)
 	command.Env = append(command.Env, identityEnv(t, rights.IngesterName)...)
 	stderr, err := command.StderrPipe()

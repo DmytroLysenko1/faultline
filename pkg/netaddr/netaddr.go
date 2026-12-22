@@ -40,6 +40,13 @@ func ParseListen(address string) (ListenAddress, error) {
 	}, nil
 }
 
+func ParseOptionalListen(address string) (ListenAddress, error) {
+	if address == "" {
+		return ListenAddress{}, nil
+	}
+	return ParseListen(address)
+}
+
 func (a ListenAddress) String() string {
 	return net.JoinHostPort(a.Host, a.Port)
 }

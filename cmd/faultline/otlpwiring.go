@@ -20,24 +20,25 @@ func otlpLayer(
 	logger *slog.Logger,
 ) (rolestack.Layer, error) {
 	return otlpunit.Layer(&otlpunit.Config{
-		Address:           cfg.OTLPAddr,
-		RequestsPerSecond: limits.RequestsPerSecond,
-		MaxConnections:    limits.MaxConnections,
-		TLSCertFile:       limits.TLS.CertFile,
-		TLSKeyFile:        limits.TLS.KeyFile,
-		MaxGrants:         tokens.MaxGrants,
-		Rules:             cfg.RouteRules,
-		Journal:           journal.SpanSource(opened),
-		Clock:             roleClock,
-		Logger:            logger,
+		Address:            cfg.OTLPAddr,
+		HTTPAddress:        cfg.OTLPHTTPAddr,
+		RequestsPerSecond:  limits.RequestsPerSecond,
+		MaxConnections:     limits.MaxConnections,
+		HTTPMaxConnections: limits.HTTPMaxConnections,
+		TLSCertFile:        limits.TLS.CertFile,
+		TLSKeyFile:         limits.TLS.KeyFile,
+		MaxGrants:          tokens.MaxGrants,
+		Rules:              cfg.RouteRules,
+		Journal:            journal.SpanSource(opened),
+		Clock:              roleClock,
+		Logger:             logger,
 	}, auth)
 }
 
 func otlpProbes(cfg *Config) []netaddr.Listener {
-	return []netaddr.Listener{
-		{
-			Field:   otlp.FieldAddress,
-			Address: cfg.OTLPAddr,
-		},
+	listen := &otlp.Listen{
+		Address:     cfg.OTLPAddr,
+		HTTPAddress: cfg.OTLPHTTPAddr,
 	}
+	return listen.Listeners()
 }

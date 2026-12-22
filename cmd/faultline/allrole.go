@@ -44,6 +44,7 @@ func allDefaults(lookup lookupFunc) lookupFunc {
 		envSketchEntries:   strconv.Itoa(defaultAllSketchEntries),
 		envTombstoneTTL:    defaultAllTombstoneTTL.String(),
 		envOTLPConnections: strconv.Itoa(otlp.DefaultAllMaxConnections),
+		envHTTPConnections: strconv.Itoa(otlp.DefaultAllMaxConnections),
 	})
 }
 

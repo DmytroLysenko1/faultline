@@ -126,8 +126,9 @@ func TestBusyPortFailsWithItsAddress(t *testing.T) {
 			Args: func(t *testing.T) (map[string]string, string) {
 				busy := porttest.Listen(t).Addr().String()
 				return map[string]string{
-					envOTLPAddr: busy,
-					envAPIAddr:  porttest.Loopback,
+					envOTLPAddr:     busy,
+					envOTLPHTTPAddr: porttest.Loopback,
+					envAPIAddr:      porttest.Loopback,
 				}, busy
 			},
 			Want: want,
@@ -137,9 +138,22 @@ func TestBusyPortFailsWithItsAddress(t *testing.T) {
 			Args: func(t *testing.T) (map[string]string, string) {
 				busy := porttest.Listen(t).Addr().String()
 				return map[string]string{
-					envOTLPAddr:    busy,
-					envAPIAddr:     porttest.Loopback,
-					envSelfTracing: porttest.Refused,
+					envOTLPAddr:     busy,
+					envOTLPHTTPAddr: porttest.Loopback,
+					envAPIAddr:      porttest.Loopback,
+					envSelfTracing:  porttest.Refused,
+				}, busy
+			},
+			Want: want,
+		},
+		{
+			Name: "busy otlp http port",
+			Args: func(t *testing.T) (map[string]string, string) {
+				busy := porttest.Listen(t).Addr().String()
+				return map[string]string{
+					envOTLPAddr:     porttest.Loopback,
+					envOTLPHTTPAddr: busy,
+					envAPIAddr:      porttest.Loopback,
 				}, busy
 			},
 			Want: want,
@@ -149,8 +163,9 @@ func TestBusyPortFailsWithItsAddress(t *testing.T) {
 			Args: func(t *testing.T) (map[string]string, string) {
 				busy := porttest.Listen(t).Addr().String()
 				return map[string]string{
-					envOTLPAddr: porttest.Loopback,
-					envAPIAddr:  busy,
+					envOTLPAddr:     porttest.Loopback,
+					envOTLPHTTPAddr: porttest.Loopback,
+					envAPIAddr:      busy,
 				}, busy
 			},
 			Want: want,

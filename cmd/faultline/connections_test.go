@@ -8,23 +8,69 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
 
+type connectionLimits struct {
+	GRPC int
+	HTTP int
+}
+
+func connectionLimitsOf(cfg ingestConfig) connectionLimits {
+	return connectionLimits{
+		GRPC: cfg.MaxConnections,
+		HTTP: cfg.HTTPMaxConnections,
+	}
+}
+
 func TestEachIngestRoleHasItsConnectionLimit(t *testing.T) {
 	tests := []struct {
 		name string
 		args map[string]string
-		want []int
+		want []connectionLimits
 	}{
 		{
 			name: "the defaults: 64 for the ingester, 4 for all",
 			args: map[string]string{},
-			want: []int{64, 4},
+			want: []connectionLimits{
+				{
+					GRPC: 64,
+					HTTP: 64,
+				},
+				{
+					GRPC: 4,
+					HTTP: 4,
+				},
+			},
 		},
 		{
 			name: "the environment wins over the default of all",
 			args: map[string]string{
 				envOTLPConnections: "16",
 			},
-			want: []int{16, 16},
+			want: []connectionLimits{
+				{
+					GRPC: 16,
+					HTTP: 64,
+				},
+				{
+					GRPC: 16,
+					HTTP: 4,
+				},
+			},
+		},
+		{
+			name: "the HTTP port has a variable of its own",
+			args: map[string]string{
+				envHTTPConnections: "16",
+			},
+			want: []connectionLimits{
+				{
+					GRPC: 64,
+					HTTP: 16,
+				},
+				{
+					GRPC: 4,
+					HTTP: 16,
+				},
+			},
 		},
 	}
 	for _, tt := range tests {
@@ -35,7 +81,7 @@ func TestEachIngestRoleHasItsConnectionLimit(t *testing.T) {
 			if err := errors.Join(ingesterErr, allErr); err != nil {
 				t.Fatalf("load: %v", err)
 			}
-			got := []int{ingester.Ingest.MaxConnections, all.Ingest.MaxConnections}
+			got := []connectionLimits{connectionLimitsOf(ingester.Ingest), connectionLimitsOf(all.Ingest)}
 			difftest.Assert(t, "max connections of the ingester and all", tt.want, got)
 		})
 	}

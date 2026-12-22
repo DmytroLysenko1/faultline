@@ -152,9 +152,10 @@ func assertRefusedWithTheReason(t *testing.T, command string, values map[string]
 func anonymousRoleValues(t *testing.T, url string) map[string]string {
 	t.Helper()
 	return processorEnvironment(t, map[string]string{
-		envNATSURL:  url,
-		envAPIAddr:  porttest.Loopback,
-		envOTLPAddr: porttest.Loopback,
+		envNATSURL:      url,
+		envAPIAddr:      porttest.Loopback,
+		envOTLPAddr:     porttest.Loopback,
+		envOTLPHTTPAddr: porttest.Loopback,
 	})
 }
 

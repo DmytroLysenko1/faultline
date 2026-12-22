@@ -10,8 +10,9 @@ import (
 
 func testIngest() ingestConfig {
 	return ingestConfig{
-		RequestsPerSecond: 2000,
-		MaxConnections:    64,
+		RequestsPerSecond:  2000,
+		MaxConnections:     64,
+		HTTPMaxConnections: 64,
 	}
 }
 
@@ -26,8 +27,9 @@ func TestTheIngestLimitsComeFromTheEnvironment(t *testing.T) {
 			name: "the default",
 			args: map[string]string{},
 			want: ingestConfig{
-				RequestsPerSecond: 2000,
-				MaxConnections:    64,
+				RequestsPerSecond:  2000,
+				MaxConnections:     64,
+				HTTPMaxConnections: 64,
 			},
 		},
 		{
@@ -36,8 +38,9 @@ func TestTheIngestLimitsComeFromTheEnvironment(t *testing.T) {
 				envIngestRequestRate: "300",
 			},
 			want: ingestConfig{
-				RequestsPerSecond: 300,
-				MaxConnections:    64,
+				RequestsPerSecond:  300,
+				MaxConnections:     64,
+				HTTPMaxConnections: 64,
 			},
 		},
 		{
@@ -46,8 +49,20 @@ func TestTheIngestLimitsComeFromTheEnvironment(t *testing.T) {
 				envOTLPConnections: "16",
 			},
 			want: ingestConfig{
-				RequestsPerSecond: 2000,
-				MaxConnections:    16,
+				RequestsPerSecond:  2000,
+				MaxConnections:     16,
+				HTTPMaxConnections: 64,
+			},
+		},
+		{
+			name: "a connection limit of the HTTP port",
+			args: map[string]string{
+				envHTTPConnections: "16",
+			},
+			want: ingestConfig{
+				RequestsPerSecond:  2000,
+				MaxConnections:     64,
+				HTTPMaxConnections: 16,
 			},
 		},
 	}
@@ -94,6 +109,13 @@ func TestAnIngestLimitOutsideItsRangeRefusesToStartNamingItsVariable(t *testing.
 				envOTLPConnections: "1025",
 			},
 			want: "OTLP_GRPC_MAX_CONNECTIONS: 1025 must not be above 1024",
+		},
+		{
+			name: "a connection limit of the HTTP port",
+			args: map[string]string{
+				envHTTPConnections: "1025",
+			},
+			want: "OTLP_HTTP_MAX_CONNECTIONS: 1025 must not be above 1024",
 		},
 	}
 	for _, tt := range tests {

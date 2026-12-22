@@ -26,6 +26,8 @@ var (
 
 type lookupFunc func(name string) (string, bool)
 
+type listenParser func(address string) (netaddr.ListenAddress, error)
+
 type fieldNames map[fielderr.Name]string
 
 func (n fieldNames) rename(name fielderr.Name) fielderr.Name {
@@ -123,12 +125,20 @@ func (r *envReader) rawDuration(name string, fallback time.Duration) time.Durati
 	return parsed
 }
 
-func (r *envReader) address(name, fallback string) netaddr.ListenAddress {
-	raw, set := r.value(name)
+func (r *envReader) requiredAddress(name, fallback string) netaddr.ListenAddress {
+	return r.address(name, fallback, r.value, netaddr.ParseListen)
+}
+
+func (r *envReader) optionalAddress(name, fallback string) netaddr.ListenAddress {
+	return r.address(name, fallback, r.lookup, netaddr.ParseOptionalListen)
+}
+
+func (r *envReader) address(name, fallback string, read lookupFunc, parse listenParser) netaddr.ListenAddress {
+	raw, set := read(name)
 	if !set {
 		raw = fallback
 	}
-	parsed, err := netaddr.ParseListen(raw)
+	parsed, err := parse(raw)
 	return r.validAddress(name, raw, parsed, err)
 }
 

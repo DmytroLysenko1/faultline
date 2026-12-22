@@ -251,6 +251,43 @@ func TestParseListenAllowsOnlyPortZeroMore(t *testing.T) {
 	}
 }
 
+func TestParseOptionalListenLeavesOnlyAnEmptyAddressUnset(t *testing.T) {
+	tests := []struct {
+		name    string
+		address string
+		want    netaddr.ListenAddress
+		wantErr error
+	}{
+		{
+			name: "empty",
+		},
+		{
+			name:    "an address",
+			address: "127.0.0.1:4318",
+			want: netaddr.ListenAddress{
+				Host: "127.0.0.1",
+				Port: "4318",
+			},
+		},
+		{
+			name:    "only whitespace",
+			address: " ",
+			wantErr: netaddr.ErrWhitespace,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := netaddr.ParseOptionalListen(tt.address)
+			if !errors.Is(err, tt.wantErr) {
+				t.Errorf("ParseOptionalListen(%q) = %v, want %v", tt.address, err, tt.wantErr)
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 func TestAListenAddressIsLoopbackOnlyByItsHostLiteral(t *testing.T) {
 	tests := []struct {
 		name string
