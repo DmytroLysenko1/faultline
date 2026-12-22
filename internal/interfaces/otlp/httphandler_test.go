@@ -576,8 +576,17 @@ func TestHTTPRefusesABombHiddenInAGroupBeforeDecoding(t *testing.T) {
 	before := heaptest.Allocated()
 	handlerOf(fixture).ServeHTTP(recorder, request)
 	allocated := heaptest.Allocated() - before
-	if recorder.Code != 400 {
-		t.Errorf("status = %d, want 400", recorder.Code)
+	if recorder.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, want %d", recorder.Code, http.StatusBadRequest)
+	}
+	wantEvents := []map[string]any{
+		{
+			"reason": "malformed",
+		},
+	}
+	gotEvents := logtest.Picked(fixture.logs.All(t, "otlp.export.decode_rejected"), "reason")
+	if diff := cmp.Diff(wantEvents, gotEvents); diff != "" {
+		t.Errorf("decode_rejected events (-want +got):\n%s", diff)
 	}
 	if len(received.wires) != 0 {
 		t.Errorf("acceptor received %d requests, want none", len(received.wires))

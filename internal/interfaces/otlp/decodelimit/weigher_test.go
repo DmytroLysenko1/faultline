@@ -96,7 +96,7 @@ func messageLevels() map[string]path {
 	}
 }
 
-func TestGroupsAreMalformedAtEveryNestingLevel(t *testing.T) {
+func TestGroupsAreMalformedFromTheRequestDownToAnArrayValue(t *testing.T) {
 	groups := map[string][]byte{
 		"empty group under an unknown number": otlptest.WireGroup(deprecatedField+1, nil),
 		"empty group under a known number":    otlptest.WireGroup(1, nil),
