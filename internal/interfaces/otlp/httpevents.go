@@ -72,4 +72,8 @@ func (h *httpEvents) refuse(ctx context.Context, kind httpRefusalKind, id creden
 	)...)
 }
 
+func (h *httpEvents) bodyInterrupted(ctx context.Context, _ credential.ID, err error) {
+	h.events.interrupted(ctx, err)
+}
+
 func (*httpEvents) alreadyLogged(context.Context, credential.ID, error) {}

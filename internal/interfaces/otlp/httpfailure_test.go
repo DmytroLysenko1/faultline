@@ -1,6 +1,7 @@
 package otlp
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +16,9 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/decodelimit"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
 type refusalAnswer struct {
@@ -111,6 +115,46 @@ func TestHTTPRefusalsAnswerWithTheirRule(t *testing.T) {
 				Code:   codes.InvalidArgument,
 			},
 		},
+		{
+			name: "bad gzip",
+			args: errBadGzip,
+			want: refusalAnswer{
+				Status: http.StatusBadRequest,
+				Code:   codes.InvalidArgument,
+			},
+		},
+		{
+			name: "body interrupted",
+			args: errBodyInterrupted,
+			want: refusalAnswer{
+				Status: http.StatusBadRequest,
+				Code:   codes.InvalidArgument,
+			},
+		},
+		{
+			name: "decoded request too heavy",
+			args: decodelimit.ErrTooHeavy,
+			want: refusalAnswer{
+				Status: http.StatusBadRequest,
+				Code:   codes.InvalidArgument,
+			},
+		},
+		{
+			name: "decoded request too deep",
+			args: decodelimit.ErrTooDeep,
+			want: refusalAnswer{
+				Status: http.StatusBadRequest,
+				Code:   codes.InvalidArgument,
+			},
+		},
+		{
+			name: "malformed request",
+			args: decodelimit.ErrMalformed,
+			want: refusalAnswer{
+				Status: http.StatusBadRequest,
+				Code:   codes.InvalidArgument,
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -135,6 +179,34 @@ func TestHTTPFailuresWithoutAnHTTPRuleAreNotMatched(t *testing.T) {
 	}
 }
 
+func TestHTTPTooManyRequestsDrainsTheBody(t *testing.T) {
+	sent := &countingReader{
+		reader: bytes.NewReader(make([]byte, discardedBodyBytes)),
+	}
+	exchange, recorder := refusedExchange(t, sent)
+	body := bodyOf(bodySource{
+		writer:   recorder,
+		request:  exchange.request,
+		encoding: identityEncoding,
+		events:   exchange.events,
+		abort:    func() {},
+	})
+	exchange.respondRefused(t.Context(), statusFailure(shareStatus()), body.discard)
+	want := refusalAnswer{
+		Status:        http.StatusTooManyRequests,
+		Code:          codes.ResourceExhausted,
+		ContentType:   "application/x-protobuf",
+		ContentLength: lengthOf(t, recorder),
+		RetryAfter:    "1",
+	}
+	if diff := cmp.Diff(want, refusalAnswerOf(t, recorder)); diff != "" {
+		t.Errorf("answer mismatch (-want +got):\n%s", diff)
+	}
+	if read := sent.read.Load(); read != discardedBodyBytes {
+		t.Errorf("drained %d body bytes, want %d", read, discardedBodyBytes)
+	}
+}
+
 func TestHTTPRefusalsBesides429LeaveTheBodyUnread(t *testing.T) {
 	discarded := false
 	exchange, _ := refusedExchange(t, http.NoBody)
@@ -146,6 +218,47 @@ func TestHTTPRefusalsBesides429LeaveTheBodyUnread(t *testing.T) {
 	if discarded {
 		t.Errorf("a 415 drained the body, want only 429 to drain it")
 	}
+}
+
+type stalledBody struct {
+	released chan struct{}
+}
+
+func (s stalledBody) Read([]byte) (int, error) {
+	<-s.released
+	return 0, errClientGone
+}
+
+func TestHTTPTooManyRequestsStopsDrainingAStalledBody(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := &logtest.Buffer{}
+		stalled := stalledBody{
+			released: make(chan struct{}),
+		}
+		recorder := httptest.NewRecorder()
+		exchange := httpExchange{
+			writer:  recorder,
+			request: httptest.NewRequestWithContext(t.Context(), http.MethodPost, tracesURL, stalled),
+			events:  newEvents(DefaultOptions(logtest.Logger(logs), testOptions().Clock)),
+		}
+		body := bodyOf(bodySource{
+			writer:   recorder,
+			request:  exchange.request,
+			encoding: identityEncoding,
+			events:   exchange.events,
+			abort: func() {
+				close(stalled.released)
+			},
+		})
+		started := time.Now()
+		exchange.respondRefused(t.Context(), statusFailure(shareStatus()), body.discard)
+		if waited := time.Since(started); waited != SlotHoldLimit {
+			t.Errorf("drained for %v, want the hold limit %v", waited, SlotHoldLimit)
+		}
+		if recorder.Code != http.StatusTooManyRequests {
+			t.Errorf("status %d, want 429", recorder.Code)
+		}
+	})
 }
 
 type stalledWriter struct {

@@ -8,6 +8,8 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/decodelimit"
 )
 
 const (
@@ -15,6 +17,7 @@ const (
 	methodNotAllowedMessage     = "only " + http.MethodPost + " is allowed"
 	unsupportedMediaTypeMessage = "only " + string(protobufMediaType) + " is accepted"
 	unsupportedEncodingMessage  = "only " + servedEncodings + " content encodings are accepted"
+	undecodableMessage          = "request body is not a valid export request"
 	noOverride                  = 0
 )
 
@@ -67,7 +70,7 @@ func statusFailure(s *status.Status) httpFailure {
 }
 
 func httpRules() []httpRule {
-	return slices.Concat(routeRules(), negotiationRules())
+	return slices.Concat(routeRules(), negotiationRules(), bodyRules())
 }
 
 func routeRules() []httpRule {
@@ -108,6 +111,36 @@ func negotiationRules() []httpRule {
 			status:   status.New(codes.InvalidArgument, errBodyTooLarge.Error()),
 			override: http.StatusRequestEntityTooLarge,
 			report:   refusedAs(refusedBodyTooLarge),
+		},
+	}
+}
+
+func bodyRules() []httpRule {
+	return []httpRule{
+		{
+			target: errBadGzip,
+			status: status.New(codes.InvalidArgument, errBadGzip.Error()),
+			report: refusedAs(refusedBadGzip),
+		},
+		{
+			target: errBodyInterrupted,
+			status: status.New(codes.InvalidArgument, errBodyInterrupted.Error()),
+			report: (*httpEvents).bodyInterrupted,
+		},
+		{
+			target: decodelimit.ErrTooHeavy,
+			status: status.New(codes.InvalidArgument, undecodableMessage),
+			report: (*httpEvents).alreadyLogged,
+		},
+		{
+			target: decodelimit.ErrTooDeep,
+			status: status.New(codes.InvalidArgument, undecodableMessage),
+			report: (*httpEvents).alreadyLogged,
+		},
+		{
+			target: decodelimit.ErrMalformed,
+			status: status.New(codes.InvalidArgument, undecodableMessage),
+			report: (*httpEvents).alreadyLogged,
 		},
 	}
 }

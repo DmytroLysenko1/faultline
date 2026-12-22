@@ -54,10 +54,10 @@ func (c *Codec) Unmarshal(data mem.BufferSlice, value any) error {
 	}
 	buffer := data.MaterializeToBuffer(mem.DefaultBufferPool())
 	defer buffer.Free()
-	return c.decode(buffer.ReadOnlyData(), target)
+	return c.Decode(buffer.ReadOnlyData(), target)
 }
 
-func (c *Codec) decode(wire []byte, target protoUnmarshaler) error {
+func (c *Codec) Decode(wire []byte, target protoUnmarshaler) error {
 	weight, err := c.weigher.Weigh(wire)
 	if err == nil {
 		err = unmarshal(wire, target)
