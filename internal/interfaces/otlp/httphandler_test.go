@@ -335,6 +335,97 @@ func TestHTTPNeverLogsTheBearer(t *testing.T) {
 	}
 }
 
+type panickingWriter struct{}
+
+func (panickingWriter) Header() http.Header {
+	panic(panicSecret)
+}
+
+func (panickingWriter) WriteHeader(int) {}
+
+func (panickingWriter) Write(body []byte) (int, error) {
+	return len(body), nil
+}
+
+func (panickingWriter) EnableFullDuplex() error {
+	return nil
+}
+
+type failingWriter struct {
+	header http.Header
+}
+
+func (f failingWriter) Header() http.Header {
+	return f.header
+}
+
+func (f failingWriter) WriteHeader(int) {}
+
+func (f failingWriter) Write([]byte) (int, error) {
+	return 0, errClientGone
+}
+
+func (failingWriter) EnableFullDuplex() error {
+	return nil
+}
+
+type handlerPanic struct {
+	Recovered string
+	Panics    uint64
+	Records   []map[string]any
+	Secret    bool
+}
+
+func TestAPanicOutsideRunIsLoggedByTypeOnly(t *testing.T) {
+	tests := []struct {
+		name   string
+		writer http.ResponseWriter
+		want   handlerPanic
+	}{
+		{
+			name:   "a panic while answering",
+			writer: panickingWriter{},
+			want: handlerPanic{
+				Recovered: http.ErrAbortHandler.Error(),
+				Panics:    1,
+				Records: []map[string]any{
+					{
+						"kind": handlerPanicKind,
+						"type": stringPanicType,
+					},
+				},
+			},
+		},
+		{
+			name: "an abort from a failed write",
+			writer: failingWriter{
+				header: http.Header{},
+			},
+			want: handlerPanic{
+				Recovered: http.ErrAbortHandler.Error(),
+				Records:   []map[string]any{},
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newRunFixture(t, acceptFunc(accepting))
+			request := tracesRequestOf(t, validExport(), bytes.NewReader(encodedSpans(t)))
+			guarded := guardConnection(handlerOf(fixture), fixture.export.events)
+			recovered := serveRecovering(guarded, test.writer, request)
+			got := handlerPanic{
+				Recovered: recoveredText(recovered),
+				Panics:    fixture.export.events.panicCount.Load(),
+				Records:   logtest.Picked(fixture.logs.All(t, panicEvent), "kind", "type"),
+				Secret:    strings.Contains(fixture.logs.String(), panicSecret),
+			}
+			if diff := cmp.Diff(test.want, got); diff != "" {
+				t.Errorf("handler panic (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 type slotWatchingWriter struct {
 	header http.Header
 	inUse  func() int

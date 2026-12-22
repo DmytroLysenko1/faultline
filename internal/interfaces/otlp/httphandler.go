@@ -197,9 +197,19 @@ func (x httpExchange) stopWriting(ctx context.Context, controller *http.Response
 }
 
 func (x httpExchange) stopReading(ctx context.Context, controller *http.ResponseController) {
+	if budget, found := budgetOf(ctx); found {
+		budget.cut.Store(true)
+	}
 	if err := controller.SetReadDeadline(pastDeadline()); err != nil {
 		x.events.interrupted(ctx, fmt.Errorf("stop reading: %w", err))
 	}
+}
+
+func (x httpExchange) countPanic(ctx context.Context, recovered any) {
+	if isAbort(recovered) {
+		return
+	}
+	x.events.handlerPanicked(ctx, recovered)
 }
 
 func isAbort(recovered any) bool {
