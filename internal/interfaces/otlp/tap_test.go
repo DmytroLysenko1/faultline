@@ -48,10 +48,6 @@ const (
 
 var errDirectoryBroken = errors.New(authSecret)
 
-func tokenWith(id string) string {
-	return credential.Prefix + id + otlptest.Token[len(credential.Prefix)+credential.IDLength:]
-}
-
 func rejection(reason ingestauth.Reason, id string) error {
 	return ingestauth.RejectionError{
 		Reason:  reason,
@@ -60,13 +56,13 @@ func rejection(reason ingestauth.Reason, id string) error {
 }
 
 var tokenOutcomes = map[string]error{
-	tokenWith(unparsableTokenID): rejection(ingestauth.ReasonMalformed, ""),
-	tokenWith(unknownTokenID):    rejection(ingestauth.ReasonUnknown, unknownTokenID),
-	tokenWith(mismatchedTokenID): rejection(ingestauth.ReasonMismatch, mismatchedTokenID),
-	tokenWith(foreignTokenID):    rejection(ingestauth.ReasonTenant, foreignTokenID),
-	tokenWith(staleTokenID):      fmt.Errorf("snapshot: %w", ingestauth.ErrDirectoryStale),
-	tokenWith(brokenTokenID):     errDirectoryBroken,
-	tokenWith(bareTokenID):       ingestauth.ErrUnauthenticated,
+	otlptest.TokenOf(unparsableTokenID): rejection(ingestauth.ReasonMalformed, ""),
+	otlptest.TokenOf(unknownTokenID):    rejection(ingestauth.ReasonUnknown, unknownTokenID),
+	otlptest.TokenOf(mismatchedTokenID): rejection(ingestauth.ReasonMismatch, mismatchedTokenID),
+	otlptest.TokenOf(foreignTokenID):    rejection(ingestauth.ReasonTenant, foreignTokenID),
+	otlptest.TokenOf(staleTokenID):      fmt.Errorf("snapshot: %w", ingestauth.ErrDirectoryStale),
+	otlptest.TokenOf(brokenTokenID):     errDirectoryBroken,
+	otlptest.TokenOf(bareTokenID):       ingestauth.ErrUnauthenticated,
 }
 
 func byToken(ctx context.Context, token string) (ingestauth.Principal, error) {
@@ -76,7 +72,7 @@ func byToken(ctx context.Context, token string) (ingestauth.Principal, error) {
 	return otlptest.AdmitToken(ctx, token)
 }
 
-func startByToken(t *testing.T, acceptor acceptorFunc) harness {
+func startByToken(t *testing.T, acceptor otlptest.AcceptorFunc) harness {
 	t.Helper()
 	return startGuarded(t, acceptor, byToken)
 }
@@ -92,7 +88,7 @@ func carrying(values ...string) sent {
 }
 
 func bearing(id string) sent {
-	return carrying(bearerPrefix + tokenWith(id))
+	return carrying(bearerPrefix + otlptest.TokenOf(id))
 }
 
 func (s sent) context(ctx context.Context) context.Context {
@@ -413,7 +409,7 @@ func TestAnAdmittedTokenReachesTheAcceptor(t *testing.T) {
 	acceptor := &countingAcceptor{}
 	h := startGuarded(t, acceptor.accept, otlptest.Admitting())
 	carrying(bearerPrefix+otlptest.Token).export(t, h)
-	carrying(bearerPrefix+tokenWith(unknownTokenID)).export(t, h)
+	carrying(bearerPrefix+otlptest.TokenOf(unknownTokenID)).export(t, h)
 	if got := acceptor.calls.Load(); got != 1 {
 		t.Errorf("acceptor called %d times, want once for the admitted token", got)
 	}

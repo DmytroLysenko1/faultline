@@ -201,7 +201,7 @@ func (p *slotProbe) seen() []int {
 
 type releaseCase struct {
 	name     string
-	acceptor func(probe *slotProbe) acceptorFunc
+	acceptor func(probe *slotProbe) otlptest.AcceptorFunc
 	call     func(t *testing.T, h harness, probe *slotProbe) codes.Code
 	want     releaseOutcome
 }
@@ -213,8 +213,8 @@ type releaseOutcome struct {
 	Admitted     uint64
 }
 
-func recordingThen(answer func(ctx context.Context) (ingest.AcceptResult, error)) func(probe *slotProbe) acceptorFunc {
-	return func(probe *slotProbe) acceptorFunc {
+func recordingThen(answer func(ctx context.Context) (ingest.AcceptResult, error)) func(probe *slotProbe) otlptest.AcceptorFunc {
+	return func(probe *slotProbe) otlptest.AcceptorFunc {
 		return func(ctx context.Context, _ ingest.AcceptCommand) (ingest.AcceptResult, error) {
 			probe.record()
 			return answer(ctx)
@@ -222,7 +222,7 @@ func recordingThen(answer func(ctx context.Context) (ingest.AcceptResult, error)
 	}
 }
 
-func enteringThenWaiting(probe *slotProbe) acceptorFunc {
+func enteringThenWaiting(probe *slotProbe) otlptest.AcceptorFunc {
 	return func(ctx context.Context, _ ingest.AcceptCommand) (ingest.AcceptResult, error) {
 		probe.record()
 		close(probe.entered)
@@ -483,8 +483,8 @@ func TestTheMarkCarriesTheIDOfTheGrant(t *testing.T) {
 		maxConnections: 3,
 		acceptor:       returning(ingest.AcceptResult{}, nil),
 		authenticator: func(ctx context.Context, token string) (ingestauth.Principal, error) {
-			if token == tokenWith(staleTokenID) {
-				return asItsID(ctx, token)
+			if token == otlptest.TokenOf(staleTokenID) {
+				return otlptest.AdmitAsItsID(ctx, token)
 			}
 			return ingestauth.Principal{
 				TokenID: grantedTokenID,

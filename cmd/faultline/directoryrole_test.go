@@ -14,7 +14,6 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
-	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensunit"
@@ -108,7 +107,7 @@ func TestOnlyAGrantedTokenIsAcceptedByTheIngester(t *testing.T) {
 	logs := &logtest.Buffer{}
 	setup := ingesterOn(t, cluster.URLs())
 	setup.Journal.Tenant = tenanttest.Tenant
-	grantToken(t, tokenWith(defaultTenantTokenID), defaultTenant, cluster.URLs()...)
+	grantToken(t, otlptest.TokenOf(defaultTenantTokenID), defaultTenant, cluster.URLs()...)
 	notify, done, life := serveIngester(t, setup, logs)
 	waittest.Eventually(t, "serving", life.Served)
 	otlpAddress := otlpAddressOf(t, logs)
@@ -116,8 +115,8 @@ func TestOnlyAGrantedTokenIsAcceptedByTheIngester(t *testing.T) {
 	got := []codes.Code{
 		exportOnce(t, otlpAddress, otlptest.WithTestToken()),
 		exportOnce(t, otlpAddress),
-		exportOnce(t, otlpAddress, otlptest.WithToken(tokenWith(strangerTokenID))),
-		exportOnce(t, otlpAddress, otlptest.WithToken(tokenWith(defaultTenantTokenID))),
+		exportOnce(t, otlpAddress, otlptest.WithToken(otlptest.TokenOf(strangerTokenID))),
+		exportOnce(t, otlpAddress, otlptest.WithToken(otlptest.TokenOf(defaultTenantTokenID))),
 	}
 
 	notify.Send()
@@ -149,10 +148,6 @@ func TestOnlyAGrantedTokenIsAcceptedByTheIngester(t *testing.T) {
 		rejected["tenant"],
 		grants["grants"],
 	})
-}
-
-func tokenWith(id string) string {
-	return credential.Prefix + id + otlptest.Token[len(credential.Prefix)+len(id):]
 }
 
 func exportOnce(t *testing.T, address string, options ...grpc.DialOption) codes.Code {

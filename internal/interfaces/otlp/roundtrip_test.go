@@ -132,7 +132,7 @@ func honestBody(t *testing.T) []byte {
 	return wire
 }
 
-func startDelayed(t *testing.T, acceptor acceptorFunc, delay time.Duration) *grpc.ClientConn {
+func startDelayed(t *testing.T, acceptor otlptest.AcceptorFunc, delay time.Duration) *grpc.ClientConn {
 	t.Helper()
 	inner := porttest.Listen(t)
 	var pumps sync.WaitGroup

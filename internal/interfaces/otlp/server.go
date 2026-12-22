@@ -28,15 +28,21 @@ type Guards struct {
 	GRPC        *connlimit.Listener
 }
 
+func (g Guards) validate() error {
+	switch {
+	case g.Tap == nil:
+		return errNoTap
+	case g.Admission == nil:
+		return errNoAdmission
+	case g.GRPC == nil:
+		return errNoGRPCListener
+	}
+	return nil
+}
+
 func NewServer(acceptor spanAcceptor, guards Guards, options Options) *grpc.Server {
-	if guards.Tap == nil {
-		panic(errNoTap)
-	}
-	if guards.Admission == nil {
-		panic(errNoAdmission)
-	}
-	if guards.GRPC == nil {
-		panic(errNoGRPCListener)
+	if err := guards.validate(); err != nil {
+		panic(err)
 	}
 	if err := options.validate(); err != nil {
 		panic(err)
@@ -46,15 +52,18 @@ func NewServer(acceptor spanAcceptor, guards Guards, options Options) *grpc.Serv
 	receiver := &traceReceiver{
 		acceptor: acceptor,
 	}
-	server.RegisterService(traceServiceDesc(guardedExport{
-		gate: guards.Tap,
-		admission: &admission.Gate{
-			Admission: guards.Admission,
-			Marks:     guards.GRPC,
+	server.RegisterService(traceServiceDesc(grpcExport{
+		export: guardedExport{
+			gate: guards.Tap,
+			admission: &admission.Gate{
+				Admission: guards.Admission,
+				Marks:     guards.GRPC,
+			},
+			receiver:  receiver,
+			events:    shared,
+			holdLimit: options.SlotHoldLimit,
 		},
-		receiver:  receiver,
-		events:    shared,
-		holdLimit: options.SlotHoldLimit,
+		connections: guards.GRPC,
 	}), receiver)
 	return server
 }

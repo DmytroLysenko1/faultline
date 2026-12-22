@@ -14,6 +14,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
 )
 
 const (
@@ -34,7 +35,12 @@ type guardedExport struct {
 	holdLimit time.Duration
 }
 
-func traceServiceDesc(export guardedExport) *grpc.ServiceDesc {
+type grpcExport struct {
+	export      guardedExport
+	connections *connlimit.Listener
+}
+
+func traceServiceDesc(export grpcExport) *grpc.ServiceDesc {
 	return &grpc.ServiceDesc{
 		ServiceName: traceServiceName,
 		HandlerType: (*exportAcceptor)(nil),
@@ -48,27 +54,30 @@ func traceServiceDesc(export guardedExport) *grpc.ServiceDesc {
 	}
 }
 
-func (g guardedExport) handle(
+func (e grpcExport) handle(
 	_ any,
 	ctx context.Context,
 	decode func(any) error,
 	_ grpc.UnaryServerInterceptor,
 ) (response any, err error) {
-	defer g.catchPanic(ctx, &err)
-	return g.serve(ctx, decode)
+	defer e.export.catchPanic(ctx, &err)
+	return e.serve(ctx, decode)
 }
 
-func (g guardedExport) serve(ctx context.Context, decode func(any) error) (any, error) {
-	held, err := g.gate.enforce(ctx)
+func (e grpcExport) serve(ctx context.Context, decode func(any) error) (any, error) {
+	held, err := e.export.gate.enforce(ctx)
 	defer held.stop()
 	if err != nil {
 		return nil, err
 	}
-	result, err := g.run(ctx, held, remoteOf(ctx), grpcBody(held, decode))
+	remote := remoteOf(ctx)
+	visit := e.connections.Serving(remote)
+	defer visit.Served()
+	result, err := e.export.run(ctx, held, remote, grpcBody(held, decode))
 	if err != nil {
-		return nil, g.fail(ctx, held.principal, err)
+		return nil, e.export.fail(ctx, held.principal, err)
 	}
-	g.events.accepted(ctx, result)
+	e.export.events.accepted(ctx, result)
 	return responseOf(result), nil
 }
 

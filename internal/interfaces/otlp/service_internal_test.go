@@ -34,12 +34,14 @@ func TestAZeroVerdictDoesNotPanic(t *testing.T) {
 		RequestsPerSecond: unlimitedRate,
 	})
 	receiver := &countingAcceptor{}
-	export := guardedExport{
-		gate:      NewTap(otlptest.Admitting(), settings),
-		admission: gate,
-		receiver:  receiver,
-		events:    newEvents(settings),
-		holdLimit: settings.SlotHoldLimit,
+	export := grpcExport{
+		export: guardedExport{
+			gate:      NewTap(otlptest.Admitting(), settings),
+			admission: gate,
+			receiver:  receiver,
+			events:    newEvents(settings),
+			holdLimit: settings.SlotHoldLimit,
+		},
 	}
 	decoded := 0
 	_, err := export.handle(nil, t.Context(), func(any) error {
@@ -81,12 +83,14 @@ func TestABodyDecodedAfterTheHoldLimitIsRefused(t *testing.T) {
 		gate := otlptest.Gate(t, AdmissionLimits(unlimitedRate))
 		tap := NewTap(otlptest.Admitting(), settings)
 		receiver := &countingAcceptor{}
-		export := guardedExport{
-			gate:      tap,
-			admission: gate,
-			receiver:  receiver,
-			events:    newEvents(settings),
-			holdLimit: settings.SlotHoldLimit,
+		export := grpcExport{
+			export: guardedExport{
+				gate:      tap,
+				admission: gate,
+				receiver:  receiver,
+				events:    newEvents(settings),
+				holdLimit: settings.SlotHoldLimit,
+			},
 		}
 		ctx := tap.decide(t.Context(), metadata.Pairs(authorizationHeader, "Bearer "+otlptest.Token))
 		_, err := export.handle(nil, ctx, func(any) error {

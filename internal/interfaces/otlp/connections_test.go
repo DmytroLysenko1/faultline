@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
@@ -22,10 +22,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
-	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
-	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
@@ -38,7 +37,6 @@ const (
 	tokenOfB          = "bbbbbbbbbbbb"
 	refusedDials      = 10
 	closedWithin      = 2 * time.Second
-	enteredWithin     = 5 * time.Second
 	legitimateWithin  = time.Second
 	silentConnections = 64
 	openPoll          = time.Millisecond
@@ -53,7 +51,7 @@ type connClock interface {
 type limitedSetup struct {
 	maxConnections    int
 	requestsPerSecond int
-	acceptor          acceptorFunc
+	acceptor          otlptest.AcceptorFunc
 	authenticator     otlptest.AuthenticatorFunc
 	keepalive         *otlp.Keepalive
 	clock             connClock
@@ -65,18 +63,6 @@ type limitedServer struct {
 	gate     *admission.Gate
 }
 
-func asItsID(_ context.Context, token string) (ingestauth.Principal, error) {
-	parsed, err := credential.Parse(token)
-	if err != nil {
-		return ingestauth.Principal{}, ingestauth.RejectionError{
-			Reason: ingestauth.ReasonMalformed,
-		}
-	}
-	return ingestauth.Principal{
-		TokenID: parsed.ID,
-	}, nil
-}
-
 func startLimited(t *testing.T, chosen limitedSetup) limitedServer {
 	t.Helper()
 	inner := porttest.Listen(t)
@@ -86,7 +72,7 @@ func startLimited(t *testing.T, chosen limitedSetup) limitedServer {
 	}
 	authenticator := chosen.authenticator
 	if authenticator == nil {
-		authenticator = asItsID
+		authenticator = otlptest.AdmitAsItsID
 	}
 	requestsPerSecond := chosen.requestsPerSecond
 	if requestsPerSecond == 0 {
@@ -108,7 +94,7 @@ func startLimited(t *testing.T, chosen limitedSetup) limitedServer {
 
 func clientOf(t *testing.T, address, id string) *grpc.ClientConn {
 	t.Helper()
-	return clientWith(t, address, otlptest.WithToken(tokenWith(id)))
+	return clientWith(t, address, otlptest.WithToken(otlptest.TokenOf(id)))
 }
 
 func clientWith(t *testing.T, address string, dialOptions ...grpc.DialOption) *grpc.ClientConn {
@@ -216,62 +202,97 @@ func TestAcceptNeverReturnsAnErrorForARefusal(t *testing.T) {
 	}
 }
 
-type parkedAcceptor struct {
-	entered chan struct{}
-	once    sync.Once
-}
-
-func (p *parkedAcceptor) accept(ctx context.Context, _ ingest.AcceptCommand) (ingest.AcceptResult, error) {
-	p.once.Do(func() {
-		close(p.entered)
+func newcomerOn(t *testing.T, listener *bufconn.Listener) {
+	t.Helper()
+	conn, err := listener.DialContext(t.Context())
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := conn.Close(); err != nil {
+			t.Errorf("close: %v", err)
+		}
 	})
-	<-ctx.Done()
-	return ingest.AcceptResult{}, ctx.Err()
 }
 
-func TestAnEvictedConnectionReleasesItsSlot(t *testing.T) {
+type stalledBody struct {
+	InUse int
+	Slow  uint64
+	Conns connlimit.Stats
+}
+
+func stalledBodyOn(gate *admission.Gate, listener *connlimit.Listener) stalledBody {
+	synctest.Wait()
+	slots := gate.Admission.Stats()
+	return stalledBody{
+		InUse: slots.InUse,
+		Slow:  slots.TooSlow,
+		Conns: listener.Stats(),
+	}
+}
+
+func TestAStalledBodyHoldsItsConnectionOnlyUntilItsSlotIsFreed(t *testing.T) {
 	type want struct {
-		InUseInside   int
-		Code          codes.Code
-		InUseAfter    int
-		EvictedLapsed uint64
+		WhileStalled stalledBody
+		Answer       string
+		AfterAnswer  stalledBody
+		PastWindow   stalledBody
 	}
-	clock := clocktest.NewManual(time.Time{})
-	parked := &parkedAcceptor{
-		entered: make(chan struct{}),
-	}
-	server := startLimited(t, limitedSetup{
-		maxConnections: 1,
-		acceptor:       parked.accept,
-		clock:          clock,
+	synctest.Test(t, func(t *testing.T) {
+		settings := options(&logtest.Buffer{}, clocktest.NewManual(time.Unix(0, 0)))
+		inner := bufconn.Listen(bufferBytes)
+		listener := otlptest.Limited(t, inner, otlp.ConnectionLimits(1), clock.System{})
+		gate := frozenGate(t, otlp.MaxRequestsPerSecond)
+		serveGuarded(t, returning(ingest.AcceptResult{}, nil), otlp.Guards{
+			Tap:       otlp.NewTap(otlptest.Admitting(), settings),
+			Admission: gate.Admission,
+			GRPC:      listener,
+		}, settings)
+		stalled := dialStalling(t, inner)
+		stalled.open(t, firstStreamID, stalledBodyBytes, []byte{0})
+		synctest.Sleep(otlp.ActiveTokenWindow)
+		newcomerOn(t, inner)
+		got := want{
+			WhileStalled: stalledBodyOn(gate, listener),
+		}
+		synctest.Sleep(otlp.SlotHoldLimit - otlp.ActiveTokenWindow)
+		got.Answer = stalled.await(t, firstStreamID).status
+		got.AfterAnswer = stalledBodyOn(gate, listener)
+		synctest.Sleep(otlp.ActiveTokenWindow)
+		newcomerOn(t, inner)
+		got.PastWindow = stalledBodyOn(gate, listener)
+		wanted := want{
+			WhileStalled: stalledBody{
+				InUse: 1,
+				Conns: connlimit.Stats{
+					Open:     1,
+					Accepted: 1,
+					Refused:  1,
+				},
+			},
+			Answer: statusCancelled,
+			AfterAnswer: stalledBody{
+				Slow: 1,
+				Conns: connlimit.Stats{
+					Open:     1,
+					Accepted: 1,
+					Refused:  1,
+				},
+			},
+			PastWindow: stalledBody{
+				Slow: 1,
+				Conns: connlimit.Stats{
+					Open:          1,
+					Accepted:      2,
+					EvictedLapsed: 1,
+					Refused:       1,
+				},
+			},
+		}
+		if diff := cmp.Diff(wanted, got); diff != "" {
+			t.Errorf("a stalled body on a full port (-want +got):\n%s", diff)
+		}
 	})
-	evicted := clientOf(t, server.address, tokenOfA)
-	codeOf := make(chan codes.Code, 1)
-	go func() {
-		codeOf <- status.Code(exportWithinOn(t.Context(), evicted, connectDeadline))
-	}()
-	select {
-	case <-parked.entered:
-	case <-time.After(enteredWithin):
-		t.Fatal("the request never reached AcceptBatch")
-	}
-	inside := server.gate.Admission.Stats().InUse
-	clock.Advance(otlp.MarkLifetime)
-	dialTCP(t, server.address)
-	got := want{
-		InUseInside:   inside,
-		Code:          <-codeOf,
-		InUseAfter:    settledStats(t, server.gate).InUse,
-		EvictedLapsed: server.listener.Stats().EvictedLapsed,
-	}
-	wanted := want{
-		InUseInside:   1,
-		Code:          codes.Unavailable,
-		EvictedLapsed: 1,
-	}
-	if diff := cmp.Diff(wanted, got); diff != "" {
-		t.Errorf("mismatch (-want +got):\n%s", diff)
-	}
 }
 
 func TestTheTransportClosingAnEvictedConnectionDoesNotDeadlockTheListener(t *testing.T) {
@@ -288,7 +309,7 @@ func TestTheTransportClosingAnEvictedConnectionDoesNotDeadlockTheListener(t *tes
 	if err := exportWithinOn(t.Context(), clientOf(t, server.address, tokenOfA), connectDeadline); err != nil {
 		t.Fatalf("the first client: %v", err)
 	}
-	clock.Advance(otlp.MarkLifetime)
+	clock.Advance(otlp.ActiveTokenWindow)
 	newcomer := clientOf(t, server.address, tokenOfB)
 	code := status.Code(exportWithinOn(t.Context(), newcomer, legitimateWithin))
 	if code == codes.OK {
@@ -374,10 +395,10 @@ func TestOneTokenCannotHoldAllConnections(t *testing.T) {
 	}
 }
 
-func TestTheConnectionLimitsMarkForAMinuteAndLogRefusalsEveryTenSeconds(t *testing.T) {
+func TestTheConnectionLimitsUseTheActiveWindowAndLogRefusalsEveryTenSeconds(t *testing.T) {
 	want := connlimit.Limits{
 		MaxConnections:     4,
-		MarkLifetime:       time.Minute,
+		ActiveWindow:       10 * time.Second,
 		RefusalLogInterval: 10 * time.Second,
 	}
 	if diff := cmp.Diff(want, otlp.ConnectionLimits(4)); diff != "" {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
 
 const (
@@ -26,7 +27,7 @@ func withTraceparent(ctx context.Context, header string) context.Context {
 	return metadata.AppendToOutgoingContext(ctx, "traceparent", header)
 }
 
-func rejecting(count int) acceptorFunc {
+func rejecting(count int) otlptest.AcceptorFunc {
 	return returning(ingest.AcceptResult{
 		Rejected: count,
 		Reasons: []string{

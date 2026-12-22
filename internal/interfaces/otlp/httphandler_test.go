@@ -411,7 +411,7 @@ func TestAPanicOutsideRunIsLoggedByTypeOnly(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := newRunFixture(t, acceptFunc(accepting))
 			request := tracesRequestOf(t, validExport(), bytes.NewReader(encodedSpans(t)))
-			guarded := guardConnection(handlerOf(fixture), fixture.export.events)
+			guarded := guardConnection(handlerOf(fixture), fixture.export.events, fixture.connections)
 			recovered := serveRecovering(guarded, test.writer, request)
 			got := handlerPanic{
 				Recovered: recoveredText(recovered),

@@ -43,7 +43,6 @@ const (
 
 	DefaultMaxConnections         = 64
 	MaxMaxConnections             = 1024
-	MarkLifetime                  = MaxConnectionIdle
 	ConnectionHeapBytes           = 80 << 10
 	RefusalHeapBaseBytes          = 12 << 20
 	RefusalHeapPerConnectionBytes = 2 << 20
@@ -114,7 +113,7 @@ func WorstHeapBytes() int64 {
 func ConnectionLimits(maxConnections int) connlimit.Limits {
 	return connlimit.Limits{
 		MaxConnections:     maxConnections,
-		MarkLifetime:       MarkLifetime,
+		ActiveWindow:       ActiveTokenWindow,
 		RefusalLogInterval: LogInterval,
 	}
 }

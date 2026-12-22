@@ -130,12 +130,16 @@ func readRequestOutcome(t *testing.T, request *http.Request, encoding contentEnc
 	}
 }
 
-func encodedSpans(t *testing.T) []byte {
-	t.Helper()
+func oneSpan() ptrace.Traces {
 	traces := ptrace.NewTraces()
 	spans := traces.ResourceSpans().AppendEmpty().ScopeSpans().AppendEmpty().Spans()
 	otlptest.AppendNumberedSpan(spans, 0)
-	return otlptest.Encode(t, traces)
+	return traces
+}
+
+func encodedSpans(t *testing.T) []byte {
+	t.Helper()
+	return otlptest.Encode(t, oneSpan())
 }
 
 func gzipped(t *testing.T, parts ...[]byte) []byte {

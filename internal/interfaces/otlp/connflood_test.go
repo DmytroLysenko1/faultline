@@ -210,7 +210,7 @@ func reconnect(t *testing.T, address string, firstStream time.Duration) (time.Du
 	t.Helper()
 	client, err := grpc.NewClient("passthrough:///"+address,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		otlptest.WithToken(tokenWith(tokenOfA)),
+		otlptest.WithToken(otlptest.TokenOf(tokenOfA)),
 		delayedDialer(firstStream),
 	)
 	if err != nil {

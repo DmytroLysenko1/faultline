@@ -381,7 +381,7 @@ func TestVictimOrder(t *testing.T) {
 	}
 }
 
-func TestAMarkLapsesAfterItsLifetime(t *testing.T) {
+func TestAnIdleConnectionLapsesAfterTheActiveWindow(t *testing.T) {
 	type args struct {
 		marks      []time.Duration
 		newcomerAt time.Duration
@@ -392,10 +392,10 @@ func TestAMarkLapsesAfterItsLifetime(t *testing.T) {
 		want eviction
 	}{
 		{
-			name: "a newcomer a nanosecond before the mark lapses is refused",
+			name: "a newcomer a nanosecond before the window ends is refused",
 			args: args{
 				marks:      []time.Duration{0},
-				newcomerAt: markLifetime - time.Nanosecond,
+				newcomerAt: activeWindow - time.Nanosecond,
 			},
 			want: eviction{
 				Closed: []string{newcomerName},
@@ -403,10 +403,10 @@ func TestAMarkLapsesAfterItsLifetime(t *testing.T) {
 			},
 		},
 		{
-			name: "a newcomer at the end of the lifetime evicts the lapsed connection",
+			name: "a newcomer at the end of the window evicts the lapsed connection",
 			args: args{
 				marks:      []time.Duration{0},
-				newcomerAt: markLifetime,
+				newcomerAt: activeWindow,
 			},
 			want: eviction{
 				Closed: []string{"c1"},
@@ -414,10 +414,10 @@ func TestAMarkLapsesAfterItsLifetime(t *testing.T) {
 			},
 		},
 		{
-			name: "a mark renewed half way keeps the connection fresh",
+			name: "a request half way through the window keeps the connection fresh",
 			args: args{
 				marks:      []time.Duration{0, 30 * time.Second},
-				newcomerAt: markLifetime,
+				newcomerAt: activeWindow,
 			},
 			want: eviction{
 				Closed: []string{newcomerName},
@@ -425,10 +425,10 @@ func TestAMarkLapsesAfterItsLifetime(t *testing.T) {
 			},
 		},
 		{
-			name: "a renewed mark lapses a lifetime after its renewal",
+			name: "the window counts from the last request",
 			args: args{
 				marks:      []time.Duration{0, 30 * time.Second},
-				newcomerAt: 30*time.Second + markLifetime,
+				newcomerAt: 30*time.Second + activeWindow,
 			},
 			want: eviction{
 				Closed: []string{"c1"},
@@ -669,5 +669,34 @@ func TestAThirdTokenEntersPastTwoTiedTokens(t *testing.T) {
 				t.Errorf("the newcomer of a third token was refused, want one tied token to yield")
 			}
 		})
+	}
+}
+
+func TestOverShareTakesAnIdleConnectionBeforeABusyOne(t *testing.T) {
+	f := settle(t, 2, []held{
+		markedBy("busy", "A", time.Second),
+		markedBy("idle", "A", 2*time.Second),
+	})
+	f.serve(f.remoteOf("busy"), "A")
+	if diff := cmp.Diff(eviction{
+		Closed: []string{"idle"},
+		Class:  "over share",
+	}, evictionAt(f, 3*time.Second)); diff != "" {
+		t.Errorf("mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestOverShareAmongBusyTakesTheOldest(t *testing.T) {
+	f := settle(t, 2, []held{
+		markedBy("first", "A", 2*time.Second),
+		markedBy("second", "A", time.Second),
+	})
+	f.serve(f.remoteOf("first"), "A")
+	f.serve(f.remoteOf("second"), "A")
+	if diff := cmp.Diff(eviction{
+		Closed: []string{"first"},
+		Class:  "over share",
+	}, evictionAt(f, longSilence)); diff != "" {
+		t.Errorf("mismatch (-want +got):\n%s", diff)
 	}
 }

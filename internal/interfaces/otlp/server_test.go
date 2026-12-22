@@ -196,7 +196,7 @@ func TestDecodeLimitRejectsBeforeTheAcceptor(t *testing.T) {
 	}
 }
 
-func startTCP(t *testing.T, acceptor acceptorFunc, keepalive otlp.Keepalive) string {
+func startTCP(t *testing.T, acceptor otlptest.AcceptorFunc, keepalive otlp.Keepalive) string {
 	t.Helper()
 	return startLimited(t, limitedSetup{
 		maxConnections: 1,

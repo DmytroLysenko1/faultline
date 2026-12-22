@@ -74,7 +74,7 @@ func TestTheStatsCountEveryOutcome(t *testing.T) {
 	f.offer("c4")
 	f.mark("c3", "A")
 	f.mark("c4", "A")
-	f.clock.Advance(markLifetime)
+	f.clock.Advance(activeWindow)
 	f.offer("c5")
 	f.mark("c4", "A")
 	f.mark("c5", "A")
@@ -123,7 +123,7 @@ func TestEvictionClosesTheVictimOnceAndOutsideTheLock(t *testing.T) {
 	f := newFixture(t, 1)
 	f.offerFrom("c1", sharedRemote)
 	f.mark("c1", "A")
-	f.clock.Advance(markLifetime)
+	f.clock.Advance(activeWindow)
 	if f.offerFrom("c2", sharedRemote) == nil {
 		t.Fatal("the newcomer was refused next to a lapsed connection")
 	}
@@ -133,7 +133,7 @@ func TestEvictionClosesTheVictimOnceAndOutsideTheLock(t *testing.T) {
 		t.Fatalf("the transport closes the evicted connection: %v", err)
 	}
 	openAfterStaleClose := f.listener.Stats().Open
-	f.listener.Authenticated(staleAddr, "A")
+	f.serve(staleAddr, "A").Served()
 	before := f.listener.Stats()
 	f.offer("c3")
 	got := want{
@@ -410,7 +410,7 @@ func TestAnAddressFromElsewhereMarksNothing(t *testing.T) {
 			ours := newFixture(t, 1)
 			ours.offer("c1")
 			remote, owner := tt.args(t, ours)
-			ours.listener.Authenticated(remote, "A")
+			ours.serve(remote, "A").Served()
 			if diff := cmp.Diff(eviction{
 				Closed: []string{"c1"},
 				Class:  "unauthenticated",
@@ -446,7 +446,7 @@ func TestNewListenerRefusesLimitsThatCannotHoldAConnection(t *testing.T) {
 	logger := slog.New(slog.DiscardHandler)
 	valid := connlimit.Limits{
 		MaxConnections:     1,
-		MarkLifetime:       time.Nanosecond,
+		ActiveWindow:       time.Nanosecond,
 		RefusalLogInterval: time.Nanosecond,
 	}
 	type args struct {
@@ -474,7 +474,7 @@ func TestNewListenerRefusesLimitsThatCannotHoldAConnection(t *testing.T) {
 			args: args{
 				inner: &queuedListener{},
 				limits: connlimit.Limits{
-					MarkLifetime:       time.Nanosecond,
+					ActiveWindow:       time.Nanosecond,
 					RefusalLogInterval: time.Nanosecond,
 				},
 				clock:  clocktest.NewManual(time.Unix(startSeconds, 0)),
@@ -501,7 +501,7 @@ func TestNewListenerRefusesLimitsThatCannotHoldAConnection(t *testing.T) {
 				inner: &queuedListener{},
 				limits: connlimit.Limits{
 					MaxConnections: 1,
-					MarkLifetime:   time.Nanosecond,
+					ActiveWindow:   time.Nanosecond,
 				},
 				clock:  clocktest.NewManual(time.Unix(startSeconds, 0)),
 				logger: logger,
