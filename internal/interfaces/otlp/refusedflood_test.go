@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,10 +33,11 @@ const (
 	refusedFloodConnectionsEnv = "REFUSED_FLOOD_CONNECTIONS"
 	refusedFloodHeaderEnv      = "REFUSED_FLOOD_HEADER"
 	refusedFloodClientTest     = "-test.run=^TestARefusedFloodClient$"
+	verboseClient              = "-test.v"
 	refusedFloodRuns           = 8
 	refusedFloodFor            = 5 * time.Second
 	refusedFloodPauseStep      = time.Second
-	refusedFloodPauses         = int(refusedFloodFor/refusedFloodPauseStep) - 1
+	refusedFloodQuietAttempts  = 1000
 	refusedFloodCallTimeout    = 2 * time.Second
 	refusedFloodMinStreamRate  = 4
 	refusedFloodBodyBytes      = otlp.MaxRecvMsgBytes
@@ -47,19 +49,29 @@ const (
 	stoppedProcessState        = "State:\tT (stopped)"
 )
 
-var errClientNotStopped = errors.New("the flood client ran during the heap snapshot")
+var (
+	errClientNotStopped = errors.New("the flood client ran during the heap snapshot")
+	errClientFailed     = errors.New("the flood client failed")
+	errServerNotQuiet   = errors.New("the server kept working while the flood client was stopped")
+	errNoSnapshot       = errors.New("the flood client ended before the first heap snapshot")
+)
 
 type refusedFloodRow struct {
 	maxConnections int
 	headerBytes    int
 }
 
-func TestARefusedFloodStaysWithinTheConnectionsBudget(t *testing.T) {
+func refusedFloodGated(t *testing.T) {
+	t.Helper()
 	floodGated(t)
 	if runtime.GOOS != measuredOS {
 		t.Skipf("the connections budget is measured on %s, the platform of the pods; %s loopback holds more refused frames",
 			measuredOS, runtime.GOOS)
 	}
+}
+
+func TestARefusedFloodStaysWithinTheConnectionsBudget(t *testing.T) {
+	refusedFloodGated(t)
 	tests := []struct {
 		name string
 		args refusedFloodRow
@@ -141,43 +153,71 @@ func refusedFloodPeak(t *testing.T, row refusedFloodRow) int64 {
 	return peak - base
 }
 
-func peakOverPauses(client *exec.Cmd, refused func() uint64) (int64, error) {
+func peakOverPauses[C comparable](client *exec.Cmd, counters func() C) (int64, error) {
 	pauses := time.NewTicker(refusedFloodPauseStep)
 	defer pauses.Stop()
-	var peak int64
-	for range refusedFloodPauses {
+	var snapshots []int64
+	for {
 		<-pauses.C
-		heap, err := pausedHeap(client.Process, refused)
+		changed, err := pausedClient(client.Process)
 		if err != nil {
 			return 0, errors.Join(err, client.Process.Kill(), client.Wait())
 		}
-		peak = max(peak, heap)
+		if clientEnded(changed) {
+			return peakOf(snapshots, clientOutcome(client, changed))
+		}
+		heap, err := quietHeap(client.Process.Pid, counters)
+		if err := errors.Join(err, client.Process.Signal(syscall.SIGCONT)); err != nil {
+			return 0, errors.Join(err, client.Process.Kill(), client.Wait())
+		}
+		snapshots = append(snapshots, heap)
 	}
-	return peak, client.Wait()
 }
 
-func pausedHeap(client *os.Process, refused func() uint64) (int64, error) {
+func peakOf(snapshots []int64, clientErr error) (int64, error) {
+	if len(snapshots) == 0 {
+		return 0, errors.Join(errNoSnapshot, clientErr)
+	}
+	return slices.Max(snapshots), clientErr
+}
+
+func pausedClient(client *os.Process) (syscall.WaitStatus, error) {
+	var changed syscall.WaitStatus
 	if err := client.Signal(syscall.SIGSTOP); err != nil {
-		return 0, fmt.Errorf("stop the flood client: %w", err)
+		return changed, fmt.Errorf("stop the flood client: %w", err)
 	}
-	if _, err := syscall.Wait4(client.Pid, nil, syscall.WUNTRACED, nil); err != nil {
-		return 0, fmt.Errorf("wait for the flood client to stop: %w", err)
+	if _, err := syscall.Wait4(client.Pid, &changed, syscall.WUNTRACED, nil); err != nil {
+		return changed, fmt.Errorf("wait for the flood client to stop: %w", err)
 	}
-	heap, err := quietHeap(client.Pid, refused)
-	return heap, errors.Join(err, client.Signal(syscall.SIGCONT))
+	return changed, nil
 }
 
-func quietHeap(clientPID int, refused func() uint64) (int64, error) {
-	for {
-		before := refused()
+func clientEnded(changed syscall.WaitStatus) bool {
+	return changed.Exited() || changed.Signaled()
+}
+
+func clientOutcome(client *exec.Cmd, ended syscall.WaitStatus) error {
+	if err := client.Wait(); err != nil && !errors.Is(err, syscall.ECHILD) {
+		return err
+	}
+	if ended.Exited() && ended.ExitStatus() == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: exit status %d, signal %s", errClientFailed, ended.ExitStatus(), ended.Signal())
+}
+
+func quietHeap[C comparable](clientPID int, counters func() C) (int64, error) {
+	for range refusedFloodQuietAttempts {
+		before := counters()
 		heap := heaptest.InUse()
 		if err := stoppedClient(clientPID); err != nil {
 			return 0, err
 		}
-		if refused() == before {
+		if counters() == before {
 			return heap, nil
 		}
 	}
+	return 0, errServerNotQuiet
 }
 
 func stoppedClient(pid int) error {
@@ -193,13 +233,18 @@ func stoppedClient(pid int) error {
 
 func startRefusedFloodClient(t *testing.T, address string, row refusedFloodRow) (*exec.Cmd, *bytes.Buffer) {
 	t.Helper()
-	output := &bytes.Buffer{}
-	client := exec.CommandContext(t.Context(), os.Args[0], refusedFloodClientTest)
-	client.Env = append(os.Environ(),
+	return startFloodClient(t, refusedFloodClientTest,
 		refusedFloodServerEnv+"="+address,
 		refusedFloodConnectionsEnv+"="+strconv.Itoa(row.maxConnections),
 		refusedFloodHeaderEnv+"="+strconv.Itoa(row.headerBytes),
 	)
+}
+
+func startFloodClient(t *testing.T, clientTest string, environment ...string) (*exec.Cmd, *bytes.Buffer) {
+	t.Helper()
+	output := &bytes.Buffer{}
+	client := exec.CommandContext(t.Context(), os.Args[0], clientTest, verboseClient)
+	client.Env = append(os.Environ(), environment...)
 	client.Stdout = output
 	client.Stderr = output
 	if err := client.Start(); err != nil {
