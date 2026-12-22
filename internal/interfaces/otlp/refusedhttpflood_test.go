@@ -240,8 +240,7 @@ func refusedHTTPFloodPeak(t *testing.T, row httpFloodRow) int64 {
 	}
 	stats := server.listener.Stats()
 	if connections := row.Attack.Connections(stats); connections < httpFloodMinConnections {
-		t.Errorf("the flood reached %d connections, want at least %d: %+v",
-			connections, httpFloodMinConnections, stats)
+		t.Errorf("the flood reached %d connections, want at least %d: %+v", connections, httpFloodMinConnections, stats)
 	}
 	if server.peak.Open > row.MaxConnections || server.peak.Unreleased > row.MaxConnections {
 		t.Errorf("at most %d connections open and %d unreleased, want at most %d of each",
