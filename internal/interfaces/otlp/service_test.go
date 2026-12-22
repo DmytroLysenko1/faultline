@@ -412,6 +412,25 @@ func TestAnInFlightRequestIsNeverLapsed(t *testing.T) {
 	}
 }
 
+func TestAStalledContinueHoldsAFullPortOnlyUntilTheSlotLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		port := serveHTTPPort(t, portFor(1, acceptingAll), false)
+		veteran := port.dialHTTP(t)
+		mustAccept(t, veteran, bearerOf(otlptest.Token))
+		stream := expectingContinue(exportOf(t)).encoded()
+		veteran.sendBytes(stream[:len(stream)-unsentTailBytes])
+		synctest.Sleep(SlotHoldLimit - time.Second)
+		stranger := bearerOf(otlptest.TokenOf(otlptest.StrangerID))
+		early := port.newcomer(t, stranger)
+		synctest.Sleep(2 * time.Second)
+		got := []exportVerdict{early, port.newcomer(t, stranger)}
+		want := []exportVerdict{exportUnavailable, exportAccepted}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("newcomers before and after the slot limit (-want +got):\n%s", diff)
+		}
+	})
+}
+
 type quietTokenCase struct {
 	name      string
 	admission admission.Limits
