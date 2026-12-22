@@ -31,7 +31,6 @@ import (
 const (
 	exportMethod = "/opentelemetry.proto.collector.trace.v1.TraceService/Export"
 	bufferBytes  = 256 << 10
-	bufconnAddr  = "passthrough:///bufconn"
 )
 
 var errNotRaw = errors.New("raw codec carries only *rawMessage")
@@ -158,7 +157,7 @@ func dialWith(
 		grpc.WithContextDialer(dialer),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 	}, credentials...)
-	conn, err := grpc.NewClient(bufconnAddr, settings...)
+	conn, err := grpc.NewClient(otlptest.BufconnAddress, settings...)
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}

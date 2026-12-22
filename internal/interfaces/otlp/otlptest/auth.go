@@ -12,6 +12,7 @@ import (
 
 const (
 	TokenID             = "testtokenid2"
+	StrangerID          = "bbbbbbbbbbbb"
 	AuthorizationHeader = "authorization"
 	AuthRejectedEvent   = "otlp.auth.rejected"
 	secretFiller        = "A"

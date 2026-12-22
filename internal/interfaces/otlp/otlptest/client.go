@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	AnswerWithin = 2 * time.Second
-	prefaceBytes = 1
+	AnswerWithin   = 2 * time.Second
+	BufconnAddress = "passthrough:///bufconn"
+	prefaceBytes   = 1
 )
 
 func Dial(tb testing.TB, address string) *grpc.ClientConn {

@@ -95,7 +95,7 @@ func benchServer(b *testing.B, acceptor *ingest.AcceptBatch) ptraceotlp.GRPCClie
 	}, settings)
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(limited) }()
-	conn, err := grpc.NewClient(bufconnAddr,
+	conn, err := grpc.NewClient(otlptest.BufconnAddress,
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) }),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		otlptest.WithTestToken(),

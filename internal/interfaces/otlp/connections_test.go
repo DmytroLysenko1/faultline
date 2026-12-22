@@ -34,7 +34,7 @@ import (
 
 const (
 	tokenOfA          = "aaaaaaaaaaaa"
-	tokenOfB          = "bbbbbbbbbbbb"
+	tokenOfB          = otlptest.StrangerID
 	refusedDials      = 10
 	closedWithin      = 2 * time.Second
 	legitimateWithin  = time.Second

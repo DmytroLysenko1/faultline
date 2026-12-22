@@ -1740,7 +1740,7 @@ func TestARejectFloodOnALapsedTokenSparesAnHonestToken(t *testing.T) {
 		synctest.Sleep(pastTheWindow)
 		honest := []portClient{port.dial(t), port.dial(t)}
 		for _, client := range honest {
-			mustAccept(t, client, bearerOf(otlptest.TokenOf(strangerID)))
+			mustAccept(t, client, bearerOf(otlptest.TokenOf(otlptest.StrangerID)))
 		}
 		flooding.send(pipelineOf(bodyless(http.MethodGet, tracesPath.String(), bearerOf(otlptest.Token)))...)
 		flooding.readSlowly(t, slowReads, http.StatusMethodNotAllowed)
@@ -1749,7 +1749,7 @@ func TestARejectFloodOnALapsedTokenSparesAnHonestToken(t *testing.T) {
 			Stats:    port.settled(),
 		}
 		for _, client := range honest {
-			got.Honest = append(got.Honest, export(t, client, bearerOf(otlptest.TokenOf(strangerID))))
+			got.Honest = append(got.Honest, export(t, client, bearerOf(otlptest.TokenOf(otlptest.StrangerID))))
 		}
 		wanted := want{
 			Newcomer: exportAccepted,

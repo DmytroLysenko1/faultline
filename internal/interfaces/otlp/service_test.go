@@ -35,10 +35,8 @@ import (
 const (
 	nilDereferenceType  = "runtime.errorString"
 	listenerBufferBytes = 1 << 20
-	bufconnTarget       = "passthrough:///bufconn"
 	foreignScheme       = "Basic bm90OmJlYXJlcg=="
 	unparsableToken     = "not-a-token"
-	strangerID          = "bbbbbbbbbbbb"
 	withinTheWindow     = ActiveTokenWindow - time.Second
 	pastTheWindow       = ActiveTokenWindow + time.Second
 	quietPeriods        = 7
@@ -57,7 +55,7 @@ const (
 	exportThrottled       exportVerdict = "throttled"
 	exportUnauthenticated exportVerdict = "unauthenticated"
 	exportFailed          exportVerdict = "failed"
-	exportUnavailable     exportVerdict = "unavailable"
+	exportUnavailable     exportVerdict = "service unavailable"
 )
 
 func verdictOfCode(code codes.Code) exportVerdict {
@@ -208,7 +206,7 @@ func serveGRPCPort(t *testing.T, setup portSetup) limitedPort {
 func dialGRPC(t *testing.T, listener *bufconn.Listener) grpcClient {
 	t.Helper()
 	var dialled atomic.Bool
-	conn, err := grpc.NewClient(bufconnTarget,
+	conn, err := grpc.NewClient(otlptest.BufconnAddress,
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
 			if dialled.Swap(true) {
 				return nil, errOneConnectionPerClient
@@ -546,7 +544,7 @@ func TestOverShareSparesTheRequestInFlight(t *testing.T) {
 				port := tt.serve(t, portFor(2, acceptor.accept))
 				inFlight := acceptor.park(t, port.dial(t), bearerOf(otlptest.Token))
 				mustAccept(t, port.dial(t), bearerOf(otlptest.Token))
-				newcomer := port.newcomer(t, bearerOf(otlptest.TokenOf(strangerID)))
+				newcomer := port.newcomer(t, bearerOf(otlptest.TokenOf(otlptest.StrangerID)))
 				close(acceptor.release)
 				got := portOutcome{
 					Newcomer: newcomer,
@@ -711,7 +709,7 @@ func TestARefusedCallBesideAnInFlightOneLeavesOverShareToTheIdleConnection(t *te
 		inFlight := port.acceptor.park(t, veteran, bearerOf(otlptest.Token))
 		port.reject(t, veteran)
 		mustAccept(t, port.dial(t), bearerOf(otlptest.Token))
-		newcomer := port.newcomer(t, bearerOf(otlptest.TokenOf(strangerID)))
+		newcomer := port.newcomer(t, bearerOf(otlptest.TokenOf(otlptest.StrangerID)))
 		close(port.acceptor.release)
 		got := portOutcome{
 			Newcomer: newcomer,
