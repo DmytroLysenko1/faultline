@@ -43,7 +43,7 @@ func (g guardedExport) receive(ctx context.Context, body exportBody) (ptraceotlp
 		return request, fmt.Errorf("read the request: %w: %w", errPanic, caught)
 	}
 	if fired {
-		g.admission.Admission.SlotHeldTooLong()
+		g.admission.SlotHeldTooLong()
 		return request, fmt.Errorf("%w: %w", errNotAdmitted, admission.ErrSlotHeldTooLong)
 	}
 	return request, err

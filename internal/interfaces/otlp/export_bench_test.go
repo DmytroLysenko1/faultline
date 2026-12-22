@@ -90,7 +90,7 @@ func benchIngest(b *testing.B, acceptor *ingest.AcceptBatch, listening otlp.Guar
 	b.Helper()
 	settings := otlp.DefaultOptions(slog.New(slog.DiscardHandler), clocktest.NewManual(time.Unix(0, 0)))
 	listening.Tap = otlp.NewTap(otlptest.Admitting(), settings)
-	listening.Admission = otlptest.Gate(b, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond)).Admission
+	listening.Admission = otlptest.Gate(b, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond))
 	return otlp.NewIngest(b.Context(), acceptor, listening, settings)
 }
 

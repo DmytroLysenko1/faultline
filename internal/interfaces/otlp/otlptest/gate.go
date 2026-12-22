@@ -15,15 +15,13 @@ type timeSource interface {
 	Now() time.Time
 }
 
-func Gate(tb testing.TB, limits admission.Limits) *admission.Gate {
+func Gate(tb testing.TB, limits admission.Limits) *admission.Admission {
 	tb.Helper()
 	books, err := admission.New(limits, clock.System{})
 	if err != nil {
 		tb.Fatalf("admission.New: %v", err)
 	}
-	return &admission.Gate{
-		Admission: books,
-	}
+	return books
 }
 
 func Limited(tb testing.TB, inner net.Listener, limits connlimit.Limits, clock timeSource) *connlimit.Listener {

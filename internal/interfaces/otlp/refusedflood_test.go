@@ -111,9 +111,9 @@ func refusedFloodPeak(t *testing.T, row refusedFloodRow) int64 {
 		acceptor:       acceptor.accept,
 		clock:          clock.System{},
 	})
-	slotsTaken(t, *server.gate)
+	slotsTaken(t, server.gate)
 	refused := func() uint64 {
-		return server.gate.Admission.Stats().Rejected[admission.ReasonSlots]
+		return server.gate.Stats().Rejected[admission.ReasonSlots]
 	}
 	base := heaptest.InUse()
 	client, output := startRefusedFloodClient(t, server.address, row)

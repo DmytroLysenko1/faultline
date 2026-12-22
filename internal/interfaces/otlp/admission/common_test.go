@@ -38,15 +38,13 @@ func unlimitedRate() admission.Limits {
 	return limits
 }
 
-func newGate(t testing.TB, limits admission.Limits, clock *clocktest.Manual) admission.Gate {
+func newGate(t testing.TB, limits admission.Limits, clock *clocktest.Manual) *admission.Admission {
 	t.Helper()
 	books, err := admission.New(limits, clock)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	return admission.Gate{
-		Admission: books,
-	}
+	return books
 }
 
 func token(name string) credential.ID {
@@ -57,7 +55,7 @@ func numbered(index int) credential.ID {
 	return credential.ID(fmt.Sprintf("tok%09d", index))
 }
 
-func enter(gate admission.Gate, id credential.ID) (func(), string) {
+func enter(gate *admission.Admission, id credential.ID) (func(), string) {
 	release, err := gate.Enter(id)
 	return release, outcomeOf(err)
 }
@@ -76,7 +74,7 @@ func outcomeOf(err error) string {
 	return err.Error()
 }
 
-func enterAndLeave(gate admission.Gate, id credential.ID) string {
+func enterAndLeave(gate *admission.Admission, id credential.ID) string {
 	release, outcome := enter(gate, id)
 	if release != nil {
 		release()
@@ -84,7 +82,7 @@ func enterAndLeave(gate admission.Gate, id credential.ID) string {
 	return outcome
 }
 
-func admitUntilRefused(gate admission.Gate, id credential.ID) (int, string) {
+func admitUntilRefused(gate *admission.Admission, id credential.ID) (int, string) {
 	for count := range attemptCap {
 		_, outcome := enter(gate, id)
 		if outcome != admitted {
@@ -94,7 +92,7 @@ func admitUntilRefused(gate admission.Gate, id credential.ID) (int, string) {
 	return attemptCap, neverRefused
 }
 
-func hold(t *testing.T, gate admission.Gate, id credential.ID, count int) []func() {
+func hold(t *testing.T, gate *admission.Admission, id credential.ID, count int) []func() {
 	t.Helper()
 	releases := make([]func(), 0, count)
 	for range count {

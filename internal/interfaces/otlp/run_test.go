@@ -44,7 +44,7 @@ func (f acceptFunc) accept(ctx context.Context, request ptraceotlp.ExportRequest
 
 type runFixture struct {
 	export guardedExport
-	gate   *admission.Gate
+	gate   *admission.Admission
 	logs   *logtest.Buffer
 	clock  *clocktest.Manual
 }
@@ -71,6 +71,12 @@ func newRunFixture(t *testing.T, receiver exportAcceptor) runFixture {
 
 func (f runFixture) behind(listener *connlimit.Listener) runFixture {
 	f.export.connections = listener
+	return f
+}
+
+func (f runFixture) admittedBy(books *admission.Admission) runFixture {
+	f.gate = books
+	f.export.admission = books
 	return f
 }
 
@@ -181,7 +187,7 @@ func TestAWatchdogThatFiredRefusesEvenAWholeBody(t *testing.T) {
 			HeldTooLong: true,
 			TooSlow:     1,
 		}
-		stats := fixture.gate.Admission.Stats()
+		stats := fixture.gate.Stats()
 		got := outcome{
 			HeldTooLong: errors.Is(err, admission.ErrSlotHeldTooLong),
 			Accepted:    accepted,
@@ -289,7 +295,7 @@ func panicOnce(t *testing.T, receiver acceptFunc, decode func(any) error) panicO
 		Code:         failed.Code(),
 		Message:      failed.Message(),
 		NextCode:     status.Code(next),
-		InUse:        fixture.gate.Admission.Stats().InUse,
+		InUse:        fixture.gate.Stats().InUse,
 		Panics:       fixture.export.events.panicCount.Load(),
 		Fatal:        fixture.export.events.panicOutcome(),
 		Records:      logtest.Picked(records, "kind", "type"),
@@ -343,7 +349,7 @@ func TestAGoroutineExitReleasesTheSlot(t *testing.T) {
 					t.Errorf("run returned %v, want the goroutine gone", err)
 				}
 			})
-			stats := fixture.gate.Admission.Stats()
+			stats := fixture.gate.Stats()
 			got := outcome{
 				Exited:   exited,
 				Admitted: stats.Admitted,

@@ -158,7 +158,7 @@ func (a *Admission) SlotHeldTooLong() {
 	a.stats.TooSlow++
 }
 
-func (a *Admission) admit(id credential.ID) (func(), error) {
+func (a *Admission) Enter(id credential.ID) (func(), error) {
 	a.lock.Lock()
 	defer a.lock.Unlock()
 	now := a.Clock.Now()
@@ -214,12 +214,4 @@ func (a *Admission) release(held *entry) {
 	a.lock.Lock()
 	defer a.lock.Unlock()
 	a.book.give(held, a.Clock.Now())
-}
-
-type Gate struct {
-	Admission *Admission
-}
-
-func (g Gate) Enter(id credential.ID) (func(), error) {
-	return g.Admission.admit(id)
 }

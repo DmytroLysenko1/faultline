@@ -43,24 +43,22 @@ const (
 
 var errAcceptorFailed = errors.New("acceptor failed")
 
-type gateSetup func(t *testing.T, gate admission.Gate)
+type gateSetup func(t *testing.T, gate *admission.Admission)
 
 func tokenCredentials() []grpc.DialOption {
 	return []grpc.DialOption{otlptest.WithTestToken()}
 }
 
-func frozenGate(t *testing.T, requestsPerSecond int) *admission.Gate {
+func frozenGate(t *testing.T, requestsPerSecond int) *admission.Admission {
 	t.Helper()
 	books, err := admission.New(otlp.AdmissionLimits(requestsPerSecond), clocktest.NewManual(time.Unix(0, 0)))
 	if err != nil {
 		t.Fatalf("admission.New: %v", err)
 	}
-	return &admission.Gate{
-		Admission: books,
-	}
+	return books
 }
 
-func holdDirectly(t *testing.T, gate admission.Gate, id credential.ID, count int) {
+func holdDirectly(t *testing.T, gate *admission.Admission, id credential.ID, count int) {
 	t.Helper()
 	for index := range count {
 		if _, err := gate.Enter(id); err != nil {
@@ -69,19 +67,19 @@ func holdDirectly(t *testing.T, gate admission.Gate, id credential.ID, count int
 	}
 }
 
-func shareSpent(t *testing.T, gate admission.Gate) {
+func shareSpent(t *testing.T, gate *admission.Admission) {
 	t.Helper()
 	holdDirectly(t, gate, otlptest.TokenID, otlp.RequestSlots)
 }
 
-func slotsTaken(t *testing.T, gate admission.Gate) {
+func slotsTaken(t *testing.T, gate *admission.Admission) {
 	t.Helper()
 	for index := range otherTokensForSlots {
 		holdDirectly(t, gate, otherToken(index), 1)
 	}
 }
 
-func rateSpent(t *testing.T, gate admission.Gate) {
+func rateSpent(t *testing.T, gate *admission.Admission) {
 	t.Helper()
 	release, err := gate.Enter(otlptest.TokenID)
 	if err != nil {
@@ -150,7 +148,7 @@ func TestEveryAdmissionRejectionIsResourceExhaustedWithRetryInfo(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			acceptor := &countingAcceptor{}
 			gate := frozenGate(t, tt.rate)
-			tt.setup(t, *gate)
+			tt.setup(t, gate)
 			h := startWith(t, setup{
 				acceptor:      acceptor.accept,
 				authenticator: otlptest.Admitting(),
@@ -177,7 +175,7 @@ func TestEveryAdmissionRejectionIsResourceExhaustedWithRetryInfo(t *testing.T) {
 }
 
 type slotProbe struct {
-	gate    *admission.Gate
+	gate    *admission.Admission
 	entered chan struct{}
 	lock    sync.Mutex
 	insides []int
@@ -186,7 +184,7 @@ type slotProbe struct {
 func (p *slotProbe) record() {
 	p.lock.Lock()
 	defer p.lock.Unlock()
-	p.insides = append(p.insides, p.gate.Admission.Stats().InUse)
+	p.insides = append(p.insides, p.gate.Stats().InUse)
 }
 
 func (p *slotProbe) seen() []int {
@@ -393,11 +391,11 @@ func TestAClientDeadlinePassingInsideTheExportReleasesTheSlot(t *testing.T) {
 	})
 }
 
-func settledStats(tb testing.TB, gate *admission.Gate) admission.Stats {
+func settledStats(tb testing.TB, gate *admission.Admission) admission.Stats {
 	tb.Helper()
 	var stats admission.Stats
 	waittest.EventuallyEvery(tb, "an empty admission gate", releaseWait, releasePoll, func() bool {
-		stats = gate.Admission.Stats()
+		stats = gate.Stats()
 		return stats.InUse == 0
 	})
 	return stats
@@ -548,7 +546,7 @@ func TestAnUnauthenticatedRequestTakesNoSlotNoRateNoMark(t *testing.T) {
 		},
 	}
 	got := outcome{
-		Stats:        server.gate.Admission.Stats(),
+		Stats:        server.gate.Stats(),
 		FirstGranted: carrying(bearerPrefix+otlptest.Token).exportOn(t, clientWith(t, server.address)).Code(),
 		Connections:  decidedOn(t, server.listener, 2),
 	}
@@ -607,7 +605,7 @@ func TestTheKeepaliveLimitsAreTheDesignedOnes(t *testing.T) {
 type refusalRound struct {
 	t     *testing.T
 	h     harness
-	gate  admission.Gate
+	gate  *admission.Admission
 	calls int
 }
 
@@ -639,7 +637,7 @@ func (r refusalRound) overShare() {
 func (r refusalRound) slotsFull() {
 	r.t.Helper()
 	var releases []func()
-	for index := 0; r.gate.Admission.Stats().InUse < otlp.RequestSlots; index++ {
+	for index := 0; r.gate.Stats().InUse < otlp.RequestSlots; index++ {
 		release, err := r.gate.Enter(otherToken(index))
 		if err != nil {
 			r.t.Fatalf("fill slot %d: %v", index, err)
@@ -689,12 +687,9 @@ func admissionWarn(reason string, holder string, held int, suppressed int) map[s
 
 func TestAdmissionRejectionsWriteOneWarnPerReasonPerInterval(t *testing.T) {
 	clock := clocktest.NewManual(time.Unix(0, 0))
-	books, err := admission.New(otlp.AdmissionLimits(otlp.DefaultRequestsPerSecond), clock)
+	gate, err := admission.New(otlp.AdmissionLimits(otlp.DefaultRequestsPerSecond), clock)
 	if err != nil {
 		t.Fatalf("admission.New: %v", err)
-	}
-	gate := &admission.Gate{
-		Admission: books,
 	}
 	h := startWith(t, setup{
 		acceptor:      returning(ingest.AcceptResult{}, nil),
@@ -705,7 +700,7 @@ func TestAdmissionRejectionsWriteOneWarnPerReasonPerInterval(t *testing.T) {
 	refusalRound{
 		t:     t,
 		h:     h,
-		gate:  *gate,
+		gate:  gate,
 		calls: admissionRefusals,
 	}.run()
 	clock.Advance(otlp.LogInterval)
@@ -713,7 +708,7 @@ func TestAdmissionRejectionsWriteOneWarnPerReasonPerInterval(t *testing.T) {
 	refusalRound{
 		t:     t,
 		h:     h,
-		gate:  *gate,
+		gate:  gate,
 		calls: 1,
 	}.run()
 	want := []map[string]any{

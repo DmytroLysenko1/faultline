@@ -64,7 +64,7 @@ func startPipeline(t *testing.T, limits journaltest.Limits) pipeline {
 	listener := otlptest.ListenInMemory(bufferBytes)
 	received := otlp.NewIngest(t.Context(), accept, otlp.Guards{
 		Tap:       otlp.NewTap(otlptest.Admitting(), settings),
-		Admission: otlptest.Gate(t, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond)).Admission,
+		Admission: otlptest.Gate(t, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond)),
 		GRPC:      otlptest.Limited(t, listener, otlp.ConnectionLimits(otlp.DefaultMaxConnections), clock),
 	}, settings)
 	var serving sync.WaitGroup

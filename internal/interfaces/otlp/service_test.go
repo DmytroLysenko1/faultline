@@ -262,7 +262,7 @@ func serveHTTPPort(t *testing.T, setup portSetup, secure bool) httpPort {
 	fixture := newRunFixture(t, &traceReceiver{
 		acceptor: setup.acceptor,
 	}).behind(listener)
-	fixture.gate.Admission = otlptest.Gate(t, setup.admission).Admission
+	fixture = fixture.admittedBy(otlptest.Gate(t, setup.admission))
 	fixture.export.gate = NewTap(setup.authenticator, DefaultOptions(slog.New(setup.logs), wallclock.System{}))
 	served := serverWith(t, fixture, certificate)
 	served.serve(t, listener)

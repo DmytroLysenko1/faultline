@@ -213,7 +213,7 @@ func (c *stallClient) await(tb testing.TB, stream uint32) answer {
 
 type stallServer struct {
 	listener *otlptest.MemoryListener
-	gate     *admission.Gate
+	gate     *admission.Admission
 	logs     *logtest.Buffer
 }
 
@@ -229,7 +229,7 @@ func serveStalling(t *testing.T, acceptor otlptest.AcceptorFunc, holdLimit time.
 	}
 	serveGuarded(t, acceptor, otlp.Guards{
 		Tap:       otlp.NewTap(otlptest.Admitting(), settings),
-		Admission: served.gate.Admission,
+		Admission: served.gate,
 		GRPC:      unlimited(t, served.listener),
 	}, settings)
 	return served

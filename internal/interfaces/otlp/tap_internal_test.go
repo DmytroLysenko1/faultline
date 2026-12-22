@@ -317,7 +317,7 @@ func TestAServerWithoutItsListenerRefusesToBeBuilt(t *testing.T) {
 	}()
 	NewIngest(t.Context(), nil, Guards{
 		Tap:       NewTap(otlptest.Admitting(), benchOptions()),
-		Admission: otlptest.Gate(t, AdmissionLimits(unlimitedRate)).Admission,
+		Admission: otlptest.Gate(t, AdmissionLimits(unlimitedRate)),
 	}, benchOptions())
 	t.Errorf("NewIngest without a listener returned an ingest")
 }
@@ -326,7 +326,7 @@ func builtWith(t *testing.T, options Options) error {
 	t.Helper()
 	return builtOn(t, Guards{
 		Tap:       NewTap(otlptest.Admitting(), benchOptions()),
-		Admission: otlptest.Gate(t, AdmissionLimits(unlimitedRate)).Admission,
+		Admission: otlptest.Gate(t, AdmissionLimits(unlimitedRate)),
 		GRPC:      otlptest.Limited(t, otlptest.ListenInMemory(1), ConnectionLimits(MaxMaxConnections), clocktest.NewManual(time.Unix(0, 0))),
 	}, options)
 }

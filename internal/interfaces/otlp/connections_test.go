@@ -58,7 +58,7 @@ type limitedSetup struct {
 type limitedServer struct {
 	address  string
 	listener *connlimit.Listener
-	gate     *admission.Gate
+	gate     *admission.Admission
 }
 
 func startLimited(t *testing.T, chosen limitedSetup) limitedServer {
@@ -80,7 +80,7 @@ func startLimited(t *testing.T, chosen limitedSetup) limitedServer {
 	gate := frozenGate(t, requestsPerSecond)
 	serveGuarded(t, chosen.acceptor, otlp.Guards{
 		Tap:       otlp.NewTap(authenticator, settings),
-		Admission: gate.Admission,
+		Admission: gate,
 		GRPC:      listener,
 	}, settings)
 	return limitedServer{
@@ -219,9 +219,9 @@ type stalledBody struct {
 	Conns connlimit.Stats
 }
 
-func stalledBodyOn(gate *admission.Gate, listener *connlimit.Listener) stalledBody {
+func stalledBodyOn(gate *admission.Admission, listener *connlimit.Listener) stalledBody {
 	synctest.Wait()
-	slots := gate.Admission.Stats()
+	slots := gate.Stats()
 	return stalledBody{
 		InUse: slots.InUse,
 		Slow:  slots.TooSlow,
@@ -243,7 +243,7 @@ func TestAStalledBodyHoldsItsConnectionOnlyUntilItsSlotIsFreed(t *testing.T) {
 		gate := frozenGate(t, otlp.MaxRequestsPerSecond)
 		serveGuarded(t, returning(ingest.AcceptResult{}, nil), otlp.Guards{
 			Tap:       otlp.NewTap(otlptest.Admitting(), settings),
-			Admission: gate.Admission,
+			Admission: gate,
 			GRPC:      listener,
 		}, settings)
 		stalled := dialStalling(t, inner)

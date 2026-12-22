@@ -82,7 +82,7 @@ func serveIngestUnder(ctx context.Context, t *testing.T, setup portSetup) served
 	options := DefaultOptions(slog.New(setup.logs), wallclock.System{})
 	received := NewIngest(ctx, setup.acceptor, Guards{
 		Tap:         NewTap(setup.authenticator, options),
-		Admission:   otlptest.Gate(t, setup.admission).Admission,
+		Admission:   otlptest.Gate(t, setup.admission),
 		Certificate: certificate,
 		GRPC:        grpcListener,
 		HTTP:        httpListener,
@@ -535,7 +535,7 @@ func TestNewIngestRefusesOneListenerForBothPorts(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			err := builtOn(t, Guards{
 				Tap:       NewTap(otlptest.Admitting(), benchOptions()),
-				Admission: otlptest.Gate(t, AdmissionLimits(unlimitedRate)).Admission,
+				Admission: otlptest.Gate(t, AdmissionLimits(unlimitedRate)),
 				GRPC:      shared,
 				HTTP:      tt.http,
 			}, benchOptions())
@@ -551,7 +551,7 @@ func TestAnIngestWithoutAnHTTPListenerServesOnlyGRPC(t *testing.T) {
 		inner := otlptest.ListenInMemory(listenerBufferBytes)
 		received := NewIngest(t.Context(), otlptest.AcceptorFunc(acceptingAll), Guards{
 			Tap:       NewTap(otlptest.Admitting(), benchOptions()),
-			Admission: otlptest.Gate(t, AdmissionLimits(unlimitedRate)).Admission,
+			Admission: otlptest.Gate(t, AdmissionLimits(unlimitedRate)),
 			GRPC:      otlptest.Limited(t, inner, ConnectionLimits(1), wallclock.System{}),
 		}, benchOptions())
 		if err := received.ServeHTTP(); !errors.Is(err, ErrNoHTTPListener) {
@@ -634,7 +634,7 @@ func TestServeRefusesPlaintextOffLoopback(t *testing.T) {
 				}
 				received := NewIngest(t.Context(), otlptest.AcceptorFunc(acceptingAll), Guards{
 					Tap:       NewTap(otlptest.Admitting(), benchOptions()),
-					Admission: otlptest.Gate(t, AdmissionLimits(unlimitedRate)).Admission,
+					Admission: otlptest.Gate(t, AdmissionLimits(unlimitedRate)),
 					GRPC:      otlptest.Limited(t, inner[grpcPortName], ConnectionLimits(1), wallclock.System{}),
 					HTTP:      otlptest.Limited(t, inner[httpPortName], ConnectionLimits(1), wallclock.System{}),
 				}, benchOptions())

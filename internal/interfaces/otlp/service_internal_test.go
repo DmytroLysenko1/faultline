@@ -61,7 +61,7 @@ func TestAZeroVerdictDoesNotPanic(t *testing.T) {
 		Code:     status.Code(err),
 		Decoded:  decoded,
 		Accepted: receiver.accepted,
-		Admitted: gate.Admission.Stats().Admitted,
+		Admitted: gate.Stats().Admitted,
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("a stream without a verdict (-want +got):\n%s", diff)
@@ -107,7 +107,7 @@ func TestABodyDecodedAfterTheHoldLimitIsRefused(t *testing.T) {
 			Code:    codes.Canceled,
 			TooSlow: 1,
 		}
-		stats := gate.Admission.Stats()
+		stats := gate.Stats()
 		got := outcome{
 			Code:     status.Code(err),
 			Accepted: receiver.accepted,

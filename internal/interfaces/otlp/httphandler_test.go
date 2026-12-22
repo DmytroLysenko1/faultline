@@ -138,7 +138,7 @@ func handleBody(t *testing.T, args handlerCase, wire []byte, receiver acceptFunc
 		Challenge:   recorder.Header().Get(authenticateHeader.String()),
 		ContentType: recorder.Header().Get(contentTypeHeader.String()),
 		BodyRead:    body.read.Load(),
-		Admitted:    fixture.gate.Admission.Stats().Admitted,
+		Admitted:    fixture.gate.Stats().Admitted,
 		Accepted:    accepted.Load(),
 		Recovered:   recoveredText(recovered),
 	}
@@ -659,7 +659,7 @@ func TestHTTPReleasesTheSlotBeforeWriting(t *testing.T) {
 			writer := &slotWatchingWriter{
 				header: http.Header{},
 				inUse: func() int {
-					return fixture.gate.Admission.Stats().InUse
+					return fixture.gate.Stats().InUse
 				},
 			}
 			request := tracesRequestOf(t, validExport(), bytes.NewReader(encodedSpans(t)))
@@ -689,7 +689,7 @@ func TestHTTPRefusesNewRequestsOnceStopping(t *testing.T) {
 		Status:      recorder.Code,
 		ContentType: recorder.Header().Get(contentTypeHeader.String()),
 		BodyRead:    body.read.Load(),
-		Admitted:    fixture.gate.Admission.Stats().Admitted,
+		Admitted:    fixture.gate.Stats().Admitted,
 		Recovered:   notAbortedText,
 	}
 	if diff := cmp.Diff(want, got); diff != "" {

@@ -131,7 +131,7 @@ func (s *system) startOTLP(t *testing.T) ptraceotlp.GRPCClient {
 	listener := otlptest.ListenInMemory(bufferBytes)
 	s.otlp = otlp.NewIngest(t.Context(), accept, otlp.Guards{
 		Tap:       otlp.NewTap(otlptest.Admitting(), settings),
-		Admission: otlptest.Gate(t, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond)).Admission,
+		Admission: otlptest.Gate(t, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond)),
 		GRPC:      otlptest.Limited(t, listener, otlp.ConnectionLimits(otlp.DefaultMaxConnections), clock),
 	}, settings)
 	s.serving.Go(func() {

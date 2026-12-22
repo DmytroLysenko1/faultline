@@ -10,7 +10,6 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/decodelimit"
 	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
@@ -77,12 +76,10 @@ func (i *Ingest) exportOn(port *connlimit.Listener, receiver exportAcceptor, opt
 	return guardedExport{
 		gate:        i.guards.Tap,
 		connections: port,
-		admission: &admission.Gate{
-			Admission: i.guards.Admission,
-		},
-		receiver:  receiver,
-		events:    i.events,
-		holdLimit: options.SlotHoldLimit,
+		admission:   i.guards.Admission,
+		receiver:    receiver,
+		events:      i.events,
+		holdLimit:   options.SlotHoldLimit,
 	}
 }
 

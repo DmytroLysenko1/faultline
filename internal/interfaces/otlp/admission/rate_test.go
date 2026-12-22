@@ -150,7 +150,7 @@ func TestArrivingTokensCannotStackTheirBursts(t *testing.T) {
 	}
 }
 
-func admitUntilReleased(gate admission.Gate, id credential.ID) (int, string) {
+func admitUntilReleased(gate *admission.Admission, id credential.ID) (int, string) {
 	for count := range attemptCap {
 		outcome := enterAndLeave(gate, id)
 		if outcome != admitted {

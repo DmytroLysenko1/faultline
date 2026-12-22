@@ -34,7 +34,7 @@ type exportAcceptor interface {
 type guardedExport struct {
 	gate        *Tap
 	connections *connlimit.Listener
-	admission   *admission.Gate
+	admission   *admission.Admission
 	receiver    exportAcceptor
 	events      *events
 	holdLimit   time.Duration

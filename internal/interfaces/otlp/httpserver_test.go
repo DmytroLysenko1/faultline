@@ -412,7 +412,7 @@ func connectionOutcomeOf(t *testing.T, args connectionCase) connectionOutcome {
 		Statuses:    codes,
 		ClosedAfter: time.Since(started),
 		Panics:      fixture.export.events.panicCount.Load(),
-		InUse:       fixture.gate.Admission.Stats().InUse,
+		InUse:       fixture.gate.Stats().InUse,
 	}
 }
 
@@ -647,7 +647,8 @@ func unauthenticated(request rawRequest) rawRequest {
 
 func rateLimitedServer(t *testing.T, fixture serverFixture) serverFixture {
 	t.Helper()
-	fixture.gate.Admission = otlptest.Gate(t, AdmissionLimits(rateLimitedPerSecond)).Admission
+	fixture.runFixture = fixture.admittedBy(otlptest.Gate(t, AdmissionLimits(rateLimitedPerSecond)))
+	fixture.handler.export.admission = fixture.gate
 	return fixture
 }
 
@@ -1047,7 +1048,7 @@ func TestAnAnswerOfTheServerItselfThatIsNeverReadHasAnEnd(t *testing.T) {
 				}
 				closedAfter := time.Since(started)
 				synctest.Wait()
-				stats := fixture.gate.Admission.Stats()
+				stats := fixture.gate.Stats()
 				got := unreadContinueOutcome{
 					ClosedAfter: closedAfter,
 					TooSlow:     stats.TooSlow,
@@ -1105,7 +1106,7 @@ func TestHTTPSlowBodyFreesTheSlotWith503(t *testing.T) {
 				started := time.Now()
 				client.send(test.shape(partialOf(tracesPath.String())))
 				answers := client.answers(stopNever)
-				stats := fixture.gate.Admission.Stats()
+				stats := fixture.gate.Stats()
 				got := slowBodyOutcome{
 					Answers:     answers,
 					ClosedAfter: time.Since(started),
@@ -1668,7 +1669,7 @@ func TestHTTPRefusalsCarryTheTokenAndThePeer(t *testing.T) {
 	}
 	got := refusalLog{
 		Records:  logtest.Picked(server.logs.All(t, refusedEvent), "reason", "token_id", "peer"),
-		Admitted: server.gate.Admission.Stats().Admitted,
+		Admitted: server.gate.Stats().Admitted,
 	}
 	for kind := range httpRefusalCount {
 		got.Refused[kind] = server.handler.events.refused[kind].Load()
