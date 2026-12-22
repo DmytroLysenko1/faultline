@@ -5,9 +5,18 @@ import (
 	"fmt"
 	"math"
 	"time"
+
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
 
 var ErrInvalidConfig = errors.New("invalid window config")
+
+const (
+	FieldSize            fielderr.Name = "stream.Size"
+	FieldDelay           fielderr.Name = "stream.Delay"
+	FieldAllowedLateness fielderr.Name = "stream.AllowedLateness"
+	FieldSlackWindows    fielderr.Name = "stream.SlackWindows"
+)
 
 const maxSlots = 256
 
@@ -25,32 +34,58 @@ type Config struct {
 }
 
 func (c Config) Validate() error {
-	if err := c.validateDurations(); err != nil {
-		return err
-	}
-	return c.validateHorizon()
+	return fielderr.Independent(
+		c.checkSize(),
+		fielderr.Durations(FieldDelay).AtLeast(0).Within(ErrInvalidConfig).Check(c.Delay),
+		fielderr.Durations(FieldAllowedLateness).AtLeast(0).Within(ErrInvalidConfig).Check(c.AllowedLateness),
+		fielderr.Counts(FieldSlackWindows).Between(1, maxSlots).Within(ErrInvalidConfig).Check(c.SlackWindows),
+		c.checkSpan(),
+		c.checkHorizon(),
+	)
 }
 
-func (c Config) validateDurations() error {
-	switch {
-	case c.Size <= 0:
-		return fmt.Errorf("%w: window size %s must be positive", ErrInvalidConfig, c.Size)
-	case c.Delay < 0 || c.AllowedLateness < 0 || c.Delay > math.MaxInt64-c.AllowedLateness:
-		return fmt.Errorf("%w: delay %s and allowed lateness %s must not be negative or overflow", ErrInvalidConfig,
-			c.Delay, c.AllowedLateness)
+func (c Config) checkSize() error {
+	if c.Size > 0 {
+		return nil
 	}
-	return nil
+	return &fielderr.Error{
+		Field: FieldSize,
+		Err:   fmt.Errorf("%s %w", c.Size, fielderr.ErrNotPositive),
+		Kind:  ErrInvalidConfig,
+	}
 }
 
-func (c Config) validateHorizon() error {
-	switch {
-	case c.SlackWindows < 1 || c.SlackWindows > maxSlots:
-		return fmt.Errorf("%w: slack %d windows must be in [1, %d]", ErrInvalidConfig, c.SlackWindows, maxSlots)
-	case c.Delay/c.Size+c.AllowedLateness/c.Size >= maxSlots || c.Slots() > maxSlots:
-		return fmt.Errorf("%w: delay %s and lateness %s need more than %d live windows of %s per series",
-			ErrInvalidConfig, c.Delay, c.AllowedLateness, maxSlots, c.Size)
+func (c Config) checkSpan() error {
+	longest := math.MaxInt64 - c.Delay
+	if c.AllowedLateness <= longest {
+		return nil
 	}
-	return nil
+	return &fielderr.Error{
+		Field: FieldAllowedLateness,
+		Err:   fmt.Errorf("%s %w %s left by", c.AllowedLateness, fielderr.ErrAbove, longest),
+		Bound: fielderr.Bound{
+			Field: FieldDelay,
+			Value: c.Delay.String(),
+		},
+		Kind: ErrInvalidConfig,
+	}
+}
+
+func (c Config) checkHorizon() error {
+	if c.Size <= 0 || c.fitsSlots() {
+		return nil
+	}
+	return &fielderr.Error{
+		Field: FieldSize,
+		Err: fmt.Errorf("live windows of %s for delay %s, lateness %s and slack %d %w %d per series",
+			c.Size, c.Delay, c.AllowedLateness, c.SlackWindows, fielderr.ErrAbove, maxSlots),
+		Kind:   ErrInvalidConfig,
+		Inputs: []fielderr.Name{FieldDelay, FieldAllowedLateness, FieldSlackWindows},
+	}
+}
+
+func (c Config) fitsSlots() bool {
+	return c.Delay/c.Size+c.AllowedLateness/c.Size < maxSlots && c.Slots() <= maxSlots
 }
 
 func (c Config) Slots() int {

@@ -547,6 +547,7 @@ func TestTheProcessorReportsEveryRuleThatFailsInLoadAndBuildAtOnce(t *testing.T)
 		envPairingTTL:        "30s",
 		envTombstoneTTL:      "20s",
 		envWindowSize:        "7s",
+		envWatermarkDelay:    "-1s",
 		envSketchEntries:     "3000000",
 		envIdleAdvanceAfter:  "500ms",
 		envAPIResponseBudget: "128MiB",
@@ -555,13 +556,14 @@ func TestTheProcessorReportsEveryRuleThatFailsInLoadAndBuildAtOnce(t *testing.T)
 	want := []string{
 		"TOMBSTONE_TTL: 20s must not be below PAIRING_TTL (30s)",
 		"WINDOW_SIZE: 7s must divide 1h0m0s without a remainder",
+		"WATERMARK_DELAY: -1s must not be below 0s",
 		"SKETCH_MAX_ENTRIES: 3000000 must be a power of two",
 		`SELF_TRACING_ENDPOINT: "127.0.0.1:4317" must differ from OTLP_GRPC_ADDR`,
 		"IDLE_ADVANCE_AFTER: 500ms must not be below EARLY_FIRE_PERIOD (1s)",
 		"API_RESPONSE_BUDGET: 134217728 must not be below the worst response at the graph limits (257762560)",
 	}
 	if err == nil {
-		t.Fatal("the processor accepted six broken rules")
+		t.Fatal("the processor accepted seven broken rules")
 	}
 	if diff := cmp.Diff(want, strings.Split(err.Error(), "\n")); diff != "" {
 		t.Errorf("messages (-want +got):\n%s", diff)

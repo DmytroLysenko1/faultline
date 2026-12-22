@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
 	"github.com/DmytroLysenko1/faultline/pkg/stream"
 )
 
@@ -140,36 +141,188 @@ func TestClosedSeriesFreeCapacityForNewKeys(t *testing.T) {
 	}
 }
 
-func TestConfigValidation(t *testing.T) {
+func TestConfigReportsEveryBrokenRuleAgainstItsField(t *testing.T) {
 	tests := []struct {
-		name    string
-		args    stream.Config
-		wantErr error
+		name string
+		args stream.Config
+		want []string
 	}{
-		{name: "defaults", args: config},
-		{name: "zero window", args: stream.Config{Delay: delay, SlackWindows: 1}, wantErr: stream.ErrInvalidConfig},
-		{name: "negative delay", args: stream.Config{Size: windowSize, Delay: -1, SlackWindows: 1},
-			wantErr: stream.ErrInvalidConfig},
-		{name: "negative lateness", args: stream.Config{Size: windowSize, AllowedLateness: -1, SlackWindows: 1},
-			wantErr: stream.ErrInvalidConfig},
-		{name: "no slack", args: stream.Config{Size: windowSize}, wantErr: stream.ErrInvalidConfig},
-		{name: "too many live windows", args: stream.Config{Size: time.Second, Delay: time.Hour, SlackWindows: 1},
-			wantErr: stream.ErrInvalidConfig},
-		{name: "delay plus lateness overflows", args: stream.Config{Size: time.Second, Delay: math.MaxInt64,
-			AllowedLateness: time.Second, SlackWindows: 1}, wantErr: stream.ErrInvalidConfig},
-		{name: "huge delay and lateness", args: stream.Config{Size: time.Second, Delay: 1 << 62, AllowedLateness: 1 << 62,
-			SlackWindows: 1}, wantErr: stream.ErrInvalidConfig},
-		{name: "delay plus lateness overflows with a huge window", args: stream.Config{Size: math.MaxInt64,
-			Delay: math.MaxInt64 / 2, AllowedLateness: math.MaxInt64/2 + 10, SlackWindows: 1},
-			wantErr: stream.ErrInvalidConfig},
-		{name: "huge slack", args: stream.Config{Size: windowSize, SlackWindows: math.MaxInt},
-			wantErr: stream.ErrInvalidConfig},
-		{name: "huge window with a tiny delay", args: stream.Config{Size: math.MaxInt64, Delay: 2, SlackWindows: 1}},
+		{
+			name: "defaults",
+			args: config,
+		},
+		{
+			name: "zero window",
+			args: stream.Config{
+				Delay:        delay,
+				SlackWindows: 1,
+			},
+			want: []string{
+				"stream.Size: 0s must be positive",
+			},
+		},
+		{
+			name: "negative window",
+			args: stream.Config{
+				Size:         -time.Second,
+				SlackWindows: 1,
+			},
+			want: []string{
+				"stream.Size: -1s must be positive",
+			},
+		},
+		{
+			name: "negative delay",
+			args: stream.Config{
+				Size:         windowSize,
+				Delay:        -1,
+				SlackWindows: 1,
+			},
+			want: []string{
+				"stream.Delay: -1ns must not be below 0s",
+			},
+		},
+		{
+			name: "negative lateness",
+			args: stream.Config{
+				Size:            windowSize,
+				AllowedLateness: -1,
+				SlackWindows:    1,
+			},
+			want: []string{
+				"stream.AllowedLateness: -1ns must not be below 0s",
+			},
+		},
+		{
+			name: "no slack",
+			args: stream.Config{
+				Size: windowSize,
+			},
+			want: []string{
+				"stream.SlackWindows: 0 must not be below 1",
+			},
+		},
+		{
+			name: "every field broken",
+			args: stream.Config{
+				Size:            -time.Second,
+				Delay:           -time.Second,
+				AllowedLateness: -time.Second,
+				SlackWindows:    -1,
+			},
+			want: []string{
+				"stream.Size: -1s must be positive",
+				"stream.Delay: -1s must not be below 0s",
+				"stream.AllowedLateness: -1s must not be below 0s",
+				"stream.SlackWindows: -1 must not be below 1",
+			},
+		},
+		{
+			name: "too many live windows",
+			args: stream.Config{
+				Size:         time.Second,
+				Delay:        time.Hour,
+				SlackWindows: 1,
+			},
+			want: []string{
+				"stream.Size: live windows of 1s for delay 1h0m0s, lateness 0s and slack 1 must not be above 256 per series",
+			},
+		},
+		{
+			name: "one live window too many",
+			args: stream.Config{
+				Size:         time.Second,
+				Delay:        254 * time.Second,
+				SlackWindows: 2,
+			},
+			want: []string{
+				"stream.Size: live windows of 1s for delay 4m14s, lateness 0s and slack 2 must not be above 256 per series",
+			},
+		},
+		{
+			name: "as many live windows as fit",
+			args: stream.Config{
+				Size:         time.Second,
+				Delay:        254 * time.Second,
+				SlackWindows: 1,
+			},
+		},
+		{
+			name: "delay plus lateness overflows",
+			args: stream.Config{
+				Size:            time.Second,
+				Delay:           math.MaxInt64,
+				AllowedLateness: time.Second,
+				SlackWindows:    1,
+			},
+			want: []string{
+				"stream.AllowedLateness: 1s must not be above 0s left by stream.Delay (2562047h47m16.854775807s)",
+			},
+		},
+		{
+			name: "delay plus lateness overflows next to a zero window and no slack",
+			args: stream.Config{
+				Delay:           math.MaxInt64,
+				AllowedLateness: time.Second,
+			},
+			want: []string{
+				"stream.Size: 0s must be positive",
+				"stream.SlackWindows: 0 must not be below 1",
+				"stream.AllowedLateness: 1s must not be above 0s left by stream.Delay (2562047h47m16.854775807s)",
+			},
+		},
+		{
+			name: "huge delay and lateness",
+			args: stream.Config{
+				Size:            time.Second,
+				Delay:           1 << 62,
+				AllowedLateness: 1 << 62,
+				SlackWindows:    1,
+			},
+			want: []string{
+				"stream.AllowedLateness: 1281023h53m38.427387904s must not be above 1281023h53m38.427387903s left by stream.Delay (1281023h53m38.427387904s)",
+			},
+		},
+		{
+			name: "delay plus lateness overflows with a huge window",
+			args: stream.Config{
+				Size:            math.MaxInt64,
+				Delay:           math.MaxInt64 / 2,
+				AllowedLateness: math.MaxInt64/2 + 10,
+				SlackWindows:    1,
+			},
+			want: []string{
+				"stream.AllowedLateness: 1281023h53m38.427387913s must not be above 1281023h53m38.427387904s left by stream.Delay (1281023h53m38.427387903s)",
+			},
+		},
+		{
+			name: "huge slack",
+			args: stream.Config{
+				Size:         windowSize,
+				SlackWindows: math.MaxInt,
+			},
+			want: []string{
+				"stream.SlackWindows: 9223372036854775807 must not be above 256",
+			},
+		},
+		{
+			name: "huge window with a tiny delay",
+			args: stream.Config{
+				Size:         math.MaxInt64,
+				Delay:        2,
+				SlackWindows: 1,
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if err := tt.args.Validate(); !errors.Is(err, tt.wantErr) {
-				t.Fatalf("Validate() = %v, want %v", err, tt.wantErr)
+			err := tt.args.Validate()
+
+			if diff := cmp.Diff(tt.want, fielderrtest.Lines(err)); diff != "" {
+				t.Errorf("refusals mismatch (-want +got):\n%s", diff)
+			}
+			if got, want := errors.Is(err, stream.ErrInvalidConfig), tt.want != nil; got != want {
+				t.Errorf("Validate() = %v, ErrInvalidConfig %t, want %t", err, got, want)
 			}
 		})
 	}

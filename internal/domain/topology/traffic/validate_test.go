@@ -1,6 +1,7 @@
 package traffic_test
 
 import (
+	"errors"
 	"math"
 	"testing"
 	"time"
@@ -37,7 +38,7 @@ func TestLimitsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 			args: func(l *traffic.Limits) {
 				l.Windows.Size = 7 * time.Second
 			},
-			want: []string{"traffic.WindowSize: 7s must divide 1h0m0s without a remainder"},
+			want: []string{"stream.Size: 7s must divide 1h0m0s without a remainder"},
 		},
 		{
 			name: "window config the engine cannot hold renders as the config check does",
@@ -47,8 +48,7 @@ func TestLimitsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 				l.Windows.AllowedLateness = 10 * time.Minute
 			},
 			want: []string{
-				"traffic.WindowSize: invalid window config: delay 5m0s and lateness 10m0s need more than 256 " +
-					"live windows of 1s per series",
+				"stream.Size: live windows of 1s for delay 5m0s, lateness 10m0s and slack 2 must not be above 256 per series",
 			},
 		},
 		{
@@ -56,21 +56,21 @@ func TestLimitsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 			args: func(l *traffic.Limits) {
 				l.Windows.Size = -10 * time.Second
 			},
-			want: []string{"traffic.WindowSize: invalid window config: window size -10s must be positive"},
+			want: []string{"stream.Size: -10s must be positive"},
 		},
 		{
 			name: "a negative watermark delay",
 			args: func(l *traffic.Limits) {
 				l.Windows.Delay = -10 * time.Second
 			},
-			want: []string{"traffic.WatermarkDelay: -10s must not be below 0s"},
+			want: []string{"stream.Delay: -10s must not be below 0s"},
 		},
 		{
 			name: "a negative allowed lateness",
 			args: func(l *traffic.Limits) {
 				l.Windows.AllowedLateness = -10 * time.Second
 			},
-			want: []string{"traffic.AllowedLateness: -10s must not be below 0s"},
+			want: []string{"stream.AllowedLateness: -10s must not be below 0s"},
 		},
 		{
 			name: "a negative early fire period",
@@ -84,14 +84,14 @@ func TestLimitsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 			args: func(l *traffic.Limits) {
 				l.Windows.Size = 0
 			},
-			want: []string{"traffic.WindowSize: invalid window config: window size 0s must be positive"},
+			want: []string{"stream.Size: 0s must be positive"},
 		},
 		{
 			name: "early fire above the window renders as the config check does",
 			args: func(l *traffic.Limits) {
 				l.EarlyFirePeriod = 15 * time.Second
 			},
-			want: []string{"traffic.EarlyFirePeriod: 15s must not be above traffic.WindowSize (10s)"},
+			want: []string{"traffic.EarlyFirePeriod: 15s must not be above stream.Size (10s)"},
 		},
 		{
 			name: "early fire is not compared with a window that already failed",
@@ -99,7 +99,7 @@ func TestLimitsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 				l.Windows.Size = 7 * time.Second
 				l.EarlyFirePeriod = 15 * time.Second
 			},
-			want: []string{"traffic.WindowSize: 7s must divide 1h0m0s without a remainder"},
+			want: []string{"stream.Size: 7s must divide 1h0m0s without a remainder"},
 		},
 		{
 			name: "no early fire",
@@ -181,8 +181,117 @@ func TestLimitsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 				l.MaxSeries = 0
 			},
 			want: []string{
-				"traffic.WindowSize: 7s must divide 1h0m0s without a remainder",
+				"stream.Size: 7s must divide 1h0m0s without a remainder",
 				"traffic.MaxSeries: 0 must be positive",
+			},
+		},
+		{
+			name: "no slack",
+			args: func(l *traffic.Limits) {
+				l.Windows.SlackWindows = 0
+			},
+			want: []string{"stream.SlackWindows: 0 must not be below 1"},
+		},
+		{
+			name: "a negative slack",
+			args: func(l *traffic.Limits) {
+				l.Windows.SlackWindows = -1
+			},
+			want: []string{"stream.SlackWindows: -1 must not be below 1"},
+		},
+		{
+			name: "a slack past every live window",
+			args: func(l *traffic.Limits) {
+				l.Windows.SlackWindows = 300
+			},
+			want: []string{"stream.SlackWindows: 300 must not be above 256"},
+		},
+		{
+			name: "a delay and a lateness that overflow only together",
+			args: func(l *traffic.Limits) {
+				l.Windows.Delay = math.MaxInt64
+				l.Windows.AllowedLateness = time.Second
+			},
+			want: []string{"stream.AllowedLateness: 1s must not be above 0s left by stream.Delay (2562047h47m16.854775807s)"},
+		},
+		{
+			name: "a window that does not divide an hour and a negative delay",
+			args: func(l *traffic.Limits) {
+				l.Windows.Size = 7 * time.Second
+				l.Windows.Delay = -time.Second
+			},
+			want: []string{
+				"stream.Size: 7s must divide 1h0m0s without a remainder",
+				"stream.Delay: -1s must not be below 0s",
+			},
+		},
+		{
+			name: "a bad slack does not hide a delay and a lateness that overflow",
+			args: func(l *traffic.Limits) {
+				l.Windows.Delay = math.MaxInt64
+				l.Windows.AllowedLateness = time.Second
+				l.Windows.SlackWindows = 0
+			},
+			want: []string{
+				"stream.SlackWindows: 0 must not be below 1",
+				"stream.AllowedLateness: 1s must not be above 0s left by stream.Delay (2562047h47m16.854775807s)",
+			},
+		},
+		{
+			name: "early fire above the window is reported next to a negative delay",
+			args: func(l *traffic.Limits) {
+				l.Windows.Delay = -time.Second
+				l.EarlyFirePeriod = 15 * time.Second
+			},
+			want: []string{
+				"stream.Delay: -1s must not be below 0s",
+				"traffic.EarlyFirePeriod: 15s must not be above stream.Size (10s)",
+			},
+		},
+		{
+			name: "the live windows are not counted from a window that does not divide an hour",
+			args: func(l *traffic.Limits) {
+				l.Windows.Size = 7 * time.Second
+				l.Windows.Delay = time.Hour
+			},
+			want: []string{"stream.Size: 7s must divide 1h0m0s without a remainder"},
+		},
+		{
+			name: "the live windows are not counted from a negative delay",
+			args: func(l *traffic.Limits) {
+				l.Windows.Size = time.Second
+				l.Windows.Delay = -time.Second
+				l.Windows.AllowedLateness = time.Hour
+			},
+			want: []string{"stream.Delay: -1s must not be below 0s"},
+		},
+		{
+			name: "the live windows are not counted from a negative lateness",
+			args: func(l *traffic.Limits) {
+				l.Windows.Size = time.Second
+				l.Windows.Delay = time.Hour
+				l.Windows.AllowedLateness = -time.Second
+			},
+			want: []string{"stream.AllowedLateness: -1s must not be below 0s"},
+		},
+		{
+			name: "the live windows are not counted from a bad slack",
+			args: func(l *traffic.Limits) {
+				l.Windows.Size = time.Second
+				l.Windows.Delay = time.Hour
+				l.Windows.SlackWindows = 0
+			},
+			want: []string{"stream.SlackWindows: 0 must not be below 1"},
+		},
+		{
+			name: "a broken edge capacity does not hide the operations per service",
+			args: func(l *traffic.Limits) {
+				l.MaxEdges = 0
+				l.MaxPerService = 0
+			},
+			want: []string{
+				"traffic.MaxEdges: 0 must be positive",
+				"cardinality.MaxPerService: 0 must be positive and fit the operation id space of 8 owners",
 			},
 		},
 	}
@@ -190,7 +299,7 @@ func TestLimitsReportEveryBrokenRuleAgainstItsField(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			limits := testLimits()
 			tt.args(limits)
-			if diff := cmp.Diff(tt.want, fielderrtest.Render(limits.Validate())); diff != "" {
+			if diff := cmp.Diff(tt.want, fielderrtest.Lines(limits.Validate())); diff != "" {
 				t.Errorf("leaves mismatch (-want +got):\n%s", diff)
 			}
 		})
@@ -208,7 +317,7 @@ func TestServedLimitsRefuseEveryValueOutsideTheServedRange(t *testing.T) {
 			args: func(l *traffic.Limits) {
 				l.Windows.Size = time.Second - time.Nanosecond
 			},
-			want: []string{"traffic.WindowSize: 999.999999ms must not be below 1s"},
+			want: []string{"stream.Size: 999.999999ms must not be below 1s"},
 		},
 		{
 			name: "a window of a second",
@@ -229,14 +338,14 @@ func TestServedLimitsRefuseEveryValueOutsideTheServedRange(t *testing.T) {
 			args: func(l *traffic.Limits) {
 				l.Windows.Size = 5*time.Minute + time.Nanosecond
 			},
-			want: []string{"traffic.WindowSize: 5m0.000000001s must not be above 5m0s"},
+			want: []string{"stream.Size: 5m0.000000001s must not be above 5m0s"},
 		},
 		{
 			name: "a negative watermark delay",
 			args: func(l *traffic.Limits) {
 				l.Windows.Delay = -time.Nanosecond
 			},
-			want: []string{"traffic.WatermarkDelay: -1ns must not be below 0s"},
+			want: []string{"stream.Delay: -1ns must not be below 0s"},
 		},
 		{
 			name: "no watermark delay",
@@ -257,14 +366,14 @@ func TestServedLimitsRefuseEveryValueOutsideTheServedRange(t *testing.T) {
 			args: func(l *traffic.Limits) {
 				l.Windows.Delay = 5*time.Minute + time.Nanosecond
 			},
-			want: []string{"traffic.WatermarkDelay: 5m0.000000001s must not be above 5m0s"},
+			want: []string{"stream.Delay: 5m0.000000001s must not be above 5m0s"},
 		},
 		{
 			name: "a negative allowed lateness",
 			args: func(l *traffic.Limits) {
 				l.Windows.AllowedLateness = -time.Nanosecond
 			},
-			want: []string{"traffic.AllowedLateness: -1ns must not be below 0s"},
+			want: []string{"stream.AllowedLateness: -1ns must not be below 0s"},
 		},
 		{
 			name: "no allowed lateness",
@@ -285,14 +394,14 @@ func TestServedLimitsRefuseEveryValueOutsideTheServedRange(t *testing.T) {
 			args: func(l *traffic.Limits) {
 				l.Windows.AllowedLateness = 10*time.Minute + time.Nanosecond
 			},
-			want: []string{"traffic.AllowedLateness: 10m0.000000001s must not be above 10m0s"},
+			want: []string{"stream.AllowedLateness: 10m0.000000001s must not be above 10m0s"},
 		},
 		{
 			name: "no slack windows",
 			args: func(l *traffic.Limits) {
 				l.Windows.SlackWindows = 0
 			},
-			want: []string{"traffic.SlackWindows: 0 must not be below 1"},
+			want: []string{"stream.SlackWindows: 0 must not be below 1"},
 		},
 		{
 			name: "one slack window",
@@ -313,7 +422,7 @@ func TestServedLimitsRefuseEveryValueOutsideTheServedRange(t *testing.T) {
 			args: func(l *traffic.Limits) {
 				l.Windows.SlackWindows = 17
 			},
-			want: []string{"traffic.SlackWindows: 17 must not be above 16"},
+			want: []string{"stream.SlackWindows: 17 must not be above 16"},
 		},
 		{
 			name: "an early fire period just below 100ms",
@@ -481,14 +590,74 @@ func TestServedLimitsRefuseEveryValueOutsideTheServedRange(t *testing.T) {
 			},
 			want: nil,
 		},
+		{
+			name: "the live windows are not counted from a delay above the served range",
+			args: func(l *traffic.Limits) {
+				l.Windows.Size = time.Second
+				l.Windows.Delay = time.Hour
+			},
+			want: []string{"stream.Delay: 1h0m0s must not be above 5m0s"},
+		},
+		{
+			name: "a window, a delay, a lateness and a slack that break the engine rules",
+			args: func(l *traffic.Limits) {
+				l.Windows.Size = 7 * time.Second
+				l.Windows.Delay = -time.Second
+				l.Windows.AllowedLateness = -time.Second
+				l.Windows.SlackWindows = 0
+			},
+			want: []string{
+				"stream.Size: 7s must divide 1h0m0s without a remainder",
+				"stream.Delay: -1s must not be below 0s",
+				"stream.AllowedLateness: -1s must not be below 0s",
+				"stream.SlackWindows: 0 must not be below 1",
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			limits := testLimits()
 			limits.SketchEntries = sketch.MinServedEntries
 			tt.args(limits)
-			if diff := cmp.Diff(tt.want, fielderrtest.Render(limits.ValidateServed())); diff != "" {
+			if diff := cmp.Diff(tt.want, fielderrtest.Lines(limits.ValidateServed())); diff != "" {
 				t.Errorf("leaves mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestNewAndRestoreRefuseWhatValidateRefuses(t *testing.T) {
+	limits := testLimits()
+	limits.Windows.Delay = -time.Second
+	limits.Windows.SlackWindows = 0
+	want := "invalid traffic limits: stream.Delay: -1s must not be below 0s\n" +
+		"stream.SlackWindows: 0 must not be below 1"
+	tests := []struct {
+		name  string
+		build func() (*traffic.Traffic, error)
+	}{
+		{
+			name: "New",
+			build: func() (*traffic.Traffic, error) {
+				return traffic.New(limits, nil)
+			},
+		},
+		{
+			name: "Restore",
+			build: func() (*traffic.Traffic, error) {
+				return traffic.Restore(limits, nil, nil, nil)
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := tt.build()
+
+			if !errors.Is(err, traffic.ErrInvalidLimits) || !errors.Is(err, stream.ErrInvalidConfig) {
+				t.Fatalf("%s = %v, want ErrInvalidLimits and ErrInvalidConfig", tt.name, err)
+			}
+			if diff := cmp.Diff(want, err.Error()); diff != "" {
+				t.Errorf("refusal mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}

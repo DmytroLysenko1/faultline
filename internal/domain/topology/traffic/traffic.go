@@ -22,10 +22,6 @@ var (
 const windowsDivide = time.Hour
 
 const (
-	FieldWindowSize      fielderr.Name = "traffic.WindowSize"
-	FieldWatermarkDelay  fielderr.Name = "traffic.WatermarkDelay"
-	FieldAllowedLateness fielderr.Name = "traffic.AllowedLateness"
-	FieldSlackWindows    fielderr.Name = "traffic.SlackWindows"
 	FieldEarlyFirePeriod fielderr.Name = "traffic.EarlyFirePeriod"
 	FieldMaxNodes        fielderr.Name = "traffic.MaxNodes"
 	FieldMaxEdges        fielderr.Name = "traffic.MaxEdges"
@@ -69,10 +65,10 @@ type bounds struct {
 
 func servedBounds() *bounds {
 	return &bounds{
-		window:     fielderr.Durations(FieldWindowSize).Between(MinServedWindowSize, MaxServedWindowSize),
-		delay:      fielderr.Durations(FieldWatermarkDelay).Between(0, MaxServedWatermarkDelay),
-		lateness:   fielderr.Durations(FieldAllowedLateness).Between(0, MaxServedAllowedLateness),
-		slack:      fielderr.Counts(FieldSlackWindows).Between(1, MaxServedSlackWindows),
+		window:     fielderr.Durations(stream.FieldSize).Between(MinServedWindowSize, MaxServedWindowSize),
+		delay:      fielderr.Durations(stream.FieldDelay).AtMost(MaxServedWatermarkDelay),
+		lateness:   fielderr.Durations(stream.FieldAllowedLateness).AtMost(MaxServedAllowedLateness),
+		slack:      fielderr.Counts(stream.FieldSlackWindows).AtMost(MaxServedSlackWindows),
 		earlyFire:  fielderr.Durations(FieldEarlyFirePeriod).Between(MinServedEarlyFirePeriod, MaxServedWindowSize),
 		nodes:      fielderr.Counts(FieldMaxNodes).AtMost(MaxServedNodes),
 		edges:      fielderr.Counts(FieldMaxEdges).AtMost(MaxServedEdges),
@@ -82,15 +78,8 @@ func servedBounds() *bounds {
 	}
 }
 
-func structuralBounds() *bounds {
-	return &bounds{
-		delay:    fielderr.Durations(FieldWatermarkDelay).AtLeast(0),
-		lateness: fielderr.Durations(FieldAllowedLateness).AtLeast(0),
-	}
-}
-
 func (l *Limits) Validate() error {
-	return l.validate(structuralBounds())
+	return l.validate(&bounds{})
 }
 
 func (l *Limits) ValidateServed() error {
@@ -98,10 +87,14 @@ func (l *Limits) ValidateServed() error {
 }
 
 func (l *Limits) validate(limits *bounds) error {
-	window := l.checkWindows(limits)
-	return errors.Join(
-		window,
-		l.checkEarlyFire(limits, window != nil),
+	return fielderr.Independent(
+		limits.window.Check(l.Windows.Size),
+		limits.delay.Check(l.Windows.Delay),
+		limits.lateness.Check(l.Windows.AllowedLateness),
+		limits.slack.Check(l.Windows.SlackWindows),
+		l.checkDivisor(),
+		l.Windows.Validate(),
+		cmp.Or(l.checkEarlyFirePositive(), limits.earlyFire.Check(l.EarlyFirePeriod), l.checkEarlyFireWithinWindow()),
 		l.checkCapacities(limits),
 		cmp.Or(sketch.ValidateBudget(l.SketchEntries), limits.sketch.Check(l.SketchEntries)),
 	)
@@ -114,51 +107,25 @@ func (l *Limits) admit() error {
 	return nil
 }
 
-func (l *Limits) checkWindows(limits *bounds) error {
-	served := errors.Join(
-		limits.window.Check(l.Windows.Size),
-		limits.delay.Check(l.Windows.Delay),
-		limits.lateness.Check(l.Windows.AllowedLateness),
-		limits.slack.Check(l.Windows.SlackWindows),
-	)
-	if served != nil {
-		return served
+func (l *Limits) checkDivisor() error {
+	if l.Windows.Size <= 0 || windowsDivide%l.Windows.Size == 0 {
+		return nil
 	}
-	return l.checkWindow()
+	return &fielderr.Error{
+		Field: stream.FieldSize,
+		Err:   fmt.Errorf("%s %w %s without a remainder", l.Windows.Size, ErrNotDivisor, windowsDivide),
+	}
 }
 
-func (l *Limits) checkWindow() error {
-	if l.Windows.Size > 0 && windowsDivide%l.Windows.Size != 0 {
-		return &fielderr.Error{
-			Field: FieldWindowSize,
-			Err:   fmt.Errorf("%s %w %s without a remainder", l.Windows.Size, ErrNotDivisor, windowsDivide),
-		}
-	}
-	if err := l.Windows.Validate(); err != nil {
-		return &fielderr.Error{
-			Field:  FieldWindowSize,
-			Err:    err,
-			Inputs: []fielderr.Name{FieldWatermarkDelay, FieldAllowedLateness, FieldSlackWindows},
-		}
-	}
-	return nil
-}
-
-func (l *Limits) checkEarlyFire(limits *bounds, windowFailed bool) error {
-	if err := l.checkEarlyFirePositive(); err != nil {
-		return err
-	}
-	if err := limits.earlyFire.Check(l.EarlyFirePeriod); err != nil {
-		return err
-	}
-	if windowFailed || l.EarlyFirePeriod <= l.Windows.Size {
+func (l *Limits) checkEarlyFireWithinWindow() error {
+	if l.EarlyFirePeriod <= l.Windows.Size {
 		return nil
 	}
 	return &fielderr.Error{
 		Field: FieldEarlyFirePeriod,
 		Err:   fmt.Errorf("%s %w", l.EarlyFirePeriod, fielderr.ErrAbove),
 		Bound: fielderr.Bound{
-			Field: FieldWindowSize,
+			Field: stream.FieldSize,
 			Value: l.Windows.Size.String(),
 		},
 	}
@@ -178,11 +145,11 @@ func (l *Limits) checkCapacities(limits *bounds) error {
 	nodes := cmp.Or(checkCapacity(FieldMaxNodes, l.MaxNodes), limits.nodes.Check(l.MaxNodes))
 	edges := cmp.Or(checkCapacity(FieldMaxEdges, l.MaxEdges), limits.edges.Check(l.MaxEdges))
 	series := cmp.Or(checkCapacity(FieldMaxSeries, l.MaxSeries), limits.series.Check(l.MaxSeries))
-	if nodes != nil || edges != nil {
+	if nodes != nil {
 		return errors.Join(nodes, edges, series)
 	}
 	perService := cmp.Or(l.perService().Validate(l.MaxNodes), limits.perService.Check(l.MaxPerService))
-	return errors.Join(l.checkSubjects(), series, perService)
+	return errors.Join(edges, l.checkSubjects(), series, perService)
 }
 
 func (l *Limits) perService() cardinality.Limits {

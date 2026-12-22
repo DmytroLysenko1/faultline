@@ -3,6 +3,7 @@ package fielderr_test
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -641,6 +642,8 @@ func TestAReportPrintsOneLinePerFieldAndSkipsARefusalWhoseInputsAlreadyFailed(t 
 				got = append(got, refusal.Error())
 			}
 			difftest.Assert(t, "printed lines", tt.want, got)
+			independent := strings.ReplaceAll(fielderr.Independent(tt.args).Error(), "owner.", "renamed.")
+			difftest.Assert(t, "independent lines", tt.want, strings.Split(independent, "\n"))
 		})
 	}
 }

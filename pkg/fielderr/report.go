@@ -1,6 +1,7 @@
 package fielderr
 
 import (
+	"errors"
 	"slices"
 )
 
@@ -38,12 +39,8 @@ func (r *Report) Add(err error) {
 
 func (r *Report) addNode(node error) {
 	leaf := leafOf(node)
-	name := r.Rename(leaf.Field)
-	if r.Failed[name] || r.anyFailed(leaf.inputs()...) {
+	if !admit(leaf, r.Failed, r.Rename) {
 		return
-	}
-	if name != "" {
-		r.Failed[name] = true
 	}
 	r.Refusals = append(r.Refusals, &lineError{
 		Text:  leaf.Render(r.Rename),
@@ -51,8 +48,26 @@ func (r *Report) addNode(node error) {
 	})
 }
 
-func (r *Report) anyFailed(fields ...Name) bool {
-	return slices.ContainsFunc(fields, func(field Name) bool {
-		return r.Failed[r.Rename(field)]
-	})
+func Independent(errs ...error) error {
+	failed := map[Name]bool{}
+	var kept []error
+	for _, node := range Nodes(errors.Join(errs...)) {
+		if admit(leafOf(node), failed, keepName) {
+			kept = append(kept, node)
+		}
+	}
+	return errors.Join(kept...)
+}
+
+func admit(leaf *Error, failed map[Name]bool, rename func(name Name) Name) bool {
+	name := rename(leaf.Field)
+	if failed[name] || slices.ContainsFunc(leaf.inputs(), func(input Name) bool {
+		return failed[rename(input)]
+	}) {
+		return false
+	}
+	if name != "" {
+		failed[name] = true
+	}
+	return true
 }

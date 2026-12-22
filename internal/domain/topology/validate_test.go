@@ -35,7 +35,7 @@ func TestTopologyLimitsReportTheRulesOfEveryOwner(t *testing.T) {
 			args: func(l *topology.Limits) {
 				l.Windows.Size = 7 * time.Second
 			},
-			want: []string{"traffic.WindowSize: 7s must divide 1h0m0s without a remainder"},
+			want: []string{"stream.Size: 7s must divide 1h0m0s without a remainder"},
 		},
 		{
 			name: "sketch rule",
@@ -54,7 +54,7 @@ func TestTopologyLimitsReportTheRulesOfEveryOwner(t *testing.T) {
 			},
 			want: []string{
 				"matcher.TombstoneTTL: 20s must not be below matcher.TTL (30s)",
-				"traffic.WindowSize: 7s must divide 1h0m0s without a remainder",
+				"stream.Size: 7s must divide 1h0m0s without a remainder",
 				"sketch.MaxEntries: 3000000 must be a power of two",
 			},
 		},
@@ -90,7 +90,7 @@ func TestServedTopologyLimitsReportTheServedRangeOfEveryOwner(t *testing.T) {
 			},
 			want: []string{
 				"matcher.TTL: 6m0s must not be above 5m0s",
-				"traffic.WindowSize: 10m0s must not be above 5m0s",
+				"stream.Size: 10m0s must not be above 5m0s",
 			},
 		},
 	}

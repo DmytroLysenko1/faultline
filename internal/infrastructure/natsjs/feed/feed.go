@@ -14,6 +14,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
 
 var (
@@ -116,7 +117,7 @@ func (o *Options) validateCredit() error {
 
 func (o *Options) validateIdle() error {
 	if o.IdleAfter <= 0 {
-		return fmt.Errorf("%w: idle after %s must be positive", ErrInvalidOptions, o.IdleAfter)
+		return fmt.Errorf("%w: idle after %s %w", ErrInvalidOptions, o.IdleAfter, fielderr.ErrNotPositive)
 	}
 	return nil
 }

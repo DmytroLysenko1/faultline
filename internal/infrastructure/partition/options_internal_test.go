@@ -19,6 +19,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
+	"github.com/DmytroLysenko1/faultline/pkg/stream"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
 
@@ -135,7 +136,7 @@ func TestABrokenEarlyFirePeriodHidesTheIdleRuleItBounds(t *testing.T) {
 				earlyFirePeriod: 15 * time.Second,
 				idleAfter:       time.Second,
 			},
-			want: []string{"traffic.EarlyFirePeriod: 15s must not be above traffic.WindowSize (10s)"},
+			want: []string{"traffic.EarlyFirePeriod: 15s must not be above stream.Size (10s)"},
 		},
 		{
 			name: "an idle pulse sooner than a valid early fire period names the period",
@@ -155,6 +156,31 @@ func TestABrokenEarlyFirePeriodHidesTheIdleRuleItBounds(t *testing.T) {
 				t.Errorf("Validate (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+func TestBrokenWindowRulesAreReportedTogetherUnderTheirOwnFields(t *testing.T) {
+	options := testOptions(t)
+	options.Limits.Windows = stream.Config{
+		Size:            7 * time.Second,
+		Delay:           -time.Second,
+		AllowedLateness: -time.Second,
+	}
+	options.IdleAfter = options.Limits.EarlyFirePeriod
+
+	err := options.Validate()
+
+	if !errors.Is(err, stream.ErrInvalidConfig) {
+		t.Errorf("Validate = %v, want %v", err, stream.ErrInvalidConfig)
+	}
+	want := []string{
+		"stream.Size: 7s must divide 1h0m0s without a remainder",
+		"stream.Delay: -1s must not be below 0s",
+		"stream.AllowedLateness: -1s must not be below 0s",
+		"stream.SlackWindows: 0 must not be below 1",
+	}
+	if diff := cmp.Diff(want, fielderrtest.Render(err)); diff != "" {
+		t.Errorf("Validate (-want +got):\n%s", diff)
 	}
 }
 

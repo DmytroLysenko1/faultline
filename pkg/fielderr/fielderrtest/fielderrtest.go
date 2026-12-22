@@ -1,6 +1,8 @@
 package fielderrtest
 
 import (
+	"strings"
+
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
 
@@ -15,6 +17,13 @@ func Render(err error) []string {
 		text = append(text, refusal.Error())
 	}
 	return text
+}
+
+func Lines(err error) []string {
+	if err == nil {
+		return nil
+	}
+	return strings.Split(err.Error(), "\n")
 }
 
 func asNamed(name fielderr.Name) fielderr.Name {
