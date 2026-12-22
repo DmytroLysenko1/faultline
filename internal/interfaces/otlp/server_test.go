@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"iter"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 
 	"github.com/google/go-cmp/cmp"
 	"go.opentelemetry.io/collector/pdata/ptrace"
@@ -76,8 +78,8 @@ func TestPanicInAcceptorIsInternalAndTheServerKeepsServing(t *testing.T) {
 	if _, err := h.Client.Export(t.Context(), requestOf(1)); err != nil {
 		t.Errorf("Export after a panic: %v", err)
 	}
-	if got := len(h.Logs.All(t, "rpc.panic")); got != 1 {
-		t.Errorf("%d rpc.panic events, want 1", got)
+	if got := len(h.Logs.All(t, "otlp.panic")); got != 1 || strings.Contains(h.Logs.String(), journalSecret) {
+		t.Errorf("%d otlp.panic events, want 1 without the panic value:\n%s", got, h.Logs.String())
 	}
 }
 
@@ -194,6 +196,7 @@ func TestDecodeLimitRejectsBeforeTheAcceptor(t *testing.T) {
 			if diff := cmp.Diff(tt.Want, decodeEventOf(events[0])); diff != "" {
 				t.Errorf("decode_rejected event (-want +got):\n%s", diff)
 			}
+			logtest.AssertNoLine(t, h.Logs, "otlp.export.failed")
 		})
 	}
 }

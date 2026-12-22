@@ -506,7 +506,6 @@ internal/interfaces/otlp/bearer - 2.072
 internal/interfaces/otlp/connlimit - 1.561
 internal/interfaces/otlp/decodelimit - 20.783
 internal/interfaces/otlp/otlpunit - 1.529
-internal/interfaces/otlp/recovery - 1.9
 internal/interfaces/otlp/spanmap - 1.499
 internal/interfaces/otlp/throttle - 1.425
 pkg/atomicmax - 1.388

@@ -33,12 +33,14 @@ type statusWant struct {
 }
 
 func retryDelay(st *status.Status) time.Duration {
+	var delay time.Duration
 	for _, detail := range st.Details() {
-		if info, ok := detail.(*errdetails.RetryInfo); ok {
-			return info.GetRetryDelay().AsDuration()
+		info, found := detail.(*errdetails.RetryInfo)
+		if found {
+			delay = info.GetRetryDelay().AsDuration()
 		}
 	}
-	return 0
+	return delay
 }
 
 func TestExportMapsEveryAcceptorErrorToItsStatus(t *testing.T) {

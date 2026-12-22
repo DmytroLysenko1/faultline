@@ -5,12 +5,15 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"sync"
+	"sync/atomic"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/decodelimit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/throttle"
+	"github.com/DmytroLysenko1/faultline/pkg/recovery"
 )
 
 const (
@@ -18,6 +21,27 @@ const (
 	reasonTooDeep   = "too_deep"
 	reasonMalformed = "malformed"
 )
+
+type panicKind int
+
+const (
+	panicRead panicKind = iota
+	panicExecute
+	panicBatch
+	panicHandler
+	panicKindCount
+)
+
+type panicKindNames [panicKindCount]string
+
+func (k panicKind) String() string {
+	return panicKindNames{
+		panicRead:    "read",
+		panicExecute: "execute",
+		panicBatch:   "batch",
+		panicHandler: "handler",
+	}[k]
+}
 
 type events struct {
 	logger     *slog.Logger
@@ -29,6 +53,10 @@ type events struct {
 	failures   *throttle.Throttle
 	admissions [admission.ReasonCount]*throttle.Throttle
 	slowBodies *throttle.Throttle
+	panics     [panicKindCount]*throttle.Throttle
+	panicCount atomic.Uint64
+	fatal      chan struct{}
+	fatalOnce  sync.Once
 }
 
 func newEvents(options Options) *events {
@@ -41,11 +69,50 @@ func newEvents(options Options) *events {
 		oversized:  throttle.New(LogInterval, options.Clock),
 		failures:   throttle.New(LogInterval, options.Clock),
 		slowBodies: throttle.New(LogInterval, options.Clock),
+		fatal:      make(chan struct{}),
 	}
 	for reason := range admission.ReasonCount {
 		shared.admissions[reason] = throttle.New(LogInterval, options.Clock)
 	}
+	for kind := range panicKindCount {
+		shared.panics[kind] = throttle.New(LogInterval, options.Clock)
+	}
 	return shared
+}
+
+func (e *events) panicked(ctx context.Context, kind panicKind, caught *recovery.PanicError) {
+	e.panicCount.Add(1)
+	suppressed, admitted := e.panics[kind].Admit(0)
+	if !admitted {
+		return
+	}
+	e.logger.LogAttrs(ctx, slog.LevelError, "otlp.panic", withTrace(ctx,
+		slog.String("kind", kind.String()),
+		slog.String("type", caught.Type),
+		slog.String("stack", string(caught.Stack)),
+		slog.Int64("suppressed_requests", suppressed.Events),
+	)...)
+}
+
+func (e *events) handlerPanicked(ctx context.Context, recovered any) {
+	e.panicked(ctx, panicHandler, recovery.Recovered(recovered))
+}
+
+func (*events) alreadyLogged(_ context.Context, _ error) {}
+
+func (e *events) executePanicked() {
+	e.fatalOnce.Do(func() {
+		close(e.fatal)
+	})
+}
+
+func (e *events) panicOutcome() error {
+	select {
+	case <-e.fatal:
+		return ErrExecutePanicked
+	default:
+		return nil
+	}
 }
 
 func (e *events) admissionRejected(ctx context.Context, _ credential.ID, err error) {
