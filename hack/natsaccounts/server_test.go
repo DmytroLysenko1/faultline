@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"errors"
+	"flag"
 	"maps"
 	"os"
 	"path/filepath"
@@ -31,6 +32,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/manifesttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/tlstest"
 )
 
@@ -47,37 +49,54 @@ const (
 )
 
 const (
-	shippedConfPath = "../../deploy/dev/skeleton/nats.conf"
-	mountedCert     = "/etc/nats/tls/tls.crt"
-	mountedKey      = "/etc/nats/tls/tls.key"
-	certificateName = "shipped server"
-	sentinelSetting = "\ndefault_sentinel: "
-	clientPort      = "client"
-	httpsMonitor    = "https monitor"
+	shippedConfPath     = "../../deploy/dev/skeleton/nats.conf"
+	shippedManifestPath = "../../deploy/dev/skeleton/nats.yaml"
+	configFlag          = "--config"
+	mountedConf         = "/etc/nats/nats.conf"
+	mountedCert         = "/etc/nats/tls/tls.crt"
+	mountedKey          = "/etc/nats/tls/tls.key"
+	certificateName     = "shipped server"
+	sentinelSetting     = "\ndefault_sentinel: "
+	clientPort          = "client"
+	httpsMonitor        = "https monitor"
 )
 
 var errGuardOpen = errors.New("a guard is open or unanswered")
 
-func startTrusting(t *testing.T, nodes int, conf string) *natsjstest.Cluster {
+func startTrusting(t *testing.T, nodes int, args ...string) *natsjstest.Cluster {
 	t.Helper()
 	return natsjstest.Start(t, nodes, func(options *server.Options) {
-		loaded, err := server.ProcessConfigFile(conf)
-		if err != nil {
-			t.Fatalf("ProcessConfigFile: %v", err)
-		}
-		loaded.Host = options.Host
-		loaded.Port = options.Port
-		loaded.ServerName = options.ServerName
-		loaded.JetStream = options.JetStream
-		loaded.StoreDir = options.StoreDir
-		loaded.MaxPayload = stdcmp.Or(loaded.MaxPayload, options.MaxPayload)
-		loaded.HTTPSPort = randomPort(loaded.HTTPSPort)
-		loaded.NoSigs = options.NoSigs
-		loaded.NoLog = options.NoLog
-		loaded.Cluster = options.Cluster
-		loaded.Routes = options.Routes
+		loaded := serverOptions(t, args)
+		takeFromTheTestBed(loaded, options)
 		*options = *loaded
 	})
+}
+
+func serverOptions(t *testing.T, args []string) *server.Options {
+	t.Helper()
+	printsOnly := func() {
+		t.Fatalf("nats-server %v prints and exits", args)
+	}
+	flags := flag.NewFlagSet(t.Name(), flag.ContinueOnError)
+	options, err := server.ConfigureOptions(flags, args, printsOnly, printsOnly, printsOnly)
+	if err != nil {
+		t.Fatalf("nats-server %v: %v", args, err)
+	}
+	return options
+}
+
+func takeFromTheTestBed(loaded, bed *server.Options) {
+	loaded.Host = bed.Host
+	loaded.Port = bed.Port
+	loaded.ServerName = bed.ServerName
+	loaded.JetStream = bed.JetStream
+	loaded.StoreDir = bed.StoreDir
+	loaded.MaxPayload = stdcmp.Or(loaded.MaxPayload, bed.MaxPayload)
+	loaded.HTTPSPort = randomPort(loaded.HTTPSPort)
+	loaded.NoSigs = bed.NoSigs
+	loaded.NoLog = bed.NoLog
+	loaded.Cluster = bed.Cluster
+	loaded.Routes = bed.Routes
 }
 
 func randomPort(port int) int {
@@ -107,7 +126,7 @@ func TestTheGeneratedAccountsHoldOnAServer(t *testing.T) {
 	for _, nodes := range []int{singleNode, threeNodes} {
 		t.Run(nodesName(nodes), func(t *testing.T) {
 			dir := generated(t).dir
-			cluster := startTrusting(t, nodes, filepath.Join(dir, confFile))
+			cluster := startTrusting(t, nodes, configFlag, filepath.Join(dir, confFile))
 			home := dialAs(t, cluster, dir, rights.TokensName)
 			if err := tokens.CreateBucket(t.Context(), home, nodes); err != nil {
 				t.Fatalf("CreateBucket as %s: %v", rights.TokensName, err)
@@ -116,12 +135,12 @@ func TestTheGeneratedAccountsHoldOnAServer(t *testing.T) {
 
 			for _, role := range rights.Roles() {
 				conn := dialAs(t, cluster, dir, role)
-				assertEveryGuardDenied(t, role, allLinks(conn), rightstest.RoleGuards(t, role))
+				assertEveryGuardDenied(t, role, allLinks(conn), rightstest.UserGuards(t, role))
 				assertTheGrantIsRead(t, role, conn)
 			}
 			provisioner := dialAs(t, cluster, dir, rights.ProvisionerName)
-			assertEveryGuardDenied(t, rights.ProvisionerName, []*natsjs.Link{provisioner.Control}, rights.ProvisionerGuards)
-			assertEveryGuardDenied(t, rights.TokensName, []*natsjs.Link{home.Control}, rights.TokensGuards)
+			assertEveryGuardDenied(t, rights.ProvisionerName, []*natsjs.Link{provisioner.Control}, rightstest.UserGuards(t, rights.ProvisionerName))
+			assertEveryGuardDenied(t, rights.TokensName, []*natsjs.Link{home.Control}, rightstest.UserGuards(t, rights.TokensName))
 			assertTheProvisionerCreates(t, provisioner, nodes)
 		})
 	}
@@ -212,7 +231,39 @@ func nodesName(nodes int) string {
 
 type shippedServer struct {
 	conf   string
+	args   []string
 	caFile string
+}
+
+type shippedManifest struct {
+	Spec struct {
+		Template struct {
+			Spec struct {
+				Containers []shippedContainer `yaml:"containers"`
+			} `yaml:"spec"`
+		} `yaml:"template"`
+	} `yaml:"spec"`
+}
+
+type shippedContainer struct {
+	Command []string `yaml:"command"`
+	Args    []string `yaml:"args"`
+}
+
+func shippedArgs(t *testing.T) []string {
+	t.Helper()
+	raw, err := os.ReadFile(shippedManifestPath)
+	if err != nil {
+		t.Fatalf("read the shipped manifest: %v", err)
+	}
+	var containers []shippedContainer
+	for _, document := range manifesttest.Decode[shippedManifest](t, shippedManifestPath, raw) {
+		containers = append(containers, document.Spec.Template.Spec.Containers...)
+	}
+	if len(containers) != 1 {
+		t.Fatalf("%s runs %d containers, want 1", shippedManifestPath, len(containers))
+	}
+	return slices.Concat(containers[0].Command, containers[0].Args)
 }
 
 func shipped(t *testing.T, accountsDir string) shippedServer {
@@ -228,8 +279,13 @@ func shipped(t *testing.T, accountsDir string) shippedServer {
 		mountedKey, strconv.Quote(issued.KeyFile),
 	).Replace(string(conf))
 	path := filepath.Join(filepath.Dir(accountsDir), filepath.Base(shippedConfPath))
+	args := shippedArgs(t)
+	for i, arg := range args {
+		args[i] = strings.ReplaceAll(arg, mountedConf, path)
+	}
 	return shippedServer{
 		conf:   filetest.WriteAt(t, path, []byte(local)),
+		args:   args,
 		caFile: authority.CAFile,
 	}
 }
@@ -243,33 +299,26 @@ func (s shippedServer) addSentinel(t *testing.T, token string) {
 	filetest.WriteAt(t, s.conf, append(conf, sentinelSetting+token...))
 }
 
-func (s shippedServer) assertAStrangerIsRefused(t *testing.T, cluster *natsjstest.Cluster) {
+func (s shippedServer) dialWithoutIdentity(t *testing.T) error {
 	t.Helper()
-	nc, err := nats.Connect(cluster.URLs()[0], nats.RootCAs(s.caFile), nats.Timeout(connectTimeout))
-	if err == nil {
-		nc.Close()
+	cluster := startTrusting(t, singleNode, s.args...)
+	conn, err := nats.Connect(cluster.URLs()[0], nats.RootCAs(s.caFile), nats.Timeout(connectTimeout))
+	if err != nil {
+		return err
 	}
-	if !errors.Is(err, nats.ErrAuthorization) {
-		t.Errorf("a dial without an identity = %v, want %v", err, nats.ErrAuthorization)
-	}
+	conn.Close()
+	return nil
 }
 
 func TestTheShippedServerAdmitsEveryGeneratedUser(t *testing.T) {
 	dir := generated(t).dir
 	site := shipped(t, dir)
-	cluster := startTrusting(t, singleNode, site.conf)
-	guards := map[string]func(natsjs.ProbeScope) []natsjs.ProbeTarget{
-		rights.ProvisionerName: rights.ProvisionerGuards,
-		rights.TokensName:      rights.TokensGuards,
-	}
-	for _, role := range rights.Roles() {
-		guards[role] = rightstest.RoleGuards(t, role)
-	}
+	cluster := startTrusting(t, singleNode, site.args...)
 	for _, name := range userNames() {
 		t.Run(name, func(t *testing.T) {
 			options := optionsAs(cluster, dir, name)
 			options.TLSCAFile = site.caFile
-			conn, err := natsjs.DialChecked(t.Context(), natsunittest.Settings(t, options), guards[name])
+			conn, err := natsjs.DialChecked(t.Context(), natsunittest.Settings(t, options), rightstest.UserGuards(t, name))
 			if err != nil {
 				t.Fatalf("DialChecked: %v", err)
 			}
@@ -279,20 +328,33 @@ func TestTheShippedServerAdmitsEveryGeneratedUser(t *testing.T) {
 }
 
 func TestTheShippedServerRefusesADialWithoutAnIdentity(t *testing.T) {
-	site := shipped(t, generated(t).dir)
-	site.assertAStrangerIsRefused(t, startTrusting(t, singleNode, site.conf))
+	err := shipped(t, generated(t).dir).dialWithoutIdentity(t)
+	if !errors.Is(err, nats.ErrAuthorization) {
+		t.Errorf("a dial without an identity = %v, want %v", err, nats.ErrAuthorization)
+	}
 }
 
 func TestTheShippedServerListensOnlyForClientsAndTheMonitor(t *testing.T) {
-	options, err := server.ProcessConfigFile(shipped(t, generated(t).dir).conf)
-	if err != nil {
-		t.Fatalf("ProcessConfigFile: %v", err)
-	}
+	options := serverOptions(t, shipped(t, generated(t).dir).args)
 	if diff := cmp.Diff([]string{clientPort, httpsMonitor}, listeners(options)); diff != "" {
 		t.Errorf("open listeners (-want +got):\n%s", diff)
 	}
+}
+
+func TestTheShippedServerTrustsOneOperator(t *testing.T) {
+	options := serverOptions(t, shipped(t, generated(t).dir).args)
 	if got := len(options.TrustedOperators); got != 1 {
 		t.Errorf("the server trusts %d operators, want 1", got)
+	}
+	if got := len(options.TrustedKeys); got != 0 {
+		t.Errorf("the server trusts %d keys beside the operator, want 0", got)
+	}
+}
+
+func TestTheShippedServerJoinsNoOtherServer(t *testing.T) {
+	options := serverOptions(t, shipped(t, generated(t).dir).args)
+	if got := len(options.LeafNode.Remotes); got != 0 {
+		t.Errorf("the server joins %d leafnode remotes, want 0", got)
 	}
 }
 
@@ -315,21 +377,38 @@ func listeners(options *server.Options) []string {
 }
 
 func TestATokenWithoutAKeyOpensNoAccount(t *testing.T) {
-	set, err := newAccounts()
-	if err != nil {
-		t.Fatalf("newAccounts: %v", err)
+	for _, name := range []string{systemAccount, appAccount, tokensAccount} {
+		t.Run(name, func(t *testing.T) {
+			set, err := newAccounts()
+			if err != nil {
+				t.Fatalf("newAccounts: %v", err)
+			}
+			target := map[string]*account{
+				systemAccount: set.system,
+				appAccount:    set.app,
+				tokensAccount: set.tokens,
+			}[name]
+			token := bearerToken(t, target)
+			if err := dialOnSentinel(t, set, token); !errors.Is(err, nats.ErrAuthorization) {
+				t.Errorf("a token without a key = %v, want %v", err, nats.ErrAuthorization)
+			}
+			target.claims.Limits.DisallowBearer = false
+			if err := dialOnSentinel(t, set, token); err != nil {
+				t.Errorf("the same token once the limit is lifted = %v, want admitted", err)
+			}
+		})
 	}
+}
+
+func dialOnSentinel(t *testing.T, set *accounts, token string) error {
+	t.Helper()
 	dir := filepath.Join(t.TempDir(), outputDir)
 	if err := writeConf(dir, set); err != nil {
 		t.Fatalf("writeConf: %v", err)
 	}
-	for _, target := range []*account{set.system, set.app, set.tokens} {
-		t.Run(target.claims.Name, func(t *testing.T) {
-			site := shipped(t, dir)
-			site.addSentinel(t, bearerToken(t, target))
-			site.assertAStrangerIsRefused(t, startTrusting(t, singleNode, site.conf))
-		})
-	}
+	site := shipped(t, dir)
+	site.addSentinel(t, token)
+	return site.dialWithoutIdentity(t)
 }
 
 func bearerToken(t *testing.T, signer *account) string {

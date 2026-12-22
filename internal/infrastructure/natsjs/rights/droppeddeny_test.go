@@ -130,8 +130,7 @@ func userInfoName(t *testing.T, link *natsjs.Link) string {
 
 func TestEveryUsersGuardsCatchEachDroppedDeny(t *testing.T) {
 	type args struct {
-		user   string
-		guards func(natsjs.ProbeScope) []natsjs.ProbeTarget
+		user string
 	}
 	type want struct {
 		covered []denyEntry
@@ -160,8 +159,7 @@ func TestEveryUsersGuardsCatchEachDroppedDeny(t *testing.T) {
 		{
 			name: "provisioner",
 			args: args{
-				user:   rights.ProvisionerName,
-				guards: rights.ProvisionerGuards,
+				user: rights.ProvisionerName,
 			},
 			want: want{
 				silent: unguardedSubscribe,
@@ -170,15 +168,13 @@ func TestEveryUsersGuardsCatchEachDroppedDeny(t *testing.T) {
 		{
 			name: "tokens",
 			args: args{
-				user:   rights.TokensName,
-				guards: rights.TokensGuards,
+				user: rights.TokensName,
 			},
 		},
 		{
 			name: "ingester",
 			args: args{
-				user:   rights.IngesterName,
-				guards: rightstest.RoleGuards(t, rights.IngesterName),
+				user: rights.IngesterName,
 			},
 			want: want{
 				covered: publishDenied(slices.Concat(
@@ -194,8 +190,7 @@ func TestEveryUsersGuardsCatchEachDroppedDeny(t *testing.T) {
 		{
 			name: "processor",
 			args: args{
-				user:   rights.ProcessorName,
-				guards: rightstest.RoleGuards(t, rights.ProcessorName),
+				user: rights.ProcessorName,
 			},
 			want: want{
 				covered: publishDenied(tokenWrites...),
@@ -208,6 +203,7 @@ func TestEveryUsersGuardsCatchEachDroppedDeny(t *testing.T) {
 			cluster := natsjstest.Start(t, droppedDenyNodes, natsjstest.WithAuth(natsjstest.NamedAuth{
 				RightsOf: droppingRights,
 			}))
+			guards := rightstest.UserGuards(t, tt.args.user)
 			granted, _ := rightstest.Of(tt.args.user)
 			entries := denyEntries(granted)
 			instance := rightstest.Instance(tt.args.user)
@@ -215,7 +211,7 @@ func TestEveryUsersGuardsCatchEachDroppedDeny(t *testing.T) {
 
 			got := droppedDeny{
 				User:       userInfoName(t, clean),
-				CleanOpens: probed(t, clean, tt.args.guards).Open,
+				CleanOpens: probed(t, clean, guards).Open,
 				Covered:    coveredByOther(entries),
 			}
 			for at, entry := range entries {
@@ -223,7 +219,7 @@ func TestEveryUsersGuardsCatchEachDroppedDeny(t *testing.T) {
 					continue
 				}
 				dropped := dialAs(t, cluster, tt.args.user, instance+dropMarker+strconv.Itoa(at)).Control
-				if len(probed(t, dropped, tt.args.guards).Open) == 0 {
+				if len(probed(t, dropped, guards).Open) == 0 {
 					got.Silent = append(got.Silent, entry)
 				}
 			}

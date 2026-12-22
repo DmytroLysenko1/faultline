@@ -15,3 +15,15 @@ func RoleGuards(tb testing.TB, name string) func(natsjs.ProbeScope) []natsjs.Pro
 	}
 	return guards
 }
+
+func UserGuards(tb testing.TB, name string) func(natsjs.ProbeScope) []natsjs.ProbeTarget {
+	tb.Helper()
+	switch name {
+	case rights.ProvisionerName:
+		return rights.ProvisionerGuards
+	case rights.TokensName:
+		return rights.TokensGuards
+	default:
+		return RoleGuards(tb, name)
+	}
+}
