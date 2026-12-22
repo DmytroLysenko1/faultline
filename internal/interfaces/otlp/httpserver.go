@@ -21,6 +21,7 @@ const (
 	netHTTPHeaderSlackBytes = 4 << 10
 	headerBudgetBytes       = MaxHeaderListBytes + netHTTPHeaderSlackBytes - 1
 	liftedBudgetBytes       = math.MaxInt64
+	maxHeaderValues         = 500
 	readOperation           = "read"
 )
 
@@ -201,6 +202,7 @@ func newHTTPServer(
 		WriteTimeout:                 options.SlotHoldLimit,
 		IdleTimeout:                  options.Keepalive.MaxConnectionIdle,
 		MaxHeaderBytes:               MaxHeaderListBytes,
+		MaxHeaderValueCount:          maxHeaderValues,
 		DisableGeneralOptionsHandler: true,
 		ConnContext:                  connContext,
 		ErrorLog:                     log.New(handler.export.events, "", 0),

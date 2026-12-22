@@ -1161,6 +1161,7 @@ func TestHTTPWriteWatchdogCutsASlowReader(t *testing.T) {
 
 type serverSettings struct {
 	MaxHeaderBytes               int
+	MaxHeaderValueCount          int
 	ReadHeaderTimeout            time.Duration
 	ReadTimeout                  time.Duration
 	WriteTimeout                 time.Duration
@@ -1176,6 +1177,7 @@ func TestHTTPServerSettings(t *testing.T) {
 	server := fixture.server
 	got := serverSettings{
 		MaxHeaderBytes:               server.MaxHeaderBytes,
+		MaxHeaderValueCount:          server.MaxHeaderValueCount,
 		ReadHeaderTimeout:            server.ReadHeaderTimeout,
 		ReadTimeout:                  server.ReadTimeout,
 		WriteTimeout:                 server.WriteTimeout,
@@ -1187,6 +1189,7 @@ func TestHTTPServerSettings(t *testing.T) {
 	}
 	want := serverSettings{
 		MaxHeaderBytes:               16384,
+		MaxHeaderValueCount:          500,
 		ReadHeaderTimeout:            3 * time.Second,
 		ReadTimeout:                  18 * time.Second,
 		WriteTimeout:                 15 * time.Second,
