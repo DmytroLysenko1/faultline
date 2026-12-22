@@ -589,12 +589,9 @@ func openConnectionCases() []connectionCase {
 			want:     openFor(http.StatusRequestEntityTooLarge),
 		},
 		{
-			name:    "413 for a chunked body over the limit",
-			prepare: keepFixture,
-			requests: requestsOf(refusedMidBody(func(request *rawRequest) {
-				request.chunked = true
-				request.body = make([]byte, chunkedOverLimit)
-			})),
+			name:     "413 for a chunked body over the limit",
+			prepare:  keepFixture,
+			requests: requestsOf(refusedMidBody(chunkedOverTheLimit)),
 			want: connectionOutcome{
 				Statuses:    []int{http.StatusRequestEntityTooLarge},
 				Announced:   []int{http.StatusRequestEntityTooLarge},
@@ -875,6 +872,11 @@ func overTheLimit(request *rawRequest) {
 	request.body = make([]byte, MaxRecvMsgBytes+1)
 }
 
+func chunkedOverTheLimit(request *rawRequest) {
+	request.chunked = true
+	request.body = make([]byte, chunkedOverLimit)
+}
+
 func overTheDrainLimit(request *rawRequest) {
 	request.body = make([]byte, overDrainLimitBytes)
 }
@@ -909,12 +911,9 @@ func TestAPermanentRefusalReachesAClientThatSendsItsWholeBodyFirst(t *testing.T)
 			want:   http.StatusRequestEntityTooLarge,
 		},
 		{
-			name: "413 for a chunked body",
-			adjust: func(request *rawRequest) {
-				request.chunked = true
-				request.body = make([]byte, chunkedOverLimit)
-			},
-			want: http.StatusRequestEntityTooLarge,
+			name:   "413 for a chunked body",
+			adjust: chunkedOverTheLimit,
+			want:   http.StatusRequestEntityTooLarge,
 		},
 		{
 			name: "400 for a body that is not gzip",
@@ -938,6 +937,24 @@ func TestAPermanentRefusalReachesAClientThatSendsItsWholeBodyFirst(t *testing.T)
 			})
 		}
 	}
+}
+
+func TestAChunkedBodyOverTheLimitIsReadToItsEndBeforeTheClose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := serverOf(t, newRunFixture(t, acceptFunc(accepting))).servePipes(t).dial(t)
+		request := refusedMidBody(chunkedOverTheLimit)
+		sent := make(chan error, 1)
+		client.writers.Go(func() {
+			_, err := client.conn.Write(request.encoded())
+			sent <- err
+		})
+		if diff := cmp.Diff([]int{http.StatusRequestEntityTooLarge}, client.statuses(stopNever)); diff != "" {
+			t.Errorf("statuses (-want +got):\n%s", diff)
+		}
+		if err := <-sent; err != nil {
+			t.Errorf("the server closed on a client that is still sending: %v", err)
+		}
+	})
 }
 
 func TestAPanicBeforeTheHandlerIsLoggedOnce(t *testing.T) {
