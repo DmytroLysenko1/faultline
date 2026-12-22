@@ -41,7 +41,7 @@ func (l *Listener) unauthenticatedVictim() *trackedConn {
 func (l *Listener) lapsedVictim(sinceEpoch time.Duration) *trackedConn {
 	var oldest *trackedConn
 	for conn := range l.conns {
-		if conn.lapsed(sinceEpoch, l.Limits.ActiveWindow) && idleEarlier(conn, oldest) {
+		if !conn.fresh(sinceEpoch, l.Limits.ActiveWindow) && idleEarlier(conn, oldest) {
 			oldest = conn
 		}
 	}

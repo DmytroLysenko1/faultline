@@ -423,7 +423,7 @@ func TestAdmissionLimitsAreRefusedOutsideTheirRanges(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := otlp.ValidateAdmission(tt.args, new(otlp.Listen))
+			err := otlp.ValidateAdmission(tt.args, false)
 			if diff := cmp.Diff(tt.want, fielderrtest.Render(err)); diff != "" {
 				t.Errorf("refusals (-want +got):\n%s", diff)
 			}
@@ -433,13 +433,9 @@ func TestAdmissionLimitsAreRefusedOutsideTheirRanges(t *testing.T) {
 
 func TestValidateAdmissionBoundsBothPorts(t *testing.T) {
 	type args struct {
-		grpc    int
-		http    int
-		address netaddr.ListenAddress
-	}
-	address := netaddr.ListenAddress{
-		Host: "127.0.0.1",
-		Port: "4318",
+		grpc        int
+		http        int
+		httpEnabled bool
 	}
 	tests := []struct {
 		name string
@@ -449,43 +445,43 @@ func TestValidateAdmissionBoundsBothPorts(t *testing.T) {
 		{
 			name: "the lowest http limit",
 			args: args{
-				grpc:    64,
-				http:    1,
-				address: address,
+				grpc:        64,
+				http:        1,
+				httpEnabled: true,
 			},
 		},
 		{
 			name: "the highest http limit",
 			args: args{
-				grpc:    64,
-				http:    1024,
-				address: address,
+				grpc:        64,
+				http:        1024,
+				httpEnabled: true,
 			},
 		},
 		{
 			name: "no http connections",
 			args: args{
-				grpc:    64,
-				http:    0,
-				address: address,
+				grpc:        64,
+				http:        0,
+				httpEnabled: true,
 			},
 			want: []string{"otlp.HTTPMaxConnections: 0 must not be below 1"},
 		},
 		{
 			name: "http connections above the highest",
 			args: args{
-				grpc:    64,
-				http:    1025,
-				address: address,
+				grpc:        64,
+				http:        1025,
+				httpEnabled: true,
 			},
 			want: []string{"otlp.HTTPMaxConnections: 1025 must not be above 1024"},
 		},
 		{
 			name: "no grpc connections",
 			args: args{
-				grpc:    0,
-				http:    64,
-				address: address,
+				grpc:        0,
+				http:        64,
+				httpEnabled: true,
 			},
 			want: []string{"otlp.MaxConnections: 0 must not be below 1"},
 		},
@@ -504,10 +500,7 @@ func TestValidateAdmissionBoundsBothPorts(t *testing.T) {
 				MaxConnections:     tt.args.grpc,
 				HTTPMaxConnections: tt.args.http,
 			}
-			listen := &otlp.Listen{
-				HTTPAddress: tt.args.address,
-			}
-			if diff := cmp.Diff(tt.want, fielderrtest.Render(otlp.ValidateAdmission(limits, listen))); diff != "" {
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(otlp.ValidateAdmission(limits, tt.args.httpEnabled))); diff != "" {
 				t.Errorf("refusals (-want +got):\n%s", diff)
 			}
 		})

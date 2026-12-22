@@ -80,10 +80,6 @@ func (c *trackedConn) fresh(sinceEpoch, window time.Duration) bool {
 	return state.shielded() || sinceEpoch < state.idleSince()+window
 }
 
-func (c *trackedConn) lapsed(sinceEpoch, window time.Duration) bool {
-	return c.everAuthenticated && !c.fresh(sinceEpoch, window)
-}
-
 func acceptedEarlier(conn, than *trackedConn) bool {
 	return than == nil || conn.order < than.order
 }

@@ -54,10 +54,10 @@ type IngestLimits struct {
 	HTTPMaxConnections int
 }
 
-func ValidateAdmission(limits IngestLimits, listen *Listen) error {
+func ValidateAdmission(limits IngestLimits, httpEnabled bool) error {
 	rate := fielderr.Counts(FieldRequestsPerSecond).Between(admission.MinRequestsPerSecond, MaxRequestsPerSecond)
 	refused := errors.Join(rate.Check(limits.RequestsPerSecond), connectionsWithin(FieldMaxConnections, limits.MaxConnections))
-	if !listen.HTTPEnabled() {
+	if !httpEnabled {
 		return refused
 	}
 	return errors.Join(refused, connectionsWithin(FieldHTTPMaxConnections, limits.HTTPMaxConnections))

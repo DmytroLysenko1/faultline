@@ -102,7 +102,7 @@ type published struct {
 func Layer(config *Config, auth AuthSource) (rolestack.Layer, error) {
 	addresses := config.listen()
 	certificate, listenErr := otlp.ListenCertificate(addresses)
-	if err := errors.Join(listenErr, otlp.ValidateAdmission(config.limits(), addresses)); err != nil {
+	if err := errors.Join(listenErr, otlp.ValidateAdmission(config.limits(), addresses.HTTPEnabled())); err != nil {
 		return rolestack.Layer{}, err
 	}
 	unit := &receiver{
