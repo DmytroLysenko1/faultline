@@ -502,7 +502,7 @@ stateDiagram-v2
 | Жив ли конвейер? | `/healthz`, `lifecycle.state`, неожиданный выход компонента → код 1 |
 
 Решения:
-- **Логи:** `slog.NewJSONHandler` в stderr (FR-OPS-004), уровень из `LOG_LEVEL`, стабильные имена событий (`pipeline.stats`, `otlp.export.rejected`, `otlp.export.overloaded`, `lifecycle.state`, `lifecycle.drain_incomplete`, `lifecycle.component_exit`, `lifecycle.forced_stop`, `lifecycle.start_failed`, `config.memory_limit`, `pipeline.stats_failed`, `self_tracing.export_failed`, `otlp.export.too_large`, `otlp.export.failed`, `otlp.export.decode_rejected`, `rpc.panic`, `api.panic`, `api.get_graph_failed`, `api.busy`, `api.reject_write_failed`, `api.io_deadline_unsupported`). Ошибки логируются только на границах: интерсепторы, Pipeline, `run`. Корреляция: `trace_id` входящего `traceparent` (если есть) в атрибутах лога RPC.
+- **Логи:** `slog.NewJSONHandler` в stderr (FR-OPS-004), уровень из `LOG_LEVEL`, стабильные имена событий (`pipeline.stats`, `otlp.export.rejected`, `otlp.export.overloaded`, `lifecycle.state`, `lifecycle.listening`, `lifecycle.drain_incomplete`, `lifecycle.component_exit`, `lifecycle.forced_stop`, `lifecycle.start_failed`, `config.memory_limit`, `pipeline.stats_failed`, `self_tracing.export_failed`, `otlp.export.too_large`, `otlp.export.failed`, `otlp.export.decode_rejected`, `rpc.panic`, `api.panic`, `api.get_graph_failed`, `api.busy`, `api.reject_write_failed`, `api.io_deadline_unsupported`). Ошибки логируются только на границах: интерсепторы, Pipeline, `run`. Корреляция: `trace_id` входящего `traceparent` (если есть) в атрибутах лога RPC.
 - **`pipeline.stats`:** Info-лог раз в 30 s со всеми счётчиками `PairingStats` и `GraphStats` (`graph_overflow`, `unanswered_overflow`, `node_overflow`), ingest-счётчиками, ревизией и глубиной журнала (формат — срез 5b-3, D2; при остановке — финальная запись `final: true`). Пишет его отдельный компонент в `cmd/faultline` (тикер + `ctx.Done()`), который читает **опубликованный снимок** через `memgraph`, атомарные счётчики `AcceptBatch` и `memjournal.Stats()` под его мьютексом; состояние горутины Pipeline она не трогает, поэтому гонки нет и лог идёт и в простое. Метрики Prometheus — шаг 6.
 - **Self-tracing:** спаны стартуют только на пути API (`GetGraph`). Путь приёма и обработки (`Export`, `AcceptBatch`, `Pipeline`) **не трассируется** вовсе: иначе каждый принятый пакет порождал бы новые спаны, и при экспорте через Collector, который шлёт трейсы обратно в faultline, возникла бы петля с самоусилением. Сравнение адресов (`localhost` против `127.0.0.1`, DNS сервиса, Collector посередине) петлю не ловит, поэтому защита — в отсутствии спанов на пути приёма, а не в валидации адреса. По умолчанию провайдер — no-op; экспорт включается через `SELF_TRACING_ENDPOINT`. Глобальный провайдер OTel не ставится, запрет трассировки на пути приёма держит depguard (срез 5b-3, D4–D6).
 
@@ -512,8 +512,8 @@ stateDiagram-v2
 
 | Переменная | По умолчанию | Допустимо |
 |---|---|---|
-| `OTLP_GRPC_ADDR` | `127.0.0.1:4317` | `host:port`; в манифесте `0.0.0.0:4317` |
-| `API_ADDR` | `127.0.0.1:8080` | `host:port`; в манифесте `0.0.0.0:8080` |
+| `OTLP_GRPC_ADDR` | `127.0.0.1:4317` | `host:port`, порт 0 — выбирает ядро; в манифесте `0.0.0.0:4317` |
+| `API_ADDR` | `127.0.0.1:8080` | `host:port`, порт 0 — выбирает ядро; в манифесте `0.0.0.0:8080` |
 | `JOURNAL_MAX_BYTES` | `64MiB` | 48 MiB … 512 MiB (нижняя граница больше `Footprint()` любого запроса 4 МиБ, см. «Бюджет памяти») |
 | `JOURNAL_MAX_BATCHES` | `4096` | 1 … 1 000 000 |
 | `PAIRING_TTL` | `10s` | `time.ParseDuration`, 1 s … 5 min |
@@ -522,7 +522,7 @@ stateDiagram-v2
 | `TOMBSTONE_MAX` | `1000000` | 1 … 5 000 000 |
 | `GRAPH_MAX_NODES` | `10000` | 1 … 20 000 |
 | `GRAPH_MAX_EDGES` | `50000` | 1 … 100 000 |
-| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`; строку `lifecycle.listening` не скрывает ни один уровень |
 | `SELF_TRACING_ENDPOINT` | пусто (no-op) | `host:port`, не равный `OTLP_GRPC_ADDR`; без TLS — только внутри кластера; трассируется только путь API (см. «Self-tracing», срез 5b-3) |
 | `GOMEMLIMIT` (рантайм Go) | `memory.max × 1408 / 2048` в контейнере, иначе `1408MiB` | число с единицей рантайма; `off` и значение больше `memory.max` — отказ старта (срез 5b-1, D5) |
 
@@ -1085,7 +1085,7 @@ func (p *Pipeline) Run(ctx context.Context) error
   - не задана — значение по умолчанию; задана пустой строкой — ошибка (`value: ""` в Helm — опечатка); исключение — `SELF_TRACING_ENDPOINT`, где пусто = выключено;
   - пробелы и регистр не исправляются: `" 10s"`, `"10S"`, `"Info"` — ошибки;
   - целые без `+` и `-`; размер — целое и единица `B`, `KiB`, `MiB`, `GiB`; без единицы — ошибка (`64` вместо `64MiB`); переполнение проверяется **до** умножения (`n > MaxInt64 / unit`);
-  - адрес — `host:port` без пробелов, хост непустой (`:4317` молча слушал бы все интерфейсы), порт 1 … 65535 (тесты передают листенеры на `:0` прямо в `run`, а не через env); IPv6 в скобках;
+  - адрес — `host:port` без пробелов, хост непустой (`:4317` молча слушал бы все интерфейсы), порт 1 … 65535; у адресов слушателей (`OTLP_GRPC_ADDR`, `API_ADDR`) допустим и порт 0 — его выбирает ядро, а настоящий адрес пишет `lifecycle.listening`; IPv6 в скобках;
   - перекрёстная проверка `TOMBSTONE_TTL ≥ PAIRING_TTL` — только если обе переменные разобраны;
   - сообщения: `PAIRING_TTL: invalid duration "10", want e.g. 10s`; `GRAPH_MAX_NODES: 30000 must not be above 20000`; `FEED_MAX_BYTES: 32MiB must not be below 48MiB`.
 - **D7 — бинарник и передача в 5b-2** (сигнатуры `run` и сборки уточнены срезом 5b-2, D1–D3: `newSystem(*Config)`, `run(ctx, stop, sys, listeners, budget) error`). `faultline all` — единственная подкоманда шага 1 (раздел «Команды»); без подкоманды или с неизвестной — exit 2 и строка использования. `main` = `os.Exit(realMain(process{Args, Lookup: os.LookupEnv, ReadCgroup: readCgroupMemoryMax, SetMemoryLimit: debug.SetMemoryLimit, Stderr: os.Stderr}))`: всё, что трогает процесс, передаётся явно, и тест не меняет предел памяти своего процесса. Порядок, который продолжит 5b-2: подкоманда → `Load` → `memoryLimit` → `debug.SetMemoryLimit` → `checkBudget` → (5b-2: логгер, `net.Listen`, `run(ctx, cfg, …)`). `run` получает `Config` и лимитов не строит, только читает его; `checkBudget` и вклады принимают `*Config` (`gocritic hugeParam`: 120 B) и его не меняют. Коды выхода: 0 — годен, 2 — подкоманда, конфиг, предел памяти или бюджет, 1 — не удалось написать причину в stderr. В 5b-1 `faultline all` с годным конфигом выходит с 0.

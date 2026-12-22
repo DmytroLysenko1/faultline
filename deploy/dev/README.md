@@ -143,6 +143,7 @@ The skeleton runs one `faultline all` pod (the image entrypoint) and one NATS po
 | the write probe got no answer within 2 s for some subject of a link, or could not read the user's account in a cluster | Error `nats.write_probe_unresolved{stage=conn/write_probe, link, unresolved, hint}`: `link` names the link, `unresolved` the subjects without an answer; the start is held up to 2 s per link | code 1 |
 | `NATS_WRITE_PROBE` is neither `enforce` nor `warn` | one line on stderr: `NATS_WRITE_PROBE: unknown value "…", want enforce or warn` | code 2 |
 | the checkpoint cannot be restored | Error `checkpoint.restore_failed{hint="CHECKPOINT_RECOVERY=discard:p0:…"}` | code 1 |
+| a port is open | Info `lifecycle.listening{layer, component, address}`, one line per listener at every `LOG_LEVEL`: `component` is `api` or `otlp`, `address` is the address the socket holds, also when the variable names port 0 | — |
 | everything is up | Info `lifecycle.state{state=serving}`, `/readyz` 200 | — |
 
 `/healthz` is the liveness probe and answers 200 while the process runs, including while it waits for NATS, the token bucket, the lease or the streams; `/readyz` is the readiness probe and answers 200 only while serving. Never put `/readyz` on a liveness or startup probe: a standby waits for the lease without a limit. If you add a startup probe on `/readyz` anyway, give it at least 80 s, the restore budget at the defaults.
