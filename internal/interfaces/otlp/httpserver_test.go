@@ -37,6 +37,10 @@ const (
 	contentLengthLine   = "Content-Length: %d\r\n"
 	stopNever           = -1
 	loopbackConnections = 64
+	h2cPreface          = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+	spdyProtocol        = "spdy/3"
+	refusedPerKind      = 10
+	authRejectedEvent   = "otlp.auth.rejected"
 	serverFailedEvent   = "otlp.http.server.failed"
 	garbageHandshakes   = 500
 	garbageHandshake    = "not a TLS client hello\r\n\r\n"
@@ -246,6 +250,18 @@ func (c *rawClient) exchange(limit int) ([]answer, bool) {
 	return read, false
 }
 
+func (c *rawClient) statuses(limit int) []int {
+	return statusesOf(c.answers(limit))
+}
+
+func statusesOf(answers []answer) []int {
+	var codes []int
+	for _, read := range answers {
+		codes = append(codes, read.Status)
+	}
+	return codes
+}
+
 type rawRequest struct {
 	method    string
 	target    string
@@ -334,6 +350,11 @@ func exportsOf(count int, shape func(rawRequest) rawRequest) func(t *testing.T) 
 }
 
 func asIs(request rawRequest) rawRequest {
+	return request
+}
+
+func unauthenticated(request rawRequest) rawRequest {
+	request.headers = []string{contentTypeHeader.String() + ": " + protobufMediaType.String()}
 	return request
 }
 
@@ -554,6 +575,12 @@ func (l signallingListener) Accept() (net.Conn, error) {
 	return conn, nil
 }
 
+func plainLoopback() loopbackSetup {
+	return loopbackSetup{
+		maxConnections: loopbackConnections,
+	}
+}
+
 func serveLoopback(t *testing.T, fixture runFixture, setup loopbackSetup) loopbackServer {
 	t.Helper()
 	return serveLoopbackWith(t, fixture, setup, keepFixture)
@@ -605,6 +632,15 @@ func transportOf(t *testing.T, secure bool) (*tls.Certificate, *tls.Config) {
 	}
 }
 
+func (s loopbackServer) dial(t *testing.T) *rawClient {
+	t.Helper()
+	conn, err := dialLoopback(t, s.address, s.secure)
+	if err != nil {
+		t.Fatalf("dial %s: %v", s.address, err)
+	}
+	return newRawClient(t, conn)
+}
+
 func dialLoopback(t *testing.T, address string, secure *tls.Config) (net.Conn, error) {
 	t.Helper()
 	var dialer net.Dialer
@@ -631,5 +667,246 @@ func secureLoopback() loopbackSetup {
 	return loopbackSetup{
 		secure:         true,
 		maxConnections: loopbackConnections,
+	}
+}
+
+type handshakeOutcome struct {
+	Handshake bool
+	Protocol  string
+	Statuses  []int
+}
+
+func handshakeWith(t *testing.T, shape func(*tls.Config)) handshakeOutcome {
+	t.Helper()
+	server := serveLoopback(t, newRunFixture(t, acceptFunc(accepting)), secureLoopback())
+	config := server.secure.Clone()
+	shape(config)
+	conn, err := dialLoopback(t, server.address, config)
+	if err != nil {
+		return handshakeOutcome{}
+	}
+	secured, isTLS := conn.(*tls.Conn)
+	if !isTLS {
+		t.Fatalf("dialled a %T, want a TLS connection", conn)
+	}
+	client := newRawClient(t, conn)
+	client.send(exportOf(t))
+	return handshakeOutcome{
+		Handshake: true,
+		Protocol:  secured.ConnectionState().NegotiatedProtocol,
+		Statuses:  client.statuses(1),
+	}
+}
+
+func TestHTTPRefusesTLS12(t *testing.T) {
+	tests := []struct {
+		name    string
+		highest uint16
+		want    handshakeOutcome
+	}{
+		{
+			name:    "TLS 1.2 is refused",
+			highest: tls.VersionTLS12,
+		},
+		{
+			name:    "TLS 1.3 is served",
+			highest: tls.VersionTLS13,
+			want: handshakeOutcome{
+				Handshake: true,
+				Protocol:  http1Protocol.String(),
+				Statuses:  []int{http.StatusOK},
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := handshakeWith(t, func(config *tls.Config) {
+				config.MaxVersion = test.highest
+			})
+			if diff := cmp.Diff(test.want, got); diff != "" {
+				t.Errorf("handshake (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestHTTPSpeaksOnlyHTTP1(t *testing.T) {
+	tests := []struct {
+		name      string
+		protocols []string
+		want      handshakeOutcome
+	}{
+		{
+			name:      "h2 and http/1.1 offered",
+			protocols: []string{http2Protocol.String(), http1Protocol.String()},
+			want: handshakeOutcome{
+				Handshake: true,
+				Protocol:  http1Protocol.String(),
+				Statuses:  []int{http.StatusOK},
+			},
+		},
+		{
+			name: "no ALPN",
+			want: handshakeOutcome{
+				Handshake: true,
+				Statuses:  []int{http.StatusOK},
+			},
+		},
+		{
+			name:      "only h2 offered",
+			protocols: []string{http2Protocol.String()},
+		},
+		{
+			name:      "only spdy/3 offered",
+			protocols: []string{spdyProtocol},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := handshakeWith(t, func(config *tls.Config) {
+				config.NextProtos = test.protocols
+			})
+			if diff := cmp.Diff(test.want, got); diff != "" {
+				t.Errorf("handshake (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestHTTPRefusesAnH2CPreface(t *testing.T) {
+	server := serveLoopback(t, newRunFixture(t, acceptFunc(accepting)), plainLoopback())
+	client := server.dial(t)
+	if _, err := io.WriteString(client.conn, h2cPreface); err != nil {
+		t.Fatalf("write the h2c preface: %v", err)
+	}
+	if diff := cmp.Diff([]int{http.StatusNotFound}, client.statuses(stopNever)); diff != "" {
+		t.Errorf("statuses (-want +got):\n%s", diff)
+	}
+}
+
+type evictionOutcome struct {
+	AuthenticatedStatuses []int
+	SilentStatuses        []int
+	SilentEnded           bool
+	Evicted               uint64
+}
+
+func TestAnAuthenticatedHTTPConnectionIsNotEvictedFirst(t *testing.T) {
+	setup := plainLoopback()
+	setup.maxConnections = 2
+	server := serveLoopback(t, newRunFixture(t, acceptFunc(accepting)), setup)
+	authenticated := server.dial(t)
+	server.waitAccepted(t)
+	authenticated.send(exportOf(t))
+	first := authenticated.statuses(1)
+	silent := server.dial(t)
+	server.waitAccepted(t)
+	server.dial(t)
+	server.waitAccepted(t)
+	silentAnswers, silentEnded := silent.exchange(stopNever)
+	authenticated.send(exportOf(t))
+	got := evictionOutcome{
+		AuthenticatedStatuses: append(first, authenticated.statuses(1)...),
+		SilentStatuses:        statusesOf(silentAnswers),
+		SilentEnded:           silentEnded,
+		Evicted:               server.limited.Stats().EvictedUnauthenticated,
+	}
+	want := evictionOutcome{
+		AuthenticatedStatuses: []int{http.StatusOK, http.StatusOK},
+		SilentEnded:           true,
+		Evicted:               1,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("eviction (-want +got):\n%s", diff)
+	}
+}
+
+func (s loopbackServer) waitAccepted(t *testing.T) {
+	t.Helper()
+	select {
+	case <-s.accepted:
+	case <-t.Context().Done():
+		t.Fatal("the listener never handed the connection to the server")
+	}
+}
+
+func refusedRequestOf(t *testing.T, kind httpRefusalKind) rawRequest {
+	t.Helper()
+	request := exportOf(t)
+	if kind == refusedUnsupportedMediaType {
+		request.headers = []string{
+			contentTypeHeader.String() + ": " + jsonMediaType,
+			"Authorization: " + bearerOf(otlptest.Token),
+		}
+		return request
+	}
+	request.declared = MaxRecvMsgBytes + 1
+	return request
+}
+
+type refusalLog struct {
+	Refused  [httpRefusalCount]uint64
+	Records  []map[string]any
+	Admitted uint64
+}
+
+func TestHTTPRefusalsCarryTheTokenAndThePeer(t *testing.T) {
+	server := serveLoopback(t, newRunFixture(t, acceptFunc(accepting)), plainLoopback())
+	peers := map[httpRefusalKind]string{}
+	for _, kind := range []httpRefusalKind{refusedUnsupportedMediaType, refusedBodyTooLarge} {
+		for range refusedPerKind {
+			client := server.dial(t)
+			client.send(refusedRequestOf(t, kind))
+			client.statuses(1)
+			if _, seen := peers[kind]; !seen {
+				peers[kind] = client.conn.LocalAddr().String()
+			}
+		}
+	}
+	got := refusalLog{
+		Records:  logtest.Picked(server.logs.All(t, refusedEvent), "reason", "token_id", "peer"),
+		Admitted: server.gate.Admission.Stats().Admitted,
+	}
+	for kind := range httpRefusalCount {
+		got.Refused[kind] = server.handler.events.refused[kind].Load()
+	}
+	want := refusalLog{
+		Refused: [httpRefusalCount]uint64{
+			refusedUnsupportedMediaType: refusedPerKind,
+			refusedBodyTooLarge:         refusedPerKind,
+		},
+		Records: []map[string]any{
+			{
+				"reason":   "unsupported_media_type",
+				"token_id": otlptest.TokenID,
+				"peer":     peers[refusedUnsupportedMediaType],
+			},
+			{
+				"reason":   "body_too_large",
+				"token_id": otlptest.TokenID,
+				"peer":     peers[refusedBodyTooLarge],
+			},
+		},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("refusals (-want +got):\n%s", diff)
+	}
+}
+
+func TestHTTPAuthRejectionsCarryThePeer(t *testing.T) {
+	server := serveLoopback(t, newRunFixture(t, acceptFunc(accepting)), plainLoopback())
+	client := server.dial(t)
+	client.send(unauthenticated(exportOf(t)))
+	statuses := client.statuses(1)
+	want := []map[string]any{
+		{
+			"peer": client.conn.LocalAddr().String(),
+		},
+	}
+	if diff := cmp.Diff([]int{http.StatusUnauthorized}, statuses); diff != "" {
+		t.Errorf("statuses (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(want, logtest.Picked(server.logs.All(t, authRejectedEvent), "peer")); diff != "" {
+		t.Errorf("auth rejections (-want +got):\n%s", diff)
 	}
 }
