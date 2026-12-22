@@ -10,6 +10,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
@@ -580,7 +581,7 @@ func TestTheProcessorReportsEveryRuleThatFailsInLoadAndBuildAtOnce(t *testing.T)
 		envSketchEntries:     "3000000",
 		envIdleAdvanceAfter:  "500ms",
 		envAPIResponseBudget: "128MiB",
-		envSelfTracing:       defaultOTLPAddr,
+		envSelfTracing:       otlp.DefaultAddress,
 	}), processorRole())
 	want := []string{
 		"TOMBSTONE_TTL: 20s must not be below PAIRING_TTL (30s)",
@@ -646,7 +647,7 @@ func TestASelfTracingEndpointAtTheIngestAddressRefusesToStartNamingBothVariables
 	for _, command := range []string{commandIngester, commandProcessor, commandAll} {
 		t.Run(command, func(t *testing.T) {
 			values := processorEnvironment(t, map[string]string{
-				envSelfTracing: defaultOTLPAddr,
+				envSelfTracing: otlp.DefaultAddress,
 			})
 			want := `SELF_TRACING_ENDPOINT: "127.0.0.1:4317" must differ from OTLP_GRPC_ADDR`
 			assertRefusedWithTheLine(t, command, values, want)

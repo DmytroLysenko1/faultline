@@ -135,10 +135,6 @@ func TestTheLayerBudgetCoversTheDrainGraceAndTheCloseWait(t *testing.T) {
 	difftest.Assert(t, "stop budget", 3500*time.Millisecond+httpstop.CloseWait, current.StopBudget)
 }
 
-func TestTheDrainGraceIsTheHandshakeTimeoutAndHalfASecond(t *testing.T) {
-	difftest.Assert(t, "drain grace", 3500*time.Millisecond, drainGrace)
-}
-
 func TestTheAdmissionTokensReserveTwoEntriesPerGrant(t *testing.T) {
 	current := layerOf(t, &Config{
 		Address:           unservedAddress(),

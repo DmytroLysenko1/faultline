@@ -175,15 +175,15 @@ func TestALegitimateClientReconnectsDuringAConnectionFlood(t *testing.T) {
 		},
 		{
 			name: "all, 500 conn/s, no delay",
-			args: args{limitOfAllRole, floodRate, 0},
+			args: args{otlp.DefaultAllMaxConnections, floodRate, 0},
 		},
 		{
 			name: "all, 100 conn/s, 20 ms to the first stream",
-			args: args{limitOfAllRole, 100, 20 * time.Millisecond},
+			args: args{otlp.DefaultAllMaxConnections, 100, 20 * time.Millisecond},
 		},
 		{
 			name: "all, 50 conn/s, 50 ms to the first stream",
-			args: args{limitOfAllRole, 50, 50 * time.Millisecond},
+			args: args{otlp.DefaultAllMaxConnections, 50, 50 * time.Millisecond},
 		},
 	}
 	for _, tt := range tests {

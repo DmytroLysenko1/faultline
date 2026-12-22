@@ -41,7 +41,6 @@ const (
 	silentConnections = 64
 	openPoll          = time.Millisecond
 	openWithin        = 10 * time.Second
-	limitOfAllRole    = 4
 )
 
 type connClock interface {
@@ -361,7 +360,7 @@ func TestOneTokenCannotHoldAllConnections(t *testing.T) {
 	}{
 		{
 			name: "the limit of all",
-			args: limitOfAllRole,
+			args: otlp.DefaultAllMaxConnections,
 		},
 		{
 			name: "the limit of the ingester",

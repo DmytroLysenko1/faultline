@@ -66,11 +66,11 @@ func TestARefusedFloodStaysWithinTheConnectionsBudget(t *testing.T) {
 	}{
 		{
 			name: "all, no header",
-			args: refusedFloodRow{limitOfAllRole, 0},
+			args: refusedFloodRow{otlp.DefaultAllMaxConnections, 0},
 		},
 		{
 			name: "all, 15 KiB header",
-			args: refusedFloodRow{limitOfAllRole, refusedFloodHeaderBytes},
+			args: refusedFloodRow{otlp.DefaultAllMaxConnections, refusedFloodHeaderBytes},
 		},
 		{
 			name: "ingester, no header",

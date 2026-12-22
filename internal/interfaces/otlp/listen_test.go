@@ -201,7 +201,7 @@ func TestAListenerOffLoopbackNeedsAReadableTLSPair(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			certificate, err := otlp.ListenCertificate(tt.args)
+			certificate, err := otlp.ListenCertificate(&tt.args)
 			got := listenWant{
 				Refusals: fielderrtest.Render(err),
 				Subject:  subjectOf(certificate),
@@ -216,75 +216,204 @@ func TestAListenerOffLoopbackNeedsAReadableTLSPair(t *testing.T) {
 	}
 }
 
-func TestAdmissionLimitsAreRefusedOutsideTheirRanges(t *testing.T) {
-	type args struct {
-		requestsPerSecond int
-		maxConnections    int
+func TestPlaintextListenRefusesNonLoopbackAddresses(t *testing.T) {
+	loopback := netaddr.ListenAddress{
+		Host: "127.0.0.1",
+		Port: "4317",
 	}
 	tests := []struct {
 		name string
-		args args
+		args otlp.Listen
+		want []string
+	}{
+		{
+			name: "http on every v4 interface",
+			args: otlp.Listen{
+				Address: loopback,
+				HTTPAddress: netaddr.ListenAddress{
+					Host: "0.0.0.0",
+					Port: "4318",
+				},
+			},
+			want: []string{
+				`otlp.HTTPAddress: "0.0.0.0:4318" is not a loopback IP literal and needs TLS, ` +
+					"set otlp.TLSCertFile and otlp.TLSKeyFile",
+			},
+		},
+		{
+			name: "http on localhost",
+			args: otlp.Listen{
+				Address: loopback,
+				HTTPAddress: netaddr.ListenAddress{
+					Host: "localhost",
+					Port: "4318",
+				},
+			},
+			want: []string{
+				`otlp.HTTPAddress: "localhost:4318" is not a loopback IP literal and needs TLS, ` +
+					"set otlp.TLSCertFile and otlp.TLSKeyFile",
+			},
+		},
+		{
+			name: "http on every v6 interface",
+			args: otlp.Listen{
+				Address: loopback,
+				HTTPAddress: netaddr.ListenAddress{
+					Host: "::",
+					Port: "4318",
+				},
+			},
+			want: []string{
+				`otlp.HTTPAddress: "[::]:4318" is not a loopback IP literal and needs TLS, ` +
+					"set otlp.TLSCertFile and otlp.TLSKeyFile",
+			},
+		},
+		{
+			name: "http on the v4 loopback",
+			args: otlp.Listen{
+				Address: loopback,
+				HTTPAddress: netaddr.ListenAddress{
+					Host: "127.0.0.1",
+					Port: "4318",
+				},
+			},
+		},
+		{
+			name: "http on the v6 loopback",
+			args: otlp.Listen{
+				Address: loopback,
+				HTTPAddress: netaddr.ListenAddress{
+					Host: "::1",
+					Port: "4318",
+				},
+			},
+		},
+		{
+			name: "http switched off",
+			args: otlp.Listen{
+				Address: loopback,
+			},
+		},
+		{
+			name: "no grpc address",
+			want: []string{
+				`otlp.Address: ":" is not a loopback IP literal and needs TLS, ` +
+					"set otlp.TLSCertFile and otlp.TLSKeyFile",
+			},
+		},
+		{
+			name: "both off loopback are both named",
+			args: otlp.Listen{
+				Address: netaddr.ListenAddress{
+					Host: "",
+					Port: "4317",
+				},
+				HTTPAddress: netaddr.ListenAddress{
+					Host: "",
+					Port: "4318",
+				},
+			},
+			want: []string{
+				`otlp.Address: ":4317" is not a loopback IP literal and needs TLS, ` +
+					"set otlp.TLSCertFile and otlp.TLSKeyFile",
+				`otlp.HTTPAddress: ":4318" is not a loopback IP literal and needs TLS, ` +
+					"set otlp.TLSCertFile and otlp.TLSKeyFile",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			certificate, err := otlp.ListenCertificate(&tt.args)
+			if certificate != nil {
+				t.Errorf("a plaintext listener got the certificate of %s", subjectOf(certificate))
+			}
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(err)); diff != "" {
+				t.Errorf("refusals (-want +got):\n%s", diff)
+			}
+			if refused := errors.Is(err, netaddr.ErrNotLoopback); refused != (tt.want != nil) {
+				t.Errorf("ListenCertificate = %v, want ErrNotLoopback exactly when an address is refused", err)
+			}
+		})
+	}
+}
+
+func TestDefaultAddressesAreLoopbackLiterals(t *testing.T) {
+	got := []string{otlp.DefaultAddress, otlp.DefaultHTTPAddress}
+	if diff := cmp.Diff([]string{"127.0.0.1:4317", "127.0.0.1:4318"}, got); diff != "" {
+		t.Errorf("default addresses (-want +got):\n%s", diff)
+	}
+	for _, address := range got {
+		if !netaddr.LoopbackLiteral(address) {
+			t.Errorf("default address %s is not a loopback IP literal", address)
+		}
+	}
+}
+
+func TestAdmissionLimitsAreRefusedOutsideTheirRanges(t *testing.T) {
+	tests := []struct {
+		name string
+		args otlp.IngestLimits
 		want []string
 	}{
 		{
 			name: "the lowest of both",
-			args: args{
-				requestsPerSecond: 1,
-				maxConnections:    1,
+			args: otlp.IngestLimits{
+				RequestsPerSecond: 1,
+				MaxConnections:    1,
 			},
 		},
 		{
 			name: "the highest of both",
-			args: args{
-				requestsPerSecond: 100_000,
-				maxConnections:    1024,
+			args: otlp.IngestLimits{
+				RequestsPerSecond: 100_000,
+				MaxConnections:    1024,
 			},
 		},
 		{
 			name: "a negative request rate",
-			args: args{
-				requestsPerSecond: -1,
-				maxConnections:    64,
+			args: otlp.IngestLimits{
+				RequestsPerSecond: -1,
+				MaxConnections:    64,
 			},
 			want: []string{"otlp.RequestsPerSecond: -1 must not be below 1"},
 		},
 		{
 			name: "no request rate",
-			args: args{
-				requestsPerSecond: 0,
-				maxConnections:    64,
+			args: otlp.IngestLimits{
+				RequestsPerSecond: 0,
+				MaxConnections:    64,
 			},
 			want: []string{"otlp.RequestsPerSecond: 0 must not be below 1"},
 		},
 		{
 			name: "a request rate above the highest",
-			args: args{
-				requestsPerSecond: 100_001,
-				maxConnections:    64,
+			args: otlp.IngestLimits{
+				RequestsPerSecond: 100_001,
+				MaxConnections:    64,
 			},
 			want: []string{"otlp.RequestsPerSecond: 100001 must not be above 100000"},
 		},
 		{
 			name: "no connections",
-			args: args{
-				requestsPerSecond: 2000,
-				maxConnections:    0,
+			args: otlp.IngestLimits{
+				RequestsPerSecond: 2000,
+				MaxConnections:    0,
 			},
 			want: []string{"otlp.MaxConnections: 0 must not be below 1"},
 		},
 		{
 			name: "connections above the highest",
-			args: args{
-				requestsPerSecond: 2000,
-				maxConnections:    1025,
+			args: otlp.IngestLimits{
+				RequestsPerSecond: 2000,
+				MaxConnections:    1025,
 			},
 			want: []string{"otlp.MaxConnections: 1025 must not be above 1024"},
 		},
 		{
 			name: "both out of range report both",
-			args: args{
-				requestsPerSecond: 0,
-				maxConnections:    1025,
+			args: otlp.IngestLimits{
+				RequestsPerSecond: 0,
+				MaxConnections:    1025,
 			},
 			want: []string{
 				"otlp.RequestsPerSecond: 0 must not be below 1",
@@ -294,8 +423,91 @@ func TestAdmissionLimitsAreRefusedOutsideTheirRanges(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := otlp.ValidateAdmission(tt.args.requestsPerSecond, tt.args.maxConnections)
+			err := otlp.ValidateAdmission(tt.args, new(otlp.Listen))
 			if diff := cmp.Diff(tt.want, fielderrtest.Render(err)); diff != "" {
+				t.Errorf("refusals (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestValidateAdmissionBoundsBothPorts(t *testing.T) {
+	type args struct {
+		grpc    int
+		http    int
+		address netaddr.ListenAddress
+	}
+	address := netaddr.ListenAddress{
+		Host: "127.0.0.1",
+		Port: "4318",
+	}
+	tests := []struct {
+		name string
+		args args
+		want []string
+	}{
+		{
+			name: "the lowest http limit",
+			args: args{
+				grpc:    64,
+				http:    1,
+				address: address,
+			},
+		},
+		{
+			name: "the highest http limit",
+			args: args{
+				grpc:    64,
+				http:    1024,
+				address: address,
+			},
+		},
+		{
+			name: "no http connections",
+			args: args{
+				grpc:    64,
+				http:    0,
+				address: address,
+			},
+			want: []string{"otlp.HTTPMaxConnections: 0 must not be below 1"},
+		},
+		{
+			name: "http connections above the highest",
+			args: args{
+				grpc:    64,
+				http:    1025,
+				address: address,
+			},
+			want: []string{"otlp.HTTPMaxConnections: 1025 must not be above 1024"},
+		},
+		{
+			name: "no grpc connections",
+			args: args{
+				grpc:    0,
+				http:    64,
+				address: address,
+			},
+			want: []string{"otlp.MaxConnections: 0 must not be below 1"},
+		},
+		{
+			name: "the http limit is not read while http is off",
+			args: args{
+				grpc: 64,
+				http: 1025,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			limits := otlp.IngestLimits{
+				RequestsPerSecond:  otlp.DefaultRequestsPerSecond,
+				MaxConnections:     tt.args.grpc,
+				HTTPMaxConnections: tt.args.http,
+			}
+			listen := &otlp.Listen{
+				HTTPAddress: tt.args.address,
+			}
+			if diff := cmp.Diff(tt.want, fielderrtest.Render(otlp.ValidateAdmission(limits, listen))); diff != "" {
 				t.Errorf("refusals (-want +got):\n%s", diff)
 			}
 		})
@@ -304,7 +516,7 @@ func TestAdmissionLimitsAreRefusedOutsideTheirRanges(t *testing.T) {
 
 func TestAnUnreadablePairIsRefusedOnTheCertificateAndNotOnTheAddress(t *testing.T) {
 	garbage := tlstest.GarbagePEM(t)
-	certificate, err := otlp.ListenCertificate(otlp.Listen{
+	certificate, err := otlp.ListenCertificate(&otlp.Listen{
 		Address: netaddr.ListenAddress{
 			Host: "",
 			Port: "4317",
