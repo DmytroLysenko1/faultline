@@ -10,6 +10,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"sync"
 	"sync/atomic"
 
 	"google.golang.org/grpc/peer"
@@ -82,7 +83,8 @@ func (b *budgetConn) arm() {
 
 type securedConn struct {
 	*tls.Conn
-	budget *budgetConn
+	budget  *budgetConn
+	reading sync.Mutex
 }
 
 func newSecuredConn(conn net.Conn, config *tls.Config) *securedConn {
@@ -94,8 +96,28 @@ func newSecuredConn(conn net.Conn, config *tls.Config) *securedConn {
 }
 
 func (s *securedConn) Read(p []byte) (int, error) {
+	s.reading.Lock()
+	defer s.reading.Unlock()
 	s.budget.renew()
 	return readUnwrapped(s.Conn, p)
+}
+
+func (s *securedConn) Close() error {
+	if !s.reading.TryLock() {
+		return s.closeUnderTheRead()
+	}
+	defer s.reading.Unlock()
+	if err := s.Conn.Close(); err != nil {
+		return fmt.Errorf("close the secured connection: %w", err)
+	}
+	return nil
+}
+
+func (s *securedConn) closeUnderTheRead() error {
+	if err := s.budget.Close(); err != nil {
+		return fmt.Errorf("close the connection under its read: %w", err)
+	}
+	return nil
 }
 
 type budgetListener struct {

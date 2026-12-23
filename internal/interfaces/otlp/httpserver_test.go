@@ -32,6 +32,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/tlstest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
 const (
@@ -1056,14 +1057,17 @@ func TestHTTPExpectContinueGetsNoContinueWhenRejected(t *testing.T) {
 	}
 }
 
-func closingOf(server *http.Server) <-chan struct{} {
-	closed := make(chan struct{})
+func firstTime(server *http.Server, awaited http.ConnState) <-chan struct{} {
+	reached := make(chan struct{})
+	reach := sync.OnceFunc(func() {
+		close(reached)
+	})
 	server.ConnState = func(_ net.Conn, state http.ConnState) {
-		if state == http.StateClosed {
-			close(closed)
+		if state == awaited {
+			reach()
 		}
 	}
-	return closed
+	return reached
 }
 
 func TestTheLongestLegitimateExportStillGetsItsAnswer(t *testing.T) {
@@ -1143,7 +1147,7 @@ func TestAnAnswerOfTheServerItselfThatIsNeverReadHasAnEnd(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				fixture := test.prepare(t, serverOf(t, newRunFixture(t, acceptFunc(accepting))))
-				closed := closingOf(fixture.server)
+				closed := firstTime(fixture.server, http.StateClosed)
 				client := fixture.servePipes(t).dial(t)
 				started := time.Now()
 				client.send(test.requests(t)...)
@@ -1256,7 +1260,7 @@ func TestHTTPWriteWatchdogCutsASlowReader(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				fixture := serverOf(t, newRunFixture(t, acceptFunc(accepting)))
-				closed := closingOf(fixture.server)
+				closed := firstTime(fixture.server, http.StateClosed)
 				client := fixture.servePipes(t).dial(t)
 				started := time.Now()
 				client.send(test.requests(t)...)
@@ -2079,7 +2083,7 @@ func inRecordsOf(size int, pause time.Duration) func(*recordConn, []byte) error 
 
 func withKeyUpdates(records *recordConn, stream []byte) error {
 	for part := range slices.Chunk(stream, maxRecordPayloadBytes) {
-		sealed := append(records.sealKeyUpdate(), records.seal(dataRecord, part)...)
+		sealed := append(records.sealKeyUpdate(updateNotRequested), records.seal(dataRecord, part)...)
 		if _, err := records.NetConn().Write(sealed); err != nil {
 			return fmt.Errorf("write after a key update: %w", err)
 		}
@@ -2137,6 +2141,182 @@ func TestTheLargestExportPassesOverTLSTwice(t *testing.T) {
 				})
 			})
 		}
+	}
+}
+
+func leaveAKeyUpdateAnswerUnread(t *testing.T, records *recordConn) {
+	t.Helper()
+	conn := records.NetConn()
+	if _, err := conn.Write(records.sealKeyUpdate(updateRequested)); err != nil {
+		t.Fatalf("ask for a key update: %v", err)
+	}
+	if _, err := io.ReadFull(conn, make([]byte, 1)); err != nil {
+		t.Fatalf("read the first byte of the key update answer: %v", err)
+	}
+}
+
+type unreadAnswerCase struct {
+	name     string
+	sent     func(t *testing.T) []byte
+	answered int
+	state    http.ConnState
+	stop     func(ctx context.Context, server *http.Server) error
+}
+
+func closeServer(_ context.Context, server *http.Server) error {
+	return server.Close()
+}
+
+func shutServerDown(ctx context.Context, server *http.Server) error {
+	return server.Shutdown(ctx)
+}
+
+func nothing(*testing.T) []byte {
+	return nil
+}
+
+func partOfAHeader(t *testing.T) []byte {
+	t.Helper()
+	return []byte(plainRequest)[:len(plainRequest)/2]
+}
+
+func unreadAnswerCases() []unreadAnswerCase {
+	return []unreadAnswerCase{
+		{
+			name:  "close after the handshake",
+			sent:  nothing,
+			state: http.StateNew,
+			stop:  closeServer,
+		},
+		{
+			name:  "close inside a header",
+			sent:  partOfAHeader,
+			state: http.StateNew,
+			stop:  closeServer,
+		},
+		{
+			name:  "close inside a body",
+			sent:  stalledExport,
+			state: http.StateActive,
+			stop:  closeServer,
+		},
+		{
+			name:     "close between requests",
+			sent:     wholeExport,
+			answered: 1,
+			state:    http.StateIdle,
+			stop:     closeServer,
+		},
+		{
+			name:     "shutdown between requests",
+			sent:     wholeExport,
+			answered: 1,
+			state:    http.StateIdle,
+			stop:     shutServerDown,
+		},
+	}
+}
+
+func TestAnUnreadKeyUpdateAnswerDoesNotHoldTheStop(t *testing.T) {
+	for _, test := range unreadAnswerCases() {
+		t.Run(test.name, func(t *testing.T) {
+			port := serveHTTPPort(t, portFor(1, acceptingAll), true)
+			reached := firstTime(port.fixture.server, test.state)
+			records := dialRecords(t, port.inner.connect(), port.trusting)
+			client := newRawClient(t, records)
+			client.sendBytes(test.sent(t))
+			client.writers.Wait()
+			client.statuses(test.answered)
+			<-reached
+			leaveAKeyUpdateAnswerUnread(t, records)
+			stopped := make(chan error, 1)
+			go func() {
+				stopped <- test.stop(t.Context(), port.fixture.server)
+			}()
+			waittest.Eventually(t, "the server stops", func() bool {
+				return len(stopped) > 0
+			})
+			if err := <-stopped; err != nil {
+				t.Errorf("stop with an unread key update answer = %v, want nil", err)
+			}
+			waittest.Eventually(t, "the port forgets the connection", func() bool {
+				return port.listener.Stats().Open == 0
+			})
+		})
+	}
+}
+
+type refusedStreamCase struct {
+	name   string
+	stream string
+	want   int
+}
+
+func refusedStreamCases() []refusedStreamCase {
+	return []refusedStreamCase{
+		{
+			name:   "a malformed host",
+			stream: "GET / HTTP/1.1\r\nHost: two words\r\n\r\n",
+			want:   http.StatusBadRequest,
+		},
+		{
+			name:   "an unknown transfer encoding",
+			stream: "POST / HTTP/1.1\r\nHost: otlp\r\nTransfer-Encoding: gzip\r\n\r\n",
+			want:   http.StatusNotImplemented,
+		},
+	}
+}
+
+type tappedConn struct {
+	net.Conn
+	received bytes.Buffer
+}
+
+func (c *tappedConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.received.Write(p[:n])
+	return n, err
+}
+
+type closedAnswer struct {
+	Status          int
+	LastRecordBytes int
+}
+
+func readToTheClose(t *testing.T, port httpPort, stream string) closedAnswer {
+	t.Helper()
+	tapped := &tappedConn{
+		Conn: port.inner.connect(),
+	}
+	client := newRawClient(t, tls.Client(tapped, port.trusting))
+	client.sendBytes([]byte(stream))
+	response, err := http.ReadResponse(client.reader, nil)
+	if err != nil {
+		t.Fatalf("read the answer: %v", err)
+	}
+	if err := discardBody(response); err != nil {
+		t.Fatalf("read the body to the close: %v", err)
+	}
+	return closedAnswer{
+		Status:          response.StatusCode,
+		LastRecordBytes: lastRecordBytes(tapped.received.Bytes()),
+	}
+}
+
+func TestAnAnswerEndedByTheCloseSaysGoodbyeOverTLS(t *testing.T) {
+	for _, test := range refusedStreamCases() {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				port := serveHTTPPort(t, portFor(1, acceptingAll), true)
+				want := closedAnswer{
+					Status:          test.want,
+					LastRecordBytes: alertBytes + recordOverheadBytes,
+				}
+				if diff := cmp.Diff(want, readToTheClose(t, port, test.stream)); diff != "" {
+					t.Errorf("an answer whose end is the close (-want +got):\n%s", diff)
+				}
+			})
+		})
 	}
 }
 

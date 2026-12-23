@@ -18,6 +18,13 @@ import (
 
 type recordKind byte
 
+type keyUpdateRequest byte
+
+const (
+	updateNotRequested keyUpdateRequest = 0
+	updateRequested    keyUpdateRequest = 1
+)
+
 const (
 	handshakeRecord recordKind = 22
 	dataRecord      recordKind = 23
@@ -34,6 +41,9 @@ const (
 	maxCertificateBytes   = 256 << 10
 	messagePartBytes      = 4 << 10
 	messageHeaderBytes    = 4
+	recordHeaderBytes     = 5
+	recordLengthBytes     = 2
+	alertBytes            = 2
 	messageLengthBits     = 24
 	legacyRecordMajor     = 3
 	legacyRecordMinor     = 3
@@ -100,8 +110,8 @@ func (c *recordConn) seal(kind recordKind, payload []byte) []byte {
 	return sealed
 }
 
-func (c *recordConn) sealKeyUpdate() []byte {
-	sealed := c.seal(handshakeRecord, append(messageHeader(keyUpdateMessage, keyUpdateBodyBytes), 0))
+func (c *recordConn) sealKeyUpdate(request keyUpdateRequest) []byte {
+	sealed := c.seal(handshakeRecord, append(messageHeader(keyUpdateMessage, keyUpdateBodyBytes), byte(request)))
 	c.use(expand(c.t, c.secret, nextSecretLabel, sha256.Size))
 	return sealed
 }
@@ -132,6 +142,15 @@ func unfinishedClientHello(sent int) []byte {
 
 func recordHeader(kind recordKind, length int) []byte {
 	return binary.BigEndian.AppendUint16([]byte{byte(kind), legacyRecordMajor, legacyRecordMinor}, uint16(length))
+}
+
+func lastRecordBytes(stream []byte) int {
+	var last int
+	for len(stream) >= recordHeaderBytes {
+		last = int(binary.BigEndian.Uint16(stream[recordHeaderBytes-recordLengthBytes:]))
+		stream = stream[min(len(stream), recordHeaderBytes+last):]
+	}
+	return last
 }
 
 func messageHeader(kind byte, length int) []byte {
