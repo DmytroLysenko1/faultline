@@ -38,7 +38,7 @@ func (l *Limits) worstSectionBytes() map[checkpoint.Tag]int64 {
 		sectionMatcher: matcherFixedBytes +
 			imageShare(matcherLimits.WorstCaseHeapBytes()-tombstones, pendingImagePermille) +
 			imageShare(tombstones, tombstoneImagePermille),
-		sectionGraph: imageShare(graphLimits.WorstCaseHeapBytes()+graphLimits.ViewHeapBytes(), graphImagePermille),
+		sectionGraph: imageShare(graphLimits.WorstCaseHeapBytes()+graphLimits.ViewBytes(), graphImagePermille),
 		sectionTraffic: imageShare(trafficLimits.WorstCaseHeapBytes()-arena, trafficImagePermille) +
 			imageShare(arena, arenaImagePermille),
 	}

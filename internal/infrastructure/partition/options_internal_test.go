@@ -37,7 +37,7 @@ const (
 	smallImage          = 1 << 20
 	exactImage          = 16 << 20
 	worstDefaultImage   = 256 << 20
-	testWorstImage      = 1_356_637
+	testWorstImage      = 1_353_032
 	tenBytes            = 10
 	oneByte             = 1
 )
@@ -449,7 +449,7 @@ func TestTheStoreFeedAndLeaseFollowTheOptions(t *testing.T) {
 		LeaseTTL:   25 * time.Second,
 		UploadRate: 64 << 20,
 		WorstImage: testWorstImage,
-		MaxBytes:   5_969_203,
+		MaxBytes:   5_953_341,
 		SpoolDir:   options.CheckpointDir,
 		LimitsHash: limits.Hash(),
 		RulesHash:  testRulesHash,
@@ -532,7 +532,7 @@ func TestThePartitionBudgetsItsMemoryPerPart(t *testing.T) {
 		},
 		{
 			Name:  "checkpoint",
-			Bytes: 3_218_473,
+			Bytes: 3_234_857,
 		},
 	}
 	difftest.Assert(t, "contributions", want, testConfig(t).Contributions())
