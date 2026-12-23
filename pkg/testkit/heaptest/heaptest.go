@@ -82,3 +82,8 @@ func (s *PeakSampler) Stop() int64 {
 	s.record()
 	return s.peak.Load()
 }
+
+func SettledLive() int64 {
+	runtime.GC()
+	return MarkedLive()
+}

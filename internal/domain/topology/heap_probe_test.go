@@ -49,7 +49,7 @@ func TestWorstCaseHeapCoversApplyOfTheLargestBatch(t *testing.T) {
 	}
 	builder.Apply(halves(t, kind.Client, "frontend"))
 	closing := halves(t, kind.Server, "checkout")
-	before := heaptest.MarkedLive()
+	before := heaptest.SettledLive()
 	sampler := heaptest.StartPeakSampler(t)
 	builder.Apply(closing)
 	peak := sampler.Stop()
@@ -58,7 +58,7 @@ func TestWorstCaseHeapCoversApplyOfTheLargestBatch(t *testing.T) {
 	runtime.KeepAlive(closing)
 	resident := max(before, after)
 	if peak < resident {
-		t.Errorf("the peak %d fell below the resident structures %d: the probe missed memory", peak, resident)
+		t.Errorf("the peak %d fell below the structures left after Apply %d: the sampler read too little", peak, resident)
 	}
 	if transient := peak - resident; transient > topology.ApplyHeapBytes(largestRequestSpans) {
 		t.Errorf("Apply held %d transient bytes above the structures, model %d", transient,

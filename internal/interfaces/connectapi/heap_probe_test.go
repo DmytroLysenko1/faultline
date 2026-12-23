@@ -98,14 +98,10 @@ func serverPeak(t *testing.T, snapshot *topology.Snapshot, encoding string) int6
 	}, defaultOptions())
 	var worst int64
 	for range probeRequests {
-		before := heaptest.MarkedLive()
+		before := heaptest.SettledLive()
 		sampler := heaptest.StartPeakSampler(t)
 		discardResponse(t, server.URL, server.Client(), encoding)
-		peak := sampler.Stop()
-		if peak < before {
-			t.Errorf("the peak %d fell below the resident structures %d: the probe missed memory", peak, before)
-		}
-		worst = max(worst, peak-before)
+		worst = max(worst, sampler.Stop()-before)
 	}
 	runtime.KeepAlive(snapshot)
 	return worst
@@ -178,10 +174,15 @@ func TestWorstCaseHeapCoversOneGetGraphOnTheRealHandler(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
-			peak := serverPeak(t, snapshotOf(tt.Args.naming), tt.Args.encoding)
+			snapshot := snapshotOf(tt.Args.naming)
+			treeAndJSON := treeAndJSONBytes(t, snapshot)
+			peak := serverPeak(t, snapshot, tt.Args.encoding)
 			t.Logf("server held %.1f MiB, model %.1f MiB", float64(peak)/mebibyte, float64(model)/mebibyte)
 			if peak > model {
 				t.Errorf("server held %d bytes for one GetGraph, model %d", peak, model)
+			}
+			if peak < treeAndJSON {
+				t.Errorf("server held %d bytes, less than its tree and JSON %d: the probe missed memory", peak, treeAndJSON)
 			}
 		})
 	}
@@ -240,7 +241,7 @@ func TestASlowReaderHoldsOnlyTheWrittenWeight(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
 			server := startGraphServer(t, &staticReader{Snapshot: snapshot}, defaultOptions())
-			before := heaptest.MarkedLive()
+			before := heaptest.SettledLive()
 			defer debug.SetGCPercent(debug.SetGCPercent(-1))
 			response := openWithoutReading(t, server.URL, server.Client(), tt.Args)
 			sampler := heaptest.StartPeakSampler(t)
