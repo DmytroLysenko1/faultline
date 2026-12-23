@@ -98,10 +98,14 @@ func serverPeak(t *testing.T, snapshot *topology.Snapshot, encoding string) int6
 	}, defaultOptions())
 	var worst int64
 	for range probeRequests {
-		before := heaptest.InUse()
-		sampler := telemetrytest.StartPeakSampler(t)
+		before := heaptest.MarkedLive()
+		sampler := heaptest.StartPeakSampler(t)
 		discardResponse(t, server.URL, server.Client(), encoding)
-		worst = max(worst, sampler.Stop()-before)
+		peak := sampler.Stop()
+		if peak < before {
+			t.Errorf("the peak %d fell below the resident structures %d: the probe missed memory", peak, before)
+		}
+		worst = max(worst, peak-before)
 	}
 	runtime.KeepAlive(snapshot)
 	return worst
@@ -236,10 +240,10 @@ func TestASlowReaderHoldsOnlyTheWrittenWeight(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
 			server := startGraphServer(t, &staticReader{Snapshot: snapshot}, defaultOptions())
-			before := heaptest.InUse()
+			before := heaptest.MarkedLive()
 			defer debug.SetGCPercent(debug.SetGCPercent(-1))
 			response := openWithoutReading(t, server.URL, server.Client(), tt.Args)
-			sampler := telemetrytest.StartPeakSampler(t)
+			sampler := heaptest.StartPeakSampler(t)
 			time.Sleep(slowReaderWindow)
 			held := sampler.Stop() - before
 			if err := response.Body.Close(); err != nil {

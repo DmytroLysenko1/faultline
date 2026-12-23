@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,7 +13,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/response"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
-	"github.com/DmytroLysenko1/faultline/pkg/atomicmax"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
@@ -174,51 +171,6 @@ func NumberedSpan(tb testing.TB, spanKind kind.Kind, n uint64, serviceName strin
 		ServiceName:      serviceName,
 		K8sNamespaceName: Namespace,
 	}, &fields)
-}
-
-type PeakSampler struct {
-	peak     atomic.Int64
-	stop     chan struct{}
-	halted   sync.Once
-	sampling sync.WaitGroup
-}
-
-func StartPeakSampler(tb testing.TB) *PeakSampler {
-	tb.Helper()
-	sampler := &PeakSampler{
-		stop: make(chan struct{}),
-	}
-	sampler.sampling.Go(sampler.sample)
-	tb.Cleanup(sampler.halt)
-	return sampler
-}
-
-func (s *PeakSampler) sample() {
-	for {
-		s.record()
-		select {
-		case <-s.stop:
-			return
-		default:
-		}
-	}
-}
-
-func (s *PeakSampler) record() {
-	atomicmax.Raise(&s.peak, heaptest.InUseWithPools())
-}
-
-func (s *PeakSampler) halt() {
-	s.halted.Do(func() {
-		close(s.stop)
-	})
-	s.sampling.Wait()
-}
-
-func (s *PeakSampler) Stop() int64 {
-	s.halt()
-	s.record()
-	return s.peak.Load()
 }
 
 func WorstResource(index int) resource.Resource {
