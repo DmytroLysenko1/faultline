@@ -15,6 +15,8 @@ const (
 	limitNodes         = 10_000
 	limitEdges         = 50_000
 	worstAtGraphLimits = 257_762_560
+	treeAtGraphLimits  = 58_720_000
+	jsonAtGraphLimits  = 74_721_024
 	smallNodes         = 1
 	smallEdges         = 1
 )
@@ -123,5 +125,11 @@ func TestTheWorstResponseRefusalNamesTheGraphLimitsItIsDerivedFrom(t *testing.T)
 	}
 	if diff := cmp.Diff([]fielderr.Name{traffic.FieldMaxNodes, traffic.FieldMaxEdges}, leaves[0].Inputs); diff != "" {
 		t.Errorf("inputs (-want +got):\n%s", diff)
+	}
+}
+
+func TestAWrittenResponseWeighsItsTreeAndItsJSON(t *testing.T) {
+	if weight := graphservice.WrittenWeight(limitNodes, limitEdges); weight != treeAtGraphLimits+jsonAtGraphLimits {
+		t.Errorf("a written response weighs %d, want the tree %d and the JSON %d", weight, treeAtGraphLimits, jsonAtGraphLimits)
 	}
 }
