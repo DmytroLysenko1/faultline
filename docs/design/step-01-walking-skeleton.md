@@ -1063,7 +1063,7 @@ func (p *Pipeline) Run(ctx context.Context) error
   |---|---|---|
   | `topology/tombstone` | `WorstCaseHeapBytes(limit int) int64` | `limit × (104 + 16)` — запись плюс слот кольца на время последнего роста |
   | `topology/matcher` | `Limits.WorstCaseHeapBytes() int64` | `MaxPending × (240 + 512)` (половинка хранит только `ServiceRef`, ≤ 2 × 256 B) + tombstones |
-  | `topology/graph` | `Limits.WorstCaseHeapBytes() int64`, `Limits.ViewHeapBytes() int64` | граф: `MaxEdges × 248 + MaxNodes × (216 + 2 048)` (строки узла: id после `PathEscape` ≤ 1,5 KiB + `ServiceRef` ≤ 0,5 KiB); один view (копия срезов): `MaxNodes × 64 + MaxEdges × 48` |
+  | `topology/graph` | `Limits.WorstCaseHeapBytes() int64`, `Limits.ViewHeapBytes() int64` | граф: `MaxEdges × 248 + MaxNodes × (216 + 2 048)` (строки узла: id после `PathEscape` ≤ 1,5 KiB + `ServiceRef` ≤ 0,5 KiB); один view (копия срезов): `MaxNodes × 80 + MaxEdges × 56 + 16 KiB` (бэкинг двух срезов округляется рантаймом вверх до страницы, по одной на срез) |
   | `topology` | `Limits.WorstCaseHeapBytes() int64`, `ApplyHeapBytes(maxSpans int) int64` | matcher + граф + 1 view (второй view графа на время `CurrentView`); `Apply`: `maxSpans × (32 + 72)` — `calls` выделяется сразу на число спанов пакета, роста `append` нет |
   | `memgraph` | `HeldSnapshots = 1` | опубликованный снимок |
   | `processing` | `HeldSnapshots = 1` | снимок, который Pipeline строит и ещё не опубликовал (старый в это время держит `memgraph`) |

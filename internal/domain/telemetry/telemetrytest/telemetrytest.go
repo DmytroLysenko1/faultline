@@ -190,5 +190,6 @@ func HeapGrowth(build func() any) uint64 {
 	built := build()
 	grown := heaptest.InUse() - before
 	runtime.KeepAlive(built)
+	runtime.KeepAlive(build)
 	return uint64(max(grown, 0))
 }

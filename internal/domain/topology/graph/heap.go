@@ -7,6 +7,9 @@ const (
 	nodeHeapBytes   = 240
 	nodeStringBytes = 2048
 	graphFixedBytes = 64 << 10
+	pageBytes       = 8 << 10
+	viewSliceCount  = 2
+	viewFixedBytes  = viewSliceCount * pageBytes
 	viewNodeBytes   = int64(unsafe.Sizeof(Node{}))
 	viewEdgeBytes   = int64(unsafe.Sizeof(Edge{}))
 	indexNodeBytes  = int64(unsafe.Sizeof((*Node)(nil)))
@@ -18,7 +21,7 @@ func (l Limits) WorstCaseHeapBytes() int64 {
 }
 
 func (l Limits) ViewHeapBytes() int64 {
-	return int64(l.MaxNodes)*viewNodeBytes + int64(l.MaxEdges)*viewEdgeBytes
+	return int64(l.MaxNodes)*viewNodeBytes + int64(l.MaxEdges)*viewEdgeBytes + viewFixedBytes
 }
 
 func (l Limits) CheckpointIndexBytes() int64 {
