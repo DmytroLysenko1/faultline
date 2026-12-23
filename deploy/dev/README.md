@@ -174,7 +174,7 @@ A newer `config_version` means the image is older than the topology: roll the im
 | Warn `otlp.admission.rejected` | none, see runbook | a retryable refusal before the body is decoded: [Refusals with `RESOURCE_EXHAUSTED`](#refusals-with-resource_exhausted) |
 | Warn `otlp.export.too_slow` | none, see runbook | a body not delivered within the 15 s hold limit, the client retries: [Refusals with `RESOURCE_EXHAUSTED`](#refusals-with-resource_exhausted), row `slots` |
 | Warn `otlp.http.refused` | none, see runbook | a request 4318 cannot serve, the client does not retry it: [OTLP/HTTP on 4318](#otlphttp-on-4318) |
-| Warn `otlp.http.server.failed` | none | a TLS handshake on 4318 that did not finish: a port scan, a TCP probe, a client without TLS or one that does not trust the certificate; the client sees its connection closed. The same event at Error, a failing `Accept` for example, pages |
+| Warn `otlp.http.server.failed` | none | a TLS handshake on 4318 that did not finish: a port scan, a TCP probe, a client without TLS or one that does not trust the certificate; the client sees its connection closed, after a `400` if it spoke plain HTTP. The same event at Error, a failing `Accept` for example, pages |
 | Warn `otlp.connections.refused` | none, see runbook | a new connection closed at accept, the client retries: [`otlp.connections.refused`](#otlpconnectionsrefused) |
 | Warn `lifecycle.forced_stop` | none | a normal outcome: a server closed by force whose goroutine exited, or unflushed tracing |
 
@@ -271,7 +271,7 @@ What you see: Warn `otlp.connections.refused{reason, peer, open, max_connections
 
 | Status | Meaning | Retried by the client |
 |---|---|---|
-| `400` | the body is not an export request, is nested or weighs too much, or its gzip is broken | no |
+| `400` | the body is not an export request, is nested or weighs too much, its gzip is broken, or it ended early; parsing its spans caused a panic (Error `otlp.panic`, `kind=batch`); or the batch is larger than the whole journal | no |
 | `401` with `WWW-Authenticate: Bearer` | no token or a refused one | no |
 | `404`, `405` | another path than `/v1/traces`, another method than `POST` | no |
 | `413` | the body is over 4 MiB, or unpacks to more | no: smaller batches |
@@ -280,6 +280,7 @@ What you see: Warn `otlp.connections.refused{reason, peer, open, max_connections
 | `503` | the journal does not answer, the body was too slow, the role is stopping; with `Retry-After: 5` the token directory is stale | yes |
 | `504` | the deadline of the request expired before the journal acknowledged it; 4318 sets no deadline itself, and a journal that does not answer in `PUBLISH_TIMEOUT` is `503` | yes |
 | `500` | an unexpected error, with an Error line in the log | no |
+| no answer, the connection closes | any other panic, with Error `otlp.panic`; the one with `kind=execute` also stops the role | yes |
 
 `404`, `405`, `413`, `415` and the broken gzip log Warn `otlp.http.refused{reason, token_id, peer, suppressed_requests}`, one per `reason` per 10 s; `404` and `405` are answered before the token is read, so their `token_id` is empty. In `pipeline.stats`:
 
