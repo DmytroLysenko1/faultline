@@ -72,3 +72,9 @@ d81 tool hack/rebase-prs.sh b2c6f27ab696 21679a7bb881
 d82 ci .github/workflows/stress.yml 46cfe17f5eb3 3d41910ae3e0
 d83 make Makefile 4c616738188e 706a74444e13
 d84 make deploy/dev/Dockerfile fef19ddf83ce e06c1eae0dc3
+d85 allow hack/leakguard.allow pkg/testkit/heaptest spawns-at pkg/testkit/heaptest/heaptest.go:53 - 1
+d86 make Makefile 706a74444e13 56b9bc491520
+d87 map hack/placement.map pkg/testkit/heaptest concern env-read - 1
+d88 map hack/placement.map pkg/testkit/heaptest concern spawn - 1
+d89 tool hack/norace-tests-probes.sh - 67dd77cbd8a9
+d90 tool hack/norace-tests.sh - 09b6dcacb09c
