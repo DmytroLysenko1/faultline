@@ -120,6 +120,29 @@ func (s *securedConn) closeUnderTheRead() error {
 	return nil
 }
 
+func (s *securedConn) HandshakeContext(ctx context.Context) error {
+	return withLentConn(s.Conn.HandshakeContext(ctx))
+}
+
+type lentConn struct {
+	net.Conn
+}
+
+func (lentConn) Close() error {
+	return nil
+}
+
+func withLentConn(handshake error) error {
+	plaintext, found := errors.AsType[tls.RecordHeaderError](handshake)
+	if !found || plaintext.Conn == nil {
+		return handshake
+	}
+	plaintext.Conn = lentConn{
+		Conn: plaintext.Conn,
+	}
+	return plaintext
+}
+
 type budgetListener struct {
 	net.Listener
 	security *tls.Config

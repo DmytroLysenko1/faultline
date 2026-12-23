@@ -1368,6 +1368,44 @@ func sendGarbageHandshake(t *testing.T, address string) {
 	}
 }
 
+type plaintextFloodOutcome struct {
+	Answered int
+	Held     int
+	Refused  uint64
+}
+
+func floodWithPlaintext(t *testing.T, port httpPort, connections int) plaintextFloodOutcome {
+	t.Helper()
+	var answered int
+	for range connections {
+		client := newRawClient(t, port.inner.connect())
+		client.sendBytes([]byte(plainRequest))
+		if _, err := io.ReadFull(client.conn, make([]byte, len(plainHTTPRefusal))); err == nil {
+			answered++
+		}
+	}
+	stats := port.listener.Stats()
+	return plaintextFloodOutcome{
+		Answered: answered,
+		Held:     stats.Open + stats.Unreleased,
+		Refused:  stats.RefusedUnreleased,
+	}
+}
+
+func TestPlaintextConnectionsStayCountedWhileTheLogIsStuck(t *testing.T) {
+	port := serveHTTPPort(t, portFor(1, acceptingAll), true)
+	port.fixture.stickTheLog(t)
+	retained := ConnectionLimits(1).RetainedConnections()
+	want := plaintextFloodOutcome{
+		Answered: retained,
+		Held:     retained,
+		Refused:  uint64(retained),
+	}
+	if diff := cmp.Diff(want, floodWithPlaintext(t, port, 2*retained)); diff != "" {
+		t.Errorf("plain HTTP on the TLS port with a stuck log (-want +got):\n%s", diff)
+	}
+}
+
 func TestHTTPServerErrorsAreThrottledButAcceptErrorsStayVisible(t *testing.T) {
 	server := serveLoopback(t, newRunFixture(t, acceptFunc(accepting)), secureLoopback())
 	for range garbageHandshakes {

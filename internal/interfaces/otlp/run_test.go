@@ -3,6 +3,8 @@ package otlp
 import (
 	"context"
 	"errors"
+	"io"
+	"log/slog"
 	"runtime"
 	"strings"
 	"testing"
@@ -89,6 +91,17 @@ func (f runFixture) run(t *testing.T, body exportBody) error {
 	}
 	_, err := f.export.run(t.Context(), held, body)
 	return err
+}
+
+func (f runFixture) stickTheLog(t *testing.T) {
+	t.Helper()
+	unread, stuck := io.Pipe()
+	t.Cleanup(func() {
+		if err := unread.Close(); err != nil {
+			t.Errorf("release the log: %v", err)
+		}
+	})
+	f.export.events.logger = slog.New(slog.NewTextHandler(stuck, nil))
 }
 
 func (f runFixture) mustFail(t *testing.T, body exportBody) {
