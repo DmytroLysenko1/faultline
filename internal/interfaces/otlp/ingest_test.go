@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -30,6 +31,9 @@ const (
 	exposedHost   = "0.0.0.0"
 	grpcPortName  = "grpc port"
 	httpPortName  = "http port"
+	brokenChunk   = "not a chunk size\r\n"
+
+	serverErrorLines = 3
 )
 
 type running struct {
@@ -384,6 +388,28 @@ func TestForcedDrainWhileGracefulStopStillWaits(t *testing.T) {
 		err := served.Close()
 		if live := acceptor.live.Load(); err != nil || live != 0 {
 			t.Errorf("Close = %v with %d handlers alive, want nil and none", err, live)
+		}
+	})
+}
+
+func TestCloseCancelsAnHTTPHandlerItsConnectionCannotReach(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		acceptor := newLiveAcceptor()
+		served := serveIngest(t, portFor(MaxMaxConnections, acceptor.accept))
+		t.Cleanup(func() {
+			close(acceptor.release)
+		})
+		client := served.dialHTTP(t)
+		for range 2 {
+			client.send(exportOf(t))
+			synctest.Wait()
+		}
+		if live := acceptor.live.Load(); live != 1 {
+			t.Fatalf("%d handlers alive with a second request behind the first, want 1", live)
+		}
+		ended := start(served.Close).ended()
+		if live := acceptor.live.Load(); !ended || live != 0 {
+			t.Errorf("Close ended %t with %d handlers alive, want true and none", ended, live)
 		}
 	})
 }
@@ -794,6 +820,27 @@ func TestIngestStatsCountWhatTheHTTPPortRefused(t *testing.T) {
 		}
 		if diff := cmp.Diff(want, served.Stats()); diff != "" {
 			t.Errorf("stats after two requests to an unknown path (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func TestIngestStatsCountWhatTheHTTPPortCouldNotServe(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		served := serveIngest(t, portFor(MaxMaxConnections, acceptingAll))
+		client := served.dialHTTP(t)
+		client.sendBytes(append(asStillStreaming(exportOf(t)).encoded(), brokenChunk...))
+		if diff := cmp.Diff([]int{http.StatusBadRequest}, client.statuses(1)); diff != "" {
+			t.Errorf("a body with a broken chunk (-want +got):\n%s", diff)
+		}
+		for range serverErrorLines {
+			served.httpServer.ErrorLog.Print(acceptFailure)
+		}
+		want := IngestStats{
+			ServerErrors: serverErrorLines,
+			Interrupted:  1,
+		}
+		if diff := cmp.Diff(want, served.Stats(), cmpopts.IgnoreFields(IngestStats{}, "Refused")); diff != "" {
+			t.Errorf("stats after a broken body and repeated server errors (-want +got):\n%s", diff)
 		}
 	})
 }
