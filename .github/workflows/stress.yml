@@ -14,6 +14,12 @@ concurrency:
 
 jobs:
   test-stress:
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - test-stress-races
+          - test-stress-floods
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -23,15 +29,15 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Race stress
+      - name: Stress
         run: |
           set -o pipefail
-          make test-stress 2>&1 | tee stress.log
+          make ${{ matrix.target }} 2>&1 | tee stress.log
 
       - name: Stress log
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: stress-log
+          name: ${{ matrix.target }}-log
           path: stress.log
           retention-days: 14

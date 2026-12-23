@@ -70,9 +70,9 @@ func TestHTTPRefusesEverythingButProtobufWith415(t *testing.T) {
 			want: refused415(),
 		},
 		{
-			name: "text/plain",
+			name: textMediaType,
 			args: requestHeaders{
-				contentType: []string{"text/plain"},
+				contentType: []string{textMediaType},
 			},
 			want: refused415(),
 		},

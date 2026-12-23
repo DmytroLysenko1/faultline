@@ -53,6 +53,11 @@ func otlpAddressOf(t *testing.T, logs *logtest.Buffer) string {
 	return rolestacktest.ListeningAddress(t, logs.Records(t), otlpunit.Component)
 }
 
+func otlpHTTPAddressOf(t *testing.T, logs *logtest.Buffer) string {
+	t.Helper()
+	return rolestacktest.ListeningAddress(t, logs.Records(t), otlpunit.ComponentHTTP)
+}
+
 func graphsOf(t *testing.T, logs *logtest.Buffer) faultlinev1connect.GraphServiceClient {
 	t.Helper()
 	return faultlinev1connect.NewGraphServiceClient(h2cClient(t), "http://"+apiAddressOf(t, logs), connect.WithGRPC())

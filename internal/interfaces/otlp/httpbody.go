@@ -19,11 +19,13 @@ var (
 )
 
 type transportReader struct {
-	reader io.Reader
-	err    error
+	reader  io.Reader
+	started bool
+	err     error
 }
 
 func (t *transportReader) Read(p []byte) (int, error) {
+	t.started = true
 	n, err := t.reader.Read(p)
 	if err != nil && t.err == nil && !errors.Is(err, io.EOF) {
 		t.err = err
@@ -79,20 +81,30 @@ func (b *httpBody) classify(err error) error {
 	if _, tooLarge := errors.AsType[*http.MaxBytesError](b.transport.err); tooLarge {
 		return fmt.Errorf("read the body: %w", errors.Join(errBodyTooLarge, err))
 	}
-	if b.transport.err != nil || b.request.Context().Err() != nil {
+	if b.transport.err != nil {
 		return fmt.Errorf("read the body: %w", errors.Join(errBodyInterrupted, err))
 	}
 	return fmt.Errorf("read the body: %w", errors.Join(errBadGzip, err))
 }
 
 func (b *httpBody) discard() error {
-	dog := armWatchdog(b.holdLimit, b.abort)
-	_, err := io.Copy(io.Discard, io.LimitReader(b.transport, MaxRecvMsgBytes+1))
-	if dog.stop() {
-		return fmt.Errorf("discard the body: %w", errors.Join(errBodyInterrupted, err))
+	if b.awaitsContinue() {
+		return nil
 	}
-	if err != nil {
-		return b.classify(err)
+	fired, err := watched(b.holdLimit, b.abort, b.drain)
+	if !fired && err == nil {
+		return nil
+	}
+	return fmt.Errorf("discard the body: %w", errors.Join(errBodyInterrupted, err))
+}
+
+func (b *httpBody) awaitsContinue() bool {
+	return !b.transport.started && b.request.Header.Get(expectHeader.String()) != ""
+}
+
+func (b *httpBody) drain() error {
+	if _, err := io.Copy(io.Discard, io.LimitReader(b.request.Body, MaxRecvMsgBytes+1)); err != nil {
+		return fmt.Errorf("drain the body: %w", err)
 	}
 	return nil
 }

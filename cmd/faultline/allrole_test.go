@@ -55,9 +55,10 @@ type allRun struct {
 func allEnvironment(t *testing.T, urls []string) map[string]string {
 	t.Helper()
 	return processorEnvironment(t, map[string]string{
-		envNATSURL:  strings.Join(urls, ","),
-		envAPIAddr:  porttest.Loopback,
-		envOTLPAddr: porttest.Loopback,
+		envNATSURL:      strings.Join(urls, ","),
+		envAPIAddr:      porttest.Loopback,
+		envOTLPAddr:     porttest.Loopback,
+		envOTLPHTTPAddr: porttest.Loopback,
 	})
 }
 
@@ -94,6 +95,15 @@ func startAll(t *testing.T, values map[string]string) *allRun {
 func (r *allRun) exporter(t *testing.T) ptraceotlp.GRPCClient {
 	t.Helper()
 	return ptraceotlp.NewGRPCClient(otlptest.Dial(t, otlpAddressOf(t, r.logs)))
+}
+
+func (r *allRun) post(t *testing.T, request ptraceotlp.ExportRequest) int {
+	t.Helper()
+	status, err := otlptest.Post(t.Context(), http.DefaultClient, "http://"+otlpHTTPAddressOf(t, r.logs)+otlptest.TracesPath, request)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	return status
 }
 
 func (r *allRun) layer(t *testing.T, name string) *rolestack.Layer {
@@ -158,10 +168,11 @@ func TestTheIngesterDoesNotReadTheProcessorVariables(t *testing.T) {
 func TestAnIngesterWithAOneMillisecondPairingTTLReachesServing(t *testing.T) {
 	cluster := provisionedNATS(t)
 	setup, err := loadIngester(processOf(withIdentity(t, map[string]string{
-		envNATSURL:    strings.Join(cluster.URLs(), ","),
-		envAPIAddr:    porttest.Loopback,
-		envOTLPAddr:   porttest.Loopback,
-		envPairingTTL: tinyPairingTTL,
+		envNATSURL:      strings.Join(cluster.URLs(), ","),
+		envAPIAddr:      porttest.Loopback,
+		envOTLPAddr:     porttest.Loopback,
+		envOTLPHTTPAddr: porttest.Loopback,
+		envPairingTTL:   tinyPairingTTL,
 	}, rights.IngesterName)), clock.System{})
 	if err != nil {
 		t.Fatalf("loadIngester: %v", err)
@@ -182,9 +193,10 @@ func TestAllRoleServesAnExportedCallAndStopsCleanly(t *testing.T) {
 	if _, err := run.exporter(t).Export(t.Context(), callRequest(1)); err != nil {
 		t.Fatalf("Export: %v", err)
 	}
+	difftest.Assert(t, "status of the export over HTTP", http.StatusOK, run.post(t, callRequest(2)))
 	graphs := graphsOf(t, run.logs)
-	waittest.Eventually(t, "the call in GetGraph", func() bool {
-		return calls(t, graphs) == 1
+	waittest.Eventually(t, "both calls in GetGraph", func() bool {
+		return calls(t, graphs) == 2
 	})
 	difftest.Assert(t, "healthz", http.StatusOK, statusOf(t, apiAddressOf(t, run.logs), healthPath))
 

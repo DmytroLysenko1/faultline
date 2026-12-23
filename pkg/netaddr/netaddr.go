@@ -40,6 +40,13 @@ func ParseListen(address string) (ListenAddress, error) {
 	}, nil
 }
 
+func ParseOptionalListen(address string) (ListenAddress, error) {
+	if address == "" {
+		return ListenAddress{}, nil
+	}
+	return ParseListen(address)
+}
+
 func (a ListenAddress) String() string {
 	return net.JoinHostPort(a.Host, a.Port)
 }
@@ -54,8 +61,13 @@ func LoopbackLiteral(address string) bool {
 }
 
 func loopbackHost(host string) bool {
+	parsed, literal := addressOf(host)
+	return literal && parsed.IsLoopback()
+}
+
+func addressOf(host string) (address netip.Addr, literal bool) {
 	parsed, err := netip.ParseAddr(host)
-	return err == nil && parsed.IsLoopback()
+	return parsed.WithZone("").Unmap(), err == nil
 }
 
 func Validate(address string) error {

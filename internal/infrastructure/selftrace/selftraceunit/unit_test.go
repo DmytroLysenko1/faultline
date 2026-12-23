@@ -19,6 +19,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit/selftraceunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
+	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/signaltest"
@@ -224,17 +225,35 @@ func TestTracingRefusesAnEndpointThatIsTheIngestAddress(t *testing.T) {
 		{
 			name: "the ingest address",
 			args: selftraceunit.Config{
-				Endpoint:      enabledEndpoint,
-				IngestAddress: enabledEndpoint,
+				Endpoint: enabledEndpoint,
+				IngestAddress: netaddr.ListenAddress{
+					Host: "collector",
+					Port: "4317",
+				},
 			},
 			want:    []string{`selftraceunit.Endpoint: "collector:4317" must differ from selftraceunit.IngestAddress`},
-			wantErr: selftraceunit.ErrSameAddress,
+			wantErr: netaddr.ErrSameAddress,
+		},
+		{
+			name: "a loopback endpoint and an ingest on every interface",
+			args: selftraceunit.Config{
+				Endpoint: "127.0.0.1:4317",
+				IngestAddress: netaddr.ListenAddress{
+					Host: "0.0.0.0",
+					Port: "4317",
+				},
+			},
+			want:    []string{`selftraceunit.Endpoint: "127.0.0.1:4317" must differ from selftraceunit.IngestAddress`},
+			wantErr: netaddr.ErrSameAddress,
 		},
 		{
 			name: "another address",
 			args: selftraceunit.Config{
-				Endpoint:      enabledEndpoint,
-				IngestAddress: "127.0.0.1:4317",
+				Endpoint: enabledEndpoint,
+				IngestAddress: netaddr.ListenAddress{
+					Host: "127.0.0.1",
+					Port: "4317",
+				},
 			},
 		},
 		{

@@ -1,6 +1,7 @@
 package apiunit
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -25,10 +26,12 @@ type Graph struct {
 }
 
 func GraphLayer(config *Config, graph *Graph) (rolestack.Layer, error) {
-	if err := graphservice.ValidateResponseBudget(config.ResponseBudget, graph.MaxNodes, graph.MaxEdges); err != nil {
+	budgetErr := graphservice.ValidateResponseBudget(config.ResponseBudget, graph.MaxNodes, graph.MaxEdges)
+	layer, layerErr := Layer(config, WithProbes(graph.Ready, graphRoutes(config, graph)))
+	if err := errors.Join(budgetErr, layerErr); err != nil {
 		return rolestack.Layer{}, err
 	}
-	return Layer(config, WithProbes(graph.Ready, graphRoutes(config, graph))), nil
+	return layer, nil
 }
 
 func graphRoutes(config *Config, graph *Graph) MuxRoutes {

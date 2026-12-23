@@ -12,9 +12,7 @@ type Server struct {
 	Events       *logtest.EventLog
 	Name         string
 	Crash        chan error
-	HangGraceful bool
 	HangShutdown bool
-	IgnoreStop   bool
 	Sentinel     error
 	CloseErr     error
 	stopped      chan struct{}
@@ -44,23 +42,6 @@ func (s *Server) Release() {
 	s.stopOnce.Do(func() {
 		close(s.stopped)
 	})
-}
-
-func (s *Server) GracefulStop() {
-	s.Events.Add(s.Name + ".graceful_stop")
-	if s.HangGraceful {
-		<-s.stopped
-		return
-	}
-	s.Release()
-}
-
-func (s *Server) Stop() {
-	s.Events.Add(s.Name + ".stop")
-	if s.IgnoreStop {
-		return
-	}
-	s.Release()
 }
 
 func (s *Server) Shutdown(ctx context.Context) error {

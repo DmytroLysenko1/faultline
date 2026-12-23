@@ -4,27 +4,39 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
+	"net/http"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"go.uber.org/goleak"
 	"google.golang.org/grpc"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop/httpstoptest"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/signaltest"
 )
 
-const maxGrants = 1024
+const (
+	maxGrants         = 1024
+	memoryBufferBytes = 64 << 10
+)
 
 var (
 	errServe           = errors.New("serve failed on stop")
@@ -42,7 +54,7 @@ func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m)
 }
 
-func layerOf(tb testing.TB, config *Config, auth AuthSource) rolestack.Layer {
+func layerOf(tb testing.TB, config *Config, auth authSource) rolestack.Layer {
 	tb.Helper()
 	current, err := Layer(config, auth)
 	if err != nil {
@@ -51,7 +63,21 @@ func layerOf(tb testing.TB, config *Config, auth AuthSource) rolestack.Layer {
 	return current
 }
 
-func stuckLayer(tb testing.TB, logs *logtest.Buffer, server grpcServer) rolestack.Layer {
+type servedIngest interface {
+	Shutdown(ctx context.Context) error
+	Close() error
+	Serve(listener net.Listener) error
+}
+
+type uncountedIngest struct {
+	servedIngest
+}
+
+func (uncountedIngest) Stats() otlp.IngestStats {
+	return otlp.IngestStats{}
+}
+
+func stuckLayer(tb testing.TB, logs *logtest.Buffer, server servedIngest) rolestack.Layer {
 	current := layerOf(tb, &Config{
 		Address:           unservedAddress(),
 		RequestsPerSecond: requestsPerSecond,
@@ -60,14 +86,24 @@ func stuckLayer(tb testing.TB, logs *logtest.Buffer, server grpcServer) rolestac
 		Logger:            logtest.Logger(logs),
 	}, nil)
 	unit := current.Unit.(*receiver)
-	unit.server = server
+	unit.published.Store(&published{
+		received: uncountedIngest{
+			servedIngest: server,
+		},
+	})
 	current.Listening = nil
+	served := make(chan struct{})
 	current.Unit = rolestacktest.Serving{
 		Unit: unit,
 		Serve: func(sup rolestack.Supervisor) {
 			unit.sup = sup
 			sup.Spawn(Component, func() error {
+				defer close(served)
 				return rolestack.WithoutSentinel(server.Serve(nil), grpc.ErrServerStopped)
+			})
+			sup.Spawn(componentFatal, func() error {
+				<-served
+				return nil
 			})
 		},
 	}
@@ -78,13 +114,12 @@ func TestAHangingGracefulStopFallsBackToStopWithAForcedStopWarning(t *testing.T)
 	synctest.Test(t, func(t *testing.T) {
 		logs := &logtest.Buffer{}
 		server := httpstoptest.NewServer(&logtest.EventLog{}, Component, grpc.ErrServerStopped)
-		server.HangGraceful = true
+		server.HangShutdown = true
 		role := &rolestack.Stack{
 			Layers: []rolestack.Layer{stuckLayer(t, logs, server)},
 		}
 
 		code := rolestacktest.SignalServed(t, role, logs)
-		server.Release()
 
 		rolestacktest.AssertCode(t, code, rolestack.ExitOK, logs)
 		difftest.Assert(t, "forced stop lines", []map[string]any{
@@ -108,6 +143,196 @@ func TestTheOTLPLayerReturnsItsServersStopError(t *testing.T) {
 		if !strings.Contains(failed["error"].(string), errServe.Error()) {
 			t.Errorf("stop failure %v, want the server's own error", failed)
 		}
+	})
+}
+
+type blockingJournal struct {
+	release chan struct{}
+	outcome func(ctx context.Context) error
+}
+
+func (j *blockingJournal) Append(ctx context.Context, _ []span.Span) error {
+	<-j.release
+	return j.outcome(ctx)
+}
+
+type exportingStack struct {
+	journal  *blockingJournal
+	logs     *logtest.Buffer
+	notify   *signaltest.Notify
+	exported chan error
+	answered chan int
+	code     <-chan rolestack.ExitCode
+}
+
+func holdOneExportPerPort(t *testing.T, outcome func(ctx context.Context) error) *exportingStack {
+	t.Helper()
+	held := &exportingStack{
+		journal: &blockingJournal{
+			release: make(chan struct{}),
+			outcome: outcome,
+		},
+		logs:     &logtest.Buffer{},
+		notify:   signaltest.NewNotify(),
+		exported: make(chan error, 1),
+		answered: make(chan int, 1),
+	}
+	config := withHTTP(servingConfig(unservedAddress(), maxConnections, held.logs))
+	listeners := map[string]*otlptest.MemoryListener{
+		config.Address.String():     otlptest.ListenInMemory(memoryBufferBytes),
+		config.HTTPAddress.String(): otlptest.ListenInMemory(memoryBufferBytes),
+	}
+	held.code = rolestacktest.Launch(t, &rolestack.Stack{
+		Layers: []rolestack.Layer{held.layerOn(t, config, listeners)},
+	}, held.notify.Context, held.logs)
+	held.exportOver(t, listeners[config.Address.String()])
+	held.postOver(t, listeners[config.HTTPAddress.String()])
+	synctest.Wait()
+	return held
+}
+
+func (e *exportingStack) layerOn(
+	t *testing.T,
+	config *Config,
+	listeners map[string]*otlptest.MemoryListener,
+) rolestack.Layer {
+	t.Helper()
+	config.Journal = func() ingest.SpanJournal {
+		return e.journal
+	}
+	current := layerOf(t, config, tokensSource{
+		AuthSource: otlptest.AdmittingSource(t),
+	})
+	current.Unit.(*receiver).openListener = func(_ context.Context, _, address string) (net.Listener, error) {
+		return listeners[address], nil
+	}
+	return current
+}
+
+func (e *exportingStack) exportOver(t *testing.T, listener *otlptest.MemoryListener) {
+	t.Helper()
+	client := ptraceotlp.NewGRPCClient(otlptest.Dial(t, "bufconn", grpc.WithContextDialer(
+		func(ctx context.Context, _ string) (net.Conn, error) {
+			return listener.DialContext(ctx)
+		},
+	)))
+	go func() {
+		_, err := client.Export(t.Context(), oneSpanRequest())
+		e.exported <- err
+	}()
+}
+
+func (e *exportingStack) postOver(t *testing.T, listener *otlptest.MemoryListener) {
+	t.Helper()
+	client := clientOver(t, &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return listener.DialContext(ctx)
+		},
+	})
+	go func() {
+		status, err := postOneSpan(t.Context(), client, "http://bufconn"+otlptest.TracesPath)
+		if err != nil {
+			status = 0
+		}
+		e.answered <- status
+	}()
+}
+
+func (e *exportingStack) assertNothingAccepted(t *testing.T) {
+	t.Helper()
+	if err := <-e.exported; err == nil {
+		t.Error("the grpc export was accepted")
+	}
+	difftest.Assert(t, "http status of a post without an answer", 0, <-e.answered)
+}
+
+func (e *exportingStack) failedStop(t *testing.T) map[string]any {
+	t.Helper()
+	failed := e.logs.All(t, rolestack.EventStopFailed)
+	difftest.Assert(t, "stop failures", []map[string]any{
+		{
+			"level":  logtest.LevelError,
+			"layers": []any{layerName},
+		},
+	}, logtest.Picked(failed, "level", "layers"))
+	return failed[0]
+}
+
+func panicking(context.Context) error {
+	panic("the journal broke")
+}
+
+func TestStopDrainsTheOTLPLayer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		held := holdOneExportPerPort(t, context.Context.Err)
+		held.notify.Send()
+		synctest.Wait()
+
+		close(held.journal.release)
+
+		rolestacktest.AssertCode(t, <-held.code, rolestack.ExitOK, held.logs)
+		if err := <-held.exported; err != nil {
+			t.Errorf("the grpc export in flight at the stop: %v", err)
+		}
+		difftest.Assert(t, "http status of the post in flight at the stop", http.StatusOK, <-held.answered)
+	})
+}
+
+func TestAnExecutePanicFailsTheOTLPStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		held := holdOneExportPerPort(t, panicking)
+		held.notify.Send()
+		synctest.Wait()
+
+		close(held.journal.release)
+
+		rolestacktest.AssertCode(t, <-held.code, rolestack.ExitFailure, held.logs)
+		held.assertNothingAccepted(t)
+		logtest.AssertNoLine(t, held.logs, rolestack.EventComponentExit)
+		difftest.Assert(t, "stop error", layerName+": "+otlp.ErrExecutePanicked.Error(), held.failedStop(t)["error"])
+	})
+}
+
+func TestAnExecutePanicWhileServingEndsTheRole(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		held := holdOneExportPerPort(t, panicking)
+
+		close(held.journal.release)
+
+		rolestacktest.AssertCode(t, <-held.code, rolestack.ExitFailure, held.logs)
+		held.assertNothingAccepted(t)
+		difftest.Assert(t, "component exits", []map[string]any{
+			{
+				"level":     logtest.LevelError,
+				"component": componentFatal,
+			},
+		}, logtest.Picked(held.logs.All(t, rolestack.EventComponentExit), "level", "component"))
+	})
+}
+
+func TestAHandlerIgnoringItsContextFailsTheOTLPStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		held := holdOneExportPerPort(t, func(context.Context) error {
+			return nil
+		})
+		held.notify.Send()
+
+		rolestacktest.AssertCode(t, <-held.code, rolestack.ExitFailure, held.logs)
+		close(held.journal.release)
+
+		held.assertNothingAccepted(t)
+		difftest.Assert(t, "failed layers", []map[string]any{
+			{
+				"level": logtest.LevelWarn,
+				"layer": layerName,
+			},
+		}, logtest.Picked(held.logs.All(t, rolestack.EventLayerStopFailed), "level", "layer"))
+		failed := held.failedStop(t)["error"].(string)
+		difftest.Assert(t, "abandoned step, outliving watch, hard stop", []bool{true, true, false}, []bool{
+			strings.Contains(failed, ctxtime.ErrStepAbandoned.Error()),
+			strings.Contains(failed, componentFatal+": "),
+			strings.Contains(held.logs.String(), httpstop.ErrHardStillRunning.Error()),
+		})
 	})
 }
 

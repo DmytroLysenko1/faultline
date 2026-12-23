@@ -36,38 +36,25 @@ type httpHandler struct {
 	codec    *decodelimit.Codec
 }
 
-func newHTTPHandler(export guardedExport, codec *decodelimit.Codec, options Options) *httpHandler {
-	return &httpHandler{
-		export:   export,
-		events:   newHTTPEvents(export.events, options),
-		inFlight: newHandlersInFlight(),
-		codec:    codec,
-	}
-}
-
-func (h *httpHandler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
-	ctx := request.Context()
-	exchange := httpExchange{
-		writer:  writer,
-		request: request,
-		events:  h.export.events,
-	}
+func (h *httpHandler) serve(ctx context.Context, x httpExchange) {
 	if !h.inFlight.enter() {
-		exchange.respond(ctx, http.StatusServiceUnavailable, nil, nil)
+		x.refuse(ctx, statusFailure(stoppingStatus()))
 		return
 	}
 	defer h.inFlight.leave()
-	h.serve(ctx, exchange)
+	h.answer(ctx, x)
 }
 
-func (h *httpHandler) serve(ctx context.Context, x httpExchange) {
+func (h *httpHandler) answer(ctx context.Context, x httpExchange) {
 	held, negotiated, err := h.screen(ctx, x.request)
 	body := h.body(ctx, x, negotiated)
 	if err != nil {
 		h.fail(ctx, x, held.principal, err, body)
 		return
 	}
-	result, err := h.export.run(ctx, held, remoteOf(ctx), body.export())
+	visit := h.export.connections.Authenticated(remoteOf(ctx), held.principal.TokenID)
+	defer visit.Served()
+	result, err := h.export.run(ctx, held, body.export())
 	if err != nil {
 		h.fail(ctx, x, held.principal, err, body)
 		return
@@ -83,7 +70,7 @@ func (h *httpHandler) screen(ctx context.Context, request *http.Request) (verdic
 	held := h.export.gate.check(ctx, request.Header.Values(authorizationHeader))
 	request.Header.Del(authorizationHeader)
 	if held.refusal != nil {
-		return held, negotiatedBody{}, h.export.gate.refuse(ctx, held.refusal)
+		return held, negotiatedBody{}, answeredError{h.export.gate.refuse(ctx, held.refusal)}
 	}
 	negotiated, err := negotiate(request.Header, request.ContentLength)
 	return held, negotiated, err
@@ -103,7 +90,7 @@ func (h *httpHandler) body(ctx context.Context, x httpExchange, negotiated negot
 	controller := http.NewResponseController(x.writer)
 	return &httpBody{
 		transport: &transportReader{
-			reader: http.MaxBytesReader(x.writer, x.request.Body, MaxRecvMsgBytes),
+			reader: http.MaxBytesReader(nil, x.request.Body, MaxRecvMsgBytes),
 		},
 		negotiated: negotiated,
 		request:    x.request,
@@ -134,13 +121,33 @@ func pastDeadline() time.Time {
 type httpExchange struct {
 	writer  http.ResponseWriter
 	request *http.Request
+	body    *trackedBody
 	events  *events
 }
 
+func newHTTPExchange(ctx context.Context, writer http.ResponseWriter, request *http.Request, shared *events) httpExchange {
+	body := &trackedBody{
+		ReadCloser: request.Body,
+		atEOF:      request.Body == http.NoBody,
+	}
+	tracked := request.WithContext(ctx)
+	tracked.Body = body
+	return httpExchange{
+		writer:  writer,
+		request: tracked,
+		body:    body,
+		events:  shared,
+	}
+}
+
 func (x httpExchange) respondRefused(ctx context.Context, failure httpFailure, discard func() error) {
-	if failure.code == http.StatusTooManyRequests {
+	if failure.drainsBody {
 		x.discardBody(ctx, discard)
 	}
+	x.refuse(ctx, failure)
+}
+
+func (x httpExchange) refuse(ctx context.Context, failure httpFailure) {
 	x.respondWith(ctx, failure.code, failure.header, func() ([]byte, error) {
 		return proto.Marshal(failure.status.Proto())
 	})
@@ -165,13 +172,18 @@ func (x httpExchange) respond(ctx context.Context, code int, header http.Header,
 	maps.Copy(x.writer.Header(), header)
 	x.writer.Header().Set(contentTypeHeader.String(), protobufMediaType.String())
 	x.writer.Header().Set(contentLengthHeader.String(), strconv.Itoa(len(body)))
+	if x.closesAfterAnswer(ctx) {
+		x.writer.Header().Set(connectionHeader.String(), closeConnection)
+	}
 	controller := http.NewResponseController(x.writer)
-	dog := armWatchdog(ConnectionTimeout, func() {
+	x.resumeWriting(ctx, controller)
+	cut := func() {
 		x.stopWriting(ctx, controller)
+	}
+	fired, err := watched(ConnectionTimeout, cut, func() error {
+		return x.send(controller, code, body)
 	})
-	x.writer.WriteHeader(code)
-	err := x.send(controller, body)
-	if dog.stop() {
+	if fired {
 		err = errors.Join(errResponseStalled, err)
 	}
 	if err != nil {
@@ -180,7 +192,8 @@ func (x httpExchange) respond(ctx context.Context, code int, header http.Header,
 	}
 }
 
-func (x httpExchange) send(controller *http.ResponseController, body []byte) error {
+func (x httpExchange) send(controller *http.ResponseController, code int, body []byte) error {
+	x.writer.WriteHeader(code)
 	if _, err := x.writer.Write(body); err != nil {
 		return fmt.Errorf("write the response: %w", err)
 	}
@@ -188,6 +201,18 @@ func (x httpExchange) send(controller *http.ResponseController, body []byte) err
 		return fmt.Errorf("flush the response: %w", err)
 	}
 	return nil
+}
+
+func (x httpExchange) resumeReading(ctx context.Context, controller *http.ResponseController) {
+	if err := controller.SetReadDeadline(time.Time{}); err != nil {
+		x.events.interrupted(ctx, fmt.Errorf("resume reading: %w", err))
+	}
+}
+
+func (x httpExchange) resumeWriting(ctx context.Context, controller *http.ResponseController) {
+	if err := controller.SetWriteDeadline(time.Time{}); err != nil {
+		x.events.interrupted(ctx, fmt.Errorf("resume writing: %w", err))
+	}
 }
 
 func (x httpExchange) stopWriting(ctx context.Context, controller *http.ResponseController) {

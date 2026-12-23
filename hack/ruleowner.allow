@@ -9,4 +9,3 @@ cmd-calls-rule topology.Limits.ValidateServed owner=internal/domain/topology 1 �
 owner-never-applies checkpoint.ValidName owner=internal/infrastructure/natsjs/checkpoint 1 — baseline 20c1bb2, owner pending
 owner-never-applies graphservice.ValidateResponseBudget owner=internal/interfaces/connectapi/graphservice 1 — baseline 20c1bb2, owner pending
 owner-never-applies natsjs.CheckLimit owner=internal/infrastructure/natsjs 3 — baseline 20c1bb2, owner pending
-owner-never-applies otlp.ValidateAdmission owner=internal/interfaces/otlp 1 — baseline 20c1bb2, owner pending

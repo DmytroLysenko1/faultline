@@ -3,6 +3,8 @@ package otlp
 import (
 	"crypto/tls"
 	"errors"
+	"fmt"
+	"net"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
@@ -15,10 +17,11 @@ import (
 )
 
 var (
-	errNoTap          = errors.New("otlp server needs a token tap")
-	errNoAdmission    = errors.New("otlp server needs an admission")
-	errNoGRPCListener = errors.New("otlp server needs the connection listener of its grpc port")
-	errInvalidOptions = errors.New("invalid otlp server options")
+	errNoTap                   = errors.New("otlp ingest needs a token tap")
+	errNoAdmission             = errors.New("otlp ingest needs an admission")
+	errNoGRPCListener          = errors.New("otlp ingest needs the connection listener of its grpc port")
+	errOneListenerForBothPorts = errors.New("otlp ingest needs a connection listener of its own for each port")
+	errInvalidOptions          = errors.New("invalid otlp ingest options")
 )
 
 type Guards struct {
@@ -26,6 +29,7 @@ type Guards struct {
 	Admission   *admission.Admission
 	Certificate *tls.Certificate
 	GRPC        *connlimit.Listener
+	HTTP        *connlimit.Listener
 }
 
 func (g Guards) validate() error {
@@ -36,42 +40,31 @@ func (g Guards) validate() error {
 		return errNoAdmission
 	case g.GRPC == nil:
 		return errNoGRPCListener
+	case g.GRPC == g.HTTP:
+		return errOneListenerForBothPorts
 	}
 	return nil
 }
 
-func NewServer(acceptor spanAcceptor, guards Guards, options Options) *grpc.Server {
-	if err := guards.validate(); err != nil {
-		panic(err)
-	}
-	if err := options.validate(); err != nil {
-		panic(err)
-	}
-	shared := newEvents(options)
-	server := grpc.NewServer(serverOptions(shared, guards, options)...)
-	receiver := &traceReceiver{
-		acceptor: acceptor,
-	}
+func newGRPCServer(export guardedExport, guards Guards, codec *decodelimit.Codec, options Options) *grpc.Server {
+	server := grpc.NewServer(serverOptions(guards, codec, options)...)
 	server.RegisterService(traceServiceDesc(grpcExport{
-		export: guardedExport{
-			gate: guards.Tap,
-			admission: &admission.Gate{
-				Admission: guards.Admission,
-				Marks:     guards.GRPC,
-			},
-			receiver:  receiver,
-			events:    shared,
-			holdLimit: options.SlotHoldLimit,
-		},
-		connections: guards.GRPC,
-	}), receiver)
+		export: export,
+	}), export.receiver)
 	return server
 }
 
-func serverOptions(shared *events, guards Guards, options Options) []grpc.ServerOption {
+func serveGRPC(server *grpc.Server, listener net.Listener) error {
+	if err := server.Serve(listener); err != nil {
+		return fmt.Errorf("serve otlp grpc: %w", err)
+	}
+	return nil
+}
+
+func serverOptions(guards Guards, codec *decodelimit.Codec, options Options) []grpc.ServerOption {
 	return []grpc.ServerOption{
 		grpc.InTapHandle(guards.Tap.handle),
-		grpc.ForceServerCodecV2(decodeCodec(shared)),
+		grpc.ForceServerCodecV2(codec),
 		grpc.MaxRecvMsgSize(MaxRecvMsgBytes),
 		grpc.MaxHeaderListSize(MaxHeaderListBytes),
 		grpc.MaxConcurrentStreams(MaxConcurrentStreams),
@@ -83,6 +76,7 @@ func serverOptions(shared *events, guards Guards, options Options) []grpc.Server
 		}),
 		grpc.KeepaliveParams(serverParameters(options.Keepalive)),
 		grpc.ConnectionTimeout(ConnectionTimeout),
+		grpc.WaitForHandlers(true),
 		transportSecurity(guards.Certificate),
 	}
 }

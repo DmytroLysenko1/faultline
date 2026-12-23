@@ -15,6 +15,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlpunit"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 )
@@ -92,25 +93,31 @@ func ingesterStack(setup *ingesterSetup, life *rolestack.Lifecycle, logger *slog
 	role := newStack(life, setup.Clock, logger)
 	tracing, tracer, tracingErr := selfTracing(&setup.Config, logger)
 	conn, conns, connErr := connLayer(&setup.NATS, rights.IngesterName, natsunit.JournalWrites(), setup.Clock, life, logger)
+	api, apiErr := probesLayer(&setup.Config, role, tracer, logger)
+	ingest, ingestErr := ingestLayers(setup, conns, life, logger)
+	if err := errors.Join(tracingErr, connErr, apiErr, ingestErr); err != nil {
+		return nil, err
+	}
 	front := &frontLayers{
 		Tracing: tracing,
-		API:     probesLayer(&setup.Config, role, tracer, logger),
+		API:     api,
 		Conn:    conn,
-	}
-	ingest, ingestErr := ingestLayers(setup, conns, life, logger)
-	if err := errors.Join(tracingErr, connErr, ingestErr); err != nil {
-		return nil, err
 	}
 	role.Layers = roleLayers(role, front, ingest)
 	return role, nil
 }
 
-func probesLayer(cfg *Config, role *rolestack.Stack, tracer apiunit.TracerSource, logger *slog.Logger) rolestack.Layer {
+func probesLayer(
+	cfg *Config,
+	role *rolestack.Stack,
+	tracer *selftraceunit.Unit,
+	logger *slog.Logger,
+) (rolestack.Layer, error) {
 	return apiunit.Layer(&apiunit.Config{
-		Address:   cfg.APIAddr,
-		OTLPProbe: cfg.OTLPAddr,
-		Tracer:    tracer,
-		Logger:    logger,
+		Address:    cfg.APIAddr,
+		OTLPProbes: otlpProbes(cfg),
+		Tracer:     tracer,
+		Logger:     logger,
 	}, apiunit.WithProbes(role.Readiness(), apiunit.NoRoutes))
 }
 
@@ -142,7 +149,7 @@ func ingestLayers(
 ) ([]rolestack.Layer, error) {
 	publishing, journals, journalErr := journalLayer(conns, &setup.Journal, life, logger)
 	guard, taps := directoryLayer(conns, setup.Journal.Tenant, setup.NATS.APIPrefix, setup.Clock, life, logger)
-	receiver, receiverErr := otlpLayer(&setup.Config, setup.Ingest, journals.Opened, taps, setup.Clock, logger)
+	receiver, receiverErr := otlpunit.Layer(otlpConfig(&setup.Config, setup.Ingest, journals.Opened, setup.Clock, logger), taps)
 	return []rolestack.Layer{
 		guard,
 		publishing,
@@ -221,7 +228,7 @@ func roleLogger(stderr io.Writer, level slog.Level) *slog.Logger {
 func selfTracing(cfg *Config, logger *slog.Logger) (rolestack.Layer, *selftraceunit.Unit, error) {
 	return selftraceunit.Layer(selftraceunit.Config{
 		Endpoint:      cfg.SelfTracingEndpoint,
-		IngestAddress: cfg.OTLPAddr.String(),
+		IngestAddress: cfg.OTLPAddr,
 		Logger:        logger,
 	})
 }

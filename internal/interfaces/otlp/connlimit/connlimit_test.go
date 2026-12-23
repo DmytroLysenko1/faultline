@@ -16,8 +16,8 @@ import (
 const (
 	longSilence    = 2 * activeWindow
 	parallelVisits = 10
-	visitsEach     = 100
-	freshRounds    = 200
+	visitsEach     = 20
+	freshRounds    = 1000
 )
 
 func evictionOfOnly(t *testing.T, serve func(f *fixture)) eviction {
@@ -29,84 +29,17 @@ func evictionOfOnly(t *testing.T, serve func(f *fixture)) eviction {
 }
 
 func TestAConnectionWithAnOpenStreamStaysBusy(t *testing.T) {
-	tests := []struct {
-		name string
-		args func(f *fixture)
-	}{
-		{
-			name: "one of two authenticated streams ends",
-			args: func(f *fixture) {
-				ended := f.serve(f.remoteOf("streams"), "A")
-				f.serve(f.remoteOf("streams"), "A")
-				ended.Served()
-			},
-		},
-		{
-			name: "the first stream ends before the second one is authenticated",
-			args: func(f *fixture) {
-				ended := f.serve(f.remoteOf("streams"), "A")
-				f.listener.Serving(f.remoteOf("streams"))
-				ended.Served()
-				f.listener.Authenticated(f.remoteOf("streams"), "A")
-			},
-		},
+	want := eviction{
+		Closed: []string{newcomerName},
+		Class:  refusedClass,
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if diff := cmp.Diff(eviction{
-				Closed: []string{newcomerName},
-				Class:  refusedClass,
-			}, evictionOfOnly(t, tt.args)); diff != "" {
-				t.Errorf("mismatch (-want +got):\n%s", diff)
-			}
-		})
-	}
-}
-
-func TestAConnectionWithoutAnAuthenticatedStreamIsNotBusy(t *testing.T) {
-	tests := []struct {
-		name string
-		args func(f *fixture)
-		want string
-	}{
-		{
-			name: "a stream that never authenticated",
-			args: func(f *fixture) {
-				f.listener.Serving(f.remoteOf("streams"))
-			},
-			want: "unauthenticated",
-		},
-		{
-			name: "a rejected stream on a connection that authenticated before",
-			args: func(f *fixture) {
-				f.mark("streams", "A")
-				f.listener.Serving(f.remoteOf("streams"))
-			},
-			want: "lapsed",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if diff := cmp.Diff(eviction{
-				Closed: []string{"streams"},
-				Class:  tt.want,
-			}, evictionOfOnly(t, tt.args)); diff != "" {
-				t.Errorf("mismatch (-want +got):\n%s", diff)
-			}
-		})
-	}
-}
-
-func TestAnAuthenticationOutsideABracketShieldsNothing(t *testing.T) {
-	if diff := cmp.Diff(eviction{
-		Closed: []string{"streams"},
-		Class:  "lapsed",
-	}, evictionOfOnly(t, func(f *fixture) {
-		f.clock.Advance(longSilence)
-		f.listener.Authenticated(f.remoteOf("streams"), "A")
-		f.listener.Serving(f.remoteOf("streams")).Served()
-	})); diff != "" {
-		t.Errorf("mismatch (-want +got):\n%s", diff)
+	got := evictionOfOnly(t, func(f *fixture) {
+		ended := f.serve(f.remoteOf("streams"), "A")
+		f.serve(f.remoteOf("streams"), "A")
+		ended.Served()
+	})
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("one of two authenticated streams ended (-want +got):\n%s", diff)
 	}
 }
 
@@ -179,16 +112,8 @@ func benchmarkConnections(b *testing.B, request func(listener *connlimit.Listene
 	})
 }
 
-func BenchmarkAuthenticatedOnly(b *testing.B) {
-	benchmarkConnections(b, func(listener *connlimit.Listener, remote net.Addr) {
-		listener.Authenticated(remote, "A")
-	})
-}
-
 func BenchmarkTheConnectionBracket(b *testing.B) {
 	benchmarkConnections(b, func(listener *connlimit.Listener, remote net.Addr) {
-		visit := listener.Serving(remote)
-		listener.Authenticated(remote, "A")
-		visit.Served()
+		listener.Authenticated(remote, "A").Served()
 	})
 }

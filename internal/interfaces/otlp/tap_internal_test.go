@@ -16,7 +16,6 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/tap"
-	"google.golang.org/grpc/test/bufconn"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
@@ -287,11 +286,11 @@ func TestAServerWithoutATapRefusesToBeBuilt(t *testing.T) {
 		recovered := recover()
 		err, isError := recovered.(error)
 		if !isError || !errors.Is(err, errNoTap) {
-			t.Errorf("NewServer without a tap recovered %v, want %v", recovered, errNoTap)
+			t.Errorf("NewIngest without a tap recovered %v, want %v", recovered, errNoTap)
 		}
 	}()
-	NewServer(nil, Guards{}, benchOptions())
-	t.Errorf("NewServer without a tap returned a server")
+	NewIngest(t.Context(), nil, Guards{}, benchOptions())
+	t.Errorf("NewIngest without a tap returned an ingest")
 }
 
 func TestAServerWithoutAnAdmissionRefusesToBeBuilt(t *testing.T) {
@@ -299,13 +298,13 @@ func TestAServerWithoutAnAdmissionRefusesToBeBuilt(t *testing.T) {
 		recovered := recover()
 		err, isError := recovered.(error)
 		if !isError || !errors.Is(err, errNoAdmission) {
-			t.Errorf("NewServer without an admission recovered %v, want %v", recovered, errNoAdmission)
+			t.Errorf("NewIngest without an admission recovered %v, want %v", recovered, errNoAdmission)
 		}
 	}()
-	NewServer(nil, Guards{
+	NewIngest(t.Context(), nil, Guards{
 		Tap: NewTap(otlptest.Admitting(), benchOptions()),
 	}, benchOptions())
-	t.Errorf("NewServer without an admission returned a server")
+	t.Errorf("NewIngest without an admission returned an ingest")
 }
 
 func TestAServerWithoutItsListenerRefusesToBeBuilt(t *testing.T) {
@@ -313,17 +312,26 @@ func TestAServerWithoutItsListenerRefusesToBeBuilt(t *testing.T) {
 		recovered := recover()
 		err, isError := recovered.(error)
 		if !isError || !errors.Is(err, errNoGRPCListener) {
-			t.Errorf("NewServer without a listener recovered %v, want %v", recovered, errNoGRPCListener)
+			t.Errorf("NewIngest without a listener recovered %v, want %v", recovered, errNoGRPCListener)
 		}
 	}()
-	NewServer(nil, Guards{
+	NewIngest(t.Context(), nil, Guards{
 		Tap:       NewTap(otlptest.Admitting(), benchOptions()),
-		Admission: otlptest.Gate(t, AdmissionLimits(unlimitedRate)).Admission,
+		Admission: otlptest.Gate(t, AdmissionLimits(unlimitedRate)),
 	}, benchOptions())
-	t.Errorf("NewServer without a listener returned a server")
+	t.Errorf("NewIngest without a listener returned an ingest")
 }
 
-func builtWith(t *testing.T, options Options) (err error) {
+func builtWith(t *testing.T, options Options) error {
+	t.Helper()
+	return builtOn(t, Guards{
+		Tap:       NewTap(otlptest.Admitting(), benchOptions()),
+		Admission: otlptest.Gate(t, AdmissionLimits(unlimitedRate)),
+		GRPC:      otlptest.Limited(t, otlptest.ListenInMemory(1), ConnectionLimits(MaxMaxConnections), clocktest.NewManual(time.Unix(0, 0))),
+	}, options)
+}
+
+func builtOn(t *testing.T, guards Guards, options Options) (err error) {
 	defer func() {
 		recovered := recover()
 		if recovered == nil {
@@ -331,16 +339,11 @@ func builtWith(t *testing.T, options Options) (err error) {
 		}
 		failure, isError := recovered.(error)
 		if !isError {
-			t.Fatalf("NewServer panicked with %v, want an error", recovered)
+			t.Fatalf("NewIngest panicked with %v, want an error", recovered)
 		}
 		err = failure
 	}()
-	settings := benchOptions()
-	NewServer(nil, Guards{
-		Tap:       NewTap(otlptest.Admitting(), settings),
-		Admission: otlptest.Gate(t, AdmissionLimits(unlimitedRate)).Admission,
-		GRPC:      otlptest.Limited(t, bufconn.Listen(1), ConnectionLimits(MaxMaxConnections), clocktest.NewManual(time.Unix(0, 0))),
-	}, options)
+	NewIngest(t.Context(), nil, guards, options)
 	return nil
 }
 
@@ -394,7 +397,7 @@ func TestAServerWithOptionsThatCannotAdmitRefusesToBeBuilt(t *testing.T) {
 			options := benchOptions()
 			tt.args(&options)
 			if err := builtWith(t, options); !errors.Is(err, tt.wantErr) {
-				t.Errorf("NewServer = %v, want %v", err, tt.wantErr)
+				t.Errorf("NewIngest = %v, want %v", err, tt.wantErr)
 			}
 		})
 	}

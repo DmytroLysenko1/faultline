@@ -65,9 +65,7 @@ func acceptTracked(t *testing.T, listener *Listener) *trackedConn {
 }
 
 func serveOn(listener *Listener, conn *trackedConn) Visit {
-	visit := listener.Serving(conn.RemoteAddr())
-	listener.Authenticated(conn.RemoteAddr(), "A")
-	return visit
+	return listener.Authenticated(conn.RemoteAddr(), "A")
 }
 
 func wrongOrdersWhileServed(visit Visit, busy, idle *trackedConn) int {

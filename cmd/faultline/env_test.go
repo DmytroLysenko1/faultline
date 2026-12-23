@@ -15,6 +15,10 @@ func invalidEnvRows() []envtabletest.Row {
 			Invalid: "nope",
 		},
 		{
+			Name:    envOTLPHTTPAddr,
+			Invalid: "nope",
+		},
+		{
 			Name:    envAPIAddr,
 			Invalid: "nope",
 		},
@@ -32,6 +36,10 @@ func invalidEnvRows() []envtabletest.Row {
 		},
 		{
 			Name:    envOTLPConnections,
+			Invalid: "-1",
+		},
+		{
+			Name:    envHTTPConnections,
 			Invalid: "-1",
 		},
 		{

@@ -48,21 +48,23 @@ func (k panicKind) String() string {
 }
 
 type events struct {
-	logger     *slog.Logger
-	rejected   *throttle.Throttle
-	overloads  *throttle.Throttle
-	rejections *throttle.Throttle
-	outages    *throttle.Throttle
-	oversized  *throttle.Throttle
-	failures   *throttle.Throttle
-	admissions [admission.ReasonCount]*throttle.Throttle
-	slowBodies *throttle.Throttle
-	servers    *throttle.Throttle
-	handshakes *throttle.Throttle
-	panics     [panicKindCount]*throttle.Throttle
-	panicCount atomic.Uint64
-	fatal      chan struct{}
-	fatalOnce  sync.Once
+	logger        *slog.Logger
+	rejected      *throttle.Throttle
+	overloads     *throttle.Throttle
+	rejections    *throttle.Throttle
+	outages       *throttle.Throttle
+	oversized     *throttle.Throttle
+	failures      *throttle.Throttle
+	admissions    [admission.ReasonCount]*throttle.Throttle
+	slowBodies    *throttle.Throttle
+	servers       *throttle.Throttle
+	handshakes    *throttle.Throttle
+	panics        [panicKindCount]*throttle.Throttle
+	panicCount    atomic.Uint64
+	serverErrors  atomic.Uint64
+	interruptions atomic.Uint64
+	fatal         chan struct{}
+	fatalOnce     sync.Once
 }
 
 func newEvents(options Options) *events {
@@ -235,26 +237,40 @@ func (e *events) unavailable(ctx context.Context, err error) {
 }
 
 func (e *events) Write(written []byte) (int, error) {
+	e.serverErrors.Add(1)
 	line := string(bytes.TrimSpace(written))
-	suppressed, admitted := e.serverGateOf(line).Admit(0)
+	kind := e.serverLineKindOf(line)
+	suppressed, admitted := kind.gate.Admit(0)
 	if !admitted {
 		return len(written), nil
 	}
-	e.logger.LogAttrs(context.Background(), slog.LevelError, "otlp.http.server.failed",
+	e.logger.LogAttrs(context.Background(), kind.level, "otlp.http.server.failed",
 		slog.String("error", line),
 		slog.Int64("suppressed_lines", suppressed.Events),
 	)
 	return len(written), nil
 }
 
-func (e *events) serverGateOf(line string) *throttle.Throttle {
+type serverLineKind struct {
+	gate  *throttle.Throttle
+	level slog.Level
+}
+
+func (e *events) serverLineKindOf(line string) serverLineKind {
 	if strings.HasPrefix(line, handshakeFailurePrefix) {
-		return e.handshakes
+		return serverLineKind{
+			gate:  e.handshakes,
+			level: slog.LevelWarn,
+		}
 	}
-	return e.servers
+	return serverLineKind{
+		gate:  e.servers,
+		level: slog.LevelError,
+	}
 }
 
 func (e *events) interrupted(ctx context.Context, err error) {
+	e.interruptions.Add(1)
 	if !e.logger.Enabled(ctx, slog.LevelDebug) {
 		return
 	}

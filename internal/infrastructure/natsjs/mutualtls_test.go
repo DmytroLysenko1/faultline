@@ -31,7 +31,7 @@ func TestNATSMutualTLS(t *testing.T) {
 	issued := authority.Issue(t, serverName, x509.ExtKeyUsageServerAuth)
 	client := authority.Issue(t, clientName, x509.ExtKeyUsageClientAuth)
 	cluster := natsjstest.Start(t, singleNode, natsjstest.ServeTLS(t, authority, issued, true))
-	address := "tls://" + hostOf(t, cluster.URLs()[0])
+	address := "tls://" + natsjstest.HostPort(t, cluster.URLs()[0])
 	tests := []struct {
 		name string
 		args tlstest.Issued

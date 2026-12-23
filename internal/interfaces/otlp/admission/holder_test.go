@@ -26,9 +26,9 @@ type topHolder struct {
 	Held   int
 }
 
-func rejectionOf(t *testing.T, gate admission.Gate, id credential.ID) topHolder {
+func rejectionOf(t *testing.T, gate *admission.Admission, id credential.ID) topHolder {
 	t.Helper()
-	_, err := gate.Enter(id, nil)
+	_, err := gate.Enter(id)
 	rejection, refused := errors.AsType[admission.RejectionError](err)
 	if !refused {
 		t.Fatalf("%s: %v, want a rejection", id, err)
@@ -41,7 +41,7 @@ func rejectionOf(t *testing.T, gate admission.Gate, id credential.ID) topHolder 
 	}
 }
 
-func repeatedRejections(t *testing.T, gate admission.Gate, id credential.ID) []topHolder {
+func repeatedRejections(t *testing.T, gate *admission.Admission, id credential.ID) []topHolder {
 	t.Helper()
 	seen := make([]topHolder, 0, holderRefusals)
 	for range holderRefusals {

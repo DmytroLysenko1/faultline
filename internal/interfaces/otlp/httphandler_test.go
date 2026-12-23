@@ -6,12 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
@@ -20,11 +23,16 @@ import (
 	statuspb "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/mem"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/recovery"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
@@ -37,6 +45,9 @@ const (
 	queryTokenParam  = "?access_token="
 	handlerPanicKind = "handler"
 	notAbortedText   = "<nil>"
+
+	resourceSpansField = 1
+	truncatedTag       = 0xff
 )
 
 type handlerOutcome struct {
@@ -62,7 +73,19 @@ func bearerOf(token string) string {
 
 func handlerOf(fixture runFixture) *httpHandler {
 	options := DefaultOptions(logtest.Logger(fixture.logs), fixture.clock)
-	return newHTTPHandler(fixture.export, decodeCodec(fixture.export.events), options)
+	return &httpHandler{
+		export:   fixture.export,
+		events:   newHTTPEvents(fixture.export.events, options),
+		inFlight: newHandlersInFlight(),
+		codec:    decodeCodec(fixture.export.events),
+	}
+}
+
+func unguarded(handler *httpHandler) http.Handler {
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		ctx := request.Context()
+		handler.serve(ctx, newHTTPExchange(ctx, writer, request, handler.export.events))
+	})
 }
 
 func tracesRequestOf(t *testing.T, args handlerCase, body io.Reader) *http.Request {
@@ -84,12 +107,10 @@ func validExport() handlerCase {
 	}
 }
 
-func serveRecovering(handler http.Handler, writer http.ResponseWriter, request *http.Request) (recovered any) {
-	defer func() {
-		recovered = recover()
-	}()
-	handler.ServeHTTP(writer, request)
-	return nil
+func serveRecovering(handler http.Handler, writer http.ResponseWriter, request *http.Request) any {
+	return recoveredFrom(func() {
+		handler.ServeHTTP(writer, request)
+	})
 }
 
 func recoveredText(recovered any) string {
@@ -104,22 +125,27 @@ func recoveredText(recovered any) string {
 
 func handleOnce(t *testing.T, args handlerCase, receiver acceptFunc) handlerOutcome {
 	t.Helper()
+	return handleBody(t, args, encodedSpans(t), receiver)
+}
+
+func handleBody(t *testing.T, args handlerCase, wire []byte, receiver acceptFunc) handlerOutcome {
+	t.Helper()
 	var accepted atomic.Int64
 	fixture := newRunFixture(t, acceptFunc(func(ctx context.Context, request ptraceotlp.ExportRequest) (ingest.AcceptResult, error) {
 		accepted.Add(1)
 		return receiver(ctx, request)
 	}))
 	body := &countingReader{
-		reader: bytes.NewReader(encodedSpans(t)),
+		reader: bytes.NewReader(wire),
 	}
 	recorder := httptest.NewRecorder()
-	recovered := serveRecovering(handlerOf(fixture), recorder, tracesRequestOf(t, args, body))
+	recovered := serveRecovering(unguarded(handlerOf(fixture)), recorder, tracesRequestOf(t, args, body))
 	return handlerOutcome{
 		Status:      recorder.Code,
 		Challenge:   recorder.Header().Get(authenticateHeader.String()),
 		ContentType: recorder.Header().Get(contentTypeHeader.String()),
 		BodyRead:    body.read.Load(),
-		Admitted:    fixture.gate.Admission.Stats().Admitted,
+		Admitted:    fixture.gate.Stats().Admitted,
 		Accepted:    accepted.Load(),
 		Recovered:   recoveredText(recovered),
 	}
@@ -168,12 +194,44 @@ func TestHTTPRejectsBeforeReadingTheBody(t *testing.T) {
 	}
 }
 
+func TestHTTPDecodeLimitsAre400(t *testing.T) {
+	tests := []struct {
+		name   string
+		traces ptrace.Traces
+	}{
+		{
+			name:   "too heavy",
+			traces: otlptest.EmptySpans(MaxSpansPerRequest + 1),
+		},
+		{
+			name:   "too deep",
+			traces: otlptest.NestedValues(MaxNestingDepth + 1),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			wire := otlptest.Encode(t, tt.traces)
+			want := handlerOutcome{
+				Status:      http.StatusBadRequest,
+				ContentType: protobufMediaType.String(),
+				BodyRead:    int64(len(wire)),
+				Admitted:    1,
+				Recovered:   notAbortedText,
+			}
+			if diff := cmp.Diff(want, handleBody(t, validExport(), wire, accepting)); diff != "" {
+				t.Errorf("a request over a decode limit (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 func TestHTTPRefusesAWrongMediaTypeWithoutTakingASlot(t *testing.T) {
 	args := validExport()
 	args.contentType = textMediaType
 	want := handlerOutcome{
 		Status:      http.StatusUnsupportedMediaType,
 		ContentType: protobufMediaType.String(),
+		BodyRead:    int64(len(encodedSpans(t))),
 		Recovered:   notAbortedText,
 	}
 	if diff := cmp.Diff(want, handleOnce(t, args, accepting)); diff != "" {
@@ -323,7 +381,7 @@ func TestHTTPNeverLogsTheBearer(t *testing.T) {
 			args.target = tracesPath.String() + queryTokenParam + secretToken
 			args.authorization = []string{authorization}
 			request := tracesRequestOf(t, args, bytes.NewReader(encodedSpans(t)))
-			serveRecovering(handlerOf(fixture), httptest.NewRecorder(), request)
+			serveRecovering(unguarded(handlerOf(fixture)), httptest.NewRecorder(), request)
 			if values := request.Header.Values(authorizationHeader); len(values) != 0 {
 				t.Errorf("authorization left in the request headers: %d values", len(values))
 			}
@@ -348,10 +406,6 @@ func (panickingWriter) Write(body []byte) (int, error) {
 	return len(body), nil
 }
 
-func (panickingWriter) EnableFullDuplex() error {
-	return nil
-}
-
 type failingWriter struct {
 	header http.Header
 }
@@ -364,10 +418,6 @@ func (f failingWriter) WriteHeader(int) {}
 
 func (f failingWriter) Write([]byte) (int, error) {
 	return 0, errClientGone
-}
-
-func (failingWriter) EnableFullDuplex() error {
-	return nil
 }
 
 type handlerPanic struct {
@@ -412,7 +462,7 @@ func TestAPanicOutsideRunIsLoggedByTypeOnly(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := newRunFixture(t, acceptFunc(accepting))
 			request := tracesRequestOf(t, validExport(), bytes.NewReader(encodedSpans(t)))
-			guarded := guardConnection(handlerOf(fixture), fixture.export.events, fixture.connections)
+			guarded := guardConnection(handlerOf(fixture).serve, fixture.export.events)
 			recovered := serveRecovering(guarded, test.writer, request)
 			got := handlerPanic{
 				Recovered: recoveredText(recovered),
@@ -424,6 +474,147 @@ func TestAPanicOutsideRunIsLoggedByTypeOnly(t *testing.T) {
 				t.Errorf("handler panic (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+func TestAPanicWhileAnsweringEndsTheBracketOnHTTP(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		inner := newPipeListener()
+		listener := otlptest.Limited(t, inner, ConnectionLimits(1), wallclock.System{})
+		accepted := acceptingInBackground(t, listener)
+		inner.dial(t)
+		fixture := newRunFixture(t, acceptFunc(accepting)).behind(listener)
+		request := tracesRequestOf(t, validExport(), bytes.NewReader(encodedSpans(t)))
+		request = request.WithContext(connContext(request.Context(), <-accepted))
+		guarded := guardConnection(handlerOf(fixture).serve, fixture.export.events)
+		if diff := cmp.Diff(http.ErrAbortHandler.Error(), recoveredText(serveRecovering(guarded, panickingWriter{}, request))); diff != "" {
+			t.Fatalf("the handler ended with (-want +got):\n%s", diff)
+		}
+		synctest.Sleep(pastTheWindow)
+		inner.dial(t)
+		synctest.Wait()
+		want := connlimit.Stats{
+			Open:          1,
+			Unreleased:    1,
+			Accepted:      2,
+			EvictedLapsed: 1,
+		}
+		if diff := cmp.Diff(want, listener.Stats()); diff != "" {
+			t.Errorf("a newcomer after a request that panicked while it was answered (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func acceptingInBackground(t *testing.T, listener net.Listener) <-chan net.Conn {
+	t.Helper()
+	accepted := make(chan net.Conn, 2)
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			accepted <- conn
+		}
+	}()
+	t.Cleanup(func() {
+		if err := listener.Close(); err != nil {
+			t.Errorf("close the listener: %v", err)
+		}
+		<-ended
+	})
+	return accepted
+}
+
+type unfinishedAnswer struct {
+	name      string
+	admission admission.Limits
+	unsent    int
+	answersIn time.Duration
+	status    int
+}
+
+type besideAnswer struct {
+	Newcomer exportVerdict
+	Veteran  []int
+	Stats    connlimit.Stats
+}
+
+func unfinishedAnswers() []unfinishedAnswer {
+	return []unfinishedAnswer{
+		{
+			name:      "200",
+			admission: AdmissionLimits(unlimitedRate),
+			status:    http.StatusOK,
+		},
+		{
+			name:      "429",
+			admission: AdmissionLimits(rateLimitedPerSecond),
+			status:    http.StatusTooManyRequests,
+		},
+		{
+			name:      "429 with a body still to drain",
+			admission: AdmissionLimits(rateLimitedPerSecond),
+			unsent:    unsentTailBytes,
+			status:    http.StatusTooManyRequests,
+		},
+		{
+			name:      "503 for a slow body",
+			admission: AdmissionLimits(unlimitedRate),
+			unsent:    unsentTailBytes,
+			answersIn: SlotHoldLimit,
+			status:    http.StatusServiceUnavailable,
+		},
+	}
+}
+
+func (u unfinishedAnswer) evictionBeside(t *testing.T, secure bool) besideAnswer {
+	t.Helper()
+	setup := portFor(2, acceptingAll)
+	setup.admission = u.admission
+	port := serveHTTPPort(t, setup, secure)
+	veteran := port.dialHTTP(t)
+	mustAccept(t, veteran, bearerOf(otlptest.Token))
+	stream := exportOf(t).encoded()
+	sent := len(stream) - u.unsent
+	veteran.sendBytes(stream[:sent])
+	synctest.Sleep(u.answersIn + time.Second)
+	mustAccept(t, port.dial(t), bearerOf(otlptest.Token))
+	synctest.Sleep(time.Second)
+	newcomer := port.newcomer(t, bearerOf(otlptest.TokenOf(otlptest.StrangerID)))
+	beside := port.settled()
+	if u.unsent > 0 {
+		veteran.sendBytes(stream[sent:])
+	}
+	return besideAnswer{
+		Newcomer: newcomer,
+		Veteran:  veteran.statuses(stopNever),
+		Stats:    beside,
+	}
+}
+
+func TestAnAnswerThatIsNotFinishedKeepsItsConnection(t *testing.T) {
+	for _, secure := range []bool{false, true} {
+		for _, tt := range unfinishedAnswers() {
+			t.Run(fmt.Sprintf("%s over TLS %t", tt.name, secure), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					want := besideAnswer{
+						Newcomer: exportAccepted,
+						Veteran:  []int{tt.status},
+						Stats: connlimit.Stats{
+							Open:             1,
+							Accepted:         3,
+							EvictedOverShare: 1,
+						},
+					}
+					if diff := cmp.Diff(want, tt.evictionBeside(t, secure)); diff != "" {
+						t.Errorf("a token over its share, its older answer unfinished (-want +got):\n%s", diff)
+					}
+				})
+			})
+		}
 	}
 }
 
@@ -467,11 +658,11 @@ func TestHTTPReleasesTheSlotBeforeWriting(t *testing.T) {
 			writer := &slotWatchingWriter{
 				header: http.Header{},
 				inUse: func() int {
-					return fixture.gate.Admission.Stats().InUse
+					return fixture.gate.Stats().InUse
 				},
 			}
 			request := tracesRequestOf(t, validExport(), bytes.NewReader(encodedSpans(t)))
-			serveRecovering(handlerOf(fixture), writer, request)
+			serveRecovering(unguarded(handlerOf(fixture)), writer, request)
 			if diff := cmp.Diff([]int{0}, writer.seen); diff != "" {
 				t.Errorf("slots in use when the status was written (-want +got):\n%s", diff)
 			}
@@ -487,7 +678,7 @@ func TestHTTPRefusesNewRequestsOnceStopping(t *testing.T) {
 		reader: bytes.NewReader(encodedSpans(t)),
 	}
 	recorder := httptest.NewRecorder()
-	serveRecovering(handler, recorder, tracesRequestOf(t, validExport(), body))
+	serveRecovering(unguarded(handler), recorder, tracesRequestOf(t, validExport(), body))
 	want := handlerOutcome{
 		Status:      http.StatusServiceUnavailable,
 		ContentType: protobufMediaType.String(),
@@ -497,12 +688,62 @@ func TestHTTPRefusesNewRequestsOnceStopping(t *testing.T) {
 		Status:      recorder.Code,
 		ContentType: recorder.Header().Get(contentTypeHeader.String()),
 		BodyRead:    body.read.Load(),
-		Admitted:    fixture.gate.Admission.Stats().Admitted,
+		Admitted:    fixture.gate.Stats().Admitted,
 		Recovered:   notAbortedText,
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("request after stop (-want +got):\n%s", diff)
 	}
+	refusal := grpcStatusOf(t, recorder)
+	if refusal.Code() != codes.Unavailable || refusal.Message() != "server is stopping, retry later" {
+		t.Errorf("refusal = %v %q, want UNAVAILABLE that says the server is stopping", refusal.Code(), refusal.Message())
+	}
+}
+
+func TestAnUndecodableBodyIsRefusedWithTheCodeOfItsPort(t *testing.T) {
+	undecodable := otlptest.Message(resourceSpansField, []byte{truncatedTag})
+	fixture := newRunFixture(t, acceptFunc(accepting))
+	recorder := httptest.NewRecorder()
+	unguarded(handlerOf(fixture)).ServeHTTP(recorder, tracesRequestOf(t, validExport(), bytes.NewReader(undecodable)))
+	refusal := grpcStatusOf(t, recorder)
+	want := httpRefusal{
+		Status:  400,
+		Code:    codes.InvalidArgument,
+		Message: undecodableText,
+	}
+	got := httpRefusal{
+		Status:  recorder.Code,
+		Code:    refusal.Code(),
+		Message: refusal.Message(),
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("undecodable body over http (-want +got):\n%s", diff)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		client := dialGRPCOf(t, serveIngest(t, portFor(1, acceptingAll)))
+		request := &emptypb.Empty{}
+		request.ProtoReflect().SetUnknown(undecodable)
+		ctx := metadata.AppendToOutgoingContext(t.Context(), authorizationHeader, bearerOf(otlptest.Token))
+		err := client.conn.Invoke(ctx, exportFullMethod, request, &emptypb.Empty{})
+		if got := status.Code(err); got != codes.Internal {
+			t.Errorf("undecodable body over grpc = %v, want %v", got, codes.Internal)
+		}
+	})
+}
+
+type httpRefusal struct {
+	Status  int
+	Code    codes.Code
+	Message string
+}
+
+func dialGRPCOf(t *testing.T, served servedIngest) grpcClient {
+	t.Helper()
+	client, isGRPC := served.grpcPort.dial(t).(grpcClient)
+	if !isGRPC {
+		t.Fatal("the grpc port was dialled by another client")
+	}
+	return client
 }
 
 func TestIsAbortMatchesOnlyTheAbortHandlerError(t *testing.T) {
@@ -542,7 +783,10 @@ func TestIsAbortMatchesOnlyTheAbortHandlerError(t *testing.T) {
 	}
 }
 
-const partialReason = "span rejected by the test acceptor"
+const (
+	partialReason = "span rejected by the test acceptor"
+	journalDetail = "journal node 10.0.0.7:4222"
+)
 
 type portAnswer struct {
 	Code          codes.Code
@@ -574,7 +818,7 @@ func TestHTTPRefusesABombHiddenInAGroupBeforeDecoding(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	request := tracesRequestOf(t, validExport(), bytes.NewReader(bomb))
 	before := heaptest.Allocated()
-	handlerOf(fixture).ServeHTTP(recorder, request)
+	unguarded(handlerOf(fixture)).ServeHTTP(recorder, request)
 	allocated := heaptest.Allocated() - before
 	if recorder.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, want %d", recorder.Code, http.StatusBadRequest)
@@ -605,6 +849,12 @@ func rejectingAllButOne(_ context.Context, request ptraceotlp.ExportRequest) (in
 	}, nil
 }
 
+func failingAppend(cause error) acceptFunc {
+	return func(context.Context, ptraceotlp.ExportRequest) (ingest.AcceptResult, error) {
+		return ingest.AcceptResult{}, fmt.Errorf("append to %s: %w", journalDetail, cause)
+	}
+}
+
 func grpcAnswerOf(t *testing.T, receiver acceptFunc, wire []byte) portAnswer {
 	t.Helper()
 	received := &receivedRequests{}
@@ -632,7 +882,7 @@ func httpAnswerOf(t *testing.T, receiver acceptFunc, wire []byte) portAnswer {
 	received := &receivedRequests{}
 	fixture := newRunFixture(t, received.recording(t, receiver))
 	recorder := httptest.NewRecorder()
-	handlerOf(fixture).ServeHTTP(recorder, tracesRequestOf(t, validExport(), bytes.NewReader(wire)))
+	unguarded(handlerOf(fixture)).ServeHTTP(recorder, tracesRequestOf(t, validExport(), bytes.NewReader(wire)))
 	answer := grpcStatusOf(t, recorder)
 	exported := ptraceotlp.NewExportResponse()
 	if answer.Code() == codes.OK {
@@ -708,6 +958,33 @@ func TestHTTPMatchesGRPCForTheSameRequest(t *testing.T) {
 			want: portAnswer{
 				Code:    codes.InvalidArgument,
 				Message: batchPanickedText,
+			},
+		},
+		{
+			name:     "a canceled append",
+			spans:    1,
+			receiver: failingAppend(context.Canceled),
+			want: portAnswer{
+				Code:    codes.Canceled,
+				Message: "request canceled",
+			},
+		},
+		{
+			name:     "an append past its deadline",
+			spans:    1,
+			receiver: failingAppend(context.DeadlineExceeded),
+			want: portAnswer{
+				Code:    codes.DeadlineExceeded,
+				Message: "request deadline exceeded",
+			},
+		},
+		{
+			name:     "an append that failed with the status of another service",
+			spans:    1,
+			receiver: failingAppend(status.Error(codes.NotFound, journalDetail)),
+			want: portAnswer{
+				Code:    codes.Internal,
+				Message: "internal error",
 			},
 		},
 	}

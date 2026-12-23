@@ -18,7 +18,6 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/hpack"
-	"google.golang.org/grpc/test/bufconn"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
@@ -56,7 +55,7 @@ type stallClient struct {
 	answers map[uint32]answer
 }
 
-func dialStalling(t *testing.T, listener *bufconn.Listener) *stallClient {
+func dialStalling(t *testing.T, listener *otlptest.MemoryListener) *stallClient {
 	t.Helper()
 	conn, err := listener.DialContext(t.Context())
 	if err != nil {
@@ -168,7 +167,7 @@ func requestHeaders(t *testing.T) []byte {
 		},
 		{
 			Name:  otlptest.AuthorizationHeader,
-			Value: bearerPrefix + otlptest.Token,
+			Value: otlptest.BearerScheme + otlptest.Token,
 		},
 	} {
 		if err := encoder.WriteField(field); err != nil {
@@ -213,8 +212,8 @@ func (c *stallClient) await(tb testing.TB, stream uint32) answer {
 }
 
 type stallServer struct {
-	listener *bufconn.Listener
-	gate     *admission.Gate
+	listener *otlptest.MemoryListener
+	gate     *admission.Admission
 	logs     *logtest.Buffer
 }
 
@@ -224,13 +223,13 @@ func serveStalling(t *testing.T, acceptor otlptest.AcceptorFunc, holdLimit time.
 	settings := options(logs, clocktest.NewManual(time.Unix(0, 0)))
 	settings.SlotHoldLimit = holdLimit
 	served := stallServer{
-		listener: bufconn.Listen(bufferBytes),
+		listener: otlptest.ListenInMemory(bufferBytes),
 		gate:     frozenGate(t, otlp.MaxRequestsPerSecond),
 		logs:     logs,
 	}
 	serveGuarded(t, acceptor, otlp.Guards{
 		Tap:       otlp.NewTap(otlptest.Admitting(), settings),
-		Admission: served.gate.Admission,
+		Admission: served.gate,
 		GRPC:      unlimited(t, served.listener),
 	}, settings)
 	return served

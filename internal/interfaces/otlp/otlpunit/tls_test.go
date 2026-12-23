@@ -3,6 +3,7 @@ package otlpunit
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"net/http"
 	"testing"
 
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
@@ -23,10 +24,11 @@ const (
 )
 
 type tlsServing struct {
-	Address string
-	Pool    *x509.CertPool
-	Layer   rolestack.Layer
-	Running *rolestacktest.Running
+	Address     string
+	HTTPAddress string
+	Pool        *x509.CertPool
+	Layer       rolestack.Layer
+	Running     *rolestacktest.Running
 }
 
 func startTLSLayer(t *testing.T, connections int) tlsServing {
@@ -34,7 +36,7 @@ func startTLSLayer(t *testing.T, connections int) tlsServing {
 	authority := tlstest.NewAuthority(t)
 	issued := authority.Issue(t, tlstest.ServerName, x509.ExtKeyUsageServerAuth)
 	logs := &logtest.Buffer{}
-	config := servingConfig(porttest.LoopbackAddress(), connections, logs)
+	config := withHTTP(servingConfig(porttest.LoopbackAddress(), connections, logs))
 	config.TLSCertFile = issued.CertFile
 	config.TLSKeyFile = issued.KeyFile
 	current := layerOf(t, config, tokensSource{
@@ -42,31 +44,30 @@ func startTLSLayer(t *testing.T, connections int) tlsServing {
 	})
 	running := rolestacktest.Run(t, logs, current)
 	return tlsServing{
-		Address: rolestacktest.ListeningAddress(t, logs.Records(t), Component),
-		Pool:    authority.Pool(),
-		Layer:   current,
-		Running: running,
+		Address:     rolestacktest.ListeningAddress(t, logs.Records(t), Component),
+		HTTPAddress: rolestacktest.ListeningAddress(t, logs.Records(t), ComponentHTTP),
+		Pool:        authority.Pool(),
+		Layer:       current,
+		Running:     running,
 	}
 }
 
 func dialTLS(t *testing.T, address string, pool *x509.CertPool) *grpc.ClientConn {
 	t.Helper()
-	conn, err := grpc.NewClient("passthrough:///"+address,
-		grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
-			RootCAs:    pool,
-			MinVersion: tls.VersionTLS13,
-		})),
-		otlptest.WithTestToken(),
-	)
-	if err != nil {
-		t.Fatalf("NewClient: %v", err)
+	return otlptest.Dial(t, address, grpc.WithTransportCredentials(credentials.NewTLS(clientTLS(pool))))
+}
+
+func clientTLS(pool *x509.CertPool) *tls.Config {
+	return &tls.Config{
+		RootCAs:    pool,
+		MinVersion: tls.VersionTLS13,
 	}
-	t.Cleanup(func() {
-		if err := conn.Close(); err != nil {
-			t.Errorf("close client: %v", err)
-		}
-	})
-	return conn
+}
+
+func postedOver(t *testing.T, transport *http.Transport, origin string) bool {
+	t.Helper()
+	status, err := postOneSpan(t.Context(), clientOver(t, transport), origin+otlptest.TracesPath)
+	return err == nil && status == http.StatusOK
 }
 
 func exportedOver(t *testing.T, conn *grpc.ClientConn) bool {
@@ -92,6 +93,29 @@ func rawTLSConfig(pool *x509.CertPool, highest uint16, protocols []string) *tls.
 		MaxVersion: highest,
 		NextProtos: protocols,
 	}
+}
+
+func TestACertificateMakesBothOTLPPortsTLSOnly(t *testing.T) {
+	serving := startTLSLayer(t, maxConnections)
+	type accepted struct {
+		GRPC      bool
+		GRPCPlain bool
+		HTTP      bool
+		HTTPPlain bool
+	}
+	got := accepted{
+		GRPC:      exportedOver(t, dialTLS(t, serving.Address, serving.Pool)),
+		GRPCPlain: exportedOver(t, otlptest.Dial(t, serving.Address)),
+		HTTP: postedOver(t, &http.Transport{
+			TLSClientConfig: clientTLS(serving.Pool),
+		}, "https://"+serving.HTTPAddress),
+		HTTPPlain: postedOver(t, &http.Transport{}, "http://"+serving.HTTPAddress),
+	}
+	difftest.Assert(t, "stop code", rolestack.ExitOK, serving.Running.Stop())
+	difftest.Assert(t, "exports accepted with a certificate", accepted{
+		GRPC: true,
+		HTTP: true,
+	}, got)
 }
 
 func TestTLSRefusesPlaintextAndTLS12AndNoALPN(t *testing.T) {

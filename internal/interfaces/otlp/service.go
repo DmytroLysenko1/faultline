@@ -9,12 +9,12 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/peer"
-	"google.golang.org/grpc/status"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
+	"github.com/DmytroLysenko1/faultline/pkg/recovery"
 )
 
 const (
@@ -23,21 +23,25 @@ const (
 	traceServiceProto = "opentelemetry/proto/collector/trace/v1/trace_service.proto"
 )
 
+type answeredError struct {
+	error
+}
+
 type exportAcceptor interface {
 	accept(ctx context.Context, request ptraceotlp.ExportRequest) (ingest.AcceptResult, error)
 }
 
 type guardedExport struct {
-	gate      *Tap
-	admission *admission.Gate
-	receiver  exportAcceptor
-	events    *events
-	holdLimit time.Duration
+	gate        *Tap
+	connections *connlimit.Listener
+	admission   *admission.Admission
+	receiver    exportAcceptor
+	events      *events
+	holdLimit   time.Duration
 }
 
 type grpcExport struct {
-	export      guardedExport
-	connections *connlimit.Listener
+	export guardedExport
 }
 
 func traceServiceDesc(export grpcExport) *grpc.ServiceDesc {
@@ -65,15 +69,14 @@ func (e grpcExport) handle(
 }
 
 func (e grpcExport) serve(ctx context.Context, decode func(any) error) (any, error) {
-	held, err := e.export.gate.enforce(ctx)
+	held, err := e.enforce(ctx)
 	defer held.stop()
 	if err != nil {
 		return nil, err
 	}
-	remote := remoteOf(ctx)
-	visit := e.connections.Serving(remote)
+	visit := e.export.connections.Authenticated(remoteOf(ctx), held.principal.TokenID)
 	defer visit.Served()
-	result, err := e.export.run(ctx, held, remote, grpcBody(held, decode))
+	result, err := e.export.run(ctx, held, grpcBody(held, decode))
 	if err != nil {
 		return nil, e.export.fail(ctx, held.principal, err)
 	}
@@ -81,20 +84,35 @@ func (e grpcExport) serve(ctx context.Context, decode func(any) error) (any, err
 	return responseOf(result), nil
 }
 
+func (e grpcExport) enforce(ctx context.Context) (verdict, error) {
+	found := verdictOf(ctx)
+	if caught, panicked := errors.AsType[*recovery.PanicError](found.refusal); panicked {
+		return found, e.export.panicked(ctx, caught)
+	}
+	return e.export.gate.enforce(ctx)
+}
+
 func (g guardedExport) catchPanic(ctx context.Context, err *error) {
 	recovered := recover()
 	if recovered == nil {
 		return
 	}
-	g.events.handlerPanicked(ctx, recovered)
-	*err = internalStatus(nil).Err()
+	*err = g.panicked(ctx, recovery.Recovered(recovered))
+}
+
+func (g guardedExport) panicked(ctx context.Context, caught *recovery.PanicError) error {
+	g.events.panicked(ctx, panicHandler, caught)
+	return internalStatus(nil).Err()
 }
 
 func grpcBody(held verdict, decode func(any) error) exportBody {
 	return exportBody{
 		read: func() (ptraceotlp.ExportRequest, error) {
 			request := ptraceotlp.NewExportRequest()
-			return request, decode(request)
+			if err := decode(request); err != nil {
+				return request, answeredError{err}
+			}
+			return request, nil
 		},
 		abort: func() {
 			held.cancel(admission.ErrSlotHeldTooLong)
@@ -106,8 +124,8 @@ func (g guardedExport) fail(ctx context.Context, principal ingestauth.Principal,
 	if errors.Is(err, errNotAdmitted) {
 		return g.refuse(ctx, principal, err)
 	}
-	if _, decoded := status.FromError(err); decoded {
-		return err
+	if answered, found := errors.AsType[answeredError](err); found {
+		return answered.error
 	}
 	outcome := failureOf(err)
 	outcome.report(g.events, ctx, err)

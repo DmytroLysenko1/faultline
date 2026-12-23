@@ -2,12 +2,19 @@ package otlpunit
 
 import (
 	"log/slog"
+	"maps"
+	"slices"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
+)
+
+const (
+	groupConnections     = "connections"
+	groupHTTPConnections = "http_connections"
 )
 
 func authGroup(gate otlp.TapStats, auth ingestauth.Stats, tokens slog.Attr) slog.Attr {
@@ -54,8 +61,8 @@ func admissionGroup(stats admission.Stats) slog.Attr {
 	)
 }
 
-func connectionsGroup(stats connlimit.Stats) slog.Attr {
-	return slog.Group("connections",
+func connectionsGroup(name string, stats connlimit.Stats) slog.Attr {
+	return slog.Group(name,
 		slog.Int("open", stats.Open),
 		slog.Uint64("accepted", stats.Accepted),
 		slog.Uint64("evicted_unauthenticated", stats.EvictedUnauthenticated),
@@ -65,4 +72,20 @@ func connectionsGroup(stats connlimit.Stats) slog.Attr {
 		slog.Uint64("refused_unreleased", stats.RefusedUnreleased),
 		slog.Int("unreleased", stats.Unreleased),
 	)
+}
+
+func failuresGroup(stats otlp.IngestStats) slog.Attr {
+	return slog.Group("failures",
+		slog.Uint64("server_errors", stats.ServerErrors),
+		slog.Uint64("panics", stats.Panics),
+		slog.Uint64("interrupted", stats.Interrupted),
+	)
+}
+
+func httpGroup(stats otlp.IngestStats) slog.Attr {
+	refused := make([]any, 0, len(stats.Refused))
+	for _, kind := range slices.Sorted(maps.Keys(stats.Refused)) {
+		refused = append(refused, slog.Uint64(kind, stats.Refused[kind]))
+	}
+	return slog.Group("otlp_http", slog.Group("refused", refused...))
 }

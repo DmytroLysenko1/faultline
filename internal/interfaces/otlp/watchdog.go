@@ -19,6 +19,14 @@ func armWatchdog(limit time.Duration, onFire func()) *watchdog {
 	}
 }
 
+func watched(limit time.Duration, onFire func(), act func() error) (fired bool, err error) {
+	dog := armWatchdog(limit, onFire)
+	defer func() {
+		fired = dog.stop()
+	}()
+	return false, act()
+}
+
 func (w *watchdog) stop() bool {
 	if w.timer.Stop() {
 		return false

@@ -15,6 +15,8 @@ import (
 )
 
 const (
+	TraceID         = "4bf92f3577b34da6a3ce929d0e0e4736"
+	Traceparent     = "00-" + TraceID + "-00f067aa0ba902b7-01"
 	MaxRequestBytes = 4 << 20
 	requestSlack    = 64 << 10
 	maxDumpLine     = 64 << 20
@@ -28,6 +30,7 @@ const (
 	routeLetters    = "ghijklmnopqrstuvwxyz"
 	routeWordBytes  = 6
 	routePad        = "r"
+	nestedKey       = "nested"
 
 	unknownGroup  protowire.Number = 99
 	unknownFiller protowire.Number = 1
@@ -81,6 +84,25 @@ func MinimalSpans(tb testing.TB) ptrace.Traces {
 	fillRequest(traces, sizeCheckEvery, func(index int) {
 		AppendNumberedSpan(spans, index)
 	})
+	return traces
+}
+
+func EmptySpans(count int) ptrace.Traces {
+	traces := ptrace.NewTraces()
+	spans := traces.ResourceSpans().AppendEmpty().ScopeSpans().AppendEmpty().Spans()
+	for range count {
+		spans.AppendEmpty()
+	}
+	return traces
+}
+
+func NestedValues(depth int) ptrace.Traces {
+	traces := EmptySpans(1)
+	span := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0)
+	value := span.Attributes().PutEmpty(nestedKey)
+	for range depth - 1 {
+		value = value.SetEmptySlice().AppendEmpty()
+	}
 	return traces
 }
 

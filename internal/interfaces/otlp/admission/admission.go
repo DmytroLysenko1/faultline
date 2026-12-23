@@ -3,7 +3,6 @@ package admission
 import (
 	"errors"
 	"fmt"
-	"net"
 	"sync"
 	"time"
 
@@ -69,10 +68,6 @@ func (r Reason) sentinel() error {
 
 type clock interface {
 	Now() time.Time
-}
-
-type connectionMarks interface {
-	Authenticated(remote net.Addr, id credential.ID)
 }
 
 type RejectionError struct {
@@ -163,7 +158,7 @@ func (a *Admission) SlotHeldTooLong() {
 	a.stats.TooSlow++
 }
 
-func (a *Admission) admit(id credential.ID) (func(), error) {
+func (a *Admission) Enter(id credential.ID) (func(), error) {
 	a.lock.Lock()
 	defer a.lock.Unlock()
 	now := a.Clock.Now()
@@ -219,14 +214,4 @@ func (a *Admission) release(held *entry) {
 	a.lock.Lock()
 	defer a.lock.Unlock()
 	a.book.give(held, a.Clock.Now())
-}
-
-type Gate struct {
-	Admission *Admission
-	Marks     connectionMarks
-}
-
-func (g Gate) Enter(id credential.ID, remote net.Addr) (func(), error) {
-	g.Marks.Authenticated(remote, id)
-	return g.Admission.admit(id)
 }

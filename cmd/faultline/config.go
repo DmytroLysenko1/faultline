@@ -17,6 +17,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/tokenscli"
@@ -30,6 +31,7 @@ const (
 	envOTLPTLSCertFile   = "OTLP_TLS_CERT_FILE"
 	envOTLPTLSKeyFile    = "OTLP_TLS_KEY_FILE"
 	envOTLPAddr          = "OTLP_GRPC_ADDR"
+	envOTLPHTTPAddr      = "OTLP_HTTP_ADDR"
 	envAPIAddr           = "API_ADDR"
 	envJournalMaxBytes   = "JOURNAL_MAX_BYTES"
 	envJournalMaxBatches = "JOURNAL_MAX_BATCHES"
@@ -58,8 +60,8 @@ const (
 	envRouteRulesFile    = "ROUTE_RULES_FILE"
 	envIngestRequestRate = "INGEST_MAX_REQUESTS_PER_SEC"
 	envOTLPConnections   = "OTLP_GRPC_MAX_CONNECTIONS"
+	envHTTPConnections   = "OTLP_HTTP_MAX_CONNECTIONS"
 
-	defaultAPIAddr           = "127.0.0.1:8080"
 	defaultIdleAdvanceAfter  = 35 * time.Second
 	defaultPairingTTL        = 10 * time.Second
 	defaultMaxPending        = 100_000
@@ -80,6 +82,7 @@ const (
 
 type Config struct {
 	OTLPAddr            netaddr.ListenAddress
+	OTLPHTTPAddr        netaddr.ListenAddress
 	APIAddr             netaddr.ListenAddress
 	RouteRulesFile      string
 	RouteRules          *operation.Rules
@@ -94,17 +97,19 @@ type graphConfig struct {
 }
 
 type ingestConfig struct {
-	RequestsPerSecond int
-	MaxConnections    int
-	TLS               tlsPair
+	RequestsPerSecond  int
+	MaxConnections     int
+	HTTPMaxConnections int
+	TLS                tlsPair
 }
 
 func loadIngest(lookup lookupFunc) (ingestConfig, error) {
 	reader := newEnvReader(lookup)
 	cfg := ingestConfig{
-		RequestsPerSecond: reader.rawCount(envIngestRequestRate, otlp.DefaultRequestsPerSecond),
-		MaxConnections:    reader.rawCount(envOTLPConnections, otlp.DefaultMaxConnections),
-		TLS:               reader.tlsFiles(envOTLPTLSCertFile, envOTLPTLSKeyFile),
+		RequestsPerSecond:  reader.rawCount(envIngestRequestRate, otlp.DefaultRequestsPerSecond),
+		MaxConnections:     reader.rawCount(envOTLPConnections, otlp.DefaultMaxConnections),
+		HTTPMaxConnections: reader.rawCount(envHTTPConnections, otlp.DefaultMaxConnections),
+		TLS:                reader.tlsFiles(envOTLPTLSCertFile, envOTLPTLSKeyFile),
 	}
 	return cfg, reader.err()
 }
@@ -151,8 +156,9 @@ func loadGraph(lookup lookupFunc) (graphConfig, error) {
 
 func sharedConfig(reader *envReader) Config {
 	cfg := Config{
-		OTLPAddr:            reader.address(envOTLPAddr, otlp.DefaultAddress),
-		APIAddr:             reader.address(envAPIAddr, defaultAPIAddr),
+		OTLPAddr:            reader.requiredAddress(envOTLPAddr, otlp.DefaultAddress),
+		OTLPHTTPAddr:        reader.optionalAddress(envOTLPHTTPAddr, otlp.DefaultHTTPAddress),
+		APIAddr:             reader.requiredAddress(envAPIAddr, apiunit.DefaultAddress),
 		RouteRulesFile:      reader.path(envRouteRulesFile),
 		LogLevel:            reader.level(envLogLevel, slog.LevelInfo),
 		SelfTracingEndpoint: reader.endpoint(envSelfTracing),
@@ -183,6 +189,7 @@ func graphFieldEnv() fieldNames {
 		cardinality.FieldMaxPerService:    envOperationsEach,
 		sketch.FieldMaxEntries:            envSketchEntries,
 		graphservice.FieldResponseBudget:  envAPIResponseBudget,
+		apiunit.FieldAddress:              envAPIAddr,
 		partition.FieldIdleAfter:          envIdleAdvanceAfter,
 		partition.FieldCheckpointDir:      envCheckpointDir,
 		partition.FieldFeedMaxBytes:       envFeedMaxBytes,
@@ -208,10 +215,12 @@ func ingestFieldEnv() fieldNames {
 		journal.FieldTenant:              envTenant,
 		tokenscli.FieldTenant:            envTenant,
 		otlp.FieldAddress:                envOTLPAddr,
+		otlp.FieldHTTPAddress:            envOTLPHTTPAddr,
 		otlp.FieldTLSCertFile:            envOTLPTLSCertFile,
 		otlp.FieldTLSKeyFile:             envOTLPTLSKeyFile,
 		otlp.FieldRequestsPerSecond:      envIngestRequestRate,
 		otlp.FieldMaxConnections:         envOTLPConnections,
+		otlp.FieldHTTPMaxConnections:     envHTTPConnections,
 		selftraceunit.FieldEndpoint:      envSelfTracing,
 		selftraceunit.FieldIngestAddress: envOTLPAddr,
 	}

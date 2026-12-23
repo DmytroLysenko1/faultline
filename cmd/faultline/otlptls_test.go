@@ -44,13 +44,32 @@ func issuedOTLPPair(t *testing.T) tlsPair {
 }
 
 func TestANonLoopbackOTLPAddressWithoutTLSExitsWithTwo(t *testing.T) {
-	for _, command := range []string{commandIngester, commandAll} {
-		t.Run(command, func(t *testing.T) {
-			values := processorEnvironment(t, map[string]string{
+	tests := []struct {
+		name string
+		args map[string]string
+		want string
+	}{
+		{
+			name: "every interface on the gRPC port",
+			args: map[string]string{
 				envOTLPAddr: anyAddress,
+			},
+			want: `OTLP_GRPC_ADDR: "0.0.0.0:4317" ` + notLoopback,
+		},
+		{
+			name: "a host name on the HTTP port",
+			args: map[string]string{
+				envOTLPHTTPAddr: "localhost:4318",
+			},
+			want: `OTLP_HTTP_ADDR: "localhost:4318" ` + notLoopback,
+		},
+	}
+	for _, tt := range tests {
+		for _, command := range []string{commandIngester, commandAll} {
+			t.Run(tt.name+"/"+command, func(t *testing.T) {
+				assertRefusedWithTheLine(t, command, processorEnvironment(t, tt.args), tt.want)
 			})
-			assertRefusedWithTheLine(t, command, values, `OTLP_GRPC_ADDR: "0.0.0.0:4317" `+notLoopback)
-		})
+		}
 	}
 }
 
@@ -118,7 +137,8 @@ func builtIngestingRole(command string, values map[string]string) error {
 
 func TestTheProcessorTakesAnyOTLPAddressWithoutTLS(t *testing.T) {
 	values := processorEnvironment(t, map[string]string{
-		envOTLPAddr: anyAddress,
+		envOTLPAddr:     anyAddress,
+		envOTLPHTTPAddr: "0.0.0.0:4318",
 	})
 	if _, err := loadProcessor(processOf(values), clock.System{}); err != nil {
 		t.Fatalf("loadProcessor = %v, want no error", err)

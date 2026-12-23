@@ -39,7 +39,6 @@ const (
 	bareTokenID        = "baresentinel"
 	tenantHintHeader   = "x-tenant-hint"
 	tenantHint         = "hinted-tenant"
-	bearerPrefix       = "Bearer "
 	otherSchemePrefix  = "Basic  "
 	expectedRejections = 1
 )
@@ -86,7 +85,7 @@ func carrying(values ...string) sent {
 }
 
 func bearing(id string) sent {
-	return carrying(bearerPrefix + otlptest.TokenOf(id))
+	return carrying(otlptest.BearerScheme + otlptest.TokenOf(id))
 }
 
 func (s sent) context(ctx context.Context) context.Context {
@@ -136,7 +135,7 @@ func TestAnUnauthenticatedRequestIsRejectedBeforeDecoding(t *testing.T) {
 		},
 		{
 			name: "an admitted token reaches the decoder",
-			args: carrying(bearerPrefix + otlptest.Token),
+			args: carrying(otlptest.BearerScheme + otlptest.Token),
 			want: want{
 				Code:         codes.Internal,
 				DecodeEvents: 1,
@@ -171,7 +170,7 @@ func TestEveryRejectionGivesUnauthenticatedWithOneMessage(t *testing.T) {
 		},
 		{
 			name: "two authorization headers",
-			args: carrying(bearerPrefix+otlptest.Token, bearerPrefix+otlptest.Token),
+			args: carrying(otlptest.BearerScheme+otlptest.Token, otlptest.BearerScheme+otlptest.Token),
 		},
 		{
 			name: "another scheme",
@@ -179,7 +178,7 @@ func TestEveryRejectionGivesUnauthenticatedWithOneMessage(t *testing.T) {
 		},
 		{
 			name: "a short credential",
-			args: carrying(bearerPrefix + otlptest.Token[1:]),
+			args: carrying(otlptest.BearerScheme + otlptest.Token[1:]),
 		},
 		{
 			name: "a token Parse refuses",
@@ -368,7 +367,7 @@ func TestTapCountsEveryOutcome(t *testing.T) {
 			times: 2,
 		},
 		{
-			args:  carrying(bearerPrefix+otlptest.Token, bearerPrefix+otlptest.Token),
+			args:  carrying(otlptest.BearerScheme+otlptest.Token, otlptest.BearerScheme+otlptest.Token),
 			times: 1,
 		},
 		{
@@ -384,7 +383,7 @@ func TestTapCountsEveryOutcome(t *testing.T) {
 			times: 1,
 		},
 		{
-			args:  carrying(bearerPrefix + otlptest.Token),
+			args:  carrying(otlptest.BearerScheme + otlptest.Token),
 			times: 1,
 		},
 	}
@@ -406,8 +405,8 @@ func TestTapCountsEveryOutcome(t *testing.T) {
 func TestAnAdmittedTokenReachesTheAcceptor(t *testing.T) {
 	acceptor := &countingAcceptor{}
 	h := startGuarded(t, acceptor.accept, otlptest.Admitting())
-	carrying(bearerPrefix+otlptest.Token).export(t, h)
-	carrying(bearerPrefix+otlptest.TokenOf(unknownTokenID)).export(t, h)
+	carrying(otlptest.BearerScheme+otlptest.Token).export(t, h)
+	carrying(otlptest.BearerScheme+otlptest.TokenOf(unknownTokenID)).export(t, h)
 	if got := acceptor.calls.Load(); got != 1 {
 		t.Errorf("acceptor called %d times, want once for the admitted token", got)
 	}

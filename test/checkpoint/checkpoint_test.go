@@ -20,7 +20,6 @@ import (
 	"go.uber.org/goleak"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/test/bufconn"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest"
@@ -55,7 +54,7 @@ func TestMain(m *testing.M) {
 
 type system struct {
 	journal  *journaltest.Memory
-	otlp     *grpc.Server
+	otlp     *otlp.Ingest
 	serving  sync.WaitGroup
 	pipeline sync.WaitGroup
 	runErr   error
@@ -129,16 +128,15 @@ func (s *system) startOTLP(t *testing.T) ptraceotlp.GRPCClient {
 	}
 	settings := otlp.DefaultOptions(slog.New(slog.DiscardHandler), clock)
 	accept := ingest.NewAcceptBatch(s.journal, operation.NewNormalizer(nil))
-	listener := bufconn.Listen(bufferBytes)
-	limited := otlptest.Limited(t, listener, otlp.ConnectionLimits(otlp.DefaultMaxConnections), clock)
-	s.otlp = otlp.NewServer(accept, otlp.Guards{
+	listener := otlptest.ListenInMemory(bufferBytes)
+	s.otlp = otlp.NewIngest(t.Context(), accept, otlp.Guards{
 		Tap:       otlp.NewTap(otlptest.Admitting(), settings),
-		Admission: otlptest.Gate(t, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond)).Admission,
-		GRPC:      limited,
+		Admission: otlptest.Gate(t, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond)),
+		GRPC:      otlptest.Limited(t, listener, otlp.ConnectionLimits(otlp.DefaultMaxConnections), clock),
 	}, settings)
 	s.serving.Go(func() {
-		if err := s.otlp.Serve(limited); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
-			t.Errorf("Serve: %v", err)
+		if err := s.otlp.ServeGRPC(); err != nil {
+			t.Errorf("ServeGRPC: %v", err)
 		}
 	})
 	conn, err := grpc.NewClient(otlptest.BufconnAddress,
@@ -160,11 +158,11 @@ func (s *system) startOTLP(t *testing.T) ptraceotlp.GRPCClient {
 }
 
 func (s *system) stop() error {
-	s.otlp.GracefulStop()
+	drainErr := s.otlp.Shutdown(context.Background())
 	s.serving.Wait()
 	s.journal.Close()
 	s.pipeline.Wait()
-	return s.runErr
+	return errors.Join(drainErr, s.runErr)
 }
 
 func callRequest() ptraceotlp.ExportRequest {

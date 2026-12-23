@@ -3,6 +3,8 @@ package otlp
 import (
 	"context"
 	"errors"
+	"io"
+	"log/slog"
 	"runtime"
 	"strings"
 	"testing"
@@ -43,11 +45,10 @@ func (f acceptFunc) accept(ctx context.Context, request ptraceotlp.ExportRequest
 }
 
 type runFixture struct {
-	export      guardedExport
-	gate        *admission.Gate
-	connections *connlimit.Listener
-	logs        *logtest.Buffer
-	clock       *clocktest.Manual
+	export guardedExport
+	gate   *admission.Admission
+	logs   *logtest.Buffer
+	clock  *clocktest.Manual
 }
 
 func newRunFixture(t *testing.T, receiver exportAcceptor) runFixture {
@@ -71,8 +72,13 @@ func newRunFixture(t *testing.T, receiver exportAcceptor) runFixture {
 }
 
 func (f runFixture) behind(listener *connlimit.Listener) runFixture {
-	f.connections = listener
-	f.gate.Marks = listener
+	f.export.connections = listener
+	return f
+}
+
+func (f runFixture) admittedBy(books *admission.Admission) runFixture {
+	f.gate = books
+	f.export.admission = books
 	return f
 }
 
@@ -83,8 +89,19 @@ func (f runFixture) run(t *testing.T, body exportBody) error {
 			TokenID: grantedTokenID,
 		},
 	}
-	_, err := f.export.run(t.Context(), held, nil, body)
+	_, err := f.export.run(t.Context(), held, body)
 	return err
+}
+
+func (f runFixture) stickTheLog(t *testing.T) {
+	t.Helper()
+	unread, stuck := io.Pipe()
+	t.Cleanup(func() {
+		if err := unread.Close(); err != nil {
+			t.Errorf("release the log: %v", err)
+		}
+	})
+	f.export.events.logger = slog.New(slog.NewTextHandler(stuck, nil))
 }
 
 func (f runFixture) mustFail(t *testing.T, body exportBody) {
@@ -102,8 +119,7 @@ func (f runFixture) handle(t *testing.T, decode func(any) error) (any, error) {
 
 func (f runFixture) onGRPC() grpcExport {
 	return grpcExport{
-		export:      f.export,
-		connections: f.connections,
+		export: f.export,
 	}
 }
 
@@ -184,7 +200,7 @@ func TestAWatchdogThatFiredRefusesEvenAWholeBody(t *testing.T) {
 			HeldTooLong: true,
 			TooSlow:     1,
 		}
-		stats := fixture.gate.Admission.Stats()
+		stats := fixture.gate.Stats()
 		got := outcome{
 			HeldTooLong: errors.Is(err, admission.ErrSlotHeldTooLong),
 			Accepted:    accepted,
@@ -292,7 +308,7 @@ func panicOnce(t *testing.T, receiver acceptFunc, decode func(any) error) panicO
 		Code:         failed.Code(),
 		Message:      failed.Message(),
 		NextCode:     status.Code(next),
-		InUse:        fixture.gate.Admission.Stats().InUse,
+		InUse:        fixture.gate.Stats().InUse,
 		Panics:       fixture.export.events.panicCount.Load(),
 		Fatal:        fixture.export.events.panicOutcome(),
 		Records:      logtest.Picked(records, "kind", "type"),
@@ -346,7 +362,7 @@ func TestAGoroutineExitReleasesTheSlot(t *testing.T) {
 					t.Errorf("run returned %v, want the goroutine gone", err)
 				}
 			})
-			stats := fixture.gate.Admission.Stats()
+			stats := fixture.gate.Stats()
 			got := outcome{
 				Exited:   exited,
 				Admitted: stats.Admitted,
@@ -442,7 +458,23 @@ func TestReadPanicsDoNotSilenceAnExecutePanic(t *testing.T) {
 	if diff := cmp.Diff(want, logtest.Picked(fixture.logs.All(t, panicEvent), "kind")); diff != "" {
 		t.Errorf("five read panics, then an Execute panic in the same window (-want +got):\n%s", diff)
 	}
-	if !errors.Is(err, errExecutePanic) || !errors.Is(err, errPanic) {
-		t.Errorf("err = %v, want errExecutePanic wrapping errPanic", err)
+	if !errors.Is(err, errPanic) {
+		t.Errorf("err = %v, want errPanic in its chain", err)
 	}
+}
+
+func TestAnExecutePanicIsFatalWhileTheLogIsStuck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fixture := newRunFixture(t, acceptFunc(executePanicking))
+		fixture.stickTheLog(t)
+		go func() {
+			if err := fixture.run(t, wholeBody()); !errors.Is(err, errPanic) {
+				t.Errorf("err = %v, want errPanic in its chain", err)
+			}
+		}()
+		synctest.Wait()
+		if err := fixture.export.events.panicOutcome(); !errors.Is(err, ErrExecutePanicked) {
+			t.Errorf("the panic outcome is %v while the log is stuck, want %v", err, ErrExecutePanicked)
+		}
+	})
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
@@ -110,10 +111,10 @@ func (r *envReader) recovery(name string, parse func(raw string) (*processing.Di
 }
 
 type processingRole struct {
-	Name      string
-	Writes    []natsunit.Write
-	OTLPProbe netaddr.ListenAddress
-	Ingest    ingestBuilder
+	Name       string
+	Writes     []natsunit.Write
+	OTLPProbes []netaddr.Listener
+	Ingest     ingestBuilder
 }
 
 type ingestBuilder func(conns *natsunit.Conns, life *rolestack.Lifecycle, logger *slog.Logger) ([]rolestack.Layer, error)
@@ -143,7 +144,7 @@ func processingStack(
 	partitionOptions := partitionConfig(&setup.Partition, setup.Clock, logger)
 	processor, processorErr := partition.ObservedLayer(partitionOptions, conns, graph, life)
 	ready := role.Readiness()
-	api, apiErr := graphAPILayer(&setup.Config, &setup.Graph, tracer, graph, ready, recipe.OTLPProbe, setup.Clock, logger)
+	api, apiErr := graphAPILayer(&setup.Config, &setup.Graph, tracer, graph, ready, recipe.OTLPProbes, setup.Clock, logger)
 	ingest, ingestErr := recipe.Ingest(conns, life, logger)
 	if err := errors.Join(tracingErr, connErr, processorErr, apiErr, ingestErr); err != nil {
 		return nil, err
@@ -160,16 +161,16 @@ func processingStack(
 func graphAPILayer(
 	cfg *Config,
 	limits *graphConfig,
-	tracer apiunit.TracerSource,
+	tracer *selftraceunit.Unit,
 	graph *memgraph.Store,
 	ready func() bool,
-	otlpProbe netaddr.ListenAddress,
+	otlpProbes []netaddr.Listener,
 	clock timeSource,
 	logger *slog.Logger,
 ) (rolestack.Layer, error) {
 	return apiunit.GraphLayer(&apiunit.Config{
 		Address:        cfg.APIAddr,
-		OTLPProbe:      otlpProbe,
+		OTLPProbes:     otlpProbes,
 		ResponseBudget: limits.APIResponseBudget,
 		Tracer:         tracer,
 		Logger:         logger,

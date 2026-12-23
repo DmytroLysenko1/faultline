@@ -10,36 +10,43 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"sync"
 	"sync/atomic"
 
 	"google.golang.org/grpc/peer"
-
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
 )
 
 const (
 	netHTTPHeaderSlackBytes = 4 << 10
-	headerBudgetBytes       = MaxHeaderListBytes + netHTTPHeaderSlackBytes - 1
+	readBudgetBytes         = MaxHeaderListBytes + netHTTPHeaderSlackBytes - 1
 	liftedBudgetBytes       = math.MaxInt64
+	maxHeaderValues         = 500
 	readOperation           = "read"
 )
 
-var errHeaderBudgetSpent = errors.New("request header budget of the connection is spent")
+var errReadBudgetSpent = errors.New("read budget of the connection is spent")
 
 type connKey struct{}
 
 type budgetConn struct {
 	net.Conn
-	left atomic.Int64
-	cut  atomic.Bool
+	liftedBytes int64
+	lifted      atomic.Bool
+	left        atomic.Int64
+	cut         atomic.Bool
 }
 
-func newBudgetConn(conn net.Conn) *budgetConn {
+func newBudgetConn(conn net.Conn, liftedBytes int64) *budgetConn {
 	budget := &budgetConn{
-		Conn: conn,
+		Conn:        conn,
+		liftedBytes: liftedBytes,
 	}
 	budget.arm()
 	return budget
+}
+
+func readUnwrapped(conn net.Conn, p []byte) (int, error) {
+	return conn.Read(p) //nolint:wrapcheck // net/http compares the read error with io.EOF, a wrapped one breaks it
 }
 
 func (b *budgetConn) Read(p []byte) (int, error) {
@@ -50,24 +57,95 @@ func (b *budgetConn) Read(p []byte) (int, error) {
 			Net:    b.LocalAddr().Network(),
 			Source: b.LocalAddr(),
 			Addr:   b.RemoteAddr(),
-			Err:    errHeaderBudgetSpent,
+			Err:    errReadBudgetSpent,
 		}
 	}
-	n, err := b.Conn.Read(p[:min(int64(len(p)), left)])
+	n, err := readUnwrapped(b.Conn, p[:min(int64(len(p)), left)])
 	b.left.Add(-int64(n))
-	return n, err //nolint:wrapcheck // net/http compares the read error with io.EOF and net.Error, a wrapped error breaks both
+	return n, err
 }
 
 func (b *budgetConn) lift() {
-	b.left.Store(liftedBudgetBytes)
+	b.lifted.Store(true)
+	b.renew()
+}
+
+func (b *budgetConn) renew() {
+	if b.lifted.Load() {
+		b.left.Store(b.liftedBytes)
+	}
 }
 
 func (b *budgetConn) arm() {
-	b.left.Store(headerBudgetBytes)
+	b.lifted.Store(false)
+	b.left.Store(readBudgetBytes)
+}
+
+type securedConn struct {
+	*tls.Conn
+	budget  *budgetConn
+	reading sync.Mutex
+}
+
+func newSecuredConn(conn net.Conn, config *tls.Config) *securedConn {
+	budget := newBudgetConn(conn, readBudgetBytes)
+	return &securedConn{
+		Conn:   tls.Server(budget, config),
+		budget: budget,
+	}
+}
+
+func (s *securedConn) Read(p []byte) (int, error) {
+	s.reading.Lock()
+	defer s.reading.Unlock()
+	s.budget.renew()
+	return readUnwrapped(s.Conn, p)
+}
+
+func (s *securedConn) Close() error {
+	if !s.reading.TryLock() {
+		return s.closeUnderTheRead()
+	}
+	defer s.reading.Unlock()
+	if err := s.Conn.Close(); err != nil {
+		return fmt.Errorf("close the secured connection: %w", err)
+	}
+	return nil
+}
+
+func (s *securedConn) closeUnderTheRead() error {
+	if err := s.budget.Close(); err != nil {
+		return fmt.Errorf("close the connection under its read: %w", err)
+	}
+	return nil
+}
+
+func (s *securedConn) HandshakeContext(ctx context.Context) error {
+	return withLentConn(s.Conn.HandshakeContext(ctx))
+}
+
+type lentConn struct {
+	net.Conn
+}
+
+func (lentConn) Close() error {
+	return nil
+}
+
+func withLentConn(handshake error) error {
+	plaintext, found := errors.AsType[tls.RecordHeaderError](handshake)
+	if !found || plaintext.Conn == nil {
+		return handshake
+	}
+	plaintext.Conn = lentConn{
+		Conn: plaintext.Conn,
+	}
+	return plaintext
 }
 
 type budgetListener struct {
 	net.Listener
+	security *tls.Config
 }
 
 func (l budgetListener) Accept() (net.Conn, error) {
@@ -75,7 +153,10 @@ func (l budgetListener) Accept() (net.Conn, error) {
 	if err != nil {
 		return nil, err //nolint:wrapcheck // http.Server retries an accept error only when it asserts to net.Error
 	}
-	return newBudgetConn(conn), nil
+	if l.security != nil {
+		return newSecuredConn(conn, l.security), nil
+	}
+	return newBudgetConn(conn, liftedBudgetBytes), nil
 }
 
 func connContext(ctx context.Context, conn net.Conn) context.Context {
@@ -86,15 +167,13 @@ func connContext(ctx context.Context, conn net.Conn) context.Context {
 }
 
 func budgetOf(ctx context.Context) (*budgetConn, bool) {
-	conn, stored := ctx.Value(connKey{}).(net.Conn)
-	if !stored {
-		return nil, false
+	switch conn := ctx.Value(connKey{}).(type) {
+	case *budgetConn:
+		return conn, true
+	case *securedConn:
+		return conn.budget, true
 	}
-	if secured, isTLS := conn.(*tls.Conn); isTLS {
-		conn = secured.NetConn()
-	}
-	budget, found := conn.(*budgetConn)
-	return budget, found
+	return nil, false
 }
 
 func readingCut(ctx context.Context) bool {
@@ -115,70 +194,51 @@ func (b *trackedBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
+type exchangeFunc func(ctx context.Context, x httpExchange)
+
 type connectionGuard struct {
-	next        http.Handler
-	events      *events
-	connections *connlimit.Listener
+	next   exchangeFunc
+	events *events
 }
 
-func guardConnection(next http.Handler, shared *events, connections *connlimit.Listener) http.Handler {
+func guardConnection(next exchangeFunc, shared *events) http.Handler {
 	return connectionGuard{
-		next:        next,
-		events:      shared,
-		connections: connections,
+		next:   next,
+		events: shared,
 	}
 }
 
 func (g connectionGuard) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
-	ctx := request.Context()
-	visit := g.connections.Serving(remoteOf(ctx))
-	defer visit.Served()
+	ctx := withTraceparentOf(request.Context(), request.Header)
 	if budget, found := budgetOf(ctx); found {
 		budget.lift()
 		defer budget.arm()
 	}
-	exchange := httpExchange{
-		writer:  writer,
-		request: request,
-		events:  g.events,
-	}
+	exchange := newHTTPExchange(ctx, writer, request, g.events)
 	controller := http.NewResponseController(writer)
-	body := &trackedBody{
-		ReadCloser: request.Body,
-		atEOF:      request.Body == http.NoBody,
-	}
-	defer exchange.exit(ctx, controller, body)
-	exchange.enableFullDuplex(ctx, controller)
-	tracked := request.WithContext(ctx)
-	tracked.Body = body
-	g.next.ServeHTTP(writer, tracked)
+	defer exchange.exit(ctx, controller)
+	exchange.resumeReading(ctx, controller)
+	g.next(ctx, exchange)
 }
 
-func (x httpExchange) enableFullDuplex(ctx context.Context, controller *http.ResponseController) {
-	if err := controller.EnableFullDuplex(); err != nil {
-		x.events.interrupted(ctx, fmt.Errorf("enable full duplex: %w", err))
-		panic(http.ErrAbortHandler)
-	}
-}
-
-func (x httpExchange) exit(ctx context.Context, controller *http.ResponseController, body *trackedBody) {
+func (x httpExchange) exit(ctx context.Context, controller *http.ResponseController) {
 	recovered := recover()
 	if recovered == nil {
-		x.answered(ctx, controller, body)
+		x.answered(ctx, controller)
 		return
 	}
 	x.countPanic(ctx, recovered)
 	x.abortConnection(ctx, controller)
 }
 
-func (x httpExchange) answered(ctx context.Context, controller *http.ResponseController, body *trackedBody) {
-	if body.atEOF && !readingCut(ctx) {
-		return
+func (x httpExchange) answered(ctx context.Context, controller *http.ResponseController) {
+	if x.closesAfterAnswer(ctx) {
+		x.abortConnection(ctx, controller)
 	}
-	if err := controller.Flush(); err != nil {
-		x.events.interrupted(ctx, fmt.Errorf("flush before closing: %w", err))
-	}
-	x.abortConnection(ctx, controller)
+}
+
+func (x httpExchange) closesAfterAnswer(ctx context.Context) bool {
+	return !x.body.atEOF || readingCut(ctx)
 }
 
 func (x httpExchange) abortConnection(ctx context.Context, controller *http.ResponseController) {
@@ -189,20 +249,21 @@ func (x httpExchange) abortConnection(ctx context.Context, controller *http.Resp
 func newHTTPServer(
 	ctx context.Context,
 	handler *httpHandler,
-	connections *connlimit.Listener,
 	certificate *tls.Certificate,
 	options Options,
 ) *http.Server {
 	protocols := &http.Protocols{}
 	protocols.SetHTTP1(true)
 	return &http.Server{
-		Handler:                      guardConnection(handler, handler.export.events, connections),
+		Handler:                      guardConnection(handler.serve, handler.export.events),
 		TLSConfig:                    httpTransportSecurity(certificate),
 		Protocols:                    protocols,
 		ReadHeaderTimeout:            ConnectionTimeout,
-		ReadTimeout:                  options.SlotHoldLimit + ConnectionTimeout,
-		IdleTimeout:                  MaxConnectionIdle,
+		ReadTimeout:                  options.SlotHoldLimit,
+		WriteTimeout:                 options.SlotHoldLimit,
+		IdleTimeout:                  options.Keepalive.MaxConnectionIdle,
 		MaxHeaderBytes:               MaxHeaderListBytes,
+		MaxHeaderValueCount:          maxHeaderValues,
 		DisableGeneralOptionsHandler: true,
 		ConnContext:                  connContext,
 		ErrorLog:                     log.New(handler.export.events, "", 0),
@@ -222,9 +283,7 @@ func httpTransportSecurity(certificate *tls.Certificate) *tls.Config {
 func serveHTTP(server *http.Server, listener net.Listener) error {
 	budgeted := budgetListener{
 		Listener: listener,
-	}
-	if server.TLSConfig != nil {
-		return fmt.Errorf("serve otlp http over tls: %w", server.ServeTLS(budgeted, "", ""))
+		security: server.TLSConfig,
 	}
 	return fmt.Errorf("serve otlp http: %w", server.Serve(budgeted))
 }

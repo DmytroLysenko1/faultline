@@ -2,7 +2,6 @@ package otlp
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -13,8 +12,9 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
-	"google.golang.org/genproto/googleapis/rpc/status"
+	statuspb "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/decodelimit"
@@ -33,7 +33,7 @@ type refusalAnswer struct {
 
 func refusalAnswerOf(t *testing.T, recorder *httptest.ResponseRecorder) refusalAnswer {
 	t.Helper()
-	decoded := &status.Status{}
+	decoded := &statuspb.Status{}
 	if err := proto.Unmarshal(recorder.Body.Bytes(), decoded); err != nil {
 		t.Fatalf("decode the refusal body: %v", err)
 	}
@@ -52,11 +52,8 @@ func refusalAnswerOf(t *testing.T, recorder *httptest.ResponseRecorder) refusalA
 func refusedExchange(t *testing.T, body io.Reader) (httpExchange, *httptest.ResponseRecorder) {
 	t.Helper()
 	recorder := httptest.NewRecorder()
-	return httpExchange{
-		writer:  recorder,
-		request: httptest.NewRequestWithContext(t.Context(), http.MethodPost, tracesURL, body),
-		events:  newEvents(testOptions()),
-	}, recorder
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, tracesURL, body)
+	return newHTTPExchange(t.Context(), recorder, request, newEvents(testOptions())), recorder
 }
 
 func noDiscard() error {
@@ -207,17 +204,56 @@ func TestHTTPTooManyRequestsDrainsTheBody(t *testing.T) {
 	}
 }
 
-func TestHTTPRefusalsBesides429LeaveTheBodyUnread(t *testing.T) {
-	discarded := false
-	exchange, _ := refusedExchange(t, http.NoBody)
-	failure, _ := httpFailureOf(errUnsupportedMediaType)
-	exchange.respondRefused(t.Context(), failure, func() error {
-		discarded = true
-		return nil
-	})
-	if discarded {
-		t.Errorf("a 415 drained the body, want only 429 to drain it")
+func TestARefusalBeforeTheTokenOrOneWorthARetryLeavesTheBodyUnread(t *testing.T) {
+	tests := []struct {
+		name string
+		args httpFailure
+		want int
+	}{
+		{
+			name: "path not found",
+			args: ruleOf(errPathNotFound),
+			want: http.StatusNotFound,
+		},
+		{
+			name: "method not allowed",
+			args: ruleOf(errMethodNotAllowed),
+			want: http.StatusMethodNotAllowed,
+		},
+		{
+			name: "body interrupted",
+			args: ruleOf(errBodyInterrupted),
+			want: http.StatusBadRequest,
+		},
+		{
+			name: "unauthenticated",
+			args: statusFailure(status.New(codes.Unauthenticated, "")),
+			want: http.StatusUnauthorized,
+		},
+		{
+			name: "unavailable",
+			args: statusFailure(status.New(codes.Unavailable, "")),
+			want: http.StatusServiceUnavailable,
+		},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			discarded := false
+			exchange, recorder := refusedExchange(t, http.NoBody)
+			exchange.respondRefused(t.Context(), tt.args, func() error {
+				discarded = true
+				return nil
+			})
+			if discarded || recorder.Code != tt.want {
+				t.Errorf("status %d, body drained: %t, want %d with the body unread", recorder.Code, discarded, tt.want)
+			}
+		})
+	}
+}
+
+func ruleOf(target error) httpFailure {
+	failure, _ := httpFailureOf(target)
+	return failure
 }
 
 type stalledBody struct {
@@ -236,11 +272,9 @@ func TestHTTPTooManyRequestsStopsDrainingAStalledBody(t *testing.T) {
 			released: make(chan struct{}),
 		}
 		recorder := httptest.NewRecorder()
-		exchange := httpExchange{
-			writer:  recorder,
-			request: httptest.NewRequestWithContext(t.Context(), http.MethodPost, tracesURL, stalled),
-			events:  newEvents(DefaultOptions(logtest.Logger(logs), testOptions().Clock)),
-		}
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, tracesURL, stalled)
+		shared := newEvents(DefaultOptions(logtest.Logger(logs), testOptions().Clock))
+		exchange := newHTTPExchange(t.Context(), recorder, request, shared)
 		body := bodyOf(bodySource{
 			writer:   recorder,
 			request:  exchange.request,
@@ -278,7 +312,9 @@ func (s *stalledWriter) Write([]byte) (int, error) {
 }
 
 func (s *stalledWriter) SetWriteDeadline(deadline time.Time) error {
-	s.deadline <- deadline
+	if !deadline.IsZero() {
+		s.deadline <- deadline
+	}
 	return nil
 }
 
@@ -288,30 +324,18 @@ func TestHTTPResponseToAReaderThatStallsIsAborted(t *testing.T) {
 			header:   http.Header{},
 			deadline: make(chan time.Time, 1),
 		}
-		exchange := httpExchange{
-			writer:  writer,
-			request: httptest.NewRequestWithContext(t.Context(), http.MethodPost, tracesURL, http.NoBody),
-			events:  newEvents(testOptions()),
-		}
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, tracesURL, http.NoBody)
+		exchange := newHTTPExchange(t.Context(), writer, request, newEvents(testOptions()))
 		failure, _ := httpFailureOf(errPathNotFound)
 		started := time.Now()
-		recovered := respondRecovering(t.Context(), exchange, failure)
-		if !errors.Is(recovered, http.ErrAbortHandler) {
+		recovered := recoveredFrom(func() {
+			exchange.respondRefused(t.Context(), failure, noDiscard)
+		})
+		if !isAbort(recovered) {
 			t.Fatalf("respond ended with %v, want http.ErrAbortHandler", recovered)
 		}
 		if waited := time.Since(started); waited != ConnectionTimeout {
 			t.Errorf("aborted after %v, want the connection timeout %v", waited, ConnectionTimeout)
 		}
 	})
-}
-
-func respondRecovering(ctx context.Context, exchange httpExchange, failure httpFailure) (recovered error) {
-	defer func() {
-		caught, isError := recover().(error)
-		if isError {
-			recovered = caught
-		}
-	}()
-	exchange.respondRefused(ctx, failure, noDiscard)
-	return nil
 }

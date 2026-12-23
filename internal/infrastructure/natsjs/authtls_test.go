@@ -37,7 +37,6 @@ const (
 	appUser          = "app"
 	appPassword      = "pw"
 	forbiddenWrites  = "forbidden.>"
-	localName        = "localhost"
 	tlsScheme        = "tls"
 	plainScheme      = "nats"
 	reachedMark      = "<X>"
@@ -78,24 +77,15 @@ func newAuthTLS(t *testing.T) *authTLS {
 				CommonName: serverName,
 			},
 			Usage:    x509.ExtKeyUsageServerAuth,
-			DNSNames: []string{localName},
+			DNSNames: []string{tlstest.LocalHostName},
 		}),
 		role:     role,
 		stranger: authority.Issue(t, strangerName, x509.ExtKeyUsageClientAuth),
 		identity: natsjs.Identity{
-			CertificateNames: natsjs.CertificateNames(leafOf(t, role)),
+			CertificateNames: natsjs.CertificateNames(natsjstest.Leaf(t, role)),
 		},
 		nkey: nkeyPublic(t),
 	}
-}
-
-func leafOf(t *testing.T, issued tlstest.Issued) *x509.Certificate {
-	t.Helper()
-	pair, err := tls.LoadX509KeyPair(issued.CertFile, issued.KeyFile)
-	if err != nil {
-		t.Fatalf("load %s: %v", issued.CertFile, err)
-	}
-	return pair.Leaf
 }
 
 func nkeyPublic(t *testing.T) string {
@@ -189,7 +179,7 @@ func (a *authTLS) options(urls ...string) *natsjs.ConnOptions {
 
 func urlOf(t *testing.T, scheme, host string, cluster *natsjstest.Cluster) string {
 	t.Helper()
-	_, port, err := net.SplitHostPort(hostOf(t, cluster.URLs()[0]))
+	_, port, err := net.SplitHostPort(natsjstest.HostPort(t, cluster.URLs()[0]))
 	if err != nil {
 		t.Fatalf("split %s: %v", cluster.URLs()[0], err)
 	}
@@ -221,7 +211,7 @@ func (a *authTLS) proveOn(t *testing.T, issued tlstest.Issued, verify bool, conf
 	options := a.options(cluster.URLs()[0])
 	return proved{
 		err:     a.proveDialled(t, options, options),
-		reached: hostOf(t, cluster.URLs()[0]),
+		reached: natsjstest.HostPort(t, cluster.URLs()[0]),
 	}
 }
 
@@ -231,7 +221,7 @@ func (a *authTLS) proveOnURL(t *testing.T, scheme, host string, configure ...fun
 	options := a.options(urlOf(t, scheme, host, cluster))
 	return proved{
 		err:     a.proveDialled(t, options, options),
-		reached: hostOf(t, cluster.URLs()[0]),
+		reached: natsjstest.HostPort(t, cluster.URLs()[0]),
 	}
 }
 
@@ -239,10 +229,10 @@ func (a *authTLS) proveReachedNodeBehindAnotherURL(t *testing.T) proved {
 	t.Helper()
 	reached := a.start(t, a.dnsOnly, untrusted, passwordUserAsNoAuth(roleSubject))
 	other := a.start(t, a.server, verified, mappedRole)
-	dialled := a.options(urlOf(t, tlsScheme, localName, reached))
+	dialled := a.options(urlOf(t, tlsScheme, tlstest.LocalHostName, reached))
 	return proved{
-		err:     a.proveDialled(t, dialled, a.options(urlOf(t, tlsScheme, localName, other))),
-		reached: hostOf(t, reached.URLs()[0]),
+		err:     a.proveDialled(t, dialled, a.options(urlOf(t, tlsScheme, tlstest.LocalHostName, other))),
+		reached: natsjstest.HostPort(t, reached.URLs()[0]),
 	}
 }
 
@@ -253,7 +243,7 @@ func (a *authTLS) proveAdmittedBehindAnotherURL(t *testing.T) proved {
 	dialled := a.options(linked.URLs()[0])
 	return proved{
 		err:     a.proveDialled(t, dialled, a.options(linked.URLs()[0], admitting.URLs()[0])),
-		reached: hostOf(t, admitting.URLs()[0]),
+		reached: natsjstest.HostPort(t, admitting.URLs()[0]),
 	}
 }
 
@@ -271,7 +261,7 @@ func (a *authTLS) proveRawLink(t *testing.T, scheme, host string, settings ...na
 			Role: publishLink,
 			NATS: nc,
 		}),
-		reached: hostOf(t, cluster.URLs()[0]),
+		reached: natsjstest.HostPort(t, cluster.URLs()[0]),
 	}
 }
 
@@ -288,7 +278,7 @@ func (a *authTLS) proveClosedLink(t *testing.T) proved {
 			Role: publishLink,
 			NATS: conn.Publish.NATS,
 		}),
-		reached: hostOf(t, cluster.URLs()[0]),
+		reached: natsjstest.HostPort(t, cluster.URLs()[0]),
 	}
 }
 
@@ -316,7 +306,7 @@ func (a *authTLS) proveReconnectedLink(t *testing.T) proved {
 	}
 	return proved{
 		err:     err,
-		reached: hostOf(t, cluster.URLs()[0]),
+		reached: natsjstest.HostPort(t, cluster.URLs()[0]),
 	}
 }
 
@@ -327,7 +317,7 @@ func (a *authTLS) proveWithoutSystemAccount(t *testing.T) proved {
 	options := a.options(raw)
 	return proved{
 		err:     a.proveDialled(t, options, options),
-		reached: hostOf(t, raw),
+		reached: natsjstest.HostPort(t, raw),
 	}
 }
 
@@ -465,7 +455,7 @@ func TestProveAuthOnTLSConfigs(t *testing.T) {
 			name: "E: allow_non_tls behind a localhost URL",
 			args: args{
 				prove: func(t *testing.T, a *authTLS) proved {
-					return a.proveOnURL(t, tlsScheme, localName, mappedRole, allowNonTLS)
+					return a.proveOnURL(t, tlsScheme, tlstest.LocalHostName, mappedRole, allowNonTLS)
 				},
 			},
 			want: want{
@@ -489,7 +479,7 @@ func TestProveAuthOnTLSConfigs(t *testing.T) {
 			name: "E'': a TLS link trusted without a CA file still sees allow_non_tls",
 			args: args{
 				prove: func(t *testing.T, a *authTLS) proved {
-					return a.proveRawLink(t, tlsScheme, localName, nats.Secure(&tls.Config{
+					return a.proveRawLink(t, tlsScheme, tlstest.LocalHostName, nats.Secure(&tls.Config{
 						RootCAs:    a.authority.Pool(),
 						MinVersion: tls.VersionTLS12,
 					}))
@@ -580,7 +570,7 @@ func TestAStrangerCertificateIsRefusedOnAMappedServer(t *testing.T) {
 func TestAPlaintextClientIsAnsweredWhenTLSIsOptional(t *testing.T) {
 	fixture := newAuthTLS(t)
 	cluster := fixture.start(t, fixture.server, verified, mappedRole, allowNonTLS)
-	conn, err := new(net.Dialer).DialContext(t.Context(), "tcp", hostOf(t, cluster.URLs()[0]))
+	conn, err := new(net.Dialer).DialContext(t.Context(), "tcp", natsjstest.HostPort(t, cluster.URLs()[0]))
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -629,7 +619,7 @@ func TestCertificateNamesListEverySANThenTheSubject(t *testing.T) {
 			},
 		},
 	})
-	leaf := leafOf(t, issued)
+	leaf := natsjstest.Leaf(t, issued)
 
 	got := natsjs.CertificateNames(leaf)
 

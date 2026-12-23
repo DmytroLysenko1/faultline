@@ -959,9 +959,10 @@ func stressOnly(t *testing.T) {
 func (w *killWorld) ingesterValues(t *testing.T) map[string]string {
 	t.Helper()
 	return withIdentity(t, map[string]string{
-		envNATSURL:  w.values[envNATSURL],
-		envAPIAddr:  porttest.Loopback,
-		envOTLPAddr: porttest.Loopback,
+		envNATSURL:      w.values[envNATSURL],
+		envAPIAddr:      porttest.Loopback,
+		envOTLPAddr:     porttest.Loopback,
+		envOTLPHTTPAddr: porttest.Loopback,
 	}, rights.IngesterName)
 }
 

@@ -10,8 +10,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"google.golang.org/grpc"
-
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
@@ -28,81 +26,122 @@ type timeSource interface {
 	Now() time.Time
 }
 
-const Component = "otlp"
-
 const (
-	layerName      = "otlp"
-	stageListen    = "otlp/listen"
-	stageTap       = "otlp/tap"
-	stageAdmission = "otlp/admission"
-	network        = "tcp"
-
-	contributionConnections = "otlp connections"
+	Component      = "otlp"
+	ComponentHTTP  = "otlp-http"
+	componentFatal = "otlp-fatal"
 )
 
-type grpcServer interface {
-	Serve(listener net.Listener) error
-	GracefulStop()
-	Stop()
+const (
+	layerName       = "otlp"
+	stageListen     = "otlp/listen"
+	stageListenHTTP = "otlp/listen_http"
+	stageTap        = "otlp/tap"
+	stageAdmission  = "otlp/admission"
+	network         = "tcp"
+
+	contributionConnections     = "otlp connections"
+	contributionHTTPConnections = "otlp http connections"
+)
+
+type ingestServer interface {
+	Shutdown(ctx context.Context) error
+	Close() error
+	Stats() otlp.IngestStats
 }
 
-type AuthSource interface {
+type authSource interface {
 	Authenticator() (*ingestauth.Authenticator, error)
 	TokensGroup(ctx context.Context) slog.Attr
 }
 
 type Config struct {
-	Address           netaddr.ListenAddress
-	RequestsPerSecond int
-	MaxConnections    int
-	TLSCertFile       string
-	TLSKeyFile        string
-	MaxGrants         int
-	Rules             *operation.Rules
-	Journal           func() ingest.SpanJournal
-	Clock             timeSource
-	Logger            *slog.Logger
+	Address            netaddr.ListenAddress
+	HTTPAddress        netaddr.ListenAddress
+	RequestsPerSecond  int
+	MaxConnections     int
+	HTTPMaxConnections int
+	TLSCertFile        string
+	TLSKeyFile         string
+	MaxGrants          int
+	Rules              *operation.Rules
+	Journal            func() ingest.SpanJournal
+	Clock              timeSource
+	Logger             *slog.Logger
 }
 
 func (c *Config) listen() *otlp.Listen {
 	return &otlp.Listen{
-		Address:  c.Address,
-		CertFile: c.TLSCertFile,
-		KeyFile:  c.TLSKeyFile,
+		Address:     c.Address,
+		HTTPAddress: c.HTTPAddress,
+		CertFile:    c.TLSCertFile,
+		KeyFile:     c.TLSKeyFile,
 	}
 }
 
 func (c *Config) limits() otlp.IngestLimits {
 	return otlp.IngestLimits{
-		RequestsPerSecond: c.RequestsPerSecond,
-		MaxConnections:    c.MaxConnections,
+		RequestsPerSecond:  c.RequestsPerSecond,
+		MaxConnections:     c.MaxConnections,
+		HTTPMaxConnections: c.HTTPMaxConnections,
+	}
+}
+
+func (c *Config) validate(addresses *otlp.Listen) error {
+	return errors.Join(addresses.Distinct(), otlp.ValidateAdmission(c.limits(), addresses.HTTPEnabled()))
+}
+
+type endpoint struct {
+	Stage          string
+	Address        netaddr.ListenAddress
+	MaxConnections int
+}
+
+func (c *Config) endpoint() endpoint {
+	return endpoint{
+		Stage:          stageListen,
+		Address:        c.Address,
+		MaxConnections: c.MaxConnections,
+	}
+}
+
+func (c *Config) endpointHTTP() endpoint {
+	return endpoint{
+		Stage:          stageListenHTTP,
+		Address:        c.HTTPAddress,
+		MaxConnections: c.HTTPMaxConnections,
 	}
 }
 
 type openListener func(ctx context.Context, network, address string) (net.Listener, error)
 
+type ports struct {
+	GRPC *connlimit.Listener
+	HTTP *connlimit.Listener
+}
+
 type receiver struct {
 	config       Config
 	certificate  *tls.Certificate
-	auth         AuthSource
+	auth         authSource
 	openListener openListener
 	sup          rolestack.Supervisor
-	server       grpcServer
 	published    atomic.Pointer[published]
 }
 
 type published struct {
-	gate        *otlp.Tap
-	checked     *ingestauth.Authenticator
-	accepted    *ingest.AcceptBatch
-	admitted    *admission.Admission
-	connections *connlimit.Listener
+	gate     *otlp.Tap
+	checked  *ingestauth.Authenticator
+	accepted *ingest.AcceptBatch
+	admitted *admission.Admission
+	open     ports
+	received ingestServer
 }
 
-func Layer(config *Config, auth AuthSource) (rolestack.Layer, error) {
+func Layer(config *Config, auth authSource) (rolestack.Layer, error) {
 	addresses := config.listen()
 	certificate, listenErr := otlp.ListenCertificate(addresses)
-	if err := errors.Join(listenErr, otlp.ValidateAdmission(config.limits(), addresses.HTTPEnabled())); err != nil {
+	if err := errors.Join(listenErr, config.validate(addresses)); err != nil {
 		return rolestack.Layer{}, err
 	}
 	unit := &receiver{
@@ -116,7 +155,7 @@ func Layer(config *Config, auth AuthSource) (rolestack.Layer, error) {
 		Name:        layerName,
 		Unit:        unit,
 		StatsGroups: unit.statsGroups,
-		Components:  []string{Component},
+		Components:  componentsOf(addresses),
 		StopBudget:  httpstop.StopBudget(otlp.StopGrace),
 		Contributions: func() []membudget.Contribution {
 			return contributions
@@ -125,8 +164,15 @@ func Layer(config *Config, auth AuthSource) (rolestack.Layer, error) {
 	}, nil
 }
 
+func componentsOf(addresses *otlp.Listen) []string {
+	if !addresses.HTTPEnabled() {
+		return []string{Component, componentFatal}
+	}
+	return []string{Component, ComponentHTTP, componentFatal}
+}
+
 func contributionsOf(config *Config) []membudget.Contribution {
-	return []membudget.Contribution{
+	return append([]membudget.Contribution{
 		{
 			Name:  "otlp requests",
 			Bytes: otlp.WorstHeapBytes(),
@@ -138,6 +184,18 @@ func contributionsOf(config *Config) []membudget.Contribution {
 		{
 			Name:  "admission tokens",
 			Bytes: admission.GrantsHeapBytes(config.MaxGrants),
+		},
+	}, httpContributionsOf(config)...)
+}
+
+func httpContributionsOf(config *Config) []membudget.Contribution {
+	if !config.listen().HTTPEnabled() {
+		return nil
+	}
+	return []membudget.Contribution{
+		{
+			Name:  contributionHTTPConnections,
+			Bytes: otlp.HTTPConnectionsHeapBytes(config.HTTPMaxConnections),
 		},
 	}
 }
@@ -152,11 +210,11 @@ func (u *receiver) Start(ctx context.Context, sup rolestack.Supervisor) error {
 	if err != nil {
 		return err
 	}
-	listener, err := u.listen(ctx)
+	open, err := u.listen(ctx)
 	if err != nil {
 		return err
 	}
-	u.serve(listener, authenticator, books)
+	u.serve(ctx, open, authenticator, books)
 	return nil
 }
 
@@ -182,57 +240,87 @@ func (u *receiver) admission() (*admission.Admission, error) {
 	return books, nil
 }
 
-func (u *receiver) listen(ctx context.Context) (*connlimit.Listener, error) {
-	inner, err := u.openListener(ctx, network, u.config.Address.String())
+func (u *receiver) listen(ctx context.Context) (ports, error) {
+	served, err := u.listenOn(ctx, u.config.endpoint())
+	if err != nil || !u.config.listen().HTTPEnabled() {
+		return ports{
+			GRPC: served,
+		}, err
+	}
+	servedHTTP, err := u.listenOn(ctx, u.config.endpointHTTP())
+	if err != nil {
+		return ports{}, errors.Join(err, served.Close())
+	}
+	return ports{
+		GRPC: served,
+		HTTP: servedHTTP,
+	}, nil
+}
+
+func (u *receiver) listenOn(ctx context.Context, served endpoint) (*connlimit.Listener, error) {
+	inner, err := u.openListener(ctx, network, served.Address.String())
 	if err != nil {
 		return nil, &rolestack.StageError{
-			Stage: stageListen,
-			Err:   fmt.Errorf("listen otlp %s: %w", u.config.Address, err),
+			Stage: served.Stage,
+			Err:   fmt.Errorf("listen otlp %s: %w", served.Address, err),
 		}
 	}
-	return u.limit(inner)
-}
-
-func (u *receiver) listening() []rolestack.Listening {
-	return []rolestack.Listening{
-		{
-			Component: Component,
-			Address:   u.published.Load().connections.Addr().String(),
-		},
-	}
-}
-
-func (u *receiver) limit(inner net.Listener) (*connlimit.Listener, error) {
-	limits := otlp.ConnectionLimits(u.config.MaxConnections)
+	limits := otlp.ConnectionLimits(served.MaxConnections)
 	listener, err := connlimit.NewListener(inner, limits, u.config.Clock, u.config.Logger)
 	if err != nil {
 		return nil, &rolestack.StageError{
-			Stage: stageListen,
+			Stage: served.Stage,
 			Err:   errors.Join(err, inner.Close()),
 		}
 	}
 	return listener, nil
 }
 
-func (u *receiver) serve(listener *connlimit.Listener, authenticator *ingestauth.Authenticator, books *admission.Admission) {
+func (u *receiver) listening() []rolestack.Listening {
+	return u.published.Load().open.listening()
+}
+
+func (p ports) listening() []rolestack.Listening {
+	if p.HTTP == nil {
+		return []rolestack.Listening{listeningOn(Component, p.GRPC)}
+	}
+	return []rolestack.Listening{listeningOn(Component, p.GRPC), listeningOn(ComponentHTTP, p.HTTP)}
+}
+
+func listeningOn(component string, listener net.Listener) rolestack.Listening {
+	return rolestack.Listening{
+		Component: component,
+		Address:   listener.Addr().String(),
+	}
+}
+
+func (u *receiver) serve(
+	ctx context.Context,
+	open ports,
+	authenticator *ingestauth.Authenticator,
+	books *admission.Admission,
+) {
 	options := u.options()
-	guards := u.guards(listener, authenticator, books, options)
+	guards := u.guards(open, authenticator, books, options)
 	accept := ingest.NewAcceptBatch(u.config.Journal(), operation.NewNormalizer(u.config.Rules))
+	received := otlp.NewIngest(ctx, accept, guards, options)
 	u.published.Store(&published{
-		gate:        guards.Tap,
-		checked:     authenticator,
-		accepted:    accept,
-		admitted:    books,
-		connections: listener,
+		gate:     guards.Tap,
+		checked:  authenticator,
+		accepted: accept,
+		admitted: books,
+		open:     open,
+		received: received,
 	})
-	u.server = otlp.NewServer(accept, guards, options)
-	u.sup.Spawn(Component, func() error {
-		return rolestack.WithoutSentinel(u.server.Serve(listener), grpc.ErrServerStopped)
-	})
+	u.sup.Spawn(Component, received.ServeGRPC)
+	if open.HTTP != nil {
+		u.sup.Spawn(ComponentHTTP, received.ServeHTTP)
+	}
+	u.sup.Spawn(componentFatal, received.WatchFatal)
 }
 
 func (u *receiver) guards(
-	listener *connlimit.Listener,
+	open ports,
 	authenticator *ingestauth.Authenticator,
 	books *admission.Admission,
 	options otlp.Options,
@@ -241,7 +329,8 @@ func (u *receiver) guards(
 		Tap:         otlp.NewTap(authenticator, options),
 		Admission:   books,
 		Certificate: u.certificate,
-		GRPC:        listener,
+		GRPC:        open.GRPC,
+		HTTP:        open.HTTP,
 	}
 }
 
@@ -250,25 +339,21 @@ func (u *receiver) options() otlp.Options {
 }
 
 func (u *receiver) Stop(ctx context.Context) error {
-	if u.server == nil {
+	current := u.published.Load()
+	if current == nil {
 		return nil
 	}
 	return httpstop.StopAndAwait(ctx, &httpstop.Running{
 		Server: httpstop.Server{
-			Soft:  httpstop.Blocking(u.server.GracefulStop),
-			Hard:  u.hardStop,
+			Soft:  current.received.Shutdown,
+			Hard:  current.received.Close,
 			Grace: otlp.StopGrace,
 		},
 		Supervisor: u.sup,
-		Component:  Component,
+		Component:  componentFatal,
 		Layer:      layerName,
 		Logger:     u.config.Logger,
 	})
-}
-
-func (u *receiver) hardStop() error {
-	u.server.Stop()
-	return nil
 }
 
 func (u *receiver) statsGroups(ctx context.Context) []slog.Attr {
@@ -276,10 +361,22 @@ func (u *receiver) statsGroups(ctx context.Context) []slog.Attr {
 	if current == nil {
 		return nil
 	}
-	return []slog.Attr{
+	received := current.received.Stats()
+	return append([]slog.Attr{
 		authGroup(current.gate.Stats(), current.checked.Stats(ctx), u.auth.TokensGroup(ctx)),
 		ingestGroup(current.accepted.Stats()),
+		failuresGroup(received),
 		admissionGroup(current.admitted.Stats()),
-		connectionsGroup(current.connections.Stats()),
+		connectionsGroup(groupConnections, current.open.GRPC.Stats()),
+	}, current.open.statsGroupsHTTP(received)...)
+}
+
+func (p ports) statsGroupsHTTP(received otlp.IngestStats) []slog.Attr {
+	if p.HTTP == nil {
+		return nil
+	}
+	return []slog.Attr{
+		httpGroup(received),
+		connectionsGroup(groupHTTPConnections, p.HTTP.Stats()),
 	}
 }

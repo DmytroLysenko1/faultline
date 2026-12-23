@@ -139,22 +139,14 @@ func (l *Listener) Addr() net.Addr {
 	return l.Inner.Addr()
 }
 
-func (l *Listener) Authenticated(remote net.Addr, id credential.ID) {
-	conn, ours := l.tracked(remote)
-	if !ours {
-		return
-	}
-	l.lock.Lock()
-	defer l.lock.Unlock()
-	conn.mark(id)
-}
-
-func (l *Listener) Serving(remote net.Addr) Visit {
+func (l *Listener) Authenticated(remote net.Addr, id credential.ID) Visit {
 	conn, ours := l.tracked(remote)
 	if !ours {
 		return Visit{}
 	}
-	conn.serving()
+	l.lock.Lock()
+	defer l.lock.Unlock()
+	conn.mark(id)
 	return Visit{
 		conn: conn,
 	}

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 )
 
 const (
@@ -27,11 +28,9 @@ const (
 	firstValidYear    = 2000
 	lastValidYear     = 2100
 	serialBits        = 128
-	loopbackV4        = "127.0.0.1"
 	loopbackV6        = "::1"
-	localHostName     = "localhost"
+	LocalHostName     = "localhost"
 	garbageFile       = "garbage.pem"
-	garbageBytes      = "not a pem block"
 )
 
 type Authority struct {
@@ -86,8 +85,8 @@ func (a *Authority) Issue(tb testing.TB, name string, usage x509.ExtKeyUsage) Is
 			CommonName: name,
 		},
 		Usage:    usage,
-		DNSNames: []string{localHostName},
-		IPs:      []net.IP{net.ParseIP(loopbackV4), net.ParseIP(loopbackV6)},
+		DNSNames: []string{LocalHostName},
+		IPs:      []net.IP{net.ParseIP(porttest.LoopbackHost), net.ParseIP(loopbackV6)},
 	})
 }
 
@@ -166,5 +165,5 @@ func writePEM(tb testing.TB, path, kind string, der []byte) string {
 
 func GarbagePEM(tb testing.TB) string {
 	tb.Helper()
-	return filetest.Write(tb, garbageFile, []byte(garbageBytes))
+	return filetest.Write(tb, garbageFile, []byte("not a pem block"))
 }

@@ -19,7 +19,6 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/mem"
-	"google.golang.org/grpc/test/bufconn"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
@@ -45,13 +44,13 @@ type harness struct {
 	Logs   *logtest.Buffer
 	Clock  *clocktest.Manual
 	Tap    *otlp.Tap
-	Gate   *admission.Gate
+	Gate   *admission.Admission
 }
 
 type setup struct {
 	acceptor      otlptest.AcceptorFunc
 	authenticator otlptest.AuthenticatorFunc
-	gate          *admission.Gate
+	gate          *admission.Admission
 	holdLimit     time.Duration
 	credentials   []grpc.DialOption
 }
@@ -62,7 +61,7 @@ func options(logs *logtest.Buffer, clock *clocktest.Manual) otlp.Options {
 	})), clock)
 }
 
-func defaultGate(t *testing.T) *admission.Gate {
+func defaultGate(t *testing.T) *admission.Admission {
 	t.Helper()
 	return otlptest.Gate(t, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond))
 }
@@ -71,7 +70,7 @@ func serveTapped(t *testing.T, listener net.Listener, acceptor otlptest.Acceptor
 	t.Helper()
 	serveGuarded(t, acceptor, otlp.Guards{
 		Tap:       gate,
-		Admission: defaultGate(t).Admission,
+		Admission: defaultGate(t),
 		GRPC:      unlimited(t, listener),
 	}, settings)
 }
@@ -83,15 +82,24 @@ func unlimited(tb testing.TB, listener net.Listener) *connlimit.Listener {
 
 func serveGuarded(t *testing.T, acceptor otlptest.AcceptorFunc, guards otlp.Guards, settings otlp.Options) {
 	t.Helper()
-	server := otlp.NewServer(acceptor, guards, settings)
+	received := otlp.NewIngest(t.Context(), acceptor, guards, settings)
 	var serving sync.WaitGroup
+	if guards.HTTP != nil {
+		serving.Go(func() {
+			if err := received.ServeHTTP(); err != nil {
+				t.Errorf("ServeHTTP: %v", err)
+			}
+		})
+	}
 	serving.Go(func() {
-		if err := server.Serve(guards.GRPC); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
-			t.Errorf("Serve: %v", err)
+		if err := received.ServeGRPC(); err != nil {
+			t.Errorf("ServeGRPC: %v", err)
 		}
 	})
 	t.Cleanup(func() {
-		server.Stop()
+		if err := received.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
 		serving.Wait()
 	})
 }
@@ -119,13 +127,13 @@ func startWith(t *testing.T, chosen setup) harness {
 	t.Helper()
 	logs := &logtest.Buffer{}
 	clock := clocktest.NewManual(time.Unix(0, 0))
-	listener := bufconn.Listen(bufferBytes)
+	listener := otlptest.ListenInMemory(bufferBytes)
 	settings := options(logs, clock)
 	settings.SlotHoldLimit = cmp.Or(chosen.holdLimit, settings.SlotHoldLimit)
 	gate := cmp.Or(chosen.gate, defaultGate(t))
 	guards := otlp.Guards{
 		Tap:       otlp.NewTap(chosen.authenticator, settings),
-		Admission: gate.Admission,
+		Admission: gate,
 		GRPC:      unlimited(t, listener),
 	}
 	serveGuarded(t, chosen.acceptor, guards, settings)

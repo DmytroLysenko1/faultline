@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"net"
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
@@ -35,6 +36,27 @@ type Listen struct {
 
 func (l *Listen) HTTPEnabled() bool {
 	return l.HTTPAddress != netaddr.ListenAddress{}
+}
+
+func (l *Listen) Listeners() []netaddr.Listener {
+	grpcPort := netaddr.Listener{
+		Field:   FieldAddress,
+		Address: l.Address,
+	}
+	if !l.HTTPEnabled() {
+		return []netaddr.Listener{grpcPort}
+	}
+	return []netaddr.Listener{
+		grpcPort,
+		{
+			Field:   FieldHTTPAddress,
+			Address: l.HTTPAddress,
+		},
+	}
+}
+
+func (l *Listen) Distinct() error {
+	return netaddr.Distinct(l.Listeners()...)
 }
 
 func (l *Listen) plaintext() error {
@@ -84,6 +106,17 @@ func ListenCertificate(listen *Listen) (*tls.Certificate, error) {
 		return nil, err
 	}
 	return &certificate, nil
+}
+
+func plaintextServed(field fielderr.Name, served net.Addr) error {
+	address, err := netaddr.ParseListen(served.String())
+	if err != nil {
+		return &fielderr.Error{
+			Field: field,
+			Err:   fmt.Errorf("%q: %w", served, err),
+		}
+	}
+	return plaintextListen(field, address)
 }
 
 func plaintextListen(field fielderr.Name, address netaddr.ListenAddress) error {

@@ -3,9 +3,12 @@ package otlpunit
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"log/slog"
 	"net"
+	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"go.opentelemetry.io/collector/pdata/ptrace"
@@ -22,17 +25,20 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/signaltest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/tlstest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
 const (
 	requestsPerSecond = 2000
 	maxConnections    = 64
+	httpConnections   = 4
 	tokenGrants       = 3
 )
 
@@ -64,6 +70,12 @@ func servingConfig(address netaddr.ListenAddress, connections int, logs *logtest
 	}
 }
 
+func withHTTP(config *Config) *Config {
+	config.HTTPAddress = porttest.LoopbackAddress()
+	config.HTTPMaxConnections = httpConnections
+	return config
+}
+
 func servingLayer(t *testing.T, connections int, logs *logtest.Buffer) rolestack.Layer {
 	t.Helper()
 	return servingLayerOn(t, porttest.LoopbackAddress(), connections, logs)
@@ -91,16 +103,45 @@ func export(t *testing.T, client ptraceotlp.GRPCClient) {
 	}
 }
 
+func postOneSpan(ctx context.Context, client *http.Client, url string) (int, error) {
+	return otlptest.Post(ctx, client, url, oneSpanRequest())
+}
+
+func clientOver(t *testing.T, transport *http.Transport) *http.Client {
+	t.Helper()
+	t.Cleanup(transport.CloseIdleConnections)
+	return &http.Client{
+		Transport: transport,
+	}
+}
+
+func refusedFields(err error) []fielderr.Name {
+	return lo.Map(fielderr.Leaves(err), func(leaf *fielderr.Error, _ int) fielderr.Name {
+		return leaf.Field
+	})
+}
+
 func TestTheOTLPLayerRefusesLimitsOutsideTheirRangeBeforeItStarts(t *testing.T) {
-	config := servingConfig(porttest.LoopbackAddress(), otlp.MaxMaxConnections+1, &logtest.Buffer{})
+	config := withHTTP(servingConfig(porttest.LoopbackAddress(), otlp.MaxMaxConnections+1, &logtest.Buffer{}))
 	config.RequestsPerSecond = admission.MinRequestsPerSecond - 1
+	config.HTTPMaxConnections = otlp.MaxMaxConnections + 1
 
 	_, err := Layer(config, otlptest.AdmittingSource(t))
 
-	refused := lo.Map(fielderr.Leaves(err), func(leaf *fielderr.Error, _ int) fielderr.Name {
-		return leaf.Field
-	})
-	difftest.Assert(t, "refused fields", []fielderr.Name{otlp.FieldRequestsPerSecond, otlp.FieldMaxConnections}, refused)
+	want := []fielderr.Name{otlp.FieldRequestsPerSecond, otlp.FieldMaxConnections, otlp.FieldHTTPMaxConnections}
+	difftest.Assert(t, "refused fields", want, refusedFields(err))
+}
+
+func TestTheOTLPLayerRefusesOneAddressForBothPorts(t *testing.T) {
+	config := withHTTP(servingConfig(unservedAddress(), maxConnections, &logtest.Buffer{}))
+	config.HTTPAddress = config.Address
+
+	_, err := Layer(config, otlptest.AdmittingSource(t))
+
+	difftest.Assert(t, "refused fields", []fielderr.Name{otlp.FieldHTTPAddress}, refusedFields(err))
+	if !errors.Is(err, netaddr.ErrSameAddress) {
+		t.Errorf("Layer: %v, want %v", err, netaddr.ErrSameAddress)
+	}
 }
 
 func TestTheOTLPLayerRefusesAPlaintextListenerOffLoopbackOrAnUnusablePair(t *testing.T) {
@@ -158,10 +199,7 @@ func TestTheOTLPLayerRefusesAPlaintextListenerOffLoopbackOrAnUnusablePair(t *tes
 
 			_, err := Layer(config, otlptest.AdmittingSource(t))
 
-			refused := lo.Map(fielderr.Leaves(err), func(leaf *fielderr.Error, _ int) fielderr.Name {
-				return leaf.Field
-			})
-			difftest.Assert(t, "refused fields", tt.want, refused)
+			difftest.Assert(t, "refused fields", tt.want, refusedFields(err))
 		})
 	}
 }
@@ -233,6 +271,101 @@ func TestARefusedStartLeavesNoListenerOpen(t *testing.T) {
 		Started: listens.Count(),
 		Open:    listens.Open(),
 	})
+}
+
+func TestAFailedHTTPListenClosesTheGRPCListener(t *testing.T) {
+	logs, listens := &logtest.Buffer{}, &porttest.Listens{}
+	config := withHTTP(servingConfig(porttest.LoopbackAddress(), maxConnections, logs))
+	config.HTTPAddress = porttest.BusyAddress(t)
+	current := layerOf(t, config, otlptest.AdmittingSource(t))
+	unit := current.Unit.(*receiver)
+	unit.openListener = listens.Listen
+
+	rolestacktest.AssertCode(t, rolestacktest.Run(t, logs, current).Stop(), rolestack.ExitFailure, logs)
+
+	failed := logs.Event(t, rolestack.EventStartFailed)
+	difftest.Assert(t, "stage", "otlp/listen_http", failed["stage"])
+	if !strings.Contains(failed["error"].(string), "listen otlp "+config.HTTPAddress.String()+": ") {
+		t.Errorf("start failure %v, want it to name %s", failed, config.HTTPAddress)
+	}
+	logtest.AssertNoLine(t, logs, rolestack.EventListening)
+	difftest.Assert(t, "listens", listenCounts{
+		Started: 2,
+		Open:    []string{},
+	}, listenCounts{
+		Started: listens.Count(),
+		Open:    listens.Open(),
+	})
+	if err := unit.Stop(t.Context()); err != nil {
+		t.Errorf("Stop after the refused start: %v", err)
+	}
+}
+
+type portSet struct {
+	Components    []string
+	Contributions []string
+	Listening     []string
+}
+
+func portsOf(current *rolestack.Layer) portSet {
+	return portSet{
+		Components: current.Components,
+		Contributions: lo.Map(current.Contributions(), func(part membudget.Contribution, _ int) string {
+			return part.Name
+		}),
+		Listening: lo.Map(current.Listening(), func(served rolestack.Listening, _ int) string {
+			return served.Component
+		}),
+	}
+}
+
+func TestAnEmptyHTTPAddressDisablesHTTPIngest(t *testing.T) {
+	logs, listens := &logtest.Buffer{}, &porttest.Listens{}
+	config := servingConfig(porttest.LoopbackAddress(), maxConnections, logs)
+	config.HTTPMaxConnections = otlp.MaxMaxConnections + 1
+	current := layerOf(t, config, otlptest.AdmittingSource(t))
+	current.Unit.(*receiver).openListener = listens.Listen
+	running := rolestacktest.Run(t, logs, current)
+	address := rolestacktest.ListeningAddress(t, logs.Records(t), Component)
+	export(t, ptraceotlp.NewGRPCClient(otlptest.Dial(t, address)))
+
+	served := portsOf(&current)
+	difftest.Assert(t, "open while serving", []string{address}, listens.Open())
+	rolestacktest.AssertCode(t, running.Stop(), rolestack.ExitOK, logs)
+
+	difftest.Assert(t, "ports without an http address", portSet{
+		Components:    []string{"otlp", "otlp-fatal"},
+		Contributions: []string{"otlp requests", "otlp connections", "admission tokens"},
+		Listening:     []string{"otlp"},
+	}, served)
+}
+
+func TestTheOTLPLayerServesBothPortsUntilStopped(t *testing.T) {
+	logs, listens := &logtest.Buffer{}, &porttest.Listens{}
+	current := layerOf(t, withHTTP(servingConfig(porttest.LoopbackAddress(), maxConnections, logs)), tokensSource{
+		AuthSource: otlptest.AdmittingSource(t),
+	})
+	current.Unit.(*receiver).openListener = listens.Listen
+	running := rolestacktest.Run(t, logs, current)
+	address := rolestacktest.ListeningAddress(t, logs.Records(t), Component)
+	httpAddress := rolestacktest.ListeningAddress(t, logs.Records(t), ComponentHTTP)
+	export(t, ptraceotlp.NewGRPCClient(otlptest.Dial(t, address)))
+	status, err := postOneSpan(t.Context(), clientOver(t, &http.Transport{}), "http://"+httpAddress+otlptest.TracesPath)
+	if err != nil {
+		t.Fatalf("post a span: %v", err)
+	}
+
+	served := portsOf(&current)
+	difftest.Assert(t, "http status", http.StatusOK, status)
+	difftest.Assert(t, "open while serving", []string{address, httpAddress}, listens.Open())
+	rolestacktest.AssertCode(t, running.Stop(), rolestack.ExitOK, logs)
+
+	difftest.Assert(t, "open after the stop", []string{}, listens.Open())
+	difftest.Assert(t, "ports with an http address", portSet{
+		Components:    []string{"otlp", "otlp-http", "otlp-fatal"},
+		Contributions: []string{"otlp requests", "otlp connections", "admission tokens", "otlp http connections"},
+		Listening:     []string{"otlp", "otlp-http"},
+	}, served)
 }
 
 func TestACanceledStartServesUntilItsStop(t *testing.T) {
@@ -337,18 +470,80 @@ func TestTheOTLPLayerReportsEveryGroupAfterAnExport(t *testing.T) {
 			},
 			"too_slow": uint64(0),
 		},
-		"connections": map[string]any{
-			"open":                    int64(1),
-			"accepted":                uint64(1),
-			"evicted_unauthenticated": uint64(0),
-			"evicted_lapsed":          uint64(0),
-			"evicted_over_share":      uint64(0),
-			"refused":                 uint64(0),
-			"refused_unreleased":      uint64(0),
-			"unreleased":              int64(0),
+		"failures": map[string]any{
+			"server_errors": uint64(0),
+			"panics":        uint64(0),
+			"interrupted":   uint64(0),
 		},
+		"connections": oneConnectionAccepted(1),
 	}
 	difftest.Assert(t, "stats groups after one export", want, logtest.AttrValues(groups))
+}
+
+func oneConnectionAccepted(stillOpen int64) map[string]any {
+	return map[string]any{
+		"open":                    stillOpen,
+		"accepted":                uint64(1),
+		"evicted_unauthenticated": uint64(0),
+		"evicted_lapsed":          uint64(0),
+		"evicted_over_share":      uint64(0),
+		"refused":                 uint64(0),
+		"refused_unreleased":      uint64(0),
+		"unreleased":              int64(0),
+	}
+}
+
+func TestStatsGroupsIncludeHTTP(t *testing.T) {
+	logs := &logtest.Buffer{}
+	current := layerOf(t, withHTTP(servingConfig(porttest.LoopbackAddress(), maxConnections, logs)), tokensSource{
+		AuthSource: otlptest.AdmittingSource(t),
+	})
+	running := rolestacktest.Run(t, logs, current)
+	address := rolestacktest.ListeningAddress(t, logs.Records(t), ComponentHTTP)
+	status, err := postOneSpan(t.Context(), clientOver(t, &http.Transport{}), "http://"+address+"/nowhere")
+	if err != nil {
+		t.Fatalf("post to an unknown path: %v", err)
+	}
+	difftest.Assert(t, "http status", http.StatusNotFound, status)
+
+	var groups map[string]any
+	waittest.Eventually(t, "the refused connection closed", func() bool {
+		groups = logtest.AttrValues(current.StatsGroups(t.Context()))
+		return groups["http_connections"].(map[string]any)["open"] == int64(0)
+	})
+	stopped := make(chan struct{})
+	var readers sync.WaitGroup
+	readers.Go(func() {
+		for {
+			current.StatsGroups(t.Context())
+			select {
+			case <-stopped:
+				return
+			default:
+			}
+		}
+	})
+	code := running.Stop()
+	close(stopped)
+	readers.Wait()
+
+	rolestacktest.AssertCode(t, code, rolestack.ExitOK, logs)
+	difftest.Assert(t, "stats groups of the http port", map[string]any{
+		"otlp_http": map[string]any{
+			"refused": map[string]any{
+				"path_not_found":         uint64(1),
+				"method_not_allowed":     uint64(0),
+				"unsupported_media_type": uint64(0),
+				"unsupported_encoding":   uint64(0),
+				"body_too_large":         uint64(0),
+				"bad_gzip":               uint64(0),
+			},
+		},
+		"http_connections": oneConnectionAccepted(0),
+	}, map[string]any{
+		"otlp_http":        groups["otlp_http"],
+		"http_connections": groups["http_connections"],
+	})
 }
 
 func TestTheOTLPLayerServesWithinItsConnectionLimit(t *testing.T) {

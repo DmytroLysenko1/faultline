@@ -43,6 +43,7 @@ func runIngesterChild(t *testing.T, env ...string) childRun {
 		reexecFlag+"=1",
 		envAPIAddr+"="+porttest.Loopback,
 		envOTLPAddr+"="+porttest.Loopback,
+		envOTLPHTTPAddr+"="+porttest.Loopback,
 	)
 	command.Env = append(command.Env, identityEnv(t, rights.IngesterName)...)
 	command.Env = append(command.Env, env...)

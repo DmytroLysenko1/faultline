@@ -15,6 +15,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/bearer"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/throttle"
+	"github.com/DmytroLysenko1/faultline/pkg/recovery"
 )
 
 const (
@@ -84,11 +85,16 @@ func (t *Tap) handle(ctx context.Context, info *tap.Info) (context.Context, erro
 }
 
 func (t *Tap) decide(ctx context.Context, header metadata.MD) context.Context {
-	checked := t.check(ctx, header.Get(authorizationHeader))
+	checked := t.checkInTransport(ctx, header.Get(authorizationHeader))
 	held, cancel := context.WithCancelCause(ctx)
 	checked.cancel = cancel
 	stripped := metadata.NewIncomingContext(held, withoutAuthorization(header))
 	return context.WithValue(stripped, verdictKey{}, checked)
+}
+
+func (t *Tap) checkInTransport(ctx context.Context, values []string) (checked verdict) {
+	defer recovery.Catch(&checked.refusal)
+	return t.check(ctx, values)
 }
 
 func (t *Tap) check(ctx context.Context, values []string) verdict {

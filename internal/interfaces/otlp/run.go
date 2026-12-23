@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 
@@ -16,7 +15,6 @@ import (
 var (
 	ErrExecutePanicked = errors.New("otlp span acceptor panicked, the span journal can no longer be trusted")
 	errPanic           = errors.New("otlp request panicked")
-	errExecutePanic    = errors.New("otlp span acceptor panicked")
 	errNotAdmitted     = errors.New("otlp request not admitted")
 )
 
@@ -25,8 +23,8 @@ type exportBody struct {
 	abort func()
 }
 
-func (g guardedExport) run(ctx context.Context, held verdict, peer net.Addr, body exportBody) (ingest.AcceptResult, error) {
-	release, err := g.admission.Enter(held.principal.TokenID, peer)
+func (g guardedExport) run(ctx context.Context, held verdict, body exportBody) (ingest.AcceptResult, error) {
+	release, err := g.admission.Enter(held.principal.TokenID)
 	if err != nil {
 		return ingest.AcceptResult{}, fmt.Errorf("%w: %w", errNotAdmitted, err)
 	}
@@ -45,19 +43,18 @@ func (g guardedExport) receive(ctx context.Context, body exportBody) (ptraceotlp
 		return request, fmt.Errorf("read the request: %w: %w", errPanic, caught)
 	}
 	if fired {
-		g.admission.Admission.SlotHeldTooLong()
+		g.admission.SlotHeldTooLong()
 		return request, fmt.Errorf("%w: %w", errNotAdmitted, admission.ErrSlotHeldTooLong)
 	}
 	return request, err
 }
 
 func (g guardedExport) watchedRead(body exportBody) (request ptraceotlp.ExportRequest, fired bool, err error) {
-	dog := armWatchdog(g.holdLimit, body.abort)
-	defer func() {
-		fired = dog.stop()
-	}()
-	defer recovery.Catch(&err)
-	request, err = body.read()
+	fired, err = watched(g.holdLimit, body.abort, func() (failure error) {
+		defer recovery.Catch(&failure)
+		request, failure = body.read()
+		return failure
+	})
 	return request, fired, err
 }
 
@@ -68,9 +65,9 @@ func (g guardedExport) accept(ctx context.Context, request ptraceotlp.ExportRequ
 		return result, err
 	}
 	if caught, panicked := errors.AsType[*recovery.PanicError](err); panicked {
-		g.events.panicked(ctx, panicExecute, caught)
 		g.events.executePanicked()
-		return result, fmt.Errorf("%w: %w: %w", errExecutePanic, errPanic, caught)
+		g.events.panicked(ctx, panicExecute, caught)
+		return result, fmt.Errorf("accept the spans: %w: %w", errPanic, caught)
 	}
 	return result, err
 }

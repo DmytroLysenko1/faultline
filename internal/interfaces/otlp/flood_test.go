@@ -45,7 +45,7 @@ func floodCases() []floodCase {
 			harness: func(t *testing.T, acceptor *countingAcceptor) harness {
 				t.Helper()
 				gate := frozenGate(t, refusal.rate)
-				refusal.setup(t, *gate)
+				refusal.setup(t, gate)
 				return startWith(t, setup{
 					acceptor:      acceptor.accept,
 					authenticator: otlptest.Admitting(),

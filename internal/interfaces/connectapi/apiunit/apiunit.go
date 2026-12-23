@@ -14,11 +14,17 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 )
 
-const Component = "api"
+const (
+	Component      = "api"
+	DefaultAddress = "127.0.0.1:8080"
+
+	FieldAddress fielderr.Name = "apiunit.Address"
+)
 
 const (
 	layerName   = "http"
@@ -41,15 +47,15 @@ type httpServer interface {
 
 type Routes func(tracer trace.TracerProvider) (http.Handler, error)
 
-type TracerSource interface {
+type tracerSource interface {
 	TracerProvider() trace.TracerProvider
 }
 
 type Config struct {
 	Address        netaddr.ListenAddress
-	OTLPProbe      netaddr.ListenAddress
+	OTLPProbes     []netaddr.Listener
 	ResponseBudget int64
-	Tracer         TracerSource
+	Tracer         tracerSource
 	Logger         *slog.Logger
 }
 
@@ -64,7 +70,10 @@ type unit struct {
 	server       httpServer
 }
 
-func Layer(config *Config, routes Routes) rolestack.Layer {
+func Layer(config *Config, routes Routes) (rolestack.Layer, error) {
+	if err := config.apartFromOTLP(); err != nil {
+		return rolestack.Layer{}, err
+	}
 	served := &unit{
 		config:       *config,
 		routes:       routes,
@@ -77,7 +86,19 @@ func Layer(config *Config, routes Routes) rolestack.Layer {
 		StopBudget:    httpstop.StopBudget(shutdownGrace),
 		Contributions: contributionsOf(config.ResponseBudget),
 		Listening:     served.listening,
+	}, nil
+}
+
+func (c *Config) apartFromOTLP() error {
+	served := netaddr.Listener{
+		Field:   FieldAddress,
+		Address: c.Address,
 	}
+	shared := make([]error, 0, len(c.OTLPProbes))
+	for _, probe := range c.OTLPProbes {
+		shared = append(shared, netaddr.Distinct(probe, served))
+	}
+	return errors.Join(shared...)
 }
 
 func contributionsOf(responseBudget int64) func() []membudget.Contribution {
@@ -145,21 +166,24 @@ func (u *unit) listen(ctx context.Context) (net.Listener, error) {
 }
 
 func (u *unit) probeOTLP(ctx context.Context) error {
-	if u.config.OTLPProbe == (netaddr.ListenAddress{}) {
-		return nil
-	}
-	probe, err := new(net.ListenConfig).Listen(ctx, network, u.config.OTLPProbe.String())
-	if err != nil {
-		return &rolestack.StageError{
-			Stage: stageProbe,
-			Err:   fmt.Errorf("listen otlp %s: %w", u.config.OTLPProbe, err),
+	for _, probe := range u.config.OTLPProbes {
+		if err := probeListener(ctx, probe.Address); err != nil {
+			return &rolestack.StageError{
+				Stage: stageProbe,
+				Err:   err,
+			}
 		}
+	}
+	return nil
+}
+
+func probeListener(ctx context.Context, address netaddr.ListenAddress) error {
+	probe, err := new(net.ListenConfig).Listen(ctx, network, address.String())
+	if err != nil {
+		return fmt.Errorf("listen otlp %s: %w", address, err)
 	}
 	if err := probe.Close(); err != nil {
-		return &rolestack.StageError{
-			Stage: stageProbe,
-			Err:   fmt.Errorf("close the otlp probe %s: %w", u.config.OTLPProbe, err),
-		}
+		return fmt.Errorf("close the otlp probe %s: %w", address, err)
 	}
 	return nil
 }

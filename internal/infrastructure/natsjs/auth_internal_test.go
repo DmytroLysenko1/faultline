@@ -25,7 +25,6 @@ import (
 
 const (
 	wrongServerName = "wrong.invalid"
-	rightServerName = "localhost"
 	certSubject     = "CN=role"
 	certPassword    = "pw"
 	dialWithin      = 2 * time.Second
@@ -133,7 +132,7 @@ func TestAStrippedDialIsARefusalOnlyAfterTheServerIsReached(t *testing.T) {
 			CommonName: "nats",
 		},
 		Usage:    x509.ExtKeyUsageServerAuth,
-		DNSNames: []string{rightServerName},
+		DNSNames: []string{tlstest.LocalHostName},
 	})
 	role := authority.IssueFor(t, tlstest.Request{
 		Subject: pkix.Name{
@@ -188,7 +187,7 @@ func TestAStrippedDialIsARefusalOnlyAfterTheServerIsReached(t *testing.T) {
 			args: args{
 				node: reachedNode{
 					url:        admitting,
-					serverName: rightServerName,
+					serverName: tlstest.LocalHostName,
 					secure:     true,
 				},
 			},
@@ -199,7 +198,7 @@ func TestAStrippedDialIsARefusalOnlyAfterTheServerIsReached(t *testing.T) {
 			args: args{
 				node: reachedNode{
 					url:        verifying,
-					serverName: rightServerName,
+					serverName: tlstest.LocalHostName,
 					secure:     true,
 				},
 			},
@@ -212,7 +211,7 @@ func TestAStrippedDialIsARefusalOnlyAfterTheServerIsReached(t *testing.T) {
 			args: args{
 				node: reachedNode{
 					url:        passwordOnly,
-					serverName: rightServerName,
+					serverName: tlstest.LocalHostName,
 					secure:     true,
 				},
 			},
@@ -225,7 +224,7 @@ func TestAStrippedDialIsARefusalOnlyAfterTheServerIsReached(t *testing.T) {
 			args: args{
 				node: reachedNode{
 					url:        hanging,
-					serverName: rightServerName,
+					serverName: tlstest.LocalHostName,
 					secure:     true,
 				},
 				connectTimeout: MinConnectTimeout,
@@ -236,7 +235,7 @@ func TestAStrippedDialIsARefusalOnlyAfterTheServerIsReached(t *testing.T) {
 			args: args{
 				node: reachedNode{
 					url:        closing,
-					serverName: rightServerName,
+					serverName: tlstest.LocalHostName,
 					secure:     true,
 				},
 			},
@@ -246,7 +245,7 @@ func TestAStrippedDialIsARefusalOnlyAfterTheServerIsReached(t *testing.T) {
 			args: args{
 				node: reachedNode{
 					url:        otherAlert,
-					serverName: rightServerName,
+					serverName: tlstest.LocalHostName,
 					secure:     true,
 				},
 			},
@@ -266,7 +265,7 @@ func TestAStrippedDialIsARefusalOnlyAfterTheServerIsReached(t *testing.T) {
 			args: args{
 				node: reachedNode{
 					url:        oldTLS,
-					serverName: rightServerName,
+					serverName: tlstest.LocalHostName,
 					secure:     true,
 				},
 			},
@@ -276,7 +275,7 @@ func TestAStrippedDialIsARefusalOnlyAfterTheServerIsReached(t *testing.T) {
 			args: args{
 				node: reachedNode{
 					url:        hanging,
-					serverName: rightServerName,
+					serverName: tlstest.LocalHostName,
 					secure:     true,
 				},
 				budget: dialWithin / 4,
@@ -563,7 +562,7 @@ func TestALostVerdictIsReadByACertlessProbe(t *testing.T) {
 			CommonName: "nats",
 		},
 		Usage:    x509.ExtKeyUsageServerAuth,
-		DNSNames: []string{rightServerName},
+		DNSNames: []string{tlstest.LocalHostName},
 	})
 	options := &ConnOptions{
 		Name:           "lost-verdict-test",
@@ -635,7 +634,7 @@ func TestALostVerdictIsReadByACertlessProbe(t *testing.T) {
 			}
 			err := refusesWithoutIdentity(ctx, owned, reachedNode{
 				url:        server.url,
-				serverName: rightServerName,
+				serverName: tlstest.LocalHostName,
 				secure:     true,
 			})
 

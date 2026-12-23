@@ -57,8 +57,8 @@ const (
 	httpConnectionStructBytes = 4 << 10
 	httpPooledStructBytes     = 2 << 10
 	httpPoolGenerations       = 2
-	httpConnectionBytes       = headerBudgetBytes + httpBuffers*httpBufferBytes + httpTLSRecordBytes + httpConnectionStructBytes
-	httpPooledBytes           = headerBudgetBytes + httpBuffers*httpBufferBytes + httpPooledStructBytes
+	httpConnectionBytes       = readBudgetBytes + httpBuffers*httpBufferBytes + httpTLSRecordBytes + httpConnectionStructBytes
+	httpPooledBytes           = readBudgetBytes + httpBuffers*httpBufferBytes + httpPooledStructBytes
 	httpRetainedBytes         = httpConnectionBytes + httpPoolGenerations*httpPooledBytes
 )
 

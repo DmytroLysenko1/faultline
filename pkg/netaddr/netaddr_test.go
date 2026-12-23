@@ -126,6 +126,19 @@ func TestValidateAcceptsOnlyAHostAndAPortInRange(t *testing.T) {
 			wantErr: netaddr.ErrPort,
 		},
 		{
+			name:    "a port with a sign",
+			address: "127.0.0.1:+4317",
+			wantErr: netaddr.ErrPort,
+		},
+		{
+			name:    "a port with a leading zero",
+			address: "127.0.0.1:04317",
+		},
+		{
+			name:    "a host with a zone",
+			address: "[::1%lo0]:4317",
+		},
+		{
 			name:    "a port that is not a number",
 			address: "collector:otlp",
 			wantErr: netaddr.ErrPort,
@@ -233,6 +246,43 @@ func TestParseListenAllowsOnlyPortZeroMore(t *testing.T) {
 			}
 			if err == nil && got.String() != tt.address {
 				t.Errorf("String() = %q, want the parsed text %q", got.String(), tt.address)
+			}
+		})
+	}
+}
+
+func TestParseOptionalListenLeavesOnlyAnEmptyAddressUnset(t *testing.T) {
+	tests := []struct {
+		name    string
+		address string
+		want    netaddr.ListenAddress
+		wantErr error
+	}{
+		{
+			name: "empty",
+		},
+		{
+			name:    "an address",
+			address: "127.0.0.1:4318",
+			want: netaddr.ListenAddress{
+				Host: "127.0.0.1",
+				Port: "4318",
+			},
+		},
+		{
+			name:    "only whitespace",
+			address: " ",
+			wantErr: netaddr.ErrWhitespace,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := netaddr.ParseOptionalListen(tt.address)
+			if !errors.Is(err, tt.wantErr) {
+				t.Errorf("ParseOptionalListen(%q) = %v, want %v", tt.address, err, tt.wantErr)
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}

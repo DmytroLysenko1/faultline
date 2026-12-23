@@ -117,7 +117,7 @@ func expire(now time.Time, stalled []stalledBody) []stalledBody {
 	return kept
 }
 
-func stallEveryAdmitted(gate admission.Gate, now time.Time, stalled []stalledBody) []stalledBody {
+func stallEveryAdmitted(gate *admission.Admission, now time.Time, stalled []stalledBody) []stalledBody {
 	for range 10 {
 		release, outcome := enter(gate, tokenA)
 		if outcome != admitted {
@@ -221,7 +221,7 @@ func TestAReleaseKeepsATokenActive(t *testing.T) {
 }
 
 type quiet struct {
-	setup func(t *testing.T, gate admission.Gate)
+	setup func(t *testing.T, gate *admission.Admission)
 	quiet time.Duration
 }
 
@@ -300,7 +300,7 @@ func TestTheActiveWindowForgetsAQuietToken(t *testing.T) {
 			share, _ := admitUntilRefused(gate, tokenA)
 			got := want{
 				Share:        share,
-				ActiveTokens: gate.Admission.Stats().ActiveTokens,
+				ActiveTokens: gate.Stats().ActiveTokens,
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("A after B went quiet (-want +got):\n%s", diff)
@@ -309,11 +309,11 @@ func TestTheActiveWindowForgetsAQuietToken(t *testing.T) {
 	}
 }
 
-func admittedOnce(_ *testing.T, gate admission.Gate) {
+func admittedOnce(_ *testing.T, gate *admission.Admission) {
 	enterAndLeave(gate, tokenB)
 }
 
-func refusedBySlotsOnce(t *testing.T, gate admission.Gate) {
+func refusedBySlotsOnce(t *testing.T, gate *admission.Admission) {
 	t.Helper()
 	held := hold(t, gate, tokenC, 10)
 	if outcome := enterAndLeave(gate, tokenB); outcome != refusedBySlots {
@@ -322,7 +322,7 @@ func refusedBySlotsOnce(t *testing.T, gate admission.Gate) {
 	releaseAll(held)
 }
 
-func refusedByRateOnce(t *testing.T, gate admission.Gate) {
+func refusedByRateOnce(t *testing.T, gate *admission.Admission) {
 	t.Helper()
 	for range 2000 {
 		enterAndLeave(gate, tokenC)
@@ -370,9 +370,9 @@ func TestStatsForgetTokensQuietBeyondTheirWindows(t *testing.T) {
 	}
 	releaseAll(held)
 	clock.Advance(59 * time.Second)
-	waiting := gate.Admission.Stats()
+	waiting := gate.Stats()
 	clock.Advance(2 * time.Second)
-	idle := gate.Admission.Stats()
+	idle := gate.Stats()
 	type outcome struct {
 		InUse        int
 		ActiveTokens int

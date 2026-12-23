@@ -44,6 +44,7 @@ func allDefaults(lookup lookupFunc) lookupFunc {
 		envSketchEntries:   strconv.Itoa(defaultAllSketchEntries),
 		envTombstoneTTL:    defaultAllTombstoneTTL.String(),
 		envOTLPConnections: strconv.Itoa(otlp.DefaultAllMaxConnections),
+		envHTTPConnections: strconv.Itoa(otlp.DefaultAllMaxConnections),
 	})
 }
 
@@ -65,10 +66,10 @@ func loadAll(current *process, roleClock timeSource) (allSetup, error) {
 
 func allStack(setup *allSetup, life *rolestack.Lifecycle, logger *slog.Logger) (*rolestack.Stack, error) {
 	return processingStack(setup.processor(), &processingRole{
-		Name:      rights.AllName,
-		Writes:    allWrites(),
-		OTLPProbe: setup.Config.OTLPAddr,
-		Ingest:    setup.ingestLayers,
+		Name:       rights.AllName,
+		Writes:     allWrites(),
+		OTLPProbes: otlpProbes(&setup.Config),
+		Ingest:     setup.ingestLayers,
 	}, life, logger)
 }
 

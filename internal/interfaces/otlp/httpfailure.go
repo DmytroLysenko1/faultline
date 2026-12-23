@@ -27,18 +27,20 @@ var (
 )
 
 type httpFailure struct {
-	status *status.Status
-	code   int
-	header http.Header
-	report httpReporter
+	status     *status.Status
+	code       int
+	header     http.Header
+	drainsBody bool
+	report     httpReporter
 }
 
 type httpRule struct {
-	target   error
-	status   *status.Status
-	override int
-	header   http.Header
-	report   httpReporter
+	target     error
+	status     *status.Status
+	override   int
+	header     http.Header
+	drainsBody bool
+	report     httpReporter
 }
 
 func httpFailureOf(err error) (httpFailure, bool) {
@@ -56,16 +58,19 @@ func (r httpRule) failure() httpFailure {
 		failure.code = r.override
 	}
 	maps.Copy(failure.header, r.header)
+	failure.drainsBody = r.drainsBody
 	failure.report = r.report
 	return failure
 }
 
 func statusFailure(s *status.Status) httpFailure {
+	code := httpStatusOf(s)
 	return httpFailure{
-		status: s,
-		code:   httpStatusOf(s),
-		header: httpHeadersOf(s),
-		report: (*httpEvents).alreadyLogged,
+		status:     s,
+		code:       code,
+		header:     httpHeadersOf(s),
+		drainsBody: code == http.StatusTooManyRequests,
+		report:     (*httpEvents).alreadyLogged,
 	}
 }
 
@@ -95,22 +100,25 @@ func routeRules() []httpRule {
 func negotiationRules() []httpRule {
 	return []httpRule{
 		{
-			target:   errUnsupportedMediaType,
-			status:   status.New(codes.InvalidArgument, unsupportedMediaTypeMessage),
-			override: http.StatusUnsupportedMediaType,
-			report:   refusedAs(refusedUnsupportedMediaType),
+			target:     errUnsupportedMediaType,
+			status:     status.New(codes.InvalidArgument, unsupportedMediaTypeMessage),
+			override:   http.StatusUnsupportedMediaType,
+			drainsBody: true,
+			report:     refusedAs(refusedUnsupportedMediaType),
 		},
 		{
-			target:   errUnsupportedEncoding,
-			status:   status.New(codes.InvalidArgument, unsupportedEncodingMessage),
-			override: http.StatusUnsupportedMediaType,
-			report:   refusedAs(refusedUnsupportedEncoding),
+			target:     errUnsupportedEncoding,
+			status:     status.New(codes.InvalidArgument, unsupportedEncodingMessage),
+			override:   http.StatusUnsupportedMediaType,
+			drainsBody: true,
+			report:     refusedAs(refusedUnsupportedEncoding),
 		},
 		{
-			target:   errBodyTooLarge,
-			status:   status.New(codes.InvalidArgument, errBodyTooLarge.Error()),
-			override: http.StatusRequestEntityTooLarge,
-			report:   refusedAs(refusedBodyTooLarge),
+			target:     errBodyTooLarge,
+			status:     status.New(codes.InvalidArgument, errBodyTooLarge.Error()),
+			override:   http.StatusRequestEntityTooLarge,
+			drainsBody: true,
+			report:     refusedAs(refusedBodyTooLarge),
 		},
 	}
 }
@@ -118,9 +126,10 @@ func negotiationRules() []httpRule {
 func bodyRules() []httpRule {
 	return []httpRule{
 		{
-			target: errBadGzip,
-			status: status.New(codes.InvalidArgument, errBadGzip.Error()),
-			report: refusedAs(refusedBadGzip),
+			target:     errBadGzip,
+			status:     status.New(codes.InvalidArgument, errBadGzip.Error()),
+			drainsBody: true,
+			report:     refusedAs(refusedBadGzip),
 		},
 		{
 			target: errBodyInterrupted,

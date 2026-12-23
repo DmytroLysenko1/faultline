@@ -382,7 +382,7 @@ func TestTheTokenNeverAppearsInLogsErrorsOrStats(t *testing.T) {
 			t.Errorf("%s carries a token: %s", name, output)
 		}
 	}
-	rejected := logs.Event(t, "otlp.auth.rejected")
+	rejected := logs.Event(t, otlptest.AuthRejectedEvent)
 	want := []any{
 		string(token.ID),
 		exitConfig,

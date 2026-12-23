@@ -27,6 +27,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit/selftraceunittest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlpunit"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
@@ -137,12 +138,13 @@ func TestTheIngesterNamesOperationsWithItsRouteRules(t *testing.T) {
 			publisher := &capturingPublisher{}
 			opened := natsjournaltest.Open(t, publisher, testJournalOptions())
 			logs := &logtest.Buffer{}
-			current := layerOf(t)(otlpLayer(&Config{
-				OTLPAddr:   porttest.LoopbackAddress(),
-				RouteRules: rules.Rules,
+			current := layerOf(t)(otlpunit.Layer(otlpConfig(&Config{
+				OTLPAddr:     porttest.LoopbackAddress(),
+				OTLPHTTPAddr: porttest.LoopbackAddress(),
+				RouteRules:   rules.Rules,
 			}, testIngest(), openedJournal{
 				journal: opened,
-			}.Opened, otlptest.AdmittingSource(t), clock.System{}, logtest.Logger(logs)))
+			}.Opened, clock.System{}, logtest.Logger(logs)), otlptest.AdmittingSource(t)))
 			running := rolestacktest.Run(t, logs, current)
 			address := otlpAddressOf(t, logs)
 			response, err := ptraceotlp.NewGRPCClient(otlptest.Dial(t, address)).Export(t.Context(), routedRequest())

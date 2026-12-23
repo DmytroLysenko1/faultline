@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
-	"net/url"
 	"testing"
 	"time"
 
@@ -27,15 +26,6 @@ const (
 type probed struct {
 	Host   string
 	Reason natsjs.DialReason
-}
-
-func hostOf(t *testing.T, raw string) string {
-	t.Helper()
-	parsed, err := url.Parse(raw)
-	if err != nil {
-		t.Fatalf("parse %s: %v", raw, err)
-	}
-	return parsed.Host
 }
 
 func probedOf(failures []natsjs.URLFailure) []probed {
@@ -64,15 +54,15 @@ func TestDialEachNamesEveryFailingURLByItsHost(t *testing.T) {
 
 	want := []probed{
 		{
-			Host:   hostOf(t, refused),
+			Host:   natsjstest.HostPort(t, refused),
 			Reason: natsjs.DialNoServers,
 		},
 		{
-			Host:   hostOf(t, silent),
+			Host:   natsjstest.HostPort(t, silent),
 			Reason: natsjs.DialNoNATSGreeting,
 		},
 		{
-			Host: hostOf(t, auth),
+			Host: natsjstest.HostPort(t, auth),
 		},
 	}
 	if diff := cmp.Diff(want, probedOf(failures)); diff != "" {
@@ -198,5 +188,5 @@ func tlsServer(t *testing.T) (string, string) {
 	authority := tlstest.NewAuthority(t)
 	issued := authority.Issue(t, serverName, x509.ExtKeyUsageServerAuth)
 	cluster := natsjstest.Start(t, singleNode, natsjstest.ServeTLS(t, authority, issued, false))
-	return hostOf(t, cluster.URLs()[0]), authority.CAFile
+	return natsjstest.HostPort(t, cluster.URLs()[0]), authority.CAFile
 }

@@ -69,3 +69,6 @@ d78 map hack/placement.map internal/interfaces/otlp split-plan - TBD
 d79 map hack/placement.map internal/interfaces/otlp/recovery layer interfaces -
 d80 nolint internal/interfaces/otlp/httpserver.go wrapcheck - 2
 d81 tool hack/rebase-prs.sh b2c6f27ab696 21679a7bb881
+d82 ci .github/workflows/stress.yml 46cfe17f5eb3 3d41910ae3e0
+d83 make Makefile 4c616738188e 706a74444e13
+d84 make deploy/dev/Dockerfile fef19ddf83ce e06c1eae0dc3

@@ -49,6 +49,10 @@ func defaultConfig() Config {
 			Host: "127.0.0.1",
 			Port: "4317",
 		},
+		OTLPHTTPAddr: netaddr.ListenAddress{
+			Host: "127.0.0.1",
+			Port: "4318",
+		},
 		APIAddr: netaddr.ListenAddress{
 			Host: "127.0.0.1",
 			Port: "8080",
@@ -116,6 +120,7 @@ func TestLoadReadsEveryVariable(t *testing.T) {
 			Name: "every variable lands in its field",
 			Args: map[string]string{
 				envOTLPAddr:          "0.0.0.0:4317",
+				envOTLPHTTPAddr:      "0.0.0.0:4319",
 				envAPIAddr:           "[::1]:8081",
 				envFeedMaxBytes:      "128MiB",
 				envIdleAdvanceAfter:  "1m",
@@ -143,6 +148,10 @@ func TestLoadReadsEveryVariable(t *testing.T) {
 					OTLPAddr: netaddr.ListenAddress{
 						Host: "0.0.0.0",
 						Port: "4317",
+					},
+					OTLPHTTPAddr: netaddr.ListenAddress{
+						Host: "0.0.0.0",
+						Port: "4319",
 					},
 					APIAddr: netaddr.ListenAddress{
 						Host: "::1",
@@ -176,6 +185,15 @@ func TestLoadReadsEveryVariable(t *testing.T) {
 				},
 				FeedMaxBytes: 128 << 20,
 			},
+		},
+		{
+			Name: "an empty OTLP/HTTP address switches the port off",
+			Args: map[string]string{
+				envOTLPHTTPAddr: "",
+			},
+			Want: defaultVariables(func(loaded *loadedVariables) {
+				loaded.Shared.OTLPHTTPAddr = netaddr.ListenAddress{}
+			}),
 		},
 		{
 			Name: "empty self-tracing endpoint means disabled",
@@ -628,12 +646,14 @@ func TestEveryRoleRefusesABrokenAddressWithOneLineEach(t *testing.T) {
 	for _, command := range []string{commandIngester, commandProcessor, commandAll} {
 		t.Run(command, func(t *testing.T) {
 			values := processorEnvironment(t, map[string]string{
-				envOTLPAddr:    ":4317",
-				envAPIAddr:     "127.0.0.1:65536",
-				envSelfTracing: "127.0.0.1:0",
+				envOTLPAddr:     ":4317",
+				envOTLPHTTPAddr: ":4318",
+				envAPIAddr:      "127.0.0.1:65536",
+				envSelfTracing:  "127.0.0.1:0",
 			})
 			assertRefusedWithTheLines(t, command, values, []string{
 				`OTLP_GRPC_ADDR: invalid address ":4317" (host is empty), want host:port`,
+				`OTLP_HTTP_ADDR: invalid address ":4318" (host is empty), want host:port`,
 				`API_ADDR: invalid address "127.0.0.1:65536" (listen port must be 0 … 65535), want host:port`,
 				`SELF_TRACING_ENDPOINT: invalid address "127.0.0.1:0" (port must be 1 … 65535), want host:port`,
 			})
@@ -650,5 +670,42 @@ func TestASelfTracingEndpointAtTheIngestAddressRefusesToStartNamingBothVariables
 			want := `SELF_TRACING_ENDPOINT: "127.0.0.1:4317" must differ from OTLP_GRPC_ADDR`
 			assertRefusedWithTheLine(t, command, values, want)
 		})
+	}
+}
+
+func TestTwoListenersOnOnePortRefuseToStartNamingBothVariables(t *testing.T) {
+	tests := []struct {
+		name string
+		args map[string]string
+		want string
+	}{
+		{
+			name: "the API on the gRPC port",
+			args: map[string]string{
+				envAPIAddr: "0.0.0.0:4317",
+			},
+			want: `API_ADDR: "0.0.0.0:4317" shares port 4317 and must differ from OTLP_GRPC_ADDR ("127.0.0.1:4317")`,
+		},
+		{
+			name: "the API on the HTTP port",
+			args: map[string]string{
+				envAPIAddr: "0.0.0.0:4318",
+			},
+			want: `API_ADDR: "0.0.0.0:4318" shares port 4318 and must differ from OTLP_HTTP_ADDR ("127.0.0.1:4318")`,
+		},
+		{
+			name: "both ports of OTLP on one address",
+			args: map[string]string{
+				envOTLPHTTPAddr: "127.0.0.1:4317",
+			},
+			want: `OTLP_HTTP_ADDR: "127.0.0.1:4317" shares port 4317 and must differ from OTLP_GRPC_ADDR ("127.0.0.1:4317")`,
+		},
+	}
+	for _, tt := range tests {
+		for _, command := range []string{commandIngester, commandAll} {
+			t.Run(tt.name+"/"+command, func(t *testing.T) {
+				assertRefusedWithTheLine(t, command, processorEnvironment(t, tt.args), tt.want)
+			})
+		}
 	}
 }
