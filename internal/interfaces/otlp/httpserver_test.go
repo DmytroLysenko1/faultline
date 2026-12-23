@@ -2808,19 +2808,9 @@ func TestAGracefulStopWaitsForAnUnknownExpectationOnlyUntilTheHoldLimit(t *testi
 	}
 }
 
-type fixedDeadlines struct {
-	*httptest.ResponseRecorder
-}
-
-func (fixedDeadlines) EnableFullDuplex() error {
-	return nil
-}
-
 func TestADeadlineThatCannotBeResetIsReportedAndTheRequestAnswered(t *testing.T) {
 	fixture := newRunFixture(t, acceptFunc(accepting))
-	writer := fixedDeadlines{
-		ResponseRecorder: httptest.NewRecorder(),
-	}
+	writer := httptest.NewRecorder()
 	request := tracesRequestOf(t, validExport(), bytes.NewReader(encodedSpans(t)))
 	guardConnection(handlerOf(fixture).serve, fixture.export.events).ServeHTTP(writer, request)
 	want := []map[string]any{

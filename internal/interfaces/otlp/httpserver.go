@@ -217,16 +217,8 @@ func (g connectionGuard) ServeHTTP(writer http.ResponseWriter, request *http.Req
 	exchange := newHTTPExchange(ctx, writer, request, g.events)
 	controller := http.NewResponseController(writer)
 	defer exchange.exit(ctx, controller)
-	exchange.enableFullDuplex(ctx, controller)
 	exchange.resumeReading(ctx, controller)
 	g.next(ctx, exchange)
-}
-
-func (x httpExchange) enableFullDuplex(ctx context.Context, controller *http.ResponseController) {
-	if err := controller.EnableFullDuplex(); err != nil {
-		x.events.interrupted(ctx, fmt.Errorf("enable full duplex: %w", err))
-		panic(http.ErrAbortHandler)
-	}
 }
 
 func (x httpExchange) exit(ctx context.Context, controller *http.ResponseController) {

@@ -406,10 +406,6 @@ func (panickingWriter) Write(body []byte) (int, error) {
 	return len(body), nil
 }
 
-func (panickingWriter) EnableFullDuplex() error {
-	return nil
-}
-
 type failingWriter struct {
 	header http.Header
 }
@@ -422,10 +418,6 @@ func (f failingWriter) WriteHeader(int) {}
 
 func (f failingWriter) Write([]byte) (int, error) {
 	return 0, errClientGone
-}
-
-func (failingWriter) EnableFullDuplex() error {
-	return nil
 }
 
 type handlerPanic struct {
