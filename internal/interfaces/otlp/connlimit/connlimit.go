@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -41,6 +43,7 @@ type admittance struct {
 	evicted *trackedConn
 	refused refusalReason
 	open    int
+	severed bool
 }
 
 type Limits struct {
@@ -93,6 +96,7 @@ type Listener struct {
 	conns      map[*trackedConn]struct{}
 	unreleased map[*trackedConn]struct{}
 	stats      Stats
+	severed    bool
 }
 
 func NewListener(
@@ -133,6 +137,19 @@ func (l *Listener) Accept() (net.Conn, error) {
 
 func (l *Listener) Close() error {
 	return l.Inner.Close()
+}
+
+func (l *Listener) Sever() {
+	for _, conn := range l.markSevered() {
+		l.closeLogged(conn.Conn)
+	}
+}
+
+func (l *Listener) markSevered() []*trackedConn {
+	l.lock.Lock()
+	defer l.lock.Unlock()
+	l.severed = true
+	return slices.Collect(maps.Keys(l.conns))
 }
 
 func (l *Listener) Addr() net.Addr {
@@ -184,6 +201,9 @@ func (l *Listener) admit(conn net.Conn) (*trackedConn, bool) {
 	if admitted.evicted != nil {
 		l.closeLogged(admitted.evicted.Conn)
 	}
+	if admitted.severed {
+		l.closeLogged(conn)
+	}
 	return admitted.tracked, true
 }
 
@@ -202,6 +222,7 @@ func (l *Listener) register(conn net.Conn) admittance {
 		tracked: l.track(conn),
 		evicted: evicted,
 		open:    len(l.conns),
+		severed: l.severed,
 	}
 }
 

@@ -151,12 +151,20 @@ func (i *Ingest) shutdownHTTP(ctx context.Context) error {
 func (i *Ingest) Close() error {
 	i.cancelHandlers()
 	i.inFlight.close()
+	i.guards.severConnections()
 	var forced sync.WaitGroup
 	forced.Go(i.grpcServer.Stop)
 	err := i.closeHTTP()
 	forced.Wait()
 	i.finish()
 	return err
+}
+
+func (g Guards) severConnections() {
+	g.GRPC.Sever()
+	if g.HTTP != nil {
+		g.HTTP.Sever()
+	}
 }
 
 func (i *Ingest) closeHTTP() error {
