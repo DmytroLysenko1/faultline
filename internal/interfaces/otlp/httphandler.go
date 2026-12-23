@@ -90,7 +90,7 @@ func (h *httpHandler) body(ctx context.Context, x httpExchange, negotiated negot
 	controller := http.NewResponseController(x.writer)
 	return &httpBody{
 		transport: &transportReader{
-			reader: http.MaxBytesReader(x.writer, x.request.Body, MaxRecvMsgBytes),
+			reader: http.MaxBytesReader(nil, x.request.Body, MaxRecvMsgBytes),
 		},
 		negotiated: negotiated,
 		request:    x.request,

@@ -79,7 +79,6 @@ const (
 	keepAlivePause        = 5 * time.Second
 	slowAuthentication    = 2 * time.Millisecond
 	shutdownPollSlack     = time.Second
-	netHTTPLinger         = 500 * time.Millisecond
 	fittingMessageBytes   = 16_000
 	fillingMessageBytes   = 20_000
 	tinyRecordBytes       = 100
@@ -593,11 +592,7 @@ func openConnectionCases() []connectionCase {
 			name:     "413 for a chunked body over the limit",
 			prepare:  keepFixture,
 			requests: requestsOf(refusedMidBody(chunkedOverTheLimit)),
-			want: connectionOutcome{
-				Statuses:    []int{http.StatusRequestEntityTooLarge},
-				Announced:   []int{http.StatusRequestEntityTooLarge},
-				ClosedAfter: netHTTPLinger,
-			},
+			want:     openFor(http.StatusRequestEntityTooLarge),
 		},
 		{
 			name:     "429 with a drained body",
@@ -940,7 +935,7 @@ func TestAPermanentRefusalReachesAClientThatSendsItsWholeBodyFirst(t *testing.T)
 	}
 }
 
-func TestAChunkedBodyOverTheLimitIsReadToItsEndBeforeTheClose(t *testing.T) {
+func TestAChunkedBodyOverTheLimitIsReadToItsEnd(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		client := serverOf(t, newRunFixture(t, acceptFunc(accepting))).servePipes(t).dial(t)
 		request := refusedMidBody(chunkedOverTheLimit)
@@ -949,7 +944,7 @@ func TestAChunkedBodyOverTheLimitIsReadToItsEndBeforeTheClose(t *testing.T) {
 			_, err := client.conn.Write(request.encoded())
 			sent <- err
 		})
-		if diff := cmp.Diff([]int{http.StatusRequestEntityTooLarge}, client.statuses(stopNever)); diff != "" {
+		if diff := cmp.Diff([]int{http.StatusRequestEntityTooLarge}, client.statuses(1)); diff != "" {
 			t.Errorf("statuses (-want +got):\n%s", diff)
 		}
 		if err := <-sent; err != nil {
