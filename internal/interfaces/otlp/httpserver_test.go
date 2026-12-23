@@ -2246,6 +2246,44 @@ func TestAnUnreadKeyUpdateAnswerDoesNotHoldTheStop(t *testing.T) {
 	}
 }
 
+func TestAnUnreadKeyUpdateAnswerHoldsASlotOnlyUntilTheWriteLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		port := serveHTTPPort(t, portFor(1, acceptingAll), true)
+		records := dialRecords(t, port.inner.connect(), port.trusting)
+		client := newRawClient(t, records)
+		client.sendBytes(stalledExport(t))
+		client.writers.Wait()
+		leaveAKeyUpdateAnswerUnread(t, records)
+		synctest.Wait()
+		early := port.fixture.gate.Stats().InUse
+		synctest.Sleep(SlotHoldLimit)
+		got := []int{early, port.fixture.gate.Stats().InUse}
+		if diff := cmp.Diff([]int{1, 0}, got); diff != "" {
+			t.Errorf("slots in use before and after the write limit (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func TestAnUnreadKeyUpdateAnswerHoldsAFullPortOnlyForTheActiveWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		port := serveHTTPPort(t, portFor(1, acceptingAll), true)
+		records := dialRecords(t, port.inner.connect(), port.trusting)
+		client := newRawClient(t, records)
+		client.sendBytes(wholeExport(t))
+		client.writers.Wait()
+		client.statuses(1)
+		leaveAKeyUpdateAnswerUnread(t, records)
+		stranger := bearerOf(otlptest.TokenOf(otlptest.StrangerID))
+		early := port.newcomer(t, stranger)
+		synctest.Sleep(ActiveTokenWindow)
+		got := []exportVerdict{early, port.newcomer(t, stranger)}
+		want := []exportVerdict{exportUnavailable, exportAccepted}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("newcomers before and after the active window (-want +got):\n%s", diff)
+		}
+	})
+}
+
 type refusedStreamCase struct {
 	name   string
 	stream string
