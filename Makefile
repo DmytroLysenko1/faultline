@@ -195,7 +195,7 @@ DRAIN_PACKAGES := ./test/pipeline/...
 test-probes: ## Heap and time probes without -race: decode limit, token parse allocations, memory budget model, then pipeline drain
 	go test -count=1 -run 'TestWeightBounds' $(PROBE_PACKAGES)
 	go test -count=1 -run 'TestParseDoesNotAllocate' ./internal/domain/credential/
-	go test -count=1 -run 'TestWorstCaseHeap|TestViewHeap' $(BUDGET_PACKAGES)
+	GODEBUG=gcstoptheworld=1 go test -count=1 -run 'TestWorstCaseHeap|TestViewHeap|TestSnapshotHeap|TestASlowReader' $(BUDGET_PACKAGES)
 	go test -count=1 -run 'TestDrainFullJournal' $(DRAIN_PACKAGES)
 	go test -count=1 -run 'TestLargestAllowedGraph' ./cmd/faultctl/
 
