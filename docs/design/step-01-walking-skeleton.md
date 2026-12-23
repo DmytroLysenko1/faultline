@@ -883,7 +883,7 @@ func LimitListener(listener net.Listener) net.Listener
 | `ingest.ErrUnavailable` | `UNAVAILABLE` | `span journal unavailable` | `statusOf` |
 | `context.Canceled` / `context.DeadlineExceeded` | `CANCELLED` / `DEADLINE_EXCEEDED` | текст ошибки ctx | `statusOf` |
 | прочее из `Execute` | `INTERNAL` | `internal error` | `statusOf` |
-| вес дерева > `MaxDecodedBytes`, вложенность > `MaxNestingDepth` или битый protobuf | `INTERNAL` | `grpc: failed to unmarshal …: <причина>` | `decodelimit`, до `pdata` |
+| вес дерева > `MaxDecodedBytes`, вложенность > `MaxNestingDepth` или битый protobuf | `INTERNAL` | `grpc: failed to unmarshal …: <текст отказа>` | `decodelimit`, до `pdata` |
 | паника хэндлера | `INTERNAL` | `internal error` | `recovery` |
 | запрос > 4 МиБ (после распаковки) | `RESOURCE_EXHAUSTED` без `RetryInfo` | текст `grpc` | `grpc`, до хэндлера |
 | неизвестное сжатие | `UNIMPLEMENTED` | текст `grpc` | `grpc`, до хэндлера |

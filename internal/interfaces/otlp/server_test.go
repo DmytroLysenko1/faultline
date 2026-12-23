@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -450,6 +451,7 @@ func heldHeapPerRequest(t *testing.T, wire []byte) int64 {
 	}
 	holding.WaitArrivals(t, heldRequests, failed)
 	perRequest := (heaptest.InUse() - before) / heldRequests
+	runtime.KeepAlive(wire)
 	close(holding.Release)
 	senders.Wait()
 	return perRequest
