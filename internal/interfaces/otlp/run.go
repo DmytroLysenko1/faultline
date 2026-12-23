@@ -65,8 +65,8 @@ func (g guardedExport) accept(ctx context.Context, request ptraceotlp.ExportRequ
 		return result, err
 	}
 	if caught, panicked := errors.AsType[*recovery.PanicError](err); panicked {
-		g.events.panicked(ctx, panicExecute, caught)
 		g.events.executePanicked()
+		g.events.panicked(ctx, panicExecute, caught)
 		return result, fmt.Errorf("accept the spans: %w: %w", errPanic, caught)
 	}
 	return result, err

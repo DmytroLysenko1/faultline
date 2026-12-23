@@ -462,3 +462,19 @@ func TestReadPanicsDoNotSilenceAnExecutePanic(t *testing.T) {
 		t.Errorf("err = %v, want errPanic in its chain", err)
 	}
 }
+
+func TestAnExecutePanicIsFatalWhileTheLogIsStuck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fixture := newRunFixture(t, acceptFunc(executePanicking))
+		fixture.stickTheLog(t)
+		go func() {
+			if err := fixture.run(t, wholeBody()); !errors.Is(err, errPanic) {
+				t.Errorf("err = %v, want errPanic in its chain", err)
+			}
+		}()
+		synctest.Wait()
+		if err := fixture.export.events.panicOutcome(); !errors.Is(err, ErrExecutePanicked) {
+			t.Errorf("the panic outcome is %v while the log is stuck, want %v", err, ErrExecutePanicked)
+		}
+	})
+}
