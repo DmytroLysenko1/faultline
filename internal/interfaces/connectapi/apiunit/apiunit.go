@@ -178,9 +178,6 @@ func (u *unit) probeOTLP(ctx context.Context) error {
 }
 
 func probeListener(ctx context.Context, address netaddr.ListenAddress) error {
-	if address == (netaddr.ListenAddress{}) {
-		return nil
-	}
 	probe, err := new(net.ListenConfig).Listen(ctx, network, address.String())
 	if err != nil {
 		return fmt.Errorf("listen otlp %s: %w", address, err)

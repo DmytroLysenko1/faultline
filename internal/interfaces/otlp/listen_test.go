@@ -349,6 +349,49 @@ func TestDefaultAddressesAreLoopbackLiterals(t *testing.T) {
 	}
 }
 
+func TestOnlyOpenPortsAreListed(t *testing.T) {
+	grpc := netaddr.Listener{
+		Field: otlp.FieldAddress,
+		Address: netaddr.ListenAddress{
+			Host: "127.0.0.1",
+			Port: "4317",
+		},
+	}
+	http := netaddr.Listener{
+		Field: otlp.FieldHTTPAddress,
+		Address: netaddr.ListenAddress{
+			Host: "127.0.0.1",
+			Port: "4318",
+		},
+	}
+	tests := []struct {
+		name string
+		http netaddr.ListenAddress
+		want []netaddr.Listener
+	}{
+		{
+			name: "both ports",
+			http: http.Address,
+			want: []netaddr.Listener{grpc, http},
+		},
+		{
+			name: "HTTP turned off",
+			want: []netaddr.Listener{grpc},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			listen := otlp.Listen{
+				Address:     grpc.Address,
+				HTTPAddress: tt.http,
+			}
+			if diff := cmp.Diff(tt.want, listen.Listeners()); diff != "" {
+				t.Errorf("listeners (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 func TestAdmissionLimitsAreRefusedOutsideTheirRanges(t *testing.T) {
 	tests := []struct {
 		name string

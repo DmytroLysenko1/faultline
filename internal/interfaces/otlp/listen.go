@@ -39,11 +39,15 @@ func (l *Listen) HTTPEnabled() bool {
 }
 
 func (l *Listen) Listeners() []netaddr.Listener {
+	grpcPort := netaddr.Listener{
+		Field:   FieldAddress,
+		Address: l.Address,
+	}
+	if !l.HTTPEnabled() {
+		return []netaddr.Listener{grpcPort}
+	}
 	return []netaddr.Listener{
-		{
-			Field:   FieldAddress,
-			Address: l.Address,
-		},
+		grpcPort,
 		{
 			Field:   FieldHTTPAddress,
 			Address: l.HTTPAddress,
