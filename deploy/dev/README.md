@@ -174,6 +174,7 @@ A newer `config_version` means the image is older than the topology: roll the im
 | Warn `otlp.admission.rejected` | none, see runbook | a retryable refusal before the body is decoded: [Refusals with `RESOURCE_EXHAUSTED`](#refusals-with-resource_exhausted) |
 | Warn `otlp.export.too_slow` | none, see runbook | a body not delivered within the 15 s hold limit, the client retries: [Refusals with `RESOURCE_EXHAUSTED`](#refusals-with-resource_exhausted), row `slots` |
 | Warn `otlp.http.refused` | none, see runbook | a request 4318 cannot serve, the client does not retry it: [OTLP/HTTP on 4318](#otlphttp-on-4318) |
+| Warn `otlp.http.server.failed` | none | a TLS handshake on 4318 that did not finish: a port scan, a TCP probe, a client without TLS or one that does not trust the certificate; the client sees its connection closed. The same event at Error, a failing `Accept` for example, pages |
 | Warn `otlp.connections.refused` | none, see runbook | a new connection closed at accept, the client retries: [`otlp.connections.refused`](#otlpconnectionsrefused) |
 | Warn `lifecycle.forced_stop` | none | a normal outcome: a server closed by force whose goroutine exited, or unflushed tracing |
 
@@ -285,7 +286,7 @@ What you see: Warn `otlp.connections.refused{reason, peer, open, max_connections
 | Group | Counts |
 |---|---|
 | `otlp_http{refused{path_not_found, method_not_allowed, unsupported_media_type, unsupported_encoding, body_too_large, bad_gzip}}` | the refusals above |
-| `failures{server_errors, panics, interrupted}` | both ports together: `server_errors` are failures of the HTTP server itself, `panics` are handler panics (Error `otlp.panic`), `interrupted` are requests whose client went away or did not take the answer |
+| `failures{server_errors, panics, interrupted}` | both ports together: `server_errors` are lines of the HTTP server itself, failed TLS handshakes included, `panics` are handler panics (Error `otlp.panic`), `interrupted` are requests whose client went away or did not take the answer |
 
 ## Tokens
 

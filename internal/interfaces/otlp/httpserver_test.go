@@ -1320,25 +1320,21 @@ func TestHTTPServerSettings(t *testing.T) {
 	}
 }
 
-type serverErrorLines struct {
-	Events     []any
-	Handshakes int
-	Accepts    int
+type serverErrorLevels struct {
+	Handshakes []any
+	Accepts    []any
 }
 
-func serverErrorLinesOf(t *testing.T, logs *logtest.Buffer) serverErrorLines {
+func serverErrorLevelsOf(t *testing.T, logs *logtest.Buffer) serverErrorLevels {
 	t.Helper()
-	lines := logtest.ErrorLines(t, logs)
-	got := serverErrorLines{
-		Events: logtest.Values(lines, slog.MessageKey),
-	}
-	for _, failure := range logtest.Values(lines, "error") {
-		text, isText := failure.(string)
-		if isText && strings.HasPrefix(text, handshakeFailurePrefix) {
-			got.Handshakes++
+	var got serverErrorLevels
+	for _, line := range logs.All(t, serverFailedEvent) {
+		text, _ := line["error"].(string)
+		if strings.HasPrefix(text, handshakeFailurePrefix) {
+			got.Handshakes = append(got.Handshakes, line[slog.LevelKey])
 		}
-		if isText && strings.HasPrefix(text, acceptFailurePrefix) {
-			got.Accepts++
+		if strings.HasPrefix(text, acceptFailurePrefix) {
+			got.Accepts = append(got.Accepts, line[slog.LevelKey])
 		}
 	}
 	return got
@@ -1407,13 +1403,12 @@ func TestHTTPServerErrorsAreThrottledButAcceptErrorsStayVisible(t *testing.T) {
 		sendGarbageHandshake(t, server.address)
 	}
 	server.server.ErrorLog.Print(acceptFailure)
-	want := serverErrorLines{
-		Events:     []any{serverFailedEvent, serverFailedEvent},
-		Handshakes: 1,
-		Accepts:    1,
+	want := serverErrorLevels{
+		Handshakes: []any{logtest.LevelWarn},
+		Accepts:    []any{logtest.LevelError},
 	}
-	if diff := cmp.Diff(want, serverErrorLinesOf(t, server.logs)); diff != "" {
-		t.Errorf("server error lines after %d garbage handshakes (-want +got):\n%s", garbageHandshakes, diff)
+	if diff := cmp.Diff(want, serverErrorLevelsOf(t, server.logs)); diff != "" {
+		t.Errorf("levels of the server errors after %d garbage handshakes (-want +got):\n%s", garbageHandshakes, diff)
 	}
 }
 
@@ -1498,7 +1493,7 @@ func failHandshake(t *testing.T, port httpPort, stream []byte) failedHandshakeOu
 		ClosedAfter: closedAfter,
 		Taken:       taken,
 		Answer:      string(answered),
-		Logged:      serverErrorLinesOf(t, port.fixture.logs).Handshakes,
+		Logged:      len(serverErrorLevelsOf(t, port.fixture.logs).Handshakes),
 	}
 }
 
