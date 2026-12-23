@@ -15,22 +15,12 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
 
-type rejection struct {
-	Err    error
-	Class  error
-	Weight int64
-}
-
 type rejections struct {
-	Seen []rejection
+	Seen []decodelimit.Rejection
 }
 
-func (r *rejections) record(cause, class error, weight int64) {
-	r.Seen = append(r.Seen, rejection{
-		Err:    cause,
-		Class:  class,
-		Weight: weight,
-	})
+func (r *rejections) record(rejected decodelimit.Rejection) {
+	r.Seen = append(r.Seen, rejected)
 }
 
 type countingTarget struct {
@@ -82,7 +72,7 @@ func TestCodecRejectsBeforeDecoding(t *testing.T) {
 			if target.Calls != 0 {
 				t.Errorf("UnmarshalProto called %d times for a rejected request, want 0", target.Calls)
 			}
-			if len(seen.Seen) != 1 || !errors.Is(seen.Seen[0].Err, tt.want) || seen.Seen[0].Weight <= tt.weightOver {
+			if len(seen.Seen) != 1 || !errors.Is(seen.Seen[0].Cause, tt.want) || seen.Seen[0].Weight <= tt.weightOver {
 				t.Errorf("onReject saw %+v, want one %v with a weight over %d", seen.Seen, tt.want, tt.weightOver)
 			}
 			if diff := cmp.Diff(tt.want.Error(), seen.Seen[0].Class.Error()); diff != "" {
@@ -105,14 +95,14 @@ func TestCodecReportsBytesPdataRejectsAsMalformed(t *testing.T) {
 	if diff := cmp.Diff("malformed OTLP request", err.Error()); diff != "" {
 		t.Errorf("error for the client (-want +got):\n%s", diff)
 	}
-	if len(seen.Seen) != 1 || !errors.Is(seen.Seen[0].Err, decodelimit.ErrMalformed) {
+	if len(seen.Seen) != 1 || !errors.Is(seen.Seen[0].Cause, decodelimit.ErrMalformed) {
 		t.Fatalf("onReject saw %+v, want one ErrMalformed", seen.Seen)
 	}
 	if diff := cmp.Diff(decodelimit.ErrMalformed.Error(), seen.Seen[0].Class.Error()); diff != "" {
 		t.Errorf("onReject class (-want +got):\n%s", diff)
 	}
 	wantCause := "malformed OTLP request: proto: wrong wireType = 0 for field Resource"
-	if diff := cmp.Diff(wantCause, seen.Seen[0].Err.Error()); diff != "" {
+	if diff := cmp.Diff(wantCause, seen.Seen[0].Cause.Error()); diff != "" {
 		t.Errorf("error for the log (-want +got):\n%s", diff)
 	}
 }
