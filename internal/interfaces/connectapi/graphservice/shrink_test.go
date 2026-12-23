@@ -8,11 +8,13 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 const (
 	shrinkNodes = 40
 	shrinkEdges = 120
+	bodyBytes   = 16 << 20
 )
 
 func freeBytes(admission *graphservice.Admission) int64 {
@@ -123,5 +125,26 @@ func TestTheAdmittedWriterUnwrapsAndFlushesToTheServerWriter(t *testing.T) {
 	}
 	if !recorder.Flushed {
 		t.Error("Flush on the admitted writer did not reach the server writer: gRPC trailers would wait for the end")
+	}
+}
+
+func TestTheAdmittedWriterDoesNotCopyTheBody(t *testing.T) {
+	body := make([]byte, bodyBytes)
+	var allocated int64
+	next := http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		before := heaptest.Allocated()
+		if _, err := response.Write(body); err != nil {
+			t.Errorf("Write: %v", err)
+		}
+		allocated = heaptest.Allocated() - before
+	})
+	admission, err := graphservice.NewAdmission(1, next)
+	if err != nil {
+		t.Fatalf("NewAdmission: %v", err)
+	}
+	withoutBody := &httptest.ResponseRecorder{}
+	admission.ServeHTTP(withoutBody, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil))
+	if allocated >= bodyBytes {
+		t.Errorf("writing a body of %d bytes allocated %d", bodyBytes, allocated)
 	}
 }

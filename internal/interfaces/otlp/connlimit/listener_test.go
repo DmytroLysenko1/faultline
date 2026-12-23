@@ -358,6 +358,15 @@ func TestAFailedCloseIsLoggedAtDebug(t *testing.T) {
 			want: []string{string(sharedRemote) + " " + errBrokenSocket.Error()},
 		},
 		{
+			name: "a severed connection",
+			args: func(f *fixture) {
+				f.offerFrom("c1", sharedRemote)
+				f.conns["c1"].closeErr = errBrokenSocket
+				f.listener.Sever()
+			},
+			want: []string{string(sharedRemote) + " " + errBrokenSocket.Error()},
+		},
+		{
 			name: "a clean close",
 			args: func(f *fixture) {
 				f.offer("c1")
@@ -377,6 +386,37 @@ func TestAFailedCloseIsLoggedAtDebug(t *testing.T) {
 				t.Errorf("mismatch (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+func TestASeveredListenerClosesEveryConnectionOldAndNewOutsideTheLock(t *testing.T) {
+	type want struct {
+		Closed              []string
+		ClosedUnderLock     int
+		Open                int
+		Refused             uint64
+		OpenAfterTransports int
+	}
+	f := newFixture(t, 3)
+	f.offer("idle")
+	f.offer("busy")
+	f.mark("busy", "A")
+	f.listener.Sever()
+	f.offer("late")
+	stats := f.listener.Stats()
+	got := want{
+		Closed:          sorted(f.closedByTheListener()),
+		ClosedUnderLock: f.locked,
+		Open:            stats.Open,
+		Refused:         stats.Refused,
+	}
+	f.release("idle", "busy", "late")
+	got.OpenAfterTransports = f.listener.Stats().Open
+	if diff := cmp.Diff(want{
+		Closed: []string{"busy", "idle", "late"},
+		Open:   3,
+	}, got); diff != "" {
+		t.Errorf("mismatch (-want +got):\n%s", diff)
 	}
 }
 

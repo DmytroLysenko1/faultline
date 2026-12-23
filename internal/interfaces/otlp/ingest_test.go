@@ -2,12 +2,16 @@ package otlp
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -15,14 +19,17 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+	"golang.org/x/net/http2"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
+	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
 const (
@@ -34,6 +41,8 @@ const (
 	brokenChunk   = "not a chunk size\r\n"
 
 	serverErrorLines = 3
+
+	refusedHeaderAnswer = "HTTP/1.1 431 "
 )
 
 type running struct {
@@ -83,14 +92,11 @@ func serveIngestUnder(ctx context.Context, t *testing.T, setup portSetup) served
 	grpcListener := otlptest.Limited(t, grpcInner, limits, wallclock.System{})
 	httpListener := otlptest.Limited(t, httpInner, limits, wallclock.System{})
 	certificate, trusting := transportOf(t, setup.secure)
-	options := DefaultOptions(slog.New(setup.logs), wallclock.System{})
-	received := NewIngest(ctx, setup.acceptor, Guards{
-		Tap:         NewTap(setup.authenticator, options),
-		Admission:   otlptest.Gate(t, setup.admission),
+	received := ingestOn(ctx, t, setup, Guards{
 		Certificate: certificate,
 		GRPC:        grpcListener,
 		HTTP:        httpListener,
-	}, options)
+	})
 	dialHTTPPort := func(t *testing.T) httpClient {
 		t.Helper()
 		return dialHTTP(t, httpInner, trusting)
@@ -115,12 +121,25 @@ func serveIngestUnder(ctx context.Context, t *testing.T, setup portSetup) served
 		grpcServe: start(received.ServeGRPC),
 		httpServe: start(received.ServeHTTP),
 	}
+	stopAtTheEnd(t, received, served.grpcServe, served.httpServe)
+	return served
+}
+
+func stopAtTheEnd(t *testing.T, received closer, grpcServe, httpServe *running) {
+	t.Helper()
 	t.Cleanup(func() {
-		if err := errors.Join(received.Close(), served.grpcServe.result(), served.httpServe.result()); err != nil {
+		if err := errors.Join(received.Close(), grpcServe.result(), httpServe.result()); err != nil {
 			t.Errorf("stop the ingest: %v", err)
 		}
 	})
-	return served
+}
+
+func ingestOn(ctx context.Context, t *testing.T, setup portSetup, ports Guards) *Ingest {
+	t.Helper()
+	options := DefaultOptions(slog.New(setup.logs), wallclock.System{})
+	ports.Tap = NewTap(setup.authenticator, options)
+	ports.Admission = otlptest.Gate(t, setup.admission)
+	return NewIngest(ctx, setup.acceptor, ports, options)
 }
 
 type namedPort struct {
@@ -412,6 +431,179 @@ func TestCloseCancelsAnHTTPHandlerItsConnectionCannotReach(t *testing.T) {
 			t.Errorf("Close ended %t with %d handlers alive, want true and none", ended, live)
 		}
 	})
+}
+
+type unreadConn struct {
+	net.Conn
+	writing        atomic.Bool
+	missedDeadline atomic.Bool
+	closed         chan struct{}
+	closing        sync.Once
+}
+
+func (c *unreadConn) Write(p []byte) (int, error) {
+	c.writing.Store(true)
+	defer c.writing.Store(false)
+	n, err := c.Conn.Write(p)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		c.missedDeadline.Store(true)
+	}
+	return n, err
+}
+
+func (c *unreadConn) Close() error {
+	c.closing.Do(func() {
+		close(c.closed)
+	})
+	return c.Conn.Close()
+}
+
+type unreadListener struct {
+	*pipeListener
+	accepted chan *unreadConn
+}
+
+func newUnreadListener() unreadListener {
+	return unreadListener{
+		pipeListener: newPipeListener(),
+		accepted:     make(chan *unreadConn, 1),
+	}
+}
+
+func (l unreadListener) Accept() (net.Conn, error) {
+	conn, err := l.pipeListener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	unread := &unreadConn{
+		Conn:   conn,
+		closed: make(chan struct{}),
+	}
+	l.accepted <- unread
+	return unread, nil
+}
+
+type unreadGoodbyeCase struct {
+	name     string
+	port     string
+	protocol applicationProtocol
+	reach    func(t *testing.T, client net.Conn, server *unreadConn, authenticating <-chan struct{})
+}
+
+func leaveTheGoodbyeAfterARefusalUnread(t *testing.T, client net.Conn, server *unreadConn, _ <-chan struct{}) {
+	t.Helper()
+	raw := newRawClient(t, client)
+	raw.sendBytes([]byte("GET / HTTP/1.1\r\nHost: otlp\r\n" + strings.Repeat("a: b\r\n", maxHeaderValues+1) + "\r\n"))
+	answered := make([]byte, len(refusedHeaderAnswer))
+	if _, err := io.ReadFull(client, answered); err != nil || string(answered) != refusedHeaderAnswer {
+		t.Fatalf("the refusal = %q, %v, want %q", answered, err, refusedHeaderAnswer)
+	}
+	waittest.Eventually(t, "the server writes its goodbye", server.writing.Load)
+}
+
+func leaveTheRequestAuthenticating(t *testing.T, client net.Conn, _ *unreadConn, authenticating <-chan struct{}) {
+	t.Helper()
+	newRawClient(t, client).sendBytes(exportOf(t).encoded())
+	<-authenticating
+}
+
+func leaveTheSettingsAcknowledged(t *testing.T, client net.Conn, _ *unreadConn, _ <-chan struct{}) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := client.Close(); err != nil && !closedByThePeer(err) {
+			t.Errorf("close the client conn: %v", err)
+		}
+	})
+	framer := http2.NewFramer(client, client)
+	if _, err := framer.ReadFrame(); err != nil {
+		t.Fatalf("read the settings of the server: %v", err)
+	}
+	if _, err := io.WriteString(client, http2.ClientPreface); err != nil {
+		t.Fatalf("preface: %v", err)
+	}
+	if err := framer.WriteSettings(); err != nil {
+		t.Fatalf("settings: %v", err)
+	}
+	for {
+		frame, err := framer.ReadFrame()
+		if err != nil {
+			t.Fatalf("read until the settings are acknowledged: %v", err)
+		}
+		if settings, ok := frame.(*http2.SettingsFrame); ok && settings.IsAck() {
+			return
+		}
+	}
+}
+
+func unreadGoodbyeCases() []unreadGoodbyeCase {
+	return []unreadGoodbyeCase{
+		{
+			name:     "http after a refused header",
+			port:     httpPortName,
+			protocol: http1Protocol,
+			reach:    leaveTheGoodbyeAfterARefusalUnread,
+		},
+		{
+			name:     "http inside authentication",
+			port:     httpPortName,
+			protocol: http1Protocol,
+			reach:    leaveTheRequestAuthenticating,
+		},
+		{
+			name:     "grpc between streams",
+			port:     grpcPortName,
+			protocol: http2Protocol,
+			reach:    leaveTheSettingsAcknowledged,
+		},
+	}
+}
+
+func TestAnUnreadGoodbyeDoesNotHoldTheHardStop(t *testing.T) {
+	for _, test := range unreadGoodbyeCases() {
+		t.Run(test.name, func(t *testing.T) {
+			listeners := map[string]unreadListener{
+				grpcPortName: newUnreadListener(),
+				httpPortName: newUnreadListener(),
+			}
+			port := listeners[test.port]
+			authenticating := make(chan struct{})
+			var server *unreadConn
+			setup := portFor(1, acceptingAll)
+			setup.authenticator = otlptest.AuthenticatorFunc(func(ctx context.Context, _ string) (ingestauth.Principal, error) {
+				close(authenticating)
+				<-server.closed
+				return ingestauth.Principal{}, ctx.Err()
+			})
+			certificate, trusting := transportOf(t, true)
+			trusting.NextProtos = []string{test.protocol.String()}
+			limits := ConnectionLimits(setup.maxConnections)
+			received := ingestOn(t.Context(), t, setup, Guards{
+				Certificate: certificate,
+				GRPC:        otlptest.Limited(t, listeners[grpcPortName], limits, wallclock.System{}),
+				HTTP:        otlptest.Limited(t, listeners[httpPortName], limits, wallclock.System{}),
+			})
+			var finished atomic.Bool
+			received.httpServer.ConnState = func(_ net.Conn, state http.ConnState) {
+				finished.Store(state == http.StateClosed)
+			}
+			serving := []*running{start(received.ServeGRPC), start(received.ServeHTTP)}
+			client := tls.Client(port.connect(), trusting)
+			server = <-port.accepted
+			if err := client.HandshakeContext(t.Context()); err != nil {
+				t.Fatalf("handshake: %v", err)
+			}
+			test.reach(t, client, server, authenticating)
+			if err := errors.Join(received.Close(), serving[0].result(), serving[1].result()); err != nil {
+				t.Errorf("Close with an unread goodbye = %v, want nil", err)
+			}
+			if server.missedDeadline.Load() {
+				t.Error("the hard stop waited until the goodbye ran into its write deadline")
+			}
+			if test.port == httpPortName {
+				waittest.Eventually(t, "the http server finishes the connection", finished.Load)
+			}
+		})
+	}
 }
 
 func TestAHandlerIgnoringItsContextOutlivesClose(t *testing.T) {

@@ -98,8 +98,8 @@ func serverPeak(t *testing.T, snapshot *topology.Snapshot, encoding string) int6
 	}, defaultOptions())
 	var worst int64
 	for range probeRequests {
-		before := heaptest.InUse()
-		sampler := telemetrytest.StartPeakSampler(t)
+		before := heaptest.SettledLive()
+		sampler := heaptest.StartPeakSampler(t)
 		discardResponse(t, server.URL, server.Client(), encoding)
 		worst = max(worst, sampler.Stop()-before)
 	}
@@ -174,10 +174,15 @@ func TestWorstCaseHeapCoversOneGetGraphOnTheRealHandler(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
-			peak := serverPeak(t, snapshotOf(tt.Args.naming), tt.Args.encoding)
+			snapshot := snapshotOf(tt.Args.naming)
+			treeAndJSON := treeAndJSONBytes(t, snapshot)
+			peak := serverPeak(t, snapshot, tt.Args.encoding)
 			t.Logf("server held %.1f MiB, model %.1f MiB", float64(peak)/mebibyte, float64(model)/mebibyte)
 			if peak > model {
 				t.Errorf("server held %d bytes for one GetGraph, model %d", peak, model)
+			}
+			if peak < treeAndJSON {
+				t.Errorf("server held %d bytes, less than its tree and JSON %d: the probe missed memory", peak, treeAndJSON)
 			}
 		})
 	}
@@ -236,10 +241,10 @@ func TestASlowReaderHoldsOnlyTheWrittenWeight(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
 			server := startGraphServer(t, &staticReader{Snapshot: snapshot}, defaultOptions())
-			before := heaptest.InUse()
+			before := heaptest.SettledLive()
 			defer debug.SetGCPercent(debug.SetGCPercent(-1))
 			response := openWithoutReading(t, server.URL, server.Client(), tt.Args)
-			sampler := telemetrytest.StartPeakSampler(t)
+			sampler := heaptest.StartPeakSampler(t)
 			time.Sleep(slowReaderWindow)
 			held := sampler.Stop() - before
 			if err := response.Body.Close(); err != nil {

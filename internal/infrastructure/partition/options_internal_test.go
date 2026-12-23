@@ -520,7 +520,7 @@ func TestThePartitionBudgetsItsMemoryPerPart(t *testing.T) {
 		},
 		{
 			Name:  "pairing, graph and traffic",
-			Bytes: 2_093_512,
+			Bytes: 2_109_896,
 		},
 		{
 			Name:  "snapshots",
@@ -532,7 +532,7 @@ func TestThePartitionBudgetsItsMemoryPerPart(t *testing.T) {
 		},
 		{
 			Name:  "checkpoint",
-			Bytes: 3_218_473,
+			Bytes: 3_234_857,
 		},
 	}
 	difftest.Assert(t, "contributions", want, testConfig(t).Contributions())

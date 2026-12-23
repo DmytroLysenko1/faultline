@@ -19,9 +19,10 @@ import (
 )
 
 const (
-	reasonTooHeavy  = "too_heavy"
-	reasonTooDeep   = "too_deep"
-	reasonMalformed = "malformed"
+	reasonTooHeavy     = "too_heavy"
+	reasonTooDeep      = "too_deep"
+	reasonMalformed    = "malformed"
+	reasonUnclassified = "unclassified"
 
 	handshakeFailurePrefix = "http: TLS handshake error"
 )
@@ -277,30 +278,32 @@ func (e *events) interrupted(ctx context.Context, err error) {
 	e.logger.LogAttrs(ctx, slog.LevelDebug, "otlp.export.interrupted", withTrace(ctx, slog.Any("error", err))...)
 }
 
-func (e *events) decodeRejected(err error, weight int64) {
+func (e *events) decodeRejected(rejected decodelimit.Rejection) {
 	suppressed, admitted := e.rejections.Admit(0)
 	if !admitted {
 		return
 	}
 	attributes := []any{
-		slog.String("reason", decodeReason(err)),
-		slog.Any("error", err),
+		slog.String("reason", decodeReason(rejected.Class)),
+		slog.Any("error", rejected.Cause),
 		slog.Int64("suppressed_requests", suppressed.Events),
 	}
-	if errors.Is(err, decodelimit.ErrTooHeavy) {
-		attributes = append(attributes, slog.Int64("weight", weight), slog.Int64("limit", MaxDecodedBytes))
+	if errors.Is(rejected.Class, decodelimit.ErrTooHeavy) {
+		attributes = append(attributes, slog.Int64("weight", rejected.Weight), slog.Int64("limit", MaxDecodedBytes))
 	}
 	e.logger.Warn("otlp.export.decode_rejected", attributes...)
 }
 
-func decodeReason(err error) string {
+func decodeReason(class error) string {
 	switch {
-	case errors.Is(err, decodelimit.ErrTooHeavy):
+	case errors.Is(class, decodelimit.ErrTooHeavy):
 		return reasonTooHeavy
-	case errors.Is(err, decodelimit.ErrTooDeep):
+	case errors.Is(class, decodelimit.ErrTooDeep):
 		return reasonTooDeep
+	case errors.Is(class, decodelimit.ErrMalformed):
+		return reasonMalformed
 	}
-	return reasonMalformed
+	return reasonUnclassified
 }
 
 func firstReason(reasons []string) string {

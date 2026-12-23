@@ -308,7 +308,7 @@ func newCodec() *decodelimit.Codec {
 	return decodelimit.NewCodec(decodelimit.NewWeigher(decodelimit.Limits{
 		MaxDecodedBytes: otlp.MaxDecodedBytes,
 		MaxNestingDepth: otlp.MaxNestingDepth,
-	}), func(error, int64) {})
+	}), func(decodelimit.Rejection) {})
 }
 
 func (s *serverSide) accept(compressed []byte) error {

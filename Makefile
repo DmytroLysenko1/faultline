@@ -93,6 +93,7 @@ guard-probes: ## Scenario probes of the guard shell scripts; go test ./hack/... 
 	bash hack/handover-probes.sh
 	bash hack/verify-static-probes.sh
 	bash hack/allowgrowth-probes.sh
+	bash hack/norace-tests-probes.sh
 
 .PHONY: allowgrowth-pr
 allowgrowth-pr: ## D6: judge allow growth CHANGE_BASE..HEAD against hack/owner-decisions, then the C1 baselines
@@ -186,18 +187,9 @@ test-shards: ## Race tests of TEST_PACKAGES only, each split into TEST_SHARDS pa
 	@mkdir -p tmp
 	RACE_SHARDS="$(foreach package,$(TEST_PACKAGES),$(package):$(TEST_SHARDS))" RACE_ONLY_SHARDS=yes ./hack/race-shards.sh tmp/test-shards.out
 
-PROBE_PACKAGES := ./internal/interfaces/otlp/decodelimit/...
-BUDGET_PACKAGES := ./internal/domain/topology/... ./internal/infrastructure/journaltest/... \
-	./internal/interfaces/connectapi/... ./internal/infrastructure/selftrace/...
-DRAIN_PACKAGES := ./test/pipeline/...
-
 .PHONY: test-probes
-test-probes: ## Heap and time probes without -race: decode limit, token parse allocations, memory budget model, then pipeline drain
-	go test -count=1 -run 'TestWeightBounds' $(PROBE_PACKAGES)
-	go test -count=1 -run 'TestParseDoesNotAllocate' ./internal/domain/credential/
-	go test -count=1 -run 'TestWorstCaseHeap|TestViewHeap' $(BUDGET_PACKAGES)
-	go test -count=1 -run 'TestDrainFullJournal' $(DRAIN_PACKAGES)
-	go test -count=1 -run 'TestLargestAllowedGraph' ./cmd/faultctl/
+test-probes: ## Heap, allocation and time probes: every test compiled only without -race, one run per package
+	./hack/norace-tests.sh
 
 STRESS_PACKAGES := ./internal/application/ingest/... ./internal/application/processing/... \
 	./internal/infrastructure/journaltest/... ./internal/infrastructure/memgraph/... ./test/pipeline/...

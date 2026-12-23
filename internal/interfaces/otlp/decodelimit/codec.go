@@ -20,12 +20,18 @@ type protoMarshaler interface {
 	MarshalProto() ([]byte, error)
 }
 
-type Codec struct {
-	weigher  *Weigher
-	onReject func(err error, weight int64)
+type Rejection struct {
+	Cause  error
+	Class  error
+	Weight int64
 }
 
-func NewCodec(weigher *Weigher, onReject func(err error, weight int64)) *Codec {
+type Codec struct {
+	weigher  *Weigher
+	onReject func(rejected Rejection)
+}
+
+func NewCodec(weigher *Weigher, onReject func(rejected Rejection)) *Codec {
 	return &Codec{
 		weigher:  weigher,
 		onReject: onReject,
@@ -63,13 +69,18 @@ func (c *Codec) Decode(wire []byte, target protoUnmarshaler) error {
 		err = unmarshal(wire, target)
 	}
 	if err != nil {
-		c.onReject(err, weight)
-		return withoutCause(err)
+		class := classify(err)
+		c.onReject(Rejection{
+			Cause:  err,
+			Class:  class,
+			Weight: weight,
+		})
+		return class
 	}
 	return nil
 }
 
-func withoutCause(err error) error {
+func classify(err error) error {
 	switch {
 	case errors.Is(err, ErrTooHeavy):
 		return ErrTooHeavy

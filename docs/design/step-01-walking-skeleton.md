@@ -596,7 +596,7 @@ stateDiagram-v2
 | Цель | Команда |
 |---|---|
 | Всё, что гоняет CI | `make verify` (mod-check, lint, test-race, test-probes, cover-check, vuln, proto-lint, gen-check) |
-| Пробы памяти OTLP | `make test-probes` (`!race`, входит в `make verify`) |
+| Пробы памяти и времени | `make test-probes`: каждый тест, который собирается только без `-race`, список строит `hack/norace-tests.sh` (входит в `make verify`) |
 | Стресс конкурентности | `make test-stress` (`-race -count=200` для `ingest`, `processing`, `memjournal`, `memgraph`; ночная job CI и перед тегом) |
 | Генерация proto | `make generate` |
 | Совместимость API | `make proto-breaking` (против последнего тега `v*`) |
@@ -883,7 +883,7 @@ func LimitListener(listener net.Listener) net.Listener
 | `ingest.ErrUnavailable` | `UNAVAILABLE` | `span journal unavailable` | `statusOf` |
 | `context.Canceled` / `context.DeadlineExceeded` | `CANCELLED` / `DEADLINE_EXCEEDED` | текст ошибки ctx | `statusOf` |
 | прочее из `Execute` | `INTERNAL` | `internal error` | `statusOf` |
-| вес дерева > `MaxDecodedBytes`, вложенность > `MaxNestingDepth` или битый protobuf | `INTERNAL` | `grpc: failed to unmarshal …: <причина>` | `decodelimit`, до `pdata` |
+| вес дерева > `MaxDecodedBytes`, вложенность > `MaxNestingDepth` или битый protobuf | `INTERNAL` | `grpc: failed to unmarshal …: <текст отказа>` | `decodelimit`, до `pdata` |
 | паника хэндлера | `INTERNAL` | `internal error` | `recovery` |
 | запрос > 4 МиБ (после распаковки) | `RESOURCE_EXHAUSTED` без `RetryInfo` | текст `grpc` | `grpc`, до хэндлера |
 | неизвестное сжатие | `UNIMPLEMENTED` | текст `grpc` | `grpc`, до хэндлера |
@@ -939,11 +939,11 @@ var (
 
 func NewWeigher(limits Limits) *Weigher
 func (w *Weigher) Weigh(wire []byte) (int64, error)
-func NewCodec(weigher *Weigher, onReject func(err error, weight int64)) *Codec
+func NewCodec(weigher *Weigher, onReject func(cause, class error, weight int64)) *Codec
 ```
 
 - `Weigh` обходит `ExportTraceServiceRequest` → `ResourceSpans` (2 и 1000) → `Resource` (`attributes`, `entity_refs` → `id_keys`/`description_keys`) / `ScopeSpans` → `InstrumentationScope` (`attributes`) / `Span` → `attributes`/`events`/`links`/`status` → `KeyValue` → `AnyValue` → `ArrayValue`/`KeyValueList` по номерам полей OTLP; группу на любом уровне отклоняет как `ErrMalformed` (`pdata` читает внутри неё одно поле, а остальные декодирует как поля окружающего сообщения); остальные поля пропускает (`protowire.ConsumeFieldValue`): `pdata` их либо не аллоцирует (неизвестные, скаляры, повтор одиночного сообщения сливается на месте — замер), либо копирует как строку (учтено длиной wire). Вложенность проверяется до рекурсии. Обход прекращается, как только вес превысил предел: время на враждебный запрос не больше, чем на легальный;
-- кодек: `Unmarshal(data, v)` — `data.MaterializeToBuffer(mem.DefaultBufferPool())`, `Weigh`, при отказе `onReject` и ошибка, иначе `UnmarshalProto` того же буфера. Ошибка `UnmarshalProto` на байтах, которые `Weigh` принял (например, неверный тип кодирования у известного поля), оборачивается в `ErrMalformed` и тоже вызывает `onReject(err, weight)`: любой отказ кодека пишется одинаково; `Free` в `defer` (для одного буфера `MaterializeToBuffer` только берёт ссылку, `data` освобождает сам `grpc` — двойного освобождения нет). Сообщение без `UnmarshalProto` и `Marshal` — делегат `encoding.GetCodecV2("proto")`, который ищется при вызове, а не при создании (порядок `init` не важен; `grpc` сам регистрирует `"proto"`). `Name()` = `"proto"`. Кодек ставится только на сервер OTLP (`ForceServerCodecV2`), глобальная регистрация кодеков не меняется.
+- кодек: `Unmarshal(data, v)` — `data.MaterializeToBuffer(mem.DefaultBufferPool())`, `Weigh`, при отказе `onReject` и ошибка, иначе `UnmarshalProto` того же буфера. Ошибка `UnmarshalProto` на байтах, которые `Weigh` принял (например, неверный тип кодирования у известного поля), оборачивается в `ErrMalformed` и тоже вызывает `onReject(cause, class, weight)`: любой отказ кодека пишется одинаково; `Free` в `defer` (для одного буфера `MaterializeToBuffer` только берёт ссылку, `data` освобождает сам `grpc` — двойного освобождения нет). Сообщение без `UnmarshalProto` и `Marshal` — делегат `encoding.GetCodecV2("proto")`, который ищется при вызове, а не при создании (порядок `init` не важен; `grpc` сам регистрирует `"proto"`). `Name()` = `"proto"`. Кодек ставится только на сервер OTLP (`ForceServerCodecV2`), глобальная регистрация кодеков не меняется.
 
 **`pkg/recovery`** (срез 3b-3 заменил интерсептор `otlp/recovery`)
 
@@ -1063,8 +1063,8 @@ func (p *Pipeline) Run(ctx context.Context) error
   |---|---|---|
   | `topology/tombstone` | `WorstCaseHeapBytes(limit int) int64` | `limit × (104 + 16)` — запись плюс слот кольца на время последнего роста |
   | `topology/matcher` | `Limits.WorstCaseHeapBytes() int64` | `MaxPending × (240 + 512)` (половинка хранит только `ServiceRef`, ≤ 2 × 256 B) + tombstones |
-  | `topology/graph` | `Limits.WorstCaseHeapBytes() int64`, `Limits.ViewHeapBytes() int64` | граф: `MaxEdges × 248 + MaxNodes × (216 + 2 048)` (строки узла: id после `PathEscape` ≤ 1,5 KiB + `ServiceRef` ≤ 0,5 KiB); один view (копия срезов): `MaxNodes × 64 + MaxEdges × 48` |
-  | `topology` | `Limits.WorstCaseHeapBytes() int64`, `ApplyHeapBytes(maxSpans int) int64` | matcher + граф + 1 view (второй view графа на время `CurrentView`); `Apply`: `maxSpans × (32 + 72)` — `calls` выделяется сразу на число спанов пакета, роста `append` нет |
+  | `topology/graph` | `Limits.WorstCaseHeapBytes() int64`, `Limits.ViewBytes() int64`, `Limits.ViewHeapBytes() int64`, `Limits.CheckpointIndexBytes() int64` | граф: `MaxEdges × 264 + MaxNodes × (240 + 2 048) + 64 KiB` (строки узла: id после `PathEscape` ≤ 1,5 KiB + `ServiceRef` ≤ 0,5 KiB); содержимое view: `ViewBytes` = `MaxNodes × 80 + MaxEdges × 56`; один view в памяти (копия срезов): `ViewBytes + 16 KiB`; индекс чекпойнта: `MaxNodes × 8 + MaxEdges × 64 + 16 KiB` (у обоих по два среза, бэкинг каждого рантайм округляет вверх до страницы 8 KiB; худший образ чекпойнта считается по `ViewBytes`, без этого запаса) |
+  | `topology` | `Limits.WorstCaseHeapBytes() int64`, `ApplyHeapBytes(maxSpans int) int64` | matcher + граф + 1 view (второй view графа на время `CurrentView`); `Apply`: `maxSpans × 196` — на спан `ServiceRef` участника 32, вызов 112, `ServiceRef` обслуженного 32, хэндлы `Applied` 12, индекс обслуженного 8 |
   | `memgraph` | `HeldSnapshots = 1` | опубликованный снимок |
   | `processing` | `HeldSnapshots = 1` | снимок, который Pipeline строит и ещё не опубликовал (старый в это время держит `memgraph`) |
   | `memjournal` | `Limits.WorstCaseHeapBytes() int64` | `MaxBytes + MaxBatches × 56` — канал очереди выделяется сразу на `MaxBatches` записей |
