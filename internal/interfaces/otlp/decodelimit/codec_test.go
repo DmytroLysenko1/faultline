@@ -17,6 +17,7 @@ import (
 
 type rejection struct {
 	Err    error
+	Class  error
 	Weight int64
 }
 
@@ -24,9 +25,10 @@ type rejections struct {
 	Seen []rejection
 }
 
-func (r *rejections) record(err error, weight int64) {
+func (r *rejections) record(cause, class error, weight int64) {
 	r.Seen = append(r.Seen, rejection{
-		Err:    err,
+		Err:    cause,
+		Class:  class,
 		Weight: weight,
 	})
 }
@@ -83,6 +85,12 @@ func TestCodecRejectsBeforeDecoding(t *testing.T) {
 			if len(seen.Seen) != 1 || !errors.Is(seen.Seen[0].Err, tt.want) || seen.Seen[0].Weight <= tt.weightOver {
 				t.Errorf("onReject saw %+v, want one %v with a weight over %d", seen.Seen, tt.want, tt.weightOver)
 			}
+			if diff := cmp.Diff(tt.want.Error(), seen.Seen[0].Class.Error()); diff != "" {
+				t.Errorf("onReject class (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(tt.want.Error(), err.Error()); diff != "" {
+				t.Errorf("error for the client (-want +got):\n%s", diff)
+			}
 		})
 	}
 }
@@ -99,6 +107,9 @@ func TestCodecReportsBytesPdataRejectsAsMalformed(t *testing.T) {
 	}
 	if len(seen.Seen) != 1 || !errors.Is(seen.Seen[0].Err, decodelimit.ErrMalformed) {
 		t.Fatalf("onReject saw %+v, want one ErrMalformed", seen.Seen)
+	}
+	if diff := cmp.Diff(decodelimit.ErrMalformed.Error(), seen.Seen[0].Class.Error()); diff != "" {
+		t.Errorf("onReject class (-want +got):\n%s", diff)
 	}
 	wantCause := "malformed OTLP request: proto: wrong wireType = 0 for field Resource"
 	if diff := cmp.Diff(wantCause, seen.Seen[0].Err.Error()); diff != "" {
