@@ -50,7 +50,7 @@ internal/domain/telemetry/operation layer=domain concerns=rule
 internal/domain/telemetry/resource layer=domain concerns=rule
 internal/domain/telemetry/response layer=domain concerns=rule
 internal/domain/telemetry/span layer=domain concerns=rule
-internal/domain/telemetry/telemetrytest layer=test concerns=harness,spawn
+internal/domain/telemetry/telemetrytest layer=test concerns=harness
 internal/domain/topology layer=domain concerns=rule
 internal/domain/topology/call layer=domain concerns=rule
 internal/domain/topology/cardinality layer=domain concerns=rule
@@ -138,7 +138,7 @@ pkg/stream layer=pkg concerns=rule
 pkg/testkit/difftest layer=test concerns=harness
 pkg/testkit/envtabletest layer=test concerns=harness
 pkg/testkit/filetest layer=test concerns=harness
-pkg/testkit/heaptest layer=test concerns=harness
+pkg/testkit/heaptest layer=test concerns=env-read,harness,spawn
 pkg/testkit/logtest layer=test concerns=harness
 pkg/testkit/manifesttest layer=test concerns=classification,harness
 pkg/testkit/porttest layer=test concerns=classification,harness

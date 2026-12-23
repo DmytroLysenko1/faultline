@@ -596,7 +596,7 @@ stateDiagram-v2
 | Цель | Команда |
 |---|---|
 | Всё, что гоняет CI | `make verify` (mod-check, lint, test-race, test-probes, cover-check, vuln, proto-lint, gen-check) |
-| Пробы памяти OTLP | `make test-probes` (`!race`, входит в `make verify`) |
+| Пробы памяти и времени | `make test-probes`: каждый тест, который собирается только без `-race`, список строит `hack/norace-tests.sh` (входит в `make verify`) |
 | Стресс конкурентности | `make test-stress` (`-race -count=200` для `ingest`, `processing`, `memjournal`, `memgraph`; ночная job CI и перед тегом) |
 | Генерация proto | `make generate` |
 | Совместимость API | `make proto-breaking` (против последнего тега `v*`) |
