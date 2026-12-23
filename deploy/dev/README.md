@@ -174,7 +174,7 @@ A newer `config_version` means the image is older than the topology: roll the im
 | Warn `otlp.admission.rejected` | none, see runbook | a retryable refusal before the body is decoded: [Refusals with `RESOURCE_EXHAUSTED`](#refusals-with-resource_exhausted) |
 | Warn `otlp.export.too_slow` | none, see runbook | a body not delivered within the 15 s hold limit, the client retries: [Refusals with `RESOURCE_EXHAUSTED`](#refusals-with-resource_exhausted), row `slots` |
 | Warn `otlp.http.refused` | none, see runbook | a request 4318 cannot serve, the client does not retry it: [OTLP/HTTP on 4318](#otlphttp-on-4318) |
-| Warn `otlp.http.server.failed` | none | a TLS handshake on 4318 that did not finish: a port scan, a TCP probe, a client without TLS or one that does not trust the certificate; the client sees its connection closed, after a `400` if it spoke plain HTTP. The same event at Error, a failing `Accept` for example, pages |
+| Warn `otlp.http.server.failed` | none | a TLS handshake on 4318 that did not finish: a port scan, a TCP probe, a client without TLS or one that does not trust the certificate; the client sees its connection closed, after a `400` if it spoke plain HTTP. Scans and probes stay none, but `error` lines carrying `remote error: tls:` that last minutes are a ticket: a real client cannot complete TLS, a bad server certificate or a trust gap. The same event at Error, a failing `Accept` for example, pages |
 | Warn `otlp.connections.refused` | none, see runbook | a new connection closed at accept, the client retries: [`otlp.connections.refused`](#otlpconnectionsrefused) |
 | Warn `lifecycle.forced_stop` | none | a normal outcome: a server closed by force whose goroutine exited, or unflushed tracing |
 
