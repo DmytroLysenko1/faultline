@@ -786,6 +786,20 @@ func forgedImages(tb testing.TB) [][]byte {
 			builder.Graph.Observed.Arrivals.Epoch = time.Unix(clock.LatestUnix, 0).Add(
 				-10*time.Minute - builder.Graph.Observed.Arrivals.Elapsed)
 		},
+		func(builder *topology.Builder) {
+			builder.Graph.Observed.Arrivals.Epoch = time.Unix(0, 0).UTC()
+			builder.Graph.Observed.Arrivals.Elapsed = clock.LongestRun
+		},
+		func(builder *topology.Builder) {
+			observed := &builder.Graph.Observed
+			observed.Arrivals.Epoch = time.Unix(0, 0).UTC()
+			observed.Arrivals.Elapsed = clock.LongestAgeing
+			observed.SeenAt, observed.Elapsed = clock.LongestAgeing, clock.LongestAgeing
+		},
+		func(builder *topology.Builder) {
+			builder.Matcher.Clock.Epoch = time.Unix(0, 0).UTC()
+			builder.Matcher.Clock.Elapsed = clock.LongestRun
+		},
 	}
 	images := lo.Map(forgeries, func(forge func(builder *topology.Builder), _ int) []byte {
 		builder, _ := steadyBuilder(tb)
@@ -839,6 +853,12 @@ func clocksOf(builder *topology.Builder) clocks {
 	}
 }
 
+func hasADayOfRoom(builder *topology.Builder) bool {
+	return builder.Graph.Observed.Arrivals.Elapsed <= clock.LongestRun-day &&
+		builder.Graph.Observed.Elapsed <= clock.LongestAgeing-day &&
+		builder.Matcher.Clock.Elapsed <= clock.LongestRun-day
+}
+
 func mustRunOn(t *testing.T, builder *topology.Builder) {
 	t.Helper()
 	a := newAgeing(t)
@@ -847,11 +867,14 @@ func mustRunOn(t *testing.T, builder *topology.Builder) {
 	if a.Now.Before(telemetrytest.Epoch()) || a.Now.After(lastDay) {
 		a.Now = telemetrytest.Epoch()
 	}
-	before := clocksOf(builder)
+	before, mustRestart := clocksOf(builder), hasADayOfRoom(builder)
 	a.During(batchEvery, a.calledWithoutTimes)
 	a.After(time.Hour, a.called)
 	a.During(5*time.Minute, a.called)
 	builder.Fire()
+	if !mustRestart {
+		return
+	}
 	a.Restart()
 	after := clocksOf(a.Builder)
 	if after.Data <= before.Data || after.Pairing <= before.Pairing {

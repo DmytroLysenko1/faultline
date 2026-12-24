@@ -10,11 +10,11 @@ import (
 const FirstAgeingVersion uint32 = 2
 
 const (
-	LatestUnix = math.MaxInt64 / int64(time.Second)
+	LatestUnix    = math.MaxInt64 / int64(time.Second)
+	LongestRun    = math.MaxInt64 - roomToRun
+	LongestAgeing = math.MaxUint32*time.Second - roomToRun
 
-	roomToRun     = 10 * 365 * 24 * time.Hour
-	longestRun    = math.MaxInt64 - roomToRun
-	longestAgeing = math.MaxUint32*time.Second - roomToRun
+	roomToRun = 10 * 365 * 24 * time.Hour
 )
 
 func HasAgeing(r *checkpoint.Reader) bool {
@@ -47,7 +47,7 @@ func (c *Monotonic) valid() bool {
 	if !c.Started {
 		return *c == Monotonic{}
 	}
-	return within(c.Elapsed, longestRun) && stampable(c.Now()) &&
+	return within(c.Elapsed, LongestRun) && stampable(c.Now()) &&
 		(c.BehindFrom.IsZero() || c.BehindFrom.Before(c.Now().Add(-LongestStep)))
 }
 

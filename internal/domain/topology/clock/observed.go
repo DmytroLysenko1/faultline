@@ -107,7 +107,7 @@ func (c *Observed) valid() bool {
 }
 
 func (c *Observed) spansFit() bool {
-	return within(c.SeenAt, c.Arrivals.Elapsed) && within(c.Elapsed, min(c.SeenAt, longestAgeing))
+	return within(c.SeenAt, c.Arrivals.Elapsed) && within(c.Elapsed, min(c.SeenAt, LongestAgeing))
 }
 
 func (c *Observed) stampsFit() bool {
