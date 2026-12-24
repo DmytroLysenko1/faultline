@@ -158,6 +158,13 @@ type keptLeaseExit struct {
 	beforeSnapshot bool
 }
 
+func (exit keptLeaseExit) stage(snapshotStage string) string {
+	if exit.beforeSnapshot {
+		return snapshotStage
+	}
+	return stageStopping
+}
+
 func (s *supervisor) keepLeaseExit(exit *UnitExitError) {
 	if s.leaseExit.err == nil && errors.Is(exit, ownership.ErrLeaseLost) {
 		s.leaseExit = keptLeaseExit{

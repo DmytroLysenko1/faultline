@@ -160,13 +160,6 @@ func leaseLossIn(exit keptLeaseExit, snapshotStage string, failures []StopFailur
 	}
 }
 
-func (exit keptLeaseExit) stage(snapshotStage string) string {
-	if exit.beforeSnapshot {
-		return snapshotStage
-	}
-	return stageStopping
-}
-
 func lostItsLease(failure StopFailure) bool {
 	return carriesLeaseLoss(failure.Err)
 }

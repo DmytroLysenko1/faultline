@@ -97,10 +97,6 @@ func Dial(ctx context.Context, settings ConnSettings) (*Conn, error) {
 	return conn, nil
 }
 
-func (o *settled) dialBudget() time.Duration {
-	return time.Duration(len(roles)) * o.ConnectTimeout * time.Duration(len(o.URLs))
-}
-
 type URLFailure struct {
 	Host   string
 	Reason DialReason

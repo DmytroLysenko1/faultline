@@ -296,10 +296,3 @@ func rolledBack(state, covered bucketState) bool {
 	}
 	return state.Msgs > covered.Msgs && state.Msgs-covered.Msgs > state.LastSeq-covered.LastSeq
 }
-
-func (s bucketState) equal(other bucketState) bool {
-	return s.LastSeq == other.LastSeq &&
-		s.FirstSeq == other.FirstSeq &&
-		s.Msgs == other.Msgs &&
-		s.Created.Equal(other.Created)
-}
