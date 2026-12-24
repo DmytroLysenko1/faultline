@@ -1,6 +1,7 @@
 package porttest
 
 import (
+	"context"
 	"net"
 	"net/netip"
 	"sync"
@@ -39,10 +40,16 @@ func (l *PipeListener) Addr() net.Addr {
 	return LoopbackAddr()
 }
 
-func (l *PipeListener) Connect() net.Conn {
+func (l *PipeListener) Connect(ctx context.Context) (net.Conn, error) {
 	client, server := net.Pipe()
-	l.conns <- server
-	return client
+	select {
+	case l.conns <- server:
+		return client, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	case <-ctx.Done():
+		return nil, context.Cause(ctx)
+	}
 }
 
 func LoopbackAddr() net.Addr {

@@ -533,8 +533,8 @@ func (s pipeServer) transport(t *testing.T, speak func(*http.Protocols, bool)) *
 		HTTP2: &http.HTTP2Config{
 			MaxReceiveBufferPerStream: slowStreamWindow,
 		},
-		DialContext: func(context.Context, string, string) (net.Conn, error) {
-			return s.Listener.Connect(), nil
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return s.Listener.Connect(ctx)
 		},
 	}
 	t.Cleanup(transport.CloseIdleConnections)

@@ -248,10 +248,8 @@ func authorizedBy(request rawRequest, authorization string) rawRequest {
 
 type httpPort struct {
 	limitedPort
-	fixture  serverFixture
-	inner    *pipeListener
-	trusting *tls.Config
-	dialHTTP func(t *testing.T) httpClient
+	httpDialer
+	fixture serverFixture
 }
 
 func serveHTTPPort(t *testing.T, setup portSetup, secure bool) httpPort {
@@ -266,34 +264,39 @@ func serveHTTPPort(t *testing.T, setup portSetup, secure bool) httpPort {
 	fixture.export.gate = NewTap(setup.authenticator, DefaultOptions(slog.New(setup.logs), wallclock.System{}))
 	served := serverWith(t, fixture, certificate)
 	served.serve(t, listener)
-	dial := func(t *testing.T) httpClient {
-		t.Helper()
-		return dialHTTP(t, inner, trusting)
+	dialer := httpDialer{
+		inner:    inner,
+		trusting: trusting,
 	}
 	return httpPort{
 		limitedPort: limitedPort{
 			listener: listener,
-			dial: func(t *testing.T) portClient {
-				t.Helper()
-				return dial(t)
-			},
+			dial:     dialer.dialAny,
 		},
-		fixture:  served,
-		inner:    inner,
-		trusting: trusting,
-		dialHTTP: dial,
+		httpDialer: dialer,
+		fixture:    served,
 	}
 }
 
-func dialHTTP(t *testing.T, listener *pipeListener, trusting *tls.Config) httpClient {
+type httpDialer struct {
+	inner    *pipeListener
+	trusting *tls.Config
+}
+
+func (d httpDialer) dialHTTP(t *testing.T) httpClient {
 	t.Helper()
-	conn := listener.Connect()
-	if trusting != nil {
-		conn = tls.Client(conn, trusting)
+	conn := d.inner.connect(t)
+	if d.trusting != nil {
+		conn = tls.Client(conn, d.trusting)
 	}
 	return httpClient{
 		rawClient: newRawClient(t, conn),
 	}
+}
+
+func (d httpDialer) dialAny(t *testing.T) portClient {
+	t.Helper()
+	return d.dialHTTP(t)
 }
 
 func export(t *testing.T, client portClient, authorization string) exportVerdict {

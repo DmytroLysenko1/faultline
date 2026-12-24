@@ -79,9 +79,13 @@ func TestAnHTTP2ClientThatReadsNothingReleasesTheSlot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		server := servePipes(t)
 		transport := server.transport(t, (*http.Protocols).SetUnencryptedHTTP2)
-		transport.DialContext = func(context.Context, string, string) (net.Conn, error) {
+		transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			conn, err := server.Listener.Connect(ctx)
+			if err != nil {
+				return nil, err
+			}
 			return &deafConn{
-				Conn:    server.Listener.Connect(),
+				Conn:    conn,
 				Listens: t.Context().Done(),
 			}, nil
 		}
