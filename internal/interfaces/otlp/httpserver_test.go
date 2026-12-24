@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
@@ -1076,11 +1077,12 @@ type unreadContinueCase struct {
 }
 
 type unreadContinueOutcome struct {
-	ClosedAfter time.Duration
-	Accepted    int
-	TooSlow     uint64
-	InUse       int
-	InFlight    int
+	ClosedAfter   time.Duration
+	Accepted      int
+	AcceptedUnder error
+	TooSlow       uint64
+	InUse         int
+	InFlight      int
 }
 
 func writingFor(limit time.Duration) func(*testing.T, serverFixture) serverFixture {
@@ -1097,8 +1099,9 @@ func unreadContinueCases() []unreadContinueCase {
 			prepare:  writingFor(SlotHoldLimit - justInTime),
 			requests: exportsOf(1, expectingContinue),
 			want: unreadContinueOutcome{
-				ClosedAfter: SlotHoldLimit - justInTime,
-				Accepted:    1,
+				ClosedAfter:   SlotHoldLimit - justInTime,
+				Accepted:      1,
+				AcceptedUnder: context.Canceled,
 			},
 		},
 		{
@@ -1142,8 +1145,10 @@ func TestAnAnswerOfTheServerItselfThatIsNeverReadHasAnEnd(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				accepted := 0
-				counting := acceptFunc(func(context.Context, ptraceotlp.ExportRequest) (ingest.AcceptResult, error) {
+				var acceptedUnder error
+				counting := acceptFunc(func(ctx context.Context, _ ptraceotlp.ExportRequest) (ingest.AcceptResult, error) {
 					accepted++
+					acceptedUnder = ctx.Err()
 					return ingest.AcceptResult{}, nil
 				})
 				fixture := test.prepare(t, serverOf(t, newRunFixture(t, counting)))
@@ -1159,13 +1164,14 @@ func TestAnAnswerOfTheServerItselfThatIsNeverReadHasAnEnd(t *testing.T) {
 				synctest.Wait()
 				stats := fixture.gate.Stats()
 				got := unreadContinueOutcome{
-					ClosedAfter: closedAfter,
-					Accepted:    accepted,
-					TooSlow:     stats.TooSlow,
-					InUse:       stats.InUse,
-					InFlight:    fixture.handlersInFlight(),
+					ClosedAfter:   closedAfter,
+					Accepted:      accepted,
+					AcceptedUnder: acceptedUnder,
+					TooSlow:       stats.TooSlow,
+					InUse:         stats.InUse,
+					InFlight:      fixture.handlersInFlight(),
 				}
-				if diff := cmp.Diff(test.want, got); diff != "" {
+				if diff := cmp.Diff(test.want, got, cmpopts.EquateErrors()); diff != "" {
 					t.Errorf("a client that never reads (-want +got):\n%s", diff)
 				}
 			})
