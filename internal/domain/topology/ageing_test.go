@@ -8,6 +8,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/kind"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 )
@@ -486,7 +487,7 @@ func TestHeartbeatsDoNotAge(t *testing.T) {
 }
 
 func TestAnEdgeWithFreshCallsIsActiveOrUnknown(t *testing.T) {
-	const longestSeenStep = 35
+	const longestSeenStep = int(clock.LongestStep / time.Second)
 	rng := rand.New(rand.NewPCG(5, 6))
 	swallowed, seen := 0, map[graph.Status]int{}
 	for round := range 20 {

@@ -11,15 +11,16 @@ import (
 
 const (
 	markedAt clock.Reading = 1_000_000
-	day      clock.Reading = 86_400
+	day                    = clock.Reading(clock.VisibleFor / time.Second)
 )
 
 func TestStatusAt(t *testing.T) {
 	tests := []struct {
-		name     string
-		silence  clock.Reading
-		failedAt clock.Reading
-		want     graph.Status
+		name           string
+		silence        clock.Reading
+		failedAt       clock.Reading
+		calleeFailedAt clock.Reading
+		want           graph.Status
 	}{
 		{
 			name: "just called",
@@ -76,6 +77,12 @@ func TestStatusAt(t *testing.T) {
 			want:     graph.Unconfirmed,
 		},
 		{
+			name:           "24 h and 1 s with a fresh failure of the callee itself",
+			silence:        day + 1,
+			calleeFailedAt: markedAt + day + 1,
+			want:           graph.Hidden,
+		},
+		{
 			name:     "24 h and 1 s, the failure came before the last call",
 			silence:  day + 1,
 			failedAt: markedAt - 1,
@@ -120,7 +127,8 @@ func TestStatusAt(t *testing.T) {
 				FailedAt: tt.failedAt,
 			}
 			callee := graph.Evidence{
-				HeardAt: now,
+				HeardAt:  now,
+				FailedAt: tt.calleeFailedAt,
 			}
 			assertStatus(t, clock.Moment{
 				Reading: now,
@@ -473,6 +481,15 @@ func TestStatusAtNeedsEvidenceForInactive(t *testing.T) {
 			},
 			callee: heard,
 			want:   graph.Inactive,
+		},
+		{
+			name:   "the callee itself has failed calls",
+			caller: heard,
+			callee: graph.Evidence{
+				HeardAt:  now,
+				FailedAt: now,
+			},
+			want: graph.Inactive,
 		},
 		{
 			name:   "the callee itself has calls without an answer",

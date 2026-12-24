@@ -452,12 +452,12 @@ func TestTheOracleNeverHidesACalledEdgeWhoseCallsAreEvicted(t *testing.T) {
 				o.calleeIsLate,
 				o.callerIsLate,
 			}[rng.IntN(2)]
-			for range 60 + rng.IntN(3000) {
+			for step := range 60 + rng.IntN(3000) {
 				o.During(batchEvery, calls)
 				status := o.status()
 				statuses[status]++
 				if status != graph.Active && status != graph.Unknown {
-					t.Fatalf("called every 30s, every call is evicted: status %d", status)
+					t.Fatalf("step %d at %v, called every 30s, every call is evicted: status %d", step, o.Now, status)
 				}
 			}
 			o.Now = o.Now.Add(seconds(rng.IntN(3) * rng.IntN(1500)))
