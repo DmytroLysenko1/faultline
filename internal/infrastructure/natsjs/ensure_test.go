@@ -35,6 +35,7 @@ type streamShape struct {
 	Compression jetstream.StoreCompression
 	Version     string
 	Partitions  string
+	AllowDirect bool
 }
 
 func shapeOf(t *testing.T, js jetstream.JetStream, name string) streamShape {
@@ -53,6 +54,7 @@ func shapeOf(t *testing.T, js jetstream.JetStream, name string) streamShape {
 		Replicas: config.Replicas, MaxAge: config.MaxAge, MaxMsgSize: config.MaxMsgSize, MaxBytes: config.MaxBytes,
 		Duplicates: config.Duplicates, Compression: config.Compression,
 		Version: config.Metadata["config_version"], Partitions: config.Metadata["partitions"],
+		AllowDirect: config.AllowDirect,
 	}
 }
 

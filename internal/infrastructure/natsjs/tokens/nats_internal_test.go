@@ -87,13 +87,19 @@ func (b *bed) createWith(t *testing.T, replicas int, change func(c *jetstream.St
 	}
 }
 
-func (b *bed) config(t *testing.T) jetstream.StreamConfig {
+func (b *bed) stream(t *testing.T) jetstream.Stream {
 	t.Helper()
+	natsjstest.AwaitStreamLeader(t, b.js, StreamName)
 	stream, err := b.js.Stream(t.Context(), StreamName)
 	if err != nil {
 		t.Fatalf("Stream: %v", err)
 	}
-	return stream.CachedInfo().Config
+	return stream
+}
+
+func (b *bed) config(t *testing.T) jetstream.StreamConfig {
+	t.Helper()
+	return b.stream(t).CachedInfo().Config
 }
 
 func (b *bed) store(t *testing.T) *Store {
@@ -285,11 +291,15 @@ func TestAFullBucketRefusesIssueButAlwaysRevokes(t *testing.T) {
 	mustCreate(t, b.conn, threeNodes)
 	store := b.store(t)
 	ctx := settleContext(t, time.Minute)
-	for seed := range MaxGrants {
+	for seed := range MaxGrants - 1 {
 		if err := store.Register(ctx, new(uniqueGrant(t, seed))); err != nil {
 			t.Fatalf("Register %d: %v", seed, err)
 		}
 	}
+	last := uniqueGrant(t, MaxGrants-1)
+	natsjstest.Eventually(t, "the last free place once the server has settled the write before it", func(context.Context) error {
+		return store.Register(ctx, &last)
+	})
 	extra := uniqueGrant(t, MaxGrants)
 	if err := store.Register(settleContext(t, settleBudget), &extra); !errors.Is(err, tokenadmin.ErrTokenLimit) {
 		t.Fatalf("Register past the limit = %v, want ErrTokenLimit", err)

@@ -17,6 +17,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
@@ -471,7 +472,7 @@ func TestStakeEmptyAndDiscardWorkOnTheRealBucket(t *testing.T) {
 	l := startLive(t, singleNode)
 	l.ensureJournal(t)
 	store := l.open(t)
-	if err := latestErr(store.Latest(t.Context(), 0)); !errors.Is(err, processing.ErrNoCheckpoint) {
+	if err := processingtest.LatestErr(store.Latest(t.Context(), 0)); !errors.Is(err, processing.ErrNoCheckpoint) {
 		t.Fatalf("Latest: %v, want %v", err, processing.ErrNoCheckpoint)
 	}
 
@@ -480,7 +481,7 @@ func TestStakeEmptyAndDiscardWorkOnTheRealBucket(t *testing.T) {
 	}
 
 	next := l.open(t)
-	if err := latestErr(next.Latest(t.Context(), 0)); !errors.Is(err, processing.ErrNoCheckpoint) {
+	if err := processingtest.LatestErr(next.Latest(t.Context(), 0)); !errors.Is(err, processing.ErrNoCheckpoint) {
 		t.Fatalf("Latest after StakeEmpty: %v, want %v", err, processing.ErrNoCheckpoint)
 	}
 }
@@ -527,16 +528,9 @@ func TestLatestOverADeletedObjectBucketIsLostState(t *testing.T) {
 		t.Fatalf("delete bucket: %v", err)
 	}
 
-	err := latestErr(store.Latest(t.Context(), 0))
+	err := processingtest.LatestErr(store.Latest(t.Context(), 0))
 
 	if !errors.Is(err, processing.ErrCheckpointUnusable) {
 		t.Fatalf("Latest: err = %v, want %v", err, processing.ErrCheckpointUnusable)
 	}
-}
-
-func latestErr(_ processing.CheckpointMeta, reader io.ReadCloser, err error) error {
-	if reader == nil {
-		return err
-	}
-	return errors.Join(err, reader.Close())
 }

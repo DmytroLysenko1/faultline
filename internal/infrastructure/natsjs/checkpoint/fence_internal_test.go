@@ -3,6 +3,7 @@ package checkpoint
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"math/rand/v2"
@@ -17,13 +18,14 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 )
 
 const (
 	answeredWithin    = 3 * time.Second
-	wrongLastSequence = "10071"
 	propertyRuns      = 10_000
 	rareOneIn         = 10_000
 	propertySeed      = 34
@@ -82,6 +84,17 @@ func waitAnswered(t *testing.T, held *natsjstest.HeldFrame) []byte {
 	}
 }
 
+func refusedAsStale(t *testing.T, answer []byte) bool {
+	t.Helper()
+	var reply struct {
+		Error *jetstream.APIError `json:"error"`
+	}
+	if err := json.Unmarshal(answer, &reply); err != nil {
+		t.Fatalf("decode the answer %s: %v", answer, err)
+	}
+	return reply.Error != nil && natsjs.WrongLastSequence(reply.Error)
+}
+
 func TestAFenceMakesAHangingUpdateHarmless(t *testing.T) {
 	for _, nodes := range clusterSizes {
 		t.Run(strconv.Itoa(nodes)+" nodes", func(t *testing.T) {
@@ -107,8 +120,8 @@ func TestAFenceMakesAHangingUpdateHarmless(t *testing.T) {
 			w.spoolAndSettle(t, sink, firstPosition, failedFor("cas"))
 			answer := waitAnswered(t, held)
 
-			if !bytes.Contains(answer, []byte(wrongLastSequence)) {
-				t.Errorf("the hanging Update was answered %s, want %s", answer, wrongLastSequence)
+			if !refusedAsStale(t, answer) {
+				t.Errorf("the hanging Update was answered %s, want a wrong last sequence", answer)
 			}
 			stats := w.store.Stats()
 			got := waitingCounts{Pending: stats.Pending, Unknown: stats.CASUnknown, Fences: stats.Fences}
@@ -330,14 +343,14 @@ func TestALateCASOfAnEarlierHolderMeetsTheStakeOfTheNextOne(t *testing.T) {
 	if err := w.ended(t); !errors.Is(err, ownership.ErrLeaseLost) {
 		t.Fatalf("Err() = %v, want the lease lost", err)
 	}
-	if answer := waitAnswered(t, held); !bytes.Contains(answer, []byte(wrongLastSequence)) {
-		t.Errorf("the late Update was answered %s, want %s", answer, wrongLastSequence)
+	if answer := waitAnswered(t, held); !refusedAsStale(t, answer) {
+		t.Errorf("the late Update was answered %s, want a wrong last sequence", answer)
 	}
 	value, _ := w.pointer(t)
 	if value.Epoch != testEpoch+1 || value.Current == nil || value.Current.Position != firstPosition {
 		t.Errorf("pointer %+v, want the next holder's stake of %d", value, firstPosition)
 	}
-	if err := latestErr(next.Latest(t.Context(), testPartition)); err != nil {
+	if err := processingtest.LatestErr(next.Latest(t.Context(), testPartition)); err != nil {
 		t.Errorf("Latest of the next holder: %v", err)
 	}
 	if diff := cmp.Diff([]uint64{firstPosition}, retention.committed()); diff != "" {
@@ -373,7 +386,7 @@ func TestTheServerRefusesAnUpdateAtARevisionTheFenceMovedPast(t *testing.T) {
 	for _, nodes := range clusterSizes {
 		t.Run(strconv.Itoa(nodes)+" nodes", func(t *testing.T) {
 			w := startWorldOn(t, nodes)
-			if err := latestErr(w.store.Latest(t.Context(), testPartition)); !errors.Is(err, processing.ErrNoCheckpoint) {
+			if err := processingtest.LatestErr(w.store.Latest(t.Context(), testPartition)); !errors.Is(err, processing.ErrNoCheckpoint) {
 				t.Fatalf("Latest: %v", err)
 			}
 			if _, err := w.store.Stake(t.Context()); err != nil {
@@ -383,7 +396,11 @@ func TestTheServerRefusesAnUpdateAtARevisionTheFenceMovedPast(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Get: %v", err)
 			}
-			if _, err := w.kv.Update(t.Context(), w.options.pointerKey(), entry.Value(), entry.Revision()); err != nil {
+			err = natsjstest.WhileSubjectInProcess(t.Context(), func() error {
+				_, err := w.kv.Update(t.Context(), w.options.pointerKey(), entry.Value(), entry.Revision())
+				return err
+			})
+			if err != nil {
 				t.Fatalf("the fence: %v", err)
 			}
 
@@ -394,7 +411,10 @@ func TestTheServerRefusesAnUpdateAtARevisionTheFenceMovedPast(t *testing.T) {
 					jetstream.ExpectedLastSubjSeqHeader: []string{strconv.FormatUint(entry.Revision(), decimalBase)},
 				},
 			}
-			_, err = w.operator.PublishMsg(t.Context(), late)
+			err = natsjstest.WhileSubjectInProcess(t.Context(), func() error {
+				_, err := w.operator.PublishMsg(t.Context(), late)
+				return err
+			})
 
 			if apiErr, ok := errors.AsType[*jetstream.APIError](err); !ok || apiErr.ErrorCode != 10071 {
 				t.Fatalf("the late Update = %v, want 10071", err)
@@ -529,7 +549,6 @@ func (w *world) restarted(t *testing.T) (*Sink, *fakeRetention) {
 	if _, err := w.store.Stake(t.Context()); err != nil {
 		t.Fatalf("Stake: %v", err)
 	}
-	w.store.chunkBytes = uploadChunk
 	retention := &fakeRetention{created: w.streamCreated(t)}
 	sink, err := w.store.Start(t.Context(), retention)
 	if err != nil {

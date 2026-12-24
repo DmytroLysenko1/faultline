@@ -11,7 +11,6 @@ func 24 nodes: accountGuards@internal/infrastructure/natsjs/rights/rights_test.g
 func 26 nodes: shapeOnly@internal/domain/topology/builder_test.go shapeOnly@internal/domain/topology/graph/graph_test.go 1 — baseline 20c1bb2, owner pending
 func 31 nodes: HasCode@internal/infrastructure/natsjs/classify.go refusedWith@internal/infrastructure/natsjs/natsjstest/ready.go 1 — baseline 20c1bb2, owner pending
 func 31 nodes: hasFinalMeaning@internal/infrastructure/natsjs/journal/meaning.go stopCaused@internal/infrastructure/natsjs/checkpoint/stop.go 1 — baseline 20c1bb2, FIX is-any mechanism → natsjs.IsAny; lists stay with their owners (Q8)
-func 32 nodes: latestErr@internal/application/processing/processingtest/sinkcontract.go latestErr@internal/infrastructure/natsjs/checkpoint/store_test.go latestErr@internal/infrastructure/natsjs/checkpoint/world_internal_test.go 1 — baseline 20c1bb2, owner pending
 func 33 nodes: environment@cmd/faultctl/options_test.go environment@cmd/faultline/config_test.go 1 — baseline 20c1bb2, owner pending
 func 33 nodes: fail@cmd/faultctl/app.go failWith@cmd/faultline/app.go 1 — baseline 20c1bb2, FIX pkg/exitline.Write (Q4)
 func 34 nodes: withBudget@internal/infrastructure/natsjs/journal/journal_test.go withOptionalTimeout@internal/application/tokenadmin/admin_test.go 1 — baseline 20c1bb2, owner pending

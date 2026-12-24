@@ -24,7 +24,7 @@ func deadLetterShape(replicas int, duplicates time.Duration) streamShape {
 		Subjects: []string{deadLetterSubject}, Retention: jetstream.LimitsPolicy, Discard: jetstream.DiscardNew,
 		Storage: jetstream.FileStorage, Replicas: replicas, MaxAge: 7 * 24 * time.Hour,
 		MaxMsgSize: record.MaxRecordBytes + natsjs.HeaderBudget, MaxBytes: 1 << 30, Duplicates: duplicates,
-		Compression: jetstream.NoCompression, Version: "1",
+		Compression: jetstream.NoCompression, Version: "1", AllowDirect: false,
 	}
 }
 
@@ -33,14 +33,9 @@ func TestEnsureTopologyCreatesTheDeadLetterQueue(t *testing.T) {
 
 	ensured(t, cluster, topologyOf(twoPartitions, threeReplicas))
 
-	js := rawJetStream(t, cluster)
 	want := deadLetterShape(threeReplicas, 5*time.Minute)
-	if diff := cmp.Diff(want, shapeOf(t, js, natsjs.DeadLetterStream)); diff != "" {
+	if diff := cmp.Diff(want, shapeOf(t, rawJetStream(t, cluster), natsjs.DeadLetterStream)); diff != "" {
 		t.Errorf("dead letter stream (-want +got):\n%s", diff)
-	}
-	stream, err := js.Stream(t.Context(), natsjs.DeadLetterStream)
-	if err != nil || stream.CachedInfo().Config.AllowDirect {
-		t.Errorf("Stream = %v; want direct reads off", err)
 	}
 }
 

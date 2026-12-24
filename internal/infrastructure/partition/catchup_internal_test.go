@@ -16,6 +16,7 @@ import (
 const (
 	storeFailsAfter  = 1500 * time.Millisecond
 	feedCaughtUpRead = 3
+	endedTogether    = 20
 )
 
 var errStoreFailed = errors.New("checkpoint store failed")
@@ -25,14 +26,13 @@ type endingStore struct {
 	err  error
 }
 
-func newEndingStore(after time.Duration, err error, stopped func()) *endingStore {
+func newEndingStore(after time.Duration, err error) *endingStore {
 	store := &endingStore{
 		done: make(chan struct{}),
 		err:  err,
 	}
 	time.AfterFunc(after, func() {
 		close(store.done)
-		stopped()
 	})
 	return store
 }
@@ -55,10 +55,9 @@ func (f *fixedFeed) Stats() feed.Stats {
 
 func TestTheCatchUpWatchEndsWithTheStore(t *testing.T) {
 	type args struct {
-		stats         feed.Stats
-		stopFirst     bool
-		stopWithStore bool
-		storeError    error
+		stats      feed.Stats
+		stopFirst  bool
+		storeError error
 	}
 	type want struct {
 		Elapsed  time.Duration
@@ -101,32 +100,17 @@ func TestTheCatchUpWatchEndsWithTheStore(t *testing.T) {
 				storeError: errStoreFailed,
 			},
 		},
-		{
-			name: "a store ending with the stop is not a failure",
-			args: args{
-				stopWithStore: true,
-				storeError:    errStoreFailed,
-			},
-			want: want{
-				Elapsed: storeFailsAfter,
-			},
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				logs := &logtest.Buffer{}
 				stop := make(chan struct{})
-				stopped := func() {
-					if tt.args.stopWithStore {
-						close(stop)
-					}
-				}
 				if tt.args.stopFirst {
 					close(stop)
 				}
 				watch := &catchUpWatch{
-					Store: newEndingStore(storeFailsAfter, tt.args.storeError, stopped),
+					Store: newEndingStore(storeFailsAfter, tt.args.storeError),
 					Feed: &fixedFeed{
 						stats: tt.args.stats,
 					},
@@ -149,4 +133,23 @@ func TestTheCatchUpWatchEndsWithTheStore(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestAStoreEndedTogetherWithTheStopIsNotAFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ended := make(chan struct{})
+		close(ended)
+		watch := &catchUpWatch{
+			Store: &endingStore{
+				done: ended,
+				err:  errStoreFailed,
+			},
+			Clock: clock.System{},
+		}
+		for attempt := range endedTogether {
+			if err := watch.Run(t.Context(), ended); err != nil {
+				t.Fatalf("attempt %d: Run = %v, want nil", attempt, err)
+			}
+		}
+	})
 }

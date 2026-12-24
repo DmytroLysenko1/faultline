@@ -205,7 +205,6 @@ func TestNATSAnswersWhatTheFakeAnswers(t *testing.T) {
 			url := natsjstest.Start(t, nodes).URLs()[0]
 			kv := embeddedBucket(t, url, nodes)
 			js := natsjstest.JetStream(t, url)
-			natsjstest.AwaitStreamLeader(t, js, natsjstest.KVStreamPrefix+kv.Bucket())
 			natsjstest.AwaitStreamServes(t, js, kvSubjectPrefix+kv.Bucket()+"."+keyPrefix+"probe")
 			for i, tt := range tests {
 				t.Run(tt.name, func(t *testing.T) {
