@@ -83,9 +83,8 @@ func ensured(t *testing.T, cluster *natsjstest.Cluster, topology natsjs.Topology
 	if err := conn.EnsureTopology(t.Context(), topology); err != nil {
 		t.Fatalf("EnsureTopology: %v", err)
 	}
-	leaders := rawJetStream(t, cluster)
 	for partition := range uint16(topology.Partitions) {
-		natsjstest.AwaitStreamLeader(t, leaders, topology.Stream(partition))
+		natsjstest.AwaitStreamServesOn(t, conn.Publish.NATS, topology.Stream(partition), topology.Subject(partition))
 	}
 	return conn
 }

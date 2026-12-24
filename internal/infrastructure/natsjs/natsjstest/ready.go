@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
@@ -61,6 +62,16 @@ func AwaitStreamServes(tb testing.TB, js jetstream.JetStream, subject string) {
 		_, err := js.Publish(ctx, subject, nil, jetstream.WithExpectLastSequence(math.MaxUint64))
 		return refusedByTheStream(err)
 	})
+}
+
+func AwaitStreamServesOn(tb testing.TB, conn *nats.Conn, name, subject string) {
+	tb.Helper()
+	js, err := jetstream.New(conn)
+	if err != nil {
+		tb.Fatalf("jetstream: %v", err)
+	}
+	AwaitStreamLeader(tb, js, name)
+	AwaitStreamServes(tb, js, subject)
 }
 
 func refusedByTheStream(err error) error {
