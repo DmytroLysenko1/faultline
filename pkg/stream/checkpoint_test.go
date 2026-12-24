@@ -131,3 +131,76 @@ func TestASmallerCapacityRefusesTheCheckpoint(t *testing.T) {
 		t.Errorf("err = %v, want the saved capacity refused", err)
 	}
 }
+
+func TestAWatermarkCheckpointRefusesCoverageItCouldNotReach(t *testing.T) {
+	tests := []struct {
+		name    string
+		change  func(watermark *stream.Watermark)
+		wantErr error
+	}{
+		{
+			name: "as written",
+			change: func(*stream.Watermark) {
+			},
+		},
+		{
+			name: "coverage 1 ns after the first watermark allows",
+			change: func(watermark *stream.Watermark) {
+				watermark.CoverageStart.Time = watermark.Current.Time.Add(1 - config.AllowedLateness)
+			},
+			wantErr: checkpoint.ErrCorrupt,
+		},
+		{
+			name: "no coverage",
+			change: func(watermark *stream.Watermark) {
+				watermark.CoverageStart = stream.Mark{}
+			},
+			wantErr: checkpoint.ErrCorrupt,
+		},
+		{
+			name: "coverage without a watermark",
+			change: func(watermark *stream.Watermark) {
+				watermark.Current = stream.Mark{}
+			},
+			wantErr: checkpoint.ErrCorrupt,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			original := newRun(t, true)
+			original.apply(randomBatch(rand.New(rand.NewPCG(1, 1)), epoch))
+			tt.change(original.watermark)
+
+			_, err := restoreRun(t, checkpointOf(t, original), stream.Options{
+				Capacity: capacity,
+				Early:    true,
+			})
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Errorf("err = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestWindowsStandAtTheWatermarkOfTheirLastBatch(t *testing.T) {
+	original := newRun(t, true)
+	if !original.windows.StandsAt(stream.Mark{}) {
+		t.Errorf("windows without a batch do not stand at an unknown watermark")
+	}
+	original.apply(randomBatch(rand.New(rand.NewPCG(1, 1)), epoch))
+	reached := original.watermark.Current
+	ahead := stream.Mark{
+		Time:  reached.Time.Add(1),
+		Known: true,
+	}
+	want := []bool{true, false, false}
+	got := []bool{
+		original.windows.StandsAt(reached),
+		original.windows.StandsAt(ahead),
+		original.windows.StandsAt(stream.Mark{}),
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("[at the watermark, 1 ns ahead, unknown] (-want +got):\n%s", diff)
+	}
+}

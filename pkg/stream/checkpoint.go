@@ -257,5 +257,15 @@ func RestoreWatermark(cfg Config, r *checkpoint.Reader) (*Watermark, error) {
 		mark.Known = r.Bool()
 		mark.Time = r.Time()
 	}
+	if !w.coverageFits() {
+		r.Fail("the coverage starts after the watermark")
+	}
 	return w, nil
+}
+
+func (w *Watermark) coverageFits() bool {
+	if !w.CoverageStart.Known || !w.Current.Known {
+		return w.CoverageStart.Known == w.Current.Known
+	}
+	return !w.CoverageStart.Time.After(w.Current.Time.Add(-w.lateness))
 }

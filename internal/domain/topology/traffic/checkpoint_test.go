@@ -166,6 +166,21 @@ func TestTrafficRefusesABookOtherThanTheGraph(t *testing.T) {
 	}
 }
 
+func TestTrafficRefusesAnEngineThatStandsAheadOfTheWatermark(t *testing.T) {
+	for _, engine := range []string{"subjects", "operations", "overflow"} {
+		t.Run(engine, func(t *testing.T) {
+			original, _ := playFor(t, 7, testLimits(), batchesEach)
+			original.traffic.MoveOneEngine(engine, 1)
+
+			_, err := restoreTraffic(t, testLimits(), generatedSubjects(), trafficCheckpoint(t, original.traffic))
+
+			if !errors.Is(err, checkpoint.ErrCorrupt) {
+				t.Errorf("err = %v, want ErrCorrupt", err)
+			}
+		})
+	}
+}
+
 func TestTrafficRestoreRefusesInvalidLimits(t *testing.T) {
 	limits := testLimits()
 	limits.EarlyFirePeriod = 0

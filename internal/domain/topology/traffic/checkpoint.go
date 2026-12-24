@@ -68,6 +68,7 @@ func (t *Traffic) restore(r *checkpoint.Reader, known *Subjects) error {
 	if err != nil {
 		return err
 	}
+	t.checkEngines(r)
 	arena.Finish(r)
 	operations.check(r, t.registry)
 	t.checkOwnersOverLimit(r)
@@ -116,6 +117,13 @@ func (t *Traffic) restoreEngines(r *checkpoint.Reader, arena *sketch.ArenaRestor
 		return nil, fmt.Errorf("overflow windows: %w", err)
 	}
 	return operations, nil
+}
+
+func (t *Traffic) checkEngines(r *checkpoint.Reader) {
+	reached := t.watermark.Current
+	if !t.subjects.StandsAt(reached) || !t.operations.StandsAt(reached) || !t.overflow.StandsAt(reached) {
+		r.Fail("the windows stand at another time than the watermark")
+	}
 }
 
 func (t *Traffic) checkOwnersOverLimit(r *checkpoint.Reader) {

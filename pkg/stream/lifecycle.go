@@ -39,6 +39,13 @@ func (w *Windows[K, C]) monotonicMark(mark Mark) int64 {
 	return nanos
 }
 
+func (w *Windows[K, C]) StandsAt(mark Mark) bool {
+	if !w.batch.known || !mark.Known {
+		return w.batch.known == mark.Known
+	}
+	return w.batch.markNanos == w.saturatedNanos(mark.Time)
+}
+
 func (w *Windows[K, C]) End() {
 	w.mustBeInBatch()
 	for _, ref := range w.late {
