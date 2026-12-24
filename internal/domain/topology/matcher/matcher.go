@@ -26,13 +26,6 @@ const (
 	FieldTombstoneTTL fielderr.Name = "matcher.TombstoneTTL"
 )
 
-type Limits struct {
-	TTL           time.Duration
-	MaxPending    int
-	TombstoneTTL  time.Duration
-	MaxTombstones int
-}
-
 const (
 	MinServedTTL          = time.Second
 	MaxServedTTL          = 5 * time.Minute
@@ -57,6 +50,13 @@ func servedBounds() *bounds {
 		tombstoneTTL:  fielderr.Durations(FieldTombstoneTTL).Between(MinServedTombstoneTTL, MaxServedTombstoneTTL),
 		maxTombstones: fielderr.Counts(tombstone.FieldMaxTombstones).AtMost(tombstone.MaxServedTombstones),
 	}
+}
+
+type Limits struct {
+	TTL           time.Duration
+	MaxPending    int
+	TombstoneTTL  time.Duration
+	MaxTombstones int
 }
 
 func (l Limits) Validate() error {
@@ -159,7 +159,21 @@ func (m *Matcher) Match(observed *span.Span, now time.Time) (call.Call, Outcome)
 		return call.Call{}, unpaired(side)
 	}
 	at := m.Clock.Advance(now)
-	arrived := pendingHalf{
+	arrived := m.halfOf(observed, key, side, at)
+	waiting, outcome := m.admit(arrived)
+	if outcome != OutcomeMatched {
+		return call.Call{}, outcome
+	}
+	return m.complete(waiting, arrived, at), outcome
+}
+
+func (m *Matcher) halfOf(
+	observed *span.Span,
+	key ids.CallKey,
+	side role.Role,
+	at time.Duration,
+) *pendingHalf {
+	return &pendingHalf{
 		Key:       key,
 		Side:      side,
 		Service:   observed.Service,
@@ -168,16 +182,19 @@ func (m *Matcher) Match(observed *span.Span, now time.Time) (call.Call, Outcome)
 		Interval:  observed.Interval,
 		Operation: observed.Operation,
 	}
-	waiting, found := m.PendingByKey[key]
+}
+
+func (m *Matcher) admit(arrived *pendingHalf) (waiting int, outcome Outcome) {
+	waiting, found := m.PendingByKey[arrived.Key]
 	switch {
-	case m.isDuplicate(&arrived, waiting, found):
+	case m.isDuplicate(arrived, waiting, found):
 		m.Stats.RecordDuplicate()
-		return call.Call{}, OutcomeDuplicate
+		return waiting, OutcomeDuplicate
 	case !found:
-		m.wait(&arrived)
-		return call.Call{}, OutcomeWaiting
+		m.wait(arrived)
+		return waiting, OutcomeWaiting
 	}
-	return m.complete(waiting, &arrived, at), OutcomeMatched
+	return waiting, OutcomeMatched
 }
 
 func (m *Matcher) Expire(now time.Time) []call.Unanswered {
@@ -250,7 +267,11 @@ func (m *Matcher) remove(slot int) pendingHalf {
 	return half
 }
 
-func (m *Matcher) addTombstone(key ids.CallKey, scope tombstone.Scope, at time.Duration) {
+func (m *Matcher) addTombstone(
+	key ids.CallKey,
+	scope tombstone.Scope,
+	at time.Duration,
+) {
 	if m.Tombstones.Add(key, scope, at+m.Limits.TombstoneTTL) {
 		m.Stats.RecordTombstoneEviction()
 	}

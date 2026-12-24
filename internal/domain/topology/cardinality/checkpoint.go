@@ -10,6 +10,12 @@ import (
 
 func (r *Registry) WriteCheckpoint(w *checkpoint.Writer) {
 	w.Count(len(r.entries))
+	r.writeEntries(w)
+	r.writeFree(w)
+	r.writeOverLimit(w)
+}
+
+func (r *Registry) writeEntries(w *checkpoint.Writer) {
 	w.Count(len(r.index))
 	for id := range r.entries {
 		if live := &r.entries[id]; live.references > 0 {
@@ -19,10 +25,16 @@ func (r *Registry) WriteCheckpoint(w *checkpoint.Writer) {
 			w.Count(live.references)
 		}
 	}
+}
+
+func (r *Registry) writeFree(w *checkpoint.Writer) {
 	w.Count(len(r.free))
 	for _, id := range r.free {
 		w.Count(int(id))
 	}
+}
+
+func (r *Registry) writeOverLimit(w *checkpoint.Writer) {
 	owners := r.owners.overLimitList()
 	w.Count(len(owners))
 	for _, owner := range owners {

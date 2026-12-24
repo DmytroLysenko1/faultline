@@ -12,17 +12,25 @@ import (
 const latestUnix = uint64(math.MaxInt64 / time.Second)
 
 func (g *Graph) WriteCheckpoint(w *checkpoint.Writer) {
-	w.Uint(g.Stats.GraphOverflow)
-	w.Uint(g.Stats.UnansweredOverflow)
-	w.Uint(g.Stats.NodeOverflow)
+	g.Stats.write(w)
+	g.writeProgress(w)
+	g.writeNodes(w)
+	g.writeEdges(w)
+}
+
+func (s *Stats) write(w *checkpoint.Writer) {
+	w.Uint(s.GraphOverflow)
+	w.Uint(s.UnansweredOverflow)
+	w.Uint(s.NodeOverflow)
+}
+
+func (g *Graph) writeProgress(w *checkpoint.Writer) {
 	w.Bool(g.Dirty)
 	w.Time(g.ChangedAt)
 	g.Clock.WriteCheckpoint(w)
 	g.Observed.WriteCheckpoint(w)
 	w.Uint(g.View.Revision)
 	w.Time(g.View.GeneratedAt)
-	g.writeNodes(w)
-	g.writeEdges(w)
 }
 
 func (g *Graph) writeNodes(w *checkpoint.Writer) {
@@ -61,23 +69,31 @@ func Restore(limits Limits, r *checkpoint.Reader) (*Graph, error) {
 	if err != nil {
 		return nil, err
 	}
-	restored.Stats = Stats{
-		GraphOverflow:      r.Uint(),
-		UnansweredOverflow: r.Uint(),
-		NodeOverflow:       r.Uint(),
-	}
-	restored.Dirty = r.Bool()
-	restored.ChangedAt = r.Time()
-	restored.Clock = clock.Restore(r)
-	if r.Version() >= clock.FirstObservedVersion {
-		restored.Observed = clock.RestoreObserved(r, &restored.Clock)
-	}
-	restored.View.Revision = r.Uint()
-	restored.View.GeneratedAt = r.Time()
+	restored.Stats = readStats(r)
+	restored.readProgress(r)
 	byHandle := restored.readNodes(r)
 	restored.readEdges(r, byHandle)
 	restored.restoreView()
 	return restored, nil
+}
+
+func readStats(r *checkpoint.Reader) Stats {
+	return Stats{
+		GraphOverflow:      r.Uint(),
+		UnansweredOverflow: r.Uint(),
+		NodeOverflow:       r.Uint(),
+	}
+}
+
+func (g *Graph) readProgress(r *checkpoint.Reader) {
+	g.Dirty = r.Bool()
+	g.ChangedAt = r.Time()
+	g.Clock = clock.Restore(r)
+	if r.Version() >= clock.FirstObservedVersion {
+		g.Observed = clock.RestoreObserved(r, &g.Clock)
+	}
+	g.View.Revision = r.Uint()
+	g.View.GeneratedAt = r.Time()
 }
 
 func (g *Graph) readNodes(r *checkpoint.Reader) []*Node {
@@ -106,9 +122,8 @@ func (g *Graph) readEdges(r *checkpoint.Reader, byHandle []*Node) {
 }
 
 func (g *Graph) readEdge(r *checkpoint.Reader, byHandle []*Node) {
-	caller, callerFound := nodeAt(r, byHandle)
-	callee, calleeFound := nodeAt(r, byHandle)
-	if !callerFound || !calleeFound {
+	caller, callee, found := readEnds(r, byHandle)
+	if !found {
 		return
 	}
 	key := edgeKey{
@@ -119,17 +134,15 @@ func (g *Graph) readEdge(r *checkpoint.Reader, byHandle []*Node) {
 		r.Fail("an edge is repeated")
 		return
 	}
-	g.Edges[key] = &Edge{
-		Source:      caller.ID,
-		Target:      callee.ID,
-		Caller:      caller.Handle,
-		Callee:      callee.Handle,
-		Handle:      g.nextEdge,
-		Calls:       r.Uint(),
-		FailedCalls: r.Uint(),
-		CalledAt:    g.readMark(r),
-	}
-	g.nextEdge++
+	edge := g.connect(key, caller, callee)
+	edge.Calls, edge.FailedCalls = r.Uint(), r.Uint()
+	edge.CalledAt = g.readMark(r)
+}
+
+func readEnds(r *checkpoint.Reader, byHandle []*Node) (caller, callee *Node, found bool) {
+	caller, callerFound := nodeAt(r, byHandle)
+	callee, calleeFound := nodeAt(r, byHandle)
+	return caller, callee, callerFound && calleeFound
 }
 
 func (g *Graph) readMark(r *checkpoint.Reader) clock.Reading {

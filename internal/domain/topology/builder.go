@@ -105,13 +105,24 @@ func (l *Limits) trafficLimits() *traffic.Limits {
 
 func (b *Builder) Apply(received *batch.Batch) {
 	defer b.releaseChange()
+	b.advanceClocks(received)
+	b.gatherChange(received)
+	b.recordTraffic(received, new(b.Graph.Apply(&b.change)))
+}
+
+func (b *Builder) advanceClocks(received *batch.Batch) {
 	b.Graph.Begin(received.StampedAt, received.Heartbeat)
 	b.Matcher.Begin(received.StampedAt, received.WrittenAt)
+}
+
+func (b *Builder) gatherChange(received *batch.Batch) {
 	b.resetChange(received.StampedAt)
 	for i := range received.Spans {
 		b.observe(i, &received.Spans[i], received.StampedAt)
 	}
-	applied := b.Graph.Apply(&b.change)
+}
+
+func (b *Builder) recordTraffic(received *batch.Batch, applied *graph.Applied) {
 	b.Traffic.Begin(received)
 	for i, edge := range applied.CallEdges {
 		b.Traffic.RecordCall(edge, applied.CallCallees[i], &b.change.Calls[i])
@@ -163,8 +174,6 @@ func (b *Builder) Fire() {
 }
 
 func (b *Builder) StructureChanged() bool {
-	return len(b.Graph.Nodes) !=
-		b.published.nodes ||
-		len(b.Graph.Edges) !=
-			b.published.edges
+	return len(b.Graph.Nodes) != b.published.nodes ||
+		len(b.Graph.Edges) != b.published.edges
 }

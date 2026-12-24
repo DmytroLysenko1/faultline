@@ -212,15 +212,7 @@ func New(limits *Limits, sink FinalSink) (*Traffic, error) {
 	if err := limits.admit(); err != nil {
 		return nil, err
 	}
-	built := &Traffic{
-		limits: *limits,
-		sink:   sink,
-		book:   newSubjectBook(limits.MaxNodes, limits.MaxEdges),
-		views:  newViews(limits.MaxNodes, limits.MaxEdges),
-	}
-	if sink == nil {
-		built.sink = discard{}
-	}
+	built := unfilled(limits, sink)
 	if err := built.buildState(); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidLimits, err)
 	}
@@ -228,6 +220,18 @@ func New(limits *Limits, sink FinalSink) (*Traffic, error) {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidLimits, err)
 	}
 	return built, nil
+}
+
+func unfilled(limits *Limits, sink FinalSink) *Traffic {
+	if sink == nil {
+		sink = discard{}
+	}
+	return &Traffic{
+		limits: *limits,
+		sink:   sink,
+		book:   newSubjectBook(limits.MaxNodes, limits.MaxEdges),
+		views:  newViews(limits.MaxNodes, limits.MaxEdges),
+	}
 }
 
 func (t *Traffic) buildState() error {

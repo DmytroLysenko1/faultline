@@ -31,23 +31,40 @@ type published struct {
 }
 
 func (b *Builder) Snapshot() *Snapshot {
+	view, summaries := b.publish()
+	taken := &Snapshot{
+		Revision:    b.published.revision,
+		GeneratedAt: b.published.generatedAt,
+		LastDataAt:  b.Graph.Observed.LastDataAt,
+	}
+	taken.setViews(b.Graph, &view, &summaries)
+	taken.setWindows(&summaries)
+	taken.setStats(b)
+	return taken
+}
+
+func (b *Builder) publish() (graph.View, traffic.View) {
 	graphChanged, summariesChanged := b.Graph.Dirty, b.Traffic.Changed()
 	view, summaries := b.Graph.CurrentView(), b.Traffic.View()
 	b.advance(&view, graphChanged, summariesChanged)
-	evidence, now := b.Graph.Evidence, b.Graph.Observed.Moment()
-	return &Snapshot{
-		Revision:       b.published.revision,
-		GeneratedAt:    b.published.generatedAt,
-		Nodes:          nodeViews(view.Nodes, evidence, now, summaries.Nodes),
-		Edges:          edgeViews(view.Edges, evidence, now, summaries.Edges),
-		WindowSize:     summaries.WindowSize,
-		Watermark:      summaries.Watermark.Time,
-		WatermarkKnown: summaries.Watermark.Known,
-		LastDataAt:     b.Graph.Observed.LastDataAt,
-		PairingStats:   b.Matcher.Stats,
-		GraphStats:     b.Graph.Stats,
-		TrafficStats:   b.Traffic.Stats(),
-	}
+	return view, summaries
+}
+
+func (s *Snapshot) setViews(services *graph.Graph, view *graph.View, summaries *traffic.View) {
+	now := services.Observed.Moment()
+	s.Nodes = nodeViews(view.Nodes, services.Evidence, now, summaries.Nodes)
+	s.Edges = edgeViews(view.Edges, services.Evidence, now, summaries.Edges)
+}
+
+func (s *Snapshot) setWindows(summaries *traffic.View) {
+	s.WindowSize = summaries.WindowSize
+	s.Watermark, s.WatermarkKnown = summaries.Watermark.Time, summaries.Watermark.Known
+}
+
+func (s *Snapshot) setStats(b *Builder) {
+	s.PairingStats = b.Matcher.Stats
+	s.GraphStats = b.Graph.Stats
+	s.TrafficStats = b.Traffic.Stats()
 }
 
 func (b *Builder) advance(view *graph.View, graphChanged, summariesChanged bool) {

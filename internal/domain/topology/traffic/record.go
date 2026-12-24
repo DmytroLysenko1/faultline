@@ -50,12 +50,7 @@ func (t *Traffic) RecordCall(edge handle.Edge, callee handle.Node, observed *cal
 	if edge == handle.None {
 		return
 	}
-	t.book.noteEdge(edge, edgeEnds{
-		Caller:     observed.Caller,
-		Callee:     observed.Callee,
-		CalleeNode: callee,
-	})
-	t.book.noteNode(callee, observed.Callee)
+	t.noteCall(edge, callee, observed)
 	t.record(&event{
 		subject: subjectKey{
 			Subject: int32(edge),
@@ -66,6 +61,15 @@ func (t *Traffic) RecordCall(edge handle.Edge, callee handle.Node, observed *cal
 		operation: observed.Operation,
 		failed:    observed.Failed,
 	})
+}
+
+func (t *Traffic) noteCall(edge handle.Edge, callee handle.Node, observed *call.Call) {
+	t.book.noteEdge(edge, edgeEnds{
+		Caller:     observed.Caller,
+		Callee:     observed.Callee,
+		CalleeNode: callee,
+	})
+	t.book.noteNode(callee, observed.Callee)
 }
 
 func (t *Traffic) RecordServed(node handle.Node, observed *span.Span) {

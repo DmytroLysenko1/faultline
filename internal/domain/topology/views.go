@@ -26,7 +26,12 @@ type EdgeView struct {
 	Final       red.WindowStats
 }
 
-func nodeViews(nodes []graph.Node, evidence []graph.Evidence, now clock.Moment, summaries []traffic.SubjectRED) []NodeView {
+func nodeViews(
+	nodes []graph.Node,
+	evidence []graph.Evidence,
+	now clock.Moment,
+	summaries []traffic.SubjectRED,
+) []NodeView {
 	views := make([]NodeView, len(nodes))
 	for i := range nodes {
 		summary := summaryOf(summaries, int(nodes[i].Handle))
@@ -40,7 +45,12 @@ func nodeViews(nodes []graph.Node, evidence []graph.Evidence, now clock.Moment, 
 	return views
 }
 
-func edgeViews(edges []graph.Edge, evidence []graph.Evidence, now clock.Moment, summaries []traffic.SubjectRED) []EdgeView {
+func edgeViews(
+	edges []graph.Edge,
+	evidence []graph.Evidence,
+	now clock.Moment,
+	summaries []traffic.SubjectRED,
+) []EdgeView {
 	views := make([]EdgeView, len(edges))
 	for i := range edges {
 		edge := &edges[i]

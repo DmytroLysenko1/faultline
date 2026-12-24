@@ -100,15 +100,22 @@ func (g *Graph) Begin(stampedAt time.Time, heartbeat bool) {
 
 func (g *Graph) Apply(change *Change) Applied {
 	g.resetApplied()
-	changed := g.addNodes(change.Services)
-	changed = g.addCalls(change.Calls) || changed
-	changed = g.addServed(change.Served) || changed
-	changed = g.addUnanswered(change.Unanswered) || changed
-	if changed {
-		g.Dirty = true
-		g.ChangedAt = g.Clock.Now()
+	if g.add(change) {
+		g.markChanged()
 	}
 	return g.applied
+}
+
+func (g *Graph) add(change *Change) (changed bool) {
+	changed = g.addNodes(change.Services)
+	changed = g.addCalls(change.Calls) || changed
+	changed = g.addServed(change.Served) || changed
+	return g.addUnanswered(change.Unanswered) || changed
+}
+
+func (g *Graph) markChanged() {
+	g.Dirty = true
+	g.ChangedAt = g.Clock.Now()
 }
 
 func (g *Graph) resetApplied() {
@@ -198,11 +205,20 @@ func (g *Graph) edgeFor(matched *call.Call) *Edge {
 	if edge, exists := g.Edges[key]; exists {
 		return edge
 	}
-	caller, callerExists := g.Nodes[matched.Caller]
-	callee, calleeExists := g.Nodes[matched.Callee]
-	if !callerExists || !calleeExists || len(g.Edges) >= g.Limits.MaxEdges {
+	caller, callee, known := g.endsOf(key)
+	if !known || len(g.Edges) >= g.Limits.MaxEdges {
 		return nil
 	}
+	return g.connect(key, caller, callee)
+}
+
+func (g *Graph) endsOf(key edgeKey) (caller, callee *Node, known bool) {
+	caller, callerExists := g.Nodes[key.Caller]
+	callee, calleeExists := g.Nodes[key.Callee]
+	return caller, callee, callerExists && calleeExists
+}
+
+func (g *Graph) connect(key edgeKey, caller, callee *Node) *Edge {
 	edge := &Edge{
 		Source: caller.ID,
 		Target: callee.ID,

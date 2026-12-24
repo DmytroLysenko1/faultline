@@ -8,7 +8,6 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology/handle"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/matcher"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
@@ -65,9 +64,6 @@ func RestoreBuilder(limits *Limits, in io.Reader, options ...Option) (*Builder, 
 	if err := restored.restore(r); err != nil {
 		return nil, err
 	}
-	if err := r.Finish(); err != nil {
-		return nil, err
-	}
 	return restored, nil
 }
 
@@ -90,46 +86,96 @@ func readable(version uint32) bool {
 }
 
 func (b *Builder) restore(r *checkpoint.Reader) error {
-	var err error
-	r.Begin(sectionBuilder)
+	for _, saved := range []savedSection{
+		{
+			tag:  sectionBuilder,
+			read: b.restorePublished,
+		},
+		{
+			tag:  sectionMatcher,
+			read: b.restoreMatcher,
+		},
+		{
+			tag:  sectionGraph,
+			read: b.restoreGraph,
+		},
+		{
+			tag:  sectionTraffic,
+			read: b.restoreTraffic,
+		},
+	} {
+		if err := saved.restore(r); err != nil {
+			return err
+		}
+	}
+	return r.Finish()
+}
+
+type savedSection struct {
+	tag  checkpoint.Tag
+	read func(r *checkpoint.Reader) error
+}
+
+func (s savedSection) restore(r *checkpoint.Reader) error {
+	r.Begin(s.tag)
+	if err := s.read(r); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidLimits, err)
+	}
+	r.End()
+	return nil
+}
+
+func (b *Builder) restorePublished(r *checkpoint.Reader) error {
 	b.published = readPublished(r)
-	r.End()
-	r.Begin(sectionMatcher)
-	if b.Matcher, err = matcher.Restore(b.limits.matcherLimits(), r); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidLimits, err)
+	return nil
+}
+
+func (b *Builder) restoreMatcher(r *checkpoint.Reader) error {
+	pairing, err := matcher.Restore(b.limits.matcherLimits(), r)
+	b.Matcher = pairing
+	return err
+}
+
+func (b *Builder) restoreGraph(r *checkpoint.Reader) error {
+	services, err := graph.Restore(b.limits.graphLimits(), r)
+	if err != nil {
+		return err
 	}
-	r.End()
-	r.Begin(sectionGraph)
-	if b.Graph, err = graph.Restore(b.limits.graphLimits(), r); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidLimits, err)
-	}
-	b.Matcher.Lost = b.Graph.Lose
-	r.End()
-	r.Begin(sectionTraffic)
-	if b.Traffic, err = traffic.Restore(b.limits.trafficLimits(), b.sink, subjectsOf(b.Graph), r); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidLimits, err)
-	}
-	r.End()
-	return r.Err()
+	b.Graph = services
+	b.Matcher.Lost = services.Lose
+	return nil
+}
+
+func (b *Builder) restoreTraffic(r *checkpoint.Reader) error {
+	restored, err := traffic.Restore(b.limits.trafficLimits(), b.sink, subjectsOf(b.Graph), r)
+	b.Traffic = restored
+	return err
 }
 
 func subjectsOf(services *graph.Graph) *traffic.Subjects {
-	known := &traffic.Subjects{
-		Nodes: make([]resource.ServiceRef, len(services.Nodes)),
-		Edges: make([]traffic.EdgeSubject, len(services.Edges)),
+	return &traffic.Subjects{
+		Nodes: servicesByHandle(services),
+		Edges: endsByHandle(services),
 	}
-	handles := make(map[string]handle.Node, len(services.Nodes))
+}
+
+func servicesByHandle(services *graph.Graph) []resource.ServiceRef {
+	nodes := make([]resource.ServiceRef, len(services.Nodes))
 	for _, node := range services.Nodes {
-		known.Nodes[node.Handle] = node.Service
-		handles[node.ID] = node.Handle
+		nodes[node.Handle] = node.Service
 	}
+	return nodes
+}
+
+func endsByHandle(services *graph.Graph) []traffic.EdgeSubject {
+	edges := make([]traffic.EdgeSubject, len(services.Edges))
 	for _, edge := range services.Edges {
-		known.Edges[edge.Handle] = traffic.EdgeSubject{
-			Caller: handles[edge.Source],
-			Callee: handles[edge.Target],
+		edges[edge.Handle] = traffic.EdgeSubject{
+			Caller: edge.Caller,
+			Callee: edge.Callee,
 		}
 	}
-	return known
+	return edges
 }
 
 func (l *Limits) Hash() uint64 {
