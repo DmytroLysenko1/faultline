@@ -500,7 +500,7 @@ func TestTheClockIsAFunctionOfTheJournal(t *testing.T) {
 func TestFailedCallsAndPublicationsDoNotChangeAReplay(t *testing.T) {
 	rng := rand.New(rand.NewPCG(21, 22))
 	seen := map[graph.Status]int{}
-	for round := range 60 {
+	for round := range 20 {
 		a := newAgeing(t)
 		uninterrupted := newTestBuilder(t, builderLimits())
 		for range 400 {

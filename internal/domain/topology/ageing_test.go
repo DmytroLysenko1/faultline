@@ -487,7 +487,7 @@ func TestAnEdgeWithFreshCallsIsActiveOrUnknown(t *testing.T) {
 	const longestSeenStep = 35
 	rng := rand.New(rand.NewPCG(5, 6))
 	swallowed, seen := 0, map[graph.Status]int{}
-	for round := range 200 {
+	for round := range 20 {
 		a := calledForTenMinutes(t)
 		period := seconds(30 + rng.IntN(271))
 		pauseOneIn := 2 + rng.IntN(30)

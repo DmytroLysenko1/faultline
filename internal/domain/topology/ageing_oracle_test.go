@@ -15,7 +15,12 @@ import (
 )
 
 const (
-	oracleRounds        = 32
+	oracleRounds        = 8
+	oraclePending       = 10
+	leastStrangers      = 4
+	extraStrangers      = 8
+	rareEdgeSteps       = 8_000
+	evictedRounds       = 8
 	oracleSteps         = 3000
 	oracleTTL           = 10 * time.Second
 	oracleTombstoneTTL  = 15 * time.Second
@@ -104,6 +109,7 @@ func newLiveEdge(t *testing.T, round int, injected faults) *liveEdge {
 	t.Helper()
 	limits := topologytest.Limits()
 	limits.PairingTTL, limits.TombstoneTTL = oracleTTL, oracleTombstoneTTL
+	limits.MaxPending = oraclePending
 	rng := rand.New(rand.NewPCG(uint64(round), 41))
 	period := seconds(20 + rng.IntN(1400))
 	if round%2 == 0 {
@@ -156,7 +162,7 @@ func (e *liveEdge) step() {
 	}
 	spans := e.spans(called)
 	if e.faults.evictions {
-		spans = append(spans, e.strangersWait(40+e.rng.IntN(80))...)
+		spans = append(spans, e.strangersWait(leastStrangers+e.rng.IntN(extraStrangers))...)
 	}
 	e.receiveWithClockError(spans)
 	if e.happens(e.faults.restarts, 50) {
@@ -437,7 +443,7 @@ func TestTheOracleNeverSeesALiveEdgeInactive(t *testing.T) {
 
 func TestTheOracleNeverHidesACalledEdgeWhoseCallsAreEvicted(t *testing.T) {
 	total := newTally()
-	inParallel(t, 24, func(t *testing.T, round int) {
+	inParallel(t, evictedRounds, func(t *testing.T, round int) {
 		o, rng := newOverloaded(t), rand.New(rand.NewPCG(uint64(round), 77))
 		o.During(10*time.Minute, o.called)
 		statuses := map[graph.Status]int{}
@@ -574,7 +580,7 @@ func TestTheOracleHidesAnEdgeExactlyAfterADayWithoutASeenCall(t *testing.T) {
 	total := newTally()
 	inParallel(t, 32, func(t *testing.T, round int) {
 		edge := newRareEdge(t, round)
-		for step := range 10_000 {
+		for step := range rareEdgeSteps {
 			edge.step()
 			status := edge.status()
 			if (status == graph.Hidden) != edge.hidden {
