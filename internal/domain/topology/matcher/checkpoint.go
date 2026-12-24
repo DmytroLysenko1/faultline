@@ -8,6 +8,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/eventtime"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/call"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/role"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/tombstone"
@@ -35,8 +36,8 @@ func (m *Matcher) writeQueue(w *checkpoint.Writer) {
 	}
 }
 
-func Restore(limits Limits, r *checkpoint.Reader) (*Matcher, error) {
-	restored, err := New(limits)
+func Restore(limits Limits, lost func(call.Lost), r *checkpoint.Reader) (*Matcher, error) {
+	restored, err := New(limits, lost)
 	if err != nil {
 		return nil, err
 	}

@@ -19,3 +19,7 @@ func (l Lost) CallerUnknown() bool {
 func (l Lost) FailedCall() bool {
 	return l.Failed && !l.CallerUnknown()
 }
+
+func (l Lost) Unanswered() bool {
+	return !l.CallerUnknown() && !l.Evicted
+}

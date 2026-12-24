@@ -12,6 +12,7 @@ import (
 type verdict struct {
 	CallerUnknown bool
 	FailedCall    bool
+	Unanswered    bool
 }
 
 func TestWhatALostHalfTells(t *testing.T) {
@@ -28,6 +29,7 @@ func TestWhatALostHalfTells(t *testing.T) {
 			},
 			Want: verdict{
 				FailedCall: true,
+				Unanswered: true,
 			},
 		},
 		{
@@ -35,7 +37,20 @@ func TestWhatALostHalfTells(t *testing.T) {
 			Lost: call.Lost{
 				Side: role.Caller,
 			},
-			Want: verdict{},
+			Want: verdict{
+				Unanswered: true,
+			},
+		},
+		{
+			Name: "an evicted caller may have been answered",
+			Lost: call.Lost{
+				Side:    role.Caller,
+				Failed:  true,
+				Evicted: true,
+			},
+			Want: verdict{
+				FailedCall: true,
+			},
 		},
 		{
 			Name: "a callee that succeeded",
@@ -62,6 +77,7 @@ func TestWhatALostHalfTells(t *testing.T) {
 			got := verdict{
 				CallerUnknown: tt.Lost.CallerUnknown(),
 				FailedCall:    tt.Lost.FailedCall(),
+				Unanswered:    tt.Lost.Unanswered(),
 			}
 			if diff := cmp.Diff(tt.Want, got); diff != "" {
 				t.Errorf("verdict mismatch (-want +got):\n%s", diff)

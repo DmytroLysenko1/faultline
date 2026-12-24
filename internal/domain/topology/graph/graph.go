@@ -36,10 +36,16 @@ type View struct {
 }
 
 type Change struct {
-	Services   []resource.ServiceRef
-	Calls      []call.Call
-	Unanswered []call.Unanswered
-	Served     []resource.ServiceRef
+	Services []resource.ServiceRef
+	Calls    []call.Call
+	Served   []resource.ServiceRef
+}
+
+func (c *Change) Reset() {
+	clear(c.Services)
+	clear(c.Calls)
+	clear(c.Served)
+	c.Services, c.Calls, c.Served = c.Services[:0], c.Calls[:0], c.Served[:0]
 }
 
 type Applied struct {
@@ -106,8 +112,7 @@ func (g *Graph) Apply(change *Change) Applied {
 func (g *Graph) add(change *Change) (changed bool) {
 	changed = g.addNodes(change.Services)
 	changed = g.addCalls(change.Calls) || changed
-	changed = g.addServed(change.Served) || changed
-	return g.addUnanswered(change.Unanswered) || changed
+	return g.addServed(change.Served) || changed
 }
 
 func (g *Graph) markChanged() {
@@ -238,20 +243,6 @@ func (g *Graph) connect(key edgeKey, caller, callee *Node) *Edge {
 	g.nextEdge++
 	g.Edges[key] = edge
 	return edge
-}
-
-func (g *Graph) addUnanswered(unanswered []call.Unanswered) (changed bool) {
-	for _, expired := range unanswered {
-		node, exists := g.Nodes[expired.Service]
-		if !exists {
-			g.Stats.UnansweredOverflow++
-			continue
-		}
-		node.RecordUnanswered(expired)
-		g.Evidence[node.Handle].lost(expired.Lost(), g.Observed.Reading())
-		changed = true
-	}
-	return changed
 }
 
 func sortedCopies[K comparable, V any](items map[K]*V, compare func(a, b *V) int) []V {

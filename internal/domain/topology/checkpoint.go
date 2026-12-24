@@ -125,19 +125,15 @@ func (b *Builder) restorePublished(r *checkpoint.Reader) error {
 }
 
 func (b *Builder) restoreMatcher(r *checkpoint.Reader) error {
-	pairing, err := matcher.Restore(b.limits.matcherLimits(), r)
+	pairing, err := matcher.Restore(b.limits.matcherLimits(), b.lose, r)
 	b.Matcher = pairing
 	return err
 }
 
 func (b *Builder) restoreGraph(r *checkpoint.Reader) error {
 	services, err := graph.Restore(b.limits.graphLimits(), r)
-	if err != nil {
-		return err
-	}
 	b.Graph = services
-	b.Matcher.Lost = services.Lose
-	return nil
+	return err
 }
 
 func (b *Builder) restoreTraffic(r *checkpoint.Reader) error {

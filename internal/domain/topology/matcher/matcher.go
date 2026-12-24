@@ -128,10 +128,10 @@ type Matcher struct {
 	Stats        Stats
 	Clock        clock.Monotonic
 	WrittenAt    time.Time
-	Lost         func(call.Lost)
+	lost         func(call.Lost)
 }
 
-func New(limits Limits) (*Matcher, error) {
+func New(limits Limits, lost func(call.Lost)) (*Matcher, error) {
 	if err := limits.Validate(); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidLimits, err)
 	}
@@ -144,6 +144,7 @@ func New(limits Limits) (*Matcher, error) {
 		PendingByKey: make(map[ids.CallKey]int),
 		Pending:      newPendingQueue(limits.MaxPending),
 		Tombstones:   tombstones,
+		lost:         lost,
 	}, nil
 }
 
@@ -151,34 +152,36 @@ func (m *Matcher) Begin(stampedAt, writtenAt time.Time) {
 	waited := writtenAt.Sub(m.WrittenAt)
 	m.WrittenAt = writtenAt
 	m.Clock.AdvanceAtMost(max(waited, m.Limits.TTL/disputedStepsPerTTL), stampedAt)
+	m.expire()
 }
 
-func (m *Matcher) Match(observed *span.Span, now time.Time) (call.Call, Outcome) {
+func (m *Matcher) expire() {
+	m.Tombstones.Expire(m.Clock.Elapsed)
+	for half, expired := m.popExpired(); expired; half, expired = m.popExpired() {
+		m.settleExpired(&half)
+	}
+}
+
+func (m *Matcher) Match(observed *span.Span) (call.Call, Outcome) {
 	key, side := role.Of(observed)
 	if !m.Stats.Observe(side) {
 		return call.Call{}, unpaired(side)
 	}
-	at := m.Clock.Advance(now)
-	arrived := m.halfOf(observed, key, side, at)
+	arrived := m.halfOf(observed, key, side)
 	waiting, outcome := m.admit(arrived)
 	if outcome != OutcomeMatched {
 		return call.Call{}, outcome
 	}
-	return m.complete(waiting, arrived, at), outcome
+	return m.complete(waiting, arrived), outcome
 }
 
-func (m *Matcher) halfOf(
-	observed *span.Span,
-	key ids.CallKey,
-	side role.Role,
-	at time.Duration,
-) *pendingHalf {
+func (m *Matcher) halfOf(observed *span.Span, key ids.CallKey, side role.Role) *pendingHalf {
 	return &pendingHalf{
 		Key:       key,
 		Side:      side,
 		Service:   observed.Service,
 		Failed:    observed.Failed,
-		Deadline:  at + m.Limits.TTL,
+		Deadline:  m.Clock.Elapsed + m.Limits.TTL,
 		Interval:  observed.Interval,
 		Operation: observed.Operation,
 	}
@@ -197,21 +200,6 @@ func (m *Matcher) admit(arrived *pendingHalf) (waiting int, outcome Outcome) {
 	return waiting, OutcomeMatched
 }
 
-func (m *Matcher) Expire(now time.Time) []call.Unanswered {
-	at := m.Clock.Advance(now)
-	m.Tombstones.Expire(at)
-	var callers []call.Unanswered
-	for {
-		half, expired := m.popExpired(at)
-		if !expired {
-			return callers
-		}
-		if caller, unanswered := m.settleExpired(&half, at); unanswered {
-			callers = append(callers, caller)
-		}
-	}
-}
-
 func (m *Matcher) isDuplicate(arrived *pendingHalf, waiting int, found bool) bool {
 	if m.Tombstones.Suppresses(arrived.Key, arrived.Side) {
 		return true
@@ -219,16 +207,16 @@ func (m *Matcher) isDuplicate(arrived *pendingHalf, waiting int, found bool) boo
 	return found && m.Pending.At(waiting).sameSideAs(arrived)
 }
 
-func (m *Matcher) complete(waiting int, arrived *pendingHalf, at time.Duration) call.Call {
+func (m *Matcher) complete(waiting int, arrived *pendingHalf) call.Call {
 	other := m.remove(waiting)
 	m.Stats.RecordMatch()
-	m.addTombstone(arrived.Key, tombstone.BothSides, at)
+	m.addTombstone(arrived.Key, tombstone.BothSides)
 	return other.callWith(arrived)
 }
 
-func (m *Matcher) popExpired(at time.Duration) (pendingHalf, bool) {
+func (m *Matcher) popExpired() (pendingHalf, bool) {
 	front, found := m.Pending.Front()
-	if !found || m.Pending.At(front).Deadline > at {
+	if !found || !m.Pending.At(front).expiredBy(m.Clock.Elapsed) {
 		return pendingHalf{}, false
 	}
 	half := m.remove(front)
@@ -236,14 +224,11 @@ func (m *Matcher) popExpired(at time.Duration) (pendingHalf, bool) {
 	return half, true
 }
 
-func (m *Matcher) settleExpired(half *pendingHalf, at time.Duration) (call.Unanswered, bool) {
-	unanswered, isCaller := half.unanswered()
-	if isCaller {
-		m.addTombstone(half.Key, tombstone.CallerOnly, at)
-		return unanswered, true
+func (m *Matcher) settleExpired(half *pendingHalf) {
+	if half.Side == role.Caller {
+		m.addTombstone(half.Key, tombstone.CallerOnly)
 	}
-	m.report(half.lost(false))
-	return unanswered, isCaller
+	m.lost(half.asLost(false))
 }
 
 func (m *Matcher) wait(half *pendingHalf) {
@@ -258,7 +243,7 @@ func (m *Matcher) evictOldest() {
 	oldest, _ := m.Pending.Front()
 	half := m.remove(oldest)
 	m.Stats.RecordEviction(half.Side)
-	m.report(half.lost(true))
+	m.lost(half.asLost(true))
 }
 
 func (m *Matcher) remove(slot int) pendingHalf {
@@ -267,14 +252,14 @@ func (m *Matcher) remove(slot int) pendingHalf {
 	return half
 }
 
-func (m *Matcher) addTombstone(
-	key ids.CallKey,
-	scope tombstone.Scope,
-	at time.Duration,
-) {
-	if m.Tombstones.Add(key, scope, at+m.Limits.TombstoneTTL) {
+func (m *Matcher) addTombstone(key ids.CallKey, scope tombstone.Scope) {
+	if m.Tombstones.Add(key, scope, m.Clock.Elapsed+m.Limits.TombstoneTTL) {
 		m.Stats.RecordTombstoneEviction()
 	}
+}
+
+func (h *pendingHalf) expiredBy(elapsed time.Duration) bool {
+	return h.Deadline <= elapsed
 }
 
 func (h *pendingHalf) sameSideAs(other *pendingHalf) bool {
@@ -289,28 +274,12 @@ func (h *pendingHalf) callWith(other *pendingHalf) call.Call {
 	return call.Between(new(caller.party()), new(callee.party()))
 }
 
-func (h *pendingHalf) unanswered() (call.Unanswered, bool) {
-	if h.Side != role.Caller {
-		return call.Unanswered{}, false
-	}
-	return call.Unanswered{
-		Service: h.Service,
-		Failed:  h.Failed,
-	}, true
-}
-
-func (h *pendingHalf) lost(evicted bool) call.Lost {
+func (h *pendingHalf) asLost(evicted bool) call.Lost {
 	return call.Lost{
 		Service: h.Service,
 		Side:    h.Side,
 		Failed:  h.Failed,
 		Evicted: evicted,
-	}
-}
-
-func (m *Matcher) report(half call.Lost) {
-	if m.Lost != nil {
-		m.Lost(half)
 	}
 }
 

@@ -23,25 +23,26 @@ const (
 )
 
 type pairingLog struct {
-	Calls      []call.Call
-	Outcomes   []matcher.Outcome
-	Unanswered [][]call.Unanswered
-	Stats      matcher.Stats
+	Calls    []call.Call
+	Outcomes []matcher.Outcome
+	Lost     []call.Lost
+	Stats    matcher.Stats
 }
 
-func feed(pairing *matcher.Matcher, steps []topologytest.Step) pairingLog {
-	var log pairingLog
+func (l *pairingLog) lose(half call.Lost) {
+	l.Lost = append(l.Lost, half)
+}
+
+func (l *pairingLog) feed(pairing *matcher.Matcher, steps []topologytest.Step) {
 	for _, step := range steps {
-		now := telemetrytest.Epoch().Add(step.At)
-		log.Unanswered = append(log.Unanswered, pairing.Expire(now))
+		beginAt(pairing, step.At)
 		for i := range step.Spans {
-			matched, outcome := pairing.Match(&step.Spans[i], now)
-			log.Calls = append(log.Calls, matched)
-			log.Outcomes = append(log.Outcomes, outcome)
+			matched, outcome := pairing.Match(&step.Spans[i])
+			l.Calls = append(l.Calls, matched)
+			l.Outcomes = append(l.Outcomes, outcome)
 		}
 	}
-	log.Stats = pairing.Stats
-	return log
+	l.Stats = pairing.Stats
 }
 
 func matcherCheckpoint(t *testing.T, pairing *matcher.Matcher) []byte {
@@ -57,10 +58,10 @@ func matcherCheckpoint(t *testing.T, pairing *matcher.Matcher) []byte {
 	return out.Bytes()
 }
 
-func restoreMatcher(limits matcher.Limits, data []byte) (*matcher.Matcher, error) {
+func restoreMatcher(limits matcher.Limits, lost func(call.Lost), data []byte) (*matcher.Matcher, error) {
 	r := checkpoint.NewReader(bytes.NewReader(data))
 	r.Begin(matcherSection)
-	restored, err := matcher.Restore(limits, r)
+	restored, err := matcher.Restore(limits, lost, r)
 	if err != nil {
 		return nil, err
 	}
@@ -74,13 +75,11 @@ func TestARestoredMatcherPairsLikeTheOriginal(t *testing.T) {
 		limits := topologytest.RandomLimits(rng)
 		steps := topologytest.RandomSteps(t, rng)
 		split := rng.IntN(len(steps) + 1)
-		original, err := matcher.New(limits)
-		if err != nil {
-			t.Fatalf("scenario %d: New: %v", scenario, err)
-		}
-		feed(original, steps[:split])
+		var want, got pairingLog
+		original := matcherOf(t, limits, want.lose)
+		want.feed(original, steps[:split])
 		data := matcherCheckpoint(t, original)
-		restored, err := restoreMatcher(limits, data)
+		restored, err := restoreMatcher(limits, got.lose, data)
 		if err != nil {
 			t.Fatalf("scenario %d: restore: %v", scenario, err)
 		}
@@ -88,7 +87,9 @@ func TestARestoredMatcherPairsLikeTheOriginal(t *testing.T) {
 			t.Fatalf("scenario %d: a restored matcher writes other bytes", scenario)
 		}
 
-		want, got := feed(original, steps[split:]), feed(restored, steps[split:])
+		want = pairingLog{}
+		want.feed(original, steps[split:])
+		got.feed(restored, steps[split:])
 
 		if diff := cmp.Diff(want, got); diff != "" {
 			t.Fatalf("scenario %d, restored after step %d (-original +restored):\n%s", scenario, split, diff)
@@ -98,18 +99,15 @@ func TestARestoredMatcherPairsLikeTheOriginal(t *testing.T) {
 
 func TestAMatcherCheckpointNeedsRoomForItsHalves(t *testing.T) {
 	limits := matcher.Limits{TTL: 10, MaxPending: 4, TombstoneTTL: 10, MaxTombstones: 4}
-	original, err := matcher.New(limits)
-	if err != nil {
-		t.Fatal(err)
-	}
+	original := matcherOf(t, limits, ignoreLost)
 	for trace := range byte(4) {
 		span := telemetrytest.Client(t, trace+1, 1, "frontend", nil)
-		original.Match(&span, telemetrytest.Epoch())
+		original.Match(&span)
 	}
 	smaller := limits
 	smaller.MaxPending--
 
-	_, err = restoreMatcher(smaller, matcherCheckpoint(t, original))
+	_, err := restoreMatcher(smaller, ignoreLost, matcherCheckpoint(t, original))
 
 	if !errors.Is(err, checkpoint.ErrCorrupt) {
 		t.Errorf("err = %v, want four halves refused by a queue of three", err)

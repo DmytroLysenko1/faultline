@@ -59,7 +59,20 @@ func (g *Graph) Hear(service resource.ServiceRef) (known bool) {
 }
 
 func (g *Graph) Lose(half call.Lost) {
-	if node, exists := g.Nodes[half.Service]; exists {
+	node, known := g.Nodes[half.Service]
+	if known {
 		g.Evidence[node.Handle].lost(half, g.Observed.Reading())
 	}
+	if half.Unanswered() {
+		g.countUnanswered(node, half)
+	}
+}
+
+func (g *Graph) countUnanswered(node *Node, half call.Lost) {
+	if node == nil {
+		g.Stats.UnansweredOverflow++
+		return
+	}
+	node.RecordUnanswered(half)
+	g.markChanged()
 }
