@@ -20,10 +20,10 @@ const (
 type Protocol uint8
 
 const (
-	ProtocolUnspecified Protocol = iota
-	ProtocolHTTP
-	ProtocolGRPC
-	ProtocolRPC
+	ProtocolUnspecified Protocol = 0
+	ProtocolHTTP        Protocol = 1
+	ProtocolGRPC        Protocol = 2
+	ProtocolRPC         Protocol = 3
 )
 
 type Operation struct {

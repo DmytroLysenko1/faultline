@@ -338,3 +338,15 @@ func TestAnExhaustedSketchBudgetShowsFewerSamplesThanRequests(t *testing.T) {
 		t.Errorf("summary without arena room (-want +got):\n%s", diff)
 	}
 }
+
+func TestTheStoredNumbersOfThePanes(t *testing.T) {
+	want := []red.PaneKind{1, 2, 3}
+	got := []red.PaneKind{
+		red.PaneEarly,
+		red.PaneOnTime,
+		red.PaneLate,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("numbers in a checkpoint (-want +got):\n%s", diff)
+	}
+}

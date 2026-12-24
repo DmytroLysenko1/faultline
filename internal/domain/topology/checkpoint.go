@@ -25,11 +25,11 @@ var (
 )
 
 const (
-	sectionLimits checkpoint.Tag = iota + 1
-	sectionBuilder
-	sectionMatcher
-	sectionGraph
-	sectionTraffic
+	sectionLimits  checkpoint.Tag = 1
+	sectionBuilder checkpoint.Tag = 2
+	sectionMatcher checkpoint.Tag = 3
+	sectionGraph   checkpoint.Tag = 4
+	sectionTraffic checkpoint.Tag = 5
 
 	maxLimit = 1 << 30
 )

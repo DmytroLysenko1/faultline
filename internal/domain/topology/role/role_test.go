@@ -214,3 +214,17 @@ func TestRoleParticipation(t *testing.T) {
 		})
 	}
 }
+
+func TestTheStoredNumbersOfTheRoles(t *testing.T) {
+	want := []role.Role{0, 1, 2, 3, 4}
+	got := []role.Role{
+		role.Ignored,
+		role.Unpairable,
+		role.Caller,
+		role.Callee,
+		role.Entry,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("numbers in a checkpoint (-want +got):\n%s", diff)
+	}
+}

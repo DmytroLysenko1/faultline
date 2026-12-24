@@ -9,11 +9,11 @@ import (
 type Role uint8
 
 const (
-	Ignored Role = iota
-	Unpairable
-	Caller
-	Callee
-	Entry
+	Ignored    Role = 0
+	Unpairable Role = 1
+	Caller     Role = 2
+	Callee     Role = 3
+	Entry      Role = 4
 )
 
 func (r Role) Participates() bool {

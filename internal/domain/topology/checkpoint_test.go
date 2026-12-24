@@ -25,6 +25,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
+	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 )
 
 const (
@@ -642,6 +643,17 @@ func sections(data []byte) ([]byte, [][]byte) {
 		}
 	}
 	return data[:checkpointHeaderBytes], split
+}
+
+func TestTheStoredTagsOfTheSections(t *testing.T) {
+	steady, _ := steadyBuilder(t)
+	_, parts := sections(writeTB(t, steady))
+	got := lo.Map(parts, func(part []byte, _ int) checkpoint.Tag {
+		return checkpoint.Tag(part[0])
+	})
+	if diff := cmp.Diff([]checkpoint.Tag{1, 2, 3, 4, 5}, got); diff != "" {
+		t.Errorf("section tags in a checkpoint (-want +got):\n%s", diff)
+	}
 }
 
 func spliced(first, second []byte, section int) []byte {

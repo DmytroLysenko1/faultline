@@ -191,7 +191,7 @@ func validRaw() rawRecord {
 			{
 				flags:    2 | 4,
 				kind:     byte(kind.Server),
-				protocol: byte(operation.ProtocolHTTP),
+				protocol: 1,
 				trace:    traceOf(1),
 				id:       spanIDOf(2),
 				end:      binary.LittleEndian.AppendUint64(nil, endAt(0)),
