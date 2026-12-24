@@ -210,11 +210,15 @@ func TestReceivedAtTakesTheEarlierClockAndNeverGoesBack(t *testing.T) {
 func TestARejectedRecordLeavesTheReceiveTimeOfTheNextAlone(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := openPlain(t)
-		h.reader.push(
-			step{next: batchAt(t, 1, spansOf(t, 0), at(0), at(0))},
-			step{next: withCorruptBody(batchAt(t, 2, spansOf(t, 0), at(time.Hour), at(time.Hour)))},
-			step{next: batchAt(t, 3, spansOf(t, 10), at(time.Second), at(time.Second))},
-		)
+		for _, next := range []*message{
+			batchAt(t, 1, spansOf(t, 0), at(0), at(0)),
+			withCorruptBody(batchAt(t, 2, spansOf(t, 0), at(time.Hour), at(time.Hour))),
+			batchAt(t, 3, spansOf(t, 10), at(time.Second), at(time.Second)),
+		} {
+			h.reader.push(step{
+				next: next,
+			})
+		}
 
 		got, err := receiveNow(t, h.feed)
 
