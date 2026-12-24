@@ -45,12 +45,18 @@ func statsAttrs(snapshot *topology.Snapshot, timings processing.Timings, now tim
 }
 
 func graphValue(snapshot *topology.Snapshot) slog.Value {
+	statuses := snapshot.EdgeStatuses()
 	return slog.GroupValue(
 		slog.Uint64("graph_overflow", snapshot.GraphStats.GraphOverflow),
 		slog.Uint64("unanswered_overflow", snapshot.GraphStats.UnansweredOverflow),
 		slog.Uint64("node_overflow", snapshot.GraphStats.NodeOverflow),
 		slog.Uint64("calls_total", snapshot.CallsTotal()),
 		slog.Uint64("served_total", snapshot.ServedTotal()),
+		slog.Int("edges_active", statuses.Active),
+		slog.Int("edges_inactive", statuses.Inactive),
+		slog.Int("edges_unconfirmed", statuses.Unconfirmed),
+		slog.Int("edges_hidden", statuses.Hidden),
+		slog.Int("edges_unknown", statuses.Unknown),
 	)
 }
 

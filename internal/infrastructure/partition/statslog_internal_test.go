@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest"
@@ -47,6 +49,15 @@ const (
 	statsEvent        = "pipeline stats"
 )
 
+func edgesWith(status graph.Status, calls ...uint64) []topology.EdgeView {
+	return lo.Map(calls, func(count uint64, _ int) topology.EdgeView {
+		return topology.EdgeView{
+			Calls:  count,
+			Status: status,
+		}
+	})
+}
+
 func statsSnapshot(watermarkKnown bool) *topology.Snapshot {
 	return &topology.Snapshot{
 		Revision: statsRevision,
@@ -58,17 +69,13 @@ func statsSnapshot(watermarkKnown bool) *topology.Snapshot {
 				Served: 71,
 			},
 		},
-		Edges: []topology.EdgeView{
-			{
-				Calls: 80,
-			},
-			{
-				Calls: 81,
-			},
-			{
-				Calls: 82,
-			},
-		},
+		Edges: slices.Concat(
+			edgesWith(graph.Active, 80, 81),
+			edgesWith(graph.Inactive, 82, 83, 84),
+			edgesWith(graph.Unconfirmed, 85, 86, 87, 88),
+			edgesWith(graph.Hidden, 89, 90, 91, 92, 93),
+			edgesWith(graph.Unknown, 94),
+		),
 		WindowSize:     statsWindow,
 		Watermark:      telemetrytest.Epoch(),
 		WatermarkKnown: watermarkKnown,
@@ -180,13 +187,18 @@ func TestTheSnapshotStatsCountTheGraphAndTotalItsCallsAndServedRequestsInAFixedO
 	want := map[string]any{
 		"revision": uint64(statsRevision),
 		"nodes":    int64(2),
-		"edges":    int64(3),
+		"edges":    int64(15),
 		"graph": map[string]any{
 			"graph_overflow":      uint64(8),
 			"unanswered_overflow": uint64(9),
 			"node_overflow":       uint64(10),
-			"calls_total":         uint64(243),
+			"calls_total":         uint64(1305),
 			"served_total":        uint64(141),
+			"edges_active":        int64(2),
+			"edges_inactive":      int64(3),
+			"edges_unconfirmed":   int64(4),
+			"edges_hidden":        int64(5),
+			"edges_unknown":       int64(1),
 		},
 	}
 	picked := map[string]any{}
