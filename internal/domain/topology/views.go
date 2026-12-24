@@ -3,7 +3,6 @@ package topology
 import (
 	"time"
 
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/red"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
@@ -26,18 +25,14 @@ type EdgeView struct {
 	Final       red.WindowStats
 }
 
-func nodeViews(
-	nodes []graph.Node,
-	evidence []graph.Evidence,
-	now clock.Moment,
-	summaries []traffic.SubjectRED,
-) []NodeView {
+func nodeViews(services *graph.Graph, nodes []graph.Node, summaries []traffic.SubjectRED) []NodeView {
+	now := services.Observed.Moment()
 	views := make([]NodeView, len(nodes))
 	for i := range nodes {
 		summary := summaryOf(summaries, int(nodes[i].Handle))
 		views[i] = NodeView{
 			Node:        nodes[i],
-			SilentSince: evidence[nodes[i].Handle].SilentSince(now),
+			SilentSince: services.SilentSince(&nodes[i], now),
 			Live:        summary.Live,
 			Final:       summary.Final,
 		}
@@ -45,12 +40,8 @@ func nodeViews(
 	return views
 }
 
-func edgeViews(
-	edges []graph.Edge,
-	evidence []graph.Evidence,
-	now clock.Moment,
-	summaries []traffic.SubjectRED,
-) []EdgeView {
+func edgeViews(services *graph.Graph, edges []graph.Edge, summaries []traffic.SubjectRED) []EdgeView {
+	now := services.Observed.Moment()
 	views := make([]EdgeView, len(edges))
 	for i := range edges {
 		edge := &edges[i]
@@ -60,7 +51,7 @@ func edgeViews(
 			Target:      edge.Target,
 			Calls:       edge.Calls,
 			FailedCalls: edge.FailedCalls,
-			Status:      edge.StatusAt(now, &evidence[edge.Caller], &evidence[edge.Callee]),
+			Status:      services.StatusOf(edge, now),
 			Live:        summary.Live,
 			Final:       summary.Final,
 		}

@@ -56,7 +56,7 @@ func TestTheViewModelCoversTheBackingArraysOfItsTwoSlices(t *testing.T) {
 func TestTheIndexModelCoversTheBackingArraysOfItsTwoSlices(t *testing.T) {
 	for _, tt := range modelledCases() {
 		t.Run(tt.name, func(t *testing.T) {
-			allocated := allocatedBytes[*Node](tt.limits.MaxNodes) + allocatedBytes[edgeKey](tt.limits.MaxEdges)
+			allocated := allocatedBytes[*Node](tt.limits.MaxNodes) + allocatedBytes[*Edge](tt.limits.MaxEdges)
 			if model := tt.limits.CheckpointIndexBytes(); allocated > model {
 				t.Errorf("the two slices of the checkpoint index take %d bytes, model %d", allocated, model)
 			}

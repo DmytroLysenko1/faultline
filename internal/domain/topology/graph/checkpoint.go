@@ -33,25 +33,17 @@ func (g *Graph) writeProgress(w *checkpoint.Writer) {
 }
 
 func (g *Graph) writeNodes(w *checkpoint.Writer) {
-	byHandle := make([]*Node, len(g.Nodes))
-	for _, node := range g.Nodes {
-		byHandle[node.Handle] = node
-	}
-	w.Count(len(byHandle))
-	for _, node := range byHandle {
+	w.Count(len(g.Nodes))
+	for _, node := range g.NodesByHandle() {
 		node.writeCheckpoint(w)
 		g.Evidence[node.Handle].writeCheckpoint(w)
 	}
 }
 
 func (g *Graph) writeEdges(w *checkpoint.Writer) {
-	byHandle := make([]edgeKey, len(g.Edges))
-	for key, edge := range g.Edges {
-		byHandle[edge.Handle] = key
-	}
-	w.Count(len(byHandle))
-	for _, key := range byHandle {
-		g.Edges[key].writeCheckpoint(w)
+	w.Count(len(g.Edges))
+	for _, edge := range g.EdgesByHandle() {
+		edge.writeCheckpoint(w)
 	}
 }
 

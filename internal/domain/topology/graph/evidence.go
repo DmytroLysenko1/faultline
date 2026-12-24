@@ -50,6 +50,10 @@ func (e *Evidence) SilentSince(now clock.Moment) time.Time {
 	return time.Unix(e.LastDataAtUnix, 0).UTC()
 }
 
+func (g *Graph) SilentSince(node *Node, now clock.Moment) time.Time {
+	return g.Evidence[node.Handle].SilentSince(now)
+}
+
 func (g *Graph) Hear(service resource.ServiceRef) (known bool) {
 	node, known := g.Nodes[service]
 	if known {

@@ -6,6 +6,9 @@ import (
 	"hash/fnv"
 	"io"
 
+	"github.com/samber/lo"
+
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/matcher"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
@@ -144,20 +147,16 @@ func (b *Builder) restoreTraffic(r *checkpoint.Reader) error {
 
 func subjectsOf(services *graph.Graph) *traffic.Subjects {
 	return &traffic.Subjects{
-		Nodes: services.ServicesByHandle(),
-		Edges: endsByHandle(services),
+		Nodes: lo.Map(services.NodesByHandle(), func(node *graph.Node, _ int) resource.ServiceRef {
+			return node.Service
+		}),
+		Edges: lo.Map(services.EdgesByHandle(), func(edge *graph.Edge, _ int) traffic.EdgeSubject {
+			return traffic.EdgeSubject{
+				Caller: edge.Caller,
+				Callee: edge.Callee,
+			}
+		}),
 	}
-}
-
-func endsByHandle(services *graph.Graph) []traffic.EdgeSubject {
-	edges := make([]traffic.EdgeSubject, len(services.Edges))
-	for _, edge := range services.Edges {
-		edges[edge.Handle] = traffic.EdgeSubject{
-			Caller: edge.Caller,
-			Callee: edge.Callee,
-		}
-	}
-	return edges
 }
 
 func (l *Limits) Hash() uint64 {

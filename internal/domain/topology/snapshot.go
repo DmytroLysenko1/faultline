@@ -64,9 +64,8 @@ func (b *Builder) publish() (graph.View, traffic.View) {
 }
 
 func (s *Snapshot) setViews(services *graph.Graph, view *graph.View, summaries *traffic.View) {
-	now := services.Observed.Moment()
-	s.Nodes = nodeViews(view.Nodes, services.Evidence, now, summaries.Nodes)
-	s.Edges = edgeViews(view.Edges, services.Evidence, now, summaries.Edges)
+	s.Nodes = nodeViews(services, view.Nodes, summaries.Nodes)
+	s.Edges = edgeViews(services, view.Edges, summaries.Edges)
 }
 
 func (s *Snapshot) setWindows(summaries *traffic.View) {

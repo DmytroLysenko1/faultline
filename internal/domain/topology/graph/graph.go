@@ -169,12 +169,20 @@ func (g *Graph) enroll(service resource.ServiceRef) *Node {
 	return created
 }
 
-func (g *Graph) ServicesByHandle() []resource.ServiceRef {
-	services := make([]resource.ServiceRef, len(g.Nodes))
+func (g *Graph) NodesByHandle() []*Node {
+	nodes := make([]*Node, len(g.Nodes))
 	for _, node := range g.Nodes {
-		services[node.Handle] = node.Service
+		nodes[node.Handle] = node
 	}
-	return services
+	return nodes
+}
+
+func (g *Graph) EdgesByHandle() []*Edge {
+	edges := make([]*Edge, len(g.Edges))
+	for _, edge := range g.Edges {
+		edges[edge.Handle] = edge
+	}
+	return edges
 }
 
 func (g *Graph) addCalls(calls []call.Call) (changed bool) {

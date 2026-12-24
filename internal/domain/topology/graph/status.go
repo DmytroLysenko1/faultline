@@ -12,6 +12,10 @@ const (
 	Unknown
 )
 
+func (g *Graph) StatusOf(edge *Edge, now clock.Moment) Status {
+	return edge.StatusAt(now, &g.Evidence[edge.Caller], &g.Evidence[edge.Callee])
+}
+
 func (e *Edge) StatusAt(now clock.Moment, caller, callee *Evidence) Status {
 	switch {
 	case now.Active(e.CalledAt):
