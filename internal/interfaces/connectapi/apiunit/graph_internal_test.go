@@ -3,14 +3,10 @@ package apiunit
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"net/http"
 	"testing"
 
 	"connectrpc.com/connect"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	"go.opentelemetry.io/otel/sdk/trace/tracetest"
-	"go.opentelemetry.io/otel/trace"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
@@ -49,14 +45,6 @@ func (oneServiceGraph) Execute(context.Context) (*topology.Snapshot, error) {
 	}, nil
 }
 
-type recordedTracer struct {
-	Provider *sdktrace.TracerProvider
-}
-
-func (r recordedTracer) TracerProvider() trace.TracerProvider {
-	return r.Provider
-}
-
 type refusedGraph struct {
 	Code  string
 	Spans int
@@ -64,15 +52,13 @@ type refusedGraph struct {
 
 func TestTheGraphIsServedWithTheBudgetAndTheTracerOfTheLayer(t *testing.T) {
 	logger := logtest.Logger(&logtest.Buffer{})
-	spans := tracetest.NewSpanRecorder()
+	tracer := apiunittest.NewRecordingTracer()
 	config := &Config{
 		ResponseBudget: tooSmallResponseBudget,
-		Tracer: recordedTracer{
-			Provider: sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans)),
-		},
-		Logger: logger,
+		Tracer:         tracer,
+		Logger:         logger,
 	}
-	built, err := config.newServer(oneServiceRoutes(logger))
+	built, err := config.newServer(routesOf(graphservice.NewHandler(oneServiceGraph{}, logger)))
 	if err != nil {
 		t.Fatalf("newServer: %v", err)
 	}
@@ -82,7 +68,7 @@ func TestTheGraphIsServedWithTheBudgetAndTheTracerOfTheLayer(t *testing.T) {
 	_, err = client.GetGraph(t.Context(), connect.NewRequest(&faultlinev1.GetGraphRequest{}))
 	got := refusedGraph{
 		Code:  connect.CodeOf(err).String(),
-		Spans: len(spans.Ended()),
+		Spans: len(tracer.Spans.Ended()),
 	}
 	want := refusedGraph{
 		Code:  "failed_precondition",
@@ -91,11 +77,11 @@ func TestTheGraphIsServedWithTheBudgetAndTheTracerOfTheLayer(t *testing.T) {
 	difftest.Assert(t, "GetGraph under a one-byte budget", want, got)
 }
 
-func oneServiceRoutes(logger *slog.Logger) Routes {
+func routesOf(service *graphservice.Handler) Routes {
 	return WithProbes(func() bool {
 		return true
 	}, graphRoutes(&Graph{
-		Service: graphservice.NewHandler(oneServiceGraph{}, logger),
+		Service: service,
 	}))
 }
 
@@ -170,7 +156,8 @@ func TestAGraphServerWithoutAResponseBudgetIsRefused(t *testing.T) {
 		Tracer:         apiunittest.NoopTracer{},
 		Logger:         logger,
 	}
-	if _, err := config.newServer(oneServiceRoutes(logger)); !errors.Is(err, graphservice.ErrInvalidBudget) {
+	_, err := config.newServer(routesOf(graphservice.NewHandler(oneServiceGraph{}, logger)))
+	if !errors.Is(err, graphservice.ErrInvalidBudget) {
 		t.Errorf("newServer with a %d-byte budget = %v, want %v", noResponseBudget, err, graphservice.ErrInvalidBudget)
 	}
 }
