@@ -89,7 +89,7 @@ topology.Builder.Snapshot() = graph.View + traffic.View (по хэндлу) + с
 | `internal/domain/telemetry/operation` | `Operation`, `Protocol`, `Facts` (вход нормализации), `Normalizer` (без состояния), `Rules`, `ParseRules`, `OverflowName`, `ErrInvalidRules` | `telemetry/resource` |
 | `internal/domain/telemetry/response` | `Attributes` — struct вместо `map[string]string` | stdlib |
 | `internal/domain/telemetry/span` | `Span` + `Interval`, `Operation`; `New(resource, fields)` — сигнатура шага 1, операция приходит в `Fields` | + `eventtime`, `operation` |
-| `internal/domain/telemetry/batch` | `Batch` (поля `Spans`, `ReceivedAt`, `Latest`, `Heartbeat`) + `Heartbeat(receivedAt)`, `Candidate()`; `ReceivedAt` ставит журнал (forbidigo: `NewOwning` и `Heartbeat` вне `memjournal` и тестов запрещены) | `span` |
+| `internal/domain/telemetry/batch` | `Batch` (поля `Spans`, `Latest`, `Heartbeat` и времена записи `Times`: `ReceivedAt`, `StampedAt`, `WrittenAt`) + `Heartbeat(times)`, `Candidate()`; `Times` ставит журнал (forbidigo: `NewOwning` и `Heartbeat` вне `memjournal` и тестов запрещены) | `span` |
 | `internal/domain/topology/handle` | `Node`, `Edge` (плотные `int32`), `None` | stdlib |
 | `internal/domain/topology/cardinality` | `Registry`, `ID`, `Limits`, `Stats` | `telemetry/operation`, `handle` |
 | `internal/domain/topology/role` | + `Role.Entry` (корневой server-спан) | как в шаге 1 |
@@ -1085,10 +1085,10 @@ type LineError struct{ Line int; Err error } // Line = 0 — строка неи
 func New(source resource.Resource, fields *Fields) (Span, error) // Fields выросли до 208 B — по указателю (срез 3b)
 func (s *Span) IdentityStrings() [3]string                       // + имя операции; Span 112 B — matcher.Match и role.Of тоже берут *Span
 
-// batch — поля публичные (Spans, ReceivedAt, Latest, Heartbeat; правило проекта — без геттеров); пакет создают конструкторы, ReceivedAt ставит журнал присваиванием под мьютексом
-func New(spans []span.Span, receivedAt time.Time) (Batch, error) // копия + отметка; тесты и тестовые пакеты
+// batch — поля публичные (Spans, Latest, Heartbeat и встроенные Times: ReceivedAt, StampedAt, WrittenAt; правило проекта — без геттеров); пакет создают конструкторы, Times ставит журнал присваиванием под мьютексом
+func New(spans []span.Span, at time.Time) (Batch, error)         // копия + одно время во всех полях Times; тесты и тестовые пакеты
 func NewOwning(spans []span.Span) (Batch, error)                  // без копии и без отметки; только журнал
-func Heartbeat(receivedAt time.Time) Batch                        // только журнал
+func Heartbeat(times Times) Batch                                 // только журнал
 func (b Batch) Candidate() (time.Time, bool) // min(ReceivedAt, max t со временем); пульс → (ReceivedAt, true); без таких спанов → false
 // наибольший интервал считается в NewOwning вне мьютекса журнала, Candidate — O(1) и без аллокаций
 // forbidigo: New, NewOwning, Heartbeat вне memjournal, batch, тестовых пакетов */*test/ и *_test.go запрещены (проверено пробным файлом в ingest)
