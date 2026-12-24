@@ -389,9 +389,11 @@ func TestSlowRequestEndsWithDeadlineExceeded(t *testing.T) {
 	for _, tt := range transports() {
 		t.Run(tt.Name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
+				options := defaultOptions()
+				options.Timeout = changedTimeout
 				server := servePipes(t, &blockingReader{
 					Entered: make(chan struct{}, 1),
-				}, defaultOptions())
+				}, options)
 				graphs := faultlinev1connect.NewGraphServiceClient(&http.Client{
 					Transport: server.transport(t, tt.Speak),
 				}, pipeURL, tt.Protocol)
@@ -399,6 +401,7 @@ func TestSlowRequestEndsWithDeadlineExceeded(t *testing.T) {
 				if diff := cmp.Diff(connect.CodeDeadlineExceeded, connect.CodeOf(err)); diff != "" {
 					t.Errorf("code of %v (-want +got):\n%s", err, diff)
 				}
+				server.Served.checkAfter(t, 1, changedTimeout)
 			})
 		})
 	}
@@ -808,13 +811,16 @@ func TestReflectionStreamsReleaseTheirSlotsAfterTheReadTimeout(t *testing.T) {
 	tests := []struct {
 		name string
 		args bool
+		want int
 	}{
 		{
 			name: "silent",
+			want: 1,
 		},
 		{
 			name: "active",
 			args: true,
+			want: 5,
 		},
 	}
 	for _, tt := range tests {
@@ -831,16 +837,14 @@ func TestReflectionStreamsReleaseTheirSlotsAfterTheReadTimeout(t *testing.T) {
 					closeStreams(t, streams)
 				}()
 				for range connectapi.MaxConcurrentReflection {
-					stream := reflection.NewStream(t.Context())
-					streams = append(streams, stream)
-					if _, err := stream.ListServices(); err != nil {
-						t.Fatalf("ListServices: %v", err)
-					}
+					streams = append(streams, reflection.NewStream(t.Context()))
 				}
-				if tt.args {
-					waittest.EventuallyEvery(t, "the end of every stream", slowClientPatience, askEvery, func() bool {
-						return refusals(streams) == len(streams)
-					})
+				answers := make([]int, len(streams))
+				waittest.EventuallyEvery(t, "the last question", slowClientPatience, askEvery, func() bool {
+					return !askEach(streams, answers) || !tt.args
+				})
+				if diff := cmp.Diff(slices.Repeat([]int{tt.want}, len(streams)), answers); diff != "" {
+					t.Errorf("answers per stream, one question every %v (-want +got):\n%s", askEvery, diff)
 				}
 				server.Served.checkAfter(t, connectapi.MaxConcurrentReflection, connectapi.ReadTimeout)
 				fresh := reflection.NewStream(t.Context())
@@ -853,14 +857,15 @@ func TestReflectionStreamsReleaseTheirSlotsAfterTheReadTimeout(t *testing.T) {
 	}
 }
 
-func refusals(streams []*grpcreflect.ClientStream) int {
-	refused := 0
-	for _, stream := range streams {
-		if _, err := stream.ListServices(); err != nil {
-			refused++
+func askEach(streams []*grpcreflect.ClientStream, answers []int) bool {
+	answered := false
+	for index, stream := range streams {
+		if _, err := stream.ListServices(); err == nil {
+			answers[index]++
+			answered = true
 		}
 	}
-	return refused
+	return answered
 }
 
 func TestEveryGraphServiceMethodIsLimited(t *testing.T) {
