@@ -214,6 +214,10 @@ Raising `SKETCH_MAX_ENTRIES` or `PAIRING_MAX_PENDING` needs a larger `GOMEMLIMIT
 
 A checkpoint written by `all` with the earlier defaults (`TOMBSTONE_TTL=1m`, `SKETCH_MAX_ENTRIES=8388608`) does not restore with the new ones: the start logs Error `checkpoint.restore_failed` with a hint. Set the hinted `CHECKPOINT_RECOVERY=discard:p0:…` once, let the pod start with an empty graph, then remove the variable. Going back to the old values is not an option at the default `GOMEMLIMIT`: the 8 Mi arena does not fit the budget.
 
+### Rolling back from the checkpoint format version 2
+
+The processor writes checkpoints of version 2 and still reads version 1, so an upgrade needs nothing. An older image does not read version 2: it logs Error `checkpoint.restore_failed` and exits with code 1, and so does an old replica that takes the lease after a new one wrote a checkpoint. The checkpoint stays intact. First return the new image: it restores the whole graph. Only if the old image has to stay, set the hinted `CHECKPOINT_RECOVERY=discard:p0:…` once: the graph starts empty.
+
 ### Upgrading: 4318 on by default
 
 `all` and `ingester` now also listen for OTLP/HTTP, on `127.0.0.1:4318` unless `OTLP_HTTP_ADDR` says otherwise. To keep the port closed set the variable to an empty string, `OTLP_HTTP_ADDR=""`: the listener, its memory budget and the groups `http_connections` and `otlp_http` of `pipeline.stats` are then absent. If something else on the host already holds 4318 (a local Collector), the start fails with code 1; move one of the two or switch the port off. In the skeleton 4318 listens on `0.0.0.0` with the same key pair as 4317.
