@@ -98,7 +98,7 @@ func TestOneFinalIsLetInPastABusyUploadAndLeavesTheFeedAlone(t *testing.T) {
 		spoolCheckpoint(t, sink, thirdPosition, image),
 	}
 	held.release()
-	w.settled(t, committedThrough(secondPosition))
+	w.settled(t, cycled(2))
 
 	for i, want := range []error{processing.ErrCheckpointBusy, nil, processing.ErrCheckpointBusy,
 		processing.ErrCheckpointBusy} {
@@ -364,10 +364,7 @@ func TestARefusedUploadIsExplainedWhenTheContractFails(t *testing.T) {
 	w := startWorld(t)
 	sink, _ := w.started(t)
 	w.once(isChunk, natsjstest.AlterReply("stream"))
-	if err := spoolCheckpoint(t, sink, firstPosition, checkpointImage(t)); err != nil {
-		t.Fatalf("spool: %v", err)
-	}
-	stats := w.settled(t, failedFor("upload"))
+	stats := w.spoolAndSettle(t, sink, firstPosition, failedFor("upload"))
 
 	want := "skipped map[], failed map[upload:1], upload failed map[foreign_stream:1], last failure: " +
 		stats.LastFailure.Error()
