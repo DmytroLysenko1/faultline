@@ -206,6 +206,27 @@ func TestAWatermarkCheckpointHoldsOnlyTimesOfAnInt64OfNanoseconds(t *testing.T) 
 			wantErr: checkpoint.ErrCorrupt,
 		},
 		{
+			name: "the watermark alone 1 ns after the latest time",
+			change: func(watermark *stream.Watermark) {
+				watermark.Current.Time = latest.Add(1)
+			},
+			wantErr: checkpoint.ErrCorrupt,
+		},
+		{
+			name: "the candidate alone 1 ns after the latest time",
+			change: func(watermark *stream.Watermark) {
+				healthy := *watermark
+				watermark.Advance(latest.Add(1), stream.Mark{
+					Time:  latest.Add(1),
+					Known: true,
+				})
+				watermark.Current = healthy.Current
+				watermark.MaxReceivedAt = healthy.MaxReceivedAt
+				watermark.CoverageStart = healthy.CoverageStart
+			},
+			wantErr: checkpoint.ErrCorrupt,
+		},
+		{
 			name: "covered since the earliest time",
 			change: func(watermark *stream.Watermark) {
 				watermark.CoverageStart.Time = time.Unix(0, math.MinInt64)
