@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
-	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
@@ -16,9 +15,9 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
 	faultlinev1 "github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
-	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
@@ -48,15 +47,12 @@ func (oneServiceGraph) Execute(context.Context) (*topology.Snapshot, error) {
 
 func TestTheGraphRoutesServeWithinTheLayersResponseBudget(t *testing.T) {
 	logger := logtest.Logger(&logtest.Buffer{})
-	config := &Config{
-		ResponseBudget: tooSmallResponseBudget,
-		Logger:         logger,
-	}
-	routes := graphRoutes(config, &Graph{
+	options := connectapi.DefaultOptions(logger)
+	options.ResponseBudget = tooSmallResponseBudget
+	routes := graphRoutes(&Graph{
 		Service: graphservice.NewHandler(oneServiceGraph{}, logger),
-		Clock:   clock.System{},
 	})
-	handler, err := routes(noop.NewTracerProvider())
+	handler, err := routes(&options)
 	if err != nil {
 		t.Fatalf("graphRoutes: %v", err)
 	}
@@ -87,7 +83,6 @@ func TestTheGraphLayerServesTheGraphNextToItsReadiness(t *testing.T) {
 		Ready: func() bool {
 			return false
 		},
-		Clock: clock.System{},
 	})
 	if err != nil {
 		t.Fatalf("GraphLayer: %v", err)
@@ -136,15 +131,12 @@ func servicesOf(t *testing.T, client *http.Client, address string) int {
 
 func TestGraphRoutesWithoutAResponseBudgetFail(t *testing.T) {
 	logger := logtest.Logger(&logtest.Buffer{})
-	config := &Config{
-		ResponseBudget: noResponseBudget,
-		Logger:         logger,
-	}
-	routes := graphRoutes(config, &Graph{
+	options := connectapi.DefaultOptions(logger)
+	options.ResponseBudget = noResponseBudget
+	routes := graphRoutes(&Graph{
 		Service: graphservice.NewHandler(oneServiceGraph{}, logger),
-		Clock:   clock.System{},
 	})
-	if _, err := routes(noop.NewTracerProvider()); !errors.Is(err, graphservice.ErrInvalidBudget) {
+	if _, err := routes(&options); !errors.Is(err, graphservice.ErrInvalidBudget) {
 		t.Errorf("graphRoutes with a %d-byte budget = %v, want %v", noResponseBudget, err, graphservice.ErrInvalidBudget)
 	}
 }
@@ -174,7 +166,6 @@ func TestTheGraphLayerRefusesABudgetBelowTheWorstResponseAtItsLimits(t *testing.
 				Logger:         logger,
 			}, &Graph{
 				Service:  graphservice.NewHandler(oneServiceGraph{}, logger),
-				Clock:    clock.System{},
 				MaxNodes: limitNodes,
 				MaxEdges: limitEdges,
 			})
@@ -199,7 +190,6 @@ func TestTheGraphLayerReportsItsBudgetAndItsAddressTogether(t *testing.T) {
 		Logger:         logger,
 	}, &Graph{
 		Service:  graphservice.NewHandler(oneServiceGraph{}, logger),
-		Clock:    clock.System{},
 		MaxNodes: limitNodes,
 		MaxEdges: limitEdges,
 	})

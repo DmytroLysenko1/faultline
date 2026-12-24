@@ -10,11 +10,11 @@ import (
 	"testing/synctest"
 	"time"
 
-	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/goleak"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop/httpstoptest"
@@ -45,7 +45,7 @@ func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m)
 }
 
-func brokenRoutes(trace.TracerProvider) (http.Handler, error) {
+func brokenRoutes(*connectapi.Options) (http.Handler, error) {
 	return nil, errRoutes
 }
 
@@ -377,7 +377,7 @@ func TestOnlyAResponseBudgetContributesToTheMemoryBudget(t *testing.T) {
 
 func TestTheRoutesAnswerHealthAndReadinessNextToTheirOwn(t *testing.T) {
 	ready := false
-	own := func(trace.TracerProvider) (*http.ServeMux, error) {
+	own := func(*connectapi.Options) (*http.ServeMux, error) {
 		mux := http.NewServeMux()
 		mux.HandleFunc("GET /own", func(writer http.ResponseWriter, _ *http.Request) {
 			writer.WriteHeader(http.StatusTeapot)
@@ -386,7 +386,7 @@ func TestTheRoutesAnswerHealthAndReadinessNextToTheirOwn(t *testing.T) {
 	}
 	handler, err := WithProbes(func() bool {
 		return ready
-	}, own)(apiunittest.NoopTracer{}.TracerProvider())
+	}, own)(&connectapi.Options{})
 	if err != nil {
 		t.Fatalf("routes: %v", err)
 	}
@@ -405,12 +405,12 @@ func TestTheRoutesAnswerHealthAndReadinessNextToTheirOwn(t *testing.T) {
 }
 
 func TestFailingOwnRoutesFailTheRoutes(t *testing.T) {
-	broken := func(trace.TracerProvider) (*http.ServeMux, error) {
+	broken := func(*connectapi.Options) (*http.ServeMux, error) {
 		return nil, errRoutes
 	}
 	_, err := WithProbes(func() bool {
 		return true
-	}, broken)(apiunittest.NoopTracer{}.TracerProvider())
+	}, broken)(&connectapi.Options{})
 	if !errors.Is(err, errRoutes) {
 		t.Fatalf("routes = %v, want %v", err, errRoutes)
 	}
