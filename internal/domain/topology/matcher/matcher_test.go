@@ -936,7 +936,7 @@ func TestARecordMovesTheWaitByTheSmallerStepButAtLeastAQuarter(t *testing.T) {
 		return time.Duration(rng.Int64N(int64(longest)))
 	}
 	pairing := matcherOf(t, recordLimits(), ignoreLost)
-	var stamps clock.Monotonic
+	var stamps clock.Stopwatch
 	var now, lead, previous time.Duration
 	for record := range 200_000 {
 		now += upTo(8 * time.Second)

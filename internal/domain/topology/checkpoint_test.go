@@ -885,7 +885,7 @@ func forgedImages(tb testing.TB) []forgedImage {
 			name: "the pairing clock at the end of its range",
 			forge: func(builder *topology.Builder) {
 				*builder = *newTestBuilder(tb, builderLimits())
-				builder.Matcher.Clock = clock.Monotonic{
+				builder.Matcher.Clock = clock.Stopwatch{
 					Epoch:   time.Unix(0, 0).UTC(),
 					Started: true,
 					Elapsed: math.MaxInt64,
@@ -992,7 +992,7 @@ func restorable(builder *topology.Builder) bool {
 		builder.Matcher.Clock.Elapsed <= clock.LongestRun
 }
 
-func runsOnFrom(arrivals *clock.Monotonic) time.Time {
+func runsOnFrom(arrivals *clock.Stopwatch) time.Time {
 	reached, epoch := arrivals.Now(), telemetrytest.Epoch()
 	lastDay := time.Unix(clock.LatestUnix, 0).Add(-day)
 	if !arrivals.Started || reached.After(lastDay) {

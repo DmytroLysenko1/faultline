@@ -21,15 +21,15 @@ func HasAgeing(r *checkpoint.Reader) bool {
 	return r.Version() >= FirstAgeingVersion
 }
 
-func (c *Monotonic) WriteCheckpoint(w *checkpoint.Writer) {
+func (c *Stopwatch) WriteCheckpoint(w *checkpoint.Writer) {
 	w.Bool(c.Started)
 	w.Time(c.Epoch)
 	w.Duration(c.Elapsed)
 	w.Time(c.BehindFrom)
 }
 
-func Restore(r *checkpoint.Reader) Monotonic {
-	restored := Monotonic{
+func Restore(r *checkpoint.Reader) Stopwatch {
+	restored := Stopwatch{
 		Started: r.Bool(),
 		Epoch:   r.Time(),
 		Elapsed: r.Duration(),
@@ -43,9 +43,9 @@ func Restore(r *checkpoint.Reader) Monotonic {
 	return restored
 }
 
-func (c *Monotonic) valid() bool {
+func (c *Stopwatch) valid() bool {
 	if !c.Started {
-		return *c == Monotonic{}
+		return *c == Stopwatch{}
 	}
 	return within(c.Elapsed, LongestRun) && stampable(c.Now()) &&
 		(c.BehindFrom.IsZero() || c.BehindFrom.Before(c.Now().Add(-LongestStep)))

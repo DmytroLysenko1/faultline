@@ -126,7 +126,7 @@ type Matcher struct {
 	Pending      pendingQueue
 	Tombstones   tombstone.Set
 	Stats        Stats
-	Clock        clock.Monotonic
+	Clock        clock.Stopwatch
 	WrittenAt    time.Time
 	lost         func(call.Lost)
 }

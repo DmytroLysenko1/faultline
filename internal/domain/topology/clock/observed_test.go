@@ -259,7 +259,7 @@ func TestAHeartbeatAheadDoesNotHideTheNextGap(t *testing.T) {
 }
 
 func TestObservedCheckpointRefusesValuesOutOfRange(t *testing.T) {
-	arrivals := clock.Monotonic{
+	arrivals := clock.Stopwatch{
 		Started: true,
 		Epoch:   telemetrytest.Epoch(),
 		Elapsed: time.Minute,

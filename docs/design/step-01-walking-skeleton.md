@@ -63,7 +63,7 @@ cmd/faultctl → internal/cli: graph export -o dot|json
 | `internal/domain/topology` | `Builder` (фасад), `Snapshot`, `Limits`, `ErrInvalidLimits` | `telemetry/*`, `topology/*` |
 | `internal/domain/topology/role` | `Role` (caller/callee/unpairable/ignored), `Of` | `telemetry/*` |
 | `internal/domain/topology/call` | `Party`, `Call` (`Between`), `Lost` (потерянная половинка) | `resource`, `role` |
-| `internal/domain/topology/clock` | `Monotonic`: прошедшее время не убывает, показанный момент может вернуться назад вслед за часами NATS; `Observed`: время, прошедшее в данных (срез 3b-6) | `pkg/checkpoint` |
+| `internal/domain/topology/clock` | `Stopwatch`: прошедшее время не убывает, показанный момент может вернуться назад вслед за часами NATS; `Observed`: время, прошедшее в данных (срез 3b-6) | `pkg/checkpoint` |
 | `internal/domain/topology/tombstone` | `Set` (ring + map), `Scope` | `ids`, `role` |
 | `internal/domain/topology/matcher` | `Matcher` (буфер ожидания), `Stats` (I1), `Limits` | `telemetry/*`, `call`, `clock`, `role`, `tombstone` |
 | `internal/domain/topology/graph` | `Graph` (агрегат), `Change`, `View`, `Node`, `Edge`, `Stats` | `resource`, `call`, `clock` |
