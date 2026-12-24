@@ -33,7 +33,10 @@ func garbageAt(sequence uint64) *message {
 
 func corruptBodyAt(t *testing.T, sequence uint64) *message {
 	t.Helper()
-	next := batchAt(t, sequence, spansOf(t, 0), at(0), at(0))
+	return withCorruptBody(batchAt(t, sequence, spansOf(t, 0), at(0), at(0)))
+}
+
+func withCorruptBody(next *message) *message {
 	next.data[firstBodyByte] ^= 0xff
 	reseal(next.data)
 	return next
