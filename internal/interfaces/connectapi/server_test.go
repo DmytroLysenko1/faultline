@@ -18,6 +18,7 @@ import (
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/hpack"
 
+	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 )
 
@@ -216,25 +217,25 @@ func TestStreamsWithAClosedWindowEndAtTheDeadline(t *testing.T) {
 		{
 			name: "health",
 			args: args{
-				path: healthPath,
+				path: connectapi.HealthPath,
 			},
 		},
 		{
 			name: "readiness",
 			args: args{
-				path: readyPath,
+				path: connectapi.ReadyPath,
 			},
 		},
 		{
 			name: "a request without a slot",
 			args: args{
-				path: getGraphProcedure,
+				path: faultlinev1connect.GraphServiceGetGraphProcedure,
 			},
 		},
 		{
 			name: "a header HTTP2 forbids",
 			args: args{
-				path: getGraphProcedure,
+				path: faultlinev1connect.GraphServiceGetGraphProcedure,
 				headers: []hpack.HeaderField{
 					{
 						Name:  "connection",
@@ -246,7 +247,7 @@ func TestStreamsWithAClosedWindowEndAtTheDeadline(t *testing.T) {
 		{
 			name: "headers over the size limit",
 			args: args{
-				path: getGraphProcedure,
+				path: faultlinev1connect.GraphServiceGetGraphProcedure,
 				headers: slices.Repeat([]hpack.HeaderField{
 					{
 						Name:  "x-large",
@@ -401,7 +402,7 @@ func TestHealthReflectsReadiness(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
-			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, healthPath, http.NoBody)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, connectapi.HealthPath, http.NoBody)
 			connectapi.Health(tt.Args).ServeHTTP(recorder, request)
 			body, err := io.ReadAll(recorder.Result().Body)
 			if err != nil {

@@ -11,6 +11,9 @@ const (
 	ReadTimeout       = 30 * time.Second
 	IdleTimeout       = 120 * time.Second
 
+	HealthPath = "/healthz"
+	ReadyPath  = "/readyz"
+
 	readyBody    = "ok\n"
 	notReadyBody = "not ready\n"
 )

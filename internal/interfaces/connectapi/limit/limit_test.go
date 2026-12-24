@@ -11,10 +11,9 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/limit"
 )
-
-const procedure = "/faultline.v1.GraphService/GetGraph"
 
 var errBrokenConnection = errors.New("broken connection")
 
@@ -44,7 +43,8 @@ func (w *brokenWriter) WriteHeader(_ int) {
 
 func connectRequest(t *testing.T) *http.Request {
 	t.Helper()
-	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, procedure, strings.NewReader("{}"))
+	target := faultlinev1connect.GraphServiceGetGraphProcedure
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, target, strings.NewReader("{}"))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Connect-Protocol-Version", "1")
 	return request
@@ -96,7 +96,7 @@ func TestBusySlotsRejectWithoutCallingNext(t *testing.T) {
 	if diff := cmp.Diff(0, next.Calls); diff != "" {
 		t.Errorf("next was called while all slots were busy (-want +got):\n%s", diff)
 	}
-	for _, want := range []string{"api.busy", "procedure=" + procedure} {
+	for _, want := range []string{"api.busy", "procedure=" + faultlinev1connect.GraphServiceGetGraphProcedure} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("log %q does not contain %q", logs.String(), want)
 		}
@@ -114,7 +114,7 @@ func TestFailedRejectionIsLogged(t *testing.T) {
 	}, connectRequest(t))
 	wantFragments := []string{
 		"api.reject_write_failed",
-		"procedure=" + procedure,
+		"procedure=" + faultlinev1connect.GraphServiceGetGraphProcedure,
 		"broken connection",
 	}
 	for _, want := range wantFragments {

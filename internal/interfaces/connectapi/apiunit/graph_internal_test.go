@@ -105,13 +105,13 @@ func TestTheGraphLayerServesTheGraphNextToItsReadiness(t *testing.T) {
 
 func readyStatus(t *testing.T, client *http.Client, address string) int {
 	t.Helper()
-	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+address+readyPath, http.NoBody)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+address+connectapi.ReadyPath, http.NoBody)
 	if err != nil {
 		t.Fatalf("request: %v", err)
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		t.Fatalf("GET %s: %v", readyPath, err)
+		t.Fatalf("GET %s: %v", connectapi.ReadyPath, err)
 	}
 	if err := response.Body.Close(); err != nil {
 		t.Errorf("close body: %v", err)

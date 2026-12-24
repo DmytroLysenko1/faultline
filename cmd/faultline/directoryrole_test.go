@@ -17,6 +17,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensunit"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
@@ -43,8 +44,8 @@ func TestIngesterWaitsForTheTokenBucket(t *testing.T) {
 	)
 	api := apiAddressOf(t, logs)
 	difftest.Assert(t, "health and readiness while waiting", []int{http.StatusOK, http.StatusServiceUnavailable}, []int{
-		statusOf(t, api, healthPath),
-		statusOf(t, api, readyPath),
+		statusOf(t, api, connectapi.HealthPath),
+		statusOf(t, api, connectapi.ReadyPath),
 	})
 
 	createTokenBucket(t, cluster.URLs()...)

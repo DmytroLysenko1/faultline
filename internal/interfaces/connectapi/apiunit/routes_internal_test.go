@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
 
@@ -23,7 +22,7 @@ func TestARoleWithoutRoutesServesOnlyItsProbes(t *testing.T) {
 		{
 			name: "health",
 			args: args{
-				path: apiunittest.HealthPath,
+				path: "/healthz",
 			},
 			want: http.StatusOK,
 		},
@@ -31,14 +30,14 @@ func TestARoleWithoutRoutesServesOnlyItsProbes(t *testing.T) {
 			name: "ready",
 			args: args{
 				ready: true,
-				path:  readyPath,
+				path:  "/readyz",
 			},
 			want: http.StatusOK,
 		},
 		{
 			name: "not ready",
 			args: args{
-				path: readyPath,
+				path: "/readyz",
 			},
 			want: http.StatusServiceUnavailable,
 		},

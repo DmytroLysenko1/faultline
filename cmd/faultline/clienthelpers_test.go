@@ -18,7 +18,6 @@ const (
 	attrServiceName = "service.name"
 	callerSpan      = 1
 	calleeSpan      = 2
-	healthPath      = "/healthz"
 )
 
 func h2cClient(t *testing.T) *http.Client {

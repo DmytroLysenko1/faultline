@@ -17,6 +17,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease/leasetest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
@@ -181,7 +182,7 @@ func TestAnIngesterWithAOneMillisecondPairingTTLReachesServing(t *testing.T) {
 	notify, done, life := serveIngester(t, &setup, logs)
 
 	waittest.Eventually(t, "ingester serving", life.Served)
-	difftest.Assert(t, "readyz", http.StatusOK, statusOf(t, apiAddressOf(t, logs), readyPath))
+	difftest.Assert(t, "readyz", http.StatusOK, statusOf(t, apiAddressOf(t, logs), connectapi.ReadyPath))
 
 	notify.Send()
 	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
@@ -198,7 +199,7 @@ func TestAllRoleServesAnExportedCallAndStopsCleanly(t *testing.T) {
 	waittest.Eventually(t, "both calls in GetGraph", func() bool {
 		return calls(t, graphs) == 2
 	})
-	difftest.Assert(t, "healthz", http.StatusOK, statusOf(t, apiAddressOf(t, run.logs), healthPath))
+	difftest.Assert(t, "healthz", http.StatusOK, statusOf(t, apiAddressOf(t, run.logs), connectapi.HealthPath))
 
 	run.sig.Send()
 
@@ -248,14 +249,14 @@ func TestAllIsReadyOnlyWhileServingAndEveryLayerIsReady(t *testing.T) {
 	waittest.EventuallyLogged(t, "all serving", run.life.Served, run.logs)
 	address := apiAddressOf(t, run.logs)
 
-	got := []int{statusOf(t, address, readyPath)}
+	got := []int{statusOf(t, address, connectapi.ReadyPath)}
 	partitionDown.Store(true)
-	got = append(got, statusOf(t, address, readyPath))
+	got = append(got, statusOf(t, address, connectapi.ReadyPath))
 	partitionDown.Store(false)
 	journalDown.Store(true)
-	got = append(got, statusOf(t, address, readyPath), statusOf(t, address, healthPath))
+	got = append(got, statusOf(t, address, connectapi.ReadyPath), statusOf(t, address, connectapi.HealthPath))
 	journalDown.Store(false)
-	got = append(got, statusOf(t, address, readyPath))
+	got = append(got, statusOf(t, address, connectapi.ReadyPath))
 
 	want := []int{
 		http.StatusOK,
@@ -320,7 +321,7 @@ func TestAllAcceptsAnExportWhileTheProcessorWaitsForADeadOwnersLease(t *testing.
 	_, err := run.exporter(t).Export(t.Context(), callRequest(1))
 
 	difftest.Assert(t, "Export error", nil, err)
-	difftest.Assert(t, "readyz", http.StatusServiceUnavailable, statusOf(t, apiAddressOf(t, run.logs), readyPath))
+	difftest.Assert(t, "readyz", http.StatusServiceUnavailable, statusOf(t, apiAddressOf(t, run.logs), connectapi.ReadyPath))
 	run.sig.Send()
 	rolestacktest.AssertCode(t, <-run.done, rolestack.ExitOK, run.logs)
 	difftest.Assert(t, "stop order", allStopOrder, logtest.Values(run.logs.All(t, rolestack.EventLayerStopped), "layer"))

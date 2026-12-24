@@ -11,16 +11,15 @@ import (
 	"connectrpc.com/connect"
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/recovery"
 )
-
-const procedure = "/faultline.v1.GraphService/GetGraph"
 
 func TestPanicBecomesInternalAndIsLogged(t *testing.T) {
 	var logs bytes.Buffer
 	handle := recovery.Handler(slog.New(slog.NewTextHandler(&logs, nil)))
 	err := handle(t.Context(), connect.Spec{
-		Procedure: procedure,
+		Procedure: faultlinev1connect.GraphServiceGetGraphProcedure,
 	}, http.Header{}, "boom: secret detail")
 	if diff := cmp.Diff(connect.CodeInternal, connect.CodeOf(err)); diff != "" {
 		t.Errorf("code mismatch (-want +got):\n%s", diff)
@@ -33,7 +32,7 @@ func TestPanicBecomesInternalAndIsLogged(t *testing.T) {
 	}
 	wantFragments := []string{
 		"api.panic",
-		"procedure=" + procedure,
+		"procedure=" + faultlinev1connect.GraphServiceGetGraphProcedure,
 		"boom: secret detail",
 		"stack=",
 	}

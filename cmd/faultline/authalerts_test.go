@@ -18,6 +18,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensunit"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
@@ -107,8 +108,8 @@ func TestAStaleDirectoryNeverAffectsLivenessOrReadiness(t *testing.T) {
 	clock.Shift(pastMaxStaleness)
 	stale := []any{
 		exportOnce(t, otlpAddress, otlptest.WithTestToken()),
-		statusOf(t, api, healthPath),
-		statusOf(t, api, readyPath),
+		statusOf(t, api, connectapi.HealthPath),
+		statusOf(t, api, connectapi.ReadyPath),
 	}
 	waittest.Eventually(t, "the stale alert", logtest.LineWith(t, logs, staleAlertEvent, "state", alertRaised))
 	checksLost.Store(false)

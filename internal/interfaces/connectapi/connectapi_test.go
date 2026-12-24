@@ -55,13 +55,10 @@ const (
 	stalledStreams      = 4
 	pipeRequests        = 256
 	pipeURL             = "http://api"
-	healthPath          = "/healthz"
-	readyPath           = "/readyz"
 	enterTimeout        = 10 * time.Second
 	tinySendMaxBytes    = 16
 	grpcPrefixBytes     = 5
 	grpcResourceStatus  = "8"
-	getGraphProcedure   = "/faultline.v1.GraphService/GetGraph"
 	reflectionProcedure = "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo"
 )
 
@@ -442,7 +439,8 @@ func TestRequestLargerThanReadLimitIsRejected(t *testing.T) {
 		Snapshot: smallSnapshot(),
 	}, defaultOptions())
 	body := `{"padding":"` + strings.Repeat("x", connectapi.ReadMaxBytes) + `"}`
-	if reply := postConnectJSON(t, server, getGraphProcedure, body); !strings.Contains(reply, `"code":"resource_exhausted"`) {
+	reply := postConnectJSON(t, server, faultlinev1connect.GraphServiceGetGraphProcedure, body)
+	if !strings.Contains(reply, `"code":"resource_exhausted"`) {
 		t.Errorf("reply %s is not resource_exhausted", reply)
 	}
 }
@@ -527,8 +525,8 @@ func servePipes(t *testing.T, graphs reader, options *connectapi.Options) pipeSe
 	t.Helper()
 	served := make(chan struct{}, pipeRequests)
 	mux := newMux(t, graphs, options)
-	mux.Handle(healthPath, connectapi.Health(readyFlag(true)))
-	mux.Handle(readyPath, connectapi.Health(readyFlag(false)))
+	mux.Handle(connectapi.HealthPath, connectapi.Health(readyFlag(true)))
+	mux.Handle(connectapi.ReadyPath, connectapi.Health(readyFlag(false)))
 	server := connectapi.NewServer(signalServed(mux, served), options)
 	listener := porttest.NewPipeListener()
 	ended := make(chan error, 1)
@@ -599,7 +597,7 @@ func largeGraphRequest(t *testing.T) *http.Request {
 
 func graphRequest(t *testing.T, body io.Reader) *http.Request {
 	t.Helper()
-	request := newPost(t, pipeURL+getGraphProcedure, body)
+	request := newPost(t, pipeURL+faultlinev1connect.GraphServiceGetGraphProcedure, body)
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Connect-Protocol-Version", "1")
 	return request

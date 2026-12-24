@@ -7,8 +7,8 @@ import (
 )
 
 const (
-	healthPattern = "GET /healthz"
-	readyPattern  = "GET /readyz"
+	healthPattern = "GET " + connectapi.HealthPath
+	readyPattern  = "GET " + connectapi.ReadyPath
 )
 
 type MuxRoutes func(options *connectapi.Options) (*http.ServeMux, error)

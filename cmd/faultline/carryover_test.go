@@ -26,6 +26,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules/routerulestest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit/selftraceunittest"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlpunit"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
@@ -272,12 +273,12 @@ func TestIngestPathIsNotTracedOnNATS(t *testing.T) {
 		polls++
 		return calls(t, graphs) == tracedNATSExports
 	})
-	difftest.Assert(t, "ingester healthz", http.StatusOK, statusOf(t, roles.ingesterAPI, healthPath))
+	difftest.Assert(t, "ingester healthz", http.StatusOK, statusOf(t, roles.ingesterAPI, connectapi.HealthPath))
 	difftest.Assert(t, "ingester spans after the exports", []endedSpan(nil), endedSpans(roles.ingesterSpan))
 	difftest.Assert(t, "processor spans after processing", getGraphSpans(polls), endedSpans(roles.processorSpan))
 
 	calls(t, graphs)
-	difftest.Assert(t, "processor healthz", http.StatusOK, statusOf(t, roles.processorAPI, healthPath))
+	difftest.Assert(t, "processor healthz", http.StatusOK, statusOf(t, roles.processorAPI, connectapi.HealthPath))
 
 	difftest.Assert(t, "processor spans after one GetGraph and one /healthz", getGraphSpans(polls+1),
 		endedSpans(roles.processorSpan))

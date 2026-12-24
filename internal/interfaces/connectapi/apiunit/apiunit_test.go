@@ -30,8 +30,6 @@ import (
 )
 
 const (
-	readyPath = "/readyz"
-
 	fieldOTLP fielderr.Name = "otlp.Address"
 )
 
@@ -116,7 +114,7 @@ func TestTheHTTPLayerServesUntilStoppedThenClosesItsListener(t *testing.T) {
 	address := rolestacktest.ListeningAddress(t, logs.Records(t), Component)
 	client := &http.Client{}
 	if status := getStatus(t, client, address); status != http.StatusOK {
-		t.Errorf("GET %s = %d, want %d", apiunittest.HealthPath, status, http.StatusOK)
+		t.Errorf("GET %s = %d, want %d", connectapi.HealthPath, status, http.StatusOK)
 	}
 	client.CloseIdleConnections()
 	difftest.Assert(t, "open while serving", []string{address}, listens.Open())
@@ -128,7 +126,7 @@ func TestTheHTTPLayerServesUntilStoppedThenClosesItsListener(t *testing.T) {
 
 func getStatus(t *testing.T, client *http.Client, address string) int {
 	t.Helper()
-	target := "http://" + address + apiunittest.HealthPath
+	target := "http://" + address + connectapi.HealthPath
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target, http.NoBody)
 	if err != nil {
 		t.Fatalf("request: %v", err)
@@ -396,9 +394,9 @@ func TestTheRoutesAnswerHealthAndReadinessNextToTheirOwn(t *testing.T) {
 		return recorder.Code
 	}
 
-	before := []int{status(apiunittest.HealthPath), status(readyPath), status("/own")}
+	before := []int{status(connectapi.HealthPath), status(connectapi.ReadyPath), status("/own")}
 	ready = true
-	after := []int{status(apiunittest.HealthPath), status(readyPath), status("/own")}
+	after := []int{status(connectapi.HealthPath), status(connectapi.ReadyPath), status("/own")}
 
 	difftest.Assert(t, "while not ready", []int{http.StatusOK, http.StatusServiceUnavailable, http.StatusTeapot}, before)
 	difftest.Assert(t, "while ready", []int{http.StatusOK, http.StatusOK, http.StatusTeapot}, after)

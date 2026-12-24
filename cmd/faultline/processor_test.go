@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
@@ -256,11 +257,11 @@ func TestProcessorStopOrderAndReadiness(t *testing.T) {
 	done := rolestacktest.Start(t, rolestacktest.With(role, life, logtest.Logger(logs)), notify.Context)
 	waittest.Eventually(t, "serving", life.Served)
 	api := apiAddressOf(t, logs)
-	difftest.Assert(t, "readyz", 200, statusOf(t, api, readyPath))
+	difftest.Assert(t, "readyz", 200, statusOf(t, api, connectapi.ReadyPath))
 	down.Store(true)
-	difftest.Assert(t, "readyz while p0 is not ready", 503, statusOf(t, api, readyPath))
+	difftest.Assert(t, "readyz while p0 is not ready", 503, statusOf(t, api, connectapi.ReadyPath))
 	down.Store(false)
-	difftest.Assert(t, "readyz once p0 is ready again", 200, statusOf(t, api, readyPath))
+	difftest.Assert(t, "readyz once p0 is ready again", 200, statusOf(t, api, connectapi.ReadyPath))
 
 	notify.Send()
 

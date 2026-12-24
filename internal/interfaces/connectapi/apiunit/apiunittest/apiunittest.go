@@ -9,8 +9,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 )
 
-const HealthPath = "/healthz"
-
 type NoopTracer struct{}
 
 func (NoopTracer) TracerProvider() trace.TracerProvider {
@@ -19,7 +17,7 @@ func (NoopTracer) TracerProvider() trace.TracerProvider {
 
 func HealthRoutes(*connectapi.Options) (http.Handler, error) {
 	mux := http.NewServeMux()
-	mux.HandleFunc(HealthPath, func(writer http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc(connectapi.HealthPath, func(writer http.ResponseWriter, _ *http.Request) {
 		writer.WriteHeader(http.StatusOK)
 	})
 	return mux, nil
