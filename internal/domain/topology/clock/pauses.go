@@ -70,5 +70,8 @@ func readPauses(r *checkpoint.Reader, latest Reading) Pauses {
 	restored.PreviousAt = ReadReading(r, restored.ResumedAt)
 	restored.StoppedAt = ReadReading(r, restored.ResumedAt)
 	restored.VisibleChain = ReadReading(r, restored.StoppedAt)
+	if restored.PreviousAt > restored.StoppedAt {
+		r.Fail("a pause begins before the last resume")
+	}
 	return restored
 }

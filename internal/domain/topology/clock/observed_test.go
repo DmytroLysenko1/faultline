@@ -269,6 +269,7 @@ func TestObservedCheckpointRefusesValuesOutOfRange(t *testing.T) {
 			Arrivals:   arrivals,
 			LastDataAt: telemetrytest.Epoch(),
 			LowestAt:   telemetrytest.Epoch(),
+			SeenAt:     40 * time.Second,
 			Elapsed:    40 * time.Second,
 		}
 		edit(&observed)
@@ -297,9 +298,29 @@ func TestObservedCheckpointRefusesValuesOutOfRange(t *testing.T) {
 			}),
 			wantErr: checkpoint.ErrCorrupt,
 		},
-		"over the mark range": {
+		"no room left to age": {
 			observed: atEpoch(func(observed *clock.Observed) {
-				observed.Elapsed = (math.MaxUint32 + 1) * time.Second
+				observed.Arrivals.Epoch = time.Unix(0, 0).UTC()
+				observed.Arrivals.Elapsed = math.MaxUint32 * time.Second
+				observed.SeenAt, observed.Elapsed = observed.Arrivals.Elapsed, observed.Arrivals.Elapsed
+			}),
+			wantErr: checkpoint.ErrCorrupt,
+		},
+		"aged longer than the arrivals show": {
+			observed: atEpoch(func(observed *clock.Observed) {
+				observed.Elapsed = observed.SeenAt + 1
+			}),
+			wantErr: checkpoint.ErrCorrupt,
+		},
+		"last data after the last stamp NATS can put": {
+			observed: atEpoch(func(observed *clock.Observed) {
+				observed.LastDataAt = time.Unix(clock.LatestUnix+1, 0).UTC()
+			}),
+			wantErr: checkpoint.ErrCorrupt,
+		},
+		"lowest stamp before 1970": {
+			observed: atEpoch(func(observed *clock.Observed) {
+				observed.LowestAt = time.Unix(-1, 0).UTC()
 			}),
 			wantErr: checkpoint.ErrCorrupt,
 		},
@@ -347,6 +368,14 @@ func TestObservedCheckpointRefusesValuesOutOfRange(t *testing.T) {
 				PreviousAt:   37,
 				StoppedAt:    1,
 				VisibleChain: 1,
+			}),
+			wantErr: checkpoint.ErrCorrupt,
+		},
+		"previous resume after the last stop": {
+			observed: paused(clock.Pauses{
+				ResumedAt:  36,
+				PreviousAt: 2,
+				StoppedAt:  1,
 			}),
 			wantErr: checkpoint.ErrCorrupt,
 		},

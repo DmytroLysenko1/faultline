@@ -3,6 +3,7 @@ package clock_test
 import (
 	"bytes"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -77,36 +78,64 @@ func TestARestoredClockKeepsItsEpochAndNeverGoesBack(t *testing.T) {
 	}
 }
 
-func TestAClockCheckpointRefusesAClockThatWentBack(t *testing.T) {
+func TestAClockCheckpointIsAcceptedWhileItCanRunOn(t *testing.T) {
+	startedAt := func(epoch time.Time, elapsed time.Duration) clock.Monotonic {
+		return clock.Monotonic{
+			Started: true,
+			Epoch:   epoch,
+			Elapsed: elapsed,
+		}
+	}
+	const year = 365 * 24 * time.Hour
+	start1970 := time.Unix(0, 0).UTC()
+	behind := startedAt(telemetrytest.Epoch(), time.Minute)
+	behind.BehindFrom = telemetrytest.Epoch().Add(time.Minute - clock.LongestStep)
 	tests := []struct {
-		name  string
-		write func(w *checkpoint.Writer)
+		name    string
+		stored  clock.Monotonic
+		wantErr error
 	}{
-		{name: "negative elapsed", write: func(w *checkpoint.Writer) {
-			w.Bool(true)
-			w.Time(telemetrytest.Epoch())
-			w.Duration(-time.Second)
-			w.Time(time.Time{})
-		}},
-		{name: "behind since a moment within one step", write: func(w *checkpoint.Writer) {
-			w.Bool(true)
-			w.Time(telemetrytest.Epoch())
-			w.Duration(time.Minute)
-			w.Time(telemetrytest.Epoch().Add(time.Minute - clock.LongestStep))
-		}},
-		{name: "not started but with an epoch", write: func(w *checkpoint.Writer) {
-			w.Bool(false)
-			w.Time(telemetrytest.Epoch())
-			w.Duration(0)
-			w.Time(time.Time{})
-		}},
+		{
+			name:   "a server without a battery corrected from 1970 four times",
+			stored: startedAt(telemetrytest.Epoch().Add(-4*56*year), 4*56*year),
+		},
+		{
+			name:    "negative elapsed",
+			stored:  startedAt(telemetrytest.Epoch(), -time.Second),
+			wantErr: checkpoint.ErrCorrupt,
+		},
+		{
+			name:    "at the end of its range",
+			stored:  startedAt(start1970, math.MaxInt64),
+			wantErr: checkpoint.ErrCorrupt,
+		},
+		{
+			name:    "shows a time before 1970",
+			stored:  startedAt(start1970.Add(-time.Minute), 59*time.Second),
+			wantErr: checkpoint.ErrCorrupt,
+		},
+		{
+			name:    "shows a time after the last stamp NATS can put",
+			stored:  startedAt(time.Unix(clock.LatestUnix, 0).UTC(), time.Second),
+			wantErr: checkpoint.ErrCorrupt,
+		},
+		{
+			name:    "behind since a moment within one step",
+			stored:  behind,
+			wantErr: checkpoint.ErrCorrupt,
+		},
+		{
+			name: "not started but with an epoch",
+			stored: clock.Monotonic{
+				Epoch: telemetrytest.Epoch(),
+			},
+			wantErr: checkpoint.ErrCorrupt,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := restoreClock(tt.write)
-
-			if !errors.Is(err, checkpoint.ErrCorrupt) {
-				t.Errorf("err = %v, want ErrCorrupt", err)
+			if _, err := restoreClock(tt.stored.WriteCheckpoint); !errors.Is(err, tt.wantErr) {
+				t.Errorf("err = %v, want %v", err, tt.wantErr)
 			}
 		})
 	}

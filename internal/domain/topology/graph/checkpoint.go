@@ -1,15 +1,12 @@
 package graph
 
 import (
-	"math"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 )
-
-const latestUnix = uint64(math.MaxInt64 / time.Second)
 
 func (g *Graph) WriteCheckpoint(w *checkpoint.Writer) {
 	g.Stats.write(w)
@@ -172,7 +169,7 @@ func readEvidence(r *checkpoint.Reader, latest clock.Reading) Evidence {
 
 func readUnix(r *checkpoint.Reader) int64 {
 	seconds := r.Uint()
-	if seconds > latestUnix {
+	if seconds > uint64(clock.LatestUnix) {
 		r.Fail("the time of the last data is out of range")
 		return 0
 	}

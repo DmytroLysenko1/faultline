@@ -7,10 +7,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 )
 
-const (
-	LongestStep    = 35 * time.Second
-	longestElapsed = math.MaxUint32 * time.Second
-)
+const LongestStep = 35 * time.Second
 
 type Observed struct {
 	Arrivals   Monotonic
@@ -106,12 +103,13 @@ func (c *Observed) valid() bool {
 			Arrivals: c.Arrivals,
 		}
 	}
-	return within(c.Elapsed, longestElapsed) &&
-		within(c.SeenAt, c.Arrivals.Elapsed) &&
-		!c.LowestAt.IsZero() &&
-		!c.LowestAt.After(c.LastDataAt)
+	return c.spansFit() && c.stampsFit()
 }
 
-func within(value, limit time.Duration) bool {
-	return value >= 0 && value <= limit
+func (c *Observed) spansFit() bool {
+	return within(c.SeenAt, c.Arrivals.Elapsed) && within(c.Elapsed, min(c.SeenAt, longestAgeing))
+}
+
+func (c *Observed) stampsFit() bool {
+	return stampable(c.LastDataAt) && stampable(c.LowestAt) && !c.LowestAt.After(c.LastDataAt)
 }
