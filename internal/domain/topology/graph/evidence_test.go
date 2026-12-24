@@ -51,6 +51,44 @@ func (g *heardGraph) hearEvery30s(length time.Duration, names ...string) {
 	}
 }
 
+func TestStatusOfReadsTheFailureOfTheCallerNotOfTheCallee(t *testing.T) {
+	statuses := map[string]graph.Status{
+		"frontend": graph.Unconfirmed,
+		"cart":     graph.Inactive,
+	}
+	for failed, want := range statuses {
+		t.Run(failed+" failed", func(t *testing.T) {
+			g := heardGraph{
+				Graph: newTestGraph(t, graph.Limits{
+					MaxNodes: 2,
+					MaxEdges: 1,
+				}),
+				now: telemetrytest.Epoch(),
+			}
+			g.after(time.Second)
+			applied := g.Apply(&graph.Change{
+				Services: services("frontend", "cart"),
+				Calls: []call.Call{
+					{
+						Caller: telemetrytest.Service("frontend"),
+						Callee: telemetrytest.Service("cart"),
+					},
+				},
+			})
+			edge := g.EdgesByHandle()[applied.CallEdges[0]]
+			g.hearEvery30s(10*time.Minute, "frontend", "cart")
+			g.Lose(call.Lost{
+				Service: telemetrytest.Service(failed),
+				Side:    role.Caller,
+				Failed:  true,
+			})
+			if got := g.StatusOf(edge, g.Observed.Moment()); got != want {
+				t.Errorf("status = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
 func TestWhatTheGraphWritesAboutAService(t *testing.T) {
 	const started = 60
 	lose := func(half call.Lost) func(g *heardGraph) {
