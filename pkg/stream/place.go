@@ -1,8 +1,6 @@
 package stream
 
-import (
-	"time"
-)
+import "time"
 
 func (w *Windows[K, C]) Classify(t time.Time) Placement {
 	placement, _, _ := w.classify(t)
@@ -58,7 +56,7 @@ func (w *Windows[K, C]) classify(t time.Time) (Placement, int64, bool) {
 
 func (w *Windows[K, C]) horizonWindow(nanos int64, beyond bool) (int64, bool) {
 	id := floorDiv(nanos, int64(w.cfg.Size))
-	if beyond || id >= w.batch.firstLive+w.slotsPer {
+	if beyond || id >= w.horizonEnd() {
 		return w.batch.anchorID, true
 	}
 	return id, false

@@ -55,7 +55,7 @@ func (w *Windows[K, C]) counters() []*uint64 {
 
 func (w *Windows[K, C]) onHorizon(b *bucket, position int) bool {
 	return w.batch.known &&
-		b.windowID >= w.batch.firstLive && b.windowID-w.batch.firstLive < w.slotsPer &&
+		b.windowID >= w.batch.firstLive && b.windowID < w.horizonEnd() &&
 		floorMod(b.windowID, w.slotsPer) == int64(position) &&
 		b.final == (b.windowID < w.batch.openFrom)
 }
