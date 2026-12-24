@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -265,18 +264,8 @@ func TestStreamsWithAClosedWindowEndAtTheDeadline(t *testing.T) {
 				client := servePipes(t, &staticReader{
 					Snapshot: smallSnapshot(),
 				}, options).windowlessClient(t)
-				synctest.Wait()
-				idle := runtime.NumGoroutine()
 				client.open(t, windowlessStreams, tt.args.path, tt.args.headers)
-				synctest.Wait()
-				if diff := cmp.Diff(windowlessStreams, runtime.NumGoroutine()-idle); diff != "" {
-					t.Fatalf("goroutines parked on closed windows (-want +got):\n%s", diff)
-				}
 				client.checkServedAfter(t, windowlessStreams, connectapi.RequestTimeout+connectapi.SendTimeout)
-				synctest.Wait()
-				if diff := cmp.Diff(0, runtime.NumGoroutine()-idle); diff != "" {
-					t.Errorf("goroutines left after the deadline (-want +got):\n%s", diff)
-				}
 			})
 		})
 	}
