@@ -5,9 +5,11 @@ import (
 	"errors"
 	"math/rand/v2"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/call"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
@@ -111,5 +113,64 @@ func TestAMatcherCheckpointNeedsRoomForItsHalves(t *testing.T) {
 
 	if !errors.Is(err, checkpoint.ErrCorrupt) {
 		t.Errorf("err = %v, want four halves refused by a queue of three", err)
+	}
+}
+
+func TestAMatcherCheckpointRefusesADeadlineBeyondTheTTL(t *testing.T) {
+	limits := testLimits()
+	lastTombstone := func(pairing *matcher.Matcher) *time.Duration {
+		closed := &pairing.Tombstones
+		return &closed.Ring[(closed.Head+closed.Size-1)%len(closed.Ring)].Deadline
+	}
+	waiting := func(pairing *matcher.Matcher) *time.Duration {
+		front, _ := pairing.Pending.Front()
+		return &pairing.Pending.At(front).Deadline
+	}
+	tests := []struct {
+		name     string
+		deadline func(pairing *matcher.Matcher) *time.Duration
+		later    time.Duration
+		wantErr  error
+	}{
+		{
+			name:     "a half that has just arrived",
+			deadline: waiting,
+		},
+		{
+			name:     "a half that waits longer than the ttl",
+			deadline: waiting,
+			later:    1,
+			wantErr:  checkpoint.ErrCorrupt,
+		},
+		{
+			name:     "a tombstone that has just been set",
+			deadline: lastTombstone,
+		},
+		{
+			name:     "a tombstone that lives longer than the ttl",
+			deadline: lastTombstone,
+			later:    1,
+			wantErr:  checkpoint.ErrCorrupt,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pairing := newMatcher(t)
+			beginAt(pairing, time.Hour)
+			for _, half := range []span.Span{
+				telemetrytest.Client(t, 1, 1, "frontend", nil),
+				telemetrytest.Server(t, 1, 2, "cart", nil),
+				telemetrytest.Client(t, 2, 1, "frontend", nil),
+			} {
+				pairing.Match(&half)
+			}
+			*tt.deadline(pairing) += tt.later
+
+			_, err := restoreMatcher(limits, ignoreLost, matcherCheckpoint(t, pairing))
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Errorf("err = %v, want %v", err, tt.wantErr)
+			}
+		})
 	}
 }
