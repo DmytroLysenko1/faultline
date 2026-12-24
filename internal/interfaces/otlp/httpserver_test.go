@@ -71,6 +71,7 @@ const (
 	unsentTailBytes       = 10
 	brokenHeader          = "header without a colon"
 	longestPublish        = 3 * time.Second
+	briefPublish          = time.Millisecond
 	justInTime            = time.Millisecond
 	bodyWrittenAhead      = 1
 	stalledBodyBytes      = 1000
@@ -1094,19 +1095,36 @@ type unreadContinueCase struct {
 
 type unreadContinueOutcome struct {
 	ClosedAfter time.Duration
+	Accepted    int
 	TooSlow     uint64
 	InUse       int
 	InFlight    int
 }
 
+func writingFor(limit time.Duration) func(*testing.T, serverFixture) serverFixture {
+	return func(_ *testing.T, fixture serverFixture) serverFixture {
+		fixture.server.WriteTimeout = limit
+		return fixture
+	}
+}
+
 func unreadContinueCases() []unreadContinueCase {
 	return []unreadContinueCase{
 		{
-			name:     "100 Continue before the body of an export",
-			prepare:  keepFixture,
+			name:     "100 Continue given up just before the slot hold limit",
+			prepare:  writingFor(SlotHoldLimit - justInTime),
 			requests: exportsOf(1, expectingContinue),
 			want: unreadContinueOutcome{
-				ClosedAfter: SlotHoldLimit,
+				ClosedAfter: SlotHoldLimit - justInTime,
+				Accepted:    1,
+			},
+		},
+		{
+			name:     "100 Continue given up just after the slot hold limit",
+			prepare:  writingFor(SlotHoldLimit + justInTime),
+			requests: exportsOf(1, expectingContinue),
+			want: unreadContinueOutcome{
+				ClosedAfter: SlotHoldLimit + justInTime,
 				TooSlow:     1,
 			},
 		},
@@ -1141,7 +1159,12 @@ func TestAnAnswerOfTheServerItselfThatIsNeverReadHasAnEnd(t *testing.T) {
 	for _, test := range unreadContinueCases() {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				fixture := test.prepare(t, serverOf(t, newRunFixture(t, acceptFunc(accepting))))
+				accepted := 0
+				counting := acceptFunc(func(context.Context, ptraceotlp.ExportRequest) (ingest.AcceptResult, error) {
+					accepted++
+					return ingest.AcceptResult{}, nil
+				})
+				fixture := test.prepare(t, serverOf(t, newRunFixture(t, counting)))
 				closed := firstTime(fixture.server, http.StateClosed)
 				client := fixture.servePipes(t).dial(t)
 				started := time.Now()
@@ -1155,6 +1178,7 @@ func TestAnAnswerOfTheServerItselfThatIsNeverReadHasAnEnd(t *testing.T) {
 				stats := fixture.gate.Stats()
 				got := unreadContinueOutcome{
 					ClosedAfter: closedAfter,
+					Accepted:    accepted,
 					TooSlow:     stats.TooSlow,
 					InUse:       stats.InUse,
 					InFlight:    fixture.handlersInFlight(),
@@ -1971,6 +1995,137 @@ func TestTheHeaderBudgetResetsPerRequest(t *testing.T) {
 	}
 }
 
+type pipelinedOutcome struct {
+	Statuses    []int
+	ClosedAfter time.Duration
+}
+
+type pipelinedCase struct {
+	name   string
+	first  func(t *testing.T) rawRequest
+	second func(t *testing.T) rawRequest
+	secure bool
+	want   pipelinedOutcome
+}
+
+func exportWithAHeaderOf(size int) func(t *testing.T) rawRequest {
+	return func(t *testing.T) rawRequest {
+		t.Helper()
+		return padded(exportOf(t), size)
+	}
+}
+
+func exportOfExactlyTheLimit(t *testing.T) rawRequest {
+	t.Helper()
+	request := exportOf(t)
+	request.body = requestOfExactlyTheLimit(t)
+	return request
+}
+
+func getWithoutAToken(*testing.T) rawRequest {
+	return rawRequest{
+		method: http.MethodGet,
+		target: tracesPath.String(),
+	}
+}
+
+func bothPublished() pipelinedOutcome {
+	return pipelinedOutcome{
+		Statuses:    []int{http.StatusOK, http.StatusOK},
+		ClosedAfter: 2*briefPublish + MaxConnectionIdle,
+	}
+}
+
+func pipelinedCases() []pipelinedCase {
+	return []pipelinedCase{
+		{
+			name:   "a 24 KiB header over plain TCP",
+			first:  exportOf,
+			second: exportWithAHeaderOf(oversizedHeaderBytes),
+			want: pipelinedOutcome{
+				Statuses:    []int{http.StatusOK},
+				ClosedAfter: briefPublish,
+			},
+		},
+		{
+			name:   "a 24 KiB header over TLS",
+			first:  exportOf,
+			second: exportWithAHeaderOf(oversizedHeaderBytes),
+			secure: true,
+			want: pipelinedOutcome{
+				Statuses:    []int{http.StatusOK, http.StatusBadRequest},
+				ClosedAfter: briefPublish,
+			},
+		},
+		{
+			name:   "a 24 KiB header over TLS from a client without a token",
+			first:  getWithoutAToken,
+			second: exportWithAHeaderOf(oversizedHeaderBytes),
+			secure: true,
+			want: pipelinedOutcome{
+				Statuses: []int{http.StatusMethodNotAllowed, http.StatusBadRequest},
+			},
+		},
+		{
+			name:   "a 17 KiB header over plain TCP",
+			first:  exportOf,
+			second: exportWithAHeaderOf(fittingHeaderBytes),
+			want:   bothPublished(),
+		},
+		{
+			name:   "a 17 KiB header over TLS",
+			first:  exportOf,
+			second: exportWithAHeaderOf(fittingHeaderBytes),
+			secure: true,
+			want:   bothPublished(),
+		},
+		{
+			name:   "an export of 4 MiB over TLS",
+			first:  exportOf,
+			second: exportOfExactlyTheLimit,
+			secure: true,
+			want:   bothPublished(),
+		},
+	}
+}
+
+func publishingBriefly(context.Context, ingest.AcceptCommand) (ingest.AcceptResult, error) {
+	synctest.Sleep(briefPublish)
+	return ingest.AcceptResult{}, nil
+}
+
+func (p httpPort) dialSealed(t *testing.T, secure bool) *rawClient {
+	t.Helper()
+	conn := p.inner.connect()
+	if !secure {
+		return newRawClient(t, conn)
+	}
+	return newRawClient(t, dialRecords(t, conn, p.trusting))
+}
+
+func TestARequestReadAheadKeepsTheHeaderBudget(t *testing.T) {
+	for _, test := range pipelinedCases() {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				port := serveHTTPPort(t, portFor(1, publishingBriefly), test.secure)
+				closed := firstTime(port.fixture.server, http.StateClosed)
+				client := port.dialSealed(t, test.secure)
+				started := time.Now()
+				client.send(test.first(t), test.second(t))
+				statuses := client.statuses(stopNever)
+				<-closed
+				got := pipelinedOutcome{
+					Statuses:    statuses,
+					ClosedAfter: time.Since(started),
+				}
+				if diff := cmp.Diff(test.want, got); diff != "" {
+					t.Errorf("a request read ahead of the answer before it (-want +got):\n%s", diff)
+				}
+			})
+		})
+	}
+}
+
 func TestTheHeaderBudgetHoldsForPipelinedConnections(t *testing.T) {
 	server := serveLoopback(t, newRunFixture(t, acceptFunc(accepting)), plainLoopback())
 	request := exportOf(t)
@@ -2138,8 +2293,7 @@ func legalTraffics() []legalTraffic {
 
 func largestExports(t *testing.T) map[string]rawRequest {
 	t.Helper()
-	request := exportOf(t)
-	request.body = requestOfExactlyTheLimit(t)
+	request := exportOfExactlyTheLimit(t)
 	chunked := request
 	chunked.chunked = true
 	return map[string]rawRequest{
