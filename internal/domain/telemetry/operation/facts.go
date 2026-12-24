@@ -14,6 +14,17 @@ const (
 	attrRPCMethod         = "rpc.method"
 )
 
+type Facts struct {
+	HTTPMethod string
+	Route      string
+	Path       string
+	Target     string
+	URL        string
+	RPCSystem  string
+	RPCService string
+	RPCMethod  string
+}
+
 func (f *Facts) Set(key, value string) bool {
 	if field := f.currentField(key); field != nil {
 		fill(field, value, value != "")
