@@ -63,7 +63,7 @@ processing.Pipeline ◄── [spanFeed].Receive(ctx, 64, maxWait) — паке�
    │  итерация: Apply пакетов и пульсов → [Fire()] → [Snapshot → Publish → Release held]     [clock].Now() — только каденс Fire
    ▼
 topology.Builder                                   — доменный фасад, единственный владелец порядка и ревизии снимка
-   ├ matcher.Matcher   Match(span, now) → (Call, Outcome)
+   ├ matcher.Matcher   Match(span) → (Call, Outcome)
    ├ graph.Graph       Apply(change) → Applied{хэндлы}
    └ traffic.Traffic   Begin(batch) → RecordCall… / RecordServed… → End() ; Fire() ; Changed() ; View()
         ├ stream.Watermark                         (FR-STR-002: кандидат пакета, функция журнала)
@@ -94,7 +94,7 @@ topology.Builder.Snapshot() = graph.View + traffic.View (по хэндлу) + с
 | `internal/domain/topology/cardinality` | `Registry`, `ID`, `Limits`, `Stats` | `telemetry/operation`, `handle` |
 | `internal/domain/topology/role` | + `Role.Entry` (корневой server-спан) | как в шаге 1 |
 | `internal/domain/topology/call` | `Call` + `Interval`, `Operation` | `resource`, `eventtime`, `operation` |
-| `internal/domain/topology/matcher` | `Match(span, now) (call.Call, Outcome)`, `Outcome.Served` | + `operation` |
+| `internal/domain/topology/matcher` | `Match(span) (call.Call, Outcome)`, `Outcome.Served` | + `operation` |
 | `internal/domain/topology/graph` | `Apply(*Change) Applied`, хэндлы, `Node.Served` | + `handle` |
 | `internal/domain/topology/red` | `Cell`, `Counts`, `WindowStats` (VO), `PaneKind`, `Summarize` | `pkg/sketch`, `pkg/stream` |
 | `internal/domain/topology/traffic` | `Traffic`, `Limits`, `View`, `SubjectRED`, `SeriesKey`, `Final`, `FinalSink`, `Stats` | `pkg/*`, `red`, `cardinality`, `handle`, `call`, `telemetry/*` |
