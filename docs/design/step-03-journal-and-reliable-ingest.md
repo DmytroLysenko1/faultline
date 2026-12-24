@@ -841,7 +841,7 @@ Circuit breaker не нужен: зависимость одна (NATS), отк�
 | 20 | повтор уже записанного | OK (`Duplicate`) | одна запись | I13 | E (= строка 1) |
 | 21 | OS crash / `docker stop` узла + смена лидера | `docker stop` — потерь нет; OS crash — граница профиля (D-7') | — | I13 (граница) | C `TestDockerStopOfAReplicaLosesNoAcknowledgedRecord`; L E0.5 |
 | 22 | стрим партиции удалён и создан заново | ингестер: OK в новый стрим | процессор: личность не совпала с чекпоинтом → стоп без удержания, код 1; оператор — `CHECKPOINT_RECOVERY=discard` | I15 | E `TestARecreatedStreamStopsTheFeedWithoutRetention` |
-| 23 | часы лидера впереди на 10 min | ничего | `ReceivedAt` по метке писателя; `journal.clock_skew` | I14 | U `TestAFastLeaderClockDoesNotMoveReceivedAt` |
+| 23 | часы лидера впереди на 10 min | ничего | окна: `ReceivedAt` по метке писателя; сопоставление: ожидание растёт на шаг `WrittenAt`; старение рёбер идёт по метке NATS (`StampedAt`), один шаг ≤ 35 s; `journal.clock_skew` | I14 | U `TestAFastLeaderClockDoesNotMoveReceivedAt` |
 | 24 | **два процессора / зомби-держатель после паузы GC** | ничего | второй ждёт аренду; зомби не проходит CAS указателя по эпохе; удержание только после CAS нового | I15, I14 | E `TestAStaleLeaseHolderCannotMoveTheCheckpointPointer`, `TestOnlyTheLeaseHolderReadsWritesHeartbeatsAndPurges` |
 | 25 | системная порча | ничего | стоп на 3-й порче в пределах 100 позиций стрима; окно переживает рестарт | I15, I19 | U+E `TestSystemicCorruptionHaltsInsteadOfDraining` |
 | 26–27 | [3b] поток мелких запросов; N клиентов и злой клиент | `RESOURCE_EXHAUSTED`; справедливая доля по токену | — | I5 | как в ред. 2 (приложение А) + `TestTheShareFollowsTheActiveTokens`, `TestEveryAdmittedRPCReleasesItsSlot` |
