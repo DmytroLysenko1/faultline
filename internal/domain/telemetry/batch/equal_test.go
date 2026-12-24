@@ -24,7 +24,7 @@ func TestBatchEqualDistinguishesHeartbeatEveryTimeAndSpans(t *testing.T) {
 		},
 			Want: true},
 		{Name: "heartbeat versus an empty data batch", Args: func(*testing.T) (batch.Batch, batch.Batch) {
-			pulse := batch.Heartbeat(at)
+			pulse := batch.Heartbeat(batch.AtOnce(at))
 			empty := batch.Batch{
 				Times: pulse.Times,
 			}

@@ -134,10 +134,10 @@ func withHeartbeats(rng *rand.Rand, batches []batch.Batch) []batch.Batch {
 	for _, received := range batches {
 		out = append(out, received)
 		if rng.IntN(4) == 0 {
-			out = append(out, batch.Heartbeat(received.ReceivedAt))
+			out = append(out, batch.Heartbeat(batch.AtOnce(received.ReceivedAt)))
 		}
 	}
-	return append(out, batch.Heartbeat(telemetrytest.Epoch().Add(time.Hour)))
+	return append(out, batch.Heartbeat(batch.AtOnce(telemetrytest.Epoch().Add(time.Hour))))
 }
 
 func (j *journal) replay(t *testing.T, builder *topology.Builder, sink *finalsSink, from, to int) run {
@@ -546,7 +546,7 @@ func TestTheClockIsAFunctionOfTheJournal(t *testing.T) {
 			a.Now = a.Now.Add(seconds(rng.IntN(120) - 20))
 			received := a.Batch(a.called()...)
 			if rng.IntN(3) == 0 {
-				received = new(batch.Heartbeat(a.Now))
+				received = new(batch.Heartbeat(batch.AtOnce(a.Now)))
 			}
 			a.Builder.Apply(received)
 			uninterrupted.Apply(received)
@@ -623,7 +623,7 @@ func (a *ageing) randomRecord(rng *rand.Rand) *batch.Batch {
 		a.Now = a.Now.Add(seconds(rng.IntN(1200) - 600))
 	}
 	if rng.IntN(4) == 0 {
-		return new(batch.Heartbeat(a.Now))
+		return new(batch.Heartbeat(batch.AtOnce(a.Now)))
 	}
 	feeds := []func() []span.Span{
 		a.called,
@@ -798,7 +798,7 @@ func forgedImages(tb testing.TB) [][]byte {
 func watermarkInYear9999(tb testing.TB) *topology.Builder {
 	tb.Helper()
 	builder := newTestBuilder(tb, builderLimits())
-	forged := batch.Heartbeat(telemetrytest.Epoch())
+	forged := batch.Heartbeat(batch.AtOnce(telemetrytest.Epoch()))
 	forged.ReceivedAt = time.Date(9999, time.January, 1, 0, 0, 0, 0, time.UTC)
 	builder.Apply(&forged)
 	return builder

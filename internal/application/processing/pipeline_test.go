@@ -357,7 +357,7 @@ func TestAHeartbeatClosesWindowsWithoutItsOwnPublish(t *testing.T) {
 	tick := firePeriod / 4
 	answers := []answer{
 		waitedFor(tick, batches.timedPair(t, 0)),
-		waitedFor(tick, processingtest.NewDelivery(batch.Heartbeat(telemetrytest.Epoch().Add(heartbeatAhead)))),
+		waitedFor(tick, processingtest.NewDelivery(batch.Heartbeat(batch.AtOnce(telemetrytest.Epoch().Add(heartbeatAhead))))),
 		waitedFor(firePeriod - 2*tick),
 	}
 	store := &recordingStore{}

@@ -34,7 +34,7 @@ func TestCandidateIsTheLatestEndNotLaterThanTheReceiveTime(t *testing.T) {
 		Want want
 	}{
 		{Name: "heartbeat is its receive time", Args: func(*testing.T) batch.Batch {
-			return batch.Heartbeat(receivedAt)
+			return batch.Heartbeat(batch.AtOnce(receivedAt))
 		},
 			Want: want{
 				Candidate: receivedAt,
@@ -86,7 +86,7 @@ func mustBatch(t *testing.T, receivedAt time.Time, spans ...span.Span) batch.Bat
 }
 
 func TestHeartbeatIsABatchWithoutSpans(t *testing.T) {
-	pulse := batch.Heartbeat(time.Unix(5, 0))
+	pulse := batch.Heartbeat(batch.AtOnce(time.Unix(5, 0)))
 	data := mustBatch(t, time.Unix(5, 0), spanEndingAt(t, 1, 2*time.Second))
 
 	type observed struct {

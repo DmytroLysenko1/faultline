@@ -31,7 +31,7 @@ func New(spans []span.Span, at time.Time) (Batch, error) {
 	if err != nil {
 		return Batch{}, err
 	}
-	made.Times = atOnce(at)
+	made.Times = AtOnce(at)
 	return made, nil
 }
 
@@ -45,14 +45,14 @@ func NewOwning(spans []span.Span) (Batch, error) {
 	}, nil
 }
 
-func Heartbeat(at time.Time) Batch {
+func Heartbeat(times Times) Batch {
 	return Batch{
-		Times:     atOnce(at),
+		Times:     times,
 		Heartbeat: true,
 	}
 }
 
-func atOnce(at time.Time) Times {
+func AtOnce(at time.Time) Times {
 	return Times{
 		ReceivedAt: at,
 		StampedAt:  at,

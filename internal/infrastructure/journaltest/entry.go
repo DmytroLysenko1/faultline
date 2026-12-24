@@ -40,9 +40,6 @@ type entry struct {
 
 func heartbeatBefore(next *batch.Batch) entry {
 	return entry{
-		batch: batch.Batch{
-			Times:     next.Times,
-			Heartbeat: true,
-		},
+		batch: batch.Heartbeat(next.Times),
 	}
 }

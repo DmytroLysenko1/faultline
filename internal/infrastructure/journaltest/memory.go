@@ -112,7 +112,7 @@ func (j *Memory) enqueueLocked(next *entry) error {
 	if err := j.roomLocked(next); err != nil {
 		return err
 	}
-	j.stampLocked(&next.batch)
+	next.batch.Times = j.timesLocked()
 	if j.idle.DueBefore(&next.batch) && j.roomForHeartbeatLocked() {
 		j.pushLocked(new(heartbeatBefore(&next.batch)))
 	}
@@ -137,11 +137,8 @@ func (j *Memory) pulseIfIdle() {
 		return
 	}
 	pulse := entry{
-		batch: batch.Batch{
-			Heartbeat: true,
-		},
+		batch: batch.Heartbeat(j.timesLocked()),
 	}
-	j.stampLocked(&pulse.batch)
 	if j.idle.Due(pulse.batch.ReceivedAt) {
 		j.pushLocked(&pulse)
 	}
@@ -163,12 +160,12 @@ func (j *Memory) pushLocked(next *entry) {
 	j.held = j.held.with(next)
 }
 
-func (j *Memory) stampLocked(made *batch.Batch) {
+func (j *Memory) timesLocked() batch.Times {
 	now := j.source.Now()
 	if now.After(j.latest) {
 		j.latest = now
 	}
-	made.Times = batch.Times{
+	return batch.Times{
 		ReceivedAt: j.latest,
 		StampedAt:  now,
 		WrittenAt:  now,

@@ -52,7 +52,7 @@ func receivedAt(t *testing.T, at time.Time, spans ...span.Span) batch.Batch {
 }
 
 func flush(builder *topology.Builder, from time.Time) {
-	builder.Apply(new(batch.Heartbeat(from.Add(redFlushAhead))))
+	builder.Apply(new(batch.Heartbeat(batch.AtOnce(from.Add(redFlushAhead)))))
 }
 
 func redOf(stats red.WindowStats) red.WindowStats {
@@ -179,7 +179,7 @@ func TestRevisionMovesWithREDButNotWithTheWatermark(t *testing.T) {
 		{
 			Name: "a heartbeat that closes no window moves only the watermark",
 			Args: func() {
-				builder.Apply(new(batch.Heartbeat(start.Add(5 * time.Second))))
+				builder.Apply(new(batch.Heartbeat(batch.AtOnce(start.Add(5 * time.Second)))))
 			},
 			Want: check{Revision: 2, GeneratedAt: start.Add(time.Second), WatermarkMoved: true},
 		},

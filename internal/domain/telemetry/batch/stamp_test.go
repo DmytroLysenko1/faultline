@@ -29,7 +29,7 @@ func TestABatchMadeAtOneInstantCarriesItInEveryTime(t *testing.T) {
 	}
 	made := map[string]batch.Batch{
 		"data":      mustBatch(t, at, spanEndingAt(t, 1, 2*time.Second)),
-		"heartbeat": batch.Heartbeat(at),
+		"heartbeat": batch.Heartbeat(batch.AtOnce(at)),
 	}
 	for name, stamped := range made {
 		t.Run(name, func(t *testing.T) {

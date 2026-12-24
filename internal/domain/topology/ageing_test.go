@@ -459,7 +459,7 @@ func (a *ageing) lostNowAndThenThenSilent(lost func(service string) span.Span) {
 func (a *ageing) heartbeats(length time.Duration) {
 	for end := a.Now.Add(length); a.Now.Before(end); {
 		a.Now = a.Now.Add(batchEvery)
-		a.Builder.Apply(new(batch.Heartbeat(a.Now)))
+		a.Builder.Apply(new(batch.Heartbeat(batch.AtOnce(a.Now))))
 		a.Builder.Fire()
 	}
 }
@@ -494,7 +494,7 @@ func TestHeartbeatsDoNotAge(t *testing.T) {
 	builder.Fire()
 	last, before := builder.Snapshot().LastDataAt, builder.Graph.Observed
 
-	builder.Apply(new(batch.Heartbeat(last.Add(25 * time.Hour))))
+	builder.Apply(new(batch.Heartbeat(batch.AtOnce(last.Add(25 * time.Hour)))))
 
 	after := builder.Graph.Observed
 	after.Arrivals = before.Arrivals

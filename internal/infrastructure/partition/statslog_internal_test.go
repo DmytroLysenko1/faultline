@@ -345,7 +345,7 @@ func secretTraffic(t *testing.T) *topology.Snapshot {
 	nameOperations(onTime.Spans)
 	builder.Apply(&onTime)
 	closed := end.Add(flushAhead)
-	builder.Apply(new(batch.Heartbeat(closed)))
+	builder.Apply(new(batch.Heartbeat(batch.AtOnce(closed))))
 	late := processingtest.TimedPairs(t, balancedPairs+1, latePairs, end)
 	nameOperations(late.Spans)
 	arrived, err := batch.New(late.Spans, closed)
