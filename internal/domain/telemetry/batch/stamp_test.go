@@ -10,33 +10,19 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 )
 
-type batchTimes struct {
-	ReceivedAt time.Time
-	StampedAt  time.Time
-	WrittenAt  time.Time
-}
-
-func timesOf(made batch.Batch) batchTimes {
-	return batchTimes{
-		ReceivedAt: made.ReceivedAt,
-		StampedAt:  made.StampedAt,
-		WrittenAt:  made.WrittenAt,
-	}
-}
-
 func TestNewOwningLeavesTheBatchUnstamped(t *testing.T) {
 	unstamped, err := batch.NewOwning([]span.Span{spanEndingAt(t, 1, 50*time.Second)})
 	if err != nil {
 		t.Fatalf("NewOwning: %v", err)
 	}
-	if diff := cmp.Diff(batchTimes{}, timesOf(unstamped)); diff != "" {
+	if diff := cmp.Diff(batch.Times{}, unstamped.Times); diff != "" {
 		t.Errorf("times before the journal stamps the batch (-want +got):\n%s", diff)
 	}
 }
 
 func TestABatchMadeAtOneInstantCarriesItInEveryTime(t *testing.T) {
 	at := time.Unix(5, 0)
-	want := batchTimes{
+	want := batch.Times{
 		ReceivedAt: at,
 		StampedAt:  at,
 		WrittenAt:  at,
@@ -47,7 +33,7 @@ func TestABatchMadeAtOneInstantCarriesItInEveryTime(t *testing.T) {
 	}
 	for name, stamped := range made {
 		t.Run(name, func(t *testing.T) {
-			if diff := cmp.Diff(want, timesOf(stamped)); diff != "" {
+			if diff := cmp.Diff(want, stamped.Times); diff != "" {
 				t.Errorf("times mismatch (-want +got):\n%s", diff)
 			}
 		})

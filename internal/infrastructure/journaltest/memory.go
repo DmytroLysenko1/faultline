@@ -168,6 +168,9 @@ func (j *Memory) stampLocked(made *batch.Batch) {
 	if now.After(j.latest) {
 		j.latest = now
 	}
-	made.Stamp(now)
-	made.ReceivedAt = j.latest
+	made.Times = batch.Times{
+		ReceivedAt: j.latest,
+		StampedAt:  now,
+		WrittenAt:  now,
+	}
 }

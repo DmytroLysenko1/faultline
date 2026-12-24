@@ -13,22 +13,26 @@ var ErrEmpty = errors.New("empty batch")
 
 const spanFixedBytes = 256
 
-type Batch struct {
-	Spans      []span.Span
+type Times struct {
 	ReceivedAt time.Time
 	StampedAt  time.Time
 	WrittenAt  time.Time
-	Latest     eventtime.Interval
-	Heartbeat  bool
 }
 
-func New(spans []span.Span, receivedAt time.Time) (Batch, error) {
-	unstamped, err := NewOwning(slices.Clone(spans))
+type Batch struct {
+	Times
+	Spans     []span.Span
+	Latest    eventtime.Interval
+	Heartbeat bool
+}
+
+func New(spans []span.Span, at time.Time) (Batch, error) {
+	made, err := NewOwning(slices.Clone(spans))
 	if err != nil {
 		return Batch{}, err
 	}
-	unstamped.Stamp(receivedAt)
-	return unstamped, nil
+	made.Times = atOnce(at)
+	return made, nil
 }
 
 func NewOwning(spans []span.Span) (Batch, error) {
@@ -41,16 +45,19 @@ func NewOwning(spans []span.Span) (Batch, error) {
 	}, nil
 }
 
-func Heartbeat(receivedAt time.Time) Batch {
-	pulse := Batch{
+func Heartbeat(at time.Time) Batch {
+	return Batch{
+		Times:     atOnce(at),
 		Heartbeat: true,
 	}
-	pulse.Stamp(receivedAt)
-	return pulse
 }
 
-func (b *Batch) Stamp(instant time.Time) {
-	b.ReceivedAt, b.StampedAt, b.WrittenAt = instant, instant, instant
+func atOnce(at time.Time) Times {
+	return Times{
+		ReceivedAt: at,
+		StampedAt:  at,
+		WrittenAt:  at,
+	}
 }
 
 func (b *Batch) Candidate() (time.Time, bool) {

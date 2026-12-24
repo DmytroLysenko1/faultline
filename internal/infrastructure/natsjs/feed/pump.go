@@ -222,8 +222,11 @@ func (p *pump) decode(next *message, header *record.Header) (*delivery, error) {
 	if err != nil {
 		return nil, err
 	}
-	made.StampedAt, made.WrittenAt = next.stamped, header.WrittenAt
-	made.ReceivedAt = p.stamp(next.stamped, header.WrittenAt)
+	made.Times = batch.Times{
+		ReceivedAt: p.stamp(next.stamped, header.WrittenAt),
+		StampedAt:  next.stamped,
+		WrittenAt:  header.WrittenAt,
+	}
 	position := processing.Position{
 		Partition: p.partition,
 		Sequence:  next.sequence,
@@ -267,9 +270,10 @@ func (p *pump) delivery(made *batch.Batch, position processing.Position, weight 
 }
 
 func (p *pump) send(ctx context.Context, made *delivery) error {
+	heartbeat := made.batch.Heartbeat
 	select {
 	case p.out <- made:
-		p.counters.handed(made.batch.Heartbeat)
+		p.counters.handed(heartbeat)
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()

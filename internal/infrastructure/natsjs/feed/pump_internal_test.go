@@ -256,6 +256,32 @@ func TestARecordKeepsTheTimeNATSPutOnItAndTheTimeOfItsWriter(t *testing.T) {
 	})
 }
 
+func TestTheReceiverMayChangeTheBatchItWasGiven(t *testing.T) {
+	const records = 64
+	synctest.Test(t, func(t *testing.T) {
+		h := open(t, &Start{}, testOptions(), answering())
+		for sequence := range uint64(records) {
+			h.reader.push(step{
+				next: heartbeatAt(t, sequence+1, at(0), at(0)),
+			})
+		}
+
+		for range records {
+			received, err := h.feed.Receive(t.Context(), 1, time.Second)
+			if err != nil || len(received) != 1 {
+				t.Fatalf("Receive = %d deliveries, %v, want one", len(received), err)
+			}
+			received[0].Batch().Heartbeat = false
+			received[0].Release()
+		}
+
+		synctest.Wait()
+		if got := h.feed.Stats().Heartbeats; got != records {
+			t.Errorf("%d heartbeats counted, want %d", got, records)
+		}
+	})
+}
+
 func TestPositionsOnlyGrowAndARemovedRangeIsCountedAsAGap(t *testing.T) {
 	tests := []struct {
 		name      string

@@ -24,9 +24,11 @@ func TestBatchEqualDistinguishesHeartbeatEveryTimeAndSpans(t *testing.T) {
 		},
 			Want: true},
 		{Name: "heartbeat versus an empty data batch", Args: func(*testing.T) (batch.Batch, batch.Batch) {
-			var empty batch.Batch
-			empty.Stamp(at)
-			return batch.Heartbeat(at), empty
+			pulse := batch.Heartbeat(at)
+			empty := batch.Batch{
+				Times: pulse.Times,
+			}
+			return pulse, empty
 		}},
 		{Name: "another receive time", Args: func(t *testing.T) (batch.Batch, batch.Batch) {
 			receivedLater := data(t)
