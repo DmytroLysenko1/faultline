@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"math/rand/v2"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -392,6 +393,36 @@ func TestAnotherVersionIsIncompatible(t *testing.T) {
 
 	if !errors.Is(err, topology.ErrCheckpointIncompatible) {
 		t.Errorf("err = %v, want ErrCheckpointIncompatible", err)
+	}
+}
+
+const (
+	version1Steps    = 40
+	version1StepTime = 30 * time.Second
+	version1OutEnv   = "FIXTURE_OUT"
+)
+
+func TestTheVersion1FixtureIsWrittenByThisFormat(t *testing.T) {
+	builder, now := newTestBuilder(t, builderLimits()), telemetrytest.Epoch()
+	for step := range uint64(version1Steps) {
+		now = now.Add(version1StepTime)
+		builder.Apply(receivedAt(t, now, slices.Concat(
+			timedPair(t, 2*step+1, "api", "db", now, false),
+			timedPair(t, 2*step+2, "shop", "pay", now, false),
+		)...))
+	}
+	written := checkpointOf(t, builder)
+	if path := os.Getenv(version1OutEnv); path != "" {
+		if err := os.WriteFile(path, written, 0o600); err != nil {
+			t.Fatalf("write fixture: %v", err)
+		}
+	}
+	kept, err := os.ReadFile("testdata/checkpoint-v1.bin")
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	if !bytes.Equal(written, kept) {
+		t.Errorf("the builder writes %d bytes that differ from the %d bytes of the fixture", len(written), len(kept))
 	}
 }
 
