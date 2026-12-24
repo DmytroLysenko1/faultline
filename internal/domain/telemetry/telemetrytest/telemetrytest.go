@@ -173,6 +173,15 @@ func NumberedSpan(tb testing.TB, spanKind kind.Kind, n uint64, serviceName strin
 	}, &fields)
 }
 
+func NumberedSpans(tb testing.TB, spanKind kind.Kind, first, count uint64, serviceName string) []span.Span {
+	tb.Helper()
+	spans := make([]span.Span, 0, count)
+	for offset := range count {
+		spans = append(spans, NumberedSpan(tb, spanKind, first+offset, serviceName))
+	}
+	return spans
+}
+
 func WorstResource(index int) resource.Resource {
 	suffix := fmt.Sprintf("%0*d", worstIndexDigits, index)
 	return resource.Resource{

@@ -12,6 +12,8 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/kind"
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
@@ -63,9 +65,9 @@ func TestACorruptRecordIsCopiedToTheDLQOnceAndSkipped(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			l := startLive(t, singleNode, oneReplica)
-			l.publish(t, spansOf(t, 0))
+			l.publishFrom(t, 0)
 			l.publishRaw(t, tt.corrupt)
-			l.publish(t, spansOf(t, 10))
+			l.publishFrom(t, 10)
 			created := strconv.FormatInt(l.info(t).Created.UnixNano(), 10)
 			first := l.open(t, feed.Start{}, optionsOf(l.topology))
 
@@ -135,7 +137,7 @@ func TestDLQOutageStallsVisiblyOnNATS(t *testing.T) {
 			l := startLive(t, singleNode, oneReplica)
 			tt.damage(t, l)
 			l.publishRaw(t, []byte(garbage))
-			l.publish(t, spansOf(t, 0))
+			l.publishFrom(t, 0)
 			opened := l.open(t, feed.Start{}, optionsOf(l.topology))
 
 			settled(t, "a visible stall", func() bool { return opened.Stats().DeadLetterLastError == tt.wantClass })
@@ -186,7 +188,7 @@ func TestAPermanentDLQRefusalStopsTheFeedOnNATS(t *testing.T) {
 			l := startLive(t, singleNode, oneReplica)
 			tt.damage(t, l)
 			l.publishRaw(t, []byte(garbage))
-			l.publish(t, spansOf(t, 0))
+			l.publishFrom(t, 0)
 			opened := l.open(t, feed.Start{}, optionsOf(l.topology))
 
 			got, err := receiveUntilStopped(t, opened)
@@ -220,7 +222,7 @@ func TestClosedFeedConnectionStopsTheDeadLetterHold(t *testing.T) {
 		t.Fatalf("delete the DLQ: %v", err)
 	}
 	l.publishRaw(t, []byte(garbage))
-	l.publish(t, spansOf(t, 0))
+	l.publishFrom(t, 0)
 	opened := l.open(t, feed.Start{}, optionsOf(l.topology))
 	settled(t, "a stall", func() bool { return !opened.Stats().DeadLetterStalled.IsZero() })
 
@@ -258,7 +260,7 @@ func (l *live) publishRecordOrGarbage(t *testing.T, corrupt bool, firstTrace uin
 		l.publishRaw(t, []byte(garbage))
 		return
 	}
-	l.publish(t, spansOf(t, firstTrace))
+	l.publishFrom(t, firstTrace)
 }
 
 const (
@@ -268,7 +270,8 @@ const (
 
 func TestUnknownVersionHaltsTheFeedOnNATS(t *testing.T) {
 	l := startLive(t, singleNode, oneReplica)
-	err := l.encoder.Encode(tenant, 0, spansOf(t, 0), time.Now(), 0, func(data []byte, _ string) error {
+	spans := telemetrytest.NumberedSpans(t, kind.Client, 0, spansPerRecord, serviceName)
+	err := l.encoder.Encode(tenant, 0, spans, time.Now(), 0, func(data []byte, _ string) error {
 		newer := slices.Clone(data)
 		newer[versionOffset] = record.Version + 1
 		binary.LittleEndian.PutUint32(newer[crcOffset:], 0)
@@ -279,7 +282,7 @@ func TestUnknownVersionHaltsTheFeedOnNATS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Encode: %v", err)
 	}
-	l.publish(t, spansOf(t, 10))
+	l.publishFrom(t, 10)
 	opened := l.open(t, feed.Start{}, optionsOf(l.topology))
 
 	got, stopped := receiveUntilStopped(t, opened)

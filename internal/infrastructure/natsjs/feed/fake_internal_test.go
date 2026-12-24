@@ -14,6 +14,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/kind"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
@@ -35,7 +36,7 @@ const (
 	secondConsumer    = "fl-p0-e7_2"
 	queuedSteps       = 64
 	spansPerRecord    = 2
-	serviceName       = "checkout"
+	serviceName       = processingtest.Callee
 	lastStreamRecord  = 1000
 	firstStreamRecord = 1
 	testIdleAfter     = 35 * time.Second
@@ -328,12 +329,7 @@ func (h *harness) shut(t *testing.T) {
 }
 
 func spansOf(t testing.TB, firstTrace uint64) []span.Span {
-	t.Helper()
-	spans := make([]span.Span, 0, spansPerRecord)
-	for offset := range uint64(spansPerRecord) {
-		spans = append(spans, telemetrytest.NumberedSpan(t, kind.Client, firstTrace+offset, serviceName))
-	}
-	return spans
+	return telemetrytest.NumberedSpans(t, kind.Client, firstTrace, spansPerRecord, serviceName)
 }
 
 func batchAt(t *testing.T, sequence uint64, spans []span.Span, writtenAt, stamped time.Time) *message {

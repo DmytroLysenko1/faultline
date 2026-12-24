@@ -178,7 +178,9 @@ func TestRevisionMovesWithREDButNotWithTheWatermark(t *testing.T) {
 		},
 		{
 			Name: "a heartbeat that closes no window moves only the watermark",
-			Args: func() { builder.Apply(new(batch.Heartbeat(start.Add(5 * time.Second)))) },
+			Args: func() {
+				builder.Apply(new(batch.Heartbeat(start.Add(5 * time.Second))))
+			},
 			Want: check{Revision: 2, GeneratedAt: start.Add(time.Second), WatermarkMoved: true},
 		},
 		{

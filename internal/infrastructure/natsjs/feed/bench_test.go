@@ -5,7 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/kind"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 )
@@ -59,7 +61,7 @@ func readAll(b *testing.B, l *live, options *feed.Options) {
 
 func spansOfSize(b *testing.B, size int) []span.Span {
 	b.Helper()
-	base := spansOf(b, 0)
+	base := telemetrytest.NumberedSpans(b, kind.Client, 0, spansPerRecord, serviceName)
 	spans := make([]span.Span, 0, size/spanRecordBytes)
 	for len(spans) < cap(spans) {
 		spans = append(spans, base...)
@@ -70,7 +72,7 @@ func spansOfSize(b *testing.B, size int) []span.Span {
 func (l *live) publishBench(b *testing.B, spans []span.Span) {
 	b.Helper()
 	for index := range uint64(benchRecords) {
-		spans[0] = spansOf(b, (index+1)*traceStride)[0]
+		spans[0] = telemetrytest.NumberedSpan(b, kind.Client, (index+1)*traceStride, serviceName)
 		l.publish(b, spans)
 	}
 }
