@@ -75,7 +75,6 @@ const (
 	killExporters       = 8
 	killAckedBeforeKill = 200
 	killStressVariable  = "TEST_KILL_STRESS"
-	jsAckPrefix         = "$JS.ACK."
 	objectSubjectFormat = "$O.%s."
 	nodeIDFormat        = "svc:%s/%s"
 	ackStreamSequenceAt = 3
@@ -86,7 +85,6 @@ const (
 	killTTLVariable     = "TEST_KILL_REAL_TTL"
 	killPointerKey      = "p0"
 	eventFeedResumed    = "lifecycle.feed_resumed"
-	headersEnd          = "\r\n\r\n"
 	chunkSubjectFormat  = "$O.%s.C."
 	pointerSubject      = "$KV." + checkpoint.PointerBucket + "." + killPointerKey
 	objectStreamFormat  = "OBJ_%s"
@@ -319,23 +317,28 @@ func expectedCounts() countsView {
 
 func (w *killWorld) write(t *testing.T, batches [][]span.Span) {
 	t.Helper()
+	w.writeEvery(t, 0, batches)
+}
+
+func (w *killWorld) writeEvery(t *testing.T, step time.Duration, batches [][]span.Span) {
+	t.Helper()
 	options := rightstest.ConnOptions(t, rights.ProvisionerName, w.cluster.URLs()...)
 	publisher, err := natsunittest.Dial(t, options).Publisher(w.topology(t))
 	if err != nil {
 		t.Fatalf("publisher: %v", err)
 	}
+	now := clocktest.NewManual(telemetrytest.Epoch().Add(killWrittenAfter))
 	written := natsjournaltest.Open(t, publisher, &journal.Options{
 		Tenant:         defaultTenant,
 		Topology:       w.topology(t),
 		PublishTimeout: testPublishBudget,
-		Clock: clocktest.Fixed{
-			At: telemetrytest.Epoch().Add(killWrittenAfter),
-		},
+		Clock:          now,
 	})
 	for _, spans := range batches {
 		if err := written.Append(t.Context(), spans); err != nil {
 			t.Fatalf("append: %v", err)
 		}
+		now.Advance(step)
 	}
 	if err := written.Close(t.Context()); err != nil {
 		t.Fatalf("close journal: %v", err)
@@ -691,8 +694,8 @@ func (c *commitCAS) match(f *natsjstest.Frame) bool {
 
 func pointerNUID(payload []byte) string {
 	body := payload
-	if at := bytes.Index(payload, []byte(headersEnd)); at >= 0 {
-		body = payload[at+len(headersEnd):]
+	if _, data, found := bytes.Cut(payload, []byte(natsjstest.HeadersEnd)); found {
+		body = data
 	}
 	var state pointerState
 	if err := json.Unmarshal(body, &state); err != nil || state.Current == nil {
@@ -742,7 +745,7 @@ type feedGate struct {
 
 func newFeedGate(stream string) *feedGate {
 	return &feedGate{
-		prefix:  jsAckPrefix + stream + ".",
+		prefix:  natsjstest.DeliveryPrefix + stream + ".",
 		reached: make(chan struct{}),
 	}
 }
@@ -763,7 +766,7 @@ func (g *feedGate) withhold(f *natsjstest.Frame) bool {
 }
 
 func streamPosition(reply string) uint64 {
-	fields := strings.Split(strings.TrimPrefix(reply, jsAckPrefix), ".")
+	fields := strings.Split(strings.TrimPrefix(reply, natsjstest.DeliveryPrefix), ".")
 	position, err := strconv.ParseUint(fields[ackStreamSequenceAt], 10, 64)
 	if err != nil {
 		return 0

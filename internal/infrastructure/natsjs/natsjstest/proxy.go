@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -44,6 +45,12 @@ const (
 	headerSizes    = 2
 	sidAt          = 2
 	space          = " "
+
+	DeliveryPrefix       = "$JS.ACK."
+	HeadersEnd           = CRLF + CRLF
+	replySeparator       = "."
+	deliveryStampFromEnd = 2
+	decimal              = 10
 )
 
 type Verdict struct {
@@ -158,6 +165,7 @@ type Proxy struct {
 	mu       sync.Mutex
 	inspect  func(f *Frame) Verdict
 	withhold func(f *Frame) bool
+	restamp  func(data []byte) time.Time
 	answers  map[string]Verdict
 	conns    []net.Conn
 	closed   bool
@@ -230,6 +238,12 @@ func (p *Proxy) Withhold(withhold func(f *Frame) bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.withhold = withhold
+}
+
+func (p *Proxy) Restamp(stampOf func(data []byte) time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.restamp = stampOf
 }
 
 func (p *Proxy) AnswersAltered() int {
@@ -426,6 +440,7 @@ func (p *Proxy) relayFrame(reader *bufio.Reader, to io.Writer, judge func(f *Fra
 		_, err = to.Write([]byte(line))
 		return err
 	}
+	line = p.restamped(line, f)
 	decided := judge(f)
 	if decided.held != nil {
 		p.park(decided.held, to, decided.wire(line, payload, f))
@@ -436,6 +451,26 @@ func (p *Proxy) relayFrame(reader *bufio.Reader, to io.Writer, judge func(f *Fra
 	}
 	_, err = to.Write(decided.wire(line, payload, f))
 	return err
+}
+
+func (p *Proxy) restamped(line string, f *Frame) string {
+	p.mu.Lock()
+	stampOf := p.restamp
+	p.mu.Unlock()
+	if stampOf == nil || !strings.HasPrefix(f.Reply, DeliveryPrefix) {
+		return line
+	}
+	tokens := strings.Split(f.Reply, replySeparator)
+	tokens[len(tokens)-deliveryStampFromEnd] = strconv.FormatInt(stampOf(f.data()).UnixNano(), decimal)
+	return strings.Replace(line, f.Reply, strings.Join(tokens, replySeparator), 1)
+}
+
+func (f *Frame) data() []byte {
+	if f.Op != opHMsg {
+		return f.Payload
+	}
+	_, data, _ := bytes.Cut(f.Payload, []byte(HeadersEnd))
+	return data
 }
 
 func (p *Proxy) park(held *HeldFrame, to io.Writer, frame []byte) {

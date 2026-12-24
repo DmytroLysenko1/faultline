@@ -199,7 +199,8 @@ func TestEveryRejectionGivesUnauthenticatedWithOneMessage(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := startByToken(t, returning(ingest.AcceptResult{}, nil))
+			acceptor := &countingAcceptor{}
+			h := startByToken(t, acceptor.accept)
 			st := tt.args.export(t, h)
 			want := statusWant{
 				Code:    codes.Unauthenticated,
@@ -212,6 +213,9 @@ func TestEveryRejectionGivesUnauthenticatedWithOneMessage(t *testing.T) {
 			}
 			if diff := cmp.Diff(want, got); diff != "" {
 				t.Errorf("mismatch (-want +got):\n%s", diff)
+			}
+			if accepted := acceptor.calls.Load(); accepted != 0 {
+				t.Errorf("the acceptor was called %d times, want 0", accepted)
 			}
 		})
 	}
