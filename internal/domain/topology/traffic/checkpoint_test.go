@@ -13,6 +13,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/handle"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/red"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 )
@@ -176,6 +177,47 @@ func TestTrafficRefusesAnEngineThatStandsAheadOfTheWatermark(t *testing.T) {
 
 			if !errors.Is(err, checkpoint.ErrCorrupt) {
 				t.Errorf("err = %v, want ErrCorrupt", err)
+			}
+		})
+	}
+}
+
+func TestTrafficRefusesAPublishedWindowPastTheHorizon(t *testing.T) {
+	windows := testLimits().Windows
+	pick := map[string]func(view traffic.View) *red.WindowStats{
+		"final of a node": func(view traffic.View) *red.WindowStats {
+			return &view.Nodes[0].Final
+		},
+		"live of an edge": func(view traffic.View) *red.WindowStats {
+			return &view.Edges[0].Live
+		},
+	}
+	for name, published := range pick {
+		t.Run(name, func(t *testing.T) {
+			original, _ := playFor(t, 7, testLimits(), batchesEach)
+			view := original.traffic.View()
+			horizon := time.Duration(windows.Slots()) * windows.Size
+			after := windows.WindowOf(view.Watermark.Time.Add(-windows.AllowedLateness)).Start.Add(horizon)
+			tests := []struct {
+				start   time.Time
+				wantErr error
+			}{
+				{
+					start: after.Add(-1),
+				},
+				{
+					start:   after,
+					wantErr: checkpoint.ErrCorrupt,
+				},
+			}
+			for _, tt := range tests {
+				published(view).StartUnixNano = tt.start.UnixNano()
+
+				_, err := restoreTraffic(t, testLimits(), generatedSubjects(), trafficCheckpoint(t, original.traffic))
+
+				if !errors.Is(err, tt.wantErr) {
+					t.Errorf("start %s after the horizon: err = %v, want %v", tt.start.Sub(after), err, tt.wantErr)
+				}
 			}
 		})
 	}

@@ -46,6 +46,10 @@ func (w *Windows[K, C]) StandsAt(mark Mark) bool {
 	return w.batch.markNanos == w.nanos.saturated(mark.Time)
 }
 
+func (w *Windows[K, C]) Reaches(startNanos int64) bool {
+	return w.batch.known && floorDiv(startNanos, int64(w.cfg.Size)) < w.batch.firstLive+w.slotsPer
+}
+
 func (w *Windows[K, C]) End() {
 	w.mustBeInBatch()
 	for _, ref := range w.late {
