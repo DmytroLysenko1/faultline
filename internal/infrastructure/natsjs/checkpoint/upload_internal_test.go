@@ -140,10 +140,7 @@ func TestCheckpointsAreUploadedVerifiedCommittedAndRotated(t *testing.T) {
 	image := checkpointImage(t)
 
 	for _, position := range []uint64{firstPosition, secondPosition, thirdPosition} {
-		if err := spoolCheckpoint(t, sink, position, image); err != nil {
-			t.Fatalf("spool %d: %v", position, err)
-		}
-		w.settled(t, committedThrough(position))
+		w.spoolImageAndSettle(t, sink, position, image, committedThrough(position))
 	}
 
 	value, _ := w.pointer(t)
@@ -231,11 +228,7 @@ func TestALeaseLostBetweenChunksTakesTheUploadBack(t *testing.T) {
 		return natsjstest.Forward()
 	})
 
-	if err := spoolCheckpoint(t, sink, firstPosition, checkpointImage(t)); err != nil {
-		t.Fatalf("spool: %v", err)
-	}
-
-	w.settled(t, skippedFor("lease_suspended"))
+	w.spoolAndSettle(t, sink, firstPosition, skippedFor("lease_suspended"))
 	if objects := w.ownObjects(t); len(objects) != 0 {
 		t.Errorf("objects left after a suspended upload: %v", objects)
 	}
@@ -311,11 +304,7 @@ func TestAChunkStillInProcessIsRetried(t *testing.T) {
 	sink, retention := w.started(t)
 	w.once(isChunk, natsjstest.Answer([]byte(inProcessAnswer)))
 
-	if err := spoolCheckpoint(t, sink, firstPosition, checkpointImage(t)); err != nil {
-		t.Fatalf("spool: %v", err)
-	}
-
-	w.settled(t, committedThrough(firstPosition))
+	w.spoolAndSettle(t, sink, firstPosition, committedThrough(firstPosition))
 	w.assertInvariants(t, retention, 0)
 }
 
@@ -369,11 +358,7 @@ func TestAMetaWhoseAnswerWasLostIsSettledByItsOwnMessage(t *testing.T) {
 			sink, retention := w.started(t)
 			w.once(isMeta, natsjstest.LoseReply())
 
-			if err := spoolCheckpoint(t, sink, firstPosition, checkpointImage(t)); err != nil {
-				t.Fatalf("spool: %v", err)
-			}
-
-			w.settled(t, committedThrough(firstPosition))
+			w.spoolAndSettle(t, sink, firstPosition, committedThrough(firstPosition))
 			w.assertInvariants(t, retention, 0)
 		})
 	}
@@ -425,11 +410,7 @@ func TestAnUpdateWhoseAnswerWasLostIsSettledByTheReread(t *testing.T) {
 			sink, retention := w.started(t)
 			w.once(isPointerWrite, natsjstest.LoseReply())
 
-			if err := spoolCheckpoint(t, sink, firstPosition, checkpointImage(t)); err != nil {
-				t.Fatalf("spool: %v", err)
-			}
-
-			w.settled(t, committedThrough(firstPosition))
+			w.spoolAndSettle(t, sink, firstPosition, committedThrough(firstPosition))
 			w.assertInvariants(t, retention, 0)
 		})
 	}
@@ -484,8 +465,19 @@ type waitingCounts struct {
 
 func (w *world) spoolAndSettle(t *testing.T, sink *Sink, position uint64, done func(stats *Stats) bool) Stats {
 	t.Helper()
+	return w.spoolImageAndSettle(t, sink, position, checkpointImage(t), done)
+}
+
+func (w *world) spoolImageAndSettle(
+	t *testing.T,
+	sink *Sink,
+	position uint64,
+	image []byte,
+	done func(stats *Stats) bool,
+) Stats {
+	t.Helper()
 	cycles := w.store.Stats().Cycles
-	if err := spoolCheckpoint(t, sink, position, checkpointImage(t)); err != nil {
+	if err := spoolCheckpoint(t, sink, position, image); err != nil {
 		t.Fatalf("spool %d: %v", position, err)
 	}
 	w.settled(t, func(stats *Stats) bool {
@@ -501,10 +493,7 @@ func TestARefusedFeedCommitIsCountedAndTheNextCheckpointCommits(t *testing.T) {
 	image := checkpointImage(t)
 
 	for _, position := range []uint64{firstPosition, secondPosition} {
-		if err := spoolCheckpoint(t, sink, position, image); err != nil {
-			t.Fatalf("spool %d: %v", position, err)
-		}
-		w.settled(t, committedThrough(position))
+		w.spoolImageAndSettle(t, sink, position, image, committedThrough(position))
 	}
 
 	if stats := w.store.Stats(); stats.Failed["commit"] != 1 || stats.Committed != 2 {
@@ -715,10 +704,7 @@ func TestAnAbortedCheckpointLeavesNothingAndFreesTheSlot(t *testing.T) {
 	if left := spooled(t, w.options.SpoolDir); len(left) != 0 {
 		t.Errorf("spools left after Abort: %v", left)
 	}
-	if err := spoolCheckpoint(t, sink, secondPosition, checkpointImage(t)); err != nil {
-		t.Fatalf("a checkpoint after Abort: %v", err)
-	}
-	w.settled(t, committedThrough(secondPosition))
+	w.spoolAndSettle(t, sink, secondPosition, committedThrough(secondPosition))
 	w.assertInvariants(t, retention, 0)
 }
 
@@ -729,11 +715,7 @@ func TestAMetaConflictWithTheReplicatedCodeIsSettledByItsOwnMessage(t *testing.T
 			sink, retention := w.started(t)
 			w.once(isMeta, natsjstest.Answer([]byte(replicatedConflict)))
 
-			if err := spoolCheckpoint(t, sink, firstPosition, checkpointImage(t)); err != nil {
-				t.Fatalf("spool: %v", err)
-			}
-
-			w.settled(t, committedThrough(firstPosition))
+			w.spoolAndSettle(t, sink, firstPosition, committedThrough(firstPosition))
 			w.assertInvariants(t, retention, 0)
 		})
 	}
