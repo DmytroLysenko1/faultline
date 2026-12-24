@@ -18,9 +18,7 @@ const (
 	slotsPerRequest = 1
 )
 
-var (
-	ErrTooManyRequests = errors.New("too many concurrent requests")
-)
+var ErrTooManyRequests = errors.New("too many concurrent requests")
 
 type Handler struct {
 	Next   http.Handler
