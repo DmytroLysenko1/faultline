@@ -1095,19 +1095,36 @@ type unreadContinueCase struct {
 
 type unreadContinueOutcome struct {
 	ClosedAfter time.Duration
+	Accepted    int
 	TooSlow     uint64
 	InUse       int
 	InFlight    int
 }
 
+func writingFor(limit time.Duration) func(*testing.T, serverFixture) serverFixture {
+	return func(_ *testing.T, fixture serverFixture) serverFixture {
+		fixture.server.WriteTimeout = limit
+		return fixture
+	}
+}
+
 func unreadContinueCases() []unreadContinueCase {
 	return []unreadContinueCase{
 		{
-			name:     "100 Continue before the body of an export",
-			prepare:  keepFixture,
+			name:     "100 Continue given up just before the slot hold limit",
+			prepare:  writingFor(SlotHoldLimit - justInTime),
 			requests: exportsOf(1, expectingContinue),
 			want: unreadContinueOutcome{
-				ClosedAfter: SlotHoldLimit,
+				ClosedAfter: SlotHoldLimit - justInTime,
+				Accepted:    1,
+			},
+		},
+		{
+			name:     "100 Continue given up just after the slot hold limit",
+			prepare:  writingFor(SlotHoldLimit + justInTime),
+			requests: exportsOf(1, expectingContinue),
+			want: unreadContinueOutcome{
+				ClosedAfter: SlotHoldLimit + justInTime,
 				TooSlow:     1,
 			},
 		},
@@ -1142,7 +1159,12 @@ func TestAnAnswerOfTheServerItselfThatIsNeverReadHasAnEnd(t *testing.T) {
 	for _, test := range unreadContinueCases() {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				fixture := test.prepare(t, serverOf(t, newRunFixture(t, acceptFunc(accepting))))
+				accepted := 0
+				counting := acceptFunc(func(context.Context, ptraceotlp.ExportRequest) (ingest.AcceptResult, error) {
+					accepted++
+					return ingest.AcceptResult{}, nil
+				})
+				fixture := test.prepare(t, serverOf(t, newRunFixture(t, counting)))
 				closed := firstTime(fixture.server, http.StateClosed)
 				client := fixture.servePipes(t).dial(t)
 				started := time.Now()
@@ -1156,6 +1178,7 @@ func TestAnAnswerOfTheServerItselfThatIsNeverReadHasAnEnd(t *testing.T) {
 				stats := fixture.gate.Stats()
 				got := unreadContinueOutcome{
 					ClosedAfter: closedAfter,
+					Accepted:    accepted,
 					TooSlow:     stats.TooSlow,
 					InUse:       stats.InUse,
 					InFlight:    fixture.handlersInFlight(),
