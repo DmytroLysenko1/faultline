@@ -23,6 +23,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/matcher"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
@@ -421,28 +422,88 @@ func upgraded(t *testing.T) *ageing {
 	return a
 }
 
-func TestAVersion1CheckpointKeepsTheGraph(t *testing.T) {
-	a := upgraded(t)
-	type kept struct {
-		Nodes, Edges int
-		Calls        uint64
-		LastDataAt   time.Time
-	}
+type keptByVersion1 struct {
+	Caller, Callee  graph.Node
+	Nodes           int
+	Calls, Failed   []uint64
+	Pairing         matcher.Stats
+	Untimed, Finals uint64
+	LastDataAt      time.Time
+}
+
+func (a *ageing) keptByVersion1() keptByVersion1 {
+	a.t.Helper()
 	snapshot := a.Builder.Snapshot()
-	want := kept{
-		Nodes: 4,
-		Edges: 2,
-		Calls: 80,
-	}
-	got := kept{
-		Nodes:      len(snapshot.Nodes),
-		Edges:      len(snapshot.Edges),
-		Calls:      snapshot.CallsTotal(),
+	return keptByVersion1{
+		Caller: a.Node("shop").Node,
+		Callee: a.Node("pay").Node,
+		Nodes:  len(snapshot.Nodes),
+		Calls: lo.Map(snapshot.Edges, func(edge topology.EdgeView, _ int) uint64 {
+			return edge.Calls
+		}),
+		Failed: lo.Map(snapshot.Edges, func(edge topology.EdgeView, _ int) uint64 {
+			return edge.FailedCalls
+		}),
+		Pairing:    snapshot.PairingStats,
+		Untimed:    snapshot.TrafficStats.Untimed,
+		Finals:     snapshot.TrafficStats.Finals,
 		LastDataAt: snapshot.LastDataAt,
 	}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Fatalf("the graph of the version 1 checkpoint (-want +got):\n%s", diff)
+}
+
+func TestAVersion1CheckpointKeepsEveryCounter(t *testing.T) {
+	a := upgraded(t)
+	want := keptByVersion1{
+		Caller: graph.Node{
+			ID:                    "svc:shop/shop",
+			Service:               telemetrytest.Service("shop"),
+			Handle:                2,
+			UnansweredCalls:       2,
+			UnansweredFailedCalls: 1,
+		},
+		Callee: graph.Node{
+			ID:      "svc:shop/pay",
+			Service: telemetrytest.Service("pay"),
+			Handle:  3,
+			Served:  43,
+		},
+		Nodes:  4,
+		Calls:  []uint64{40, 41},
+		Failed: []uint64{0, 4},
+		Pairing: matcher.Stats{
+			Observed:      169,
+			Matched:       81,
+			Duplicate:     1,
+			Unpairable:    1,
+			Expired:       3,
+			ExpiredCaller: 2,
+			Pending:       2,
+		},
+		Untimed: 1,
+		Finals:  309,
 	}
+	if diff := cmp.Diff(want, a.keptByVersion1()); diff != "" {
+		t.Errorf("kept by the version 1 checkpoint (-want +got):\n%s", diff)
+	}
+}
+
+func TestTheHalvesThatWaitedInAVersion1CheckpointExpire(t *testing.T) {
+	a := upgraded(t)
+	a.Receive(a.idle()...)
+	got := a.keptByVersion1()
+	want := [4]uint64{3, 2, 5, 3}
+	if diff := cmp.Diff(want, [4]uint64{
+		got.Caller.UnansweredCalls,
+		got.Caller.UnansweredFailedCalls,
+		got.Pairing.Expired,
+		got.Pairing.ExpiredCaller,
+	}); diff != "" {
+		t.Errorf("[unanswered, unanswered failed, expired, expired callers] (-want +got):\n%s", diff)
+	}
+}
+
+func TestAVersion1CheckpointKeepsTheGraph(t *testing.T) {
+	a := upgraded(t)
 	a.want("right after the upgrade", graph.Active)
 	a.During(5*time.Minute+batchEvery, a.idle)
 	a.want("11 batches, 300 s", graph.Active)
@@ -466,6 +527,11 @@ func TestTheFirstReturnAfterTheUpgradeIsMarked(t *testing.T) {
 func TestACalleeSilentSinceTheUpgradeIsNoProof(t *testing.T) {
 	a := upgraded(t)
 	a.returnsAfterSixMinutes(a.callerOnly)
+}
+
+func TestACallerSilentSinceTheUpgradeIsNoProof(t *testing.T) {
+	a := upgraded(t)
+	a.returnsAfterSixMinutes(a.calleeOnly)
 }
 
 func TestTheClockIsAFunctionOfTheJournal(t *testing.T) {
