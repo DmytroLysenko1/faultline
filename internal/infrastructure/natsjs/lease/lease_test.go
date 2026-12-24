@@ -175,11 +175,12 @@ func TestASecondProcessorGetsThePartitionOnlyAfterTheFirstReleasesIt(t *testing.
 
 func TestAKilledHolderIsTakenOverOnceItsKeyExpiresAndItsLateReleaseLeavesTheNewKey(t *testing.T) {
 	cluster := natsjstest.Start(t, singleNode)
-	killed := acquire(t, dial(t, cluster), first)
-	killedAt := time.Now()
+	conn := dial(t, cluster)
+	beforeTheKey := time.Now()
+	killed := acquire(t, conn, first)
 
 	taken := acquire(t, dial(t, cluster), second)
-	waited := time.Since(killedAt)
+	waited := time.Since(beforeTheKey)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	lateRelease := killed.Run(ctx)
