@@ -54,3 +54,15 @@ func TestAConnectNobodyAcceptsEnds(t *testing.T) {
 		})
 	}
 }
+
+func TestAClosedPipeListenerStaysClosed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		listener := porttest.NewPipeListener()
+		if err := errors.Join(listener.Close(), listener.Close()); err != nil {
+			t.Fatalf("close twice: %v", err)
+		}
+		if _, err := listener.Accept(); !errors.Is(err, net.ErrClosed) {
+			t.Errorf("Accept = %v, want %v", err, net.ErrClosed)
+		}
+	})
+}
