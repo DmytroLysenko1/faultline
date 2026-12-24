@@ -78,3 +78,4 @@ d87 map hack/placement.map pkg/testkit/heaptest concern env-read - 1
 d88 map hack/placement.map pkg/testkit/heaptest concern spawn - 1
 d89 tool hack/norace-tests-probes.sh - 67dd77cbd8a9
 d90 tool hack/norace-tests.sh - 09b6dcacb09c
+d92 make go.mod cc874fb833a2 47b4c553fd5c
