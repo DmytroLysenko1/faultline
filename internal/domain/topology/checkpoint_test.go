@@ -792,7 +792,7 @@ func forgedImages(tb testing.TB) [][]byte {
 		forge(builder)
 		return writeTB(tb, builder)
 	})
-	return append(images, writeTB(tb, watermarkInYear9999(tb)))
+	return append(images, writeTB(tb, watermarkInYear9999(tb)), coveredSinceTheEarliestTime(tb))
 }
 
 func watermarkInYear9999(tb testing.TB) *topology.Builder {
@@ -802,6 +802,29 @@ func watermarkInYear9999(tb testing.TB) *topology.Builder {
 	forged.ReceivedAt = time.Date(9999, time.January, 1, 0, 0, 0, 0, time.UTC)
 	builder.Apply(&forged)
 	return builder
+}
+
+func coveredSinceTheEarliestTime(tb testing.TB) []byte {
+	tb.Helper()
+	limits := builderLimits()
+	earliest := time.Unix(0, math.MinInt64)
+	received := earliest.Add(limits.Windows.Delay + limits.Windows.AllowedLateness)
+	builder := newTestBuilder(tb, limits)
+	forged := batch.Heartbeat(batch.AtOnce(telemetrytest.Epoch()))
+	forged.ReceivedAt = received
+	builder.Apply(&forged)
+	coverage := storedMark(earliest)
+	healthy, moved := slices.Concat(coverage, storedMark(received)), slices.Concat(coverage, coverage)
+	image := writeTB(tb, builder)
+	if bytes.Count(image, healthy) != 1 || len(moved) != len(healthy) {
+		tb.Fatal("the coverage and the latest candidate are not where the test looks for them")
+	}
+	return reseal(bytes.Replace(image, healthy, moved, 1))
+}
+
+func storedMark(at time.Time) []byte {
+	mark := binary.AppendVarint([]byte{1}, at.Unix())
+	return binary.AppendVarint(mark, int64(at.Nanosecond()))
 }
 
 type clocks struct {
@@ -825,8 +848,8 @@ func mustRunOn(t *testing.T, builder *topology.Builder) {
 		a.Now = telemetrytest.Epoch()
 	}
 	before := clocksOf(builder)
-	a.After(time.Hour, a.called)
 	a.During(batchEvery, a.calledWithoutTimes)
+	a.After(time.Hour, a.called)
 	a.During(5*time.Minute, a.called)
 	builder.Fire()
 	a.Restart()

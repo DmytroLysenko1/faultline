@@ -3,6 +3,7 @@ package stream
 import (
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 )
@@ -260,6 +261,9 @@ func RestoreWatermark(cfg Config, r *checkpoint.Reader) (*Watermark, error) {
 	if !w.coverageFits() {
 		r.Fail("the coverage starts after the watermark")
 	}
+	if !w.firstWindowFits(cfg.Size, &nanos) {
+		r.Fail("the first covered window starts out of range")
+	}
 	return w, nil
 }
 
@@ -272,6 +276,10 @@ func readMark(r *checkpoint.Reader, nanos *nanoRange) Mark {
 		r.Fail("a watermark time is out of range")
 	}
 	return mark
+}
+
+func (w *Watermark) firstWindowFits(size time.Duration, nanos *nanoRange) bool {
+	return !w.CoverageStart.Known || nanos.holds(w.CoverageStart.Time.Add(-size))
 }
 
 func (w *Watermark) coverageFits() bool {

@@ -227,15 +227,15 @@ func TestAWatermarkCheckpointHoldsOnlyTimesOfAnInt64OfNanoseconds(t *testing.T) 
 			wantErr: checkpoint.ErrCorrupt,
 		},
 		{
-			name: "covered since the earliest time",
+			name: "covered since one window after the earliest time",
 			change: func(watermark *stream.Watermark) {
-				watermark.CoverageStart.Time = time.Unix(0, math.MinInt64)
+				watermark.CoverageStart.Time = time.Unix(0, math.MinInt64).Add(windowSize)
 			},
 		},
 		{
-			name: "covered since 1 ns before the earliest time",
+			name: "covered since 1 ns less than one window after the earliest time",
 			change: func(watermark *stream.Watermark) {
-				watermark.CoverageStart.Time = time.Unix(0, math.MinInt64).Add(-1)
+				watermark.CoverageStart.Time = time.Unix(0, math.MinInt64).Add(windowSize - 1)
 			},
 			wantErr: checkpoint.ErrCorrupt,
 		},
