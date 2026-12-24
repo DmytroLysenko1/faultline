@@ -14,7 +14,7 @@ import (
 const (
 	limitNodes         = 10_000
 	limitEdges         = 50_000
-	worstAtGraphLimits = 257_762_560
+	worstAtGraphLimits = 258_002_560
 	treeAtGraphLimits  = 58_720_000
 	jsonAtGraphLimits  = 74_721_024
 	smallNodes         = 1
@@ -48,7 +48,7 @@ func TestTheResponseBudgetStaysInItsRangeAndHoldsTheWorstResponseAtTheGraphLimit
 				maxEdges: limitEdges,
 			},
 			want: []string{
-				"graphservice.ResponseBudget: 257762559 must not be below the worst response at the graph limits (257762560)",
+				"graphservice.ResponseBudget: 258002559 must not be below the worst response at the graph limits (258002560)",
 			},
 		},
 		{
@@ -59,7 +59,7 @@ func TestTheResponseBudgetStaysInItsRangeAndHoldsTheWorstResponseAtTheGraphLimit
 				maxEdges: limitEdges,
 			},
 			want: []string{
-				"graphservice.ResponseBudget: 134217728 must not be below the worst response at the graph limits (257762560)",
+				"graphservice.ResponseBudget: 134217728 must not be below the worst response at the graph limits (258002560)",
 			},
 		},
 		{

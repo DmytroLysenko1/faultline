@@ -15,15 +15,24 @@ import (
 )
 
 func (m *Matcher) WriteCheckpoint(w *checkpoint.Writer) {
-	for _, counter := range m.Stats.counters() {
+	m.Stats.write(w)
+	m.Clock.WriteCheckpoint(w)
+	w.Time(m.WrittenAt)
+	m.writeQueue(w)
+	m.Tombstones.WriteCheckpoint(w)
+}
+
+func (s *Stats) write(w *checkpoint.Writer) {
+	for _, counter := range s.counters() {
 		w.Uint(*counter)
 	}
-	m.Clock.WriteCheckpoint(w)
+}
+
+func (m *Matcher) writeQueue(w *checkpoint.Writer) {
 	w.Count(m.Pending.Len())
 	for slot, found := m.Pending.Front(); found; slot, found = m.Pending.Next(slot) {
 		m.Pending.At(slot).write(w)
 	}
-	m.Tombstones.WriteCheckpoint(w)
 }
 
 func Restore(limits Limits, r *checkpoint.Reader) (*Matcher, error) {
@@ -31,15 +40,26 @@ func Restore(limits Limits, r *checkpoint.Reader) (*Matcher, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, counter := range restored.Stats.counters() {
-		*counter = r.Uint()
-	}
-	restored.Clock = clock.Restore(r)
+	restored.Stats.read(r)
+	restored.readClock(r)
 	restored.readQueue(r)
 	if restored.Tombstones, err = tombstone.Restore(limits.MaxTombstones, r); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidLimits, err)
 	}
 	return restored, nil
+}
+
+func (s *Stats) read(r *checkpoint.Reader) {
+	for _, counter := range s.counters() {
+		*counter = r.Uint()
+	}
+}
+
+func (m *Matcher) readClock(r *checkpoint.Reader) {
+	m.Clock = clock.Restore(r)
+	if r.Version() >= clock.FirstObservedVersion {
+		m.WrittenAt = r.Time()
+	}
 }
 
 func (s *Stats) counters() []*uint64 {

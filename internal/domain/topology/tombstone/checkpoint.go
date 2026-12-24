@@ -11,12 +11,15 @@ import (
 func (s *Set) WriteCheckpoint(w *checkpoint.Writer) {
 	w.Count(s.Size)
 	for i := range s.Size {
-		entry := s.Ring[(s.Head+i)%len(s.Ring)]
-		w.Fixed(entry.Key.TraceID[:])
-		w.Fixed(entry.Key.ID[:])
-		w.Duration(entry.Deadline)
-		w.Uint(uint64(s.ScopeByKey[entry.Key]))
+		s.writeEntry(w, s.Ring[(s.Head+i)%len(s.Ring)])
 	}
+}
+
+func (s *Set) writeEntry(w *checkpoint.Writer, closed Entry) {
+	w.Fixed(closed.Key.TraceID[:])
+	w.Fixed(closed.Key.ID[:])
+	w.Duration(closed.Deadline)
+	w.Uint(uint64(s.ScopeByKey[closed.Key]))
 }
 
 func Restore(limit int, r *checkpoint.Reader) (Set, error) {

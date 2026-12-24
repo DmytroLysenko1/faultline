@@ -219,3 +219,14 @@ func TestTombstoneScope(t *testing.T) {
 		t.Errorf("suppression mismatch (-want +got):\n%s", diff)
 	}
 }
+
+func TestTheStoredNumbersOfTheScopes(t *testing.T) {
+	want := []tombstone.Scope{0, 1}
+	got := []tombstone.Scope{
+		tombstone.BothSides,
+		tombstone.CallerOnly,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("numbers in a checkpoint (-want +got):\n%s", diff)
+	}
+}

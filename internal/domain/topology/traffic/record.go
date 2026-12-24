@@ -21,7 +21,7 @@ type event struct {
 	failed    bool
 }
 
-func (t *Traffic) Begin(received batch.Batch) {
+func (t *Traffic) Begin(received *batch.Batch) {
 	candidate := markOf(received.Candidate())
 	current := t.watermark.Advance(received.ReceivedAt, candidate)
 	anchor := t.watermark.Anchor(candidate, received.ReceivedAt)
@@ -50,12 +50,7 @@ func (t *Traffic) RecordCall(edge handle.Edge, callee handle.Node, observed *cal
 	if edge == handle.None {
 		return
 	}
-	t.book.noteEdge(edge, edgeEnds{
-		Caller:     observed.Caller,
-		Callee:     observed.Callee,
-		CalleeNode: callee,
-	})
-	t.book.noteNode(callee, observed.Callee)
+	t.book.noteCall(edge, callee, observed)
 	t.record(&event{
 		subject: subjectKey{
 			Subject: int32(edge),

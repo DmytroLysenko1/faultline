@@ -43,3 +43,19 @@ func BenchmarkIteration50kEdges(b *testing.B) {
 	}
 	b.ReportMetric(float64(batches)/b.Elapsed().Seconds(), batchesPerSecond)
 }
+
+func BenchmarkApplyFire(b *testing.B) {
+	builder := processingtest.PrefilledBuilder(b)
+	var first uint64
+	b.ReportAllocs()
+	for b.Loop() {
+		b.StopTimer()
+		received := processingtest.SinglePairsAfterPrefill(b, first, processing.MaxBatchesPerIteration)
+		first += processing.MaxBatchesPerIteration
+		b.StartTimer()
+		for index := range received {
+			builder.Apply(&received[index])
+		}
+		builder.Fire()
+	}
+}

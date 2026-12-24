@@ -16,6 +16,8 @@ const spanFixedBytes = 256
 type Batch struct {
 	Spans      []span.Span
 	ReceivedAt time.Time
+	StampedAt  time.Time
+	WrittenAt  time.Time
 	Latest     eventtime.Interval
 	Heartbeat  bool
 }
@@ -25,7 +27,7 @@ func New(spans []span.Span, receivedAt time.Time) (Batch, error) {
 	if err != nil {
 		return Batch{}, err
 	}
-	unstamped.ReceivedAt = receivedAt
+	unstamped.Stamp(receivedAt)
 	return unstamped, nil
 }
 
@@ -40,13 +42,18 @@ func NewOwning(spans []span.Span) (Batch, error) {
 }
 
 func Heartbeat(receivedAt time.Time) Batch {
-	return Batch{
-		ReceivedAt: receivedAt,
-		Heartbeat:  true,
+	pulse := Batch{
+		Heartbeat: true,
 	}
+	pulse.Stamp(receivedAt)
+	return pulse
 }
 
-func (b Batch) Candidate() (time.Time, bool) {
+func (b *Batch) Stamp(instant time.Time) {
+	b.ReceivedAt, b.StampedAt, b.WrittenAt = instant, instant, instant
+}
+
+func (b *Batch) Candidate() (time.Time, bool) {
 	if b.Heartbeat {
 		return b.ReceivedAt, true
 	}
@@ -64,7 +71,7 @@ func MaxFootprint(maxDecoded, maxSpans, minSpanWeight int64) int64 {
 	return maxDecoded + maxSpans*max(spanFixedBytes-minSpanWeight, 0)
 }
 
-func (b Batch) Footprint() int64 {
+func (b *Batch) Footprint() int64 {
 	total := int64(len(b.Spans)) * spanFixedBytes
 	distinct := make(map[string]struct{})
 	for i := range b.Spans {
@@ -73,9 +80,11 @@ func (b Batch) Footprint() int64 {
 	return total
 }
 
-func (b Batch) Equal(other Batch) bool {
+func (b *Batch) Equal(other *Batch) bool {
 	return b.Heartbeat == other.Heartbeat &&
 		b.ReceivedAt.Equal(other.ReceivedAt) &&
+		b.StampedAt.Equal(other.StampedAt) &&
+		b.WrittenAt.Equal(other.WrittenAt) &&
 		slices.Equal(b.Spans, other.Spans)
 }
 

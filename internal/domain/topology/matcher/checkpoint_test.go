@@ -10,6 +10,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/call"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/matcher"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
@@ -46,7 +47,7 @@ func feed(pairing *matcher.Matcher, steps []topologytest.Step) pairingLog {
 func matcherCheckpoint(t *testing.T, pairing *matcher.Matcher) []byte {
 	t.Helper()
 	var out bytes.Buffer
-	w := checkpoint.NewWriter(&out, 1)
+	w := checkpoint.NewWriter(&out, clock.FirstObservedVersion)
 	w.Begin(matcherSection)
 	pairing.WriteCheckpoint(w)
 	w.End()

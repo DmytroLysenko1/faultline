@@ -3,6 +3,7 @@ package topology_test
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,10 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/call"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 )
 
@@ -192,15 +197,15 @@ func filledBuilder(tb testing.TB, limits *topology.Limits) *topology.Builder {
 	if err != nil {
 		tb.Fatalf("NewBuilder: %v", err)
 	}
-	builder.Apply(batch.Heartbeat(telemetrytest.Epoch()))
+	builder.Apply(new(batch.Heartbeat(telemetrytest.Epoch())))
 	plan := planFor(limits)
 	var at time.Time
 	for round := range filledRounds {
 		at = telemetrytest.Epoch().Add(filledClockAge + time.Duration(round+1)*filledRoundGap + filledSecondFraction)
-		builder.Apply(plan.round(tb, round, at))
+		builder.Apply(new(plan.round(tb, round, at)))
 		builder.Fire()
 	}
-	builder.Apply(plan.pendingHalves(tb, limits.MaxPending, at))
+	builder.Apply(new(plan.pendingHalves(tb, limits.MaxPending, at)))
 	builder.Fire()
 	return builder
 }
@@ -254,26 +259,157 @@ func filledTB(tb testing.TB, limits *topology.Limits) *topology.Builder {
 	return builder
 }
 
+func graphLimits(nodes, edges int) *topology.Limits {
+	limits := builderLimits()
+	limits.MaxNodes, limits.MaxEdges = nodes, edges
+	return limits
+}
+
+func worstGraphTB(tb testing.TB, limits *topology.Limits) *topology.Builder {
+	tb.Helper()
+	builder, err := topology.NewBuilder(limits, telemetrytest.Epoch())
+	if err != nil {
+		tb.Fatalf("NewBuilder: %v", err)
+	}
+	services := lo.Times(limits.MaxNodes, telemetrytest.WorstService)
+	calls := lo.Times(limits.MaxEdges, func(index int) call.Call {
+		return call.Call{
+			Caller: services[index%limits.MaxNodes],
+			Callee: services[(index/limits.MaxNodes+index+1)%limits.MaxNodes],
+		}
+	})
+	builder.Graph.Begin(telemetrytest.Epoch(), false)
+	builder.Graph.Apply(&graph.Change{
+		Services: services,
+		Calls:    calls,
+	})
+	if nodes, edges := len(builder.Graph.Nodes), len(builder.Graph.Edges); nodes != limits.MaxNodes || edges != limits.MaxEdges {
+		tb.Fatalf("filled %d nodes and %d edges, want %d and %d", nodes, edges, limits.MaxNodes, limits.MaxEdges)
+	}
+	markEverythingAt(builder.Graph, math.MaxUint32)
+	countToTheLargest(builder.Graph)
+	return builder
+}
+
+func markEverythingAt(filled *graph.Graph, reading clock.Reading) {
+	filled.Observed = clock.Observed{
+		LastDataAt: telemetrytest.Epoch(),
+		LowestAt:   telemetrytest.Epoch(),
+		Elapsed:    time.Duration(reading) * time.Second,
+		Pauses: clock.Pauses{
+			ResumedAt:    reading,
+			PreviousAt:   reading,
+			StoppedAt:    reading,
+			VisibleChain: reading,
+		},
+	}
+	for index := range filled.Evidence {
+		filled.Evidence[index] = graph.Evidence{
+			HeardAt:         reading,
+			FailedAt:        reading,
+			CallUnknownAt:   reading,
+			CallerUnknownAt: reading,
+			EvictedAt:       reading,
+			LastDataAtUnix:  math.MaxUint32,
+		}
+	}
+	for _, edge := range filled.Edges {
+		edge.CalledAt = reading
+	}
+}
+
+func countToTheLargest(filled *graph.Graph) {
+	for _, node := range filled.Nodes {
+		node.UnansweredCalls, node.UnansweredFailedCalls, node.Served = math.MaxUint64, math.MaxUint64, math.MaxUint64
+	}
+	for _, edge := range filled.Edges {
+		edge.Calls, edge.FailedCalls = math.MaxUint64, math.MaxUint64
+	}
+}
+
 func TestAFilledCheckpointFitsTheWorstImageOfItsLimits(t *testing.T) {
 	tests := []struct {
 		name   string
 		limits *topology.Limits
+		filled func(tb testing.TB, limits *topology.Limits) *topology.Builder
 	}{
-		{name: "every limit filled", limits: filledLimits()},
-		{name: "the smallest matcher", limits: matcherLimits(fewestPending, fewestTombstones)},
-		{name: "skewed toward pending", limits: skewedTowardPending()},
-		{name: "skewed toward tombstones", limits: matcherLimits(fewPending, skewedTombstones)},
-		{name: "cmd default ratio 1:10", limits: matcherLimits(defaultRatioPending, defaultRatioPending*defaultRatioOneTo)},
+		{
+			name:   "every limit filled",
+			limits: filledLimits(),
+			filled: filledTB,
+		},
+		{
+			name:   "the smallest matcher",
+			limits: matcherLimits(fewestPending, fewestTombstones),
+			filled: filledTB,
+		},
+		{
+			name:   "skewed toward pending",
+			limits: skewedTowardPending(),
+			filled: filledTB,
+		},
+		{
+			name:   "skewed toward tombstones",
+			limits: matcherLimits(fewPending, skewedTombstones),
+			filled: filledTB,
+		},
+		{name: "cmd default ratio 1:10", limits: matcherLimits(defaultRatioPending, defaultRatioPending*defaultRatioOneTo),
+			filled: filledTB},
+		{
+			name:   "a graph of 1000 nodes and 5000 edges",
+			limits: graphLimits(1_000, 5_000),
+			filled: worstGraphTB,
+		},
+		{
+			name:   "a graph of 10000 nodes and 7500 edges",
+			limits: graphLimits(10_000, 7_500),
+			filled: worstGraphTB,
+		},
+		{
+			name:   "a graph of 1000 nodes and 500000 edges",
+			limits: graphLimits(1_000, 500_000),
+			filled: worstGraphTB,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			image := writeTB(t, filledTB(t, tt.limits))
+			image := writeTB(t, tt.filled(t, tt.limits))
 
 			assertSectionsFit(t, sectionBytes(image), tt.limits.WorstSectionBytes())
 			if worst := tt.limits.WorstCheckpointBytes(); int64(len(image)) > worst {
 				t.Errorf("image of %d bytes is over the worst image %d of its limits", len(image), worst)
 			}
 		})
+	}
+}
+
+func TestTheCheckpointOf18000EdgesGrowsBySevenPercentAtMost(t *testing.T) {
+	const (
+		callers       = 20
+		callees       = 900
+		version1Bytes = 1_683_882
+		atMost        = version1Bytes + version1Bytes*7/100
+		aYear         = 365 * 86_400
+	)
+	limits := graphLimits(1_000, 20_000)
+	limits.MaxSeries, limits.MaxPending, limits.MaxTombstones = 100_000, 100_000, 100_000
+	a := topologytest.NewAgeing(t, *limits)
+	for caller := range callers {
+		a.After(10*time.Second, func() []span.Span {
+			return lo.FlatMap(lo.Range(1_000), func(call, _ int) []span.Span {
+				return a.Pair(fmt.Sprintf("c%d", caller), fmt.Sprintf("s%d", call%callees))
+			})
+		})
+	}
+	a.DuringEvery(10*time.Minute, 20*time.Minute, func() []span.Span {
+		return a.Pair("c0", "s0")
+	})
+	markEverythingAt(a.Builder.Graph, aYear)
+	if edges := len(a.Builder.Graph.Edges); edges != callers*callees {
+		t.Fatalf("%d edges, want %d", edges, callers*callees)
+	}
+	if size := len(writeTB(t, a.Builder)); size > atMost {
+		t.Errorf("a checkpoint of %d bytes, want at most %d", size, atMost)
 	}
 }
 

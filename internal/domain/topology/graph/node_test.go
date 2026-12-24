@@ -114,12 +114,12 @@ func TestEdgeRecord(t *testing.T) {
 	edge.Record(&call.Call{
 		Caller: telemetrytest.Service("frontend"),
 		Callee: telemetrytest.Service("cart"),
-	})
+	}, 0)
 	edge.Record(&call.Call{
 		Caller: telemetrytest.Service("frontend"),
 		Callee: telemetrytest.Service("cart"),
 		Failed: true,
-	})
+	}, 0)
 	want := graph.Edge{
 		Source:      "svc:shop/frontend",
 		Target:      "svc:shop/cart",

@@ -59,7 +59,7 @@ func roleConfigRows() []struct {
 			args: map[string]string{
 				envAPIResponseBudget: belowWorstResponse,
 			},
-			want: "API_RESPONSE_BUDGET: 1048576 must not be below the worst response at the graph limits (257762560)",
+			want: "API_RESPONSE_BUDGET: 1048576 must not be below the worst response at the graph limits (258002560)",
 		},
 		{
 			name: "the old journal byte limit points to the feed",

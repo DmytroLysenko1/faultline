@@ -15,6 +15,7 @@ import (
 	"go.uber.org/goleak"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/kind"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
@@ -48,7 +49,7 @@ const (
 	testEpoch       = 3
 	tenant          = "acme"
 	spansPerRecord  = 2
-	serviceName     = "checkout"
+	serviceName     = processingtest.Callee
 	nodeNamePrefix  = "n"
 	idleAfter       = 35 * time.Second
 )
@@ -172,13 +173,9 @@ func (l *live) purgeBelow(t *testing.T, sequence uint64) {
 	}
 }
 
-func spansOf(t testing.TB, firstTrace uint64) []span.Span {
+func (l *live) publishFrom(t testing.TB, firstTrace uint64) {
 	t.Helper()
-	spans := make([]span.Span, 0, spansPerRecord)
-	for offset := range uint64(spansPerRecord) {
-		spans = append(spans, telemetrytest.NumberedSpan(t, kind.Client, firstTrace+offset, serviceName))
-	}
-	return spans
+	l.publish(t, telemetrytest.NumberedSpans(t, kind.Client, firstTrace, spansPerRecord, serviceName))
 }
 
 func (l *live) publish(t testing.TB, spans []span.Span) {
@@ -228,7 +225,7 @@ func (l *live) publishMany(t testing.TB, count int, firstTrace uint64) [][]span.
 	t.Helper()
 	written := make([][]span.Span, 0, count)
 	for index := range count {
-		spans := spansOf(t, firstTrace+uint64(index*spansPerRecord))
+		spans := telemetrytest.NumberedSpans(t, kind.Client, firstTrace+uint64(index*spansPerRecord), spansPerRecord, serviceName)
 		l.publish(t, spans)
 		written = append(written, spans)
 	}

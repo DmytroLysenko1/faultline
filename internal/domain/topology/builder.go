@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/matcher"
@@ -40,29 +41,35 @@ type Builder struct {
 }
 
 func NewBuilder(limits *Limits, startedAt time.Time, options ...Option) (*Builder, error) {
-	pairing, err := matcher.New(limits.matcherLimits())
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidLimits, err)
-	}
-	services, err := graph.New(limits.graphLimits(), startedAt)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidLimits, err)
-	}
-	built := &Builder{
-		limits:  *limits,
-		Matcher: pairing,
-		Graph:   services,
-		published: published{
-			generatedAt: startedAt,
-		},
-	}
-	for _, option := range options {
-		option(built)
-	}
-	if built.Traffic, err = traffic.New(limits.trafficLimits(), built.sink); err != nil {
+	built := unfilled(limits, options)
+	built.published.generatedAt = startedAt
+	if err := built.fill(startedAt); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidLimits, err)
 	}
 	return built, nil
+}
+
+func unfilled(limits *Limits, options []Option) *Builder {
+	created := &Builder{
+		limits: *limits,
+	}
+	for _, option := range options {
+		option(created)
+	}
+	return created
+}
+
+func (b *Builder) fill(startedAt time.Time) error {
+	var err error
+	if b.Matcher, err = matcher.New(b.limits.matcherLimits()); err != nil {
+		return err
+	}
+	if b.Graph, err = graph.New(b.limits.graphLimits(), startedAt); err != nil {
+		return err
+	}
+	b.Matcher.Lost = b.Graph.Lose
+	b.Traffic, err = traffic.New(b.limits.trafficLimits(), b.sink)
+	return err
 }
 
 func (l *Limits) Validate() error {
@@ -101,13 +108,26 @@ func (l *Limits) trafficLimits() *traffic.Limits {
 	}
 }
 
-func (b *Builder) Apply(received batch.Batch) {
+func (b *Builder) Apply(received *batch.Batch) {
 	defer b.releaseChange()
-	b.resetChange(received.ReceivedAt)
+	b.advanceClocks(received)
+	b.gatherChange(received)
+	b.recordTraffic(received, new(b.Graph.Apply(&b.change)))
+}
+
+func (b *Builder) advanceClocks(received *batch.Batch) {
+	b.Graph.Begin(received.StampedAt, received.Heartbeat)
+	b.Matcher.Begin(received.StampedAt, received.WrittenAt)
+}
+
+func (b *Builder) gatherChange(received *batch.Batch) {
+	b.resetChange(received.StampedAt)
 	for i := range received.Spans {
-		b.observe(i, &received.Spans[i])
+		b.observe(i, &received.Spans[i], received.StampedAt)
 	}
-	applied := b.Graph.Apply(&b.change)
+}
+
+func (b *Builder) recordTraffic(received *batch.Batch, applied *graph.Applied) {
 	b.Traffic.Begin(received)
 	for i, edge := range applied.CallEdges {
 		b.Traffic.RecordCall(edge, applied.CallCallees[i], &b.change.Calls[i])
@@ -125,21 +145,18 @@ func (b *Builder) releaseChange() {
 	b.change.Unanswered = nil
 }
 
-func (b *Builder) resetChange(receivedAt time.Time) {
-	b.change.ReceivedAt = receivedAt
-	b.change.Unanswered = b.Matcher.Expire(receivedAt)
+func (b *Builder) resetChange(stampedAt time.Time) {
+	b.change.Unanswered = b.Matcher.Expire(stampedAt)
 	b.change.Services = b.change.Services[:0]
 	b.change.Calls = b.change.Calls[:0]
 	b.change.Served = b.change.Served[:0]
 	b.served = b.served[:0]
 }
 
-func (b *Builder) observe(index int, observed *span.Span) {
+func (b *Builder) observe(index int, observed *span.Span, stampedAt time.Time) {
 	_, side := role.Of(observed)
-	if side.Participates() {
-		b.change.Services = append(b.change.Services, observed.Service)
-	}
-	matched, outcome := b.Matcher.Match(observed, b.change.ReceivedAt)
+	b.notice(observed.Service, side)
+	matched, outcome := b.Matcher.Match(observed, stampedAt)
 	if outcome == matcher.OutcomeMatched {
 		b.change.Calls = append(b.change.Calls, matched)
 	}
@@ -149,13 +166,19 @@ func (b *Builder) observe(index int, observed *span.Span) {
 	}
 }
 
+func (b *Builder) notice(service resource.ServiceRef, side role.Role) {
+	if side.Participates() {
+		b.change.Services = append(b.change.Services, service)
+		return
+	}
+	b.Graph.Hear(service)
+}
+
 func (b *Builder) Fire() {
 	b.Traffic.Fire()
 }
 
 func (b *Builder) StructureChanged() bool {
-	return len(b.Graph.Nodes) !=
-		b.published.nodes ||
-		len(b.Graph.Edges) !=
-			b.published.edges
+	return len(b.Graph.Nodes) != b.published.nodes ||
+		len(b.Graph.Edges) != b.published.edges
 }

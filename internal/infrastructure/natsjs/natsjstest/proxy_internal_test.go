@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 	"go.uber.org/goleak"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
@@ -259,6 +260,69 @@ func TestAProxyClosedWithAHeldFrameNeverWritesIt(t *testing.T) {
 	if seen := order.seen(); len(seen) != 0 {
 		t.Errorf("the server saw %v, want nothing", seen)
 	}
+}
+
+func TestARestampedDeliveryCarriesTheGivenTime(t *testing.T) {
+	tests := []struct {
+		name    string
+		headers nats.Header
+	}{
+		{
+			name: "without headers",
+		},
+		{
+			name: "with headers",
+			headers: nats.Header{
+				jetstream.MsgIDHeader: []string{"restamped"},
+			},
+		},
+	}
+	cluster := Start(t, oneNode)
+	proxy := StartProxy(t, cluster.URLs()[0])
+	proxy.Restamp(func(data []byte) time.Time {
+		return time.Unix(int64(len(data)), 0)
+	})
+	js := JetStream(t, proxy.URL())
+	config := jetstream.StreamConfig{
+		Name:     "RESTAMPED",
+		Subjects: []string{serviceSubject},
+	}
+	if _, err := js.CreateStream(t.Context(), config); err != nil {
+		t.Fatalf("CreateStream: %v", err)
+	}
+	deliveries, err := js.OrderedConsumer(t.Context(), config.Name, jetstream.OrderedConsumerConfig{})
+	if err != nil {
+		t.Fatalf("OrderedConsumer: %v", err)
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sent := &nats.Msg{
+				Subject: serviceSubject,
+				Header:  tt.headers,
+				Data:    []byte("seven b"),
+			}
+			if _, err := js.PublishMsg(t.Context(), sent); err != nil {
+				t.Fatalf("PublishMsg: %v", err)
+			}
+
+			if got := stampOfNext(t, deliveries); !got.Equal(time.Unix(7, 0)) {
+				t.Errorf("the delivery is stamped %v, want %v", got, time.Unix(7, 0))
+			}
+		})
+	}
+}
+
+func stampOfNext(t *testing.T, deliveries jetstream.Consumer) time.Time {
+	t.Helper()
+	delivered, err := deliveries.Next()
+	if err != nil {
+		t.Fatalf("Next: %v", err)
+	}
+	metadata, err := delivered.Metadata()
+	if err != nil {
+		t.Fatalf("Metadata: %v", err)
+	}
+	return metadata.Timestamp
 }
 
 func publish(t *testing.T, client *nats.Conn, reply, payload string) {

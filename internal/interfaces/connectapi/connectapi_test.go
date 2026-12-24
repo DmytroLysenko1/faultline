@@ -207,20 +207,21 @@ func smallSnapshot() *topology.Snapshot {
 				Live:  smallSummary(red.PaneEarly, window, 0),
 				Final: smallSummary(red.PaneOnTime, window.Add(-smallWindow), 1),
 			},
-			{Node: graph.Node{
+			{
 				ID:                    graph.ServiceNodeID(frontend),
 				Service:               frontend,
 				UnansweredCalls:       2,
 				UnansweredFailedCalls: 1,
-			}},
+			},
 		},
 		Edges: []topology.EdgeView{
-			{Edge: graph.Edge{
+			{
 				Source:      graph.ServiceNodeID(frontend),
 				Target:      graph.ServiceNodeID(cart),
 				Calls:       12,
 				FailedCalls: 3,
-			}, Final: smallSummary(red.PaneLate, window.Add(-smallWindow), 2)},
+				Final:       smallSummary(red.PaneLate, window.Add(-smallWindow), 2),
+			},
 		},
 	}
 }
@@ -774,12 +775,12 @@ func largestSnapshot() *topology.Snapshot {
 	for i := range maxConfiguredEdges {
 		source := i % maxConfiguredNodes
 		target := (source + 1 + i/maxConfiguredNodes) % maxConfiguredNodes
-		edges = append(edges, topology.EdgeView{Edge: graph.Edge{
+		edges = append(edges, topology.EdgeView{
 			Source:      nodes[source].ID,
 			Target:      nodes[target].ID,
 			Calls:       math.MaxUint64,
 			FailedCalls: math.MaxUint64,
-		}})
+		})
 	}
 	return topologytest.WithWorstRED(&topology.Snapshot{
 		Revision:    math.MaxUint64,

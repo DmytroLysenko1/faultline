@@ -9,8 +9,8 @@ import (
 type SubjectKind uint8
 
 const (
-	SubjectNode SubjectKind = iota + 1
-	SubjectEdge
+	SubjectNode SubjectKind = 1
+	SubjectEdge SubjectKind = 2
 )
 
 type SeriesKind uint8

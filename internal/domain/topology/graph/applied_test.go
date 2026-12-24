@@ -34,15 +34,15 @@ func copyOf(applied graph.Applied) graph.Applied {
 
 func TestApplyReportsTheSubjectsOfEveryCallAndServedSpanByIndex(t *testing.T) {
 	built := newTestGraph(t, graph.Limits{MaxNodes: 3, MaxEdges: 1})
+	built.Begin(telemetrytest.Epoch(), false)
 	first := copyOf(built.Apply(&graph.Change{
-		ReceivedAt: telemetrytest.Epoch(),
-		Services:   services("frontend", "cart", "checkout", "payment"),
-		Calls:      []call.Call{callOf("frontend", "cart"), callOf("frontend", "checkout"), callOf("frontend", "cart")},
-		Served:     services("cart", "payment", "cart"),
+		Services: services("frontend", "cart", "checkout", "payment"),
+		Calls:    []call.Call{callOf("frontend", "cart"), callOf("frontend", "checkout"), callOf("frontend", "cart")},
+		Served:   services("cart", "payment", "cart"),
 	}))
+	built.Begin(telemetrytest.Epoch(), false)
 	second := copyOf(built.Apply(&graph.Change{
-		ReceivedAt: telemetrytest.Epoch(),
-		Calls:      []call.Call{callOf("frontend", "cart")},
+		Calls: []call.Call{callOf("frontend", "cart")},
 	}))
 
 	want := [2]graph.Applied{
@@ -60,11 +60,11 @@ func TestApplyReportsTheSubjectsOfEveryCallAndServedSpanByIndex(t *testing.T) {
 
 func TestHandlesAreDenseInCreationOrderAndServedRequestsAreCounted(t *testing.T) {
 	built := newTestGraph(t, graph.Limits{MaxNodes: 3, MaxEdges: 2})
+	built.Begin(telemetrytest.Epoch(), false)
 	built.Apply(&graph.Change{
-		ReceivedAt: telemetrytest.Epoch(),
-		Services:   services("frontend", "cart", "checkout"),
-		Calls:      []call.Call{callOf("frontend", "checkout"), callOf("checkout", "cart")},
-		Served:     services("cart", "cart", "checkout"),
+		Services: services("frontend", "cart", "checkout"),
+		Calls:    []call.Call{callOf("frontend", "checkout"), callOf("checkout", "cart")},
+		Served:   services("cart", "cart", "checkout"),
 	})
 	view := built.CurrentView()
 
@@ -94,10 +94,16 @@ func TestHandlesAreDenseInCreationOrderAndServedRequestsAreCounted(t *testing.T)
 
 func TestAServedRequestAloneChangesTheGraph(t *testing.T) {
 	built := newTestGraph(t, graph.Limits{MaxNodes: 1, MaxEdges: 1})
-	built.Apply(&graph.Change{ReceivedAt: telemetrytest.Epoch(), Services: services("cart")})
+	built.Begin(telemetrytest.Epoch(), false)
+	built.Apply(&graph.Change{
+		Services: services("cart"),
+	})
 	before := built.CurrentView().Revision
 
-	built.Apply(&graph.Change{ReceivedAt: telemetrytest.Epoch(), Served: services("cart")})
+	built.Begin(telemetrytest.Epoch(), false)
+	built.Apply(&graph.Change{
+		Served: services("cart"),
+	})
 
 	if after := built.CurrentView().Revision; after != before+1 {
 		t.Errorf("revision %d → %d after a served request, want one step", before, after)

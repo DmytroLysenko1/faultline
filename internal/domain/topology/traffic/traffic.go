@@ -192,6 +192,25 @@ func (l *Limits) subjects() int {
 	return l.MaxNodes + l.MaxEdges
 }
 
+func (l *Limits) subjectOptions() stream.Options {
+	return stream.Options{
+		Capacity: l.subjects(),
+		Early:    true,
+	}
+}
+
+func (l *Limits) operationOptions() stream.Options {
+	return stream.Options{
+		Capacity: l.MaxSeries,
+	}
+}
+
+func (l *Limits) overflowOptions() stream.Options {
+	return stream.Options{
+		Capacity: l.subjects(),
+	}
+}
+
 type Traffic struct {
 	limits     Limits
 	watermark  *stream.Watermark
@@ -212,15 +231,7 @@ func New(limits *Limits, sink FinalSink) (*Traffic, error) {
 	if err := limits.admit(); err != nil {
 		return nil, err
 	}
-	built := &Traffic{
-		limits: *limits,
-		sink:   sink,
-		book:   newSubjectBook(limits.MaxNodes, limits.MaxEdges),
-		views:  newViews(limits.MaxNodes, limits.MaxEdges),
-	}
-	if sink == nil {
-		built.sink = discard{}
-	}
+	built := unfilled(limits, sink)
 	if err := built.buildState(); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidLimits, err)
 	}
@@ -228,6 +239,18 @@ func New(limits *Limits, sink FinalSink) (*Traffic, error) {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidLimits, err)
 	}
 	return built, nil
+}
+
+func unfilled(limits *Limits, sink FinalSink) *Traffic {
+	if sink == nil {
+		sink = discard{}
+	}
+	return &Traffic{
+		limits: *limits,
+		sink:   sink,
+		book:   newSubjectBook(limits.MaxNodes, limits.MaxEdges),
+		views:  newViews(limits.MaxNodes, limits.MaxEdges),
+	}
 }
 
 func (t *Traffic) buildState() error {
@@ -246,21 +269,14 @@ func (t *Traffic) buildState() error {
 
 func (t *Traffic) buildEngines() error {
 	var err error
-	cfg, subjects := t.limits.Windows, t.limits.subjects()
-	if t.subjects, err = stream.New(cfg, stream.Options{
-		Capacity: subjects,
-		Early:    true,
-	}, subjectSink{t}); err != nil {
+	cfg := t.limits.Windows
+	if t.subjects, err = stream.New(cfg, t.limits.subjectOptions(), subjectSink{t}); err != nil {
 		return fmt.Errorf("subject windows: %w", err)
 	}
-	if t.operations, err = stream.New(cfg, stream.Options{
-		Capacity: t.limits.MaxSeries,
-	}, operationSink{t}); err != nil {
+	if t.operations, err = stream.New(cfg, t.limits.operationOptions(), operationSink{t}); err != nil {
 		return fmt.Errorf("operation windows: %w", err)
 	}
-	if t.overflow, err = stream.New(cfg, stream.Options{
-		Capacity: subjects,
-	}, overflowSink{t}); err != nil {
+	if t.overflow, err = stream.New(cfg, t.limits.overflowOptions(), overflowSink{t}); err != nil {
 		return fmt.Errorf("overflow windows: %w", err)
 	}
 	return nil

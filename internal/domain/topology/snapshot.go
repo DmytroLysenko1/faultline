@@ -1,6 +1,7 @@
 package topology
 
 import (
+	"math"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
@@ -15,6 +16,7 @@ type Snapshot struct {
 	Edges          []EdgeView
 	WindowSize     time.Duration
 	Watermark      time.Time
+	LastDataAt     time.Time
 	WatermarkKnown bool
 	PairingStats   matcher.Stats
 	GraphStats     graph.Stats
@@ -29,21 +31,40 @@ type published struct {
 }
 
 func (b *Builder) Snapshot() *Snapshot {
+	view, summaries := b.publish()
+	taken := &Snapshot{
+		Revision:    b.published.revision,
+		GeneratedAt: b.published.generatedAt,
+		LastDataAt:  b.Graph.Observed.LastDataAt,
+	}
+	taken.setViews(b.Graph, &view, &summaries)
+	taken.setWindows(&summaries)
+	taken.setStats(b)
+	return taken
+}
+
+func (b *Builder) publish() (graph.View, traffic.View) {
 	graphChanged, summariesChanged := b.Graph.Dirty, b.Traffic.Changed()
 	view, summaries := b.Graph.CurrentView(), b.Traffic.View()
 	b.advance(&view, graphChanged, summariesChanged)
-	return &Snapshot{
-		Revision:       b.published.revision,
-		GeneratedAt:    b.published.generatedAt,
-		Nodes:          nodeViews(view.Nodes, summaries.Nodes),
-		Edges:          edgeViews(view.Edges, summaries.Edges),
-		WindowSize:     summaries.WindowSize,
-		Watermark:      summaries.Watermark.Time,
-		WatermarkKnown: summaries.Watermark.Known,
-		PairingStats:   b.Matcher.Stats,
-		GraphStats:     b.Graph.Stats,
-		TrafficStats:   b.Traffic.Stats(),
-	}
+	return view, summaries
+}
+
+func (s *Snapshot) setViews(services *graph.Graph, view *graph.View, summaries *traffic.View) {
+	now := services.Observed.Moment()
+	s.Nodes = nodeViews(view.Nodes, services.Evidence, now, summaries.Nodes)
+	s.Edges = edgeViews(view.Edges, services.Evidence, now, summaries.Edges)
+}
+
+func (s *Snapshot) setWindows(summaries *traffic.View) {
+	s.WindowSize = summaries.WindowSize
+	s.Watermark, s.WatermarkKnown = summaries.Watermark.Time, summaries.Watermark.Known
+}
+
+func (s *Snapshot) setStats(b *Builder) {
+	s.PairingStats = b.Matcher.Stats
+	s.GraphStats = b.Graph.Stats
+	s.TrafficStats = b.Traffic.Stats()
 }
 
 func (b *Builder) advance(view *graph.View, graphChanged, summariesChanged bool) {
@@ -82,4 +103,26 @@ func (s *Snapshot) ServedTotal() uint64 {
 		total += s.Nodes[index].Served
 	}
 	return total
+}
+
+type EdgeStatuses struct {
+	Active      int
+	Inactive    int
+	Unconfirmed int
+	Hidden      int
+	Unknown     int
+}
+
+func (s *Snapshot) EdgeStatuses() EdgeStatuses {
+	var edgesWith [math.MaxUint8 + 1]int
+	for index := range s.Edges {
+		edgesWith[s.Edges[index].Status]++
+	}
+	return EdgeStatuses{
+		Active:      edgesWith[graph.Active],
+		Inactive:    edgesWith[graph.Inactive],
+		Unconfirmed: edgesWith[graph.Unconfirmed],
+		Hidden:      edgesWith[graph.Hidden],
+		Unknown:     edgesWith[graph.Unknown],
+	}
 }

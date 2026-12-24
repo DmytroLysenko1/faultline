@@ -122,7 +122,7 @@ func TestClosingWindowsDoesNotAllocateAFinalPerPane(t *testing.T) {
 	heartbeat := batch.Heartbeat(base.Add(flushAhead))
 
 	before := mallocs()
-	built.Begin(heartbeat)
+	built.Begin(&heartbeat)
 	built.End()
 	allocated := mallocs() - before
 

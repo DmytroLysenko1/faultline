@@ -89,7 +89,7 @@ func (h *harness) begin(receivedAt, latest time.Time) {
 	if err != nil {
 		h.t.Fatalf("batch.New: %v", err)
 	}
-	h.traffic.Begin(received)
+	h.traffic.Begin(&received)
 }
 
 func (h *harness) batch(receivedAt, latest time.Time, record func()) {
@@ -100,7 +100,7 @@ func (h *harness) batch(receivedAt, latest time.Time, record func()) {
 }
 
 func (h *harness) heartbeat(at time.Time) {
-	h.traffic.Begin(batch.Heartbeat(at))
+	h.traffic.Begin(new(batch.Heartbeat(at)))
 	h.traffic.End()
 }
 

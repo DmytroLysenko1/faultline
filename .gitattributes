@@ -9,3 +9,4 @@ internal/gen/** linguist-generated=true
 *_bpfeb.o binary linguist-generated=true
 
 *.gz binary
+*.bin binary

@@ -39,7 +39,7 @@ func TestBuilderKeepsEdgeAccounting(t *testing.T) {
 		var fed uint64
 		for _, generated := range topologytest.RandomSteps(t, rng) {
 			fed += participating(generated.Spans)
-			builder.Apply(batchAt(t, generated.At, generated.Spans...))
+			builder.Apply(new(batchAt(t, generated.At, generated.Spans...)))
 			if rng.IntN(3) != 0 {
 				continue
 			}
@@ -145,7 +145,7 @@ func TestBuilderGraphMatchesOracle(t *testing.T) {
 		spans, truth := oracleScenario(t, rng)
 		builder := newTestBuilder(t, builderLimits())
 		for _, received := range oracleBatches(t, rng, spans) {
-			builder.Apply(received)
+			builder.Apply(&received)
 		}
 		got := lo.SliceToMap(viewOfSnapshot(builder.Snapshot()).Edges, func(e graph.Edge) (oracleEdge, oracleCounts) {
 			return oracleEdge{

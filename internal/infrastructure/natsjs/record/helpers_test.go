@@ -114,9 +114,10 @@ func encoded(t testing.TB, spans []span.Span) ([]byte, string) {
 }
 
 func weightOf(spans []span.Span) int64 {
-	return batch.Batch{
+	weighed := batch.Batch{
 		Spans: spans,
-	}.Footprint()
+	}
+	return weighed.Footprint()
 }
 
 func reseal(data []byte) []byte {
@@ -190,7 +191,7 @@ func validRaw() rawRecord {
 			{
 				flags:    2 | 4,
 				kind:     byte(kind.Server),
-				protocol: byte(operation.ProtocolHTTP),
+				protocol: 1,
 				trace:    traceOf(1),
 				id:       spanIDOf(2),
 				end:      binary.LittleEndian.AppendUint64(nil, endAt(0)),

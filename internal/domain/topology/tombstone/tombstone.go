@@ -26,8 +26,8 @@ const (
 type Scope uint8
 
 const (
-	BothSides Scope = iota
-	CallerOnly
+	BothSides  Scope = 0
+	CallerOnly Scope = 1
 )
 
 func (s Scope) Suppresses(side role.Role) bool {

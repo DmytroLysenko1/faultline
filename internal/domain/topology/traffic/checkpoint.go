@@ -13,15 +13,21 @@ import (
 )
 
 func (t *Traffic) WriteCheckpoint(w *checkpoint.Writer) {
-	for _, counter := range t.counters.all() {
-		w.Uint(*counter)
-	}
+	t.counters.write(w)
 	w.Time(t.untimedAt)
 	t.book.write(w)
 	t.views.write(w)
+	t.writeState(w)
+	t.writeEngines(w)
+}
+
+func (t *Traffic) writeState(w *checkpoint.Writer) {
 	t.watermark.WriteCheckpoint(w)
 	t.arena.WriteCheckpoint(w)
 	t.registry.WriteCheckpoint(w)
+}
+
+func (t *Traffic) writeEngines(w *checkpoint.Writer) {
 	t.subjects.WriteCheckpoint(w, subjectCells{
 		arena: t.arena,
 	})
@@ -43,15 +49,7 @@ func Restore(limits *Limits, sink FinalSink, known *Subjects, r *checkpoint.Read
 	if err := limits.admit(); err != nil {
 		return nil, err
 	}
-	restored := &Traffic{
-		limits: *limits,
-		sink:   sink,
-		book:   newSubjectBook(limits.MaxNodes, limits.MaxEdges),
-		views:  newViews(limits.MaxNodes, limits.MaxEdges),
-	}
-	if sink == nil {
-		restored.sink = discard{}
-	}
+	restored := unfilled(limits, sink)
 	if err := restored.restore(r, known); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidLimits, err)
 	}
@@ -59,14 +57,9 @@ func Restore(limits *Limits, sink FinalSink, known *Subjects, r *checkpoint.Read
 }
 
 func (t *Traffic) restore(r *checkpoint.Reader, known *Subjects) error {
-	for _, counter := range t.counters.all() {
-		*counter = r.Uint()
-	}
+	t.counters.read(r)
 	t.untimedAt = r.Time()
-	t.book.read(r)
-	t.views.read(r)
-	t.book.check(r, known)
-	t.views.check(r, known)
+	t.readSubjects(r, known)
 	arena, err := t.restoreState(r)
 	if err != nil {
 		return err
@@ -79,6 +72,13 @@ func (t *Traffic) restore(r *checkpoint.Reader, known *Subjects) error {
 	operations.check(r, t.registry)
 	t.checkOwnersOverLimit(r)
 	return nil
+}
+
+func (t *Traffic) readSubjects(r *checkpoint.Reader, known *Subjects) {
+	t.book.read(r)
+	t.views.read(r)
+	t.book.check(r, known)
+	t.views.check(r, known)
 }
 
 func (t *Traffic) restoreState(r *checkpoint.Reader) (*sketch.ArenaRestore, error) {
@@ -100,28 +100,19 @@ func (t *Traffic) restoreState(r *checkpoint.Reader) (*sketch.ArenaRestore, erro
 
 func (t *Traffic) restoreEngines(r *checkpoint.Reader, arena *sketch.ArenaRestore) (*operationCounts, error) {
 	var err error
-	cfg, subjects, keys := t.limits.Windows, t.limits.subjects(), subjectKeys{
-		book: &t.book,
-	}
+	cfg, operations := t.limits.Windows, newOperationCounts(&t.book)
 	cells := subjectCells{
-		subjectKeys: keys,
+		subjectKeys: operations.subjectKeys,
 		restore:     arena,
 	}
-	if t.subjects, err = stream.Restore(cfg, stream.Options{
-		Capacity: subjects,
-		Early:    true,
-	}, subjectSink{t}, r, cells); err != nil {
+	if t.subjects, err = stream.Restore(cfg, t.limits.subjectOptions(), subjectSink{t}, r, cells); err != nil {
 		return nil, fmt.Errorf("subject windows: %w", err)
 	}
-	operations := newOperationCounts(&t.book)
-	if t.operations, err = stream.Restore(cfg, stream.Options{
-		Capacity: t.limits.MaxSeries,
-	}, operationSink{t}, r, operations); err != nil {
+	if t.operations, err = stream.Restore(cfg, t.limits.operationOptions(), operationSink{t}, r, operations); err != nil {
 		return nil, fmt.Errorf("operation windows: %w", err)
 	}
-	if t.overflow, err = stream.Restore(cfg, stream.Options{
-		Capacity: subjects,
-	}, overflowSink{t}, r, subjectCounts{keys}); err != nil {
+	counts := operations.subjectCounts
+	if t.overflow, err = stream.Restore(cfg, t.limits.overflowOptions(), overflowSink{t}, r, counts); err != nil {
 		return nil, fmt.Errorf("overflow windows: %w", err)
 	}
 	return operations, nil
@@ -133,6 +124,18 @@ func (t *Traffic) checkOwnersOverLimit(r *checkpoint.Reader) {
 			r.Fail("an owner over its limit has no service")
 			return
 		}
+	}
+}
+
+func (c *counters) write(w *checkpoint.Writer) {
+	for _, counter := range c.all() {
+		w.Uint(*counter)
+	}
+}
+
+func (c *counters) read(r *checkpoint.Reader) {
+	for _, counter := range c.all() {
+		*counter = r.Uint()
 	}
 }
 

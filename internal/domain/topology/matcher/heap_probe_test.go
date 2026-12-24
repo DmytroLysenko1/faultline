@@ -19,7 +19,7 @@ import (
 
 const (
 	worstStringLimit  = 10_000
-	sharedServiceName = "frontend"
+	sharedServiceName = "shared-service"
 	nameDigits        = 8
 	defaultPending    = 100_000
 	pairedHalfBytes   = 256

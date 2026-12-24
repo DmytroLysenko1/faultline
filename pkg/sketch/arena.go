@@ -6,6 +6,7 @@ import (
 	"math/bits"
 	"slices"
 
+	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
 
@@ -22,6 +23,8 @@ const (
 	maxBudgetEntries = 1 << 28
 
 	MinServedEntries = 1 << 20
+
+	arenaInCheckpoint checkpoint.PermilleOfHeap = 1340
 )
 
 type Percentiles struct {
@@ -95,6 +98,10 @@ func WorstCaseHeapBytes(maxEntries int) int64 {
 		generationsBytes(maxEntries) +
 		mappingBytes +
 		overheadBytes
+}
+
+func WorstCheckpointBytes(maxEntries int) int64 {
+	return arenaInCheckpoint.Of(WorstCaseHeapBytes(maxEntries))
 }
 
 func (a *Arena) Add(s *Sketch, nanos int64) {

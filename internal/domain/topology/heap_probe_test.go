@@ -47,11 +47,11 @@ func TestWorstCaseHeapCoversApplyOfTheLargestBatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewBuilder: %v", err)
 	}
-	builder.Apply(halves(t, kind.Client, "frontend"))
+	builder.Apply(new(halves(t, kind.Client, "frontend")))
 	closing := halves(t, kind.Server, "checkout")
 	before := heaptest.SettledLive()
 	sampler := heaptest.StartPeakSampler(t)
-	builder.Apply(closing)
+	builder.Apply(&closing)
 	peak := sampler.Stop()
 	after := heaptest.MarkedLive()
 	runtime.KeepAlive(builder)
@@ -91,7 +91,7 @@ func TestSnapshotHeapIsTheViewModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("batch.New: %v", err)
 	}
-	builder.Apply(received)
+	builder.Apply(&received)
 	builder.Fire()
 	builder.Snapshot()
 	grown := telemetrytest.HeapGrowth(func() any {

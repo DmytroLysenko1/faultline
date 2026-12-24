@@ -9,9 +9,9 @@ import (
 type PaneKind uint8
 
 const (
-	PaneEarly PaneKind = iota + 1
-	PaneOnTime
-	PaneLate
+	PaneEarly  PaneKind = 1
+	PaneOnTime PaneKind = 2
+	PaneLate   PaneKind = 3
 )
 
 func kindOf(kind stream.PaneKind) PaneKind {

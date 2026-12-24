@@ -14,6 +14,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
@@ -31,15 +32,15 @@ func TestApplyDoesNotKeepAReleasedBatchAlive(t *testing.T) {
 	for trace := range uint64(retainedPairs) {
 		name := fmt.Sprintf("%0*d", retainedNameSize, trace)
 		runtime.AddCleanup(unsafe.StringData(name), func(*atomic.Int64) { freed.Add(1) }, &freed)
-		pair := timedPair(t, trace+1, "frontend", "cart", start.Add(time.Second), false)
+		pair := topologytest.TimedPair(t, trace+1, "frontend", "cart", start.Add(time.Second), false)
 		for i := range pair {
 			pair[i].Operation = operation.Operation{Protocol: operation.ProtocolHTTP, Name: name}
 		}
 		spans = append(spans, pair...)
 	}
-	builder.Apply(receivedAt(t, start.Add(time.Second), spans...))
-	builder.Apply(receivedAt(t, start.Add(2*time.Second), timedPair(t, 0, "frontend", "cart", start, false)...))
-	builder.Apply(batch.Heartbeat(start.Add(redFlushAhead)))
+	builder.Apply(new(receivedAt(t, start.Add(time.Second), spans...)))
+	builder.Apply(new(receivedAt(t, start.Add(2*time.Second), topologytest.TimedPair(t, 0, "frontend", "cart", start, false)...)))
+	builder.Apply(new(batch.Heartbeat(start.Add(redFlushAhead))))
 	waittest.EventuallyEvery(t, "every operation name freed", waittest.Within, retainedPause, func() bool {
 		runtime.GC()
 		return freed.Load() == retainedPairs

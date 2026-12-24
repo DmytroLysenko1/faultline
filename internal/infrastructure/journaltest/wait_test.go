@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/journaltest"
@@ -137,8 +138,9 @@ func (c *steppedClock) Now() time.Time {
 
 func TestReceivedAtNeverStepsBackWithTheClock(t *testing.T) {
 	at := func(seconds int64) time.Time { return time.Unix(seconds, 0) }
+	readings := []time.Time{at(100), at(10), at(60), at(120)}
 	stepped := &steppedClock{
-		readings: []time.Time{at(100), at(90), at(120)},
+		readings: slices.Clone(readings),
 	}
 	journal, err := journaltest.NewMemory(journaltest.Limits{
 		MaxBytes:   roomyBytes,
@@ -148,7 +150,7 @@ func TestReceivedAtNeverStepsBackWithTheClock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("journaltest.NewMemory: %v", err)
 	}
-	for first := range 3 {
+	for first := range readings {
 		if err := journal.Append(t.Context(), spansOf(t, first, smallBatch)); err != nil {
 			t.Fatalf("Append: %v", err)
 		}
@@ -157,12 +159,17 @@ func TestReceivedAtNeverStepsBackWithTheClock(t *testing.T) {
 	deliveries := mustReceive(t, journal, receiveAll)
 	defer releaseAll(deliveries)
 
-	got := make([]time.Time, 0, len(deliveries))
-	for _, delivery := range deliveries {
-		got = append(got, delivery.Batch().ReceivedAt)
-	}
-	if diff := cmp.Diff([]time.Time{at(100), at(100), at(120)}, got); diff != "" {
+	received := lo.Map(deliveries, func(delivery processing.Delivery, _ int) time.Time {
+		return delivery.Batch().ReceivedAt
+	})
+	stamped := lo.Map(deliveries, func(delivery processing.Delivery, _ int) time.Time {
+		return delivery.Batch().StampedAt
+	})
+	if diff := cmp.Diff([]time.Time{at(100), at(100), at(100), at(120)}, received); diff != "" {
 		t.Errorf("ReceivedAt in journal order (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(readings, stamped); diff != "" {
+		t.Errorf("StampedAt, the clock as it was (-want +got):\n%s", diff)
 	}
 }
 

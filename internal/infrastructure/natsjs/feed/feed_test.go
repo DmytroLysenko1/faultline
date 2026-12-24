@@ -9,7 +9,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/kind"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/journaltest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
 )
@@ -215,12 +217,12 @@ func TestAFirstStartOnATruncatedStreamReadsFromItsFirstRecordWithoutAGap(t *test
 
 func TestAPurgeBeyondThePullWindowIsAGapNotALoss(t *testing.T) {
 	l := startLive(t, singleNode, oneReplica)
-	large := spansOf(t, 0)
+	large := telemetrytest.NumberedSpans(t, kind.Client, 0, spansPerRecord, serviceName)
 	for range spansPerLarge / spansPerRecord {
 		large = append(large, large[:spansPerRecord]...)
 	}
 	for index := range pulledRecords {
-		large[0] = spansOf(t, uint64(index+1)*traceStride)[0]
+		large[0] = telemetrytest.NumberedSpan(t, kind.Client, uint64(index+1)*traceStride, serviceName)
 		l.publish(t, large)
 	}
 	options := optionsOf(l.topology)

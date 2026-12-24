@@ -107,7 +107,7 @@ func TestAnIdlePartitionGetsHeartbeatsFromItsProcessorOnNATS(t *testing.T) {
 			}},
 		{name: "a corrupt last record, R1", nodes: singleNode, replicas: oneReplica, wantAt: 3,
 			prepare: func(t *testing.T, l *live) *feed.Feed {
-				l.publish(t, spansOf(t, 0))
+				l.publishFrom(t, 0)
 				l.publishRaw(t, []byte(garbage))
 				opened := l.open(t, feed.Start{}, quickOptions(l))
 				receive(t, opened, 1)

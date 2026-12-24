@@ -77,12 +77,12 @@ func snapshotOf(naming serviceNaming) *topology.Snapshot {
 	for index := range probeEdges {
 		source := index % probeNodes
 		target := (source + 1 + index/probeNodes) % probeNodes
-		edges = append(edges, topology.EdgeView{Edge: graph.Edge{
+		edges = append(edges, topology.EdgeView{
 			Source:      nodes[source].ID,
 			Target:      nodes[target].ID,
 			Calls:       math.MaxUint64,
 			FailedCalls: math.MaxUint64,
-		}})
+		})
 	}
 	return topologytest.WithWorstRED(&topology.Snapshot{
 		Revision: math.MaxUint64,

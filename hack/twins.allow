@@ -18,7 +18,6 @@ func 34 nodes: withBudget@internal/infrastructure/natsjs/journal/journal_test.go
 func 40 nodes: traceOf@internal/infrastructure/natsjs/journal/helpers_test.go traceOf@internal/infrastructure/natsjs/record/helpers_test.go 1 — baseline 20c1bb2, owner pending
 func 42 nodes: spansIn@internal/infrastructure/natsjs/feed/helpers_test.go spansOfDeliveries@internal/infrastructure/journaltest/memory_test.go 1 — baseline 20c1bb2, owner pending
 func 43 nodes: callerContext@internal/infrastructure/natsjs/ensure_internal_test.go stopContext@internal/application/processing/partition_test.go 1 — baseline 20c1bb2, owner pending
-func 51 nodes: spansOf@internal/infrastructure/natsjs/feed/fake_internal_test.go spansOf@internal/infrastructure/natsjs/feed/helpers_test.go 1 — baseline 20c1bb2, owner pending
 func 66 nodes: pointerFree@internal/domain/topology/red/red_test.go pointerFree@pkg/stream/slot_internal_test.go 1 — baseline 20c1bb2, owner pending
 type 1 methods: benchDirectory@internal/interfaces/otlp/tap_internal_test.go fixedDirectory@internal/interfaces/otlp/otlptest/authsource.go 1 — baseline 20c1bb2, owner pending
 type 1 methods: finalsSink@internal/domain/topology/red_test.go finalsSink@test/restart/restart_test.go 1 — baseline 20c1bb2, owner pending

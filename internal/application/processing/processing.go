@@ -1,10 +1,6 @@
 package processing
 
-import (
-	"errors"
-
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
-)
+import "errors"
 
 var (
 	ErrFeedClosed     = errors.New("span feed closed")
@@ -21,11 +17,4 @@ func (p Position) Next() Position {
 		Partition: p.Partition,
 		Sequence:  p.Sequence + 1,
 	}
-}
-
-type Delivery interface {
-	Batch() batch.Batch
-	Bytes() int64
-	Position() Position
-	Release()
 }

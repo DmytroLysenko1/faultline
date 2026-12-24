@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/kind"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
@@ -22,7 +23,7 @@ const (
 	spansPerBatch  = 3
 	traceStride    = 100
 	maxReceives    = 50
-	serviceName    = "checkout"
+	serviceName    = processingtest.Callee
 	Credit         = 64 << 20
 	creditBatches  = 2
 )
@@ -156,12 +157,7 @@ func appendBatches(t *testing.T, journal *Journal, first, count uint64) [][]span
 }
 
 func batchOf(t *testing.T, firstTrace uint64) []span.Span {
-	t.Helper()
-	spans := make([]span.Span, 0, spansPerBatch)
-	for offset := range uint64(spansPerBatch) {
-		spans = append(spans, telemetrytest.NumberedSpan(t, kind.Client, firstTrace+offset, serviceName))
-	}
-	return spans
+	return telemetrytest.NumberedSpans(t, kind.Client, firstTrace, spansPerBatch, serviceName)
 }
 
 func receiveBatches(t *testing.T, feed Feed, count int) []processing.Delivery {

@@ -48,7 +48,7 @@ func TestTheAllDefaultsKeepEverySampleOfAHundredThousandSeries(t *testing.T) {
 	}
 	rng := rand.New(rand.NewPCG(replaySeedHigh, replaySeedLow))
 	for round := range replayRounds {
-		builder.Apply(fleet.Round(t, rng, started.Add(time.Duration(round)*replayRoundEvery)))
+		builder.Apply(new(fleet.Round(t, rng, started.Add(time.Duration(round)*replayRoundEvery))))
 		builder.Fire()
 	}
 	stats := builder.Snapshot().TrafficStats

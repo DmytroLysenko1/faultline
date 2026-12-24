@@ -36,7 +36,6 @@ type View struct {
 }
 
 type Change struct {
-	ReceivedAt time.Time
 	Services   []resource.ServiceRef
 	Calls      []call.Call
 	Unanswered []call.Unanswered
@@ -53,10 +52,12 @@ type Graph struct {
 	Limits    Limits
 	Nodes     map[resource.ServiceRef]*Node
 	Edges     map[edgeKey]*Edge
+	Evidence  []Evidence
 	Stats     Stats
 	Dirty     bool
 	ChangedAt time.Time
 	Clock     clock.Monotonic
+	Observed  clock.Observed
 	View      View
 	applied   Applied
 	nextNode  handle.Node
@@ -87,18 +88,33 @@ func (l Limits) validate() error {
 	return nil
 }
 
+func (g *Graph) Begin(stampedAt time.Time, heartbeat bool) {
+	g.Clock.Advance(stampedAt)
+	if heartbeat {
+		g.Observed.Heartbeat(stampedAt)
+		return
+	}
+	g.Observed.Advance(&g.Clock, stampedAt)
+}
+
 func (g *Graph) Apply(change *Change) Applied {
-	g.Clock.Advance(change.ReceivedAt)
 	g.resetApplied()
-	changed := g.addNodes(change.Services)
-	changed = g.addCalls(change.Calls) || changed
-	changed = g.addServed(change.Served) || changed
-	changed = g.addUnanswered(change.Unanswered) || changed
-	if changed {
-		g.Dirty = true
-		g.ChangedAt = g.Clock.Now()
+	if g.add(change) {
+		g.markChanged()
 	}
 	return g.applied
+}
+
+func (g *Graph) add(change *Change) (changed bool) {
+	changed = g.addNodes(change.Services)
+	changed = g.addCalls(change.Calls) || changed
+	changed = g.addServed(change.Served) || changed
+	return g.addUnanswered(change.Unanswered) || changed
+}
+
+func (g *Graph) markChanged() {
+	g.Dirty = true
+	g.ChangedAt = g.Clock.Now()
 }
 
 func (g *Graph) resetApplied() {
@@ -129,18 +145,33 @@ func (g *Graph) addNodes(services []resource.ServiceRef) (changed bool) {
 }
 
 func (g *Graph) addNode(service resource.ServiceRef) (added bool) {
-	if _, exists := g.Nodes[service]; exists {
+	if g.Hear(service) {
 		return false
 	}
 	if len(g.Nodes) >= g.Limits.MaxNodes {
 		g.Stats.NodeOverflow++
 		return false
 	}
-	created := NewNode(service)
+	created := g.enroll(service)
+	g.Evidence[created.Handle].heard(&g.Observed)
+	return true
+}
+
+func (g *Graph) enroll(service resource.ServiceRef) *Node {
+	created := new(NewNode(service))
 	created.Handle = g.nextNode
 	g.nextNode++
-	g.Nodes[service] = &created
-	return true
+	g.Nodes[service] = created
+	g.Evidence = append(g.Evidence, Evidence{})
+	return created
+}
+
+func (g *Graph) ServicesByHandle() []resource.ServiceRef {
+	services := make([]resource.ServiceRef, len(g.Nodes))
+	for _, node := range g.Nodes {
+		services[node.Handle] = node.Service
+	}
+	return services
 }
 
 func (g *Graph) addCalls(calls []call.Call) (changed bool) {
@@ -159,7 +190,7 @@ func (g *Graph) recordCall(matched *call.Call) (handle.Edge, handle.Node) {
 		g.Stats.GraphOverflow++
 		return handle.None, handle.None
 	}
-	edge.Record(matched)
+	edge.Record(matched, g.Observed.Reading())
 	return edge.Handle, g.Nodes[matched.Callee].Handle
 }
 
@@ -185,14 +216,25 @@ func (g *Graph) edgeFor(matched *call.Call) *Edge {
 	if edge, exists := g.Edges[key]; exists {
 		return edge
 	}
-	caller, callerExists := g.Nodes[matched.Caller]
-	callee, calleeExists := g.Nodes[matched.Callee]
-	if !callerExists || !calleeExists || len(g.Edges) >= g.Limits.MaxEdges {
+	caller, callee, known := g.endsOf(key)
+	if !known || len(g.Edges) >= g.Limits.MaxEdges {
 		return nil
 	}
+	return g.connect(key, caller, callee)
+}
+
+func (g *Graph) endsOf(key edgeKey) (caller, callee *Node, known bool) {
+	caller, callerExists := g.Nodes[key.Caller]
+	callee, calleeExists := g.Nodes[key.Callee]
+	return caller, callee, callerExists && calleeExists
+}
+
+func (g *Graph) connect(key edgeKey, caller, callee *Node) *Edge {
 	edge := &Edge{
 		Source: caller.ID,
 		Target: callee.ID,
+		Caller: caller.Handle,
+		Callee: callee.Handle,
 		Handle: g.nextEdge,
 	}
 	g.nextEdge++
@@ -208,6 +250,7 @@ func (g *Graph) addUnanswered(unanswered []call.Unanswered) (changed bool) {
 			continue
 		}
 		node.RecordUnanswered(expired)
+		g.Evidence[node.Handle].lost(expired.Lost(), g.Observed.Reading())
 		changed = true
 	}
 	return changed

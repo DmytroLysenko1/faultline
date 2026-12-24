@@ -53,7 +53,7 @@ func (i *idle) now() time.Time {
 	return i.stamped.Add(i.clock.Now().Sub(i.since))
 }
 
-func (i *idle) delivered(made batch.Batch) {
+func (i *idle) delivered(made *batch.Batch) {
 	i.rule.Record(made)
 	i.stamped = made.ReceivedAt
 	i.since = i.clock.Now()

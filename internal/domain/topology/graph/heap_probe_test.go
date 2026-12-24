@@ -7,37 +7,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology/call"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
 )
-
-func fullGraph(t *testing.T, limits graph.Limits) *graph.Graph {
-	t.Helper()
-	services := make([]resource.ServiceRef, 0, limits.MaxNodes)
-	for index := range limits.MaxNodes {
-		services = append(services, telemetrytest.WorstService(index))
-	}
-	calls := make([]call.Call, 0, limits.MaxEdges)
-	for index := range limits.MaxEdges {
-		calls = append(calls, call.Call{
-			Caller: services[index%limits.MaxNodes],
-			Callee: services[(index/limits.MaxNodes+index+1)%limits.MaxNodes],
-		})
-	}
-	built, err := graph.New(limits, telemetrytest.Epoch())
-	if err != nil {
-		t.Fatalf("graph.New: %v", err)
-	}
-	built.Apply(&graph.Change{
-		ReceivedAt: telemetrytest.Epoch(),
-		Services:   services,
-		Calls:      calls,
-	})
-	built.CurrentView()
-	return built
-}
 
 func shapes() []graph.Limits {
 	return []graph.Limits{
