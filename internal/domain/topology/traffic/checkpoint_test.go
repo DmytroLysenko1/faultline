@@ -188,6 +188,10 @@ func TestTrafficRefusesAPublishedWindowPastTheHorizon(t *testing.T) {
 		"final of a node": func(view traffic.View) *red.WindowStats {
 			return &view.Nodes[0].Final
 		},
+		"final of a node without a kind": func(view traffic.View) *red.WindowStats {
+			view.Nodes[0].Final.Kind = 0
+			return &view.Nodes[0].Final
+		},
 		"live of an edge": func(view traffic.View) *red.WindowStats {
 			return &view.Edges[0].Live
 		},

@@ -266,6 +266,26 @@ func TestAWatermarkCheckpointHoldsOnlyTimesOfAnInt64OfNanoseconds(t *testing.T) 
 	}
 }
 
+func TestWindowsReachTheLastWindowOfTheirHorizon(t *testing.T) {
+	r := newRun(t, true)
+	untouched := r.windows.Reaches(0)
+	r.windows.Begin(stream.Mark{
+		Time:  epoch,
+		Known: true,
+	}, epoch)
+	r.windows.End()
+	want := []bool{false, true, true, false}
+	got := []bool{
+		untouched,
+		r.windows.Reaches(epoch.Add(50 * time.Second).UnixNano()),
+		r.windows.Reaches(epoch.Add(60*time.Second - 1).UnixNano()),
+		r.windows.Reaches(epoch.Add(60 * time.Second).UnixNano()),
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("[no batch yet, last window, its last ns, next window] (-want +got):\n%s", diff)
+	}
+}
+
 func TestWindowsStandAtTheWatermarkOfTheirLastBatch(t *testing.T) {
 	original := newRun(t, true)
 	if !original.windows.StandsAt(stream.Mark{}) {
