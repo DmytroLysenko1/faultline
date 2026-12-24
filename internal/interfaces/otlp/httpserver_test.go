@@ -71,6 +71,7 @@ const (
 	unsentTailBytes       = 10
 	brokenHeader          = "header without a colon"
 	longestPublish        = 3 * time.Second
+	briefPublish          = time.Millisecond
 	justInTime            = time.Millisecond
 	bodyWrittenAhead      = 1
 	stalledBodyBytes      = 1000
@@ -1968,6 +1969,94 @@ func TestTheHeaderBudgetResetsPerRequest(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+type pipelinedHeaderOutcome struct {
+	Statuses    []int
+	ClosedAfter time.Duration
+}
+
+type pipelinedHeaderCase struct {
+	name        string
+	headerBytes int
+	secure      bool
+	want        pipelinedHeaderOutcome
+}
+
+func pipelinedHeaderCases() []pipelinedHeaderCase {
+	return []pipelinedHeaderCase{
+		{
+			name:        "a 24 KiB header over plain TCP",
+			headerBytes: oversizedHeaderBytes,
+			want: pipelinedHeaderOutcome{
+				Statuses:    []int{http.StatusOK},
+				ClosedAfter: briefPublish,
+			},
+		},
+		{
+			name:        "a 24 KiB header over TLS",
+			headerBytes: oversizedHeaderBytes,
+			secure:      true,
+			want: pipelinedHeaderOutcome{
+				Statuses:    []int{http.StatusOK, http.StatusBadRequest},
+				ClosedAfter: briefPublish,
+			},
+		},
+		{
+			name:        "a 17 KiB header over plain TCP",
+			headerBytes: fittingHeaderBytes,
+			want: pipelinedHeaderOutcome{
+				Statuses:    []int{http.StatusOK, http.StatusOK},
+				ClosedAfter: 2*briefPublish + MaxConnectionIdle,
+			},
+		},
+		{
+			name:        "a 17 KiB header over TLS",
+			headerBytes: fittingHeaderBytes,
+			secure:      true,
+			want: pipelinedHeaderOutcome{
+				Statuses:    []int{http.StatusOK, http.StatusOK},
+				ClosedAfter: 2*briefPublish + MaxConnectionIdle,
+			},
+		},
+	}
+}
+
+func publishingBriefly(context.Context, ingest.AcceptCommand) (ingest.AcceptResult, error) {
+	synctest.Sleep(briefPublish)
+	return ingest.AcceptResult{}, nil
+}
+
+func (p httpPort) dialSealed(t *testing.T, secure bool) *rawClient {
+	t.Helper()
+	conn := p.inner.connect()
+	if !secure {
+		return newRawClient(t, conn)
+	}
+	return newRawClient(t, dialRecords(t, conn, p.trusting))
+}
+
+func TestAHeaderReadAheadDuringAnExportStaysWithinTheBudget(t *testing.T) {
+	for _, test := range pipelinedHeaderCases() {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				port := serveHTTPPort(t, portFor(1, publishingBriefly), test.secure)
+				closed := firstTime(port.fixture.server, http.StateClosed)
+				client := port.dialSealed(t, test.secure)
+				started := time.Now()
+				client.send(exportOf(t), padded(exportOf(t), test.headerBytes))
+				statuses := client.statuses(stopNever)
+				<-closed
+				got := pipelinedHeaderOutcome{
+					Statuses:    statuses,
+					ClosedAfter: time.Since(started),
+				}
+				if diff := cmp.Diff(test.want, got); diff != "" {
+					t.Errorf("a header read ahead while an export is published (-want +got):\n%s", diff)
+				}
+			})
+		})
 	}
 }
 

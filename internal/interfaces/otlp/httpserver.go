@@ -28,11 +28,26 @@ var errReadBudgetSpent = errors.New("read budget of the connection is spent")
 
 type connKey struct{}
 
+type allowance struct {
+	left atomic.Int64
+}
+
+func (a *allowance) read(from net.Conn, p []byte) (int, error) {
+	left := a.left.Load()
+	if left <= 0 {
+		return 0, errReadBudgetSpent
+	}
+	n, err := readUnwrapped(from, p[:min(int64(len(p)), left)])
+	a.left.Add(-int64(n))
+	return n, err
+}
+
 type budgetConn struct {
 	net.Conn
 	liftedBytes int64
 	lifted      atomic.Bool
-	left        atomic.Int64
+	received    allowance
+	decrypted   allowance
 	cut         atomic.Bool
 }
 
@@ -50,35 +65,39 @@ func readUnwrapped(conn net.Conn, p []byte) (int, error) {
 }
 
 func (b *budgetConn) Read(p []byte) (int, error) {
-	left := b.left.Load()
-	if left <= 0 {
-		return 0, &net.OpError{
-			Op:     readOperation,
-			Net:    b.LocalAddr().Network(),
-			Source: b.LocalAddr(),
-			Addr:   b.RemoteAddr(),
-			Err:    errReadBudgetSpent,
-		}
+	n, err := b.received.read(b.Conn, p)
+	if errors.Is(err, errReadBudgetSpent) {
+		return n, b.spent()
 	}
-	n, err := readUnwrapped(b.Conn, p[:min(int64(len(p)), left)])
-	b.left.Add(-int64(n))
 	return n, err
+}
+
+func (b *budgetConn) spent() error {
+	return &net.OpError{
+		Op:     readOperation,
+		Net:    b.LocalAddr().Network(),
+		Source: b.LocalAddr(),
+		Addr:   b.RemoteAddr(),
+		Err:    errReadBudgetSpent,
+	}
 }
 
 func (b *budgetConn) lift() {
 	b.lifted.Store(true)
+	b.decrypted.left.Store(liftedBudgetBytes)
 	b.renew()
 }
 
 func (b *budgetConn) renew() {
 	if b.lifted.Load() {
-		b.left.Store(b.liftedBytes)
+		b.received.left.Store(b.liftedBytes)
 	}
 }
 
 func (b *budgetConn) arm() {
 	b.lifted.Store(false)
-	b.left.Store(readBudgetBytes)
+	b.received.left.Store(readBudgetBytes)
+	b.decrypted.left.Store(readBudgetBytes)
 }
 
 type securedConn struct {
@@ -99,7 +118,7 @@ func (s *securedConn) Read(p []byte) (int, error) {
 	s.reading.Lock()
 	defer s.reading.Unlock()
 	s.budget.renew()
-	return readUnwrapped(s.Conn, p)
+	return s.budget.decrypted.read(s.Conn, p)
 }
 
 func (s *securedConn) Close() error {
