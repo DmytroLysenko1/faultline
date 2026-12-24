@@ -1,10 +1,14 @@
 package connectapi_test
 
 import (
+	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -22,6 +26,7 @@ type serverSettings struct {
 	Read            string
 	Write           string
 	Idle            string
+	WriteByte       string
 	HTTP1           bool
 	UnencryptedHTTP bool
 	TLSHTTP2        bool
@@ -34,6 +39,7 @@ func TestNewServerSetsDeadlinesAndProtocols(t *testing.T) {
 		Read:            server.ReadTimeout.String(),
 		Write:           server.WriteTimeout.String(),
 		Idle:            server.IdleTimeout.String(),
+		WriteByte:       writeByteTimeout(server).String(),
 		HTTP1:           server.Protocols.HTTP1(),
 		UnencryptedHTTP: server.Protocols.UnencryptedHTTP2(),
 		TLSHTTP2:        server.Protocols.HTTP2(),
@@ -43,12 +49,52 @@ func TestNewServerSetsDeadlinesAndProtocols(t *testing.T) {
 		Read:            "30s",
 		Write:           "0s",
 		Idle:            "2m0s",
+		WriteByte:       "30s",
 		HTTP1:           true,
 		UnencryptedHTTP: true,
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("server (-want +got):\n%s", diff)
 	}
+}
+
+func writeByteTimeout(server *http.Server) time.Duration {
+	if server.HTTP2 == nil {
+		return 0
+	}
+	return server.HTTP2.WriteByteTimeout
+}
+
+type deafConn struct {
+	net.Conn
+	Listens <-chan struct{}
+}
+
+func (c *deafConn) Read(p []byte) (int, error) {
+	<-c.Listens
+	return c.Conn.Read(p)
+}
+
+func TestAnHTTP2ClientThatReadsNothingReleasesTheSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		server := servePipes(t)
+		transport := server.transport(t, (*http.Protocols).SetUnencryptedHTTP2)
+		transport.DialContext = func(context.Context, string, string) (net.Conn, error) {
+			return &deafConn{
+				Conn:    server.Listener.Connect(),
+				Listens: t.Context().Done(),
+			}, nil
+		}
+		started := time.Now()
+		postInBackground(t, &http.Client{
+			Transport: transport,
+		}, largeGraphRequest(t))
+		waitServed(t, server.Served, slowClientPatience)
+		if diff := cmp.Diff(connectapi.WriteByteTimeout, time.Since(started)); diff != "" {
+			t.Errorf("the deaf client held the slot (-want +got):\n%s", diff)
+		}
+		server.checkFreeSlot(t)
+	})
 }
 
 type healthReply struct {

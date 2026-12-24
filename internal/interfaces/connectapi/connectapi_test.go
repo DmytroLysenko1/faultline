@@ -595,21 +595,26 @@ func TestSlowRequestBodyReleasesTheSlot(t *testing.T) {
 func sendEndlessBody(t *testing.T, server *httptest.Server) {
 	t.Helper()
 	body, writer := io.Pipe()
-	finished := make(chan struct{})
-	t.Cleanup(func() {
-		<-finished
-	})
+	request := newPost(t, server.URL+getGraphProcedure, body)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Connect-Protocol-Version", "1")
+	postInBackground(t, server.Client(), request)
 	t.Cleanup(func() {
 		if err := writer.Close(); err != nil {
 			t.Logf("close body writer: %v", err)
 		}
 	})
-	request := newPost(t, server.URL+getGraphProcedure, body)
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Connect-Protocol-Version", "1")
+}
+
+func postInBackground(t *testing.T, sender *http.Client, request *http.Request) {
+	t.Helper()
+	finished := make(chan struct{})
+	t.Cleanup(func() {
+		<-finished
+	})
 	go func() {
 		defer close(finished)
-		response, err := server.Client().Do(request)
+		response, err := sender.Do(request)
 		if err == nil {
 			closeBody(t, response)
 		}

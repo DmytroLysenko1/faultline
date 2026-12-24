@@ -10,6 +10,7 @@ const (
 	ReadHeaderTimeout = 5 * time.Second
 	ReadTimeout       = 30 * time.Second
 	IdleTimeout       = 120 * time.Second
+	WriteByteTimeout  = SendTimeout
 
 	readyBody    = "ok\n"
 	notReadyBody = "not ready\n"
@@ -29,6 +30,9 @@ func NewServer(handler http.Handler) *http.Server {
 		ReadTimeout:       ReadTimeout,
 		IdleTimeout:       IdleTimeout,
 		Protocols:         protocols,
+		HTTP2: &http.HTTP2Config{
+			WriteByteTimeout: WriteByteTimeout,
+		},
 	}
 }
 
