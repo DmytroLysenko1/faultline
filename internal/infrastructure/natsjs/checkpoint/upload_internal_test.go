@@ -292,11 +292,7 @@ func TestARefusedChunkFailsTheUploadAndLeavesNothing(t *testing.T) {
 			sink, retention := w.started(t)
 			w.once(isChunk, tt.args.answer)
 
-			if err := spoolCheckpoint(t, sink, firstPosition, checkpointImage(t)); err != nil {
-				t.Fatalf("spool: %v", err)
-			}
-
-			stats := w.settled(t, failedFor("upload"))
+			stats := w.spoolAndSettle(t, sink, firstPosition, failedFor("upload"))
 			if !errors.Is(stats.LastFailure, tt.wantErr) {
 				t.Errorf("last failure = %v, want %v", stats.LastFailure, tt.wantErr)
 			}
@@ -340,11 +336,7 @@ func TestAChunkTheUploadDidNotSendFailsTheCount(t *testing.T) {
 		return natsjstest.Forward()
 	})
 
-	if err := spoolCheckpoint(t, sink, firstPosition, checkpointImage(t)); err != nil {
-		t.Fatalf("spool: %v", err)
-	}
-
-	stats := w.settled(t, failedFor("chunk_count"))
+	stats := w.spoolAndSettle(t, sink, firstPosition, failedFor("chunk_count"))
 	if !errors.Is(stats.LastFailure, errChunkCount) || len(w.ownObjects(t)) != 0 {
 		t.Errorf("last failure %v, objects %v; want a chunk count failure and nothing left", stats.LastFailure,
 			w.ownObjects(t))
@@ -357,11 +349,7 @@ func TestAnObjectOfTheSameNameIsACollisionThatLeavesItAlone(t *testing.T) {
 	sink, retention := w.started(t)
 	foreign := w.putObject(t, testEpoch, firstPosition, imageOf(imageBytes))
 
-	if err := spoolCheckpoint(t, sink, firstPosition, checkpointImage(t)); err != nil {
-		t.Fatalf("spool: %v", err)
-	}
-
-	stats := w.settled(t, failedFor("name_collision"))
+	stats := w.spoolAndSettle(t, sink, firstPosition, failedFor("name_collision"))
 	if !errors.Is(stats.LastFailure, errNameCollision) {
 		t.Errorf("last failure = %v, want a name collision", stats.LastFailure)
 	}
@@ -494,7 +482,7 @@ type waitingCounts struct {
 	Fences  uint64
 }
 
-func (w *world) spoolAndSettle(t *testing.T, sink *Sink, position uint64, done func(stats *Stats) bool) {
+func (w *world) spoolAndSettle(t *testing.T, sink *Sink, position uint64, done func(stats *Stats) bool) Stats {
 	t.Helper()
 	cycles := w.store.Stats().Cycles
 	if err := spoolCheckpoint(t, sink, position, checkpointImage(t)); err != nil {
@@ -503,6 +491,7 @@ func (w *world) spoolAndSettle(t *testing.T, sink *Sink, position uint64, done f
 	w.settled(t, func(stats *Stats) bool {
 		return stats.Cycles > cycles && done(stats)
 	})
+	return w.store.Stats()
 }
 
 func TestARefusedFeedCommitIsCountedAndTheNextCheckpointCommits(t *testing.T) {
@@ -669,11 +658,8 @@ func TestAnUploadIsPacedToItsRate(t *testing.T) {
 	sink, retention := w.started(t)
 	image := checkpointImage(t)
 
-	if err := spoolCheckpoint(t, sink, firstPosition, image); err != nil {
-		t.Fatalf("spool: %v", err)
-	}
+	stats := w.spoolAndSettle(t, sink, firstPosition, committedThrough(firstPosition))
 
-	stats := w.settled(t, committedThrough(firstPosition))
 	atLeast := transfer(int64(len(image)-burstChunks*uploadChunk), pacedRate)
 	if stats.LastUpload < atLeast {
 		t.Errorf("upload took %s, want at least %s at %d bytes/s", stats.LastUpload, atLeast, pacedRate)
@@ -687,11 +673,8 @@ func TestAVerifyReportsHowLongItTook(t *testing.T) {
 	sink, retention := w.started(t)
 	image := checkpointImage(t)
 
-	if err := spoolCheckpoint(t, sink, firstPosition, image); err != nil {
-		t.Fatalf("spool: %v", err)
-	}
+	stats := w.spoolAndSettle(t, sink, firstPosition, committedThrough(firstPosition))
 
-	stats := w.settled(t, committedThrough(firstPosition))
 	atLeast := transfer(int64(len(image))/2, pacedRate)
 	if stats.LastVerify < atLeast {
 		t.Errorf("verify took %s, want at least %s at %d bytes/s", stats.LastVerify, atLeast, pacedRate)
@@ -767,11 +750,7 @@ func TestAChunkAckThatDidNotGrowFailsTheUpload(t *testing.T) {
 		return natsjstest.Forward()
 	})
 
-	if err := spoolCheckpoint(t, sink, firstPosition, checkpointImage(t)); err != nil {
-		t.Fatalf("spool: %v", err)
-	}
-
-	stats := w.settled(t, failedFor("upload"))
+	stats := w.spoolAndSettle(t, sink, firstPosition, failedFor("upload"))
 	if !errors.Is(stats.LastFailure, errForeignAck) || len(w.ownObjects(t)) != 0 {
 		t.Errorf("last failure %v, objects %v; want a stale ack and nothing left", stats.LastFailure, w.ownObjects(t))
 	}
@@ -789,11 +768,7 @@ func TestAChunkChangedOnItsWayFailsTheVerify(t *testing.T) {
 		return natsjstest.Forward()
 	})
 
-	if err := spoolCheckpoint(t, sink, firstPosition, checkpointImage(t)); err != nil {
-		t.Fatalf("spool: %v", err)
-	}
-
-	stats := w.settled(t, failedFor("verify"))
+	stats := w.spoolAndSettle(t, sink, firstPosition, failedFor("verify"))
 	if !errors.Is(stats.LastFailure, framed.ErrCorrupt) || len(w.ownObjects(t)) != 0 {
 		t.Errorf("last failure %v, objects %v; want a corrupt read and nothing left", stats.LastFailure,
 			w.ownObjects(t))
@@ -808,11 +783,7 @@ func TestAPointerPastThisCheckpointOnTheSameStreamRefusesIt(t *testing.T) {
 	w.setPointer(t, &pointerValue{Version: pointerVersion, Epoch: testEpoch,
 		StreamCreated: formatCreated(retention.created), Current: ahead})
 
-	if err := spoolCheckpoint(t, sink, firstPosition, checkpointImage(t)); err != nil {
-		t.Fatalf("spool: %v", err)
-	}
-
-	stats := w.settled(t, failedFor("position_regressed"))
+	stats := w.spoolAndSettle(t, sink, firstPosition, failedFor("position_regressed"))
 	if !errors.Is(stats.LastFailure, errPositionRegressed) {
 		t.Errorf("last failure = %v, want a regressed position", stats.LastFailure)
 	}

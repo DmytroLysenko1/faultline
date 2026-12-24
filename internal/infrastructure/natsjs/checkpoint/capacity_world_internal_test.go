@@ -304,11 +304,9 @@ func TestTheRetryBoundEndsAChunkWithoutAnAnswerInsideTheWindow(t *testing.T) {
 	lost := w.loseEvery(isFirstChunk)
 	before := w.lastSequence(t)
 
-	if err := spoolCheckpoint(t, sink, firstPosition, imageOf(boundWorst)); err != nil {
-		t.Fatalf("spool: %v", err)
-	}
-	stats := w.settled(t, failedFor("upload"))
+	w.spoolAndCycle(t, sink, firstPosition, imageOf(boundWorst), 1)
 	ended := time.Now()
+	stats := w.store.Stats()
 
 	sent := lost.seen()
 	bound := retryWithin(w.store.buckets.window, &w.store.options)
@@ -330,10 +328,7 @@ func TestTheRetryBoundEndsAMetaWithoutAnAnswerAfterOneAttempt(t *testing.T) {
 	sink, retention := w.started(t)
 	lost := w.loseEvery(isMeta)
 
-	if err := spoolCheckpoint(t, sink, firstPosition, checkpointImage(t)); err != nil {
-		t.Fatalf("spool: %v", err)
-	}
-	stats := w.settled(t, failedFor("upload"))
+	stats := w.spoolAndSettle(t, sink, firstPosition, failedFor("upload"))
 
 	if sent := lost.seen(); len(sent) != 1 || classOf(stats.UploadFailed) != "timeout" {
 		t.Errorf("%d meta attempts, class %q; want one attempt failed as a timeout", len(sent),
