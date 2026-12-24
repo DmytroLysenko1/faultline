@@ -244,10 +244,12 @@ func (c *rawClient) send(requests ...rawRequest) {
 	c.sendBytes(stream.Bytes())
 }
 
-func (c *rawClient) sendBytes(stream []byte) {
+func (c *rawClient) sendBytes(writes ...[]byte) {
 	c.writers.Go(func() {
-		if _, err := c.conn.Write(stream); err != nil {
-			return
+		for _, stream := range writes {
+			if _, err := c.conn.Write(stream); err != nil {
+				return
+			}
 		}
 	})
 }
@@ -2074,7 +2076,7 @@ func publishingBriefly(context.Context, ingest.AcceptCommand) (ingest.AcceptResu
 	return ingest.AcceptResult{}, nil
 }
 
-func (p httpPort) dialSealed(t *testing.T, secure bool) *rawClient {
+func (p httpPort) dialInWholeRecords(t *testing.T, secure bool) *rawClient {
 	t.Helper()
 	conn := p.inner.connect(t)
 	if !secure {
@@ -2089,7 +2091,7 @@ func TestARequestReadAheadKeepsTheHeaderBudget(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				port := serveHTTPPort(t, portFor(1, publishingBriefly), test.secure)
 				closed := firstTime(port.fixture.server, http.StateClosed)
-				client := port.dialSealed(t, test.secure)
+				client := port.dialInWholeRecords(t, test.secure)
 				started := time.Now()
 				client.send(test.first(t), test.second(t))
 				statuses := client.statuses(stopNever)
@@ -2100,6 +2102,156 @@ func TestARequestReadAheadKeepsTheHeaderBudget(t *testing.T) {
 				}
 				if diff := cmp.Diff(test.want, got); diff != "" {
 					t.Errorf("a request read ahead of the answer before it (-want +got):\n%s", diff)
+				}
+			})
+		})
+	}
+}
+
+func headerOfExactly(t *testing.T, request rawRequest, headerBytes int) rawRequest {
+	t.Helper()
+	missing := headerBytes - headerBytesOf(padded(request, 0))
+	if missing < 0 {
+		t.Fatalf("a header of %d bytes is %d too small for the request", headerBytes, -missing)
+	}
+	return padded(request, missing)
+}
+
+func headerBytesOf(request rawRequest) int {
+	return len(request.encoded()) - len(request.body)
+}
+
+func splitAt(firstRecordBytes int) func(*recordConn, []byte) error {
+	return inRecordsUntil(firstRecordBytes, firstRecordBytes)
+}
+
+func inRecordsUntil(recordBytes, fullFrom int) func(*recordConn, []byte) error {
+	return func(records *recordConn, stream []byte) error {
+		if err := inRecordsOf(recordBytes, 0)(records, stream[:fullFrom]); err != nil {
+			return err
+		}
+		return inRecordsOf(maxRecordPayloadBytes, 0)(records, stream[fullFrom:])
+	}
+}
+
+type splitHeaderCase struct {
+	name        string
+	warm        bool
+	headerBytes int
+	send        func(records *recordConn, stream []byte) error
+	want        pipelinedOutcome
+}
+
+func splitHeaderCases() []splitHeaderCase {
+	accepted := pipelinedOutcome{
+		Statuses:    []int{http.StatusOK},
+		ClosedAfter: briefPublish + MaxConnectionIdle,
+	}
+	return []splitHeaderCase{
+		{
+			name:        "the first request of 12000 header bytes after a record of 3000",
+			headerBytes: 12_000,
+			send:        splitAt(3_000),
+			want:        accepted,
+		},
+		{
+			name:        "the second request of 5000 header bytes after a record of 4096",
+			warm:        true,
+			headerBytes: 5_000,
+			send:        splitAt(4_096),
+			want:        bothPublished(),
+		},
+		{
+			name:        "the first request of 16384 header bytes after records of 100",
+			headerBytes: 16_384,
+			send:        inRecordsUntil(tinyRecordBytes, 16_300),
+			want:        accepted,
+		},
+		{
+			name:        "the second request of 16384 header bytes after records of 100",
+			warm:        true,
+			headerBytes: 16_384,
+			send:        inRecordsUntil(tinyRecordBytes, 16_300),
+			want:        bothPublished(),
+		},
+		{
+			name:        "the first request of 24576 header bytes after a record of 4096",
+			headerBytes: 24_576,
+			send:        splitAt(4_096),
+			want: pipelinedOutcome{
+				Statuses: []int{http.StatusBadRequest},
+			},
+		},
+		{
+			name:        "the second request of 24576 header bytes after a record of 4096",
+			warm:        true,
+			headerBytes: 24_576,
+			send:        splitAt(4_096),
+			want: pipelinedOutcome{
+				Statuses:    []int{http.StatusOK, http.StatusBadRequest},
+				ClosedAfter: briefPublish,
+			},
+		},
+	}
+}
+
+func TestAHeaderSplitAcrossTLSRecordsIsJudgedByItsOwnBytes(t *testing.T) {
+	for _, test := range splitHeaderCases() {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				port := serveHTTPPort(t, portFor(1, publishingBriefly), true)
+				closed := firstTime(port.fixture.server, http.StateClosed)
+				records := dialRecords(t, port.inner.connect(t), port.trusting)
+				client := newRawClient(t, records)
+				stream := headerOfExactly(t, exportOfExactlyTheLimit(t), test.headerBytes).encoded()
+				started := time.Now()
+				var statuses []int
+				if test.warm {
+					client.send(exportOf(t))
+					statuses = client.statuses(1)
+					synctest.Wait()
+				}
+				client.writers.Go(func() {
+					if err := test.send(records, stream); err != nil && !closedByThePeer(err) {
+						t.Errorf("send the export: %v", err)
+					}
+				})
+				statuses = append(statuses, client.statuses(stopNever)...)
+				<-closed
+				got := pipelinedOutcome{
+					Statuses:    statuses,
+					ClosedAfter: time.Since(started),
+				}
+				if diff := cmp.Diff(test.want, got); diff != "" {
+					t.Errorf("a header split across records (-want +got):\n%s", diff)
+				}
+			})
+		})
+	}
+}
+
+func startingLate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		synctest.Sleep(briefPublish)
+		next.ServeHTTP(writer, request)
+	})
+}
+
+func TestAnEmptyExportKeepsTheExportsReadBehindItsHeader(t *testing.T) {
+	for _, secure := range []bool{false, true} {
+		t.Run(fmt.Sprintf("over TLS %t", secure), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				port := serveHTTPPort(t, portFor(1, acceptingAll), secure)
+				port.fixture.server.Handler = startingLate(port.fixture.server.Handler)
+				empty := exportOf(t)
+				empty.body = nil
+				client := port.dialInWholeRecords(t, secure)
+				header := headerOfExactly(t, empty, 5_000).encoded()
+				followers := append(exportOfExactlyTheLimit(t).encoded(), exportOf(t).encoded()...)
+				client.sendBytes(header, followers)
+				want := []int{http.StatusOK, http.StatusOK, http.StatusOK}
+				if diff := cmp.Diff(want, client.statuses(len(want))); diff != "" {
+					t.Errorf("an empty export and two behind it (-want +got):\n%s", diff)
 				}
 			})
 		})

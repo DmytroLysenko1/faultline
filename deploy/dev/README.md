@@ -275,7 +275,7 @@ What you see: Warn `otlp.connections.refused{reason, peer, open, max_connections
 
 | Status | Meaning | Retried by the client |
 |---|---|---|
-| `400` | the body is not an export request, is nested or weighs too much, its gzip is broken, or it ended early; parsing its spans caused a panic (Error `otlp.panic`, `kind=batch`); or the batch is larger than the whole journal | no |
+| `400` | over TLS, the request header is over the limit (up to 16 KiB always fits; without TLS the connection closes with no answer); the body is not an export request, is nested or weighs too much, its gzip is broken, or it ended early; parsing its spans caused a panic (Error `otlp.panic`, `kind=batch`); or the batch is larger than the whole journal | no |
 | `401` with `WWW-Authenticate: Bearer` | no token or a refused one | no |
 | `404`, `405` | another path than `/v1/traces`, another method than `POST` | no |
 | `413` | the body is over 4 MiB, or unpacks to more | no: smaller batches |

@@ -42,22 +42,30 @@ func (a *allowance) read(from net.Conn, p []byte) (int, error) {
 	return n, err
 }
 
-type budgetConn struct {
-	net.Conn
-	liftedBytes int64
-	lifted      atomic.Bool
-	received    allowance
-	decrypted   allowance
-	cut         atomic.Bool
+type readBudget struct {
+	allowance
+	cut atomic.Bool
 }
 
-func newBudgetConn(conn net.Conn, liftedBytes int64) *budgetConn {
-	budget := &budgetConn{
-		Conn:        conn,
-		liftedBytes: liftedBytes,
+func (b *readBudget) lift() {
+	b.left.Store(liftedBudgetBytes)
+}
+
+func (b *readBudget) arm() {
+	b.left.Store(readBudgetBytes)
+}
+
+type budgetConn struct {
+	net.Conn
+	budget readBudget
+}
+
+func newBudgetConn(conn net.Conn) *budgetConn {
+	budgeted := &budgetConn{
+		Conn: conn,
 	}
-	budget.arm()
-	return budget
+	budgeted.budget.arm()
+	return budgeted
 }
 
 func readUnwrapped(conn net.Conn, p []byte) (int, error) {
@@ -65,14 +73,14 @@ func readUnwrapped(conn net.Conn, p []byte) (int, error) {
 }
 
 func (b *budgetConn) Read(p []byte) (int, error) {
-	n, err := b.received.read(b.Conn, p)
+	n, err := b.budget.read(b.Conn, p)
 	if errors.Is(err, errReadBudgetSpent) {
-		return n, b.spent()
+		return n, b.closedWithoutAnswer()
 	}
 	return n, err
 }
 
-func (b *budgetConn) spent() error {
+func (b *budgetConn) closedWithoutAnswer() error {
 	return &net.OpError{
 		Op:     readOperation,
 		Net:    b.LocalAddr().Network(),
@@ -82,43 +90,28 @@ func (b *budgetConn) spent() error {
 	}
 }
 
-func (b *budgetConn) lift() {
-	b.lifted.Store(true)
-	b.decrypted.left.Store(liftedBudgetBytes)
-	b.renew()
-}
-
-func (b *budgetConn) renew() {
-	if b.lifted.Load() {
-		b.received.left.Store(b.liftedBytes)
-	}
-}
-
-func (b *budgetConn) arm() {
-	b.lifted.Store(false)
-	b.received.left.Store(readBudgetBytes)
-	b.decrypted.left.Store(readBudgetBytes)
-}
-
 type securedConn struct {
 	*tls.Conn
-	budget  *budgetConn
-	reading sync.Mutex
+	received *budgetConn
+	budget   readBudget
+	reading  sync.Mutex
 }
 
 func newSecuredConn(conn net.Conn, config *tls.Config) *securedConn {
-	budget := newBudgetConn(conn, readBudgetBytes)
-	return &securedConn{
-		Conn:   tls.Server(budget, config),
-		budget: budget,
+	received := newBudgetConn(conn)
+	secured := &securedConn{
+		Conn:     tls.Server(received, config),
+		received: received,
 	}
+	secured.budget.arm()
+	return secured
 }
 
 func (s *securedConn) Read(p []byte) (int, error) {
 	s.reading.Lock()
 	defer s.reading.Unlock()
-	s.budget.renew()
-	return s.budget.decrypted.read(s.Conn, p)
+	s.received.budget.arm()
+	return s.budget.read(s.Conn, p)
 }
 
 func (s *securedConn) Close() error {
@@ -133,7 +126,7 @@ func (s *securedConn) Close() error {
 }
 
 func (s *securedConn) closeUnderTheRead() error {
-	if err := s.budget.Close(); err != nil {
+	if err := s.received.Close(); err != nil {
 		return fmt.Errorf("close the connection under its read: %w", err)
 	}
 	return nil
@@ -175,7 +168,7 @@ func (l budgetListener) Accept() (net.Conn, error) {
 	if l.security != nil {
 		return newSecuredConn(conn, l.security), nil
 	}
-	return newBudgetConn(conn, liftedBudgetBytes), nil
+	return newBudgetConn(conn), nil
 }
 
 func connContext(ctx context.Context, conn net.Conn) context.Context {
@@ -185,12 +178,12 @@ func connContext(ctx context.Context, conn net.Conn) context.Context {
 	})
 }
 
-func budgetOf(ctx context.Context) (*budgetConn, bool) {
+func budgetOf(ctx context.Context) (*readBudget, bool) {
 	switch conn := ctx.Value(connKey{}).(type) {
 	case *budgetConn:
-		return conn, true
+		return &conn.budget, true
 	case *securedConn:
-		return conn.budget, true
+		return &conn.budget, true
 	}
 	return nil, false
 }
