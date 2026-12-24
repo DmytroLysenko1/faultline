@@ -30,6 +30,7 @@ const (
 	serialBits        = 128
 	loopbackV6        = "::1"
 	LocalHostName     = "localhost"
+	ServerName        = "server.test"
 	garbageFile       = "garbage.pem"
 )
 
