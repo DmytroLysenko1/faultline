@@ -32,7 +32,7 @@ func (w *Windows[K, C]) monotonicMark(mark Mark) int64 {
 	if !mark.Known {
 		return w.batch.markNanos
 	}
-	nanos := w.saturatedNanos(mark.Time)
+	nanos := w.nanos.saturated(mark.Time)
 	if w.batch.known {
 		return max(nanos, w.batch.markNanos)
 	}
@@ -43,7 +43,7 @@ func (w *Windows[K, C]) StandsAt(mark Mark) bool {
 	if !w.batch.known || !mark.Known {
 		return w.batch.known == mark.Known
 	}
-	return w.batch.markNanos == w.saturatedNanos(mark.Time)
+	return w.batch.markNanos == w.nanos.saturated(mark.Time)
 }
 
 func (w *Windows[K, C]) End() {

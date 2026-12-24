@@ -248,19 +248,30 @@ func RestoreWatermark(cfg Config, r *checkpoint.Reader) (*Watermark, error) {
 	if err != nil {
 		return nil, err
 	}
+	nanos := int64Nanos()
 	for _, mark := range []*Mark{
 		&w.Current,
 		&w.MaxReceivedAt,
 		&w.CoverageStart,
 		&w.maxCandidate,
 	} {
-		mark.Known = r.Bool()
-		mark.Time = r.Time()
+		*mark = readMark(r, &nanos)
 	}
 	if !w.coverageFits() {
 		r.Fail("the coverage starts after the watermark")
 	}
 	return w, nil
+}
+
+func readMark(r *checkpoint.Reader, nanos *nanoRange) Mark {
+	mark := Mark{
+		Known: r.Bool(),
+		Time:  r.Time(),
+	}
+	if mark.Known && !nanos.holds(mark.Time) {
+		r.Fail("a watermark time is out of range")
+	}
+	return mark
 }
 
 func (w *Watermark) coverageFits() bool {

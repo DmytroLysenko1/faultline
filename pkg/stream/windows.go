@@ -3,8 +3,6 @@ package stream
 import (
 	"errors"
 	"fmt"
-	"math"
-	"time"
 )
 
 var ErrInvalidOptions = errors.New("invalid window options")
@@ -60,8 +58,7 @@ type Windows[K comparable, C any] struct {
 	buckets  []bucket
 	order    []int
 	late     []slotRef
-	earliest time.Time
-	latest   time.Time
+	nanos    nanoRange
 	batch    batchState
 	stats    Stats
 }
@@ -87,8 +84,7 @@ func New[K comparable, C any](cfg Config, options Options, sink Sink[K, C]) (*Wi
 		buckets:  newBuckets(slotsPer, options.Capacity),
 		order:    make([]int, 0, slotsPer),
 		late:     make([]slotRef, 0, options.Capacity*cfg.lateWindows()),
-		earliest: time.Unix(0, math.MinInt64),
-		latest:   time.Unix(0, math.MaxInt64),
+		nanos:    int64Nanos(),
 		stats: Stats{
 			Capacity: options.Capacity,
 		},

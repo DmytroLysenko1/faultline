@@ -782,12 +782,26 @@ func forgedImages(tb testing.TB) [][]byte {
 			closed := &builder.Matcher.Tombstones
 			closed.Ring[(closed.Head+closed.Size-1)%len(closed.Ring)].Deadline += 1_000 * time.Hour
 		},
+		func(builder *topology.Builder) {
+			builder.Graph.Observed.Arrivals.Epoch = time.Unix(clock.LatestUnix, 0).Add(
+				-10*time.Minute - builder.Graph.Observed.Arrivals.Elapsed)
+		},
 	}
-	return lo.Map(forgeries, func(forge func(builder *topology.Builder), _ int) []byte {
+	images := lo.Map(forgeries, func(forge func(builder *topology.Builder), _ int) []byte {
 		builder, _ := steadyBuilder(tb)
 		forge(builder)
 		return writeTB(tb, builder)
 	})
+	return append(images, writeTB(tb, watermarkInYear9999(tb)))
+}
+
+func watermarkInYear9999(tb testing.TB) *topology.Builder {
+	tb.Helper()
+	builder := newTestBuilder(tb, builderLimits())
+	forged := batch.Heartbeat(telemetrytest.Epoch())
+	forged.ReceivedAt = time.Date(9999, time.January, 1, 0, 0, 0, 0, time.UTC)
+	builder.Apply(&forged)
+	return builder
 }
 
 type clocks struct {
@@ -806,11 +820,13 @@ func mustRunOn(t *testing.T, builder *topology.Builder) {
 	t.Helper()
 	a := newAgeing(t)
 	a.Builder, a.Now = builder, builder.Graph.Observed.Arrivals.Now()
-	if a.Now.Before(telemetrytest.Epoch()) {
+	lastDay := time.Unix(clock.LatestUnix, 0).Add(-day)
+	if a.Now.Before(telemetrytest.Epoch()) || a.Now.After(lastDay) {
 		a.Now = telemetrytest.Epoch()
 	}
 	before := clocksOf(builder)
 	a.After(time.Hour, a.called)
+	a.During(batchEvery, a.calledWithoutTimes)
 	a.During(5*time.Minute, a.called)
 	builder.Fire()
 	a.Restart()

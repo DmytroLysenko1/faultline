@@ -5,7 +5,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samber/lo"
+
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/eventtime"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/kind"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
@@ -48,6 +51,13 @@ func (a *ageing) others() []span.Span {
 
 func (a *ageing) called() []span.Span {
 	return a.with(a.Pair("shop", "pay")...)
+}
+
+func (a *ageing) calledWithoutTimes() []span.Span {
+	return lo.Map(a.called(), func(half span.Span, _ int) span.Span {
+		half.Interval = eventtime.Interval{}
+		return half
+	})
 }
 
 func (a *ageing) idle() []span.Span {

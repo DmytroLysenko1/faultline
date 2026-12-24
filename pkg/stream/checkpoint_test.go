@@ -3,8 +3,10 @@ package stream_test
 import (
 	"bytes"
 	"errors"
+	"math"
 	"math/rand/v2"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -161,6 +163,66 @@ func TestAWatermarkCheckpointRefusesCoverageItCouldNotReach(t *testing.T) {
 			name: "coverage without a watermark",
 			change: func(watermark *stream.Watermark) {
 				watermark.Current = stream.Mark{}
+			},
+			wantErr: checkpoint.ErrCorrupt,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			original := newRun(t, true)
+			original.apply(randomBatch(rand.New(rand.NewPCG(1, 1)), epoch))
+			tt.change(original.watermark)
+
+			_, err := restoreRun(t, checkpointOf(t, original), stream.Options{
+				Capacity: capacity,
+				Early:    true,
+			})
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Errorf("err = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestAWatermarkCheckpointHoldsOnlyTimesOfAnInt64OfNanoseconds(t *testing.T) {
+	latest := time.Unix(0, math.MaxInt64)
+	tests := []struct {
+		name    string
+		change  func(watermark *stream.Watermark)
+		wantErr error
+	}{
+		{
+			name: "received at the latest time",
+			change: func(watermark *stream.Watermark) {
+				watermark.MaxReceivedAt.Time = latest
+			},
+		},
+		{
+			name: "received 1 ns after the latest time",
+			change: func(watermark *stream.Watermark) {
+				watermark.MaxReceivedAt.Time = latest.Add(1)
+			},
+			wantErr: checkpoint.ErrCorrupt,
+		},
+		{
+			name: "covered since the earliest time",
+			change: func(watermark *stream.Watermark) {
+				watermark.CoverageStart.Time = time.Unix(0, math.MinInt64)
+			},
+		},
+		{
+			name: "covered since 1 ns before the earliest time",
+			change: func(watermark *stream.Watermark) {
+				watermark.CoverageStart.Time = time.Unix(0, math.MinInt64).Add(-1)
+			},
+			wantErr: checkpoint.ErrCorrupt,
+		},
+		{
+			name: "the watermark and its coverage in year 9999",
+			change: func(watermark *stream.Watermark) {
+				watermark.Current.Time = time.Date(9999, time.January, 1, 0, 0, 0, 0, time.UTC)
+				watermark.CoverageStart.Time = watermark.Current.Time.Add(-config.AllowedLateness)
 			},
 			wantErr: checkpoint.ErrCorrupt,
 		},

@@ -24,11 +24,11 @@ func builderLimits() *topology.Limits {
 	return new(topologytest.Limits())
 }
 
-func newTestBuilder(t *testing.T, limits *topology.Limits, options ...topology.Option) *topology.Builder {
-	t.Helper()
+func newTestBuilder(tb testing.TB, limits *topology.Limits, options ...topology.Option) *topology.Builder {
+	tb.Helper()
 	builder, err := topology.NewBuilder(limits, telemetrytest.Epoch(), options...)
 	if err != nil {
-		t.Fatalf("NewBuilder: %v", err)
+		tb.Fatalf("NewBuilder: %v", err)
 	}
 	return builder
 }
