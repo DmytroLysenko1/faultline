@@ -19,9 +19,7 @@ func steadySet(t *testing.T, limit int) any {
 		t.Fatalf("tombstone.New: %v", err)
 	}
 	for i := range uint64(telemetrytest.SteadyStateRounds * limit) {
-		stones.Add(ids.NewCallKey(telemetrytest.NumberedTrace(i), ids.SpanID{
-			1,
-		}), tombstone.BothSides, time.Minute)
+		stones.Add(ids.NewCallKey(telemetrytest.NumberedTrace(i), ids.SpanID{1}), tombstone.BothSides, time.Minute)
 	}
 	return &stones
 }

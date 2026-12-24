@@ -29,7 +29,10 @@ func fullRegistry(t *testing.T, operations int) *cardinality.Registry {
 	t.Helper()
 	registry := newRegistry(t, perService, probeOwners)
 	for n := range operations {
-		op := operation.Operation{Protocol: operation.ProtocolHTTP, Name: longestName(n)}
+		op := operation.Operation{
+			Protocol: operation.ProtocolHTTP,
+			Name:     longestName(n),
+		}
 		if _, ok := registry.Acquire(handle.Node(n/perService), op); !ok {
 			t.Fatalf("Acquire(%d) refused", n)
 		}
