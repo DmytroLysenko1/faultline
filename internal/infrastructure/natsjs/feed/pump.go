@@ -218,24 +218,29 @@ func (p *pump) advance(sequence uint64) error {
 }
 
 func (p *pump) decode(next *message, header *record.Header) (*delivery, error) {
+	made, err := p.contentOf(next, header)
+	if err != nil {
+		return nil, err
+	}
+	made.StampedAt, made.WrittenAt = next.stamped, header.WrittenAt
+	made.ReceivedAt = p.stamp(next.stamped, header.WrittenAt)
 	position := processing.Position{
 		Partition: p.partition,
 		Sequence:  next.sequence,
 	}
+	return p.delivery(made, position, header.Weight), nil
+}
+
+func (p *pump) contentOf(next *message, header *record.Header) (batch.Batch, error) {
 	if header.Kind == record.KindHeartbeat {
-		return p.delivery(batch.Heartbeat(p.stamp(next.stamped, header.WrittenAt)), position, 0), nil
+		return batch.Heartbeat(next.stamped), nil
 	}
 	atomicmax.Raise(&p.counters.skew, int64(next.stamped.Sub(header.WrittenAt).Abs()))
 	spans, err := record.Decode(next.data, *header)
 	if err != nil {
-		return nil, err
+		return batch.Batch{}, err
 	}
-	decoded, err := batch.NewOwning(spans)
-	if err != nil {
-		return nil, err
-	}
-	decoded.ReceivedAt = p.stamp(next.stamped, header.WrittenAt)
-	return p.delivery(decoded, position, header.Weight), nil
+	return batch.NewOwning(spans)
 }
 
 func (p *pump) stamp(leader, writer time.Time) time.Time {

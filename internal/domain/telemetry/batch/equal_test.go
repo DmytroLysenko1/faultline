@@ -9,7 +9,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
 )
 
-func TestBatchEqualDistinguishesHeartbeatReceiveTimeAndSpans(t *testing.T) {
+func TestBatchEqualDistinguishesHeartbeatEveryTimeAndSpans(t *testing.T) {
 	at := time.Unix(5, 0)
 	data := func(t *testing.T) batch.Batch {
 		return mustBatch(t, at, spanEndingAt(t, 1, 2*time.Second))
@@ -24,12 +24,22 @@ func TestBatchEqualDistinguishesHeartbeatReceiveTimeAndSpans(t *testing.T) {
 		},
 			Want: true},
 		{Name: "heartbeat versus an empty data batch", Args: func(*testing.T) (batch.Batch, batch.Batch) {
-			return batch.Heartbeat(at), batch.Batch{
-				ReceivedAt: at,
-			}
+			return batch.Heartbeat(at), batch.Batch{}.At(at)
 		}},
 		{Name: "another receive time", Args: func(t *testing.T) (batch.Batch, batch.Batch) {
-			return data(t), mustBatch(t, at.Add(time.Second), spanEndingAt(t, 1, 2*time.Second))
+			receivedLater := data(t)
+			receivedLater.ReceivedAt = at.Add(time.Second)
+			return data(t), receivedLater
+		}},
+		{Name: "another journal stamp", Args: func(t *testing.T) (batch.Batch, batch.Batch) {
+			stampedLater := data(t)
+			stampedLater.StampedAt = at.Add(time.Second)
+			return data(t), stampedLater
+		}},
+		{Name: "another writer time", Args: func(t *testing.T) (batch.Batch, batch.Batch) {
+			writtenLater := data(t)
+			writtenLater.WrittenAt = at.Add(time.Second)
+			return data(t), writtenLater
 		}},
 		{Name: "another span", Args: func(t *testing.T) (batch.Batch, batch.Batch) {
 			return data(t), mustBatch(t, at, spanEndingAt(t, 2, 2*time.Second))

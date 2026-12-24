@@ -10,6 +10,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
@@ -204,6 +205,55 @@ func TestReceivedAtTakesTheEarlierClockAndNeverGoesBack(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestARecordKeepsTheTimeNATSPutOnItAndTheTimeOfItsWriter(t *testing.T) {
+	type origin struct {
+		StampedAt time.Time
+		WrittenAt time.Time
+	}
+	want := []origin{
+		{
+			StampedAt: at(10 * time.Second),
+			WrittenAt: at(2 * time.Second),
+		},
+		{
+			StampedAt: at(4 * time.Second),
+			WrittenAt: at(time.Hour),
+		},
+		{
+			StampedAt: at(12 * time.Second),
+			WrittenAt: at(time.Second),
+		},
+	}
+	synctest.Test(t, func(t *testing.T) {
+		h := open(t, &Start{}, testOptions(), answering())
+		h.reader.push(step{
+			next: batchAt(t, 1, spansOf(t, 0), want[0].WrittenAt, want[0].StampedAt),
+		})
+		h.reader.push(step{
+			next: batchAt(t, 2, spansOf(t, 1), want[1].WrittenAt, want[1].StampedAt),
+		})
+		h.reader.push(step{
+			next: heartbeatAt(t, 3, want[2].WrittenAt, want[2].StampedAt),
+		})
+
+		received, err := receiveNow(t, h.feed)
+
+		if err != nil {
+			t.Fatalf("Receive: %v", err)
+		}
+		got := lo.Map(received, func(delivery processing.Delivery, _ int) origin {
+			made := delivery.Batch()
+			return origin{
+				StampedAt: made.StampedAt,
+				WrittenAt: made.WrittenAt,
+			}
+		})
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("origin of the records (-want +got):\n%s", diff)
+		}
+	})
 }
 
 func TestPositionsOnlyGrowAndARemovedRangeIsCountedAsAGap(t *testing.T) {

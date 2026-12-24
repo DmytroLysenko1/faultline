@@ -1,8 +1,6 @@
 package journaltest
 
 import (
-	"time"
-
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
 )
 
@@ -40,8 +38,10 @@ type entry struct {
 	sequence uint64
 }
 
-func heartbeatAt(receivedAt time.Time) entry {
+func heartbeatBefore(next *batch.Batch) entry {
+	pulse := batch.Heartbeat(next.StampedAt)
+	pulse.ReceivedAt = next.ReceivedAt
 	return entry{
-		batch: batch.Heartbeat(receivedAt),
+		batch: pulse,
 	}
 }

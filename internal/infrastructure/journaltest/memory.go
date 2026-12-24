@@ -10,7 +10,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
 )
 
 var (
@@ -34,15 +33,15 @@ type Clock interface {
 }
 
 type Memory struct {
-	limits    Limits
-	source    Clock
-	lock      sync.Mutex
-	monotonic clock.Monotonic
-	idle      batch.IdleRule
-	queue     chan entry
-	closed    bool
-	held      Stats
-	appended  uint64
+	limits   Limits
+	source   Clock
+	lock     sync.Mutex
+	latest   time.Time
+	idle     batch.IdleRule
+	queue    chan entry
+	closed   bool
+	held     Stats
+	appended uint64
 }
 
 func NewMemory(limits Limits, source Clock) (*Memory, error) {
@@ -113,9 +112,9 @@ func (j *Memory) enqueueLocked(next *entry) error {
 	if err := j.roomLocked(next); err != nil {
 		return err
 	}
-	next.batch.ReceivedAt = j.stampLocked()
+	next.batch = j.stampedLocked(next.batch)
 	if j.idle.DueBefore(next.batch) && j.roomForHeartbeatLocked() {
-		j.pushLocked(new(heartbeatAt(next.batch.ReceivedAt)))
+		j.pushLocked(new(heartbeatBefore(&next.batch)))
 	}
 	j.pushLocked(next)
 	return nil
@@ -137,9 +136,13 @@ func (j *Memory) pulseIfIdle() {
 	if j.closed || !j.roomForHeartbeatLocked() {
 		return
 	}
-	now := j.stampLocked()
-	if j.idle.Due(now) {
-		j.pushLocked(new(heartbeatAt(now)))
+	pulse := entry{
+		batch: j.stampedLocked(batch.Batch{
+			Heartbeat: true,
+		}),
+	}
+	if j.idle.Due(pulse.batch.ReceivedAt) {
+		j.pushLocked(&pulse)
 	}
 }
 
@@ -159,7 +162,12 @@ func (j *Memory) pushLocked(next *entry) {
 	j.held = j.held.with(next)
 }
 
-func (j *Memory) stampLocked() time.Time {
-	j.monotonic.Advance(j.source.Now())
-	return j.monotonic.Now()
+func (j *Memory) stampedLocked(made batch.Batch) batch.Batch {
+	now := j.source.Now()
+	if now.After(j.latest) {
+		j.latest = now
+	}
+	stamped := made.At(now)
+	stamped.ReceivedAt = j.latest
+	return stamped
 }
