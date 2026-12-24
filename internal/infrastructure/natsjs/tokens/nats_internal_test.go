@@ -291,11 +291,15 @@ func TestAFullBucketRefusesIssueButAlwaysRevokes(t *testing.T) {
 	mustCreate(t, b.conn, threeNodes)
 	store := b.store(t)
 	ctx := settleContext(t, time.Minute)
-	for seed := range MaxGrants {
+	for seed := range MaxGrants - 1 {
 		if err := store.Register(ctx, new(uniqueGrant(t, seed))); err != nil {
 			t.Fatalf("Register %d: %v", seed, err)
 		}
 	}
+	last := uniqueGrant(t, MaxGrants-1)
+	natsjstest.Eventually(t, "the last free place once the server has settled the write before it", func(context.Context) error {
+		return store.Register(ctx, &last)
+	})
 	extra := uniqueGrant(t, MaxGrants)
 	if err := store.Register(settleContext(t, settleBudget), &extra); !errors.Is(err, tokenadmin.ErrTokenLimit) {
 		t.Fatalf("Register past the limit = %v, want ErrTokenLimit", err)
