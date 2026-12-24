@@ -130,6 +130,7 @@ func TestGraphApply(t *testing.T) {
 						{
 							Source:      node("frontend").ID,
 							Target:      node("cart").ID,
+							Callee:      1,
 							Calls:       1,
 							FailedCalls: 1,
 						},
@@ -190,6 +191,7 @@ func TestGraphApply(t *testing.T) {
 						{
 							Source:      node("frontend").ID,
 							Target:      node("cart").ID,
+							Callee:      1,
 							Calls:       1,
 							FailedCalls: 1,
 						},
@@ -239,8 +241,8 @@ func TestGraphApply(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
 			services := newTestGraph(t, tt.Args.Limits)
+			services.Begin(changedAt, false)
 			services.Apply(&graph.Change{
-				ReceivedAt: changedAt,
 				Services:   tt.Args.Services,
 				Calls:      tt.Args.Calls,
 				Unanswered: tt.Args.Unanswered,
@@ -264,34 +266,64 @@ func TestCurrentViewRebuildsOnlyAfterChange(t *testing.T) {
 	frontend := []resource.ServiceRef{
 		telemetrytest.Service("frontend"),
 	}
+	services.Begin(telemetrytest.Epoch().Add(time.Second), false)
 	services.Apply(&graph.Change{
-		ReceivedAt: telemetrytest.Epoch().Add(time.Second),
-		Services:   frontend,
+		Services: frontend,
 	})
 	first := services.CurrentView()
+	services.Begin(telemetrytest.Epoch().Add(2*time.Second), false)
 	services.Apply(&graph.Change{
-		ReceivedAt: telemetrytest.Epoch().Add(2 * time.Second),
-		Services:   frontend,
+		Services: frontend,
 	})
 	if diff := cmp.Diff(first, services.CurrentView()); diff != "" {
 		t.Errorf("view changed without new graph data (-first +second):\n%s", diff)
 	}
 }
 
-func TestGeneratedAtNeverGoesBack(t *testing.T) {
+func TestGeneratedAtFollowsTheClockBackAfterAJump(t *testing.T) {
 	services := newTestGraph(t, graph.Limits{
 		MaxNodes: 10,
 		MaxEdges: 10,
 	})
+	jumped := telemetrytest.Epoch().Add(26 * time.Hour)
+	services.Begin(jumped, false)
 	services.Apply(&graph.Change{
-		ReceivedAt: telemetrytest.Epoch().Add(2 * time.Second),
+		Services: []resource.ServiceRef{
+			telemetrytest.Service("frontend"),
+		},
+	})
+	ahead := services.CurrentView()
+	for seconds := range 36 {
+		services.Begin(telemetrytest.Epoch().Add(time.Duration(seconds)*time.Second), false)
+	}
+	services.Apply(&graph.Change{
+		Services: []resource.ServiceRef{
+			telemetrytest.Service("cart"),
+		},
+	})
+	back := services.CurrentView()
+	if !ahead.GeneratedAt.Equal(jumped) || !back.GeneratedAt.Equal(telemetrytest.Epoch().Add(35*time.Second)) {
+		t.Errorf("generated at %v then %v, want %v then %v", ahead.GeneratedAt, back.GeneratedAt, jumped, telemetrytest.Epoch().Add(35*time.Second))
+	}
+	if ahead.Revision != 1 || back.Revision != 2 {
+		t.Errorf("revision %d then %d, want 1 then 2", ahead.Revision, back.Revision)
+	}
+}
+
+func TestOneBatchBehindDoesNotMoveGeneratedAtBack(t *testing.T) {
+	services := newTestGraph(t, graph.Limits{
+		MaxNodes: 10,
+		MaxEdges: 10,
+	})
+	services.Begin(telemetrytest.Epoch().Add(2*time.Second), false)
+	services.Apply(&graph.Change{
 		Services: []resource.ServiceRef{
 			telemetrytest.Service("frontend"),
 		},
 	})
 	services.CurrentView()
+	services.Begin(telemetrytest.Epoch().Add(time.Second), false)
 	services.Apply(&graph.Change{
-		ReceivedAt: telemetrytest.Epoch().Add(time.Second),
 		Services: []resource.ServiceRef{
 			telemetrytest.Service("cart"),
 		},
@@ -315,4 +347,30 @@ func shapeOnly() cmp.Option {
 		cmpopts.IgnoreFields(graph.Node{}, "Handle", "Served"),
 		cmpopts.IgnoreFields(graph.Edge{}, "Handle"),
 	}
+}
+
+func fullGraph(t *testing.T, limits graph.Limits) *graph.Graph {
+	t.Helper()
+	services := make([]resource.ServiceRef, 0, limits.MaxNodes)
+	for index := range limits.MaxNodes {
+		services = append(services, telemetrytest.WorstService(index))
+	}
+	calls := make([]call.Call, 0, limits.MaxEdges)
+	for index := range limits.MaxEdges {
+		calls = append(calls, call.Call{
+			Caller: services[index%limits.MaxNodes],
+			Callee: services[(index/limits.MaxNodes+index+1)%limits.MaxNodes],
+		})
+	}
+	built, err := graph.New(limits, telemetrytest.Epoch())
+	if err != nil {
+		t.Fatalf("graph.New: %v", err)
+	}
+	built.Begin(telemetrytest.Epoch(), false)
+	built.Apply(&graph.Change{
+		Services: services,
+		Calls:    calls,
+	})
+	built.CurrentView()
+	return built
 }

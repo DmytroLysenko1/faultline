@@ -24,7 +24,9 @@ func TestBatchEqualDistinguishesHeartbeatEveryTimeAndSpans(t *testing.T) {
 		},
 			Want: true},
 		{Name: "heartbeat versus an empty data batch", Args: func(*testing.T) (batch.Batch, batch.Batch) {
-			return batch.Heartbeat(at), batch.Batch{}.At(at)
+			var empty batch.Batch
+			empty.Stamp(at)
+			return batch.Heartbeat(at), empty
 		}},
 		{Name: "another receive time", Args: func(t *testing.T) (batch.Batch, batch.Batch) {
 			receivedLater := data(t)
@@ -48,7 +50,7 @@ func TestBatchEqualDistinguishesHeartbeatEveryTimeAndSpans(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
 			left, right := tt.Args(t)
-			got := [2]bool{left.Equal(right), cmp.Diff(left, right) == ""}
+			got := [2]bool{left.Equal(&right), cmp.Diff(&left, &right) == ""}
 			if diff := cmp.Diff([2]bool{tt.Want, tt.Want}, got); diff != "" {
 				t.Errorf("[Equal, cmp.Diff empty] mismatch (-want +got):\n%s", diff)
 			}

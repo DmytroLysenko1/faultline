@@ -14,6 +14,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/call"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/handle"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/role"
 )
 
 var ErrInvalidLimits = errors.New("invalid graph limits")
@@ -36,7 +37,6 @@ type View struct {
 }
 
 type Change struct {
-	ReceivedAt time.Time
 	Services   []resource.ServiceRef
 	Calls      []call.Call
 	Unanswered []call.Unanswered
@@ -53,10 +53,12 @@ type Graph struct {
 	Limits    Limits
 	Nodes     map[resource.ServiceRef]*Node
 	Edges     map[edgeKey]*Edge
+	Evidence  []Evidence
 	Stats     Stats
 	Dirty     bool
 	ChangedAt time.Time
 	Clock     clock.Monotonic
+	Observed  clock.Observed
 	View      View
 	applied   Applied
 	nextNode  handle.Node
@@ -87,8 +89,16 @@ func (l Limits) validate() error {
 	return nil
 }
 
+func (g *Graph) Begin(stampedAt time.Time, heartbeat bool) {
+	g.Clock.Advance(stampedAt)
+	if heartbeat {
+		g.Observed.Heartbeat(stampedAt)
+		return
+	}
+	g.Observed.Advance(&g.Clock, stampedAt)
+}
+
 func (g *Graph) Apply(change *Change) Applied {
-	g.Clock.Advance(change.ReceivedAt)
 	g.resetApplied()
 	changed := g.addNodes(change.Services)
 	changed = g.addCalls(change.Calls) || changed
@@ -129,7 +139,8 @@ func (g *Graph) addNodes(services []resource.ServiceRef) (changed bool) {
 }
 
 func (g *Graph) addNode(service resource.ServiceRef) (added bool) {
-	if _, exists := g.Nodes[service]; exists {
+	if node, exists := g.Nodes[service]; exists {
+		g.Evidence[node.Handle].heard(&g.Observed)
 		return false
 	}
 	if len(g.Nodes) >= g.Limits.MaxNodes {
@@ -140,6 +151,8 @@ func (g *Graph) addNode(service resource.ServiceRef) (added bool) {
 	created.Handle = g.nextNode
 	g.nextNode++
 	g.Nodes[service] = &created
+	g.Evidence = append(g.Evidence, Evidence{})
+	g.Evidence[created.Handle].heard(&g.Observed)
 	return true
 }
 
@@ -159,7 +172,7 @@ func (g *Graph) recordCall(matched *call.Call) (handle.Edge, handle.Node) {
 		g.Stats.GraphOverflow++
 		return handle.None, handle.None
 	}
-	edge.Record(matched)
+	edge.Record(matched, g.Observed.Reading())
 	return edge.Handle, g.Nodes[matched.Callee].Handle
 }
 
@@ -193,6 +206,8 @@ func (g *Graph) edgeFor(matched *call.Call) *Edge {
 	edge := &Edge{
 		Source: caller.ID,
 		Target: callee.ID,
+		Caller: caller.Handle,
+		Callee: callee.Handle,
 		Handle: g.nextEdge,
 	}
 	g.nextEdge++
@@ -208,6 +223,7 @@ func (g *Graph) addUnanswered(unanswered []call.Unanswered) (changed bool) {
 			continue
 		}
 		node.RecordUnanswered(expired)
+		g.Evidence[node.Handle].unmatched(role.Caller, expired.Failed, g.Observed.Reading())
 		changed = true
 	}
 	return changed

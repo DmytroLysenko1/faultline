@@ -64,7 +64,8 @@ func TestCandidateIsTheLatestEndNotLaterThanTheReceiveTime(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
-			candidate, known := tt.Args(t).Candidate()
+			received := tt.Args(t)
+			candidate, known := received.Candidate()
 			if diff := cmp.Diff(tt.Want, want{
 				Candidate: candidate,
 				Known:     known,
@@ -117,9 +118,13 @@ func TestFootprintCountsEachDistinctOperationNameOnce(t *testing.T) {
 			}
 		})))
 	}
-	unnamed := mustBatch(t, time.Unix(1, 0), named(1, ""), named(2, ""), named(3, "")).Footprint()
+	footprint := func(spans ...span.Span) int64 {
+		received := mustBatch(t, time.Unix(1, 0), spans...)
+		return received.Footprint()
+	}
+	unnamed := footprint(named(1, ""), named(2, ""), named(3, ""))
 
-	got := mustBatch(t, time.Unix(1, 0), named(1, "GET /a"), named(2, "GET /a"), named(3, "GET /bb")).Footprint()
+	got := footprint(named(1, "GET /a"), named(2, "GET /a"), named(3, "GET /bb"))
 
 	want := unnamed + int64(len("GET /a")+len("GET /bb"))
 	if diff := cmp.Diff(want, got); diff != "" {

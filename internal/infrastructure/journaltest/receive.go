@@ -109,8 +109,8 @@ func (j *Memory) release(released *entry) {
 	j.held = j.held.without(released)
 }
 
-func (d *delivery) Batch() batch.Batch {
-	return d.entry.batch
+func (d *delivery) Batch() *batch.Batch {
+	return &d.entry.batch
 }
 
 func (d *delivery) Bytes() int64 {

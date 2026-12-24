@@ -6,6 +6,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/call"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/handle"
 )
 
@@ -23,7 +24,10 @@ type Node struct {
 type Edge struct {
 	Source      string
 	Target      string
+	Caller      handle.Node
+	Callee      handle.Node
 	Handle      handle.Edge
+	CalledAt    clock.Reading
 	Calls       uint64
 	FailedCalls uint64
 }
@@ -52,8 +56,9 @@ func (n *Node) RecordServed() {
 	n.Served++
 }
 
-func (e *Edge) Record(matched *call.Call) {
+func (e *Edge) Record(matched *call.Call, now clock.Reading) {
 	e.Calls++
+	e.CalledAt = now
 	if matched.Failed {
 		e.FailedCalls++
 	}

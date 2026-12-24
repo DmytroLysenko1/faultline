@@ -2,6 +2,7 @@ package matcher_test
 
 import (
 	"errors"
+	"math/rand/v2"
 	"testing"
 	"time"
 
@@ -11,7 +12,9 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/call"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/matcher"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/role"
 )
 
 type batchStep struct {
@@ -758,5 +761,204 @@ func TestNewCallMatcherRejectsInvalidLimits(t *testing.T) {
 				t.Errorf("message mismatch (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+type recordTimes struct {
+	Stamped time.Duration
+	Written time.Duration
+}
+
+func bothAt(offset time.Duration) recordTimes {
+	return recordTimes{
+		Stamped: offset,
+		Written: offset,
+	}
+}
+
+func recordLimits() matcher.Limits {
+	return matcher.Limits{
+		TTL:           10 * time.Second,
+		MaxPending:    100,
+		TombstoneTTL:  time.Minute,
+		MaxTombstones: 100,
+	}
+}
+
+func expiredBy(pairing *matcher.Matcher, record recordTimes) int {
+	stamped, written := telemetrytest.Epoch().Add(record.Stamped), telemetrytest.Epoch().Add(record.Written)
+	pairing.Begin(stamped, written)
+	return len(pairing.Expire(stamped))
+}
+
+func waitingSince(t *testing.T, first recordTimes) *matcher.Matcher {
+	t.Helper()
+	pairing, err := matcher.New(recordLimits())
+	if err != nil {
+		t.Fatalf("matcher.New: %v", err)
+	}
+	expiredBy(pairing, first)
+	caller := telemetrytest.NumberedSpan(t, kind.Client, 1, "shop")
+	if _, outcome := pairing.Match(&caller, telemetrytest.Epoch().Add(first.Stamped)); outcome != matcher.OutcomeWaiting {
+		t.Fatalf("the first half: outcome %v, want waiting", outcome)
+	}
+	return pairing
+}
+
+func TestAJumpOfTheNATSClockDoesNotEndTheWaitOfAHalf(t *testing.T) {
+	const later = 5 * time.Second
+	tests := []struct {
+		name   string
+		before recordTimes
+		after  recordTimes
+	}{
+		{
+			name: "a server 6 s ahead takes over",
+			after: recordTimes{
+				Stamped: later + 6*time.Second,
+				Written: later,
+			},
+		},
+		{
+			name: "a server 1 h ahead takes over",
+			after: recordTimes{
+				Stamped: later + time.Hour,
+				Written: later,
+			},
+		},
+		{
+			name: "back from a server 1 h behind",
+			before: recordTimes{
+				Stamped: -time.Hour,
+			},
+			after: bothAt(later),
+		},
+		{
+			name: "the next record comes from a receiver 1 h behind",
+			after: recordTimes{
+				Stamped: later + time.Hour,
+				Written: later - time.Hour,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pairing := waitingSince(t, tt.before)
+			if expired := expiredBy(pairing, tt.after); expired != 0 {
+				t.Errorf("%d halves expired at the jump, want 0", expired)
+			}
+			callee := telemetrytest.NumberedSpan(t, kind.Server, 1, "pay")
+			_, outcome := pairing.Match(&callee, telemetrytest.Epoch().Add(tt.after.Stamped))
+			if outcome != matcher.OutcomeMatched {
+				t.Errorf("the second half after the jump: outcome %v, want matched", outcome)
+			}
+		})
+	}
+}
+
+func TestASilenceThatBothClocksShowEndsTheWait(t *testing.T) {
+	for silence, want := range map[time.Duration]int{
+		10*time.Second - 1: 0,
+		10 * time.Second:   1,
+		time.Hour:          1,
+	} {
+		t.Run(silence.String(), func(t *testing.T) {
+			pairing := waitingSince(t, recordTimes{})
+			if got := expiredBy(pairing, bothAt(silence)); got != want {
+				t.Errorf("%d halves expired, want %d", got, want)
+			}
+		})
+	}
+}
+
+func TestReceiversThatDisagreeHoldAHalfForFourRecordsAtMost(t *testing.T) {
+	pairing := waitingSince(t, recordTimes{})
+	var got []int
+	for record := range 4 {
+		got = append(got, expiredBy(pairing, recordTimes{
+			Stamped: time.Duration(record+1) * time.Minute,
+			Written: time.Duration(record) * -time.Hour,
+		}))
+	}
+	if diff := cmp.Diff([]int{0, 0, 0, 1}, got); diff != "" {
+		t.Errorf("halves expired by record (-want +got):\n%s", diff)
+	}
+}
+
+func TestARecordMovesTheWaitByTheSmallerStepButAtLeastAQuarter(t *testing.T) {
+	const quarter = 2500 * time.Millisecond
+	rng := rand.New(rand.NewPCG(8, 1))
+	upTo := func(longest time.Duration) time.Duration {
+		return time.Duration(rng.Int64N(int64(longest)))
+	}
+	pairing, err := matcher.New(recordLimits())
+	if err != nil {
+		t.Fatalf("matcher.New: %v", err)
+	}
+	var stamps clock.Monotonic
+	var now, lead, previous time.Duration
+	for record := range 200_000 {
+		now += upTo(8 * time.Second)
+		if rng.IntN(20) == 0 {
+			lead = upTo(4*time.Minute) - 2*time.Minute
+		}
+		stamped, written := telemetrytest.Epoch().Add(now+lead), now+upTo(time.Minute)
+		waited, stampedBefore := pairing.Clock.Elapsed, stamps.Elapsed
+
+		pairing.Begin(stamped, telemetrytest.Epoch().Add(written))
+
+		want := min(stamps.Advance(stamped)-stampedBefore, max(written-previous, quarter))
+		if got := pairing.Clock.Elapsed - waited; got != want {
+			t.Fatalf("record %d: the wait grew by %v, want %v", record, got, want)
+		}
+		previous = written
+	}
+}
+
+func TestEveryHalfLostWithoutAPairIsReportedOnce(t *testing.T) {
+	pairing := newMatcher(t)
+	var got []call.Lost
+	pairing.Lost = func(lost call.Lost) {
+		got = append(got, lost)
+	}
+	for _, half := range []span.Span{
+		telemetrytest.NumberedSpan(t, kind.Client, 1, "evicted"),
+		telemetrytest.NumberedSpan(t, kind.Client, 2, "waiting"),
+		telemetrytest.NumberedSpan(t, kind.Client, 2, "waiting"),
+		telemetrytest.NumberedSpan(t, kind.Server, 3, "late"),
+		telemetrytest.NumberedSpan(t, kind.Client, 4, "late"),
+	} {
+		pairing.Match(&half, telemetrytest.Epoch())
+	}
+
+	unanswered := pairing.Expire(telemetrytest.Epoch().Add(10 * time.Second))
+	unanswered = append(unanswered, pairing.Expire(telemetrytest.Epoch().Add(11*time.Second))...)
+
+	want := []call.Lost{
+		{
+			Service: telemetrytest.Service("evicted"),
+			Side:    role.Caller,
+			Evicted: true,
+		},
+		{
+			Service: telemetrytest.Service("waiting"),
+			Side:    role.Caller,
+			Evicted: true,
+		},
+		{
+			Service: telemetrytest.Service("late"),
+			Side:    role.Callee,
+		},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("lost halves (-want +got):\n%s", diff)
+	}
+	wantUnanswered := []call.Unanswered{
+		{
+			Service: telemetrytest.Service("late"),
+		},
+	}
+	if diff := cmp.Diff(wantUnanswered, unanswered); diff != "" {
+		t.Errorf("unanswered callers (-want +got):\n%s", diff)
 	}
 }

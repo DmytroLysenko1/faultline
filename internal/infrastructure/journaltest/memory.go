@@ -112,8 +112,8 @@ func (j *Memory) enqueueLocked(next *entry) error {
 	if err := j.roomLocked(next); err != nil {
 		return err
 	}
-	next.batch = j.stampedLocked(next.batch)
-	if j.idle.DueBefore(next.batch) && j.roomForHeartbeatLocked() {
+	j.stampLocked(&next.batch)
+	if j.idle.DueBefore(&next.batch) && j.roomForHeartbeatLocked() {
 		j.pushLocked(new(heartbeatBefore(&next.batch)))
 	}
 	j.pushLocked(next)
@@ -137,10 +137,11 @@ func (j *Memory) pulseIfIdle() {
 		return
 	}
 	pulse := entry{
-		batch: j.stampedLocked(batch.Batch{
+		batch: batch.Batch{
 			Heartbeat: true,
-		}),
+		},
 	}
+	j.stampLocked(&pulse.batch)
 	if j.idle.Due(pulse.batch.ReceivedAt) {
 		j.pushLocked(&pulse)
 	}
@@ -158,16 +159,15 @@ func (j *Memory) pushLocked(next *entry) {
 	j.appended++
 	next.sequence = j.appended
 	j.queue <- *next
-	j.idle.Record(next.batch)
+	j.idle.Record(&next.batch)
 	j.held = j.held.with(next)
 }
 
-func (j *Memory) stampedLocked(made batch.Batch) batch.Batch {
+func (j *Memory) stampLocked(made *batch.Batch) {
 	now := j.source.Now()
 	if now.After(j.latest) {
 		j.latest = now
 	}
-	stamped := made.At(now)
-	stamped.ReceivedAt = j.latest
-	return stamped
+	made.Stamp(now)
+	made.ReceivedAt = j.latest
 }

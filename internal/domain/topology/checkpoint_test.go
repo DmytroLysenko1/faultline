@@ -9,15 +9,20 @@ import (
 	"math/rand/v2"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/eventtime"
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 )
@@ -95,7 +100,7 @@ func variedBatches(t *testing.T, rng *rand.Rand) []batch.Batch {
 		if rng.IntN(lateOneIn) == 0 {
 			arrival = end.Add(lateArrivalMin + time.Duration(rng.Int64N(int64(lateArrivalSpan))))
 		}
-		pair := timedPair(t, uint64(1000+i), topologytest.RandomService(rng), topologytest.RandomService(rng), end,
+		pair := topologytest.TimedPair(t, uint64(1000+i), topologytest.RandomService(rng), topologytest.RandomService(rng), end,
 			rng.IntN(redFailOneIn) == 0)
 		latency := time.Duration(1 + rng.Int64N(variedLatencyMax))
 		operation := fmt.Sprintf("GET /op/%d", rng.IntN(variedOperations))
@@ -136,7 +141,7 @@ func (j *journal) replay(t *testing.T, builder *topology.Builder, sink *finalsSi
 	t.Helper()
 	var observed run
 	for i := from; i < to; i++ {
-		builder.Apply(j.batches[i])
+		builder.Apply(&j.batches[i])
 		if j.fires[i] {
 			builder.Fire()
 		}
@@ -328,7 +333,7 @@ func steadyBuilderWith(t *testing.T, limits *topology.Limits, sink *finalsSink) 
 	batches := steadyBatches(t, steadyWarmBatches+steadyRuns)
 	builder := newTestBuilder(t, limits, topology.WithFinalSink(sink))
 	for _, received := range batches[:steadyWarmBatches] {
-		builder.Apply(received)
+		builder.Apply(&received)
 		builder.Fire()
 	}
 	return builder, batches[steadyWarmBatches:]
@@ -337,7 +342,7 @@ func steadyBuilderWith(t *testing.T, limits *topology.Limits, sink *finalsSink) 
 func runSteady(builder *topology.Builder, sink *finalsSink, batches []batch.Batch) run {
 	var observed run
 	for i, received := range batches {
-		builder.Apply(received)
+		builder.Apply(&received)
 		builder.Fire()
 		if i%10 == 0 {
 			observed.Structures = append(observed.Structures, builder.StructureChanged())
@@ -386,44 +391,180 @@ func TestLimitsHashSeesEveryLimit(t *testing.T) {
 }
 
 func TestAnotherVersionIsIncompatible(t *testing.T) {
-	data := steadyCheckpoint(t)
-	binary.LittleEndian.PutUint32(data[4:], topology.CheckpointVersion+1)
+	for version, want := range map[uint32]string{
+		0: "version 0, want 1 to 2",
+		3: "version 3, want 1 to 2",
+	} {
+		data := steadyCheckpoint(t)
+		binary.LittleEndian.PutUint32(data[4:], version)
 
-	_, err := topology.RestoreBuilder(builderLimits(), bytes.NewReader(data))
+		_, err := topology.RestoreBuilder(builderLimits(), bytes.NewReader(data))
 
-	if !errors.Is(err, topology.ErrCheckpointIncompatible) {
-		t.Errorf("err = %v, want ErrCheckpointIncompatible", err)
+		if !errors.Is(err, topology.ErrCheckpointIncompatible) || !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want ErrCheckpointIncompatible with %q", err, want)
+		}
 	}
 }
 
-const (
-	version1Steps    = 40
-	version1StepTime = 30 * time.Second
-	version1OutEnv   = "FIXTURE_OUT"
-)
-
-func TestTheVersion1FixtureIsWrittenByThisFormat(t *testing.T) {
-	builder, now := newTestBuilder(t, builderLimits()), telemetrytest.Epoch()
-	for step := range uint64(version1Steps) {
-		now = now.Add(version1StepTime)
-		builder.Apply(receivedAt(t, now, slices.Concat(
-			timedPair(t, 2*step+1, "api", "db", now, false),
-			timedPair(t, 2*step+2, "shop", "pay", now, false),
-		)...))
+func upgraded(t *testing.T) *ageing {
+	t.Helper()
+	image, err := os.ReadFile("testdata/checkpoint-v1.bin")
+	if err != nil {
+		t.Fatalf("read the version 1 checkpoint: %v", err)
 	}
-	written := checkpointOf(t, builder)
-	if path := os.Getenv(version1OutEnv); path != "" {
-		if err := os.WriteFile(path, written, 0o600); err != nil {
-			t.Fatalf("write fixture: %v", err)
+	a := newAgeing(t)
+	if a.Builder, err = topology.RestoreBuilder(&a.Limits, bytes.NewReader(image)); err != nil {
+		t.Fatalf("restore the version 1 checkpoint: %v", err)
+	}
+	a.Now = a.Now.Add(30 * time.Minute)
+	return a
+}
+
+func TestAVersion1CheckpointKeepsTheGraph(t *testing.T) {
+	a := upgraded(t)
+	type kept struct {
+		Nodes, Edges int
+		Calls        uint64
+		LastDataAt   time.Time
+	}
+	snapshot := a.Builder.Snapshot()
+	want := kept{
+		Nodes: 4,
+		Edges: 2,
+		Calls: 80,
+	}
+	got := kept{
+		Nodes:      len(snapshot.Nodes),
+		Edges:      len(snapshot.Edges),
+		Calls:      snapshot.CallsTotal(),
+		LastDataAt: snapshot.LastDataAt,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Fatalf("the graph of the version 1 checkpoint (-want +got):\n%s", diff)
+	}
+	a.want("right after the upgrade", graph.Active)
+	a.During(5*time.Minute+batchEvery, a.idle)
+	a.want("11 batches, 300 s", graph.Active)
+	a.During(batchEvery, a.idle)
+	a.want("12 batches, 330 s", graph.Inactive)
+}
+
+func TestTheFirstReturnAfterTheUpgradeIsMarked(t *testing.T) {
+	a := upgraded(t)
+	a.During(6*time.Minute, a.others)
+	a.want("silent for 6m since the upgrade", graph.Unknown)
+	if got := a.Node("shop").SilentSince; !got.IsZero() {
+		t.Errorf("silent since the upgrade: silent since %v, want nothing", got)
+	}
+	a.During(5*time.Minute, a.idle)
+	a.want("back for 5m", graph.Unknown)
+	a.During(2*batchEvery, a.idle)
+	a.want("back for 6m", graph.Inactive)
+}
+
+func TestACalleeSilentSinceTheUpgradeIsNoProof(t *testing.T) {
+	a := upgraded(t)
+	a.returnsAfterSixMinutes(a.callerOnly)
+}
+
+func TestTheClockIsAFunctionOfTheJournal(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	for range 20 {
+		a := newAgeing(t)
+		uninterrupted := newTestBuilder(t, builderLimits())
+		for range 200 {
+			a.Now = a.Now.Add(seconds(rng.IntN(120) - 20))
+			received := a.Batch(a.called()...)
+			if rng.IntN(3) == 0 {
+				received = new(batch.Heartbeat(a.Now))
+			}
+			a.Builder.Apply(received)
+			uninterrupted.Apply(received)
+			if rng.IntN(20) == 0 {
+				a.Restart()
+			}
+		}
+		if uninterrupted.Graph.Observed.Pauses.ResumedAt == 0 {
+			t.Fatal("the journal has no pause")
+		}
+		if diff := cmp.Diff(uninterrupted.Graph.Observed, a.Builder.Graph.Observed); diff != "" {
+			t.Fatalf("clock (-uninterrupted +restarted):\n%s", diff)
+		}
+		if diff := cmp.Diff(uninterrupted.Snapshot(), a.Builder.Snapshot()); diff != "" {
+			t.Fatalf("snapshot (-uninterrupted +restarted):\n%s", diff)
 		}
 	}
-	kept, err := os.ReadFile("testdata/checkpoint-v1.bin")
-	if err != nil {
-		t.Fatalf("read fixture: %v", err)
+}
+
+func TestFailedCallsAndPublicationsDoNotChangeAReplay(t *testing.T) {
+	rng := rand.New(rand.NewPCG(21, 22))
+	seen := map[graph.Status]int{}
+	for round := range 60 {
+		a := newAgeing(t)
+		uninterrupted := newTestBuilder(t, builderLimits())
+		for range 400 {
+			a.Now = a.Now.Add(seconds(rng.IntN(150) - 20))
+			received := a.randomRecord(rng)
+			a.Builder.Apply(received)
+			uninterrupted.Apply(received)
+			if rng.IntN(7) == 0 {
+				a.Builder.Fire()
+				a.Builder.Snapshot()
+			}
+			if rng.IntN(20) == 0 {
+				a.Restart()
+			}
+			want, got := agedOf(uninterrupted), agedOf(a.Builder)
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Fatalf("round %d (-uninterrupted +restarted):\n%s", round, diff)
+			}
+			for _, status := range got.Statuses {
+				seen[status]++
+			}
+		}
 	}
-	if !bytes.Equal(written, kept) {
-		t.Errorf("the builder writes %d bytes that differ from the %d bytes of the fixture", len(written), len(kept))
+	if seen[graph.Active] == 0 || seen[graph.Unconfirmed] == 0 || seen[graph.Unknown] == 0 {
+		t.Errorf("statuses compared %v, want active, unconfirmed and unknown among them", seen)
 	}
+}
+
+type aged struct {
+	Clock    clock.Observed
+	Evidence []graph.Evidence
+	Statuses []graph.Status
+}
+
+func agedOf(builder *topology.Builder) aged {
+	return aged{
+		Clock:    builder.Graph.Observed,
+		Evidence: slices.Clone(builder.Graph.Evidence),
+		Statuses: lo.Map(builder.Snapshot().Edges, func(edge topology.EdgeView, _ int) graph.Status {
+			return edge.Status
+		}),
+	}
+}
+
+func (a *ageing) randomRecord(rng *rand.Rand) *batch.Batch {
+	now := a.Now
+	defer func() {
+		a.Now = now
+	}()
+	if rng.IntN(5) == 0 {
+		a.Now = a.Now.Add(seconds(rng.IntN(1200) - 600))
+	}
+	if rng.IntN(4) == 0 {
+		return new(batch.Heartbeat(a.Now))
+	}
+	feeds := []func() []span.Span{
+		a.called,
+		a.idle,
+		a.failing,
+		a.others,
+		func() []span.Span {
+			return a.with(a.Unanswered("shop"))
+		},
+	}
+	return a.Batch(feeds[rng.IntN(len(feeds))]()...)
 }
 
 func TestADamagedCheckpointIsRejected(t *testing.T) {
@@ -478,7 +619,7 @@ func mirroredBuilder(tb testing.TB, count int) *topology.Builder {
 		if err != nil {
 			tb.Fatalf("batch.New: %v", err)
 		}
-		builder.Apply(mirrored)
+		builder.Apply(&mirrored)
 	}
 	return builder
 }
@@ -562,7 +703,7 @@ func FuzzCheckpointDecode(f *testing.F) {
 				continue
 			}
 			for _, received := range batches {
-				builder.Apply(received)
+				builder.Apply(&received)
 				builder.Fire()
 			}
 			builder.Snapshot()

@@ -202,7 +202,7 @@ func (p *pump) deliver(ctx context.Context, next *message) error {
 		p.credit.Release(header.Weight)
 		return p.reject(ctx, next, err)
 	}
-	p.idle.delivered(made.batch)
+	p.idle.delivered(&made.batch)
 	return p.send(ctx, made)
 }
 
@@ -228,7 +228,7 @@ func (p *pump) decode(next *message, header *record.Header) (*delivery, error) {
 		Partition: p.partition,
 		Sequence:  next.sequence,
 	}
-	return p.delivery(made, position, header.Weight), nil
+	return p.delivery(&made, position, header.Weight), nil
 }
 
 func (p *pump) contentOf(next *message, header *record.Header) (batch.Batch, error) {
@@ -256,9 +256,9 @@ func (p *pump) stamp(leader, writer time.Time) time.Time {
 	return observed
 }
 
-func (p *pump) delivery(made batch.Batch, position processing.Position, weight int64) *delivery {
+func (p *pump) delivery(made *batch.Batch, position processing.Position, weight int64) *delivery {
 	return &delivery{
-		batch:    made,
+		batch:    *made,
 		bytes:    weight,
 		position: position,
 		credit:   p.credit,

@@ -75,7 +75,12 @@ func viewOfSnapshot(snapshot *topology.Snapshot) snapshotView {
 			return view.Node
 		}),
 		Edges: lo.Map(snapshot.Edges, func(view topology.EdgeView, _ int) graph.Edge {
-			return view.Edge
+			return graph.Edge{
+				Source:      view.Source,
+				Target:      view.Target,
+				Calls:       view.Calls,
+				FailedCalls: view.FailedCalls,
+			}
 		}),
 		Pairing: snapshot.PairingStats,
 		Graph:   snapshot.GraphStats,
@@ -93,7 +98,7 @@ func TestBuilderEmptySnapshot(t *testing.T) {
 
 func TestBuilderBuildsServiceGraph(t *testing.T) {
 	builder := newTestBuilder(t, builderLimits())
-	builder.Apply(batchAt(t, time.Second,
+	builder.Apply(new(batchAt(t, time.Second,
 		telemetrytest.Client(t, 1, 1, "frontend", nil),
 		telemetrytest.Server(t, 1, 2, "cart", map[string]string{
 			"http.response.status_code": "503",
@@ -113,7 +118,7 @@ func TestBuilderBuildsServiceGraph(t *testing.T) {
 			SpanID:  1,
 			Service: "payment",
 		}),
-	))
+	)))
 	want := snapshotView{
 		Revision:    1,
 		GeneratedAt: telemetrytest.Epoch().Add(time.Second),
@@ -138,12 +143,12 @@ func TestBuilderBuildsServiceGraph(t *testing.T) {
 
 func TestBuilderOrdersNodesAndEdges(t *testing.T) {
 	builder := newTestBuilder(t, builderLimits())
-	builder.Apply(batchAt(t, 0,
+	builder.Apply(new(batchAt(t, 0,
 		telemetrytest.Client(t, 1, 1, "frontend", nil), telemetrytest.Server(t, 1, 2, "cart", nil),
 		telemetrytest.Client(t, 2, 1, "checkout", nil), telemetrytest.Server(t, 2, 2, "payment", nil),
 		telemetrytest.Client(t, 3, 1, "checkout", nil), telemetrytest.Server(t, 3, 2, "cart", nil),
 		telemetrytest.Client(t, 4, 1, "cart", nil), telemetrytest.Server(t, 4, 2, "cart", nil),
-	))
+	)))
 	got := viewOfSnapshot(builder.Snapshot())
 	wantNodes := []graph.Node{
 		node("cart"),
@@ -197,7 +202,7 @@ func TestBuilderRevisionMovesOnlyWithGraphData(t *testing.T) {
 		{
 			Name: "first pair creates nodes and an edge",
 			Args: func() {
-				builder.Apply(batchAt(t, time.Second, pair...))
+				builder.Apply(new(batchAt(t, time.Second, pair...)))
 			},
 			Want: check{
 				Revision:    1,
@@ -208,7 +213,7 @@ func TestBuilderRevisionMovesOnlyWithGraphData(t *testing.T) {
 		{
 			Name: "retried received changes only pairing stats",
 			Args: func() {
-				builder.Apply(batchAt(t, 2*time.Second, pair...))
+				builder.Apply(new(batchAt(t, 2*time.Second, pair...)))
 			},
 			Want: check{
 				Revision:    1,
@@ -220,12 +225,12 @@ func TestBuilderRevisionMovesOnlyWithGraphData(t *testing.T) {
 		{
 			Name: "a counter on an existing edge moves the revision",
 			Args: func() {
-				builder.Apply(batchAt(
+				builder.Apply(new(batchAt(
 					t,
 					3*time.Second,
 					telemetrytest.Client(t, 2, 1, "frontend", nil),
 					telemetrytest.Server(t, 2, 2, "cart", nil),
-				))
+				)))
 			},
 			Want: check{
 				Revision:    2,
@@ -237,18 +242,18 @@ func TestBuilderRevisionMovesOnlyWithGraphData(t *testing.T) {
 		{
 			Name: "several batches before one snapshot make one revision",
 			Args: func() {
-				builder.Apply(batchAt(
+				builder.Apply(new(batchAt(
 					t,
 					4*time.Second,
 					telemetrytest.Client(t, 3, 1, "frontend", nil),
 					telemetrytest.Server(t, 3, 2, "cart", nil),
-				))
-				builder.Apply(batchAt(
+				)))
+				builder.Apply(new(batchAt(
 					t,
 					5*time.Second,
 					telemetrytest.Client(t, 4, 1, "frontend", nil),
 					telemetrytest.Server(t, 4, 2, "cart", nil),
-				))
+				)))
 			},
 			Want: check{
 				Revision:    3,
@@ -260,13 +265,13 @@ func TestBuilderRevisionMovesOnlyWithGraphData(t *testing.T) {
 		{
 			Name: "an unanswered call moves the revision",
 			Args: func() {
-				builder.Apply(batchAt(t, 6*time.Second, telemetrytest.Client(t, 5, 1, "frontend", nil)))
-				builder.Apply(batchAt(t, 16*time.Second, telemetrytest.NewSpan(t, telemetrytest.SpanSpec{
+				builder.Apply(new(batchAt(t, 6*time.Second, telemetrytest.Client(t, 5, 1, "frontend", nil))))
+				builder.Apply(new(batchAt(t, 16*time.Second, telemetrytest.NewSpan(t, telemetrytest.SpanSpec{
 					Kind:    kind.Internal,
 					Trace:   6,
 					SpanID:  1,
 					Service: "cart",
-				})))
+				}))))
 			},
 			Want: check{
 				Revision:    4,
@@ -296,29 +301,29 @@ func TestBuilderRevisionMovesOnlyWithGraphData(t *testing.T) {
 
 func TestSnapshotIsUnaffectedByLaterApply(t *testing.T) {
 	builder := newTestBuilder(t, builderLimits())
-	builder.Apply(batchAt(t, 0, telemetrytest.Client(t, 1, 1, "frontend", nil), telemetrytest.Server(t, 1, 2, "cart", nil)))
+	builder.Apply(new(batchAt(t, 0, telemetrytest.Client(t, 1, 1, "frontend", nil), telemetrytest.Server(t, 1, 2, "cart", nil))))
 	published := builder.Snapshot()
 	before := viewOfSnapshot(published)
 
-	builder.Apply(batchAt(
+	builder.Apply(new(batchAt(
 		t,
 		time.Second,
 		telemetrytest.Client(t, 2, 1, "frontend", nil),
 		telemetrytest.Server(t, 2, 2, "cart", nil),
-	))
-	builder.Apply(batchAt(
+	)))
+	builder.Apply(new(batchAt(
 		t,
 		2*time.Second,
 		telemetrytest.Client(t, 3, 1, "cart", nil),
 		telemetrytest.Server(t, 3, 2, "payment", nil),
-	))
-	builder.Apply(batchAt(t, 3*time.Second, telemetrytest.Client(t, 4, 1, "frontend", nil)))
-	builder.Apply(batchAt(t, 20*time.Second, telemetrytest.NewSpan(t, telemetrytest.SpanSpec{
+	)))
+	builder.Apply(new(batchAt(t, 3*time.Second, telemetrytest.Client(t, 4, 1, "frontend", nil))))
+	builder.Apply(new(batchAt(t, 20*time.Second, telemetrytest.NewSpan(t, telemetrytest.SpanSpec{
 		Kind:    kind.Internal,
 		Trace:   5,
 		SpanID:  1,
 		Service: "cart",
-	})))
+	}))))
 	builder.Snapshot()
 
 	if diff := cmp.Diff(before, viewOfSnapshot(published)); diff != "" {
@@ -328,7 +333,7 @@ func TestSnapshotIsUnaffectedByLaterApply(t *testing.T) {
 
 func TestSnapshotMutationDoesNotLeakIntoNextSnapshot(t *testing.T) {
 	builder := newTestBuilder(t, builderLimits())
-	builder.Apply(batchAt(t, 0, telemetrytest.Client(t, 1, 1, "frontend", nil), telemetrytest.Server(t, 1, 2, "cart", nil)))
+	builder.Apply(new(batchAt(t, 0, telemetrytest.Client(t, 1, 1, "frontend", nil), telemetrytest.Server(t, 1, 2, "cart", nil))))
 	first := builder.Snapshot()
 	want := viewOfSnapshot(first)
 	want.Nodes = slices.Clone(want.Nodes)
@@ -343,19 +348,19 @@ func TestSnapshotMutationDoesNotLeakIntoNextSnapshot(t *testing.T) {
 
 func TestBuilderCountsUnansweredCallsOnTheCaller(t *testing.T) {
 	builder := newTestBuilder(t, builderLimits())
-	builder.Apply(batchAt(t, 0,
+	builder.Apply(new(batchAt(t, 0,
 		telemetrytest.Client(t, 1, 1, "frontend", map[string]string{
 			"rpc.response.status_code": "UNAVAILABLE",
 		}),
 		telemetrytest.Client(t, 2, 1, "frontend", nil),
 		telemetrytest.Server(t, 3, 2, "cart", nil),
-	))
-	builder.Apply(batchAt(t, 10*time.Second, telemetrytest.NewSpan(t, telemetrytest.SpanSpec{
+	)))
+	builder.Apply(new(batchAt(t, 10*time.Second, telemetrytest.NewSpan(t, telemetrytest.SpanSpec{
 		Kind:    kind.Internal,
 		Trace:   4,
 		SpanID:  1,
 		Service: "cart",
-	})))
+	}))))
 	frontend := node("frontend")
 	frontend.UnansweredCalls = 2
 	frontend.UnansweredFailedCalls = 1
@@ -474,7 +479,7 @@ func TestBuilderLimits(t *testing.T) {
 			limits, batches := tt.Args(t)
 			builder := newTestBuilder(t, limits)
 			for _, received := range batches {
-				builder.Apply(received)
+				builder.Apply(&received)
 			}
 			if diff := cmp.Diff(tt.Want, viewOfSnapshot(builder.Snapshot()), shapeOnly()); diff != "" {
 				t.Errorf("snapshot mismatch (-want +got):\n%s", diff)

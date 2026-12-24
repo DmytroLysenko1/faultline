@@ -13,7 +13,7 @@ const (
 	graphImagePermille     = 220
 	trafficImagePermille   = 360
 	arenaImagePermille     = 1340
-	matcherFixedBytes      = 64
+	matcherFixedBytes      = 80
 )
 
 func CheckpointSections() []checkpoint.Tag {

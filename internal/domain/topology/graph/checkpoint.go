@@ -1,12 +1,15 @@
 package graph
 
 import (
+	"math"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 )
+
+const latestUnix = uint64(math.MaxInt64 / time.Second)
 
 func (g *Graph) WriteCheckpoint(w *checkpoint.Writer) {
 	w.Uint(g.Stats.GraphOverflow)
@@ -15,6 +18,7 @@ func (g *Graph) WriteCheckpoint(w *checkpoint.Writer) {
 	w.Bool(g.Dirty)
 	w.Time(g.ChangedAt)
 	g.Clock.WriteCheckpoint(w)
+	g.Observed.WriteCheckpoint(w)
 	w.Uint(g.View.Revision)
 	w.Time(g.View.GeneratedAt)
 	g.writeNodes(w)
@@ -32,6 +36,7 @@ func (g *Graph) writeNodes(w *checkpoint.Writer) {
 		w.Uint(node.UnansweredCalls)
 		w.Uint(node.UnansweredFailedCalls)
 		w.Uint(node.Served)
+		g.Evidence[node.Handle].writeCheckpoint(w)
 	}
 }
 
@@ -47,6 +52,7 @@ func (g *Graph) writeEdges(w *checkpoint.Writer) {
 		w.Count(int(g.Nodes[key.Callee].Handle))
 		w.Uint(edge.Calls)
 		w.Uint(edge.FailedCalls)
+		edge.CalledAt.WriteCheckpoint(w)
 	}
 }
 
@@ -63,6 +69,9 @@ func Restore(limits Limits, r *checkpoint.Reader) (*Graph, error) {
 	restored.Dirty = r.Bool()
 	restored.ChangedAt = r.Time()
 	restored.Clock = clock.Restore(r)
+	if r.Version() >= clock.FirstObservedVersion {
+		restored.Observed = clock.RestoreObserved(r, &restored.Clock)
+	}
 	restored.View.Revision = r.Uint()
 	restored.View.GeneratedAt = r.Time()
 	byHandle := restored.readNodes(r)
@@ -82,6 +91,7 @@ func (g *Graph) readNodes(r *checkpoint.Reader) []*Node {
 		node := NewNode(service)
 		node.Handle = g.nextNode
 		node.UnansweredCalls, node.UnansweredFailedCalls, node.Served = r.Uint(), r.Uint(), r.Uint()
+		g.Evidence = append(g.Evidence, g.readEvidence(r))
 		g.nextNode++
 		g.Nodes[service], byHandle[i] = &node, &node
 	}
@@ -112,11 +122,44 @@ func (g *Graph) readEdge(r *checkpoint.Reader, byHandle []*Node) {
 	g.Edges[key] = &Edge{
 		Source:      caller.ID,
 		Target:      callee.ID,
+		Caller:      caller.Handle,
+		Callee:      callee.Handle,
 		Handle:      g.nextEdge,
 		Calls:       r.Uint(),
 		FailedCalls: r.Uint(),
+		CalledAt:    g.readMark(r),
 	}
 	g.nextEdge++
+}
+
+func (g *Graph) readMark(r *checkpoint.Reader) clock.Reading {
+	if r.Version() < clock.FirstObservedVersion {
+		return 0
+	}
+	return clock.ReadReading(r, g.Observed.Reading())
+}
+
+func (g *Graph) readEvidence(r *checkpoint.Reader) Evidence {
+	read := Evidence{
+		HeardAt:         g.readMark(r),
+		FailedAt:        g.readMark(r),
+		CallUnknownAt:   g.readMark(r),
+		CallerUnknownAt: g.readMark(r),
+		EvictedAt:       g.readMark(r),
+	}
+	if r.Version() >= clock.FirstObservedVersion {
+		read.LastDataAtUnix = readUnix(r)
+	}
+	return read
+}
+
+func readUnix(r *checkpoint.Reader) int64 {
+	seconds := r.Uint()
+	if seconds > latestUnix {
+		r.Fail("the time of the last data is out of range")
+		return 0
+	}
+	return int64(seconds)
 }
 
 func nodeAt(r *checkpoint.Reader, byHandle []*Node) (*Node, bool) {

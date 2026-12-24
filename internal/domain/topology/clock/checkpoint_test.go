@@ -15,17 +15,21 @@ import (
 
 const clockSection = checkpoint.Tag(1)
 
-func restoreClock(write func(w *checkpoint.Writer)) (clock.Monotonic, error) {
+func throughCheckpoint[T any](write func(w *checkpoint.Writer), read func(r *checkpoint.Reader) T) (T, error) {
 	var out bytes.Buffer
-	w := checkpoint.NewWriter(&out, 1)
+	w := checkpoint.NewWriter(&out, clock.FirstObservedVersion)
 	w.Begin(clockSection)
 	write(w)
 	w.End()
 	r := checkpoint.NewReader(&out)
 	r.Begin(clockSection)
-	restored := clock.Restore(r)
+	restored := read(r)
 	r.End()
 	return restored, r.Finish()
+}
+
+func restoreClock(write func(w *checkpoint.Writer)) (clock.Monotonic, error) {
+	return throughCheckpoint(write, clock.Restore)
 }
 
 func TestARestoredClockKeepsItsEpochAndNeverGoesBack(t *testing.T) {
@@ -35,6 +39,10 @@ func TestARestoredClockKeepsItsEpochAndNeverGoesBack(t *testing.T) {
 	}{
 		{name: "never started", readings: nil},
 		{name: "started and moved", readings: []time.Duration{0, 5 * time.Second}},
+		{
+			name:     "behind for a while",
+			readings: []time.Duration{0, time.Hour, time.Minute},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -70,11 +78,19 @@ func TestAClockCheckpointRefusesAClockThatWentBack(t *testing.T) {
 			w.Bool(true)
 			w.Time(telemetrytest.Epoch())
 			w.Duration(-time.Second)
+			w.Time(time.Time{})
+		}},
+		{name: "behind since a moment within one step", write: func(w *checkpoint.Writer) {
+			w.Bool(true)
+			w.Time(telemetrytest.Epoch())
+			w.Duration(time.Minute)
+			w.Time(telemetrytest.Epoch().Add(time.Minute - clock.LongestStep))
 		}},
 		{name: "not started but with an epoch", write: func(w *checkpoint.Writer) {
 			w.Bool(false)
 			w.Time(telemetrytest.Epoch())
 			w.Duration(0)
+			w.Time(time.Time{})
 		}},
 	}
 	for _, tt := range tests {

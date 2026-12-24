@@ -15,7 +15,10 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/stream"
 )
 
-const CheckpointVersion uint32 = 1
+const (
+	CheckpointVersion     uint32 = 2
+	oldestReadableVersion uint32 = 1
+)
 
 var (
 	ErrCheckpointIncompatible = errors.New("checkpoint is incompatible with the current limits")
@@ -69,8 +72,9 @@ func RestoreBuilder(limits *Limits, in io.Reader, options ...Option) (*Builder, 
 }
 
 func checkCompatible(limits *Limits, r *checkpoint.Reader) error {
-	if r.Err() == nil && r.Version() != CheckpointVersion {
-		return fmt.Errorf("%w: version %d, want %d", ErrCheckpointIncompatible, r.Version(), CheckpointVersion)
+	if r.Err() == nil && !readable(r.Version()) {
+		return fmt.Errorf("%w: version %d, want %d to %d", ErrCheckpointIncompatible, r.Version(),
+			oldestReadableVersion, CheckpointVersion)
 	}
 	r.Begin(sectionLimits)
 	saved := new(readLimits(r))
@@ -79,6 +83,10 @@ func checkCompatible(limits *Limits, r *checkpoint.Reader) error {
 		return err
 	}
 	return limits.accepts(saved)
+}
+
+func readable(version uint32) bool {
+	return version >= oldestReadableVersion && version <= CheckpointVersion
 }
 
 func (b *Builder) restore(r *checkpoint.Reader) error {
@@ -95,6 +103,7 @@ func (b *Builder) restore(r *checkpoint.Reader) error {
 	if b.Graph, err = graph.Restore(b.limits.graphLimits(), r); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidLimits, err)
 	}
+	b.Matcher.Lost = b.Graph.Lose
 	r.End()
 	r.Begin(sectionTraffic)
 	if b.Traffic, err = traffic.Restore(b.limits.trafficLimits(), b.sink, subjectsOf(b.Graph), r); err != nil {

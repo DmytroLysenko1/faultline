@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/call"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/handle"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
@@ -31,8 +33,8 @@ func randomService(rng *rand.Rand) resource.ServiceRef {
 	return telemetrytest.Service(fmt.Sprintf("svc-%d", rng.IntN(servicePool)))
 }
 
-func randomChange(rng *rand.Rand, at time.Time) graph.Change {
-	change := graph.Change{ReceivedAt: at}
+func randomChange(rng *rand.Rand) graph.Change {
+	var change graph.Change
 	for range rng.IntN(4) {
 		change.Services = append(change.Services, randomService(rng))
 	}
@@ -63,7 +65,8 @@ func applyChanges(g *graph.Graph, rng *rand.Rand, from time.Time, count int) (gr
 	at := from
 	for range count {
 		at = at.Add(time.Duration(rng.IntN(3000)-500) * time.Millisecond)
-		applied := g.Apply(new(randomChange(rng, at)))
+		g.Begin(at, false)
+		applied := g.Apply(new(randomChange(rng)))
 		observed.Applied = append(observed.Applied, graph.Applied{
 			CallEdges:   append([]handle.Edge(nil), applied.CallEdges...),
 			CallCallees: append([]handle.Node(nil), applied.CallCallees...),
@@ -80,7 +83,7 @@ func applyChanges(g *graph.Graph, rng *rand.Rand, from time.Time, count int) (gr
 func graphCheckpoint(t *testing.T, g *graph.Graph) []byte {
 	t.Helper()
 	var out bytes.Buffer
-	w := checkpoint.NewWriter(&out, 1)
+	w := checkpoint.NewWriter(&out, clock.FirstObservedVersion)
 	w.Begin(graphSection)
 	g.WriteCheckpoint(w)
 	w.End()
@@ -213,6 +216,60 @@ func TestAGraphCheckpointRefusesRepeatsAndUnknownNodes(t *testing.T) {
 
 			if !errors.Is(err, checkpoint.ErrCorrupt) {
 				t.Errorf("err = %v, want ErrCorrupt", err)
+			}
+		})
+	}
+}
+
+func TestAMarkAheadOfTheClockIsCorrupt(t *testing.T) {
+	limits := graph.Limits{
+		MaxNodes: 10,
+		MaxEdges: 20,
+	}
+	tests := map[string]struct {
+		damage  func(g *graph.Graph)
+		wantErr error
+	}{
+		"nothing": {
+			damage: func(*graph.Graph) {},
+		},
+		"edge": {
+			damage: func(g *graph.Graph) {
+				for _, edge := range g.Edges {
+					edge.CalledAt = g.Observed.Reading() + 1
+				}
+			},
+			wantErr: checkpoint.ErrCorrupt,
+		},
+		"node": {
+			damage: func(g *graph.Graph) {
+				g.Evidence[0].HeardAt = g.Observed.Reading() + 1
+			},
+			wantErr: checkpoint.ErrCorrupt,
+		},
+		"evicted": {
+			damage: func(g *graph.Graph) {
+				g.Evidence[0].EvictedAt = g.Observed.Reading() + 1
+			},
+			wantErr: checkpoint.ErrCorrupt,
+		},
+		"last-data": {
+			damage: func(g *graph.Graph) {
+				g.Evidence[0].LastDataAtUnix = math.MaxInt64
+			},
+			wantErr: checkpoint.ErrCorrupt,
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			built := fullGraph(t, limits)
+			built.Begin(telemetrytest.Epoch().Add(10*time.Second), false)
+			tt.damage(built)
+
+			_, err := restoreGraph(limits, graphCheckpoint(t, built))
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Errorf("err = %v, want %v", err, tt.wantErr)
 			}
 		})
 	}

@@ -19,6 +19,7 @@ func (m *Matcher) WriteCheckpoint(w *checkpoint.Writer) {
 		w.Uint(*counter)
 	}
 	m.Clock.WriteCheckpoint(w)
+	w.Time(m.WrittenAt)
 	w.Count(m.Pending.Len())
 	for slot, found := m.Pending.Front(); found; slot, found = m.Pending.Next(slot) {
 		m.Pending.At(slot).write(w)
@@ -35,6 +36,9 @@ func Restore(limits Limits, r *checkpoint.Reader) (*Matcher, error) {
 		*counter = r.Uint()
 	}
 	restored.Clock = clock.Restore(r)
+	if r.Version() >= clock.FirstObservedVersion {
+		restored.WrittenAt = r.Time()
+	}
 	restored.readQueue(r)
 	if restored.Tombstones, err = tombstone.Restore(limits.MaxTombstones, r); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidLimits, err)

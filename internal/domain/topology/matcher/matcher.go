@@ -41,6 +41,8 @@ const (
 	MaxServedTombstoneTTL = 10 * time.Minute
 )
 
+const disputedStepsPerTTL = 4
+
 type bounds struct {
 	ttl           fielderr.Limit[time.Duration]
 	maxPending    fielderr.Limit[int]
@@ -125,6 +127,8 @@ type Matcher struct {
 	Tombstones   tombstone.Set
 	Stats        Stats
 	Clock        clock.Monotonic
+	WrittenAt    time.Time
+	Lost         func(call.Lost)
 }
 
 func New(limits Limits) (*Matcher, error) {
@@ -141,6 +145,12 @@ func New(limits Limits) (*Matcher, error) {
 		Pending:      newPendingQueue(limits.MaxPending),
 		Tombstones:   tombstones,
 	}, nil
+}
+
+func (m *Matcher) Begin(stampedAt, writtenAt time.Time) {
+	waited := writtenAt.Sub(m.WrittenAt)
+	m.WrittenAt = writtenAt
+	m.Clock.AdvanceAtMost(max(waited, m.Limits.TTL/disputedStepsPerTTL), stampedAt)
 }
 
 func (m *Matcher) Match(observed *span.Span, now time.Time) (call.Call, Outcome) {
@@ -213,7 +223,9 @@ func (m *Matcher) settleExpired(half *pendingHalf, at time.Duration) (call.Unans
 	unanswered, isCaller := half.unanswered()
 	if isCaller {
 		m.addTombstone(half.Key, tombstone.CallerOnly, at)
+		return unanswered, true
 	}
+	m.report(half, false)
 	return unanswered, isCaller
 }
 
@@ -229,6 +241,7 @@ func (m *Matcher) evictOldest() {
 	oldest, _ := m.Pending.Front()
 	half := m.remove(oldest)
 	m.Stats.RecordEviction(half.Side)
+	m.report(&half, true)
 }
 
 func (m *Matcher) remove(slot int) pendingHalf {
@@ -263,6 +276,18 @@ func (h *pendingHalf) unanswered() (call.Unanswered, bool) {
 		Service: h.Service,
 		Failed:  h.Failed,
 	}, true
+}
+
+func (m *Matcher) report(half *pendingHalf, evicted bool) {
+	if m.Lost == nil {
+		return
+	}
+	m.Lost(call.Lost{
+		Service: half.Service,
+		Side:    half.Side,
+		Failed:  half.Failed,
+		Evicted: evicted,
+	})
 }
 
 func (h *pendingHalf) party() call.Party {

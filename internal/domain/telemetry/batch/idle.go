@@ -21,12 +21,12 @@ func (r *IdleRule) Due(now time.Time) bool {
 	return r.Started && now.Sub(r.Since) >= r.After
 }
 
-func (r *IdleRule) DueBefore(next Batch) bool {
+func (r *IdleRule) DueBefore(next *Batch) bool {
 	_, grows := r.growth(next)
 	return r.Due(next.ReceivedAt) && !grows
 }
 
-func (r *IdleRule) Record(recorded Batch) {
+func (r *IdleRule) Record(recorded *Batch) {
 	if !r.Started && recorded.Heartbeat {
 		return
 	}
@@ -40,7 +40,7 @@ func (r *IdleRule) Record(recorded Batch) {
 	}
 }
 
-func (r *IdleRule) growth(next Batch) (time.Time, bool) {
+func (r *IdleRule) growth(next *Batch) (time.Time, bool) {
 	candidate, known := next.Candidate()
 	return candidate, known && candidate.After(r.Candidate)
 }

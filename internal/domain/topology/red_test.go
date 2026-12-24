@@ -11,8 +11,6 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/eventtime"
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/kind"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
@@ -26,7 +24,6 @@ import (
 const (
 	redWindow       = 10 * time.Second
 	redFlushAhead   = time.Hour
-	redCallLatency  = 5 * time.Millisecond
 	redSeed         = 6
 	redScenarios    = 300
 	redCallsMax     = 80
@@ -37,39 +34,12 @@ const (
 	redReceiveLag   = 2 * time.Second
 )
 
-var redOperations = [...]string{"GET /cart", "POST /cart", "GET /checkout"}
-
 type finalsSink struct {
 	got []traffic.Final
 }
 
 func (s *finalsSink) Final(final *traffic.Final) {
 	s.got = append(s.got, *final)
-}
-
-func timedHalf(tb testing.TB, spanKind kind.Kind, trace uint64, service string, end time.Time, failed bool) span.Span {
-	tb.Helper()
-	half := telemetrytest.NumberedSpan(tb, spanKind, trace, service)
-	half.Interval = eventtime.FromUnixNanos(uint64(end.Add(-redCallLatency).UnixNano()), uint64(end.UnixNano()))
-	half.Operation = operation.Operation{
-		Protocol: operation.ProtocolHTTP,
-		Name:     redOperations[trace%uint64(len(redOperations))],
-	}
-	half.Failed = failed
-	return half
-}
-
-func timedPair(t *testing.T, trace uint64, caller, callee string, end time.Time, failed bool) []span.Span {
-	t.Helper()
-	return timedPairTB(t, trace, caller, callee, end, failed)
-}
-
-func timedPairTB(tb testing.TB, trace uint64, caller, callee string, end time.Time, failed bool) []span.Span {
-	tb.Helper()
-	return []span.Span{
-		timedHalf(tb, kind.Client, trace, caller, end, false),
-		timedHalf(tb, kind.Server, trace, callee, end, failed),
-	}
 }
 
 func receivedAt(t *testing.T, at time.Time, spans ...span.Span) batch.Batch {
@@ -82,7 +52,7 @@ func receivedAt(t *testing.T, at time.Time, spans ...span.Span) batch.Batch {
 }
 
 func flush(builder *topology.Builder, from time.Time) {
-	builder.Apply(batch.Heartbeat(from.Add(redFlushAhead)))
+	builder.Apply(new(batch.Heartbeat(from.Add(redFlushAhead))))
 }
 
 func redOf(stats red.WindowStats) red.WindowStats {
@@ -126,16 +96,16 @@ func nodeRED(t *testing.T, snapshot *topology.Snapshot, service string) subjectR
 func threeCallsOneFailed(t *testing.T, end time.Time) []span.Span {
 	t.Helper()
 	return slices.Concat(
-		timedPair(t, 1, "frontend", "cart", end, false),
-		timedPair(t, 2, "frontend", "cart", end, true),
-		timedPair(t, 3, "frontend", "cart", end, false),
+		topologytest.TimedPair(t, 1, "frontend", "cart", end, false),
+		topologytest.TimedPair(t, 2, "frontend", "cart", end, true),
+		topologytest.TimedPair(t, 3, "frontend", "cart", end, false),
 	)
 }
 
 func TestSnapshotShowsLiveREDAfterFireAndFinalREDAfterTheWindowCloses(t *testing.T) {
 	builder := newTestBuilder(t, builderLimits())
 	start := telemetrytest.Epoch()
-	builder.Apply(receivedAt(t, start.Add(2*time.Second), threeCallsOneFailed(t, start.Add(time.Second))...))
+	builder.Apply(new(receivedAt(t, start.Add(2*time.Second), threeCallsOneFailed(t, start.Add(time.Second))...)))
 	summary := red.WindowStats{StartUnixNano: start.UnixNano(), Requests: 3, Failed: 1, LatencySamples: 3}
 	live, final := summary, summary
 	live.Kind, final.Kind = red.PaneEarly, red.PaneOnTime
@@ -197,7 +167,7 @@ func TestRevisionMovesWithREDButNotWithTheWatermark(t *testing.T) {
 		{
 			Name: "a new edge moves the revision",
 			Args: func() {
-				builder.Apply(receivedAt(t, start.Add(time.Second), threeCallsOneFailed(t, start.Add(time.Second))...))
+				builder.Apply(new(receivedAt(t, start.Add(time.Second), threeCallsOneFailed(t, start.Add(time.Second))...)))
 			},
 			Want: check{Revision: 1, GeneratedAt: start.Add(time.Second), WatermarkMoved: true},
 		},
@@ -208,7 +178,7 @@ func TestRevisionMovesWithREDButNotWithTheWatermark(t *testing.T) {
 		},
 		{
 			Name: "a heartbeat that closes no window moves only the watermark",
-			Args: func() { builder.Apply(batch.Heartbeat(start.Add(5 * time.Second))) },
+			Args: func() { builder.Apply(new(batch.Heartbeat(start.Add(5 * time.Second)))) },
 			Want: check{Revision: 2, GeneratedAt: start.Add(time.Second), WatermarkMoved: true},
 		},
 		{
@@ -249,7 +219,7 @@ func TestSnapshotCarriesTheWindowSizeAndTheWatermark(t *testing.T) {
 		t.Errorf("before any batch (-want +got):\n%s", diff)
 	}
 	start := telemetrytest.Epoch()
-	builder.Apply(receivedAt(t, start.Add(time.Minute), timedPair(t, 1, "frontend", "cart", start.Add(time.Minute), false)...))
+	builder.Apply(new(receivedAt(t, start.Add(time.Minute), topologytest.TimedPair(t, 1, "frontend", "cart", start.Add(time.Minute), false)...)))
 	want := diagnostics{
 		WindowSize:     redWindow,
 		Watermark:      start.Add(time.Minute - builderLimits().Windows.Delay),
@@ -277,7 +247,7 @@ func TestStructureChangesOnlyWithANewNodeOrEdge(t *testing.T) {
 		{
 			Name: "a new edge and its nodes",
 			Args: func() {
-				builder.Apply(receivedAt(t, start, timedPair(t, 1, "frontend", "cart", start, false)...))
+				builder.Apply(new(receivedAt(t, start, topologytest.TimedPair(t, 1, "frontend", "cart", start, false)...)))
 			},
 			Want: true,
 		},
@@ -290,7 +260,7 @@ func TestStructureChangesOnlyWithANewNodeOrEdge(t *testing.T) {
 		{
 			Name: "more calls on a known edge and a live summary are not structure",
 			Args: func() {
-				builder.Apply(receivedAt(t, start, timedPair(t, 2, "frontend", "cart", start, true)...))
+				builder.Apply(new(receivedAt(t, start, topologytest.TimedPair(t, 2, "frontend", "cart", start, true)...)))
 				builder.Fire()
 			},
 			Want: false,
@@ -298,7 +268,7 @@ func TestStructureChangesOnlyWithANewNodeOrEdge(t *testing.T) {
 		{
 			Name: "a new caller node alone is structure",
 			Args: func() {
-				builder.Apply(receivedAt(t, start, telemetrytest.Client(t, 3, 1, "checkout", nil)))
+				builder.Apply(new(receivedAt(t, start, telemetrytest.Client(t, 3, 1, "checkout", nil))))
 			},
 			Want: true,
 		},
@@ -306,7 +276,7 @@ func TestStructureChangesOnlyWithANewNodeOrEdge(t *testing.T) {
 			Name: "a new edge between published nodes is structure",
 			Args: func() {
 				builder.Snapshot()
-				builder.Apply(receivedAt(t, start, timedPair(t, 4, "cart", "frontend", start, false)...))
+				builder.Apply(new(receivedAt(t, start, topologytest.TimedPair(t, 4, "cart", "frontend", start, false)...)))
 			},
 			Want: true,
 		},
@@ -326,7 +296,7 @@ func TestFinalSinkSeesSubjectAndOperationFinals(t *testing.T) {
 	sink := &finalsSink{}
 	builder := newTestBuilder(t, builderLimits(), topology.WithFinalSink(sink))
 	start := telemetrytest.Epoch()
-	builder.Apply(receivedAt(t, start.Add(time.Second), threeCallsOneFailed(t, start.Add(time.Second))...))
+	builder.Apply(new(receivedAt(t, start.Add(time.Second), threeCallsOneFailed(t, start.Add(time.Second))...)))
 	flush(builder, start)
 	type final struct {
 		Series traffic.SeriesKey
@@ -383,7 +353,7 @@ func TestFinalSinkSeesSubjectAndOperationFinals(t *testing.T) {
 func TestBuilderWithoutAFinalSinkStillClosesWindows(t *testing.T) {
 	builder := newTestBuilder(t, builderLimits())
 	start := telemetrytest.Epoch()
-	builder.Apply(receivedAt(t, start.Add(time.Second), threeCallsOneFailed(t, start.Add(time.Second))...))
+	builder.Apply(new(receivedAt(t, start.Add(time.Second), threeCallsOneFailed(t, start.Add(time.Second))...)))
 	flush(builder, start)
 	snapshot := builder.Snapshot()
 	if got := snapshot.TrafficStats.Finals; got == 0 {
@@ -434,7 +404,7 @@ func redBatches(t *testing.T, rng *rand.Rand, calls []redCall) []batch.Batch {
 		size := min(len(calls), 1+rng.IntN(redBatchMax))
 		spans := make([]span.Span, 0, 2*size)
 		for _, current := range calls[:size] {
-			spans = append(spans, timedPair(t, current.Trace, current.Caller, current.Callee, current.End, current.Failed)...)
+			spans = append(spans, topologytest.TimedPair(t, current.Trace, current.Caller, current.Callee, current.End, current.Failed)...)
 			latest = later(latest, current.End)
 		}
 		latest = latest.Add(time.Duration(rng.Int64N(int64(redReceiveLag))))
@@ -478,7 +448,7 @@ func oracleRED(calls []redCall) map[redKey]redCounts {
 	for i := range calls {
 		current := &calls[i]
 		caller, callee := telemetrytest.Service(current.Caller), telemetrytest.Service(current.Callee)
-		name := redOperations[current.Trace%uint64(len(redOperations))]
+		name := topologytest.OperationOf(current.Trace)
 		edge := traffic.SeriesKey{Kind: traffic.SeriesSubject, Subject: traffic.SubjectEdge, Caller: caller, Callee: callee}
 		served := traffic.SeriesKey{Kind: traffic.SeriesSubject, Subject: traffic.SubjectNode, Callee: callee}
 		add(edge, current)
@@ -508,7 +478,7 @@ func TestFinalREDMatchesTheOracle(t *testing.T) {
 		builder := newTestBuilder(t, builderLimits(), topology.WithFinalSink(sink))
 		calls := redScenario(rng)
 		for _, received := range redBatches(t, rng, calls) {
-			builder.Apply(received)
+			builder.Apply(&received)
 			if rng.IntN(2) == 0 {
 				builder.Fire()
 			}
@@ -554,10 +524,10 @@ func checkFlushedAccounting(t *testing.T, scenario int, snapshot *topology.Snaps
 func TestSnapshotMatchesSummariesByHandleNotByPosition(t *testing.T) {
 	builder := newTestBuilder(t, builderLimits())
 	start := telemetrytest.Epoch()
-	builder.Apply(receivedAt(t, start.Add(time.Second), slices.Concat(
+	builder.Apply(new(receivedAt(t, start.Add(time.Second), slices.Concat(
 		threeCallsOneFailed(t, start.Add(time.Second)),
-		timedPair(t, 4, "cart", "checkout", start.Add(time.Second), false),
-	)...))
+		topologytest.TimedPair(t, 4, "cart", "checkout", start.Add(time.Second), false),
+	)...)))
 	builder.Fire()
 	snapshot := builder.Snapshot()
 	type requests struct {
@@ -583,7 +553,7 @@ func TestFinalsAreAFunctionOfTheJournal(t *testing.T) {
 			sink := &finalsSink{}
 			builder := newTestBuilder(t, builderLimits(), topology.WithFinalSink(sink))
 			for index, received := range journal {
-				builder.Apply(received)
+				builder.Apply(&received)
 				if fires(index) {
 					builder.Fire()
 				}

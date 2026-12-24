@@ -125,9 +125,9 @@ func TestTheRuleAnswersWhenAHeartbeatIsDue(t *testing.T) {
 			for i, s := range tt.steps(t) {
 				switch {
 				case s.record != nil:
-					rule.Record(*s.record)
+					rule.Record(new(*s.record))
 				case s.before != nil:
-					if got := rule.DueBefore(*s.before); got != s.wantDue {
+					if got := rule.DueBefore(new(*s.before)); got != s.wantDue {
 						t.Errorf("step %d: DueBefore(batch at %v) = %t, want %t", i, s.before.ReceivedAt, got, s.wantDue)
 					}
 				default:

@@ -130,7 +130,7 @@ func replayInto(t *testing.T, limits *topology.Limits, lines []ptrace.Traces, af
 			t.Fatalf("Execute: %v", err)
 		}
 		for _, received := range journal.Take() {
-			builder.Apply(received)
+			builder.Apply(&received)
 			afterApply(builder)
 		}
 	}

@@ -24,7 +24,7 @@ func (p Position) Next() Position {
 }
 
 type Delivery interface {
-	Batch() batch.Batch
+	Batch() *batch.Batch
 	Bytes() int64
 	Position() Position
 	Release()

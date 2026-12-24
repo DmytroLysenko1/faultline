@@ -8,6 +8,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 )
 
 const (
@@ -31,7 +32,7 @@ func steadyBatches(tb testing.TB, count int) []batch.Batch {
 		for pair := range steadyPairs {
 			trace++
 			caller, callee := steadyNames[pair%steadyServices], steadyNames[(pair+1)%steadyServices]
-			spans = append(spans, timedPairTB(tb, trace, caller, callee, at, pair%redFailOneIn == 0)...)
+			spans = append(spans, topologytest.TimedPair(tb, trace, caller, callee, at, pair%redFailOneIn == 0)...)
 		}
 		received, err := batch.New(spans, at)
 		if err != nil {
@@ -50,7 +51,7 @@ func steadyBuilder(tb testing.TB) (*topology.Builder, []batch.Batch) {
 	}
 	batches := steadyBatches(tb, steadyWarmBatches+steadyRuns+1)
 	for _, received := range batches[:steadyWarmBatches] {
-		builder.Apply(received)
+		builder.Apply(&received)
 		builder.Fire()
 	}
 	return builder, batches[steadyWarmBatches:]
@@ -60,7 +61,7 @@ func TestApplyAndFireDoNotAllocateOnceWarm(t *testing.T) {
 	builder, batches := steadyBuilder(t)
 	next := 0
 	allocations := testing.AllocsPerRun(steadyRuns, func() {
-		builder.Apply(batches[next])
+		builder.Apply(&batches[next])
 		builder.Fire()
 		next++
 	})
@@ -80,7 +81,7 @@ func BenchmarkBuilderApplyPerSpan(b *testing.B) {
 			next = 0
 			b.StartTimer()
 		}
-		builder.Apply(batches[next])
+		builder.Apply(&batches[next])
 		spans += len(batches[next].Spans)
 		next++
 	}

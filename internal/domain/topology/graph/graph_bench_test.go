@@ -30,7 +30,6 @@ func BenchmarkHeapPerGraphEdge(b *testing.B) {
 		}
 	})
 	change := graph.Change{
-		ReceivedAt: telemetrytest.Epoch(),
 		Services: lo.Map(names, func(name string, _ int) resource.ServiceRef {
 			return telemetrytest.Service(name)
 		}),

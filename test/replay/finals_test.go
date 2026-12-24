@@ -104,7 +104,7 @@ func replayFinals(t *testing.T, limits *topology.Limits, afterApply func(*topolo
 	t.Helper()
 	collector := &finalsCollector{t: t}
 	builder, last := replayInto(t, limits, otlptest.DemoLines(t), afterApply, topology.WithFinalSink(collector))
-	builder.Apply(batch.Heartbeat(last.Add(flushAhead)))
+	builder.Apply(new(batch.Heartbeat(last.Add(flushAhead))))
 	return collector, builder.Snapshot()
 }
 

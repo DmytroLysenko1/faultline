@@ -21,7 +21,7 @@ type event struct {
 	failed    bool
 }
 
-func (t *Traffic) Begin(received batch.Batch) {
+func (t *Traffic) Begin(received *batch.Batch) {
 	candidate := markOf(received.Candidate())
 	current := t.watermark.Advance(received.ReceivedAt, candidate)
 	anchor := t.watermark.Anchor(candidate, received.ReceivedAt)

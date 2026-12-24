@@ -606,7 +606,7 @@ func TestTheProcessorReportsEveryRuleThatFailsInLoadAndBuildAtOnce(t *testing.T)
 		"SKETCH_MAX_ENTRIES: 3000000 must be a power of two",
 		`SELF_TRACING_ENDPOINT: "127.0.0.1:4317" must differ from OTLP_GRPC_ADDR`,
 		"IDLE_ADVANCE_AFTER: 500ms must not be below EARLY_FIRE_PERIOD (1s)",
-		"API_RESPONSE_BUDGET: 134217728 must not be below the worst response at the graph limits (257762560)",
+		"API_RESPONSE_BUDGET: 134217728 must not be below the worst response at the graph limits (258002560)",
 	}
 	if err == nil {
 		t.Fatal("the processor accepted seven broken rules")

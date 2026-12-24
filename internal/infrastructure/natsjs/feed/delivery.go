@@ -18,8 +18,8 @@ type delivery struct {
 	released atomic.Bool
 }
 
-func (d *delivery) Batch() batch.Batch {
-	return d.batch
+func (d *delivery) Batch() *batch.Batch {
+	return &d.batch
 }
 
 func (d *delivery) Bytes() int64 {

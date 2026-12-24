@@ -19,12 +19,12 @@ import (
 )
 
 func node(name string, unanswered, unansweredFailed uint64) topology.NodeView {
-	return topology.NodeView{Node: graph.Node{
+	return topology.NodeView{
 		ID:                    graph.ServiceNodeID(telemetrytest.Service(name)),
 		Service:               telemetrytest.Service(name),
 		UnansweredCalls:       unanswered,
 		UnansweredFailedCalls: unansweredFailed,
-	}}
+	}
 }
 
 func wireNode(name string, unanswered, unansweredFailed uint64) *faultlinev1.Node {
@@ -40,12 +40,12 @@ func wireNode(name string, unanswered, unansweredFailed uint64) *faultlinev1.Nod
 }
 
 func edge(caller, callee string, calls, failed uint64) topology.EdgeView {
-	return topology.EdgeView{Edge: graph.Edge{
+	return topology.EdgeView{
 		Source:      graph.ServiceNodeID(telemetrytest.Service(caller)),
 		Target:      graph.ServiceNodeID(telemetrytest.Service(callee)),
 		Calls:       calls,
 		FailedCalls: failed,
-	}}
+	}
 }
 
 func TestGraph(t *testing.T) {

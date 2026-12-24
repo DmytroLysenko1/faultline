@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/matcher"
@@ -48,6 +49,7 @@ func NewBuilder(limits *Limits, startedAt time.Time, options ...Option) (*Builde
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidLimits, err)
 	}
+	pairing.Lost = services.Lose
 	built := &Builder{
 		limits:  *limits,
 		Matcher: pairing,
@@ -101,11 +103,13 @@ func (l *Limits) trafficLimits() *traffic.Limits {
 	}
 }
 
-func (b *Builder) Apply(received batch.Batch) {
+func (b *Builder) Apply(received *batch.Batch) {
 	defer b.releaseChange()
-	b.resetChange(received.ReceivedAt)
+	b.Graph.Begin(received.StampedAt, received.Heartbeat)
+	b.Matcher.Begin(received.StampedAt, received.WrittenAt)
+	b.resetChange(received.StampedAt)
 	for i := range received.Spans {
-		b.observe(i, &received.Spans[i])
+		b.observe(i, &received.Spans[i], received.StampedAt)
 	}
 	applied := b.Graph.Apply(&b.change)
 	b.Traffic.Begin(received)
@@ -125,21 +129,18 @@ func (b *Builder) releaseChange() {
 	b.change.Unanswered = nil
 }
 
-func (b *Builder) resetChange(receivedAt time.Time) {
-	b.change.ReceivedAt = receivedAt
-	b.change.Unanswered = b.Matcher.Expire(receivedAt)
+func (b *Builder) resetChange(stampedAt time.Time) {
+	b.change.Unanswered = b.Matcher.Expire(stampedAt)
 	b.change.Services = b.change.Services[:0]
 	b.change.Calls = b.change.Calls[:0]
 	b.change.Served = b.change.Served[:0]
 	b.served = b.served[:0]
 }
 
-func (b *Builder) observe(index int, observed *span.Span) {
+func (b *Builder) observe(index int, observed *span.Span, stampedAt time.Time) {
 	_, side := role.Of(observed)
-	if side.Participates() {
-		b.change.Services = append(b.change.Services, observed.Service)
-	}
-	matched, outcome := b.Matcher.Match(observed, b.change.ReceivedAt)
+	b.notice(observed.Service, side)
+	matched, outcome := b.Matcher.Match(observed, stampedAt)
 	if outcome == matcher.OutcomeMatched {
 		b.change.Calls = append(b.change.Calls, matched)
 	}
@@ -147,6 +148,14 @@ func (b *Builder) observe(index int, observed *span.Span) {
 		b.change.Served = append(b.change.Served, observed.Service)
 		b.served = append(b.served, index)
 	}
+}
+
+func (b *Builder) notice(service resource.ServiceRef, side role.Role) {
+	if side.Participates() {
+		b.change.Services = append(b.change.Services, service)
+		return
+	}
+	b.Graph.Hear(service)
 }
 
 func (b *Builder) Fire() {

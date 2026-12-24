@@ -59,8 +59,8 @@ func (d *Delivery) Position() processing.Position {
 	return d.position
 }
 
-func (d *Delivery) Batch() batch.Batch {
-	return d.batch
+func (d *Delivery) Batch() *batch.Batch {
+	return &d.batch
 }
 
 func (d *Delivery) Bytes() int64 {
@@ -135,7 +135,7 @@ func PrefilledBuilder(tb testing.TB) *topology.Builder {
 			spans = append(spans, pair(tb, trace, serviceName(source), serviceName(target))...)
 		}
 	}
-	builder.Apply(mustBatch(tb, spans))
+	builder.Apply(new(mustBatch(tb, spans)))
 	if edges := len(builder.Snapshot().Edges); edges != prefilledEdges {
 		tb.Fatalf("prefilled graph has %d edges, want %d", edges, prefilledEdges)
 	}

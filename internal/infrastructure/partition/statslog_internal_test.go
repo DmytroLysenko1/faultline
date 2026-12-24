@@ -52,31 +52,21 @@ func statsSnapshot(watermarkKnown bool) *topology.Snapshot {
 		Revision: statsRevision,
 		Nodes: []topology.NodeView{
 			{
-				Node: graph.Node{
-					Served: 70,
-				},
+				Served: 70,
 			},
 			{
-				Node: graph.Node{
-					Served: 71,
-				},
+				Served: 71,
 			},
 		},
 		Edges: []topology.EdgeView{
 			{
-				Edge: graph.Edge{
-					Calls: 80,
-				},
+				Calls: 80,
 			},
 			{
-				Edge: graph.Edge{
-					Calls: 81,
-				},
+				Calls: 81,
 			},
 			{
-				Edge: graph.Edge{
-					Calls: 82,
-				},
+				Calls: 82,
 			},
 		},
 		WindowSize:     statsWindow,
@@ -341,16 +331,16 @@ func secretTraffic(t *testing.T) *topology.Snapshot {
 	end := telemetrytest.Epoch().Add(time.Second)
 	onTime := processingtest.TimedPairs(t, 1, balancedPairs, end)
 	nameOperations(onTime.Spans)
-	builder.Apply(onTime)
+	builder.Apply(&onTime)
 	closed := end.Add(flushAhead)
-	builder.Apply(batch.Heartbeat(closed))
+	builder.Apply(new(batch.Heartbeat(closed)))
 	late := processingtest.TimedPairs(t, balancedPairs+1, latePairs, end)
 	nameOperations(late.Spans)
 	arrived, err := batch.New(late.Spans, closed)
 	if err != nil {
 		t.Fatalf("batch.New: %v", err)
 	}
-	builder.Apply(arrived)
+	builder.Apply(&arrived)
 	return builder.Snapshot()
 }
 
