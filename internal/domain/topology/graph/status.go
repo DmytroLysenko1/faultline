@@ -28,8 +28,7 @@ func (e *Edge) StatusAt(now clock.Moment, caller, callee *Evidence) Status {
 }
 
 func provenSilent(now clock.Moment, caller, callee *Evidence) bool {
-	lastDoubt := max(now.Pauses.ResumedAt, caller.CallUnknownAt, callee.CallerUnknownAt)
 	return caller.present(now.Reading) &&
 		callee.present(now.Reading) &&
-		!now.Reading.Within(lastDoubt, clock.ActiveFor)
+		now.Settled(max(caller.CallUnknownAt, callee.CallerUnknownAt))
 }

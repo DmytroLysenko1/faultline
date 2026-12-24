@@ -19,7 +19,7 @@ type Evidence struct {
 
 func (e *Evidence) heard(observed *clock.Observed) {
 	now := observed.Reading()
-	if !now.Within(e.HeardAt, clock.LongestStep) {
+	if !e.present(now) {
 		e.CallUnknownAt, e.CallerUnknownAt = now, now
 	}
 	e.HeardAt, e.LastDataAtUnix = now, observed.LastDataAt.Unix()

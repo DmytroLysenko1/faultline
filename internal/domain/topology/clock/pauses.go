@@ -41,6 +41,10 @@ func (m Moment) Visible(mark Reading) bool {
 	return m.Reading.Within(mark, VisibleFor) || m.Pauses.holdVisible(m.Reading, mark)
 }
 
+func (m Moment) Settled(doubt Reading) bool {
+	return !m.Reading.Within(max(m.Pauses.ResumedAt, doubt), ActiveFor)
+}
+
 func (p *Pauses) holdActive(now, mark Reading) bool {
 	return p.PreviousAt <= mark && p.hold(now, mark, p.StoppedAt, ActiveFor)
 }

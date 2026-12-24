@@ -191,7 +191,7 @@ func (g *Graph) recordCall(matched *call.Call) (handle.Edge, handle.Node) {
 		return handle.None, handle.None
 	}
 	edge.Record(matched, g.Observed.Reading())
-	return edge.Handle, g.Nodes[matched.Callee].Handle
+	return edge.Handle, edge.Callee
 }
 
 func (g *Graph) addServed(served []resource.ServiceRef) (changed bool) {
