@@ -56,7 +56,6 @@ type Graph struct {
 	Stats     Stats
 	Dirty     bool
 	ChangedAt time.Time
-	Clock     clock.Monotonic
 	Observed  clock.Observed
 	View      View
 	applied   Applied
@@ -89,12 +88,11 @@ func (l Limits) validate() error {
 }
 
 func (g *Graph) Begin(stampedAt time.Time, heartbeat bool) {
-	g.Clock.Advance(stampedAt)
 	if heartbeat {
 		g.Observed.Heartbeat(stampedAt)
 		return
 	}
-	g.Observed.Advance(&g.Clock, stampedAt)
+	g.Observed.Advance(stampedAt)
 }
 
 func (g *Graph) Apply(change *Change) Applied {
@@ -114,7 +112,7 @@ func (g *Graph) add(change *Change) (changed bool) {
 
 func (g *Graph) markChanged() {
 	g.Dirty = true
-	g.ChangedAt = g.Clock.Now()
+	g.ChangedAt = g.Observed.Arrivals.Now()
 }
 
 func (g *Graph) resetApplied() {

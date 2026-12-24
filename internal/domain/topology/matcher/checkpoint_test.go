@@ -47,7 +47,7 @@ func feed(pairing *matcher.Matcher, steps []topologytest.Step) pairingLog {
 func matcherCheckpoint(t *testing.T, pairing *matcher.Matcher) []byte {
 	t.Helper()
 	var out bytes.Buffer
-	w := checkpoint.NewWriter(&out, clock.FirstObservedVersion)
+	w := checkpoint.NewWriter(&out, clock.FirstAgeingVersion)
 	w.Begin(matcherSection)
 	pairing.WriteCheckpoint(w)
 	w.End()

@@ -13,31 +13,20 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 )
 
-type journalClocks struct {
-	Arrivals clock.Monotonic
-	Observed clock.Observed
-}
-
-func (c *journalClocks) data(offsets ...time.Duration) {
+func data(observed *clock.Observed, offsets ...time.Duration) {
 	for _, offset := range offsets {
-		at := telemetrytest.Epoch().Add(offset)
-		c.Arrivals.Advance(at)
-		c.Observed.Advance(&c.Arrivals, at)
+		observed.Advance(telemetrytest.Epoch().Add(offset))
 	}
 }
 
-func (c *journalClocks) heartbeats(offsets ...time.Duration) {
+func heartbeats(observed *clock.Observed, offsets ...time.Duration) {
 	for _, offset := range offsets {
-		at := telemetrytest.Epoch().Add(offset)
-		c.Arrivals.Advance(at)
-		c.Observed.Heartbeat(at)
+		observed.Heartbeat(telemetrytest.Epoch().Add(offset))
 	}
 }
 
-func (c *journalClocks) restored() (clock.Observed, error) {
-	return throughCheckpoint(c.Observed.WriteCheckpoint, func(r *checkpoint.Reader) clock.Observed {
-		return clock.RestoreObserved(r, &c.Arrivals)
-	})
+func restoreObserved(observed *clock.Observed) (clock.Observed, error) {
+	return throughCheckpoint(observed.WriteCheckpoint, clock.RestoreObserved)
 }
 
 func TestObservedAdvance(t *testing.T) {
@@ -121,11 +110,11 @@ func TestObservedAdvance(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var clocks journalClocks
-			clocks.data(tt.offsets...)
+			var observed clock.Observed
+			data(&observed, tt.offsets...)
 			got := moved{
-				Elapsed:    clocks.Observed.Elapsed,
-				LastDataAt: clocks.Observed.LastDataAt.Sub(telemetrytest.Epoch()),
+				Elapsed:    observed.Elapsed,
+				LastDataAt: observed.LastDataAt.Sub(telemetrytest.Epoch()),
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("clock of the data (-want +got):\n%s", diff)
@@ -135,13 +124,16 @@ func TestObservedAdvance(t *testing.T) {
 }
 
 func TestHeartbeatsBeforeTheFirstDataDoNotStartTheClock(t *testing.T) {
-	var clocks journalClocks
-	clocks.heartbeats(0, time.Hour)
-	if clocks.Observed != (clock.Observed{}) {
-		t.Errorf("heartbeats alone moved the clock to %+v", clocks.Observed)
+	var observed clock.Observed
+	heartbeats(&observed, 0, time.Hour)
+	onlyArrivals := clock.Observed{
+		Arrivals: observed.Arrivals,
 	}
-	clocks.data(time.Hour)
-	if got := clocks.Observed; got.Elapsed != 0 || got.Pauses != (clock.Pauses{}) {
+	if observed != onlyArrivals {
+		t.Errorf("heartbeats alone moved the clock to %+v", observed)
+	}
+	data(&observed, time.Hour)
+	if got := observed; got.Elapsed != 0 || got.Pauses != (clock.Pauses{}) {
 		t.Errorf("the first data after an hour of heartbeats: %+v, want no time and no pause", got)
 	}
 }
@@ -222,9 +214,9 @@ func TestAPauseLongerThanTheStepMarksTheResume(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var clocks journalClocks
-			clocks.data(tt.offsets...)
-			if got := clocks.Observed.Pauses.ResumedAt; got != tt.want {
+			var observed clock.Observed
+			data(&observed, tt.offsets...)
+			if got := observed.Pauses.ResumedAt; got != tt.want {
 				t.Errorf("resumed at %d, want %d", got, tt.want)
 			}
 		})
@@ -232,43 +224,49 @@ func TestAPauseLongerThanTheStepMarksTheResume(t *testing.T) {
 }
 
 func TestAClockSetBackDuringHeartbeatsMarksTheResumeAfterARestore(t *testing.T) {
-	var clocks journalClocks
-	clocks.data(0, 30*time.Second, 60*time.Second, 90*time.Second, 120*time.Second)
-	clocks.heartbeats(10*time.Second, 45*time.Second)
-	restored, err := clocks.restored()
+	var observed clock.Observed
+	data(&observed, 0, 30*time.Second, 60*time.Second, 90*time.Second, 120*time.Second)
+	heartbeats(&observed, 10*time.Second, 45*time.Second)
+	restored, err := restoreObserved(&observed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	clocks.Observed = restored
-	clocks.data(50 * time.Second)
-	if got := clocks.Observed.Pauses.ResumedAt; got != 125 {
+	observed = restored
+	data(&observed, 50*time.Second)
+	if got := observed.Pauses.ResumedAt; got != 125 {
 		t.Errorf("resumed at %d, want 125", got)
 	}
 }
 
 func TestAGapThatOnlyHeartbeatsShowMarksTheResume(t *testing.T) {
-	var clocks journalClocks
-	clocks.data(0, 30*time.Second)
-	clocks.heartbeats(10 * time.Minute)
-	clocks.data(40 * time.Second)
-	if got := clocks.Observed.Pauses.ResumedAt; got != 65 {
+	var observed clock.Observed
+	data(&observed, 0, 30*time.Second)
+	heartbeats(&observed, 10*time.Minute)
+	data(&observed, 40*time.Second)
+	if got := observed.Pauses.ResumedAt; got != 65 {
 		t.Errorf("resumed at %d, want 65", got)
 	}
 }
 
 func TestAHeartbeatAheadDoesNotHideTheNextGap(t *testing.T) {
-	var clocks journalClocks
-	clocks.data(0)
-	clocks.heartbeats(30 * time.Second)
-	clocks.data(10*time.Second, 55*time.Second)
-	if got := clocks.Observed.Pauses.ResumedAt; got != 55 {
+	var observed clock.Observed
+	data(&observed, 0)
+	heartbeats(&observed, 30*time.Second)
+	data(&observed, 10*time.Second, 55*time.Second)
+	if got := observed.Pauses.ResumedAt; got != 55 {
 		t.Errorf("resumed at %d, want 55", got)
 	}
 }
 
 func TestObservedCheckpointRefusesValuesOutOfRange(t *testing.T) {
+	arrivals := clock.Monotonic{
+		Started: true,
+		Epoch:   telemetrytest.Epoch(),
+		Elapsed: time.Minute,
+	}
 	atEpoch := func(edit func(observed *clock.Observed)) clock.Observed {
 		observed := clock.Observed{
+			Arrivals:   arrivals,
 			LastDataAt: telemetrytest.Epoch(),
 			LowestAt:   telemetrytest.Epoch(),
 			Elapsed:    40 * time.Second,
@@ -307,7 +305,8 @@ func TestObservedCheckpointRefusesValuesOutOfRange(t *testing.T) {
 		},
 		"time without data": {
 			observed: clock.Observed{
-				Elapsed: time.Second,
+				Arrivals: arrivals,
+				Elapsed:  time.Second,
 			},
 			wantErr: checkpoint.ErrCorrupt,
 		},
@@ -331,6 +330,7 @@ func TestObservedCheckpointRefusesValuesOutOfRange(t *testing.T) {
 		},
 		"lowest stamp without data": {
 			observed: clock.Observed{
+				Arrivals: arrivals,
 				LowestAt: telemetrytest.Epoch(),
 			},
 			wantErr: checkpoint.ErrCorrupt,
@@ -368,13 +368,7 @@ func TestObservedCheckpointRefusesValuesOutOfRange(t *testing.T) {
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			clocks := journalClocks{
-				Arrivals: clock.Monotonic{
-					Elapsed: time.Minute,
-				},
-				Observed: tt.observed,
-			}
-			if _, err := clocks.restored(); !errors.Is(err, tt.wantErr) {
+			if _, err := restoreObserved(&tt.observed); !errors.Is(err, tt.wantErr) {
 				t.Errorf("err = %v, want %v", err, tt.wantErr)
 			}
 		})

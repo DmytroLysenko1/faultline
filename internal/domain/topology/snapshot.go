@@ -78,7 +78,7 @@ func (b *Builder) advance(view *graph.View, graphChanged, summariesChanged bool)
 		edges:       len(view.Edges),
 	}
 	if summariesChanged {
-		b.published.generatedAt = later(view.GeneratedAt, b.Graph.Clock.Now())
+		b.published.generatedAt = later(view.GeneratedAt, b.Graph.Observed.Arrivals.Now())
 	}
 }
 

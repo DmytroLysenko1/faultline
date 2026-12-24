@@ -83,7 +83,7 @@ func applyChanges(g *graph.Graph, rng *rand.Rand, from time.Time, count int) (gr
 func graphCheckpoint(t *testing.T, g *graph.Graph) []byte {
 	t.Helper()
 	var out bytes.Buffer
-	w := checkpoint.NewWriter(&out, clock.FirstObservedVersion)
+	w := checkpoint.NewWriter(&out, clock.FirstAgeingVersion)
 	w.Begin(graphSection)
 	g.WriteCheckpoint(w)
 	w.End()

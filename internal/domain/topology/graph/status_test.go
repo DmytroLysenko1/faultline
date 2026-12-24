@@ -349,14 +349,12 @@ func every(period, length clock.Reading) []clock.Reading {
 }
 
 func pausedAt(resumes []clock.Reading, silence clock.Reading) clock.Moment {
-	const longestStep clock.Reading = 35
-	var arrivals clock.Monotonic
+	const longestStep = clock.Reading(clock.LongestStep / time.Second)
 	var observed clock.Observed
 	at := telemetrytest.Epoch()
 	receive := func(gap time.Duration) {
 		at = at.Add(gap)
-		arrivals.Advance(at)
-		observed.Advance(&arrivals, at)
+		observed.Advance(at)
 	}
 	receiveUntil := func(reading clock.Reading) {
 		for observed.Reading() < reading {

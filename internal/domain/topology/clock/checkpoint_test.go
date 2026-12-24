@@ -16,7 +16,7 @@ import (
 const clockSection = checkpoint.Tag(1)
 
 func throughCheckpoint[T any](write func(w *checkpoint.Writer), read func(r *checkpoint.Reader) T) (T, error) {
-	return throughVersion(clock.FirstObservedVersion, write, read)
+	return throughVersion(clock.FirstAgeingVersion, write, read)
 }
 
 func throughVersion[T any](
@@ -118,16 +118,16 @@ func TestAVersion1CheckpointHasNoObservationClockAndNoReadings(t *testing.T) {
 		Mark     clock.Reading
 		Next     uint64
 	}
-	arrivals := clock.Monotonic{
-		Started: true,
-		Elapsed: time.Hour,
-	}
+	epoch := telemetrytest.Epoch()
 
 	got, err := throughVersion(1, func(w *checkpoint.Writer) {
+		w.Bool(true)
+		w.Time(epoch)
+		w.Duration(time.Hour)
 		w.Uint(7)
 	}, func(r *checkpoint.Reader) read {
 		return read{
-			Observed: clock.RestoreObserved(r, &arrivals),
+			Observed: clock.RestoreObserved(r),
 			Mark:     clock.ReadReading(r, 9),
 			Next:     r.Uint(),
 		}
@@ -137,6 +137,13 @@ func TestAVersion1CheckpointHasNoObservationClockAndNoReadings(t *testing.T) {
 		t.Fatalf("read: %v", err)
 	}
 	want := read{
+		Observed: clock.Observed{
+			Arrivals: clock.Monotonic{
+				Started: true,
+				Epoch:   epoch,
+				Elapsed: time.Hour,
+			},
+		},
 		Next: 7,
 	}
 	if diff := cmp.Diff(want, got); diff != "" {

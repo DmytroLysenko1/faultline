@@ -57,7 +57,7 @@ func (s *Stats) read(r *checkpoint.Reader) {
 
 func (m *Matcher) readClock(r *checkpoint.Reader) {
 	m.Clock = clock.Restore(r)
-	if r.Version() >= clock.FirstObservedVersion {
+	if clock.HasAgeing(r) {
 		m.WrittenAt = r.Time()
 	}
 }

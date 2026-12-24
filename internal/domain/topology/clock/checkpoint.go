@@ -2,7 +2,11 @@ package clock
 
 import "github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 
-const FirstObservedVersion uint32 = 2
+const FirstAgeingVersion uint32 = 2
+
+func HasAgeing(r *checkpoint.Reader) bool {
+	return r.Version() >= FirstAgeingVersion
+}
 
 func (c *Monotonic) WriteCheckpoint(w *checkpoint.Writer) {
 	w.Bool(c.Started)
@@ -17,7 +21,7 @@ func Restore(r *checkpoint.Reader) Monotonic {
 		Epoch:   r.Time(),
 		Elapsed: r.Duration(),
 	}
-	if r.Version() >= FirstObservedVersion {
+	if HasAgeing(r) {
 		restored.BehindFrom = r.Time()
 	}
 	if !restored.valid() {

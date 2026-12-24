@@ -13,6 +13,7 @@ const (
 )
 
 type Observed struct {
+	Arrivals   Monotonic
 	LastDataAt time.Time
 	LowestAt   time.Time
 	SeenAt     time.Duration
@@ -21,16 +22,16 @@ type Observed struct {
 }
 
 func (c *Observed) Heartbeat(stampedAt time.Time) {
-	c.lower(stampedAt)
+	c.arrive(stampedAt)
 }
 
-func (c *Observed) Advance(arrivals *Monotonic, stampedAt time.Time) {
-	c.lower(stampedAt)
-	gap, broken := c.gapBefore(arrivals), c.brokenBy(arrivals, stampedAt)
-	if broken || arrivals.Now().After(c.LastDataAt) {
+func (c *Observed) Advance(stampedAt time.Time) {
+	c.arrive(stampedAt)
+	gap, broken := c.gap(), c.brokenBy(stampedAt)
+	if broken || c.Arrivals.Now().After(c.LastDataAt) {
 		c.LowestAt = stampedAt
 	}
-	c.LastDataAt, c.SeenAt = arrivals.Now(), arrivals.Elapsed
+	c.LastDataAt, c.SeenAt = c.Arrivals.Now(), c.Arrivals.Elapsed
 	stoppedAt := c.Reading()
 	c.Elapsed += min(gap, LongestStep)
 	if broken {
@@ -38,21 +39,22 @@ func (c *Observed) Advance(arrivals *Monotonic, stampedAt time.Time) {
 	}
 }
 
-func (c *Observed) lower(stampedAt time.Time) {
+func (c *Observed) arrive(stampedAt time.Time) {
+	c.Arrivals.Advance(stampedAt)
 	if stampedAt.Before(c.LowestAt) {
 		c.LowestAt = stampedAt
 	}
 }
 
-func (c *Observed) gapBefore(arrivals *Monotonic) time.Duration {
+func (c *Observed) gap() time.Duration {
 	if c.LastDataAt.IsZero() {
 		return 0
 	}
-	return arrivals.Elapsed - c.SeenAt
+	return c.Arrivals.Elapsed - c.SeenAt
 }
 
-func (c *Observed) brokenBy(arrivals *Monotonic, stampedAt time.Time) bool {
-	return arrivals.Elapsed-c.SeenAt > LongestStep ||
+func (c *Observed) brokenBy(stampedAt time.Time) bool {
+	return c.gap() > LongestStep ||
 		stampedAt.Sub(c.LowestAt) > LongestStep ||
 		c.LastDataAt.Sub(c.LowestAt) > LongestStep
 }
@@ -69,6 +71,7 @@ func (c *Observed) Reading() Reading {
 }
 
 func (c *Observed) WriteCheckpoint(w *checkpoint.Writer) {
+	c.Arrivals.WriteCheckpoint(w)
 	w.Time(c.LastDataAt)
 	w.Time(c.LowestAt)
 	w.Duration(c.SeenAt)
@@ -76,29 +79,35 @@ func (c *Observed) WriteCheckpoint(w *checkpoint.Writer) {
 	c.Pauses.writeCheckpoint(w)
 }
 
-func RestoreObserved(r *checkpoint.Reader, arrivals *Monotonic) Observed {
-	if r.Version() < FirstObservedVersion {
-		return Observed{}
+func RestoreObserved(r *checkpoint.Reader) Observed {
+	arrivals := Restore(r)
+	if !HasAgeing(r) {
+		return Observed{
+			Arrivals: arrivals,
+		}
 	}
 	restored := Observed{
+		Arrivals:   arrivals,
 		LastDataAt: r.Time(),
 		LowestAt:   r.Time(),
 		SeenAt:     r.Duration(),
 		Elapsed:    r.Duration(),
 	}
-	if !restored.valid(arrivals) {
+	if !restored.valid() {
 		r.Fail("observation clock is out of range")
 	}
 	restored.Pauses = readPauses(r, restored.Reading())
 	return restored
 }
 
-func (c *Observed) valid(arrivals *Monotonic) bool {
+func (c *Observed) valid() bool {
 	if c.LastDataAt.IsZero() {
-		return *c == Observed{}
+		return *c == Observed{
+			Arrivals: c.Arrivals,
+		}
 	}
 	return within(c.Elapsed, longestElapsed) &&
-		within(c.SeenAt, arrivals.Elapsed) &&
+		within(c.SeenAt, c.Arrivals.Elapsed) &&
 		!c.LowestAt.IsZero() &&
 		!c.LowestAt.After(c.LastDataAt)
 }

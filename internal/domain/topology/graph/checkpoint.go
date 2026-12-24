@@ -27,7 +27,6 @@ func (s *Stats) write(w *checkpoint.Writer) {
 func (g *Graph) writeProgress(w *checkpoint.Writer) {
 	w.Bool(g.Dirty)
 	w.Time(g.ChangedAt)
-	g.Clock.WriteCheckpoint(w)
 	g.Observed.WriteCheckpoint(w)
 	w.Uint(g.View.Revision)
 	w.Time(g.View.GeneratedAt)
@@ -80,8 +79,7 @@ func readStats(r *checkpoint.Reader) Stats {
 func (g *Graph) readProgress(r *checkpoint.Reader) {
 	g.Dirty = r.Bool()
 	g.ChangedAt = r.Time()
-	g.Clock = clock.Restore(r)
-	g.Observed = clock.RestoreObserved(r, &g.Clock)
+	g.Observed = clock.RestoreObserved(r)
 	g.View.Revision = r.Uint()
 	g.View.GeneratedAt = r.Time()
 }
@@ -174,7 +172,7 @@ func readEvidence(r *checkpoint.Reader, latest clock.Reading) Evidence {
 		CallerUnknownAt: clock.ReadReading(r, latest),
 		EvictedAt:       clock.ReadReading(r, latest),
 	}
-	if r.Version() >= clock.FirstObservedVersion {
+	if clock.HasAgeing(r) {
 		read.LastDataAtUnix = readUnix(r)
 	}
 	return read
