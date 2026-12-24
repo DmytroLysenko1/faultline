@@ -171,7 +171,8 @@ func (w *world) spoolImageAndSettle(
 	})
 	stats := w.store.Stats()
 	if !done(&stats) {
-		t.Fatalf("the cycle of %d ended otherwise: %s", position, droppedText(stats))
+		t.Fatalf("the cycle of %d ended otherwise: committed through %d, %s", position, stats.CommittedThrough,
+			droppedText(stats))
 	}
 	return stats
 }

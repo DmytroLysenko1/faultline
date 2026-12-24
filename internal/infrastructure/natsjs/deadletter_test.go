@@ -24,7 +24,7 @@ func deadLetterShape(replicas int, duplicates time.Duration) streamShape {
 		Subjects: []string{deadLetterSubject}, Retention: jetstream.LimitsPolicy, Discard: jetstream.DiscardNew,
 		Storage: jetstream.FileStorage, Replicas: replicas, MaxAge: 7 * 24 * time.Hour,
 		MaxMsgSize: record.MaxRecordBytes + natsjs.HeaderBudget, MaxBytes: 1 << 30, Duplicates: duplicates,
-		Compression: jetstream.NoCompression, Version: "1",
+		Compression: jetstream.NoCompression, Version: "1", AllowDirect: false,
 	}
 }
 

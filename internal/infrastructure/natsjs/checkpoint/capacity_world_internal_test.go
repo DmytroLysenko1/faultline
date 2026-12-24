@@ -254,7 +254,7 @@ func isFirstChunk(f *natsjstest.Frame) bool {
 	return isChunk(f) && strings.HasSuffix(msgIDOf(f.Payload), firstChunkID)
 }
 
-func TestTheRetryBoundEndsAChunkWithoutAnAnswerInsideTheWindow(t *testing.T) {
+func TestAChunkWithoutAnAnswerIsSentAgainAndFailsAsATimeout(t *testing.T) {
 	options := testOptions()
 	options.WorstImage = boundWorst
 	options.UploadRate = boundRate
