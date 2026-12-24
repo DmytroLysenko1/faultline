@@ -3,10 +3,14 @@ package apiunit
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"testing"
 
 	"connectrpc.com/connect"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
@@ -45,24 +49,54 @@ func (oneServiceGraph) Execute(context.Context) (*topology.Snapshot, error) {
 	}, nil
 }
 
-func TestTheGraphRoutesServeWithinTheLayersResponseBudget(t *testing.T) {
+type recordedTracer struct {
+	Provider *sdktrace.TracerProvider
+}
+
+func (r recordedTracer) TracerProvider() trace.TracerProvider {
+	return r.Provider
+}
+
+type refusedGraph struct {
+	Code  string
+	Spans int
+}
+
+func TestTheGraphIsServedWithTheBudgetAndTheTracerOfTheLayer(t *testing.T) {
 	logger := logtest.Logger(&logtest.Buffer{})
-	options := connectapi.DefaultOptions(logger)
-	options.ResponseBudget = tooSmallResponseBudget
-	routes := graphRoutes(&Graph{
-		Service: graphservice.NewHandler(oneServiceGraph{}, logger),
-	})
-	handler, err := routes(&options)
-	if err != nil {
-		t.Fatalf("graphRoutes: %v", err)
+	spans := tracetest.NewSpanRecorder()
+	config := &Config{
+		ResponseBudget: tooSmallResponseBudget,
+		Tracer: recordedTracer{
+			Provider: sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans)),
+		},
+		Logger: logger,
 	}
-	server := porttest.UnstartedServer(t, handler)
+	built, err := config.newServer(oneServiceRoutes(logger))
+	if err != nil {
+		t.Fatalf("newServer: %v", err)
+	}
+	server := porttest.UnstartedServer(t, built.Handler)
 	server.Start()
 	client := faultlinev1connect.NewGraphServiceClient(server.Client(), server.URL)
 	_, err = client.GetGraph(t.Context(), connect.NewRequest(&faultlinev1.GetGraphRequest{}))
-	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
-		t.Errorf("GetGraph with a %d-byte budget = %v, want failed_precondition", tooSmallResponseBudget, err)
+	got := refusedGraph{
+		Code:  connect.CodeOf(err).String(),
+		Spans: len(spans.Ended()),
 	}
+	want := refusedGraph{
+		Code:  "failed_precondition",
+		Spans: 1,
+	}
+	difftest.Assert(t, "GetGraph under a one-byte budget", want, got)
+}
+
+func oneServiceRoutes(logger *slog.Logger) Routes {
+	return WithProbes(func() bool {
+		return true
+	}, graphRoutes(&Graph{
+		Service: graphservice.NewHandler(oneServiceGraph{}, logger),
+	}))
 }
 
 type graphAnswer struct {
@@ -129,15 +163,15 @@ func servicesOf(t *testing.T, client *http.Client, address string) int {
 	return len(response.Msg.GetGraph().GetNodes())
 }
 
-func TestGraphRoutesWithoutAResponseBudgetFail(t *testing.T) {
+func TestAGraphServerWithoutAResponseBudgetIsRefused(t *testing.T) {
 	logger := logtest.Logger(&logtest.Buffer{})
-	options := connectapi.DefaultOptions(logger)
-	options.ResponseBudget = noResponseBudget
-	routes := graphRoutes(&Graph{
-		Service: graphservice.NewHandler(oneServiceGraph{}, logger),
-	})
-	if _, err := routes(&options); !errors.Is(err, graphservice.ErrInvalidBudget) {
-		t.Errorf("graphRoutes with a %d-byte budget = %v, want %v", noResponseBudget, err, graphservice.ErrInvalidBudget)
+	config := &Config{
+		ResponseBudget: noResponseBudget,
+		Tracer:         apiunittest.NoopTracer{},
+		Logger:         logger,
+	}
+	if _, err := config.newServer(oneServiceRoutes(logger)); !errors.Is(err, graphservice.ErrInvalidBudget) {
+		t.Errorf("newServer with a %d-byte budget = %v, want %v", noResponseBudget, err, graphservice.ErrInvalidBudget)
 	}
 }
 
