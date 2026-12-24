@@ -587,7 +587,7 @@ func TestAnUnreadGoodbyeDoesNotHoldTheHardStop(t *testing.T) {
 				finished.Store(state == http.StateClosed)
 			}
 			serving := []*running{start(received.ServeGRPC), start(received.ServeHTTP)}
-			client := tls.Client(port.connect(), trusting)
+			client := tls.Client(port.Connect(), trusting)
 			server = <-port.accepted
 			if err := client.HandshakeContext(t.Context()); err != nil {
 				t.Fatalf("handshake: %v", err)

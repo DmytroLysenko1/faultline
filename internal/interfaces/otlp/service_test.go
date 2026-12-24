@@ -287,7 +287,7 @@ func serveHTTPPort(t *testing.T, setup portSetup, secure bool) httpPort {
 
 func dialHTTP(t *testing.T, listener *pipeListener, trusting *tls.Config) httpClient {
 	t.Helper()
-	conn := listener.connect()
+	conn := listener.Connect()
 	if trusting != nil {
 		conn = tls.Client(conn, trusting)
 	}

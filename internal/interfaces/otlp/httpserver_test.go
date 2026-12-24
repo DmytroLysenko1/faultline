@@ -90,42 +90,13 @@ const (
 )
 
 type pipeListener struct {
-	conns  chan net.Conn
-	closed chan struct{}
-	once   sync.Once
+	*porttest.PipeListener
 }
 
 func newPipeListener() *pipeListener {
 	return &pipeListener{
-		conns:  make(chan net.Conn),
-		closed: make(chan struct{}),
+		PipeListener: porttest.NewPipeListener(),
 	}
-}
-
-func (l *pipeListener) Accept() (net.Conn, error) {
-	select {
-	case conn := <-l.conns:
-		return conn, nil
-	case <-l.closed:
-		return nil, net.ErrClosed
-	}
-}
-
-func (l *pipeListener) Close() error {
-	l.once.Do(func() {
-		close(l.closed)
-	})
-	return nil
-}
-
-func (l *pipeListener) Addr() net.Addr {
-	return otlptest.LoopbackAddr()
-}
-
-func (l *pipeListener) connect() net.Conn {
-	client, server := net.Pipe()
-	l.conns <- server
-	return client
 }
 
 func (l *pipeListener) dial(t *testing.T) *rawClient {
@@ -135,7 +106,7 @@ func (l *pipeListener) dial(t *testing.T) *rawClient {
 
 func (l *pipeListener) dialWith(t *testing.T, secure *tls.Config) *rawClient {
 	t.Helper()
-	client := l.connect()
+	client := l.Connect()
 	if secure == nil {
 		return newRawClient(t, client)
 	}
@@ -1393,7 +1364,7 @@ func floodWithPlaintext(t *testing.T, port httpPort, connections int) plaintextF
 	t.Helper()
 	var answered int
 	for range connections {
-		client := newRawClient(t, port.inner.connect())
+		client := newRawClient(t, port.inner.Connect())
 		client.sendBytes([]byte(plainRequest))
 		if _, err := io.ReadFull(client.conn, make([]byte, len(plainHTTPRefusal))); err == nil {
 			answered++
@@ -1500,7 +1471,7 @@ func failedHandshakeCases() []failedHandshakeCase {
 
 func failHandshake(t *testing.T, port httpPort, stream []byte) failedHandshakeOutcome {
 	t.Helper()
-	client := newRawClient(t, port.inner.connect())
+	client := newRawClient(t, port.inner.Connect())
 	started := time.Now()
 	var taken int
 	client.writers.Go(func() {
@@ -2096,7 +2067,7 @@ func publishingBriefly(context.Context, ingest.AcceptCommand) (ingest.AcceptResu
 
 func (p httpPort) dialSealed(t *testing.T, secure bool) *rawClient {
 	t.Helper()
-	conn := p.inner.connect()
+	conn := p.inner.Connect()
 	if !secure {
 		return newRawClient(t, conn)
 	}
@@ -2308,7 +2279,7 @@ func TestTheLargestExportPassesOverTLSTwice(t *testing.T) {
 			t.Run(framing+" "+traffic.name, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					port := serveHTTPPort(t, portFor(1, acceptingAll), true)
-					records := dialRecords(t, port.inner.connect(), port.trusting)
+					records := dialRecords(t, port.inner.Connect(), port.trusting)
 					client := newRawClient(t, records)
 					client.writers.Go(func() {
 						for range 2 {
@@ -2404,7 +2375,7 @@ func TestAnUnreadKeyUpdateAnswerDoesNotHoldTheStop(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			port := serveHTTPPort(t, portFor(1, acceptingAll), true)
 			reached := firstTime(port.fixture.server, test.state)
-			records := dialRecords(t, port.inner.connect(), port.trusting)
+			records := dialRecords(t, port.inner.Connect(), port.trusting)
 			client := newRawClient(t, records)
 			client.sendBytes(test.sent(t))
 			client.writers.Wait()
@@ -2431,7 +2402,7 @@ func TestAnUnreadKeyUpdateAnswerDoesNotHoldTheStop(t *testing.T) {
 func TestAnUnreadKeyUpdateAnswerHoldsASlotOnlyUntilTheWriteLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		port := serveHTTPPort(t, portFor(1, acceptingAll), true)
-		records := dialRecords(t, port.inner.connect(), port.trusting)
+		records := dialRecords(t, port.inner.Connect(), port.trusting)
 		client := newRawClient(t, records)
 		client.sendBytes(stalledExport(t))
 		client.writers.Wait()
@@ -2449,7 +2420,7 @@ func TestAnUnreadKeyUpdateAnswerHoldsASlotOnlyUntilTheWriteLimit(t *testing.T) {
 func TestAnUnreadKeyUpdateAnswerHoldsAFullPortOnlyForTheActiveWindow(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		port := serveHTTPPort(t, portFor(1, acceptingAll), true)
-		records := dialRecords(t, port.inner.connect(), port.trusting)
+		records := dialRecords(t, port.inner.Connect(), port.trusting)
 		client := newRawClient(t, records)
 		client.sendBytes(wholeExport(t))
 		client.writers.Wait()
@@ -2506,7 +2477,7 @@ type closedAnswer struct {
 func readToTheClose(t *testing.T, port httpPort, stream string) closedAnswer {
 	t.Helper()
 	tapped := &tappedConn{
-		Conn: port.inner.connect(),
+		Conn: port.inner.Connect(),
 	}
 	client := newRawClient(t, tls.Client(tapped, port.trusting))
 	client.sendBytes([]byte(stream))
@@ -2542,7 +2513,7 @@ func TestAnAnswerEndedByTheCloseSaysGoodbyeOverTLS(t *testing.T) {
 
 func leaveUnfinished(t *testing.T, port httpPort, stream unfinishedStream) {
 	t.Helper()
-	conn := port.inner.connect()
+	conn := port.inner.Connect()
 	records := dialRecords(t, conn, port.trusting)
 	client := newRawClient(t, conn)
 	client.writers.Go(func() {
@@ -2596,7 +2567,7 @@ func TestAnUnfinishedClientHelloStaysWithinTheConnectionsBudget(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				port := serveHTTPPort(t, portFor(connections, acceptingAll), true)
 				got := fillTwice(t, port, connections, func() {
-					newRawClient(t, port.inner.connect()).sendBytes(unfinishedClientHello(fillingMessageBytes))
+					newRawClient(t, port.inner.Connect()).sendBytes(unfinishedClientHello(fillingMessageBytes))
 					synctest.Wait()
 				})
 				if diff := cmp.Diff(connectionsLeft(1, 0)(connections), got); diff != "" {

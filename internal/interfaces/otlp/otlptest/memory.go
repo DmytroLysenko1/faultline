@@ -2,7 +2,6 @@ package otlptest
 
 import (
 	"net"
-	"net/netip"
 
 	"google.golang.org/grpc/test/bufconn"
 
@@ -20,9 +19,5 @@ func ListenInMemory(bufferBytes int) *MemoryListener {
 }
 
 func (*MemoryListener) Addr() net.Addr {
-	return LoopbackAddr()
-}
-
-func LoopbackAddr() net.Addr {
-	return net.TCPAddrFromAddrPort(netip.MustParseAddrPort(porttest.Loopback))
+	return porttest.LoopbackAddr()
 }
