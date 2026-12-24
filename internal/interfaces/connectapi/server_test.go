@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -25,6 +26,7 @@ const (
 	partOfTheBody     = 40_000
 	windowlessStreams = 100
 	largeHeaderBytes  = 4000
+	headerTableBytes  = 4096
 	changedTimeout    = 5 * time.Second
 	changedSend       = 7 * time.Second
 )
@@ -47,28 +49,66 @@ type serverSettings struct {
 }
 
 func TestNewServerSetsDeadlinesAndProtocols(t *testing.T) {
-	server := connectapi.NewServer(http.NotFoundHandler(), defaultOptions())
-	got := serverSettings{
-		ReadHeader:      server.ReadHeaderTimeout.String(),
-		Read:            server.ReadTimeout.String(),
-		Write:           server.WriteTimeout.String(),
-		Idle:            server.IdleTimeout.String(),
-		WriteByte:       writeByteTimeout(server).String(),
-		HTTP1:           server.Protocols.HTTP1(),
-		UnencryptedHTTP: server.Protocols.UnencryptedHTTP2(),
-		TLSHTTP2:        server.Protocols.HTTP2(),
+	changed := defaultOptions()
+	changed.Timeout = changedTimeout
+	changed.SendTimeout = changedSend
+	tests := []struct {
+		name string
+		args *connectapi.Options
+		want serverSettings
+	}{
+		{
+			name: "default options",
+			args: defaultOptions(),
+			want: serverSettings{
+				ReadHeader:      "5s",
+				Read:            "30s",
+				Write:           "1m0s",
+				Idle:            "2m0s",
+				WriteByte:       "30s",
+				HTTP1:           true,
+				UnencryptedHTTP: true,
+			},
+		},
+		{
+			name: "changed timeouts move the response bounds only",
+			args: changed,
+			want: serverSettings{
+				ReadHeader:      "5s",
+				Read:            "30s",
+				Write:           "12s",
+				Idle:            "2m0s",
+				WriteByte:       "7s",
+				HTTP1:           true,
+				UnencryptedHTTP: true,
+			},
+		},
 	}
-	want := serverSettings{
-		ReadHeader:      "5s",
-		Read:            "30s",
-		Write:           "1m0s",
-		Idle:            "2m0s",
-		WriteByte:       "30s",
-		HTTP1:           true,
-		UnencryptedHTTP: true,
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := connectapi.NewServer(http.NotFoundHandler(), tt.args)
+			got := serverSettings{
+				ReadHeader:      server.ReadHeaderTimeout.String(),
+				Read:            server.ReadTimeout.String(),
+				Write:           server.WriteTimeout.String(),
+				Idle:            server.IdleTimeout.String(),
+				WriteByte:       writeByteTimeout(server).String(),
+				HTTP1:           server.Protocols.HTTP1(),
+				UnencryptedHTTP: server.Protocols.UnencryptedHTTP2(),
+				TLSHTTP2:        server.Protocols.HTTP2(),
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("server (-want +got):\n%s", diff)
+			}
+		})
 	}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("server (-want +got):\n%s", diff)
+}
+
+func TestALateBodyLeavesTheRequestItsTimeByDefault(t *testing.T) {
+	options := defaultOptions()
+	server := connectapi.NewServer(http.NotFoundHandler(), options)
+	if latest := server.ReadTimeout + options.Timeout; latest > server.WriteTimeout {
+		t.Errorf("a request may end after %v, its response is cut after %v", latest, server.WriteTimeout)
 	}
 }
 
@@ -206,30 +246,35 @@ func TestStreamsWithAClosedWindowEndAtTheDeadline(t *testing.T) {
 	tests := []struct {
 		name string
 		args args
+		want int
 	}{
 		{
 			name: "a path nobody serves",
 			args: args{
 				path: "/nope",
 			},
+			want: http.StatusNotFound,
 		},
 		{
 			name: "health",
 			args: args{
 				path: connectapi.HealthPath,
 			},
+			want: http.StatusOK,
 		},
 		{
 			name: "readiness",
 			args: args{
 				path: connectapi.ReadyPath,
 			},
+			want: http.StatusServiceUnavailable,
 		},
 		{
 			name: "a request without a slot",
 			args: args{
 				path: faultlinev1connect.GraphServiceGetGraphProcedure,
 			},
+			want: http.StatusTooManyRequests,
 		},
 		{
 			name: "a header HTTP2 forbids",
@@ -242,6 +287,7 @@ func TestStreamsWithAClosedWindowEndAtTheDeadline(t *testing.T) {
 					},
 				},
 			},
+			want: http.StatusBadRequest,
 		},
 		{
 			name: "headers over the size limit",
@@ -254,6 +300,7 @@ func TestStreamsWithAClosedWindowEndAtTheDeadline(t *testing.T) {
 					},
 				}, http.DefaultMaxHeaderBytes/largeHeaderBytes+1),
 			},
+			want: http.StatusRequestHeaderFieldsTooLarge,
 		},
 	}
 	for _, tt := range tests {
@@ -266,6 +313,17 @@ func TestStreamsWithAClosedWindowEndAtTheDeadline(t *testing.T) {
 				}, options).windowlessClient(t)
 				client.open(t, windowlessStreams, tt.args.path, tt.args.headers)
 				client.checkServedAfter(t, windowlessStreams, connectapi.RequestTimeout+connectapi.SendTimeout)
+				synctest.Wait()
+				got := map[string]int{}
+				for range len(client.Answers) {
+					got[<-client.Answers]++
+				}
+				want := map[string]int{
+					strconv.Itoa(tt.want): windowlessStreams,
+				}
+				if diff := cmp.Diff(want, got); diff != "" {
+					t.Errorf("answers by status (-want +got):\n%s", diff)
+				}
 			})
 		})
 	}
@@ -273,8 +331,9 @@ func TestStreamsWithAClosedWindowEndAtTheDeadline(t *testing.T) {
 
 type windowlessClient struct {
 	pipeServer
-	Conn   net.Conn
-	Framer *http2.Framer
+	Answers <-chan string
+	Conn    net.Conn
+	Framer  *http2.Framer
 }
 
 func (s pipeServer) windowlessClient(t *testing.T) *windowlessClient {
@@ -289,9 +348,11 @@ func (s pipeServer) windowlessClient(t *testing.T) *windowlessClient {
 		}
 	})
 	framer := http2.NewFramer(conn, conn)
-	resets := make(chan struct{}, windowlessStreams)
+	framer.ReadMetaHeaders = hpack.NewDecoder(headerTableBytes, nil)
+	answers := make(chan string, windowlessStreams)
+	resets := make(chan time.Time, windowlessStreams)
 	s.Served = resets
-	go signalResets(framer, resets)
+	go readAnswers(framer, answers, resets)
 	if _, err := io.WriteString(conn, http2.ClientPreface); err != nil {
 		t.Fatalf("write the preface: %v", err)
 	}
@@ -303,19 +364,23 @@ func (s pipeServer) windowlessClient(t *testing.T) *windowlessClient {
 	}
 	return &windowlessClient{
 		pipeServer: s,
+		Answers:    answers,
 		Conn:       conn,
 		Framer:     framer,
 	}
 }
 
-func signalResets(framer *http2.Framer, resets chan<- struct{}) {
+func readAnswers(framer *http2.Framer, answers chan<- string, resets chan<- time.Time) {
 	for {
 		frame, err := framer.ReadFrame()
 		if err != nil {
 			return
 		}
-		if _, reset := frame.(*http2.RSTStreamFrame); reset {
-			resets <- struct{}{}
+		switch frame := frame.(type) {
+		case *http2.MetaHeadersFrame:
+			answers <- frame.PseudoValue("status")
+		case *http2.RSTStreamFrame:
+			resets <- time.Now()
 		}
 	}
 }
