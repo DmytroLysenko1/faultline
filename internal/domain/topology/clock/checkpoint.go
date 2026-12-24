@@ -38,7 +38,7 @@ func Restore(r *checkpoint.Reader) Monotonic {
 		restored.BehindFrom = r.Time()
 	}
 	if !restored.valid() {
-		r.Fail("clock is not monotonic")
+		r.Fail("clock is out of range")
 	}
 	return restored
 }

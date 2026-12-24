@@ -105,8 +105,12 @@ func TestAClockCheckpointIsAcceptedWhileItCanRunOn(t *testing.T) {
 			wantErr: checkpoint.ErrCorrupt,
 		},
 		{
-			name:    "at the end of its range",
-			stored:  startedAt(start1970, math.MaxInt64),
+			name:   "10 years before the end of its range",
+			stored: startedAt(start1970, math.MaxInt64-10*year),
+		},
+		{
+			name:    "1 ns less than 10 years before the end of its range",
+			stored:  startedAt(start1970, math.MaxInt64-10*year+1),
 			wantErr: checkpoint.ErrCorrupt,
 		},
 		{

@@ -275,6 +275,13 @@ func TestObservedCheckpointRefusesValuesOutOfRange(t *testing.T) {
 		edit(&observed)
 		return observed
 	}
+	aged := func(elapsed time.Duration) clock.Observed {
+		return atEpoch(func(observed *clock.Observed) {
+			observed.Arrivals.Epoch = time.Unix(0, 0).UTC()
+			observed.Arrivals.Elapsed, observed.SeenAt, observed.Elapsed = elapsed, elapsed, elapsed
+		})
+	}
+	const tenYears = 10 * 365 * 24 * time.Hour
 	paused := func(pauses clock.Pauses) clock.Observed {
 		return atEpoch(func(observed *clock.Observed) {
 			observed.Pauses = pauses
@@ -298,13 +305,12 @@ func TestObservedCheckpointRefusesValuesOutOfRange(t *testing.T) {
 			}),
 			wantErr: checkpoint.ErrCorrupt,
 		},
-		"no room left to age": {
-			observed: atEpoch(func(observed *clock.Observed) {
-				observed.Arrivals.Epoch = time.Unix(0, 0).UTC()
-				observed.Arrivals.Elapsed = math.MaxUint32 * time.Second
-				observed.SeenAt, observed.Elapsed = observed.Arrivals.Elapsed, observed.Arrivals.Elapsed
-			}),
-			wantErr: checkpoint.ErrCorrupt,
+		"10 years left to age": {
+			observed: aged(math.MaxUint32*time.Second - tenYears),
+		},
+		"1 ns less than 10 years left to age": {
+			observed: aged(math.MaxUint32*time.Second - tenYears + 1),
+			wantErr:  checkpoint.ErrCorrupt,
 		},
 		"aged longer than the arrivals show": {
 			observed: atEpoch(func(observed *clock.Observed) {
