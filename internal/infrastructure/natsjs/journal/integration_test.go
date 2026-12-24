@@ -66,13 +66,11 @@ func startJournal(tb testing.TB, topology natsjs.Topology) *liveJournal {
 	if err := conn.EnsureTopology(tb.Context(), topology); err != nil {
 		tb.Fatalf("EnsureTopology: %v", err)
 	}
-	for partition := range uint16(topology.Partitions) {
-		natsjstest.AwaitStreamServesOn(tb, conn.Publish.NATS, topology.Stream(partition), topology.Subject(partition))
-	}
 	publisher, err := conn.Publisher(topology)
 	if err != nil {
 		tb.Fatalf("Publisher: %v", err)
 	}
+	natsjstest.AwaitStreamServes(tb, publisher.JetStream, publisher.Subjects...)
 	live.journal = natsjournaltest.Open(tb, publisher, optionsOf(topology))
 	return live
 }

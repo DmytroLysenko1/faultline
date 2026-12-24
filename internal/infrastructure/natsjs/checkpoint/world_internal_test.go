@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,8 +23,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 )
-
-var errProbeStored = errors.New("the write probe was stored")
 
 const answerProbe = "probe"
 
@@ -207,28 +204,10 @@ func startWorldWith(t *testing.T, options *Options, window time.Duration) *world
 	if err != nil {
 		t.Fatalf("operator objects: %v", err)
 	}
-	awaitAnswering(t, operator, pointerSubject)
-	awaitAnswering(t, operator, chunkPrefix+answerProbe)
+	natsjstest.AwaitStreamServes(t, operator, pointerSubject, chunkPrefix+answerProbe)
 	w.store = newStore(options, w.lease, &bound)
+	w.store.chunkBytes = uploadChunk
 	return w
-}
-
-func awaitAnswering(t *testing.T, js jetstream.JetStream, subject string) {
-	t.Helper()
-	natsjstest.Eventually(t, "a stream answering a write on "+subject, func(ctx context.Context) error {
-		return refusedProbe(ctx, js, subject)
-	})
-}
-
-func refusedProbe(ctx context.Context, js jetstream.JetStream, subject string) error {
-	_, err := js.Publish(ctx, subject, nil, jetstream.WithExpectLastSequencePerSubject(math.MaxUint64))
-	if err == nil {
-		return errProbeStored
-	}
-	if _, answered := errors.AsType[*jetstream.APIError](err); answered {
-		return nil
-	}
-	return err
 }
 
 func connect(t *testing.T, url string) jetstream.JetStream {
@@ -372,13 +351,6 @@ func isInfoLookup(f *natsjstest.Frame) bool {
 func isChunkRead(f *natsjstest.Frame) bool {
 	return strings.HasPrefix(f.Subject, "$JS.API.STREAM.MSG.GET."+objStreamPrefix) &&
 		bytes.Contains(f.Payload, []byte(`"next_by_subj"`))
-}
-
-func latestErr(_ processing.CheckpointMeta, reader io.ReadCloser, err error) error {
-	if reader == nil {
-		return err
-	}
-	return errors.Join(err, reader.Close())
 }
 
 func closeOnCleanup(t *testing.T, reader io.ReadCloser) {

@@ -17,6 +17,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 )
@@ -337,7 +338,7 @@ func TestALateCASOfAnEarlierHolderMeetsTheStakeOfTheNextOne(t *testing.T) {
 	if value.Epoch != testEpoch+1 || value.Current == nil || value.Current.Position != firstPosition {
 		t.Errorf("pointer %+v, want the next holder's stake of %d", value, firstPosition)
 	}
-	if err := latestErr(next.Latest(t.Context(), testPartition)); err != nil {
+	if err := processingtest.LatestErr(next.Latest(t.Context(), testPartition)); err != nil {
 		t.Errorf("Latest of the next holder: %v", err)
 	}
 	if diff := cmp.Diff([]uint64{firstPosition}, retention.committed()); diff != "" {
@@ -373,7 +374,7 @@ func TestTheServerRefusesAnUpdateAtARevisionTheFenceMovedPast(t *testing.T) {
 	for _, nodes := range clusterSizes {
 		t.Run(strconv.Itoa(nodes)+" nodes", func(t *testing.T) {
 			w := startWorldOn(t, nodes)
-			if err := latestErr(w.store.Latest(t.Context(), testPartition)); !errors.Is(err, processing.ErrNoCheckpoint) {
+			if err := processingtest.LatestErr(w.store.Latest(t.Context(), testPartition)); !errors.Is(err, processing.ErrNoCheckpoint) {
 				t.Fatalf("Latest: %v", err)
 			}
 			if _, err := w.store.Stake(t.Context()); err != nil {
@@ -529,7 +530,6 @@ func (w *world) restarted(t *testing.T) (*Sink, *fakeRetention) {
 	if _, err := w.store.Stake(t.Context()); err != nil {
 		t.Fatalf("Stake: %v", err)
 	}
-	w.store.chunkBytes = uploadChunk
 	retention := &fakeRetention{created: w.streamCreated(t)}
 	sink, err := w.store.Start(t.Context(), retention)
 	if err != nil {

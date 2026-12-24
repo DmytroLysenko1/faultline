@@ -136,18 +136,20 @@ func TestTheCatchUpWatchEndsWithTheStore(t *testing.T) {
 }
 
 func TestAStoreEndedTogetherWithTheStopIsNotAFailure(t *testing.T) {
-	ended := make(chan struct{})
-	close(ended)
-	watch := &catchUpWatch{
-		Store: &endingStore{
-			done: ended,
-			err:  errStoreFailed,
-		},
-		Clock: clock.System{},
-	}
-	for attempt := range endedTogether {
-		if err := watch.Run(t.Context(), ended); err != nil {
-			t.Fatalf("attempt %d: Run = %v, want nil", attempt, err)
+	synctest.Test(t, func(t *testing.T) {
+		ended := make(chan struct{})
+		close(ended)
+		watch := &catchUpWatch{
+			Store: &endingStore{
+				done: ended,
+				err:  errStoreFailed,
+			},
+			Clock: clock.System{},
 		}
-	}
+		for attempt := range endedTogether {
+			if err := watch.Run(t.Context(), ended); err != nil {
+				t.Fatalf("attempt %d: Run = %v, want nil", attempt, err)
+			}
+		}
+	})
 }

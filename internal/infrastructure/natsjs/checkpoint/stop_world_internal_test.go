@@ -267,7 +267,7 @@ func TestAVerifyCutWhilePacedIsAStopNotAFailure(t *testing.T) {
 
 func TestCloseDuringTheStakeCancelsItAndWaitWaitsForIt(t *testing.T) {
 	w := startWorld(t)
-	if err := latestErr(w.store.Latest(t.Context(), testPartition)); !errors.Is(err, processing.ErrNoCheckpoint) {
+	if err := processingtest.LatestErr(w.store.Latest(t.Context(), testPartition)); !errors.Is(err, processing.ErrNoCheckpoint) {
 		t.Fatalf("Latest: %v", err)
 	}
 	held := newGate(t)
@@ -300,7 +300,7 @@ func TestCloseCancelsADiscardThatWaitsBehindALatest(t *testing.T) {
 	held := newGate(t)
 	w.holdFirst(held, isPointerRead)
 	go func() {
-		_ = latestErr(w.store.Latest(context.WithoutCancel(t.Context()), testPartition))
+		_ = processingtest.LatestErr(w.store.Latest(context.WithoutCancel(t.Context()), testPartition))
 	}()
 	held.waitHeld(t)
 	discarded := make(chan error, 1)
@@ -376,9 +376,8 @@ func TestARefusedUploadIsExplainedWhenTheContractFails(t *testing.T) {
 func TestTheStoreKeepsTheSinkContract(t *testing.T) {
 	processingtest.RunCheckpointSinkContract(t, func(t *testing.T) processingtest.SinkHarness {
 		w := startWorld(t)
-		sink, retention := w.startedAfter(t, func() {
-			w.store.chunkBytes = chunkSize
-		})
+		w.store.chunkBytes = chunkSize
+		sink, retention := w.started(t)
 		return processingtest.SinkHarness{
 			Sink:      sink,
 			Partition: testPartition,

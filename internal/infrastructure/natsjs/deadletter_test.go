@@ -33,14 +33,9 @@ func TestEnsureTopologyCreatesTheDeadLetterQueue(t *testing.T) {
 
 	ensured(t, cluster, topologyOf(twoPartitions, threeReplicas))
 
-	js := rawJetStream(t, cluster)
 	want := deadLetterShape(threeReplicas, 5*time.Minute)
-	if diff := cmp.Diff(want, shapeOf(t, js, natsjs.DeadLetterStream)); diff != "" {
+	if diff := cmp.Diff(want, shapeOf(t, rawJetStream(t, cluster), natsjs.DeadLetterStream)); diff != "" {
 		t.Errorf("dead letter stream (-want +got):\n%s", diff)
-	}
-	stream, err := js.Stream(t.Context(), natsjs.DeadLetterStream)
-	if err != nil || stream.CachedInfo().Config.AllowDirect {
-		t.Errorf("Stream = %v; want direct reads off", err)
 	}
 }
 

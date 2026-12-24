@@ -99,9 +99,14 @@ func acquire(t *testing.T, conn *natsjs.Conn, instance string) *lease.Lease {
 
 func acquireReplicated(t *testing.T, conn *natsjs.Conn, instance string, replicas int) *lease.Lease {
 	t.Helper()
-	held, _, err := lease.Acquire(t.Context(), conn, provisionedFast(t, conn, instance, replicas))
+	return acquireWith(t, conn, provisionedFast(t, conn, instance, replicas))
+}
+
+func acquireWith(t *testing.T, conn *natsjs.Conn, options *lease.Options) *lease.Lease {
+	t.Helper()
+	held, _, err := lease.Acquire(t.Context(), conn, options)
 	if err != nil {
-		t.Fatalf("Acquire %s: %v", instance, err)
+		t.Fatalf("Acquire %s: %v", options.Instance, err)
 	}
 	return held
 }
@@ -176,8 +181,9 @@ func TestASecondProcessorGetsThePartitionOnlyAfterTheFirstReleasesIt(t *testing.
 func TestAKilledHolderIsTakenOverOnceItsKeyExpiresAndItsLateReleaseLeavesTheNewKey(t *testing.T) {
 	cluster := natsjstest.Start(t, singleNode)
 	conn := dial(t, cluster)
+	options := provisionedFast(t, conn, first, oneReplica)
 	beforeTheKey := time.Now()
-	killed := acquire(t, conn, first)
+	killed := acquireWith(t, conn, options)
 
 	taken := acquire(t, dial(t, cluster), second)
 	waited := time.Since(beforeTheKey)
@@ -185,7 +191,7 @@ func TestAKilledHolderIsTakenOverOnceItsKeyExpiresAndItsLateReleaseLeavesTheNewK
 	cancel()
 	lateRelease := killed.Run(ctx)
 
-	if waited < fastTTL-expirySlack || taken.Epoch <= killed.Epoch {
+	if waited < fastTTL || taken.Epoch <= killed.Epoch {
 		t.Errorf("taken over after %s with epoch %d over %d, want after the TTL %s with a higher epoch", waited,
 			taken.Epoch, killed.Epoch, fastTTL)
 	}

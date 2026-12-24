@@ -83,9 +83,8 @@ func ensured(t *testing.T, cluster *natsjstest.Cluster, topology natsjs.Topology
 	if err := conn.EnsureTopology(t.Context(), topology); err != nil {
 		t.Fatalf("EnsureTopology: %v", err)
 	}
-	for partition := range uint16(topology.Partitions) {
-		natsjstest.AwaitStreamServesOn(t, conn.Publish.NATS, topology.Stream(partition), topology.Subject(partition))
-	}
+	publisher := publisherOf(t, conn, topology)
+	natsjstest.AwaitStreamServes(t, publisher.JetStream, publisher.Subjects...)
 	return conn
 }
 

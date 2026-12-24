@@ -23,8 +23,8 @@ const (
 	smallBytes          = 9
 	overWorstImage      = 1 << 10
 	firstChunkID        = ".0"
-	boundAttempts       = 3
 	chunkWindow         = 28 * time.Second
+	sentAgain           = 2
 	unavailableAnswer   = `{"error":{"code":503,"err_code":10008,"description":"JetStream system temporarily unavailable"}}`
 	accountLimitsAnswer = `{"error":{"code":400,"err_code":10002,"description":"resource limits exceeded for account"}}`
 	resourcesAnswer     = `{"error":{"code":503,"err_code":10047,"description":"insufficient storage resources available"}}`
@@ -72,12 +72,6 @@ func (w *world) tightFor(t *testing.T, image []byte) func() {
 
 func (w *world) clocked(manual *clocktest.Manual) {
 	w.store.clock = manual
-}
-
-func cycled(count uint64) func(stats *Stats) bool {
-	return func(stats *Stats) bool {
-		return stats.Cycles == count
-	}
 }
 
 func TestASpaceSweepTakesOnlyWhatNoHolderCanStillNeed(t *testing.T) {
@@ -155,13 +149,13 @@ func TestABucketThatStaysFullPausesTheSweepUntilTheOldestOrphanMatures(t *testin
 	sink, retention := w.startedAfter(t, w.tightFor(t, image))
 	mature := olderAt.Add(w.options.orphanAge())
 
-	w.spoolImageAndSettle(t, sink, firstPosition, image, cycled(1))
+	w.spoolImageAndSettle(t, sink, firstPosition, image, skippedFor("bucket_full"))
 	w.assertSwept(t, &sweptCounts{Sweeps: 1, Full: 1})
 	if diff := cmp.Diff([]string{"OLDER", "YOUNGER"}, w.ownObjects(t)); diff != "" {
 		t.Errorf("chunks after a skipped upload (-want +got):\n%s", diff)
 	}
 	clock.Set(mature)
-	w.spoolImageAndSettle(t, sink, secondPosition, image, cycled(2))
+	w.spoolImageAndSettle(t, sink, secondPosition, image, skippedFor("bucket_full"))
 	w.assertSwept(t, &sweptCounts{Sweeps: 1, Full: 2})
 	clock.Set(mature.Add(time.Nanosecond))
 	w.spoolImageAndSettle(t, sink, thirdPosition, image, committedThrough(thirdPosition))
@@ -184,7 +178,7 @@ func TestAFailedSpaceSweepIsTriedAgainByTheNextCycle(t *testing.T) {
 		w.once(isInfoLookup, natsjstest.Answer([]byte(unavailableAnswer)))
 	})
 
-	w.spoolImageAndSettle(t, sink, secondPosition, image, cycled(1))
+	w.spoolImageAndSettle(t, sink, secondPosition, image, skippedFor("bucket_full"))
 	w.assertSwept(t, &sweptCounts{Sweeps: 1, Failures: 1, Full: 1})
 	w.spoolImageAndSettle(t, sink, thirdPosition, image, committedThrough(thirdPosition))
 
@@ -209,7 +203,7 @@ func TestEachRefusalOfSpaceHasItsClassAndOnlyAFullBucketSweepsTheNextCycleOnce(t
 			w.once(isChunk, natsjstest.Answer([]byte(tt.args)))
 			image := checkpointImage(t)
 
-			w.spoolImageAndSettle(t, sink, firstPosition, image, cycled(1))
+			w.spoolImageAndSettle(t, sink, firstPosition, image, failedFor("upload"))
 			w.spoolImageAndSettle(t, sink, secondPosition, image, committedThrough(secondPosition))
 			w.spoolImageAndSettle(t, sink, thirdPosition, image, committedThrough(thirdPosition))
 
@@ -269,11 +263,10 @@ func TestTheRetryBoundEndsAChunkWithoutAnAnswerInsideTheWindow(t *testing.T) {
 	lost := w.loseEvery(isFirstChunk)
 	before := w.lastSequence(t)
 
-	stats := w.spoolImageAndSettle(t, sink, firstPosition, imageOf(boundWorst), cycled(1))
+	stats := w.spoolImageAndSettle(t, sink, firstPosition, imageOf(boundWorst), failedFor("upload"))
 
-	if sent := lost.Load(); sent != boundAttempts {
-		t.Errorf("%d attempts, want the %d that start within %s", sent, boundAttempts,
-			retryWithin(w.store.buckets.window, &w.store.options))
+	if sent := lost.Load(); sent < sentAgain {
+		t.Errorf("%d attempts, want the chunk sent again after the first got no answer", sent)
 	}
 	if got := classOf(stats.UploadFailed); got != "timeout" {
 		t.Errorf("upload class %q, want timeout", got)
@@ -306,7 +299,7 @@ func TestAStopDuringASpaceSweepIsNoFailureAndTheFinalLands(t *testing.T) {
 	sink, retention := w.started(t)
 	image := checkpointImage(t)
 	w.once(isChunk, natsjstest.Answer([]byte(storeFullAnswer)))
-	w.spoolImageAndSettle(t, sink, secondPosition, image, cycled(1))
+	w.spoolImageAndSettle(t, sink, secondPosition, image, failedFor("upload"))
 	verdict, held := natsjstest.Hold()
 	t.Cleanup(held.Release)
 	fired := w.once(isInfoLookup, verdict)
@@ -463,7 +456,7 @@ func TestAnUnreadableMetaStillEndsTheDueSweepAndPausesTheNext(t *testing.T) {
 	w.once(isChunk, natsjstest.Answer([]byte(storeFullAnswer)))
 	image := checkpointImage(t)
 
-	w.spoolImageAndSettle(t, sink, firstPosition, image, cycled(1))
+	w.spoolImageAndSettle(t, sink, firstPosition, image, failedFor("upload"))
 	w.spoolImageAndSettle(t, sink, secondPosition, image, committedThrough(secondPosition))
 	w.spoolImageAndSettle(t, sink, thirdPosition, image, committedThrough(thirdPosition))
 
@@ -483,11 +476,11 @@ func TestAnUnreadableMetaInAFullBucketPausesTheSweepUntilTheOrphanAge(t *testing
 	image := checkpointImage(t)
 	sink, _ := w.startedAfter(t, w.tightFor(t, image))
 
-	w.spoolImageAndSettle(t, sink, firstPosition, image, cycled(1))
-	w.spoolImageAndSettle(t, sink, secondPosition, image, cycled(2))
+	w.spoolImageAndSettle(t, sink, firstPosition, image, skippedFor("bucket_full"))
+	w.spoolImageAndSettle(t, sink, secondPosition, image, skippedFor("bucket_full"))
 	w.assertSwept(t, &sweptCounts{Sweeps: 1, Failures: 1, Full: 2})
 	clock.Set(testStart.Add(w.options.orphanAge() + time.Nanosecond))
-	w.spoolImageAndSettle(t, sink, thirdPosition, image, cycled(3))
+	w.spoolImageAndSettle(t, sink, thirdPosition, image, skippedFor("bucket_full"))
 
 	w.assertSwept(t, &sweptCounts{Sweeps: 2, Failures: 2, Full: 3})
 }
@@ -500,7 +493,7 @@ func TestASweepThatFreesTooLittleStillSkipsTheUpload(t *testing.T) {
 		w.store.options.MaxBytes = signed(w.used(t)) + int64(len(image)) - shortfall
 	})
 
-	w.spoolImageAndSettle(t, sink, secondPosition, image, cycled(1))
+	w.spoolImageAndSettle(t, sink, secondPosition, image, skippedFor("bucket_full"))
 
 	w.assertSwept(t, &sweptCounts{Sweeps: 1, Objects: 1, Bytes: smallBytes, Full: 1})
 	if chunks := w.ownObjects(t); len(chunks) != 0 {

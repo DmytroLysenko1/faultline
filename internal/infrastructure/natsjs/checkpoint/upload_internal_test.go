@@ -11,9 +11,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
@@ -22,6 +25,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	framed "github.com/DmytroLysenko1/faultline/pkg/checkpoint"
+	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
@@ -40,6 +44,7 @@ const (
 	bucketPurge        = "$JS.API.STREAM.PURGE." + objStreamPrefix + "checkpoints_p0"
 	changedChunk       = 3
 	staleAck           = `{"stream":"OBJ_checkpoints_p0","seq":1}`
+	unboundedPublish   = time.Minute
 	replicatedConflict = `{"error":{"code":400,"err_code":10164,"description":"wrong last sequence"}}`
 )
 
@@ -461,29 +466,6 @@ type waitingCounts struct {
 	Pending uint64
 	Unknown uint64
 	Fences  uint64
-}
-
-func (w *world) spoolAndSettle(t *testing.T, sink *Sink, position uint64, done func(stats *Stats) bool) Stats {
-	t.Helper()
-	return w.spoolImageAndSettle(t, sink, position, checkpointImage(t), done)
-}
-
-func (w *world) spoolImageAndSettle(
-	t *testing.T,
-	sink *Sink,
-	position uint64,
-	image []byte,
-	done func(stats *Stats) bool,
-) Stats {
-	t.Helper()
-	cycles := w.store.Stats().Cycles
-	if err := spoolCheckpoint(t, sink, position, image); err != nil {
-		t.Fatalf("spool %d: %v", position, err)
-	}
-	w.settled(t, func(stats *Stats) bool {
-		return stats.Cycles > cycles && done(stats)
-	})
-	return w.store.Stats()
 }
 
 func TestARefusedFeedCommitIsCountedAndTheNextCheckpointCommits(t *testing.T) {
@@ -1012,5 +994,93 @@ func TestACheckpointWhileTheLeaseIsSuspendedIsBusy(t *testing.T) {
 	}
 	if left := spooled(t, w.options.SpoolDir); len(left) != 0 {
 		t.Errorf("spools written: %v", left)
+	}
+}
+
+type silentStream struct {
+	jetstream.JetStream
+	sent int
+}
+
+func (s *silentStream) PublishMsg(ctx context.Context, _ *nats.Msg, _ ...jetstream.PublishOpt) (*jetstream.PubAck, error) {
+	s.sent++
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+type unansweredPublish struct {
+	Sent int
+	Took time.Duration
+	Err  error
+}
+
+func TestAPublishWithoutAnAnswerEndsExactlyAtTheRetryBound(t *testing.T) {
+	tests := []struct {
+		name   string
+		window time.Duration
+		want   unansweredPublish
+	}{
+		{
+			name:   "the bound cuts the first attempt",
+			window: 18 * time.Second,
+			want: unansweredPublish{
+				Sent: 1,
+				Took: 3 * time.Second,
+				Err:  context.DeadlineExceeded,
+			},
+		},
+		{
+			name:   "the bound cuts the third attempt",
+			window: chunkWindow,
+			want: unansweredPublish{
+				Sent: 3,
+				Took: 13 * time.Second,
+				Err:  context.DeadlineExceeded,
+			},
+		},
+		{
+			name:   "the worst upload binds and cuts the fourth attempt",
+			window: longWindow,
+			want: unansweredPublish{
+				Sent: 4,
+				Took: 16 * time.Second,
+				Err:  context.DeadlineExceeded,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				silent := &silentStream{}
+				up := &uploader{
+					stopping: make(chan struct{}),
+					store: &Store{
+						clock: wallclock.System{},
+						options: Options{
+							WorstImage: boundWorst,
+							UploadRate: boundRate,
+						},
+						buckets: buckets{
+							data:   silent,
+							window: tt.window,
+						},
+					},
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), unboundedPublish)
+				defer cancel()
+				began := time.Now()
+
+				_, err := up.publish(ctx, nothingLeftToSend, &nats.Msg{})
+
+				got := unansweredPublish{
+					Sent: silent.sent,
+					Took: time.Since(began),
+					Err:  err,
+				}
+				if diff := cmp.Diff(tt.want, got, cmpopts.EquateErrors()); diff != "" {
+					t.Errorf("a publish nobody answers (-want +got):\n%s", diff)
+				}
+			})
+		})
 	}
 }

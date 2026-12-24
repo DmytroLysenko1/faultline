@@ -14,6 +14,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 )
 
@@ -159,12 +160,12 @@ func TestLatestOfAnotherPartitionIsRefusedWithoutAskingNATS(t *testing.T) {
 	w := startWorld(t)
 	requests := w.count(isRequest)
 
-	err := latestErr(w.store.Latest(t.Context(), testPartition+1))
+	err := processingtest.LatestErr(w.store.Latest(t.Context(), testPartition+1))
 
 	if !errors.Is(err, processing.ErrForeignCheckpoint) || requests.Load() != 0 {
 		t.Fatalf("err = %v after %d requests, want %v and none", err, requests.Load(), processing.ErrForeignCheckpoint)
 	}
-	if err := latestErr(w.store.Latest(t.Context(), testPartition)); !errors.Is(err, processing.ErrNoCheckpoint) ||
+	if err := processingtest.LatestErr(w.store.Latest(t.Context(), testPartition)); !errors.Is(err, processing.ErrNoCheckpoint) ||
 		requests.Load() == 0 {
 		t.Fatalf("own Latest: err = %v after %d requests; the request counter sees nothing", err, requests.Load())
 	}
@@ -174,7 +175,7 @@ func TestLatestOfAClosedStoreIsRefused(t *testing.T) {
 	w := startWorld(t)
 	w.store.shut(t.Context())
 
-	err := latestErr(w.store.Latest(t.Context(), testPartition))
+	err := processingtest.LatestErr(w.store.Latest(t.Context(), testPartition))
 
 	if !errors.Is(err, processing.ErrCheckpointRefused) {
 		t.Fatalf("err = %v, want %v", err, processing.ErrCheckpointRefused)
@@ -186,7 +187,7 @@ func TestACanceledRestoreStaysCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	err := latestErr(w.store.Latest(ctx, testPartition))
+	err := processingtest.LatestErr(w.store.Latest(ctx, testPartition))
 
 	if !errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, want only %v", err, context.Canceled)

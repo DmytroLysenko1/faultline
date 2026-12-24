@@ -58,7 +58,7 @@ func explainDrops(t *testing.T, harness *SinkHarness) {
 }
 
 func closedBecomesLatest(t *testing.T, harness *SinkHarness) {
-	if err := latestErr(harness.Latest(t.Context())); !errors.Is(err, processing.ErrNoCheckpoint) {
+	if err := LatestErr(harness.Latest(t.Context())); !errors.Is(err, processing.ErrNoCheckpoint) {
 		t.Fatalf("Latest before any checkpoint = %v, want ErrNoCheckpoint", err)
 	}
 	image := spoolImage(t, harness, harness.Sink.Begin, firstPosition)
@@ -76,7 +76,7 @@ func abortedLeavesNothing(t *testing.T, harness *SinkHarness) {
 		t.Fatalf("Abort = %v", err)
 	}
 	settle(t, harness)
-	if err := latestErr(harness.Latest(t.Context())); !errors.Is(err, processing.ErrNoCheckpoint) {
+	if err := LatestErr(harness.Latest(t.Context())); !errors.Is(err, processing.ErrNoCheckpoint) {
 		t.Fatalf("Latest after an abort = %v, want ErrNoCheckpoint", err)
 	}
 	image := spoolImage(t, harness, harness.Sink.Begin, secondPosition)
@@ -222,7 +222,7 @@ func assertRetained(t *testing.T, harness *SinkHarness, sequence uint64, moved b
 	}
 }
 
-func latestErr(_ processing.CheckpointMeta, reader io.ReadCloser, err error) error {
+func LatestErr(_ processing.CheckpointMeta, reader io.ReadCloser, err error) error {
 	if reader == nil {
 		return err
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
@@ -79,13 +80,12 @@ func (w *world) started(t *testing.T) (*Sink, *fakeRetention) {
 
 func (w *world) startedAfter(t *testing.T, prepare func()) (*Sink, *fakeRetention) {
 	t.Helper()
-	if err := latestErr(w.store.Latest(t.Context(), testPartition)); !errors.Is(err, processing.ErrNoCheckpoint) {
+	if err := processingtest.LatestErr(w.store.Latest(t.Context(), testPartition)); !errors.Is(err, processing.ErrNoCheckpoint) {
 		t.Fatalf("Latest: %v", err)
 	}
 	if _, err := w.store.Stake(t.Context()); err != nil {
 		t.Fatalf("StakeEmpty: %v", err)
 	}
-	w.store.chunkBytes = uploadChunk
 	prepare()
 	retention := &fakeRetention{created: w.streamCreated(t)}
 	sink, err := w.store.Start(t.Context(), retention)
@@ -147,6 +147,39 @@ func (w *world) settled(t *testing.T, done func(stats *Stats) bool) Stats {
 		return done(&stats)
 	})
 	return stats
+}
+
+func (w *world) spoolAndSettle(t *testing.T, sink *Sink, position uint64, done func(stats *Stats) bool) Stats {
+	t.Helper()
+	return w.spoolImageAndSettle(t, sink, position, checkpointImage(t), done)
+}
+
+func (w *world) spoolImageAndSettle(
+	t *testing.T,
+	sink *Sink,
+	position uint64,
+	image []byte,
+	done func(stats *Stats) bool,
+) Stats {
+	t.Helper()
+	cycles := w.store.Stats().Cycles
+	if err := spoolCheckpoint(t, sink, position, image); err != nil {
+		t.Fatalf("spool %d: %v", position, err)
+	}
+	w.settled(t, func(stats *Stats) bool {
+		return stats.Cycles > cycles
+	})
+	stats := w.store.Stats()
+	if !done(&stats) {
+		t.Fatalf("the cycle of %d ended otherwise: %s", position, droppedText(stats))
+	}
+	return stats
+}
+
+func cycled(count uint64) func(stats *Stats) bool {
+	return func(stats *Stats) bool {
+		return stats.Cycles == count
+	}
 }
 
 func committedThrough(position uint64) func(stats *Stats) bool {

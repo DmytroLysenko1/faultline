@@ -187,15 +187,7 @@ type bucketSnapshot struct {
 
 func (b *bed) snapshot(t *testing.T) bucketSnapshot {
 	t.Helper()
-	natsjstest.AwaitStreamLeader(t, b.js, StreamName)
-	stream, err := b.js.Stream(t.Context(), StreamName)
-	if err != nil {
-		t.Fatalf("Stream: %v", err)
-	}
-	info, err := stream.Info(t.Context())
-	if err != nil {
-		t.Fatalf("Info: %v", err)
-	}
+	info := b.stream(t).CachedInfo()
 	grants, err := b.store(t).List(t.Context())
 	if err != nil {
 		t.Fatalf("List: %v", err)
