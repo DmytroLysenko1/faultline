@@ -376,10 +376,10 @@ func TestTheJournalStopWaitsForAnInFlightAppendAndRefusesNewOnes(t *testing.T) {
 		appended <- journals.Opened().Append(t.Context(), []span.Span{telemetrytest.Client(t, 1, 1, "GET /", nil)})
 	}()
 	<-fired
+	began := time.Now()
 	release := time.AfterFunc(fastStop, held.Release)
 	defer release.Stop()
 
-	began := time.Now()
 	err := stopWithin(t, &layers[1])
 	took := time.Since(began)
 
