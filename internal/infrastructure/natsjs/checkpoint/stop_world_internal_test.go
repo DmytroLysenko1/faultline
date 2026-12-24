@@ -376,7 +376,9 @@ func TestARefusedUploadIsExplainedWhenTheContractFails(t *testing.T) {
 func TestTheStoreKeepsTheSinkContract(t *testing.T) {
 	processingtest.RunCheckpointSinkContract(t, func(t *testing.T) processingtest.SinkHarness {
 		w := startWorld(t)
-		sink, retention := w.started(t)
+		sink, retention := w.startedAfter(t, func() {
+			w.store.chunkBytes = chunkSize
+		})
 		return processingtest.SinkHarness{
 			Sink:      sink,
 			Partition: testPartition,
