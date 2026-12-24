@@ -137,7 +137,7 @@ func (c *haltingConn) Read(p []byte) (int, error) {
 
 func (s pipeServer) haltingTransport(t *testing.T, hears int) *http.Transport {
 	t.Helper()
-	transport := s.transport(t, (*http.Protocols).SetUnencryptedHTTP2)
+	transport := s.transport(t, speakHTTP2)
 	transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
 		conn, err := s.Listener.Connect(ctx)
 		if err != nil {
@@ -194,7 +194,7 @@ func TestAnHTTP2ClientThatStopsReadingItsConnectionReleasesTheSlots(t *testing.T
 				for range tt.args.streams {
 					postInBackground(t, transport, largeGraphRequest(t))
 				}
-				server.checkServedAfter(t, tt.args.streams, tt.want)
+				server.Served.checkAfter(t, tt.args.streams, tt.want)
 				server.checkFreeSlot(t)
 			})
 		})
@@ -217,7 +217,7 @@ func TestAChangedSendTimeoutMovesBothLimits(t *testing.T) {
 		{
 			name: "the stream is not read",
 			args: func(t *testing.T, server pipeServer) *http.Transport {
-				return server.transport(t, (*http.Protocols).SetUnencryptedHTTP2)
+				return server.transport(t, speakHTTP2)
 			},
 			want: changedTimeout + changedSend,
 		},
@@ -232,7 +232,7 @@ func TestAChangedSendTimeoutMovesBothLimits(t *testing.T) {
 					Snapshot: snapshotOfNodes(slowClientNodes),
 				}, options)
 				postInBackground(t, tt.args(t, server), largeGraphRequest(t))
-				server.checkServedAfter(t, 1, tt.want)
+				server.Served.checkAfter(t, 1, tt.want)
 			})
 		})
 	}
@@ -312,7 +312,7 @@ func TestStreamsWithAClosedWindowEndAtTheDeadline(t *testing.T) {
 					Snapshot: smallSnapshot(),
 				}, options).windowlessClient(t)
 				client.open(t, windowlessStreams, tt.args.path, tt.args.headers)
-				client.checkServedAfter(t, windowlessStreams, connectapi.RequestTimeout+connectapi.SendTimeout)
+				client.Resets.checkAfter(t, windowlessStreams, connectapi.RequestTimeout+connectapi.SendTimeout)
 				synctest.Wait()
 				got := map[string]int{}
 				for range len(client.Answers) {
@@ -330,8 +330,8 @@ func TestStreamsWithAClosedWindowEndAtTheDeadline(t *testing.T) {
 }
 
 type windowlessClient struct {
-	pipeServer
 	Answers <-chan string
+	Resets  timedEvents
 	Conn    net.Conn
 	Framer  *http2.Framer
 }
@@ -351,7 +351,6 @@ func (s pipeServer) windowlessClient(t *testing.T) *windowlessClient {
 	framer.ReadMetaHeaders = hpack.NewDecoder(headerTableBytes, nil)
 	answers := make(chan string, windowlessStreams)
 	resets := make(chan time.Time, windowlessStreams)
-	s.Served = resets
 	go readAnswers(framer, answers, resets)
 	if _, err := io.WriteString(conn, http2.ClientPreface); err != nil {
 		t.Fatalf("write the preface: %v", err)
@@ -363,10 +362,14 @@ func (s pipeServer) windowlessClient(t *testing.T) *windowlessClient {
 		t.Fatalf("write settings: %v", err)
 	}
 	return &windowlessClient{
-		pipeServer: s,
-		Answers:    answers,
-		Conn:       conn,
-		Framer:     framer,
+		Answers: answers,
+		Resets: timedEvents{
+			Name:    "stream resets",
+			Times:   resets,
+			Started: s.Served.Started,
+		},
+		Conn:   conn,
+		Framer: framer,
 	}
 }
 
