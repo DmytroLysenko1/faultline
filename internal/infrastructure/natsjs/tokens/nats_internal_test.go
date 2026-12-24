@@ -89,6 +89,7 @@ func (b *bed) createWith(t *testing.T, replicas int, change func(c *jetstream.St
 
 func (b *bed) config(t *testing.T) jetstream.StreamConfig {
 	t.Helper()
+	natsjstest.AwaitStreamLeader(t, b.js, StreamName)
 	stream, err := b.js.Stream(t.Context(), StreamName)
 	if err != nil {
 		t.Fatalf("Stream: %v", err)
