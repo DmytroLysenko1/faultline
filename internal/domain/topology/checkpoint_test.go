@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"math"
 	"math/rand/v2"
 	"os"
 	"slices"
@@ -408,9 +409,11 @@ func TestAnotherVersionIsIncompatible(t *testing.T) {
 	}
 }
 
+const version1Image = "testdata/checkpoint-v1.bin"
+
 func upgraded(t *testing.T) *ageing {
 	t.Helper()
-	image, err := os.ReadFile("testdata/checkpoint-v1.bin")
+	image, err := os.ReadFile(version1Image)
 	if err != nil {
 		t.Fatalf("read the version 1 checkpoint: %v", err)
 	}
@@ -760,16 +763,78 @@ func TestSectionsFromAnotherBuilderAreRefused(t *testing.T) {
 	}
 }
 
+func forgedImages(tb testing.TB) [][]byte {
+	tb.Helper()
+	forgeries := []func(builder *topology.Builder){
+		func(builder *topology.Builder) {
+			builder.Graph.Observed.Arrivals.Elapsed = math.MaxInt64
+		},
+		func(builder *topology.Builder) {
+			builder.Graph.Observed.Arrivals.Epoch = time.Unix(math.MinInt32<<8, 0)
+		},
+		func(builder *topology.Builder) {
+			builder.Graph.Observed.Elapsed = math.MaxUint32 * time.Second
+		},
+		func(builder *topology.Builder) {
+			builder.Matcher.Clock.Elapsed = math.MaxInt64
+		},
+		func(builder *topology.Builder) {
+			closed := &builder.Matcher.Tombstones
+			closed.Ring[(closed.Head+closed.Size-1)%len(closed.Ring)].Deadline += 1_000 * time.Hour
+		},
+	}
+	return lo.Map(forgeries, func(forge func(builder *topology.Builder), _ int) []byte {
+		builder, _ := steadyBuilder(tb)
+		forge(builder)
+		return writeTB(tb, builder)
+	})
+}
+
+type clocks struct {
+	Data    time.Duration
+	Pairing time.Duration
+}
+
+func clocksOf(builder *topology.Builder) clocks {
+	return clocks{
+		Data:    builder.Graph.Observed.Elapsed,
+		Pairing: builder.Matcher.Clock.Elapsed,
+	}
+}
+
+func mustRunOn(t *testing.T, builder *topology.Builder) {
+	t.Helper()
+	a := newAgeing(t)
+	a.Builder, a.Now = builder, builder.Graph.Observed.Arrivals.Now()
+	if a.Now.Before(telemetrytest.Epoch()) {
+		a.Now = telemetrytest.Epoch()
+	}
+	before := clocksOf(builder)
+	a.After(time.Hour, a.called)
+	a.During(5*time.Minute, a.called)
+	builder.Fire()
+	a.Restart()
+	after := clocksOf(a.Builder)
+	if after.Data <= before.Data || after.Pairing <= before.Pairing {
+		t.Errorf("a clock of an accepted checkpoint stands over 5 min of data: %+v, then %+v", before, after)
+	}
+}
+
 func FuzzCheckpointDecode(f *testing.F) {
 	steady, _ := steadyBuilder(f)
 	own, other := writeTB(f, steady), writeTB(f, mirroredBuilder(f, steadyWarmBatches))
-	f.Add(own, uint16(0), byte(0))
-	f.Add(other, uint16(0), byte(0))
+	version1, err := os.ReadFile(version1Image)
+	if err != nil {
+		f.Fatalf("read the version 1 checkpoint: %v", err)
+	}
+	seeds := append(forgedImages(f), own, other, version1)
 	_, parts := sections(own)
 	for section := range parts {
-		f.Add(spliced(own, other, section), uint16(0), byte(0))
+		seeds = append(seeds, spliced(own, other, section))
 	}
-	batches := steadyBatches(f, 8)
+	for _, seed := range seeds {
+		f.Add(seed, uint16(0), byte(0))
+	}
 	f.Fuzz(func(t *testing.T, data []byte, at uint16, flip byte) {
 		mutated := slices.Clone(data)
 		if len(mutated) > 0 {
@@ -780,11 +845,7 @@ func FuzzCheckpointDecode(f *testing.F) {
 			if err != nil {
 				continue
 			}
-			for _, received := range batches {
-				builder.Apply(&received)
-				builder.Fire()
-			}
-			builder.Snapshot()
+			mustRunOn(t, builder)
 		}
 	})
 }
