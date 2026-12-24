@@ -89,6 +89,12 @@ func TestAgeingRows(t *testing.T) {
 			a.want("24h30s", graph.Hidden)
 			a.During(batchEvery, a.called)
 			a.want("called again", graph.Active)
+			if calls := a.Edge("shop", "pay").Calls; calls != 21 {
+				a.t.Errorf("called again: %d calls, want 21", calls)
+			}
+			if edges := len(a.Builder.Snapshot().Edges); edges != 2 {
+				a.t.Errorf("called again: %d edges, want 2", edges)
+			}
 		},
 		"dead-and-its-caller-silent": func(a *ageing) {
 			a.During(5*time.Minute, a.others)
@@ -322,6 +328,10 @@ func TestAgeingRows(t *testing.T) {
 			a.want("5m after", graph.Unknown)
 			a.During(batchEvery, a.idle)
 			a.want("5m30s after, no calls", graph.Inactive)
+			a.After(40*time.Second, a.idle)
+			a.want("resumed again after 40s", graph.Unknown)
+			a.During(batchEvery, a.called)
+			a.want("the first seen call", graph.Active)
 		},
 		"one-call-in-eleven-minutes-is-traced": func(a *ageing) {
 			for range 3 {

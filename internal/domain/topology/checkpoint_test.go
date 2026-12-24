@@ -505,7 +505,7 @@ func TestTheHalvesThatWaitedInAVersion1CheckpointExpire(t *testing.T) {
 	}
 }
 
-func TestAVersion1CheckpointKeepsTheGraph(t *testing.T) {
+func TestTheEdgesOfAVersion1CheckpointAgeFromTheFirstBatch(t *testing.T) {
 	a := upgraded(t)
 	a.want("right after the upgrade", graph.Active)
 	a.During(5*time.Minute+batchEvery, a.idle)
