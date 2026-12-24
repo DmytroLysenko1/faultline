@@ -1995,53 +1995,96 @@ func TestTheHeaderBudgetResetsPerRequest(t *testing.T) {
 	}
 }
 
-type pipelinedHeaderOutcome struct {
+type pipelinedOutcome struct {
 	Statuses    []int
 	ClosedAfter time.Duration
 }
 
-type pipelinedHeaderCase struct {
-	name        string
-	headerBytes int
-	secure      bool
-	want        pipelinedHeaderOutcome
+type pipelinedCase struct {
+	name   string
+	first  func(t *testing.T) rawRequest
+	second func(t *testing.T) rawRequest
+	secure bool
+	want   pipelinedOutcome
 }
 
-func pipelinedHeaderCases() []pipelinedHeaderCase {
-	return []pipelinedHeaderCase{
+func exportWithAHeaderOf(size int) func(t *testing.T) rawRequest {
+	return func(t *testing.T) rawRequest {
+		t.Helper()
+		return padded(exportOf(t), size)
+	}
+}
+
+func exportOfExactlyTheLimit(t *testing.T) rawRequest {
+	t.Helper()
+	request := exportOf(t)
+	request.body = requestOfExactlyTheLimit(t)
+	return request
+}
+
+func getWithoutAToken(*testing.T) rawRequest {
+	return rawRequest{
+		method: http.MethodGet,
+		target: tracesPath.String(),
+	}
+}
+
+func bothPublished() pipelinedOutcome {
+	return pipelinedOutcome{
+		Statuses:    []int{http.StatusOK, http.StatusOK},
+		ClosedAfter: 2*briefPublish + MaxConnectionIdle,
+	}
+}
+
+func pipelinedCases() []pipelinedCase {
+	return []pipelinedCase{
 		{
-			name:        "a 24 KiB header over plain TCP",
-			headerBytes: oversizedHeaderBytes,
-			want: pipelinedHeaderOutcome{
+			name:   "a 24 KiB header over plain TCP",
+			first:  exportOf,
+			second: exportWithAHeaderOf(oversizedHeaderBytes),
+			want: pipelinedOutcome{
 				Statuses:    []int{http.StatusOK},
 				ClosedAfter: briefPublish,
 			},
 		},
 		{
-			name:        "a 24 KiB header over TLS",
-			headerBytes: oversizedHeaderBytes,
-			secure:      true,
-			want: pipelinedHeaderOutcome{
+			name:   "a 24 KiB header over TLS",
+			first:  exportOf,
+			second: exportWithAHeaderOf(oversizedHeaderBytes),
+			secure: true,
+			want: pipelinedOutcome{
 				Statuses:    []int{http.StatusOK, http.StatusBadRequest},
 				ClosedAfter: briefPublish,
 			},
 		},
 		{
-			name:        "a 17 KiB header over plain TCP",
-			headerBytes: fittingHeaderBytes,
-			want: pipelinedHeaderOutcome{
-				Statuses:    []int{http.StatusOK, http.StatusOK},
-				ClosedAfter: 2*briefPublish + MaxConnectionIdle,
+			name:   "a 24 KiB header over TLS from a client without a token",
+			first:  getWithoutAToken,
+			second: exportWithAHeaderOf(oversizedHeaderBytes),
+			secure: true,
+			want: pipelinedOutcome{
+				Statuses: []int{http.StatusMethodNotAllowed, http.StatusBadRequest},
 			},
 		},
 		{
-			name:        "a 17 KiB header over TLS",
-			headerBytes: fittingHeaderBytes,
-			secure:      true,
-			want: pipelinedHeaderOutcome{
-				Statuses:    []int{http.StatusOK, http.StatusOK},
-				ClosedAfter: 2*briefPublish + MaxConnectionIdle,
-			},
+			name:   "a 17 KiB header over plain TCP",
+			first:  exportOf,
+			second: exportWithAHeaderOf(fittingHeaderBytes),
+			want:   bothPublished(),
+		},
+		{
+			name:   "a 17 KiB header over TLS",
+			first:  exportOf,
+			second: exportWithAHeaderOf(fittingHeaderBytes),
+			secure: true,
+			want:   bothPublished(),
+		},
+		{
+			name:   "an export of 4 MiB over TLS",
+			first:  exportOf,
+			second: exportOfExactlyTheLimit,
+			secure: true,
+			want:   bothPublished(),
 		},
 	}
 }
@@ -2060,23 +2103,23 @@ func (p httpPort) dialSealed(t *testing.T, secure bool) *rawClient {
 	return newRawClient(t, dialRecords(t, conn, p.trusting))
 }
 
-func TestAHeaderReadAheadDuringAnExportStaysWithinTheBudget(t *testing.T) {
-	for _, test := range pipelinedHeaderCases() {
+func TestARequestReadAheadKeepsTheHeaderBudget(t *testing.T) {
+	for _, test := range pipelinedCases() {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				port := serveHTTPPort(t, portFor(1, publishingBriefly), test.secure)
 				closed := firstTime(port.fixture.server, http.StateClosed)
 				client := port.dialSealed(t, test.secure)
 				started := time.Now()
-				client.send(exportOf(t), padded(exportOf(t), test.headerBytes))
+				client.send(test.first(t), test.second(t))
 				statuses := client.statuses(stopNever)
 				<-closed
-				got := pipelinedHeaderOutcome{
+				got := pipelinedOutcome{
 					Statuses:    statuses,
 					ClosedAfter: time.Since(started),
 				}
 				if diff := cmp.Diff(test.want, got); diff != "" {
-					t.Errorf("a header read ahead while an export is published (-want +got):\n%s", diff)
+					t.Errorf("a request read ahead of the answer before it (-want +got):\n%s", diff)
 				}
 			})
 		})
@@ -2250,8 +2293,7 @@ func legalTraffics() []legalTraffic {
 
 func largestExports(t *testing.T) map[string]rawRequest {
 	t.Helper()
-	request := exportOf(t)
-	request.body = requestOfExactlyTheLimit(t)
+	request := exportOfExactlyTheLimit(t)
 	chunked := request
 	chunked.chunked = true
 	return map[string]rawRequest{
