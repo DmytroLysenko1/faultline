@@ -3,7 +3,6 @@ package telemetrytest
 import (
 	"encoding/binary"
 	"fmt"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +12,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/response"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
-	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 const (
@@ -192,13 +190,4 @@ func WorstResource(index int) resource.Resource {
 
 func WorstService(index int) resource.ServiceRef {
 	return WorstResource(index).ServiceRef()
-}
-
-func HeapGrowth(build func() any) uint64 {
-	before := heaptest.InUse()
-	built := build()
-	grown := heaptest.InUse() - before
-	runtime.KeepAlive(built)
-	runtime.KeepAlive(build)
-	return uint64(max(grown, 0))
 }

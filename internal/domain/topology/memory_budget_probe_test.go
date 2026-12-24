@@ -94,7 +94,7 @@ func TestSnapshotHeapIsTheViewModel(t *testing.T) {
 	builder.Apply(&received)
 	builder.Fire()
 	builder.Snapshot()
-	grown := telemetrytest.HeapGrowth(func() any {
+	grown := heaptest.Growth(func() any {
 		return builder.Snapshot()
 	})
 	runtime.KeepAlive(builder)

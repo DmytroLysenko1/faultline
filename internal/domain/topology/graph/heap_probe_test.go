@@ -7,8 +7,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 func shapes() []graph.Limits {
@@ -31,7 +31,7 @@ func shapes() []graph.Limits {
 func TestWorstCaseHeapCoversAFullGraphWithTheLongestStrings(t *testing.T) {
 	for _, limits := range shapes() {
 		t.Run(fmt.Sprintf("%d nodes, %d edges", limits.MaxNodes, limits.MaxEdges), func(t *testing.T) {
-			grown := telemetrytest.HeapGrowth(func() any {
+			grown := heaptest.Growth(func() any {
 				return fullGraph(t, limits)
 			})
 			if model := uint64(limits.WorstCaseHeapBytes()); grown > model {
@@ -45,7 +45,7 @@ func TestViewHeapCoversOneCopyOfTheView(t *testing.T) {
 	for _, limits := range shapes() {
 		t.Run(fmt.Sprintf("%d nodes, %d edges", limits.MaxNodes, limits.MaxEdges), func(t *testing.T) {
 			view := fullGraph(t, limits).CurrentView()
-			grown := telemetrytest.HeapGrowth(func() any {
+			grown := heaptest.Growth(func() any {
 				return graph.View{
 					Nodes: slices.Clone(view.Nodes),
 					Edges: slices.Clone(view.Edges),

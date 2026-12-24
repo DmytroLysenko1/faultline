@@ -15,6 +15,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/matcher"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 const (
@@ -72,7 +73,7 @@ func steadyGrowth(t *testing.T, pending int, sourceOf func(index int) resource.R
 
 func growthOf(t *testing.T, pending int, halfOf func(index int) span.Span) uint64 {
 	t.Helper()
-	return telemetrytest.HeapGrowth(func() any {
+	return heaptest.Growth(func() any {
 		pairing := matcherOf(t, limitsOf(pending), ignoreLost)
 		for index := range telemetrytest.SteadyStateRounds * pending {
 			half := halfOf(index)
@@ -129,7 +130,7 @@ func calleeHalf(t *testing.T, index int) span.Span {
 }
 
 func TestWorstCaseHeapKeepsNoStringsOfPairedHalves(t *testing.T) {
-	grown := telemetrytest.HeapGrowth(func() any {
+	grown := heaptest.Growth(func() any {
 		pairing := matcherOf(t, limitsOf(worstStringLimit), ignoreLost)
 		for index := range worstStringLimit {
 			caller := namedCallerHalf(t, index)

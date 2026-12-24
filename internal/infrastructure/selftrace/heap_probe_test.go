@@ -12,7 +12,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 const (
@@ -54,7 +54,7 @@ func TestWorstCaseHeapCoversTheQueueAndTheBatchInExport(t *testing.T) {
 		release: make(chan struct{}),
 	}
 	var tracing *Tracing
-	grown := telemetrytest.HeapGrowth(func() any {
+	grown := heaptest.Growth(func() any {
 		tracing = withExporter(exporter, slog.New(slog.DiscardHandler))
 		emitInterceptorSpans(t.Context(), tracing.TracerProvider().Tracer(probeSpanName), offeredBatches*QueueSize)
 		return tracing
