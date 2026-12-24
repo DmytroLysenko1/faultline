@@ -12,6 +12,7 @@ import (
 	"github.com/nats-io/nats-server/v2/conf"
 	"go.yaml.in/yaml/v3"
 
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/manifesttest"
 )
@@ -354,8 +355,8 @@ func TestSkeletonDeploymentIsHardenedAndFitsTheMemoryBudget(t *testing.T) {
 	want := hardening{
 		NoServiceAccountToken: true,
 		PullsLocalImageOnly:   true,
-		ReadyOn:               "/readyz",
-		LiveOn:                "/healthz",
+		ReadyOn:               connectapi.ReadyPath,
+		LiveOn:                connectapi.HealthPath,
 		Pod: podContext{
 			RunAsNonRoot: true,
 			RunAsUser:    65532,
