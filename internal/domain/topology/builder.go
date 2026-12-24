@@ -41,30 +41,35 @@ type Builder struct {
 }
 
 func NewBuilder(limits *Limits, startedAt time.Time, options ...Option) (*Builder, error) {
-	pairing, err := matcher.New(limits.matcherLimits())
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidLimits, err)
-	}
-	services, err := graph.New(limits.graphLimits(), startedAt)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidLimits, err)
-	}
-	pairing.Lost = services.Lose
-	built := &Builder{
-		limits:  *limits,
-		Matcher: pairing,
-		Graph:   services,
-		published: published{
-			generatedAt: startedAt,
-		},
-	}
-	for _, option := range options {
-		option(built)
-	}
-	if built.Traffic, err = traffic.New(limits.trafficLimits(), built.sink); err != nil {
+	built := unfilled(limits, options)
+	built.published.generatedAt = startedAt
+	if err := built.fill(startedAt); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidLimits, err)
 	}
 	return built, nil
+}
+
+func unfilled(limits *Limits, options []Option) *Builder {
+	created := &Builder{
+		limits: *limits,
+	}
+	for _, option := range options {
+		option(created)
+	}
+	return created
+}
+
+func (b *Builder) fill(startedAt time.Time) error {
+	var err error
+	if b.Matcher, err = matcher.New(b.limits.matcherLimits()); err != nil {
+		return err
+	}
+	if b.Graph, err = graph.New(b.limits.graphLimits(), startedAt); err != nil {
+		return err
+	}
+	b.Matcher.Lost = b.Graph.Lose
+	b.Traffic, err = traffic.New(b.limits.trafficLimits(), b.sink)
+	return err
 }
 
 func (l *Limits) Validate() error {

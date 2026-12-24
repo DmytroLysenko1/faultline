@@ -14,7 +14,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/call"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/handle"
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology/role"
 )
 
 var ErrInvalidLimits = errors.New("invalid graph limits")
@@ -146,21 +145,33 @@ func (g *Graph) addNodes(services []resource.ServiceRef) (changed bool) {
 }
 
 func (g *Graph) addNode(service resource.ServiceRef) (added bool) {
-	if node, exists := g.Nodes[service]; exists {
-		g.Evidence[node.Handle].heard(&g.Observed)
+	if g.Hear(service) {
 		return false
 	}
 	if len(g.Nodes) >= g.Limits.MaxNodes {
 		g.Stats.NodeOverflow++
 		return false
 	}
-	created := NewNode(service)
-	created.Handle = g.nextNode
-	g.nextNode++
-	g.Nodes[service] = &created
-	g.Evidence = append(g.Evidence, Evidence{})
+	created := g.enroll(service)
 	g.Evidence[created.Handle].heard(&g.Observed)
 	return true
+}
+
+func (g *Graph) enroll(service resource.ServiceRef) *Node {
+	created := new(NewNode(service))
+	created.Handle = g.nextNode
+	g.nextNode++
+	g.Nodes[service] = created
+	g.Evidence = append(g.Evidence, Evidence{})
+	return created
+}
+
+func (g *Graph) ServicesByHandle() []resource.ServiceRef {
+	services := make([]resource.ServiceRef, len(g.Nodes))
+	for _, node := range g.Nodes {
+		services[node.Handle] = node.Service
+	}
+	return services
 }
 
 func (g *Graph) addCalls(calls []call.Call) (changed bool) {
@@ -239,7 +250,7 @@ func (g *Graph) addUnanswered(unanswered []call.Unanswered) (changed bool) {
 			continue
 		}
 		node.RecordUnanswered(expired)
-		g.Evidence[node.Handle].unmatched(role.Caller, expired.Failed, g.Observed.Reading())
+		g.Evidence[node.Handle].lost(expired.Lost(), g.Observed.Reading())
 		changed = true
 	}
 	return changed

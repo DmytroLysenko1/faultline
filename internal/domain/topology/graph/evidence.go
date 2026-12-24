@@ -6,8 +6,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/call"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology/role"
-	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 )
 
 type Evidence struct {
@@ -27,14 +25,17 @@ func (e *Evidence) heard(observed *clock.Observed) {
 	e.HeardAt, e.LastDataAtUnix = now, observed.LastDataAt.Unix()
 }
 
-func (e *Evidence) unmatched(side role.Role, failed bool, now clock.Reading) {
+func (e *Evidence) lost(half call.Lost, now clock.Reading) {
 	switch {
-	case side == role.Callee:
+	case half.CallerUnknown():
 		e.CallerUnknownAt = now
-	case failed:
+	case half.FailedCall():
 		e.FailedAt = now
 	default:
 		e.CallUnknownAt = now
+	}
+	if half.Evicted {
+		e.EvictedAt = now
 	}
 }
 
@@ -49,29 +50,16 @@ func (e *Evidence) SilentSince(now clock.Moment) time.Time {
 	return time.Unix(e.LastDataAtUnix, 0).UTC()
 }
 
-func (g *Graph) Hear(service resource.ServiceRef) {
-	if node, exists := g.Nodes[service]; exists {
+func (g *Graph) Hear(service resource.ServiceRef) (known bool) {
+	node, known := g.Nodes[service]
+	if known {
 		g.Evidence[node.Handle].heard(&g.Observed)
 	}
+	return known
 }
 
-func (g *Graph) Lose(lost call.Lost) {
-	node, exists := g.Nodes[lost.Service]
-	if !exists {
-		return
+func (g *Graph) Lose(half call.Lost) {
+	if node, exists := g.Nodes[half.Service]; exists {
+		g.Evidence[node.Handle].lost(half, g.Observed.Reading())
 	}
-	evidence, now := &g.Evidence[node.Handle], g.Observed.Reading()
-	evidence.unmatched(lost.Side, lost.Failed, now)
-	if lost.Evicted {
-		evidence.EvictedAt = now
-	}
-}
-
-func (e *Evidence) writeCheckpoint(w *checkpoint.Writer) {
-	e.HeardAt.WriteCheckpoint(w)
-	e.FailedAt.WriteCheckpoint(w)
-	e.CallUnknownAt.WriteCheckpoint(w)
-	e.CallerUnknownAt.WriteCheckpoint(w)
-	e.EvictedAt.WriteCheckpoint(w)
-	w.Uint(uint64(max(e.LastDataAtUnix, 0)))
 }

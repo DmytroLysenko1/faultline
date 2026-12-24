@@ -100,28 +100,19 @@ func (t *Traffic) restoreState(r *checkpoint.Reader) (*sketch.ArenaRestore, erro
 
 func (t *Traffic) restoreEngines(r *checkpoint.Reader, arena *sketch.ArenaRestore) (*operationCounts, error) {
 	var err error
-	cfg, subjects, keys := t.limits.Windows, t.limits.subjects(), subjectKeys{
-		book: &t.book,
-	}
+	cfg, operations := t.limits.Windows, newOperationCounts(&t.book)
 	cells := subjectCells{
-		subjectKeys: keys,
+		subjectKeys: operations.subjectKeys,
 		restore:     arena,
 	}
-	if t.subjects, err = stream.Restore(cfg, stream.Options{
-		Capacity: subjects,
-		Early:    true,
-	}, subjectSink{t}, r, cells); err != nil {
+	if t.subjects, err = stream.Restore(cfg, t.limits.subjectOptions(), subjectSink{t}, r, cells); err != nil {
 		return nil, fmt.Errorf("subject windows: %w", err)
 	}
-	operations := newOperationCounts(&t.book)
-	if t.operations, err = stream.Restore(cfg, stream.Options{
-		Capacity: t.limits.MaxSeries,
-	}, operationSink{t}, r, operations); err != nil {
+	if t.operations, err = stream.Restore(cfg, t.limits.operationOptions(), operationSink{t}, r, operations); err != nil {
 		return nil, fmt.Errorf("operation windows: %w", err)
 	}
-	if t.overflow, err = stream.Restore(cfg, stream.Options{
-		Capacity: subjects,
-	}, overflowSink{t}, r, subjectCounts{keys}); err != nil {
+	counts := operations.subjectCounts
+	if t.overflow, err = stream.Restore(cfg, t.limits.overflowOptions(), overflowSink{t}, r, counts); err != nil {
 		return nil, fmt.Errorf("overflow windows: %w", err)
 	}
 	return operations, nil

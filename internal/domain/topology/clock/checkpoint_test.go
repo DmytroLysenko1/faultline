@@ -16,8 +16,16 @@ import (
 const clockSection = checkpoint.Tag(1)
 
 func throughCheckpoint[T any](write func(w *checkpoint.Writer), read func(r *checkpoint.Reader) T) (T, error) {
+	return throughVersion(clock.FirstObservedVersion, write, read)
+}
+
+func throughVersion[T any](
+	version uint32,
+	write func(w *checkpoint.Writer),
+	read func(r *checkpoint.Reader) T,
+) (T, error) {
 	var out bytes.Buffer
-	w := checkpoint.NewWriter(&out, clock.FirstObservedVersion)
+	w := checkpoint.NewWriter(&out, version)
 	w.Begin(clockSection)
 	write(w)
 	w.End()
@@ -101,5 +109,37 @@ func TestAClockCheckpointRefusesAClockThatWentBack(t *testing.T) {
 				t.Errorf("err = %v, want ErrCorrupt", err)
 			}
 		})
+	}
+}
+
+func TestAVersion1CheckpointHasNoObservationClockAndNoReadings(t *testing.T) {
+	type read struct {
+		Observed clock.Observed
+		Mark     clock.Reading
+		Next     uint64
+	}
+	arrivals := clock.Monotonic{
+		Started: true,
+		Elapsed: time.Hour,
+	}
+
+	got, err := throughVersion(1, func(w *checkpoint.Writer) {
+		w.Uint(7)
+	}, func(r *checkpoint.Reader) read {
+		return read{
+			Observed: clock.RestoreObserved(r, &arrivals),
+			Mark:     clock.ReadReading(r, 9),
+			Next:     r.Uint(),
+		}
+	})
+
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	want := read{
+		Next: 7,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("read from version 1 (-want +got):\n%s", diff)
 	}
 }

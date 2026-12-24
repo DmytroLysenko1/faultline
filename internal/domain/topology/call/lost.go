@@ -11,3 +11,11 @@ type Lost struct {
 	Failed  bool
 	Evicted bool
 }
+
+func (l Lost) CallerUnknown() bool {
+	return l.Side == role.Callee
+}
+
+func (l Lost) FailedCall() bool {
+	return l.Failed && !l.CallerUnknown()
+}

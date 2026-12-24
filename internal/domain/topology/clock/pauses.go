@@ -34,17 +34,23 @@ func (p *Pauses) resumed(stoppedAt, at Reading) {
 }
 
 func (m Moment) Active(mark Reading) bool {
-	return m.Reading.Within(mark, ActiveFor) ||
-		m.Pauses.PreviousAt <= mark &&
-			m.heldByPauses(mark, m.Pauses.StoppedAt, ActiveFor)
+	return m.Reading.Within(mark, ActiveFor) || m.Pauses.holdActive(m.Reading, mark)
 }
 
 func (m Moment) Visible(mark Reading) bool {
-	return m.Reading.Within(mark, VisibleFor) || m.heldByPauses(mark, m.Pauses.VisibleChain, VisibleFor)
+	return m.Reading.Within(mark, VisibleFor) || m.Pauses.holdVisible(m.Reading, mark)
 }
 
-func (m Moment) heldByPauses(mark, begun Reading, window time.Duration) bool {
-	return m.Reading.Within(m.Pauses.ResumedAt, window) && (begun <= mark || begun.Within(mark, window))
+func (p *Pauses) holdActive(now, mark Reading) bool {
+	return p.PreviousAt <= mark && p.hold(now, mark, p.StoppedAt, ActiveFor)
+}
+
+func (p *Pauses) holdVisible(now, mark Reading) bool {
+	return p.hold(now, mark, p.VisibleChain, VisibleFor)
+}
+
+func (p *Pauses) hold(now, mark, begun Reading, window time.Duration) bool {
+	return now.Within(p.ResumedAt, window) && (begun <= mark || begun.Within(mark, window))
 }
 
 func (p *Pauses) writeCheckpoint(w *checkpoint.Writer) {

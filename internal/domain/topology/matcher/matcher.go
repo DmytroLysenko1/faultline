@@ -242,7 +242,7 @@ func (m *Matcher) settleExpired(half *pendingHalf, at time.Duration) (call.Unans
 		m.addTombstone(half.Key, tombstone.CallerOnly, at)
 		return unanswered, true
 	}
-	m.report(half, false)
+	m.report(half.lost(false))
 	return unanswered, isCaller
 }
 
@@ -258,7 +258,7 @@ func (m *Matcher) evictOldest() {
 	oldest, _ := m.Pending.Front()
 	half := m.remove(oldest)
 	m.Stats.RecordEviction(half.Side)
-	m.report(&half, true)
+	m.report(half.lost(true))
 }
 
 func (m *Matcher) remove(slot int) pendingHalf {
@@ -299,16 +299,19 @@ func (h *pendingHalf) unanswered() (call.Unanswered, bool) {
 	}, true
 }
 
-func (m *Matcher) report(half *pendingHalf, evicted bool) {
-	if m.Lost == nil {
-		return
-	}
-	m.Lost(call.Lost{
-		Service: half.Service,
-		Side:    half.Side,
-		Failed:  half.Failed,
+func (h *pendingHalf) lost(evicted bool) call.Lost {
+	return call.Lost{
+		Service: h.Service,
+		Side:    h.Side,
+		Failed:  h.Failed,
 		Evicted: evicted,
-	})
+	}
+}
+
+func (m *Matcher) report(half call.Lost) {
+	if m.Lost != nil {
+		m.Lost(half)
+	}
 }
 
 func (h *pendingHalf) party() call.Party {

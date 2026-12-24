@@ -77,6 +77,9 @@ func (c *Observed) WriteCheckpoint(w *checkpoint.Writer) {
 }
 
 func RestoreObserved(r *checkpoint.Reader, arrivals *Monotonic) Observed {
+	if r.Version() < FirstObservedVersion {
+		return Observed{}
+	}
 	restored := Observed{
 		LastDataAt: r.Time(),
 		LowestAt:   r.Time(),

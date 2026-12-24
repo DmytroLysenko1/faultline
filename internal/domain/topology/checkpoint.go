@@ -6,7 +6,6 @@ import (
 	"hash/fnv"
 	"io"
 
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/matcher"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
@@ -55,12 +54,7 @@ func RestoreBuilder(limits *Limits, in io.Reader, options ...Option) (*Builder, 
 	if err := checkCompatible(limits, r); err != nil {
 		return nil, err
 	}
-	restored := &Builder{
-		limits: *limits,
-	}
-	for _, option := range options {
-		option(restored)
-	}
+	restored := unfilled(limits, options)
 	if err := restored.restore(r); err != nil {
 		return nil, err
 	}
@@ -154,17 +148,9 @@ func (b *Builder) restoreTraffic(r *checkpoint.Reader) error {
 
 func subjectsOf(services *graph.Graph) *traffic.Subjects {
 	return &traffic.Subjects{
-		Nodes: servicesByHandle(services),
+		Nodes: services.ServicesByHandle(),
 		Edges: endsByHandle(services),
 	}
-}
-
-func servicesByHandle(services *graph.Graph) []resource.ServiceRef {
-	nodes := make([]resource.ServiceRef, len(services.Nodes))
-	for _, node := range services.Nodes {
-		nodes[node.Handle] = node.Service
-	}
-	return nodes
 }
 
 func endsByHandle(services *graph.Graph) []traffic.EdgeSubject {

@@ -5,6 +5,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/call"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/handle"
 )
 
@@ -29,6 +30,15 @@ func newSubjectBook(maxNodes, maxEdges int) subjectBook {
 func (b *subjectBook) noteNode(node handle.Node, service resource.ServiceRef) {
 	b.nodes = extended(b.nodes, int(node))
 	b.nodes[node] = service
+}
+
+func (b *subjectBook) noteCall(edge handle.Edge, callee handle.Node, observed *call.Call) {
+	b.noteEdge(edge, edgeEnds{
+		Caller:     observed.Caller,
+		Callee:     observed.Callee,
+		CalleeNode: callee,
+	})
+	b.noteNode(callee, observed.Callee)
 }
 
 func (b *subjectBook) noteEdge(edge handle.Edge, ends edgeEnds) {

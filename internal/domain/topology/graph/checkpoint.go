@@ -40,10 +40,7 @@ func (g *Graph) writeNodes(w *checkpoint.Writer) {
 	}
 	w.Count(len(byHandle))
 	for _, node := range byHandle {
-		node.Service.WriteCheckpoint(w)
-		w.Uint(node.UnansweredCalls)
-		w.Uint(node.UnansweredFailedCalls)
-		w.Uint(node.Served)
+		node.writeCheckpoint(w)
 		g.Evidence[node.Handle].writeCheckpoint(w)
 	}
 }
@@ -55,12 +52,7 @@ func (g *Graph) writeEdges(w *checkpoint.Writer) {
 	}
 	w.Count(len(byHandle))
 	for _, key := range byHandle {
-		edge := g.Edges[key]
-		w.Count(int(g.Nodes[key.Caller].Handle))
-		w.Count(int(g.Nodes[key.Callee].Handle))
-		w.Uint(edge.Calls)
-		w.Uint(edge.FailedCalls)
-		edge.CalledAt.WriteCheckpoint(w)
+		g.Edges[key].writeCheckpoint(w)
 	}
 }
 
@@ -89,9 +81,7 @@ func (g *Graph) readProgress(r *checkpoint.Reader) {
 	g.Dirty = r.Bool()
 	g.ChangedAt = r.Time()
 	g.Clock = clock.Restore(r)
-	if r.Version() >= clock.FirstObservedVersion {
-		g.Observed = clock.RestoreObserved(r, &g.Clock)
-	}
+	g.Observed = clock.RestoreObserved(r, &g.Clock)
 	g.View.Revision = r.Uint()
 	g.View.GeneratedAt = r.Time()
 }
@@ -104,12 +94,9 @@ func (g *Graph) readNodes(r *checkpoint.Reader) []*Node {
 			r.Fail("a service node is repeated")
 			return nil
 		}
-		node := NewNode(service)
-		node.Handle = g.nextNode
-		node.UnansweredCalls, node.UnansweredFailedCalls, node.Served = r.Uint(), r.Uint(), r.Uint()
-		g.Evidence = append(g.Evidence, g.readEvidence(r))
-		g.nextNode++
-		g.Nodes[service], byHandle[i] = &node, &node
+		byHandle[i] = g.enroll(service)
+		byHandle[i].readCounters(r)
+		g.Evidence[byHandle[i].Handle] = readEvidence(r, g.Observed.Reading())
 	}
 	return byHandle
 }
@@ -134,9 +121,7 @@ func (g *Graph) readEdge(r *checkpoint.Reader, byHandle []*Node) {
 		r.Fail("an edge is repeated")
 		return
 	}
-	edge := g.connect(key, caller, callee)
-	edge.Calls, edge.FailedCalls = r.Uint(), r.Uint()
-	edge.CalledAt = g.readMark(r)
+	g.connect(key, caller, callee).readCounters(r, g.Observed.Reading())
 }
 
 func readEnds(r *checkpoint.Reader, byHandle []*Node) (caller, callee *Node, found bool) {
@@ -145,20 +130,49 @@ func readEnds(r *checkpoint.Reader, byHandle []*Node) (caller, callee *Node, fou
 	return caller, callee, callerFound && calleeFound
 }
 
-func (g *Graph) readMark(r *checkpoint.Reader) clock.Reading {
-	if r.Version() < clock.FirstObservedVersion {
-		return 0
-	}
-	return clock.ReadReading(r, g.Observed.Reading())
+func (n *Node) writeCheckpoint(w *checkpoint.Writer) {
+	n.Service.WriteCheckpoint(w)
+	w.Uint(n.UnansweredCalls)
+	w.Uint(n.UnansweredFailedCalls)
+	w.Uint(n.Served)
 }
 
-func (g *Graph) readEvidence(r *checkpoint.Reader) Evidence {
+func (n *Node) readCounters(r *checkpoint.Reader) {
+	n.UnansweredCalls = r.Uint()
+	n.UnansweredFailedCalls = r.Uint()
+	n.Served = r.Uint()
+}
+
+func (e *Edge) writeCheckpoint(w *checkpoint.Writer) {
+	w.Count(int(e.Caller))
+	w.Count(int(e.Callee))
+	w.Uint(e.Calls)
+	w.Uint(e.FailedCalls)
+	e.CalledAt.WriteCheckpoint(w)
+}
+
+func (e *Edge) readCounters(r *checkpoint.Reader, latest clock.Reading) {
+	e.Calls = r.Uint()
+	e.FailedCalls = r.Uint()
+	e.CalledAt = clock.ReadReading(r, latest)
+}
+
+func (e *Evidence) writeCheckpoint(w *checkpoint.Writer) {
+	e.HeardAt.WriteCheckpoint(w)
+	e.FailedAt.WriteCheckpoint(w)
+	e.CallUnknownAt.WriteCheckpoint(w)
+	e.CallerUnknownAt.WriteCheckpoint(w)
+	e.EvictedAt.WriteCheckpoint(w)
+	w.Uint(uint64(max(e.LastDataAtUnix, 0)))
+}
+
+func readEvidence(r *checkpoint.Reader, latest clock.Reading) Evidence {
 	read := Evidence{
-		HeardAt:         g.readMark(r),
-		FailedAt:        g.readMark(r),
-		CallUnknownAt:   g.readMark(r),
-		CallerUnknownAt: g.readMark(r),
-		EvictedAt:       g.readMark(r),
+		HeardAt:         clock.ReadReading(r, latest),
+		FailedAt:        clock.ReadReading(r, latest),
+		CallUnknownAt:   clock.ReadReading(r, latest),
+		CallerUnknownAt: clock.ReadReading(r, latest),
+		EvictedAt:       clock.ReadReading(r, latest),
 	}
 	if r.Version() >= clock.FirstObservedVersion {
 		read.LastDataAtUnix = readUnix(r)

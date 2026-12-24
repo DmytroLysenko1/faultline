@@ -1,6 +1,10 @@
 package graph
 
-import "unsafe"
+import (
+	"unsafe"
+
+	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
+)
 
 const (
 	edgeHeapBytes   = 264
@@ -16,10 +20,16 @@ const (
 	viewEdgeBytes   = int64(unsafe.Sizeof(Edge{}))
 	indexNodeBytes  = int64(unsafe.Sizeof((*Node)(nil)))
 	indexEdgeBytes  = int64(unsafe.Sizeof(edgeKey{}))
+
+	nodesAndEdgesInCheckpoint checkpoint.PermilleOfHeap = 220
 )
 
 func (l Limits) WorstCaseHeapBytes() int64 {
 	return int64(l.MaxEdges)*edgeHeapBytes + int64(l.MaxNodes)*(nodeHeapBytes+nodeStringBytes+evidenceBytes) + graphFixedBytes
+}
+
+func (l Limits) WorstCheckpointBytes() int64 {
+	return nodesAndEdgesInCheckpoint.Of(l.WorstCaseHeapBytes() + l.ViewBytes())
 }
 
 func (l Limits) ViewBytes() int64 {

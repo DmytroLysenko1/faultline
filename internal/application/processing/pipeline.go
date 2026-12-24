@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 )
 
@@ -14,6 +15,13 @@ const (
 	MaxBatchesPerIteration = 64
 	HeldSnapshots          = 1
 )
+
+type Delivery interface {
+	Batch() *batch.Batch
+	Bytes() int64
+	Position() Position
+	Release()
+}
 
 type spanFeed interface {
 	Receive(ctx context.Context, limit int, maxWait time.Duration) ([]Delivery, error)
