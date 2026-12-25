@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
@@ -14,7 +15,11 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 )
 
-const longerRatio = 1.5
+const (
+	longerRatio     = 1.5
+	fullVolumeBytes = 1 << 20
+	fillingStream   = "FILLS_THE_VOLUME"
+)
 
 func provisionLease(t *testing.T, conn *natsjs.Conn, options *lease.Options) {
 	t.Helper()
@@ -262,4 +267,21 @@ func TestAStandbyWaitingOnALongerBucketReportsNoNotes(t *testing.T) {
 	if notes != nil {
 		t.Errorf("a standby that holds nothing reported notes %v", notes)
 	}
+}
+
+func TestProvisionTwiceOnAVolumeWithoutRoomLeft(t *testing.T) {
+	cluster := natsjstest.Start(t, singleNode, func(options *server.Options) {
+		options.JetStreamMaxStore = fullVolumeBytes
+	})
+	conn := dial(t, cluster)
+	provisionLease(t, conn, fastOptions(first, oneReplica))
+	_, err := natsjstest.JetStream(t, cluster.URLs()[0]).CreateStream(t.Context(), jetstream.StreamConfig{
+		Name:     fillingStream,
+		MaxBytes: fullVolumeBytes,
+	})
+	if err != nil {
+		t.Fatalf("fill the volume: %v", err)
+	}
+
+	provisionLease(t, conn, fastOptions(first, oneReplica))
 }

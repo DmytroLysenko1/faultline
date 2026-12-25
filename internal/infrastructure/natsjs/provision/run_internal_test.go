@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -48,11 +49,9 @@ const (
 	fieldUsed             = "used"
 	runbookSection        = "runbook streams: changing partitions or replicas"
 	roleCredsDeadline     = time.Second
-	skeletonStoreBytes    = 5 << 30
-	skeletonStreamBytes   = 2 << 30
-	defaultBucketBytes    = 1474 << 20
-	fittingBucketBytes    = 1536 << 20
-	unfittingBucketBytes  = 3 << 30
+	fittingBucketBytes    = checkpointBucketBytes + checkpointBucketBytes/4
+	unfittingBucketBytes  = 2 * checkpointBucketBytes
+	tightStoreBytes       = rightstest.StreamBytes + natsjs.DeadLetterMaxBytes + checkpointBucketBytes*3/2
 )
 
 type provisioned struct {
@@ -254,7 +253,7 @@ func TestProvisionWithImmutableDriftExitsWithTwoAndLeavesTheStream(t *testing.T)
 	})
 }
 
-func TestProvisionTwiceOnTheSkeletonVolume(t *testing.T) {
+func TestProvisionTwiceOnAVolumeWithRoomForOneCheckpointBucket(t *testing.T) {
 	tests := []struct {
 		name    string
 		args    int64
@@ -263,8 +262,8 @@ func TestProvisionTwiceOnTheSkeletonVolume(t *testing.T) {
 	}{
 		{
 			name: "the same settings",
-			args: defaultBucketBytes,
-			want: defaultBucketBytes,
+			args: checkpointBucketBytes,
+			want: checkpointBucketBytes,
 		},
 		{
 			name: "a larger checkpoint bucket the volume has room for",
@@ -274,15 +273,15 @@ func TestProvisionTwiceOnTheSkeletonVolume(t *testing.T) {
 		{
 			name:    "a larger checkpoint bucket the volume has no room for",
 			args:    unfittingBucketBytes,
-			want:    defaultBucketBytes,
+			want:    checkpointBucketBytes,
 			wantErr: objectStreamP0,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			url := rightstest.StartNATS(t, singleNode, onTheSkeletonVolume).URLs()[0]
+			url := rightstest.StartNATS(t, singleNode, onATightVolume).URLs()[0]
 			logs := &logtest.Buffer{}
-			config := skeletonConfig(t, url, logtest.Logger(logs))
+			config := fullConfig(t, rights.ProvisionerName, url, logtest.Logger(logs), onePartition)
 			mustProvision(t, config, logs)
 			publishHeld(t, url, objectChunkSubjectP0, heldRecords)
 			config.Checkpoint.MaxBytes = tt.args
@@ -300,23 +299,69 @@ func TestProvisionTwiceOnTheSkeletonVolume(t *testing.T) {
 }
 
 func TestAFirstProvisionWithoutRoomNamesTheBucket(t *testing.T) {
-	url := rightstest.StartNATS(t, singleNode, onTheSkeletonVolume).URLs()[0]
-	config := skeletonConfig(t, url, logtest.Logger(&logtest.Buffer{}))
+	url := rightstest.StartNATS(t, singleNode, onATightVolume).URLs()[0]
+	config := fullConfig(t, rights.ProvisionerName, url, logtest.Logger(&logtest.Buffer{}), onePartition)
 	config.Checkpoint.MaxBytes = unfittingBucketBytes
 
 	assertRefusalNames(t, provisionOnce(t, config), objectStreamP0)
 }
 
-func onTheSkeletonVolume(options *server.Options) {
-	options.JetStreamMaxStore = skeletonStoreBytes
+func TestProvisionAcceptsABucketThatIsAlreadyThereOnATightVolume(t *testing.T) {
+	tests := []struct {
+		name        string
+		args        func(*natsjstest.Frame) natsjstest.Verdict
+		provisioned bool
+	}{
+		{
+			name:        "another provision creates it between the read and the create",
+			args:        natsjstest.StreamMissing(objectStreamP0, 1),
+			provisioned: true,
+		},
+		{
+			name:        "the read after the refused create does not see it yet",
+			args:        natsjstest.StreamMissing(objectStreamP0, 2),
+			provisioned: true,
+		},
+		{
+			name: "the answer to the first create is lost",
+			args: natsjstest.OnceOn(natsjstest.StreamCreateAPIPrefix+objectStreamP0, natsjstest.LoseReply),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			url := rightstest.StartNATS(t, singleNode, onATightVolume).URLs()[0]
+			logs := &logtest.Buffer{}
+			if tt.provisioned {
+				mustProvision(t, fullConfig(t, rights.ProvisionerName, url, logtest.Logger(logs), onePartition), logs)
+			}
+			proxy := natsjstest.StartProxy(t, url)
+			creates := countCreates(proxy, tt.args)
+			config := fullConfig(t, rights.ProvisionerName, proxy.URL(), logtest.Logger(logs), onePartition)
+			config.Checkpoint.MaxBytes = fittingBucketBytes
+
+			mustProvision(t, config, logs)
+
+			difftest.Assert(t, "a create was tried and the bucket limit", []any{true, int64(fittingBucketBytes)}, []any{
+				creates.Load() > 0,
+				provisionedStream(t, url, objectStreamP0).Config.MaxBytes,
+			})
+		})
+	}
 }
 
-func skeletonConfig(t *testing.T, url string, logger *slog.Logger) *Config {
-	t.Helper()
-	config := fullConfig(t, rights.ProvisionerName, url, logger, onePartition)
-	config.Topology.MaxBytesPerPartition = skeletonStreamBytes
-	config.Checkpoint.MaxBytes = defaultBucketBytes
-	return config
+func onATightVolume(options *server.Options) {
+	options.JetStreamMaxStore = tightStoreBytes
+}
+
+func countCreates(proxy *natsjstest.Proxy, judge func(*natsjstest.Frame) natsjstest.Verdict) *atomic.Int64 {
+	var creates atomic.Int64
+	proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
+		if f.Subject == natsjstest.StreamCreateAPIPrefix+objectStreamP0 {
+			creates.Add(1)
+		}
+		return judge(f)
+	})
+	return &creates
 }
 
 func assertRefusalNames(t *testing.T, got provisioned, name string) {

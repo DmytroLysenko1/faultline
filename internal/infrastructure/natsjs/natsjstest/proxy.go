@@ -21,6 +21,13 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 )
 
+const CodeStreamUnreadable jetstream.ErrorCode = 10049
+
+const (
+	streamMissingAnswer    = `{"error":{"code":404,"err_code":10059,"description":"stream not found"}}`
+	streamUnreadableAnswer = `{"error":{"code":500,"err_code":10049,"description":"stream info failed"}}`
+)
+
 type verdictKind uint8
 
 const (
@@ -607,5 +614,24 @@ func OnceOn(prefix string, verdict func() Verdict) func(f *Frame) Verdict {
 			return Forward()
 		}
 		return verdict()
+	}
+}
+
+func StreamMissing(stream string, times int64) func(f *Frame) Verdict {
+	var asked atomic.Int64
+	return func(f *Frame) Verdict {
+		if f.Subject != StreamInfoAPIPrefix+stream || asked.Add(1) > times {
+			return Forward()
+		}
+		return Answer([]byte(streamMissingAnswer))
+	}
+}
+
+func StreamUnreadable(stream string) func(f *Frame) Verdict {
+	return func(f *Frame) Verdict {
+		if f.Subject != StreamInfoAPIPrefix+stream {
+			return Forward()
+		}
+		return Answer([]byte(streamUnreadableAnswer))
 	}
 }

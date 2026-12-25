@@ -206,10 +206,11 @@ func createStream(ctx context.Context, js jetstream.JetStream, want *bucketWant)
 		_, err := js.CreateStream(attempt, want.config)
 		return err
 	})
-	if !errors.Is(err, jetstream.ErrStreamNameAlreadyInUse) {
+	info, err := natsjs.FoundAfterCreate(ctx, js, want.config.Name, err)
+	if err != nil || info == nil {
 		return nil, err
 	}
-	return reconcile(ctx, js, want)
+	return fit(ctx, js, want, info)
 }
 
 func reconcile(ctx context.Context, js jetstream.JetStream, want *bucketWant) ([]natsjs.Drift, error) {
@@ -217,6 +218,15 @@ func reconcile(ctx context.Context, js jetstream.JetStream, want *bucketWant) ([
 	if err != nil {
 		return nil, err
 	}
+	return fit(ctx, js, want, info)
+}
+
+func fit(
+	ctx context.Context,
+	js jetstream.JetStream,
+	want *bucketWant,
+	info *jetstream.StreamInfo,
+) ([]natsjs.Drift, error) {
 	if err := want.drift(&info.Config); err != nil {
 		return nil, err
 	}

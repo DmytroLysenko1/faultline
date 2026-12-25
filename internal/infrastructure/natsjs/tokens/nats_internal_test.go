@@ -22,6 +22,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"go.uber.org/goleak"
@@ -365,6 +366,32 @@ func TestReconcileFixesDriftAndReadsItBack(t *testing.T) {
 	}
 	if verdict := verdictOf(new(b.config(t))); verdict.drifted() {
 		t.Errorf("drift left after reconcile: %v", verdict.notes())
+	}
+}
+
+func TestReconcileAcceptsABucketCreatedInBetweenOnAFullVolume(t *testing.T) {
+	cluster := natsjstest.Start(t, singleNode, func(options *server.Options) {
+		options.JetStreamMaxStore = MaxBucketBytes
+	})
+	mustCreate(t, dial(t, cluster.URLs()), singleNode)
+	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
+	proxy.Intercept(natsjstest.StreamMissing(StreamName, 1))
+
+	if err := reconcileBucket(t.Context(), dial(t, []string{proxy.URL()}), singleNode); err != nil {
+		t.Errorf("reconcileBucket = %v, want the bucket that is there", err)
+	}
+}
+
+func TestReconcileThatCannotReadTheBucketCreatesNothing(t *testing.T) {
+	b := startBed(t, singleNode)
+	proxy := natsjstest.StartProxy(t, b.cluster.URLs()[0])
+	proxy.Intercept(natsjstest.StreamUnreadable(StreamName))
+
+	err := reconcileBucket(t.Context(), dial(t, []string{proxy.URL()}), singleNode)
+
+	if _, created := natsjstest.StreamInfo(t, b.cluster.URLs()[0], StreamName); created ||
+		!natsjs.HasCode(err, natsjstest.CodeStreamUnreadable) {
+		t.Errorf("reconcileBucket = %v, bucket created %t, want the failed read and no bucket", err, created)
 	}
 }
 
