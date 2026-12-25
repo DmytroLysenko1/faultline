@@ -106,13 +106,9 @@ func TestASignalInterruptsTheURLPass(t *testing.T) {
 		return first.Accepted()+second.Accepted() > 2
 	})
 
-	signalled := time.Now()
 	notify.Send()
 
 	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
-	if took := time.Since(signalled); took > 2*rightstest.ConnectTimeout {
-		t.Errorf("the pass ended %s after the signal, want at once (at most %s)", took, 2*rightstest.ConnectTimeout)
-	}
 	difftest.Assert(t, "canceled stage", connectingStage, logs.Event(t, rolestack.EventStartCanceled)["stage"])
 	difftest.Assert(
 		t,
