@@ -30,13 +30,17 @@ func Dial(tb testing.TB, options *natsjs.ConnOptions) *natsjs.Conn {
 
 func DialAs(tb testing.TB, url, credsFile, name string) *natsjs.Conn {
 	tb.Helper()
-	return Dial(tb, &natsjs.ConnOptions{
+	return Dial(tb, OptionsOf(url, credsFile, name))
+}
+
+func OptionsOf(url, credsFile, name string) *natsjs.ConnOptions {
+	return &natsjs.ConnOptions{
 		URLs:           []string{url},
 		CredsFile:      credsFile,
 		Name:           name,
 		ConnectTimeout: connectWithin,
 		Clock:          clock.System{},
-	})
+	}
 }
 
 func DialSettings(tb testing.TB, settings natsjs.ConnSettings) *natsjs.Conn {

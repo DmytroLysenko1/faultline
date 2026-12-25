@@ -99,7 +99,7 @@ func provisionedNATS(t *testing.T) *natsjstest.Cluster {
 }
 
 func rightsPinnedAtIssue(clientName string) (natsjstest.Rights, bool) {
-	user, _, tested := strings.Cut(clientName, instanceSuffix)
+	user, tested := rightstest.UserOf(clientName)
 	issued, found := issuedRights()[user]
 	return issued, found && tested
 }

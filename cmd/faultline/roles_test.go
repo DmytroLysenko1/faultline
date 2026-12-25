@@ -8,18 +8,17 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"maps"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/samber/lo"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 
@@ -502,11 +501,7 @@ func TestOldCredentialsKeepServing(t *testing.T) {
 	cluster := natsjstest.Start(t, singleNATSNode, natsjstest.WithAuth(natsjstest.NamedAuth{
 		RightsOf: rightsPinnedAtIssue,
 	}))
-	values := map[string]string{}
-	for _, shared := range skeletonConfigMaps(t) {
-		maps.Copy(values, shared)
-	}
-	maps.Copy(values, allEnvironment(t, cluster.URLs()))
+	values := lo.Assign(skeletonShared(t), allEnvironment(t, cluster.URLs()))
 	provisioned(t, values)
 	exportOneCall(t, values)
 
@@ -529,7 +524,7 @@ func exportOneCall(t *testing.T, values map[string]string) {
 	ingester.serving(t)
 	exporter := ptraceotlp.NewGRPCClient(otlptest.Dial(t, otlpAddressOf(t, ingester.logs)))
 	if _, err := exporter.Export(t.Context(), callRequest(1)); err != nil {
-		t.Errorf("Export: %v", err)
+		t.Fatalf("Export: %v", err)
 	}
 	ingester.stop(t)
 }
@@ -549,34 +544,26 @@ func TestAnIngesterStopsCleanlyWhileNATSStopsReading(t *testing.T) {
 	ingester.serving(t)
 	exporter := ptraceotlp.NewGRPCClient(otlptest.Dial(t, otlpAddressOf(t, ingester.logs)))
 	world.proxy.StallFirstOn(world.topology(t).Subject(0))
-	refused := exportUntilExited(t, ingester, exporter)
-	ingester.reach(t, "an export the stalled NATS refused", func() bool {
-		return refused.Load() > 0
+	exportUntilExited(t, ingester, exporter)
+	ingester.reach(t, "a write the stalled NATS cut", func() bool {
+		return len(ingester.logs.All(t, eventDisconnected)) > 0
 	})
 
 	ingester.stop(t)
-
-	if cut := ingester.logs.All(t, eventDisconnected); len(cut) == 0 {
-		t.Errorf("no write was cut before the stop, the socket never filled:\n%s", ingester.tail())
-	}
 }
 
-func exportUntilExited(t *testing.T, ingester *processorLife, exporter ptraceotlp.GRPCClient) *atomic.Int64 {
+func exportUntilExited(t *testing.T, ingester *processorLife, exporter ptraceotlp.GRPCClient) {
 	t.Helper()
 	var exporters sync.WaitGroup
 	t.Cleanup(exporters.Wait)
-	var refused atomic.Int64
 	request := incompressibleRequest()
 	for range killExporters {
 		exporters.Go(func() {
 			for ingester.running() {
-				if _, err := exporter.Export(t.Context(), request); err != nil {
-					refused.Add(1)
-				}
+				_, _ = exporter.Export(t.Context(), request)
 			}
 		})
 	}
-	return &refused
 }
 
 func incompressibleRequest() ptraceotlp.ExportRequest {

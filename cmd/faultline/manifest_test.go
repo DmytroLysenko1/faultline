@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats-server/v2/conf"
 	"github.com/nats-io/nats-server/v2/server"
+	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
@@ -184,6 +186,15 @@ func skeletonConfigMaps(t *testing.T) manifesttest.ConfigMaps {
 		}
 	}
 	return configMaps
+}
+
+func skeletonShared(t *testing.T) map[string]string {
+	t.Helper()
+	shared := map[string]string{}
+	for _, configMap := range skeletonConfigMaps(t) {
+		maps.Copy(shared, configMap)
+	}
+	return shared
 }
 
 func (p *manifestPod) env() manifesttest.Env {
@@ -368,7 +379,7 @@ func TestTheSkeletonNATSHoldsWhatTheAllRoleWrites(t *testing.T) {
 	setup := manifestAll(t, &pod, manifesttest.Env{
 		envCheckpointDir: t.TempDir(),
 	})
-	settings := natsSettings(t, natsConfigFile, string(skeletonFile(t, natsConfigFile)))
+	settings := skeletonNATSSettings(t)
 	fileStore := natsSetting[int64](t, settings, natsJetStreamKey, natsFileStoreKey)
 	storeDir := natsSetting[string](t, settings, natsJetStreamKey, natsStoreDirKey)
 	streams := setup.Partition.Streams
@@ -410,17 +421,45 @@ func TestTheSkeletonNATSHoldsWhatTheAllRoleWrites(t *testing.T) {
 	}
 }
 
-func TestTheDevNATSHoldsWhatTheDefaultsReserve(t *testing.T) {
-	fileStore := natsSetting[int64](t, devNATSSettings(t), natsJetStreamKey, natsFileStoreKey)
-	cluster := startNATS(t, singleNATSNode, func(options *server.Options) {
-		options.JetStreamMaxStore = fileStore
-	})
-	defaults := processorEnvironment(t, map[string]string{
-		envNATSURL: cluster.URLs()[0],
-	})
+func TestEveryDevVolumeTakesASecondProvision(t *testing.T) {
+	tests := []struct {
+		name   string
+		args   func(t *testing.T) map[string]any
+		shared func(t *testing.T) map[string]string
+	}{
+		{
+			name: "devnats with the default sizes",
+			args: devNATSSettings,
+			shared: func(*testing.T) map[string]string {
+				return nil
+			},
+		},
+		{
+			name:   "the skeleton with its own sizes",
+			args:   skeletonNATSSettings,
+			shared: skeletonShared,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fileStore := natsSetting[int64](t, tt.args(t), natsJetStreamKey, natsFileStoreKey)
+			cluster := startNATS(t, singleNATSNode, func(options *server.Options) {
+				options.JetStreamMaxStore = fileStore
+			})
+			values := processorEnvironment(t, lo.Assign(tt.shared(t), map[string]string{
+				envNATSURL:       cluster.URLs()[0],
+				envCheckpointDir: t.TempDir(),
+			}))
 
-	provisioned(t, defaults)
-	provisioned(t, defaults)
+			provisioned(t, values)
+			provisioned(t, values)
+		})
+	}
+}
+
+func skeletonNATSSettings(t *testing.T) map[string]any {
+	t.Helper()
+	return natsSettings(t, natsConfigFile, string(skeletonFile(t, natsConfigFile)))
 }
 
 func devNATSSettings(t *testing.T) map[string]any {

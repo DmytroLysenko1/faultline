@@ -29,7 +29,6 @@ const (
 	testInstance   = "natsunit-test"
 	linksPerConn   = 3
 	stopRaceRounds = 200
-	connectWithin  = time.Second
 )
 
 func TestMain(m *testing.M) {
@@ -44,13 +43,8 @@ func dialTest(t *testing.T, url string) *natsjs.Conn {
 func refusedConns(t *testing.T) *Conns {
 	t.Helper()
 	logger := logtest.Logger(&logtest.Buffer{})
-	_, conns := connLayerOf(t, &natsjs.ConnOptions{
-		URLs:           []string{natsjstest.RefusedURL},
-		CredsFile:      natsjstest.WriteCreds(t),
-		Name:           testInstance,
-		ConnectTimeout: connectWithin,
-		Clock:          clock.System{},
-	}, rights.IngesterName, rolestack.NewLifecycle(logger), logger)
+	options := natsunittest.OptionsOf(natsjstest.RefusedURL, natsjstest.WriteCreds(t), testInstance)
+	_, conns := connLayerOf(t, options, rights.IngesterName, rolestack.NewLifecycle(logger), logger)
 	return conns
 }
 

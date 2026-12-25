@@ -25,15 +25,19 @@ func Instance(user string) string {
 }
 
 func ByClientName(clientName string) (natsjstest.Rights, bool) {
-	at := strings.LastIndex(clientName, LinkSeparator)
-	if at < 0 {
-		return natsjstest.Rights{}, false
-	}
-	user, tested := strings.CutSuffix(clientName[:at], InstanceSuffix)
-	if !tested {
+	user, found := UserOf(clientName)
+	if !found {
 		return natsjstest.Rights{}, false
 	}
 	return Of(user)
+}
+
+func UserOf(clientName string) (string, bool) {
+	at := strings.LastIndex(clientName, LinkSeparator)
+	if at < 0 {
+		return "", false
+	}
+	return strings.CutSuffix(clientName[:at], InstanceSuffix)
 }
 
 func NamedAuth() func(*server.Options) {
