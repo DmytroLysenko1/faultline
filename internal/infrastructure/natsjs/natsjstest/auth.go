@@ -1,6 +1,7 @@
 package natsjstest
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 
@@ -19,6 +20,16 @@ const (
 	credsTemplate     = "-----BEGIN NATS USER JWT-----\n%s\n------END NATS USER JWT------\n\n" +
 		"-----BEGIN USER NKEY SEED-----\n%s\n------END USER NKEY SEED------\n"
 )
+
+var (
+	errNkeyLogin  = errors.New("the inspector of a cluster cannot log in with an nkey")
+	errTokenLogin = errors.New("the inspector of a cluster cannot log in with a token")
+)
+
+type inspector struct {
+	login   []nats.Option
+	leftOut bool
+}
 
 type Rights struct {
 	PublishDeny    []string
@@ -75,31 +86,39 @@ func InspectorIdentity(tb testing.TB) []nats.Option {
 	return []nats.Option{
 		nats.Name(Inspector),
 		nats.UserJWTAndSeed(FakeJWT, string(userSeed(tb))),
+		nats.UserInfo(Inspector, inspectorPassword),
 	}
 }
 
-func admitInspector(options *server.Options) {
-	if len(options.Users) == 0 {
-		return
-	}
-	options.Users = append(options.Users, &server.User{
-		Username: Inspector,
-		Password: inspectorPassword,
-	})
-}
-
-func inspectorOf(tb testing.TB, options *server.Options) []nats.Option {
+func admitInspector(tb testing.TB, options *server.Options) (inspector, error) {
 	tb.Helper()
-	if options.Username != "" {
-		return []nats.Option{
-			nats.UserInfo(options.Username, options.Password),
-		}
+	switch {
+	case options.CustomClientAuthentication != nil:
+		return inspector{
+			login: InspectorIdentity(tb),
+		}, nil
+	case len(options.TrustedOperators) > 0:
+		return inspector{
+			leftOut: true,
+		}, nil
+	case len(options.Users) > 0:
+		options.Users = append(options.Users, &server.User{
+			Username: Inspector,
+			Password: inspectorPassword,
+		})
+		return inspector{
+			login: InspectorIdentity(tb),
+		}, nil
+	case len(options.Nkeys) > 0:
+		return inspector{}, errNkeyLogin
+	case options.Authorization != "":
+		return inspector{}, errTokenLogin
 	}
-	return append(InspectorIdentity(tb), nats.UserInfo(Inspector, inspectorPassword))
-}
-
-func refusesInspector(options *server.Options) bool {
-	return len(options.TrustedOperators) > 0
+	return inspector{
+		login: []nats.Option{
+			nats.UserInfo(options.Username, options.Password),
+		},
+	}, nil
 }
 
 func WriteCreds(tb testing.TB) string {

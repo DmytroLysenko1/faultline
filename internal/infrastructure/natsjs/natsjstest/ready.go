@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -103,33 +105,38 @@ func refusedWith(err error, code jetstream.ErrorCode) bool {
 	return ok && refusal.ErrorCode == code
 }
 
+func (c *Cluster) inspectWith(options *server.Options) {
+	c.tb.Helper()
+	admitted, err := admitInspector(c.tb, options)
+	if err != nil {
+		c.tb.Fatalf("nats server %s: %v", options.ServerName, err)
+	}
+	c.inspectors = append(c.inspectors, admitted)
+}
+
 func (c *Cluster) awaitEveryAnswer() {
 	c.tb.Helper()
-	for node, options := range c.options {
-		if refusesInspector(options) {
+	for node, admitted := range c.inspectors {
+		if admitted.leftOut {
 			continue
 		}
-		c.awaitAnswersTo(node)
+		Eventually(c.tb, fmt.Sprintf("an answer from every nats server to server %d", node), func(ctx context.Context) error {
+			return c.answeredOver(ctx, node)
+		})
 	}
 }
 
-func (c *Cluster) awaitAnswersTo(node int) {
-	c.tb.Helper()
-	nc := c.inspect(node)
-	defer nc.Close()
-	Eventually(c.tb, fmt.Sprintf("an answer from every nats server to server %d", node), func(ctx context.Context) error {
-		return answeredBy(ctx, nc, c.running())
-	})
-}
-
-func (c *Cluster) inspect(node int) *nats.Conn {
-	c.tb.Helper()
-	identity := inspectorOf(c.tb, c.options[node])
-	nc, err := nats.Connect("", append(identity, nats.InProcessServer(c.Servers[node]), nats.NoReconnect())...)
+func (c *Cluster) answeredOver(ctx context.Context, node int) error {
+	inProcess := []nats.Option{
+		nats.InProcessServer(c.Servers[node]),
+		nats.NoReconnect(),
+	}
+	nc, err := nats.Connect("", slices.Concat(c.inspectors[node].login, inProcess)...)
 	if err != nil {
-		c.tb.Fatalf("inspect nats server %d: %v", node, err)
+		return fmt.Errorf("log in to nats server %d: %w", node, err)
 	}
-	return nc
+	defer nc.Close()
+	return answeredBy(ctx, nc, c.running())
 }
 
 func answeredBy(ctx context.Context, nc *nats.Conn, servers int) error {
