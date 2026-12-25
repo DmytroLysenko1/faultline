@@ -698,6 +698,20 @@ func TestAPurgeWithoutANewSequenceIsReread(t *testing.T) {
 	})
 }
 
+func TestARevokeAndAnIssueBetweenTwoChecksAreBothSeen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w, grants := seeded(t, 3)
+		r := start(t, w)
+		w.revoke(grants[1].ID)
+		issued := testGrant(t, 40)
+		w.issue(&issued)
+		time.Sleep(reload + time.Second)
+		if r.has(grants[1].ID) || !r.has(issued.ID) {
+			t.Errorf("revoked token accepted = %t, issued token accepted = %t, want false and true", r.has(grants[1].ID), r.has(issued.ID))
+		}
+	})
+}
+
 func TestAWriteDuringARereadIsPickedUpNextCheck(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w, grants := seeded(t, 2)
