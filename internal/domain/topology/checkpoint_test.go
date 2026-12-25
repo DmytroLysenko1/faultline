@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"iter"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -659,19 +660,49 @@ func TestADamagedCheckpointIsRejected(t *testing.T) {
 	}
 }
 
-func reseal(data []byte) []byte {
-	const header, frame, crc = 8, 5, 4
-	out := slices.Clone(data)
-	for at := header; at+frame <= len(out); {
-		length := int(binary.LittleEndian.Uint32(out[at+1:]))
-		end := at + frame + length
-		if end+crc > len(out) {
-			return out
+const (
+	checkpointHeaderBytes = 8
+	chunkTagBytes         = 1
+	chunkFrameBytes       = 5
+	chunkCRCBytes         = 4
+)
+
+type chunk struct {
+	Start int
+	CRC   int
+	End   int
+}
+
+func (c chunk) length() int {
+	return c.CRC - c.Start - chunkFrameBytes
+}
+
+func (c chunk) resize(image []byte, length int) {
+	binary.LittleEndian.PutUint32(image[c.Start+chunkTagBytes:], uint32(length))
+}
+
+func chunks(image []byte) iter.Seq[chunk] {
+	return func(yield func(chunk) bool) {
+		for start := checkpointHeaderBytes; start+chunkFrameBytes <= len(image); {
+			crc := start + chunkFrameBytes + int(binary.LittleEndian.Uint32(image[start+chunkTagBytes:]))
+			found := chunk{
+				Start: start,
+				CRC:   crc,
+				End:   crc + chunkCRCBytes,
+			}
+			if found.End > len(image) || !yield(found) {
+				return
+			}
+			start = found.End
 		}
-		sum := crc32.Update(0, crc32.MakeTable(crc32.Castagnoli), out[at:at+frame])
-		sum = crc32.Update(sum, crc32.MakeTable(crc32.Castagnoli), out[at+frame:end])
-		binary.LittleEndian.PutUint32(out[end:], sum)
-		at = end + crc
+	}
+}
+
+func reseal(data []byte) []byte {
+	out := slices.Clone(data)
+	for c := range chunks(out) {
+		sum := crc32.Checksum(out[c.Start:c.CRC], crc32.MakeTable(crc32.Castagnoli))
+		binary.LittleEndian.PutUint32(out[c.CRC:], sum)
 	}
 	return out
 }
@@ -694,21 +725,13 @@ func mirroredBuilder(tb testing.TB, count int) *topology.Builder {
 	return builder
 }
 
-const (
-	checkpointHeaderBytes = 8
-	chunkFrameBytes       = 5
-	chunkCRCBytes         = 4
-)
-
 func sections(data []byte) ([]byte, [][]byte) {
 	var split [][]byte
 	start := checkpointHeaderBytes
-	for at := start; at+chunkFrameBytes <= len(data); {
-		length := int(binary.LittleEndian.Uint32(data[at+1:]))
-		at += chunkFrameBytes + length + chunkCRCBytes
-		if length == 0 {
-			split = append(split, data[start:at])
-			start = at
+	for c := range chunks(data) {
+		if c.length() == 0 {
+			split = append(split, data[start:c.End])
+			start = c.End
 		}
 	}
 	return data[:checkpointHeaderBytes], split
@@ -871,13 +894,10 @@ func replaceOnce(tb testing.TB, image, stored, forged []byte) []byte {
 		tb.Fatalf("%d copies of %q in the checkpoint, want 1", bytes.Count(image, stored), stored)
 	}
 	resized := slices.Clone(image)
-	for at := checkpointHeaderBytes; at < found; {
-		length := binary.LittleEndian.Uint32(image[at+1:])
-		end := at + chunkFrameBytes + int(length) + chunkCRCBytes
-		if end > found {
-			binary.LittleEndian.PutUint32(resized[at+1:], length+uint32(len(forged)-len(stored)))
+	for c := range chunks(image) {
+		if c.Start < found && found < c.End {
+			c.resize(resized, c.length()+len(forged)-len(stored))
 		}
-		at = end
 	}
 	return reseal(bytes.Replace(resized, stored, forged, 1))
 }
