@@ -51,6 +51,7 @@ const (
 	stopNever             = -1
 	paddingHeaderName     = "X-Padding: "
 	oversizedHeaderBytes  = 24 << 10
+	overLimitHeaderBytes  = 24_576
 	fittingHeaderBytes    = 17 << 10
 	pipelinedConnections  = 20
 	pipelinedRequests     = 8
@@ -82,6 +83,8 @@ const (
 	slowAuthentication    = 2 * time.Millisecond
 	shutdownPollSlack     = time.Second
 	fittingMessageBytes   = 16_000
+	fittingHelloBytes     = 8_000
+	handshakeLimitBytes   = 8_192
 	fillingMessageBytes   = 20_000
 	overfullMessageBytes  = 30_000
 	tinyRecordBytes       = 100
@@ -89,7 +92,7 @@ const (
 	exportsReadAhead      = 13
 	fedPartBytes          = 19_000
 	keyUpdatesInARow      = 16
-	largeHelloProtocols   = 35
+	largeHelloProtocols   = 24
 	largeProtocolBytes    = 250
 	slowRecordBytes       = 4 << 10
 	slowRecordPause       = 10 * time.Millisecond
@@ -1447,7 +1450,7 @@ type failedHandshakeCase struct {
 func failedHandshakeCases() []failedHandshakeCase {
 	plain := []byte(plainRequest)
 	garbage := []byte(garbageHandshake)
-	started := unfinishedClientHello(fittingMessageBytes)
+	started := unfinishedClientHello(fittingHelloBytes)
 	return []failedHandshakeCase{
 		{
 			name: "nothing sent",
@@ -1466,10 +1469,10 @@ func failedHandshakeCases() []failedHandshakeCase {
 			},
 		},
 		{
-			name:   "a client hello over the read budget",
+			name:   "a client hello over the handshake budget",
 			stream: unfinishedClientHello(maxClientHelloBytes),
 			want: failedHandshakeOutcome{
-				Taken:  receivedBudgetBytes,
+				Taken:  handshakeLimitBytes,
 				Logged: 1,
 			},
 		},
@@ -1495,6 +1498,7 @@ func failedHandshakeCases() []failedHandshakeCase {
 
 type spentBudgetOutcome struct {
 	Taken   int
+	First   error
 	Refused bool
 }
 
@@ -1504,17 +1508,18 @@ func TestABudgetedConnectionTakesExactlyItsBudget(t *testing.T) {
 	writer.sendBytes(make([]byte, readBudgetBytes+1))
 	budgeted := newBudgetConn(server, readBudgetBytes)
 	buffer := make([]byte, readBudgetBytes+1)
-	taken, _ := budgeted.Read(buffer)
+	taken, first := budgeted.Read(buffer)
 	_, err := budgeted.Read(buffer)
 	got := spentBudgetOutcome{
 		Taken:   taken,
+		First:   first,
 		Refused: errors.Is(err, errReadBudgetSpent),
 	}
 	want := spentBudgetOutcome{
 		Taken:   readBudgetBytes,
 		Refused: true,
 	}
-	if diff := cmp.Diff(want, got); diff != "" {
+	if diff := cmp.Diff(want, got, cmpopts.EquateErrors()); diff != "" {
 		t.Errorf("one byte over the budget (-want +got):\n%s", diff)
 	}
 }
@@ -2215,7 +2220,7 @@ func splitHeaderCases() []splitHeaderCase {
 		},
 		{
 			name:        "the first request of 24576 header bytes after a record of 4096",
-			headerBytes: 24_576,
+			headerBytes: overLimitHeaderBytes,
 			send:        splitAt(4_096),
 			want: pipelinedOutcome{
 				Statuses: []int{http.StatusBadRequest},
@@ -2224,7 +2229,7 @@ func splitHeaderCases() []splitHeaderCase {
 		{
 			name:        "the second request of 24576 header bytes after a record of 4096",
 			warm:        true,
-			headerBytes: 24_576,
+			headerBytes: overLimitHeaderBytes,
 			send:        splitAt(4_096),
 			want: pipelinedOutcome{
 				Statuses:    []int{http.StatusOK, http.StatusBadRequest},
@@ -2869,13 +2874,6 @@ func TestAnUnfinishedHandshakeMessageStaysWithinTheConnectionsBudget(t *testing.
 	}
 }
 
-func withoutAToken(*testing.T) rawRequest {
-	return rawRequest{
-		method: http.MethodGet,
-		target: tracesPath.String(),
-	}
-}
-
 func feedBetweenAnswers(t *testing.T, port httpPort, request rawRequest) {
 	t.Helper()
 	conn := port.inner.connect(t)
@@ -2909,7 +2907,7 @@ func feedBetweenAnswers(t *testing.T, port httpPort, request rawRequest) {
 func TestAnUnfinishedHandshakeMessageFedBetweenAnswersStaysWithinTheConnectionsBudget(t *testing.T) {
 	requests := map[string]func(*testing.T) rawRequest{
 		"behind exports":                  exportOf,
-		"behind requests without a token": withoutAToken,
+		"behind requests without a token": getWithoutAToken,
 	}
 	for name, request := range requests {
 		for _, connections := range []int{DefaultAllMaxConnections, DefaultMaxConnections} {
@@ -2928,13 +2926,61 @@ func TestAnUnfinishedHandshakeMessageFedBetweenAnswersStaysWithinTheConnectionsB
 	}
 }
 
+func parsedExport(t *testing.T, stream []byte) *http.Request {
+	t.Helper()
+	request, err := http.ReadRequest(bufio.NewReader(bytes.NewReader(stream)))
+	if err != nil {
+		t.Fatalf("parse the export: %v", err)
+	}
+	return request
+}
+
+func TestTheTrailersAreDroppedFromTheRequestTheServerKeeps(t *testing.T) {
+	declaring := exportOf(t)
+	declaring.chunked = true
+	declaring.headers = append(declaring.headers, "Trailer: X-Late")
+	tests := []struct {
+		name   string
+		stream []byte
+		read   func(io.Reader) error
+	}{
+		{
+			name:   "declared in the header of an unread body",
+			stream: declaring.encoded(),
+			read: func(io.Reader) error {
+				return nil
+			},
+		},
+		{
+			name:   "sent behind a body that is read",
+			stream: exportOfManyNames(t),
+			read: func(body io.Reader) error {
+				_, err := io.Copy(io.Discard, body)
+				return err
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			kept := parsedExport(t, test.stream)
+			exchange := newHTTPExchange(t.Context(), nil, kept, newEvents(testOptions()))
+			if err := test.read(exchange.request.Body); err != nil {
+				t.Fatalf("read the body: %v", err)
+			}
+			if diff := cmp.Diff(http.Header(nil), kept.Trailer); diff != "" {
+				t.Errorf("trailers kept with the request (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 func TestAnUnfinishedClientHelloStaysWithinTheConnectionsBudget(t *testing.T) {
 	for _, connections := range []int{DefaultAllMaxConnections, DefaultMaxConnections} {
 		t.Run(fmt.Sprintf("%d connections", connections), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				port := serveHTTPPort(t, portFor(connections, acceptingAll), true)
 				got := fillTwice(t, port, connections, func() {
-					newRawClient(t, port.inner.connect(t)).sendBytes(unfinishedClientHello(fillingMessageBytes))
+					newRawClient(t, port.inner.connect(t)).sendBytes(unfinishedClientHello(fittingHelloBytes))
 					synctest.Wait()
 				})
 				if diff := cmp.Diff(connectionsLeft(1, 0)(connections), got); diff != "" {

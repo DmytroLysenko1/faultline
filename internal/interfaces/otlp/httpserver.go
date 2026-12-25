@@ -20,6 +20,7 @@ const (
 	netHTTPHeaderSlackBytes = 4 << 10
 	readBudgetBytes         = MaxHeaderListBytes + netHTTPHeaderSlackBytes - 1
 	receivedBudgetBytes     = 20<<10 - 1
+	handshakeBudgetBytes    = 8 << 10
 	liftedBudgetBytes       = math.MaxInt64
 	maxHeaderValues         = 500
 	readOperation           = "read"
@@ -46,11 +47,15 @@ func (b *readBudget) read(from net.Conn, p []byte) (int, error) {
 }
 
 func (b *readBudget) lift() {
-	b.left.Store(liftedBudgetBytes)
+	b.limitTo(liftedBudgetBytes)
 }
 
 func (b *readBudget) arm() {
-	b.left.Store(b.size)
+	b.limitTo(b.size)
+}
+
+func (b *readBudget) limitTo(bytes int64) {
+	b.left.Store(bytes)
 }
 
 type budgetConn struct {
@@ -108,6 +113,7 @@ func newSecuredConn(conn net.Conn, config *tls.Config) *securedConn {
 		},
 	}
 	secured.budget.arm()
+	secured.received.budget.limitTo(handshakeBudgetBytes)
 	return secured
 }
 
@@ -206,13 +212,15 @@ func readingCut(ctx context.Context) bool {
 
 type trackedBody struct {
 	io.ReadCloser
-	atEOF bool
+	request *http.Request
+	atEOF   bool
 }
 
 func (b *trackedBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	if errors.Is(err, io.EOF) {
 		b.atEOF = true
+		b.request.Trailer = nil
 	}
 	return n, err
 }

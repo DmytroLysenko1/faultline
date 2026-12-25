@@ -15,20 +15,6 @@ type heapOf struct {
 	Ingester int64
 }
 
-func TestHTTPConnectionsHeapBytes(t *testing.T) {
-	want := heapOf{
-		All:      1_214_480,
-		Ingester: 19_431_680,
-	}
-	got := heapOf{
-		All:      otlp.HTTPConnectionsHeapBytes(4),
-		Ingester: otlp.HTTPConnectionsHeapBytes(64),
-	}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("heap of the http connections (-want +got):\n%s", diff)
-	}
-}
-
 func TestConnectionsHeapBytes(t *testing.T) {
 	want := heapOf{
 		All:      21_299_200,
