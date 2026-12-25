@@ -339,7 +339,7 @@ func baseOptions(options *settled, role string, timeout time.Duration) []nats.Op
 		nats.Timeout(timeout),
 		nats.DrainTimeout(drainTimeout),
 	}
-	return slices.Concat(required, optionalSettings(options))
+	return slices.Concat(required, socketWriteOptions(timeout), optionalSettings(options))
 }
 
 func optionalSettings(options *settled) []nats.Option {
