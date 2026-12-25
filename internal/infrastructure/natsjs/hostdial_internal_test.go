@@ -137,7 +137,7 @@ func TestAHostIsReachedWhileOneOfItsAddressesAnswers(t *testing.T) {
 			},
 		},
 		{
-			name: "the IPv6 address is dead, the IPv4 one answers",
+			name: "the IPv6 address is dead and the IPv4 one answers",
 			args: namedAddresses{
 				found: []string{"2001:db8::1", "192.0.2.1"},
 			},
@@ -147,7 +147,7 @@ func TestAHostIsReachedWhileOneOfItsAddressesAnswers(t *testing.T) {
 			},
 		},
 		{
-			name: "the IPv4 address is dead, the IPv6 one answers",
+			name: "the IPv4 address is dead and the IPv6 one answers",
 			args: namedAddresses{
 				found: []string{"192.0.2.1", "2001:db8::1"},
 			},
@@ -157,7 +157,7 @@ func TestAHostIsReachedWhileOneOfItsAddressesAnswers(t *testing.T) {
 			},
 		},
 		{
-			name: "the resolver answers late, the addresses share what it left",
+			name: "the resolver answers late and the addresses share what it left",
 			args: namedAddresses{
 				found: addressesUpTo(2),
 				after: lateLookup,
@@ -168,7 +168,7 @@ func TestAHostIsReachedWhileOneOfItsAddressesAnswers(t *testing.T) {
 			},
 		},
 		{
-			name: "no address answers, the dial ends with its timeout",
+			name: "no address answers and the dial ends with its timeout",
 			args: namedAddresses{
 				found: addressesUpTo(3),
 			},

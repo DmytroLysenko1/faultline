@@ -183,7 +183,7 @@ func TestUnsentIsOnlyWhatTheClientNeverSent(t *testing.T) {
 		{name: "no stream response", args: jetstream.ErrNoStreamResponse, want: true},
 		{name: "a lost connection while waiting", args: nats.ErrDisconnected},
 		{
-			name: "a cut write, some bytes may have left",
+			name: "a cut write some bytes may have left",
 			args: cutWrite(os.ErrDeadlineExceeded),
 		},
 		{
