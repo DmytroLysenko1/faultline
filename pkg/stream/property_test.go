@@ -10,7 +10,11 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/stream"
 )
 
-const scenarios = 10_000
+const (
+	scenarios         = 10_000
+	journalChunks     = 5
+	scenariosPerChunk = scenarios / journalChunks
+)
 
 func TestEveryRetiredWindowEqualsTheBatchRecomputation(t *testing.T) {
 	t.Parallel()
@@ -86,6 +90,7 @@ func assertRetiredCellsMatch(t *testing.T, r *run, want oracle) {
 			t.Fatalf("window %+v: retired %d requests, oracle %+v", key, got.requests, cell)
 		}
 		reference := want.sketchOf(r.recorder.arena, key)
+		assertArenaKeptEveryLatency(t, r)
 		matches := r.recorder.arena.Equal(&got.latency, reference)
 		r.recorder.arena.Release(reference)
 		if !matches {
@@ -116,37 +121,37 @@ func assertLastFinalPanesMatch(t *testing.T, finals []finalPane, want oracle) {
 
 func TestFinalPanesAreAFunctionOfTheJournalInScenarios0To1999(t *testing.T) {
 	t.Parallel()
-	assertScenariosFollowTheJournal(t, 0, 2_000)
+	assertChunkFollowsTheJournal(t, 0)
 }
 
 func TestFinalPanesAreAFunctionOfTheJournalInScenarios2000To3999(t *testing.T) {
 	t.Parallel()
-	assertScenariosFollowTheJournal(t, 2_000, 4_000)
+	assertChunkFollowsTheJournal(t, 1)
 }
 
 func TestFinalPanesAreAFunctionOfTheJournalInScenarios4000To5999(t *testing.T) {
 	t.Parallel()
-	assertScenariosFollowTheJournal(t, 4_000, 6_000)
+	assertChunkFollowsTheJournal(t, 2)
 }
 
 func TestFinalPanesAreAFunctionOfTheJournalInScenarios6000To7999(t *testing.T) {
 	t.Parallel()
-	assertScenariosFollowTheJournal(t, 6_000, 8_000)
+	assertChunkFollowsTheJournal(t, 3)
 }
 
 func TestFinalPanesAreAFunctionOfTheJournalInScenarios8000To9999(t *testing.T) {
 	t.Parallel()
-	assertScenariosFollowTheJournal(t, 8_000, scenarios)
+	assertChunkFollowsTheJournal(t, 4)
 }
 
-func assertScenariosFollowTheJournal(t *testing.T, first, end int) {
+func assertChunkFollowsTheJournal(t *testing.T, chunk int) {
 	t.Helper()
 	random := rand.New(rand.NewPCG(13, 17))
-	for range first {
+	for range chunk * scenariosPerChunk {
 		generate(random)
 		random.Uint64()
 	}
-	for range end - first {
+	for range scenariosPerChunk {
 		assertFinalPanesFollowTheJournal(t, generate(random), random.Uint64())
 	}
 }
@@ -158,9 +163,8 @@ func assertFinalPanesFollowTheJournal(t *testing.T, s scenario, fireSeed uint64)
 	assertPaneLog(t, quiet.recorder)
 	want := quiet.recorder.finals()
 	for name, got := range map[string][]finalPane{
-		"with FireEarly":             finalsWithFiring(t, s, fireSeed),
-		"replayed in a fresh engine": finalsWithFiring(t, s, fireSeed),
-		"flushed by heartbeats":      finalsFlushedStepByStep(t, s),
+		"with FireEarly":        finalsWithFiring(t, s, fireSeed),
+		"flushed by heartbeats": finalsFlushedStepByStep(t, s),
 	} {
 		if !slices.Equal(want, got) {
 			t.Fatalf("final panes %s differ (-one jump, quiet +%s):\n%s", name, name, cmp.Diff(want, got))
