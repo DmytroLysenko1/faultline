@@ -15,7 +15,7 @@ const (
 	lateness   = 30 * time.Second
 	slack      = 2
 	capacity   = 64
-	arenaSize  = 1 << 20
+	arenaSize  = 2 * sketch.MaxEntriesPerSketch
 )
 
 var (

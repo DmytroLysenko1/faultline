@@ -1,8 +1,8 @@
 package stream_test
 
 import (
-	"fmt"
 	"math/rand/v2"
+	"slices"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -10,18 +10,10 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/stream"
 )
 
-const (
-	scenarios      = 10_000
-	scenarioChunks = 8
-)
-
-type scenarioChunk struct {
-	name  string
-	count int
-	state []byte
-}
+const scenarios = 10_000
 
 func TestEveryRetiredWindowEqualsTheBatchRecomputation(t *testing.T) {
+	t.Parallel()
 	random := rand.New(rand.NewPCG(7, 11))
 	for range scenarios {
 		s := generate(random)
@@ -59,7 +51,16 @@ func runScenario(t *testing.T, s scenario, early bool, fire func() int) *run {
 			r.windows.FireEarly(everything())
 		}
 	}
+	assertArenaKeptEveryLatency(t, r)
 	return r
+}
+
+func assertArenaKeptEveryLatency(t *testing.T, r *run) {
+	t.Helper()
+	stats := r.recorder.arena.Stats
+	if stats.CollapsedAdds+stats.CollapsedSketches+stats.DroppedSamples != 0 {
+		t.Fatalf("the arena of %d entries is too small for the scenario: %+v", arenaSize, stats)
+	}
 }
 
 func noFiring() int {
@@ -113,43 +114,41 @@ func assertLastFinalPanesMatch(t *testing.T, finals []finalPane, want oracle) {
 	}
 }
 
-func TestFinalPanesAreAFunctionOfTheJournal(t *testing.T) {
-	for _, chunk := range chunksOf(t, rand.NewPCG(13, 17)) {
-		t.Run(chunk.name, func(t *testing.T) {
-			t.Parallel()
-			source := new(rand.PCG)
-			if err := source.UnmarshalBinary(chunk.state); err != nil {
-				t.Fatalf("restore the generator: %v", err)
-			}
-			random := rand.New(source)
-			for range chunk.count {
-				assertFinalPanesFollowTheJournal(t, generate(random), random.Uint64())
-			}
-		})
-	}
+func TestFinalPanesAreAFunctionOfTheJournalInScenarios0To1999(t *testing.T) {
+	t.Parallel()
+	assertScenariosFollowTheJournal(t, 0, 2_000)
 }
 
-func chunksOf(t *testing.T, source *rand.PCG) []scenarioChunk {
+func TestFinalPanesAreAFunctionOfTheJournalInScenarios2000To3999(t *testing.T) {
+	t.Parallel()
+	assertScenariosFollowTheJournal(t, 2_000, 4_000)
+}
+
+func TestFinalPanesAreAFunctionOfTheJournalInScenarios4000To5999(t *testing.T) {
+	t.Parallel()
+	assertScenariosFollowTheJournal(t, 4_000, 6_000)
+}
+
+func TestFinalPanesAreAFunctionOfTheJournalInScenarios6000To7999(t *testing.T) {
+	t.Parallel()
+	assertScenariosFollowTheJournal(t, 6_000, 8_000)
+}
+
+func TestFinalPanesAreAFunctionOfTheJournalInScenarios8000To9999(t *testing.T) {
+	t.Parallel()
+	assertScenariosFollowTheJournal(t, 8_000, scenarios)
+}
+
+func assertScenariosFollowTheJournal(t *testing.T, first, end int) {
 	t.Helper()
-	random := rand.New(source)
-	per := scenarios / scenarioChunks
-	chunks := make([]scenarioChunk, 0, scenarioChunks)
-	for index := range scenarioChunks {
-		state, err := source.MarshalBinary()
-		if err != nil {
-			t.Fatalf("save the generator: %v", err)
-		}
-		chunks = append(chunks, scenarioChunk{
-			name:  fmt.Sprintf("scenarios %d to %d", index*per, (index+1)*per-1),
-			count: per,
-			state: state,
-		})
-		for range per {
-			generate(random)
-			random.Uint64()
-		}
+	random := rand.New(rand.NewPCG(13, 17))
+	for range first {
+		generate(random)
+		random.Uint64()
 	}
-	return chunks
+	for range end - first {
+		assertFinalPanesFollowTheJournal(t, generate(random), random.Uint64())
+	}
 }
 
 func assertFinalPanesFollowTheJournal(t *testing.T, s scenario, fireSeed uint64) {
@@ -163,8 +162,8 @@ func assertFinalPanesFollowTheJournal(t *testing.T, s scenario, fireSeed uint64)
 		"replayed in a fresh engine": finalsWithFiring(t, s, fireSeed),
 		"flushed by heartbeats":      finalsFlushedStepByStep(t, s),
 	} {
-		if diff := cmp.Diff(want, got); diff != "" {
-			t.Fatalf("final panes %s differ (-one jump, quiet +%s):\n%s", name, name, diff)
+		if !slices.Equal(want, got) {
+			t.Fatalf("final panes %s differ (-one jump, quiet +%s):\n%s", name, name, cmp.Diff(want, got))
 		}
 	}
 }
