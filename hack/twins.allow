@@ -3,7 +3,6 @@ func 19 nodes: httpOp@internal/domain/telemetry/operation/normalize_test.go http
 func 20 nodes: ErrText@pkg/testkit/difftest/difftest.go errorText@pkg/filerefusal/filerefusal_test.go 1 — baseline 20c1bb2, owner pending
 func 20 nodes: nodesName@hack/natsaccounts/server_test.go nodesName@internal/infrastructure/natsjs/tokens/guards_internal_test.go 1 — baseline 20c1bb2, owner pending
 func 20 nodes: nonNegative@internal/domain/topology/matcher/checkpoint.go unsigned@internal/infrastructure/natsjs/checkpoint/pointer.go unsigned@internal/infrastructure/natsjs/record/encode.go 1 — baseline 20c1bb2, owner pending
-func 21 nodes: Final@internal/domain/topology/red_test.go Final@test/restart/restart_test.go 1 — baseline 20c1bb2, owner pending
 func 21 nodes: overLimitList@internal/domain/topology/cardinality/owners.go ownersOverLimit@internal/domain/topology/cardinality/property_test.go 1 — property-test oracle (Q8, owner 2026-12-07)
 func 22 nodes: exited@internal/application/rolestack/rolestacktest/supervised.go hasExited@internal/application/rolestack/supervisor.go 1 — baseline 20c1bb2, owner pending
 func 22 nodes: later@internal/domain/topology/red_test.go later@internal/domain/topology/snapshot.go later@internal/domain/topology/traffic/record.go later@test/replay/replay_test.go 1 — baseline 20c1bb2, owner pending
@@ -20,4 +19,3 @@ func 42 nodes: spansIn@internal/infrastructure/natsjs/feed/helpers_test.go spans
 func 43 nodes: callerContext@internal/infrastructure/natsjs/ensure_internal_test.go stopContext@internal/application/processing/partition_test.go 1 — baseline 20c1bb2, owner pending
 func 66 nodes: pointerFree@internal/domain/topology/red/red_test.go pointerFree@pkg/stream/slot_internal_test.go 1 — baseline 20c1bb2, owner pending
 type 1 methods: benchDirectory@internal/interfaces/otlp/tap_internal_test.go fixedDirectory@internal/interfaces/otlp/otlptest/authsource.go 1 — baseline 20c1bb2, owner pending
-type 1 methods: finalsSink@internal/domain/topology/red_test.go finalsSink@test/restart/restart_test.go 1 — baseline 20c1bb2, owner pending
