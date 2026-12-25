@@ -328,7 +328,7 @@ func TestLosingTheConsumersNodeLosesAndRepeatsNothing(t *testing.T) {
 
 	l.cluster.Stop(l.consumerNode(t))
 	l.publishMany(t, leaderRecords, traceStride)
-	after := receive(t, opened, leaderRecords)
+	after := receiveThrough(t, opened, 2*leaderRecords)
 
 	got := slices.Concat(before, after)
 	if diff := cmp.Diff(consecutive(1, 2*leaderRecords), sequencesOf(got)); diff != "" {

@@ -281,6 +281,23 @@ func receive(t *testing.T, opened *feed.Feed, count int) []processing.Delivery {
 	return nil
 }
 
+func receiveThrough(t *testing.T, opened *feed.Feed, sequence uint64) []processing.Delivery {
+	t.Helper()
+	var got []processing.Delivery
+	for range maxReceives {
+		deliveries, err := opened.Receive(t.Context(), receiveLimit, receiveWait)
+		if err != nil {
+			t.Fatalf("Receive after %d records, waiting for sequence %d: %v", len(got), sequence, err)
+		}
+		got = append(got, released(deliveries)...)
+		if len(got) > 0 && got[len(got)-1].Position().Sequence >= sequence {
+			return got
+		}
+	}
+	t.Fatalf("sequence %d is not among %d deliveries after %d receives", sequence, len(got), maxReceives)
+	return nil
+}
+
 func receiveUntilStopped(t *testing.T, opened *feed.Feed) ([]processing.Delivery, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), identityWait)
