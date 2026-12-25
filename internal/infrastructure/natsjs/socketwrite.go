@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sync/atomic"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -11,14 +12,14 @@ import (
 
 const socketWriteBudget = 2 * time.Second
 
-func socketWriteOptions(dialTimeout time.Duration) []nats.Option {
+var errSocketWrite = errors.New("write to the nats socket")
+
+func socketWriteOptions(clock clock, dialTimeout time.Duration) []nats.Option {
 	return []nats.Option{
 		nats.FlusherTimeout(socketWriteBudget),
 		nats.SkipHostLookup(),
 		nats.SetCustomDialer(cuttingDialer{
-			dialer: &net.Dialer{
-				Timeout: dialTimeout,
-			},
+			dialer: newHostDialer(clock, dialTimeout),
 		}),
 	}
 }
@@ -39,6 +40,8 @@ func (d cuttingDialer) Dial(network, address string) (net.Conn, error) {
 
 type cutConn struct {
 	net.Conn
+
+	cut atomic.Pointer[error]
 }
 
 func (c *cutConn) Write(data []byte) (int, error) {
@@ -46,9 +49,20 @@ func (c *cutConn) Write(data []byte) (int, error) {
 	if err == nil {
 		return written, nil
 	}
+	failure := fmt.Errorf("%w: %w", errSocketWrite, err)
+	c.cut.CompareAndSwap(nil, &failure)
 	closeErr := c.Close()
 	if errors.Is(closeErr, net.ErrClosed) {
 		closeErr = nil
 	}
-	return written, fmt.Errorf("write to the nats socket: %w", errors.Join(err, closeErr))
+	return written, errors.Join(failure, closeErr)
+}
+
+func (c *cutConn) Read(data []byte) (int, error) {
+	read, err := c.Conn.Read(data)
+	cut := c.cut.Load()
+	if err == nil || cut == nil {
+		return read, err
+	}
+	return read, *cut
 }

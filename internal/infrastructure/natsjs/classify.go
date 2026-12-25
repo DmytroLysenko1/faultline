@@ -140,6 +140,8 @@ var clientRules = []clientRule{
 	{target: nats.ErrConnectionDraining, reason: ReasonClosed},
 	{target: nats.ErrConnectionReconnecting, reason: ReasonDisconnected},
 	{target: nats.ErrDisconnected, reason: ReasonDisconnected},
+	{target: errSocketWrite, reason: ReasonDisconnected},
+	{target: net.ErrClosed, reason: ReasonDisconnected},
 }
 
 type PublishError struct {
@@ -288,6 +290,7 @@ func networkErrors() []error {
 		syscall.ENETUNREACH,
 		nats.ErrTimeout,
 		context.DeadlineExceeded,
+		errSocketWrite,
 	}
 }
 
