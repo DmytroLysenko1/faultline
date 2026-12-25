@@ -266,6 +266,13 @@ func TestAWatermarkCheckpointRefusesAWatermarkOffItsLatestCandidate(t *testing.T
 		"a candidate without a watermark": func(watermark *stream.Watermark) {
 			watermark.Current, watermark.CoverageStart = stream.Mark{}, stream.Mark{}
 		},
+		"a watermark without a candidate": func(watermark *stream.Watermark) {
+			*watermark = stream.Watermark{
+				Current:       watermark.Current,
+				MaxReceivedAt: watermark.MaxReceivedAt,
+				CoverageStart: watermark.CoverageStart,
+			}
+		},
 	}
 	for name, change := range tests {
 		t.Run(name, func(t *testing.T) {
