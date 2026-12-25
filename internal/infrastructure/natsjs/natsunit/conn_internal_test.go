@@ -321,7 +321,6 @@ func TestTheRetryJitterSpreadsBothWaysWithinAFifth(t *testing.T) {
 
 const (
 	guardSubject = "guard.write"
-	guardEvent   = "nats.write_not_denied"
 	guardUser    = "guarded"
 )
 
@@ -394,7 +393,7 @@ func TestTheLastWriteProbeSetsReadinessAndReportsAnOpenWrite(t *testing.T) {
 
 			got := guardWant{
 				Ready:  unit.ready(),
-				Events: len(logs.All(t, guardEvent)),
+				Events: len(logs.All(t, rolestacktest.EventWriteNotDenied)),
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("after the probe (-want +got):\n%s", diff)
