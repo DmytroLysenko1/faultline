@@ -82,6 +82,10 @@ func TestAWindowOffTheHorizonIsRefused(t *testing.T) {
 		{name: "a window one ring behind", damage: func(w *Windows[int, uint64]) {
 			firstLiveBucket(t, w).windowID -= w.slotsPer
 		}},
+		{name: "the window right after the horizon", damage: func(w *Windows[int, uint64]) {
+			b := &w.buckets[floorMod(w.batch.firstLive, w.slotsPer)]
+			b.windowID, b.final = w.batch.firstLive+w.slotsPer, false
+		}},
 		{name: "a closed window not marked final", damage: func(w *Windows[int, uint64]) {
 			b := firstLiveBucket(t, w)
 			b.final = !b.final
