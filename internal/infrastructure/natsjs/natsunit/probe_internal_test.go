@@ -34,7 +34,8 @@ const (
 	notDeniedText      = "write to a guarded stream is not denied"
 	hintWriteNotDenied = "the NATS user of this link may call the listed subjects; its rights must deny them " +
 		"(JetStream API calls that change or destroy streams, consumers, messages or the token bucket, " +
-		"and server monitoring); take the rights from the generator output (hack/natsaccounts)"
+		"and server monitoring); take the rights from the generator output (hack/natsaccounts); " +
+		"new accounts hide the journal, the checkpoints and the tokens until the previous files are put back"
 	hintInboxPrefixDenied = "INBOX_VARIABLE is outside the sub.allow of the creds or under their sub.deny; " +
 		"take the value from the generator output"
 	unreadScopeHint = "NATS did not name the account of the user of this link; " +

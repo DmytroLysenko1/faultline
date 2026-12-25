@@ -247,7 +247,8 @@ func TestAGuardProbeThatCouldNotDecideOnlyWarns(t *testing.T) {
 				Event: eventWriteNotDenied,
 				Hint: "the NATS user of this link may call the listed subjects; its rights must deny them " +
 					"(JetStream API calls that change or destroy streams, consumers, messages or the token bucket, " +
-					"and server monitoring); take the rights from the generator output (hack/natsaccounts)",
+					"and server monitoring); take the rights from the generator output (hack/natsaccounts); " +
+					"new accounts hide the journal, the checkpoints and the tokens until the previous files are put back",
 			},
 		},
 	}
