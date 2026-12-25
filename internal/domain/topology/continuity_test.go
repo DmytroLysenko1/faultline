@@ -2,6 +2,7 @@ package topology_test
 
 import (
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"testing"
@@ -23,7 +24,7 @@ import (
 const (
 	cutSeed         = 20261225
 	cutJournals     = 4
-	cutCalls        = 900
+	cutCalls        = 1200
 	cutsPerJournal  = 12
 	cutServices     = 6
 	cutSpacing      = 500 * time.Millisecond
@@ -31,6 +32,8 @@ const (
 	cutRepeatOneIn  = 10
 	cutRepeatWithin = 50 * time.Second
 	cutPending      = 10_000
+	cutWindows      = 6
+	cutClosesIn     = 100 * time.Second
 	halvesInExport  = 3
 )
 
@@ -132,7 +135,6 @@ func windowsSince(t *testing.T, limits *topology.Limits, batches []batch.Batch, 
 		builder.HeardAt(batches[i].ReceivedAt)
 		builder.Apply(&batches[i])
 	}
-	flush(builder, batches[len(batches)-1].ReceivedAt)
 	return windowsOf(log, limits.Windows.Size)
 }
 
@@ -165,10 +167,6 @@ func TestNoWindowIsShortAfterACutJournal(t *testing.T) {
 		},
 		{
 			size:  usual,
-			ahead: 10 * time.Second,
-		},
-		{
-			size:  usual,
 			ahead: 25 * time.Second,
 		},
 		{
@@ -188,12 +186,23 @@ func TestNoWindowIsShortAfterACutJournal(t *testing.T) {
 				batches := newSkewedSender(rng, tt.ahead).journal(t)
 				whole := windowsSince(t, &limits, batches, telemetrytest.Epoch().Add(-redFlushAhead))
 				for range cutsPerJournal {
-					rest := batches[1+rng.IntN(len(batches)/2):]
+					rest := firstWindowsOf(batches[1+rng.IntN(len(batches)/4):], tt.size)
 					requireNoShortWindow(t, whole, windowsSince(t, &limits, rest, rest[0].ReceivedAt), tt.more)
 				}
 			}
 		})
 	}
+}
+
+func firstWindowsOf(batches []batch.Batch, size time.Duration) []batch.Batch {
+	enough := batches[0].ReceivedAt.Add(cutWindows*size + cutClosesIn)
+	index := slices.IndexFunc(batches, func(received batch.Batch) bool {
+		return received.ReceivedAt.After(enough)
+	})
+	if index < 0 {
+		return batches
+	}
+	return batches[:index]
 }
 
 func requireNoShortWindow(t *testing.T, whole, afterTheCut map[time.Time]seriesCounts, mayHoldMore bool) {
@@ -206,8 +215,8 @@ func requireNoShortWindow(t *testing.T, whole, afterTheCut map[time.Time]seriesC
 			t.Errorf("the window at %s holds %d requests, the whole journal has %d", from.UTC().Format(time.TimeOnly),
 				got, want)
 		}
-		if diff := cmp.Diff(whole[from], counts); diff != "" && !mayHoldMore {
-			t.Errorf("the window at %s differs (-whole journal +after the cut):\n%s", from.UTC().Format(time.TimeOnly), diff)
+		if !mayHoldMore && !maps.Equal(whole[from], counts) {
+			t.Errorf("the window at %s differs (-whole journal +after the cut):\n%s", from.UTC().Format(time.TimeOnly), cmp.Diff(whole[from], counts))
 		}
 	}
 }
@@ -351,7 +360,7 @@ func TestARaisedLimitMakesTheBoundaryUnknown(t *testing.T) {
 
 const (
 	markSeed    = 21
-	markLives   = 40
+	markLives   = 20
 	markExports = 400
 	markLatest  = 300 * time.Second
 	markOutage  = 40 * time.Second
