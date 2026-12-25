@@ -109,6 +109,12 @@ func admitInspector(tb testing.TB, options *server.Options) (inspector, error) {
 		return inspector{
 			login: InspectorIdentity(tb),
 		}, nil
+	}
+	return passwordLogin(options)
+}
+
+func passwordLogin(options *server.Options) (inspector, error) {
+	switch {
 	case len(options.Nkeys) > 0:
 		return inspector{}, errNkeyLogin
 	case options.Authorization != "":
