@@ -33,3 +33,14 @@ func (t *Traffic) ForgetNode(node int) {
 func (t *Traffic) ForgetEdge(edge int) {
 	t.book.edges[edge] = edgeEnds{}
 }
+
+func (t *Traffic) RecordWithoutAKind(subject int32) {
+	current := t.watermark.Current
+	t.subjects.Begin(current, current.Time)
+	t.recordSubject(&event{
+		subject: subjectKey{
+			Subject: subject,
+		},
+	}, current.Time)
+	t.subjects.End()
+}

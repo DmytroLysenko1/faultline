@@ -190,11 +190,14 @@ func TestTrafficRefusesAWindowOfASubjectTheBookDoesNotName(t *testing.T) {
 		"edge": func(built *traffic.Traffic) {
 			built.ForgetEdge(0)
 		},
+		"neither a node nor an edge": func(built *traffic.Traffic) {
+			built.RecordWithoutAKind(0)
+		},
 	}
-	for name, forget := range tests {
+	for name, change := range tests {
 		t.Run(name, func(t *testing.T) {
 			original, _ := playFor(t, 7, testLimits(), batchesEach)
-			forget(original.traffic)
+			change(original.traffic)
 
 			_, err := restoreTraffic(t, testLimits(), generatedSubjects(), trafficCheckpoint(t, original.traffic))
 
