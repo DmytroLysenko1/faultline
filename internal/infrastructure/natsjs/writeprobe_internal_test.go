@@ -5,10 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/nats-io/nats.go"
+	"github.com/samber/lo"
+
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
 
 const (
@@ -618,6 +623,52 @@ func TestTheUserComesFromUserInfo(t *testing.T) {
 			if diff := cmp.Diff(tt.want, got, cmp.AllowUnexported(want{})); diff != "" {
 				t.Errorf("userFrom (-want +got):\n%s", diff)
 			}
+		})
+	}
+}
+
+func TestAProbeEndsWithTheLastDenialWithoutAWait(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{
+			name: "every target denied",
+			args: []string{
+				probedSubject,
+				foreignSubject,
+			},
+		},
+		{
+			name: "no targets",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				link := silentLink(t, rolePublish)
+				targets := lo.Map(tt.args, func(subject string, _ int) ProbeTarget {
+					return PublishGuard(subject, nil, nil)
+				})
+				budget, cancel := context.WithTimeout(t.Context(), ProbeBudget)
+				defer cancel()
+				ended := make(chan error, 1)
+				started := time.Now()
+				go func() {
+					_, err := ProbeWriteDenied(budget, link, targets)
+					ended <- err
+				}()
+				synctest.Wait()
+
+				for _, subject := range tt.args {
+					link.Violations.consume(violation("Publish", subject))
+				}
+
+				if err := <-ended; err != nil {
+					t.Errorf("ProbeWriteDenied = %v, want every target denied", err)
+				}
+				difftest.Assert(t, "time from the start to the end", time.Duration(0), time.Since(started))
+			})
 		})
 	}
 }
