@@ -157,23 +157,24 @@ func TestDialEachUsesTheSameCredentials(t *testing.T) {
 }
 
 func TestDialEachStopsOnCancel(t *testing.T) {
-	options := patientOptionsFor(t, []string{
+	settings := natsunittest.Settings(t, patientOptionsFor(t, []string{
 		natsjstest.SilentEndpoint(t).URL,
 		natsjstest.SilentEndpoint(t).URL,
 		natsjstest.SilentEndpoint(t).URL,
-	})
+	}))
 	ctx, cancel := context.WithCancel(t.Context())
 	stop := time.AfterFunc(dialDeadline, cancel)
 	defer stop.Stop()
 	started := time.Now()
 
-	report, err := natsjs.DialEach(ctx, natsunittest.Settings(t, options))
+	report, err := natsjs.DialEach(ctx, settings)
 
 	if !errors.Is(err, ctx.Err()) || report.Failures != nil {
 		t.Fatalf("DialEach = %+v, %v; want the cancel and no failures", report, err)
 	}
 	if took := time.Since(started); took >= natsjstest.SettleWithin {
-		t.Errorf("DialEach returned %s after a cancel at %s", took, dialDeadline)
+		t.Errorf("DialEach took %s, want the cancel to end it before one connect timeout of %s", took,
+			natsjstest.SettleWithin)
 	}
 }
 

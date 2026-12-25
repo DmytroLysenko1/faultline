@@ -14,9 +14,9 @@ import (
 
 const (
 	heldDialURL   = "nats://127.0.0.1:4222"
-	cancelAfter   = 50 * time.Millisecond
-	shortHold     = cancelAfter + closedCallbackWait/2
-	pastTheSettle = cancelAfter + 2*closedCallbackWait
+	leaveAfter    = 50 * time.Millisecond
+	shortHold     = 550 * time.Millisecond
+	pastTheSettle = 2050 * time.Millisecond
 )
 
 var errHeldDial = errors.New("held dial released")
@@ -34,58 +34,92 @@ func (d *heldDialer) Dial(string, string) (net.Conn, error) {
 	return nil, errHeldDial
 }
 
+type abandonArgs struct {
+	hold  time.Duration
+	leave func(parent context.Context, after time.Duration) (context.Context, context.CancelFunc)
+}
+
 type abandonWant struct {
 	EndedFirst bool
 	Unsettled  bool
+	Took       time.Duration
 }
 
-func TestACancelledDialReturnsOnlyAfterItsDialEndsWithinTheSettleWait(t *testing.T) {
+func cancelledAfter(parent context.Context, after time.Duration) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(parent)
+	time.AfterFunc(after, cancel)
+	return ctx, cancel
+}
+
+func TestAnAbandonedDialReturnsWhenItsDialEndsOrTheSettleWaitDoes(t *testing.T) {
 	tests := []struct {
 		name    string
-		args    time.Duration
+		args    abandonArgs
 		want    abandonWant
 		wantErr error
 	}{
 		{
 			name: "the dial ends within the settle wait",
-			args: shortHold,
+			args: abandonArgs{
+				hold:  shortHold,
+				leave: cancelledAfter,
+			},
 			want: abandonWant{
 				EndedFirst: true,
+				Took:       550 * time.Millisecond,
 			},
 			wantErr: context.Canceled,
 		},
 		{
 			name: "the dial outlives the settle wait",
-			args: pastTheSettle,
+			args: abandonArgs{
+				hold:  pastTheSettle,
+				leave: cancelledAfter,
+			},
 			want: abandonWant{
 				Unsettled: true,
+				Took:      1050 * time.Millisecond,
 			},
 			wantErr: context.Canceled,
+		},
+		{
+			name: "the dial outlives the settle wait after the deadline",
+			args: abandonArgs{
+				hold:  pastTheSettle,
+				leave: context.WithTimeout,
+			},
+			want: abandonWant{
+				Unsettled: true,
+				Took:      1050 * time.Millisecond,
+			},
+			wantErr: context.DeadlineExceeded,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				dialer := &heldDialer{
-					hold:  tt.args,
+					hold:  tt.args.hold,
 					ended: make(chan struct{}),
 				}
-				ctx, cancel := context.WithCancel(t.Context())
-				stop := time.AfterFunc(cancelAfter, cancel)
-				defer stop.Stop()
+				ctx, cancel := tt.args.leave(t.Context(), leaveAfter)
+				defer cancel()
 				settings := []nats.Option{
 					nats.SetCustomDialer(dialer),
 					nats.Timeout(pastTheSettle),
 				}
+				started := time.Now()
 
 				_, err := connectWith(ctx, heldDialURL, settings, nil)
 
+				took := time.Since(started)
 				if !errors.Is(err, tt.wantErr) {
 					t.Fatalf("connectWith = %v, want %v", err, tt.wantErr)
 				}
 				got := abandonWant{
 					EndedFirst: endedBy(dialer.ended),
 					Unsettled:  errors.Is(err, errDialUnsettled),
+					Took:       took,
 				}
 				if diff := cmp.Diff(tt.want, got); diff != "" {
 					t.Errorf("abandoned dial (-want +got):\n%s", diff)

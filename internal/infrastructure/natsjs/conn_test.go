@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -17,6 +18,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
@@ -154,27 +156,36 @@ func TestDialToNobodyFails(t *testing.T) {
 	}
 }
 
-func TestDialStaysWithinItsDeadline(t *testing.T) {
+func TestDialToRefusedServersEndsWithoutAWait(t *testing.T) {
 	cluster := natsjstest.Start(t, singleNode)
-	urls := cluster.URLs()
+	stopped := cluster.URLs()[0]
 	cluster.Stop(0)
-	dead := []string{urls[0], natsjstest.RefusedURL, natsjstest.RefusedOtherURL}
-	ctx, cancel := context.WithTimeout(t.Context(), dialDeadline)
+	settings := natsunittest.Settings(t, patientOptionsFor(t, []string{
+		stopped,
+		natsjstest.RefusedURL,
+		natsjstest.RefusedOtherURL,
+	}))
+	synctest.Test(t, func(t *testing.T) {
+		started := time.Now()
+
+		_, err := natsjs.Dial(t.Context(), settings)
+
+		took := time.Since(started)
+		if err == nil {
+			t.Fatal("Dial to a dead list succeeded")
+		}
+		difftest.Assert(t, "time spent on refused servers", time.Duration(0), took)
+	})
+}
+
+func TestDialWithAnExpiredDeadlineIsRefused(t *testing.T) {
+	settings := natsunittest.Settings(t, optionsFor(t, []string{natsjstest.RefusedURL}))
+	expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer cancel()
-	started := time.Now()
 
-	_, err := natsjs.Dial(ctx, natsunittest.Settings(t, patientOptionsFor(t, dead)))
+	_, err := natsjs.Dial(expired, settings)
 
-	if err == nil {
-		t.Fatal("Dial to a dead list succeeded")
-	}
-	if took := time.Since(started); took >= natsjstest.SettleWithin {
-		t.Errorf("Dial took %s with a %s deadline", took, dialDeadline)
-	}
-	expired, cancelExpired := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
-	defer cancelExpired()
-	expiredSettings := natsunittest.Settings(t, optionsFor(t, urls))
-	if _, err := natsjs.Dial(expired, expiredSettings); !errors.Is(err, context.DeadlineExceeded) {
+	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("Dial with an expired deadline = %v, want DeadlineExceeded", err)
 	}
 }
@@ -252,17 +263,18 @@ func TestDialSharesItsDeadlineAmongSilentServers(t *testing.T) {
 	urls := lo.Map(silent, func(endpoint *natsjstest.Endpoint, _ int) string {
 		return endpoint.URL
 	})
+	settings := natsunittest.Settings(t, patientOptionsFor(t, urls))
 	ctx, cancel := context.WithTimeout(t.Context(), dialDeadline)
 	defer cancel()
 	started := time.Now()
 
-	_, err := natsjs.Dial(ctx, natsunittest.Settings(t, patientOptionsFor(t, urls)))
+	_, err := natsjs.Dial(ctx, settings)
 
 	if err == nil {
 		t.Fatal("Dial to silent servers succeeded")
 	}
 	if took := time.Since(started); took >= natsjstest.SettleWithin {
-		t.Errorf("Dial took %s with a %s deadline", took, dialDeadline)
+		t.Errorf("Dial took %s, want it to end before one connect timeout of %s", took, natsjstest.SettleWithin)
 	}
 	waittest.Eventually(t, "every silent server dialled", func() bool {
 		return lo.EveryBy(silent, func(endpoint *natsjstest.Endpoint) bool {
@@ -272,19 +284,18 @@ func TestDialSharesItsDeadlineAmongSilentServers(t *testing.T) {
 }
 
 func TestDialGivesUpWhenItsCallerCancels(t *testing.T) {
-	silent := natsjstest.SilentEndpoint(t).URL
+	settings := natsunittest.Settings(t, patientOptionsFor(t, []string{natsjstest.SilentEndpoint(t).URL}))
 	ctx, cancel := context.WithCancel(t.Context())
 	stop := time.AfterFunc(dialDeadline/2, cancel)
 	defer stop.Stop()
 	started := time.Now()
 
-	_, err := natsjs.Dial(ctx, natsunittest.Settings(t, patientOptionsFor(t, []string{silent})))
+	_, err := natsjs.Dial(ctx, settings)
 
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Dial = %v, want the cancel", err)
 	}
 	if took := time.Since(started); took >= natsjstest.SettleWithin {
-		t.Errorf("Dial returned %s after a cancel at %s, not before its %s connect timeout",
-			took, dialDeadline/2, natsjstest.SettleWithin)
+		t.Errorf("Dial took %s, want the cancel to end it before its connect timeout of %s", took, natsjstest.SettleWithin)
 	}
 }
