@@ -194,6 +194,14 @@ func prepareBuckets(
 }
 
 func ensureStream(ctx context.Context, js jetstream.JetStream, want *bucketWant) ([]natsjs.Drift, error) {
+	drifts, err := reconcile(ctx, js, want)
+	if errors.Is(err, jetstream.ErrStreamNotFound) {
+		return createStream(ctx, js, want)
+	}
+	return drifts, err
+}
+
+func createStream(ctx context.Context, js jetstream.JetStream, want *bucketWant) ([]natsjs.Drift, error) {
 	err := retrying(ctx, func(attempt context.Context) error {
 		_, err := js.CreateStream(attempt, want.config)
 		return err

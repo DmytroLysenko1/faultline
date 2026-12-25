@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
@@ -47,6 +48,11 @@ const (
 	fieldUsed             = "used"
 	runbookSection        = "runbook streams: changing partitions or replicas"
 	roleCredsDeadline     = time.Second
+	skeletonStoreBytes    = 5 << 30
+	skeletonStreamBytes   = 2 << 30
+	defaultBucketBytes    = 1474 << 20
+	fittingBucketBytes    = 1536 << 20
+	unfittingBucketBytes  = 3 << 30
 )
 
 type provisioned struct {
@@ -246,6 +252,86 @@ func TestProvisionWithImmutableDriftExitsWithTwoAndLeavesTheStream(t *testing.T)
 		strings.Contains(fmt.Sprint(drift), fieldMaxAge),
 		strings.Contains(logs.String(), runbookSection),
 	})
+}
+
+func TestProvisionTwiceOnTheSkeletonVolume(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    int64
+		want    int64
+		wantErr string
+	}{
+		{
+			name: "the same settings",
+			args: defaultBucketBytes,
+			want: defaultBucketBytes,
+		},
+		{
+			name: "a larger checkpoint bucket the volume has room for",
+			args: fittingBucketBytes,
+			want: fittingBucketBytes,
+		},
+		{
+			name:    "a larger checkpoint bucket the volume has no room for",
+			args:    unfittingBucketBytes,
+			want:    defaultBucketBytes,
+			wantErr: objectStreamP0,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			url := rightstest.StartNATS(t, singleNode, onTheSkeletonVolume).URLs()[0]
+			logs := &logtest.Buffer{}
+			config := skeletonConfig(t, url, logtest.Logger(logs))
+			mustProvision(t, config, logs)
+			publishHeld(t, url, objectChunkSubjectP0, heldRecords)
+			config.Checkpoint.MaxBytes = tt.args
+
+			second := provisionOnce(t, config)
+
+			assertRefusalNames(t, second, tt.wantErr)
+			held := provisionedStream(t, url, objectStreamP0)
+			difftest.Assert(t, "bucket limit and chunks kept", []any{tt.want, uint64(heldRecords)}, []any{
+				held.Config.MaxBytes,
+				held.State.Msgs,
+			})
+		})
+	}
+}
+
+func TestAFirstProvisionWithoutRoomNamesTheBucket(t *testing.T) {
+	url := rightstest.StartNATS(t, singleNode, onTheSkeletonVolume).URLs()[0]
+	config := skeletonConfig(t, url, logtest.Logger(&logtest.Buffer{}))
+	config.Checkpoint.MaxBytes = unfittingBucketBytes
+
+	assertRefusalNames(t, provisionOnce(t, config), objectStreamP0)
+}
+
+func onTheSkeletonVolume(options *server.Options) {
+	options.JetStreamMaxStore = skeletonStoreBytes
+}
+
+func skeletonConfig(t *testing.T, url string, logger *slog.Logger) *Config {
+	t.Helper()
+	config := fullConfig(t, rights.ProvisionerName, url, logger, onePartition)
+	config.Topology.MaxBytesPerPartition = skeletonStreamBytes
+	config.Checkpoint.MaxBytes = defaultBucketBytes
+	return config
+}
+
+func assertRefusalNames(t *testing.T, got provisioned, name string) {
+	t.Helper()
+	want := rolestack.ExitOK
+	if name != "" {
+		want = rolestack.ExitFailure
+	}
+	difftest.Assert(t, "exit code and a refusal only when it failed", []any{want, name != ""}, []any{
+		got.Code,
+		got.Refusal != "",
+	})
+	if !strings.Contains(got.Refusal, name) {
+		t.Errorf("refusal %q does not name %s", got.Refusal, name)
+	}
 }
 
 func publishHeld(t *testing.T, url, subject string, records int) {

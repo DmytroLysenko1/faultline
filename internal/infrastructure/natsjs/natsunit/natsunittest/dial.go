@@ -6,9 +6,13 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 )
 
-const CloseWithin = 5 * time.Second
+const (
+	CloseWithin   = 5 * time.Second
+	connectWithin = 2 * time.Second
+)
 
 func Settings(tb testing.TB, options *natsjs.ConnOptions) natsjs.ConnSettings {
 	tb.Helper()
@@ -22,6 +26,17 @@ func Settings(tb testing.TB, options *natsjs.ConnOptions) natsjs.ConnSettings {
 func Dial(tb testing.TB, options *natsjs.ConnOptions) *natsjs.Conn {
 	tb.Helper()
 	return DialSettings(tb, Settings(tb, options))
+}
+
+func DialAs(tb testing.TB, url, credsFile, name string) *natsjs.Conn {
+	tb.Helper()
+	return Dial(tb, &natsjs.ConnOptions{
+		URLs:           []string{url},
+		CredsFile:      credsFile,
+		Name:           name,
+		ConnectTimeout: connectWithin,
+		Clock:          clock.System{},
+	})
 }
 
 func DialSettings(tb testing.TB, settings natsjs.ConnSettings) *natsjs.Conn {
