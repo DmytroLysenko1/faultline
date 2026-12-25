@@ -80,3 +80,4 @@ d89 tool hack/norace-tests-probes.sh - 67dd77cbd8a9
 d90 tool hack/norace-tests.sh - 09b6dcacb09c
 d92 make go.mod cc874fb833a2 47b4c553fd5c
 d91 make Makefile 56b9bc491520 3dbe5c28c8b2
+d93 allow hack/ssot.allow text "a clock is required" github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease - 3

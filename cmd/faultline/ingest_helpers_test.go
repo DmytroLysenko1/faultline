@@ -22,7 +22,6 @@ import (
 
 const (
 	testPublishBudget = 2 * time.Second
-	readyPath         = "/readyz"
 )
 
 func testTopology() natsjs.Topology {

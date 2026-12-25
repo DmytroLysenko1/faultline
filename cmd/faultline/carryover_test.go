@@ -26,6 +26,8 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules/routerulestest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit/selftraceunittest"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlpunit"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
@@ -158,29 +160,15 @@ func TestTheIngesterNamesOperationsWithItsRouteRules(t *testing.T) {
 	}
 }
 
-type recorderTracing struct {
-	provider *sdktrace.TracerProvider
-}
-
-func (r recorderTracing) TracerProvider() trace.TracerProvider {
-	return r.provider
-}
-
-func (r recorderTracing) Shutdown(ctx context.Context) error {
-	return r.provider.Shutdown(ctx)
-}
-
 func recordTracing(t *testing.T, role *rolestack.Stack) *tracetest.SpanRecorder {
 	t.Helper()
 	traced, found := role.Layers[0].Unit.(*selftraceunit.Unit)
 	if !found {
 		t.Fatalf("the first layer is %T, want the tracing unit", role.Layers[0].Unit)
 	}
-	recorder := tracetest.NewSpanRecorder()
-	traced.Open = selftraceunittest.Opened(recorderTracing{
-		provider: sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)),
-	})
-	return recorder
+	tracer := apiunittest.NewRecordingTracer()
+	traced.Open = selftraceunittest.Opened(tracer)
+	return tracer.Spans
 }
 
 type endedSpan struct {
@@ -272,12 +260,12 @@ func TestIngestPathIsNotTracedOnNATS(t *testing.T) {
 		polls++
 		return calls(t, graphs) == tracedNATSExports
 	})
-	difftest.Assert(t, "ingester healthz", http.StatusOK, statusOf(t, roles.ingesterAPI, healthPath))
+	difftest.Assert(t, "ingester healthz", http.StatusOK, statusOf(t, roles.ingesterAPI, connectapi.HealthPath))
 	difftest.Assert(t, "ingester spans after the exports", []endedSpan(nil), endedSpans(roles.ingesterSpan))
 	difftest.Assert(t, "processor spans after processing", getGraphSpans(polls), endedSpans(roles.processorSpan))
 
 	calls(t, graphs)
-	difftest.Assert(t, "processor healthz", http.StatusOK, statusOf(t, roles.processorAPI, healthPath))
+	difftest.Assert(t, "processor healthz", http.StatusOK, statusOf(t, roles.processorAPI, connectapi.HealthPath))
 
 	difftest.Assert(t, "processor spans after one GetGraph and one /healthz", getGraphSpans(polls+1),
 		endedSpans(roles.processorSpan))

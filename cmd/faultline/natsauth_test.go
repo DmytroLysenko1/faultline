@@ -11,6 +11,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
@@ -74,7 +75,7 @@ func TestAMappedCertificateWithRoleRightsServesAndIsReady(t *testing.T) {
 	done := rolestacktest.Start(t, stack, notify.Context)
 	waittest.Eventually(t, "serving", life.Served)
 
-	difftest.Assert(t, "readyz", 200, statusOf(t, apiAddressOf(t, logs), readyPath))
+	difftest.Assert(t, "readyz", 200, statusOf(t, apiAddressOf(t, logs), connectapi.ReadyPath))
 	notify.Send()
 	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
 }

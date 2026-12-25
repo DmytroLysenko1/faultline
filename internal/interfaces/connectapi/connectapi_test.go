@@ -8,12 +8,15 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -39,21 +42,27 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/limit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/recovery"
-	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
 const (
 	maxConfiguredNodes  = 20_000
 	maxConfiguredEdges  = 100_000
-	slowClientNodes     = 10_000
-	shortTimeout        = 50 * time.Millisecond
-	slowClientTimeout   = 500 * time.Millisecond
+	slowClientNodes     = 200
+	slowClientPatience  = 5 * time.Minute
+	slowWindow          = 64 << 10
+	wideWindow          = 4 << 20
+	steadyBytes         = 8 << 10
+	readEvery           = time.Second
+	askEvery            = 7 * time.Second
+	stalledStreams      = 4
+	pipeRequests        = 256
+	pipeURL             = "http://api"
 	enterTimeout        = 10 * time.Second
 	tinySendMaxBytes    = 16
 	grpcPrefixBytes     = 5
 	grpcResourceStatus  = "8"
-	getGraphProcedure   = "/faultline.v1.GraphService/GetGraph"
 	reflectionProcedure = "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo"
 )
 
@@ -100,13 +109,14 @@ func (r *panickingReader) Latest(_ context.Context) (*topology.Snapshot, error) 
 }
 
 type largeThenSmallReader struct {
-	Large *topology.Snapshot
-	Small *topology.Snapshot
-	Calls atomic.Int64
+	Large      *topology.Snapshot
+	LargeCalls int64
+	Small      *topology.Snapshot
+	Calls      atomic.Int64
 }
 
 func (r *largeThenSmallReader) Latest(_ context.Context) (*topology.Snapshot, error) {
-	if r.Calls.Add(1) == 1 {
+	if r.Calls.Add(1) <= r.LargeCalls {
 		return r.Large, nil
 	}
 	return r.Small, nil
@@ -121,30 +131,45 @@ func silentLogger() *slog.Logger {
 }
 
 func defaultOptions() *connectapi.Options {
-	return new(connectapi.DefaultOptions(silentLogger(), clock.System{}))
+	return new(connectapi.DefaultOptions(silentLogger()))
 }
 
 type transport struct {
 	Name     string
-	HTTP2    bool
+	Speak    func(*http.Protocols)
 	Protocol connect.ClientOption
+}
+
+func speakHTTP1(protocols *http.Protocols) {
+	protocols.SetHTTP1(true)
+}
+
+func speakHTTP2(protocols *http.Protocols) {
+	protocols.SetUnencryptedHTTP2(true)
+}
+
+func httpVersions() map[string]func(*http.Protocols) {
+	return map[string]func(*http.Protocols){
+		"http2": speakHTTP2,
+		"http1": speakHTTP1,
+	}
 }
 
 func transports() []transport {
 	return []transport{
 		{
 			Name:     "grpc over http2",
-			HTTP2:    true,
+			Speak:    speakHTTP2,
 			Protocol: connect.WithGRPC(),
 		},
 		{
 			Name:     "connect json over http2",
-			HTTP2:    true,
+			Speak:    speakHTTP2,
 			Protocol: connect.WithProtoJSON(),
 		},
 		{
 			Name:     "connect json over http1.1",
-			HTTP2:    false,
+			Speak:    speakHTTP1,
 			Protocol: connect.WithProtoJSON(),
 		},
 	}
@@ -159,17 +184,19 @@ func newMux(t *testing.T, graphs reader, options *connectapi.Options) *http.Serv
 	return mux
 }
 
-func startServer(t *testing.T, handler http.Handler, http2 bool) *httptest.Server {
+func startServer(t *testing.T, handler http.Handler, speak func(*http.Protocols)) *httptest.Server {
 	t.Helper()
 	server := porttest.UnstartedServer(t, handler)
-	server.EnableHTTP2 = http2
+	protocols := new(http.Protocols)
+	speak(protocols)
+	server.EnableHTTP2 = protocols.UnencryptedHTTP2()
 	server.StartTLS()
 	return server
 }
 
 func startGraphServer(t *testing.T, graphs reader, options *connectapi.Options) *httptest.Server {
 	t.Helper()
-	return startServer(t, newMux(t, graphs, options), true)
+	return startServer(t, newMux(t, graphs, options), speakHTTP2)
 }
 
 func client(server *httptest.Server, options ...connect.ClientOption) faultlinev1connect.GraphServiceClient {
@@ -288,7 +315,7 @@ func TestFifthConcurrentRequestIsRejectedWithRetryInfo(t *testing.T) {
 			release := sync.OnceFunc(func() {
 				close(graphs.Release)
 			})
-			server := startServer(t, newMux(t, graphs, defaultOptions()), tt.HTTP2)
+			server := startServer(t, newMux(t, graphs, defaultOptions()), tt.Speak)
 			graphClient := client(server, tt.Protocol)
 			t.Cleanup(release)
 			results := occupyAllSlots(t, graphs, graphClient)
@@ -361,18 +388,21 @@ func checkRetryable(t *testing.T, err error) {
 func TestSlowRequestEndsWithDeadlineExceeded(t *testing.T) {
 	for _, tt := range transports() {
 		t.Run(tt.Name, func(t *testing.T) {
-			graphs := &blockingReader{
-				Entered: make(chan struct{}, 1),
-				Release: make(chan struct{}),
-			}
-			options := defaultOptions()
-			options.Timeout = shortTimeout
-			options.SendTimeout = enterTimeout
-			server := startServer(t, newMux(t, graphs, options), tt.HTTP2)
-			_, err := getGraph(t.Context(), client(server, tt.Protocol))
-			if diff := cmp.Diff(connect.CodeDeadlineExceeded, connect.CodeOf(err)); diff != "" {
-				t.Errorf("code mismatch (-want +got):\n%s", diff)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				options := defaultOptions()
+				options.Timeout = changedTimeout
+				server := servePipes(t, &blockingReader{
+					Entered: make(chan struct{}, 1),
+				}, options)
+				graphs := faultlinev1connect.NewGraphServiceClient(&http.Client{
+					Transport: server.transport(t, tt.Speak),
+				}, pipeURL, tt.Protocol)
+				_, err := getGraph(t.Context(), graphs)
+				if diff := cmp.Diff(connect.CodeDeadlineExceeded, connect.CodeOf(err)); diff != "" {
+					t.Errorf("code of %v (-want +got):\n%s", err, diff)
+				}
+				server.Served.checkAfter(t, 1, changedTimeout)
+			})
 		})
 	}
 }
@@ -406,9 +436,8 @@ func TestDefaultOptions(t *testing.T) {
 		ResponseBudget:          256 << 20,
 		Logger:                  logger,
 		TracerProvider:          noop.NewTracerProvider(),
-		Clock:                   clock.System{},
 	}
-	got := connectapi.DefaultOptions(logger, clock.System{})
+	got := connectapi.DefaultOptions(logger)
 	if diff := cmp.Diff(want, got, cmpopts.IgnoreFields(connectapi.Options{}, "Logger")); diff != "" {
 		t.Errorf("options mismatch (-want +got):\n%s", diff)
 	}
@@ -434,7 +463,8 @@ func TestRequestLargerThanReadLimitIsRejected(t *testing.T) {
 		Snapshot: smallSnapshot(),
 	}, defaultOptions())
 	body := `{"padding":"` + strings.Repeat("x", connectapi.ReadMaxBytes) + `"}`
-	if reply := postConnectJSON(t, server, getGraphProcedure, body); !strings.Contains(reply, `"code":"resource_exhausted"`) {
+	reply := postConnectJSON(t, server, faultlinev1connect.GraphServiceGetGraphProcedure, body)
+	if !strings.Contains(reply, `"code":"resource_exhausted"`) {
 		t.Errorf("reply %s is not resource_exhausted", reply)
 	}
 }
@@ -466,109 +496,276 @@ func TestReflectionRequestLargerThanReadLimitIsRejected(t *testing.T) {
 }
 
 func TestSlowClientReleasesTheSlotAfterTheWriteTimeout(t *testing.T) {
-	versions := map[string]bool{
-		"http2":   true,
-		"http1.1": false,
-	}
-	for name, http2 := range versions {
+	for name, speak := range httpVersions() {
 		t.Run(name, func(t *testing.T) {
-			options := defaultOptions()
-			options.MaxConcurrent = 1
-			options.Timeout = slowClientTimeout
-			options.SendTimeout = slowClientTimeout
-			served := make(chan struct{}, 2)
-			server := startServer(t, signalServed(newMux(t, &largeThenSmallReader{
-				Large: snapshotOfNodes(slowClientNodes),
-				Small: smallSnapshot(),
-			}, options), getGraphProcedure, served), http2)
-			started := time.Now()
-			stallRequest(t, server)
-			waitServed(t, served)
-			if elapsed := time.Since(started); elapsed < options.Timeout+options.SendTimeout {
-				t.Fatalf("the stalled response ended after %v, before the write deadline: the client never stalled", elapsed)
-			}
-			if _, err := getGraph(t.Context(), client(server, connect.WithProtoJSON())); err != nil {
-				t.Errorf("GetGraph after the slow client timed out: %v", err)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				server := serveLargeGraphs(t, 1)
+				server.stall(t, server.transport(t, speak))
+				server.Served.checkAfter(t, 1, connectapi.RequestTimeout+connectapi.SendTimeout)
+				server.checkFreeSlot(t)
+			})
 		})
 	}
 }
 
-func TestSlowRequestBodyReleasesTheSlot(t *testing.T) {
-	options := defaultOptions()
-	options.MaxConcurrent = 1
-	options.Timeout = slowClientTimeout
-	options.SendTimeout = slowClientTimeout
-	served := make(chan struct{}, 2)
-	server := startServer(t, signalServed(newMux(t, &staticReader{
-		Snapshot: smallSnapshot(),
-	}, options), getGraphProcedure, served), false)
-	started := time.Now()
-	sendEndlessBody(t, server)
-	waitServed(t, served)
-	if elapsed := time.Since(started); elapsed < options.Timeout+options.SendTimeout {
-		t.Fatalf("the slow body was cut after %v, before the deadline", elapsed)
+type download struct {
+	Whole bool
+	Held  time.Duration
+}
+
+func TestAReaderGetsTheWholeGraphWithinTheWriteTimeout(t *testing.T) {
+	type args struct {
+		resume time.Duration
+		chunk  int64
 	}
-	if _, err := getGraph(t.Context(), client(server, connect.WithProtoJSON())); err != nil {
-		t.Errorf("GetGraph after the slow body timed out: %v", err)
+	tests := []struct {
+		name string
+		args args
+		want download
+	}{
+		{
+			name: "it resumes a second before the timeout",
+			args: args{
+				resume: connectapi.RequestTimeout + connectapi.SendTimeout - time.Second,
+				chunk:  math.MaxInt64,
+			},
+			want: download{
+				Whole: true,
+				Held:  connectapi.RequestTimeout + connectapi.SendTimeout - time.Second,
+			},
+		},
+		{
+			name: "it reads steadily and needs longer",
+			args: args{
+				chunk: steadyBytes,
+			},
+			want: download{
+				Held: connectapi.RequestTimeout + connectapi.SendTimeout,
+			},
+		},
+	}
+	for _, tt := range tests {
+		for version, speak := range httpVersions() {
+			t.Run(tt.name+" "+version, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					server := serveLargeGraphs(t, 1)
+					reply := server.stall(t, server.transport(t, speak))
+					var body bytes.Buffer
+					var err error
+					waittest.EventuallyEvery(t, "the end of the body", slowClientPatience, readEvery, func() bool {
+						if time.Since(server.Served.Started) < tt.args.resume {
+							return false
+						}
+						_, err = io.CopyN(&body, reply, tt.args.chunk)
+						return err != nil
+					})
+					got := download{
+						Whole: errors.Is(err, io.EOF) && nodesOf(body.Bytes()) == slowClientNodes,
+						Held:  server.Served.next(t),
+					}
+					if diff := cmp.Diff(tt.want, got); diff != "" {
+						t.Errorf("%d bytes, then %v (-want +got):\n%s", body.Len(), err, diff)
+					}
+				})
+			})
+		}
 	}
 }
 
-func sendEndlessBody(t *testing.T, server *httptest.Server) {
+func nodesOf(body []byte) int {
+	var reply faultlinev1.GetGraphResponse
+	if err := protojson.Unmarshal(body, &reply); err != nil {
+		return 0
+	}
+	return len(reply.GetGraph().GetNodes())
+}
+
+func TestStreamsBehindAClosedConnectionWindowReleaseTheirSlots(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		server := serveLargeGraphs(t, stalledStreams)
+		transport := server.transport(t, speakHTTP2)
+		transport.HTTP2 = &http.HTTP2Config{
+			MaxReceiveBufferPerConnection: slowWindow,
+			MaxReceiveBufferPerStream:     wideWindow,
+		}
+		for range stalledStreams {
+			server.stall(t, transport)
+		}
+		server.Served.checkAfter(t, stalledStreams, connectapi.RequestTimeout+connectapi.SendTimeout)
+		server.checkFreeSlot(t)
+	})
+}
+
+type pipeServer struct {
+	Listener *porttest.PipeListener
+	Served   timedEvents
+}
+
+type timedEvents struct {
+	Name    string
+	Times   <-chan time.Time
+	Started time.Time
+}
+
+func (e timedEvents) next(t *testing.T) time.Duration {
 	t.Helper()
-	body, writer := io.Pipe()
+	select {
+	case at := <-e.Times:
+		return at.Sub(e.Started)
+	case <-time.After(slowClientPatience):
+		t.Fatalf("no more %s within %v", e.Name, slowClientPatience)
+	}
+	return 0
+}
+
+func (e timedEvents) checkAfter(t *testing.T, count int, want time.Duration) {
+	t.Helper()
+	got := make([]time.Duration, 0, count)
+	for range count {
+		got = append(got, e.next(t))
+	}
+	if diff := cmp.Diff(slices.Repeat([]time.Duration{want}, count), got); diff != "" {
+		t.Errorf("times of %d %s (-want +got):\n%s", count, e.Name, diff)
+	}
+}
+
+func serveLargeGraphs(t *testing.T, slots int64) pipeServer {
+	t.Helper()
+	options := defaultOptions()
+	options.MaxConcurrent = slots
+	return servePipes(t, &largeThenSmallReader{
+		Large:      snapshotOfNodes(slowClientNodes),
+		LargeCalls: slots,
+		Small:      smallSnapshot(),
+	}, options)
+}
+
+func servePipes(t *testing.T, graphs reader, options *connectapi.Options) pipeServer {
+	t.Helper()
+	served := make(chan time.Time, pipeRequests)
+	mux := newMux(t, graphs, options)
+	mux.Handle(connectapi.HealthPath, connectapi.Health(readyFlag(true)))
+	mux.Handle(connectapi.ReadyPath, connectapi.Health(readyFlag(false)))
+	server := connectapi.NewServer(signalServed(mux, served), options)
+	listener := porttest.NewPipeListener()
+	ended := make(chan error, 1)
+	go func() {
+		ended <- server.Serve(listener)
+	}()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), slowClientPatience)
+		defer cancel()
+		if err := errors.Join(server.Shutdown(ctx), server.Close()); err != nil {
+			t.Errorf("stop the server: %v", err)
+		}
+		if err := <-ended; !errors.Is(err, http.ErrServerClosed) {
+			t.Errorf("Serve ended with %v, want %v", err, http.ErrServerClosed)
+		}
+	})
+	return pipeServer{
+		Listener: listener,
+		Served: timedEvents{
+			Name:    "served requests",
+			Times:   served,
+			Started: time.Now(),
+		},
+	}
+}
+
+func (s pipeServer) transport(t *testing.T, speak func(*http.Protocols)) *http.Transport {
+	t.Helper()
+	protocols := new(http.Protocols)
+	speak(protocols)
+	transport := &http.Transport{
+		Protocols: protocols,
+		HTTP2: &http.HTTP2Config{
+			MaxReceiveBufferPerStream: slowWindow,
+		},
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return s.Listener.Connect(ctx)
+		},
+	}
+	t.Cleanup(transport.CloseIdleConnections)
+	return transport
+}
+
+func (s pipeServer) stall(t *testing.T, transport *http.Transport) io.Reader {
+	t.Helper()
+	response, err := transport.RoundTrip(largeGraphRequest(t))
+	if err != nil {
+		t.Fatalf("the slow client got no response headers: %v", err)
+	}
+	t.Cleanup(func() {
+		closeBody(t, response)
+	})
+	return response.Body
+}
+
+func largeGraphRequest(t *testing.T) *http.Request {
+	t.Helper()
+	request := graphRequest(t, strings.NewReader("{}"))
+	request.Header.Set("Accept-Encoding", "identity")
+	return request
+}
+
+func graphRequest(t *testing.T, body io.Reader) *http.Request {
+	t.Helper()
+	request := newPost(t, pipeURL+faultlinev1connect.GraphServiceGetGraphProcedure, body)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Connect-Protocol-Version", "1")
+	return request
+}
+
+func (s pipeServer) checkFreeSlot(t *testing.T) {
+	t.Helper()
+	fresh := &http.Client{
+		Transport: s.transport(t, speakHTTP1),
+	}
+	graphs := faultlinev1connect.NewGraphServiceClient(fresh, pipeURL, connect.WithProtoJSON())
+	if _, err := getGraph(t.Context(), graphs); err != nil {
+		t.Errorf("GetGraph after the slow client timed out: %v", err)
+	}
+}
+
+func TestSlowRequestBodyReleasesTheSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		options := defaultOptions()
+		options.MaxConcurrent = 1
+		server := servePipes(t, &staticReader{
+			Snapshot: smallSnapshot(),
+		}, options)
+		body, writer := io.Pipe()
+		postInBackground(t, server.transport(t, speakHTTP1), graphRequest(t, body))
+		t.Cleanup(func() {
+			if err := writer.Close(); err != nil {
+				t.Logf("close body writer: %v", err)
+			}
+		})
+		server.Served.checkAfter(t, 1, connectapi.ReadTimeout)
+		server.checkFreeSlot(t)
+	})
+}
+
+func postInBackground(t *testing.T, transport *http.Transport, request *http.Request) {
+	t.Helper()
 	finished := make(chan struct{})
 	t.Cleanup(func() {
 		<-finished
 	})
-	t.Cleanup(func() {
-		if err := writer.Close(); err != nil {
-			t.Logf("close body writer: %v", err)
-		}
-	})
-	request := newPost(t, server.URL+getGraphProcedure, body)
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Connect-Protocol-Version", "1")
 	go func() {
 		defer close(finished)
-		response, err := server.Client().Do(request)
+		response, err := transport.RoundTrip(request)
+		<-t.Context().Done()
 		if err == nil {
 			closeBody(t, response)
 		}
 	}()
 }
 
-func signalServed(next http.Handler, path string, served chan<- struct{}) http.Handler {
+func signalServed(next http.Handler, served chan<- time.Time) http.Handler {
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		next.ServeHTTP(response, request)
-		if request.URL.Path == path {
-			served <- struct{}{}
-		}
-	})
-}
-
-func waitServed(t *testing.T, served <-chan struct{}) {
-	t.Helper()
-	select {
-	case <-served:
-	case <-time.After(enterTimeout):
-		t.Fatalf("the slow client still holds the slot after %v", enterTimeout)
-	}
-}
-
-func stallRequest(t *testing.T, server *httptest.Server) {
-	t.Helper()
-	request := newPost(t, server.URL+getGraphProcedure, strings.NewReader("{}"))
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Connect-Protocol-Version", "1")
-	request.Header.Set("Accept-Encoding", "identity")
-	response, err := server.Client().Do(request)
-	if err != nil {
-		t.Logf("the server aborted the stalled response before its headers: %v", err)
-		return
-	}
-	t.Cleanup(func() {
-		closeBody(t, response)
+		served <- time.Now()
 	})
 }
 
@@ -610,38 +807,65 @@ func TestReflectionStreamsAreLimited(t *testing.T) {
 	checkRetryable(t, err)
 }
 
-func TestIdleReflectionStreamsReleaseTheirSlots(t *testing.T) {
-	options := defaultOptions()
-	options.Timeout = slowClientTimeout
-	options.SendTimeout = slowClientTimeout
-	served := make(chan struct{}, connectapi.MaxConcurrentReflection)
-	server := startServer(t, signalServed(newMux(t, &staticReader{
-		Snapshot: smallSnapshot(),
-	}, options), reflectionProcedure, served), true)
-	reflection := grpcreflect.NewClient(server.Client(), server.URL, connect.WithGRPC())
-	idle := make([]*grpcreflect.ClientStream, 0, connectapi.MaxConcurrentReflection)
-	defer func() {
-		closeStreams(t, idle)
-	}()
-	started := time.Now()
-	for range connectapi.MaxConcurrentReflection {
-		stream := reflection.NewStream(t.Context())
-		idle = append(idle, stream)
-		if _, err := stream.ListServices(); err != nil {
-			t.Fatalf("ListServices: %v", err)
+func TestReflectionStreamsReleaseTheirSlotsAfterTheReadTimeout(t *testing.T) {
+	tests := []struct {
+		name string
+		args bool
+		want int
+	}{
+		{
+			name: "silent",
+			want: 1,
+		},
+		{
+			name: "active",
+			args: true,
+			want: 5,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				server := servePipes(t, &staticReader{
+					Snapshot: smallSnapshot(),
+				}, defaultOptions())
+				reflection := grpcreflect.NewClient(&http.Client{
+					Transport: server.transport(t, speakHTTP2),
+				}, pipeURL, connect.WithGRPC())
+				streams := make([]*grpcreflect.ClientStream, 0, connectapi.MaxConcurrentReflection)
+				defer func() {
+					closeStreams(t, streams)
+				}()
+				for range connectapi.MaxConcurrentReflection {
+					streams = append(streams, reflection.NewStream(t.Context()))
+				}
+				answers := make([]int, len(streams))
+				waittest.EventuallyEvery(t, "the last question", slowClientPatience, askEvery, func() bool {
+					return !askEach(streams, answers) || !tt.args
+				})
+				if diff := cmp.Diff(slices.Repeat([]int{tt.want}, len(streams)), answers); diff != "" {
+					t.Errorf("answers per stream, one question every %v (-want +got):\n%s", askEvery, diff)
+				}
+				server.Served.checkAfter(t, connectapi.MaxConcurrentReflection, connectapi.ReadTimeout)
+				fresh := reflection.NewStream(t.Context())
+				defer closeStreams(t, []*grpcreflect.ClientStream{fresh})
+				if _, err := fresh.ListServices(); err != nil {
+					t.Errorf("ListServices after the streams timed out: %v", err)
+				}
+			})
+		})
+	}
+}
+
+func askEach(streams []*grpcreflect.ClientStream, answers []int) bool {
+	answered := false
+	for index, stream := range streams {
+		if _, err := stream.ListServices(); err == nil {
+			answers[index]++
+			answered = true
 		}
 	}
-	for range connectapi.MaxConcurrentReflection {
-		waitServed(t, served)
-	}
-	if elapsed := time.Since(started); elapsed < options.Timeout+options.SendTimeout {
-		t.Fatalf("idle streams ended after %v, before the deadline", elapsed)
-	}
-	fresh := reflection.NewStream(t.Context())
-	defer closeStreams(t, []*grpcreflect.ClientStream{fresh})
-	if _, err := fresh.ListServices(); err != nil {
-		t.Errorf("ListServices after idle streams timed out: %v", err)
-	}
+	return answered
 }
 
 func TestEveryGraphServiceMethodIsLimited(t *testing.T) {

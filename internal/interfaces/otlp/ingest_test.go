@@ -72,9 +72,9 @@ func (r *running) result() error {
 
 type servedIngest struct {
 	*Ingest
-	grpcPort  limitedPort
-	httpPort  limitedPort
-	dialHTTP  func(t *testing.T) httpClient
+	grpcPort limitedPort
+	httpPort limitedPort
+	httpDialer
 	grpcServe *running
 	httpServe *running
 }
@@ -97,12 +97,13 @@ func serveIngestUnder(ctx context.Context, t *testing.T, setup portSetup) served
 		GRPC:        grpcListener,
 		HTTP:        httpListener,
 	})
-	dialHTTPPort := func(t *testing.T) httpClient {
-		t.Helper()
-		return dialHTTP(t, httpInner, trusting)
+	dialer := httpDialer{
+		inner:    httpInner,
+		trusting: trusting,
 	}
 	served := servedIngest{
-		Ingest: received,
+		Ingest:     received,
+		httpDialer: dialer,
 		grpcPort: limitedPort{
 			listener: grpcListener,
 			dial: func(t *testing.T) portClient {
@@ -112,12 +113,8 @@ func serveIngestUnder(ctx context.Context, t *testing.T, setup portSetup) served
 		},
 		httpPort: limitedPort{
 			listener: httpListener,
-			dial: func(t *testing.T) portClient {
-				t.Helper()
-				return dialHTTPPort(t)
-			},
+			dial:     dialer.dialAny,
 		},
-		dialHTTP:  dialHTTPPort,
 		grpcServe: start(received.ServeGRPC),
 		httpServe: start(received.ServeHTTP),
 	}
@@ -587,7 +584,7 @@ func TestAnUnreadGoodbyeDoesNotHoldTheHardStop(t *testing.T) {
 				finished.Store(state == http.StateClosed)
 			}
 			serving := []*running{start(received.ServeGRPC), start(received.ServeHTTP)}
-			client := tls.Client(port.connect(), trusting)
+			client := tls.Client(port.connect(t), trusting)
 			server = <-port.accepted
 			if err := client.HandshakeContext(t.Context()); err != nil {
 				t.Fatalf("handshake: %v", err)

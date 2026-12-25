@@ -11,6 +11,9 @@ const (
 	ReadTimeout       = 30 * time.Second
 	IdleTimeout       = 120 * time.Second
 
+	HealthPath = "/healthz"
+	ReadyPath  = "/readyz"
+
 	readyBody    = "ok\n"
 	notReadyBody = "not ready\n"
 )
@@ -19,7 +22,7 @@ type readiness interface {
 	Ready() bool
 }
 
-func NewServer(handler http.Handler) *http.Server {
+func NewServer(handler http.Handler, options *Options) *http.Server {
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
@@ -27,8 +30,12 @@ func NewServer(handler http.Handler) *http.Server {
 		Handler:           handler,
 		ReadHeaderTimeout: ReadHeaderTimeout,
 		ReadTimeout:       ReadTimeout,
+		WriteTimeout:      options.Timeout + options.SendTimeout,
 		IdleTimeout:       IdleTimeout,
 		Protocols:         protocols,
+		HTTP2: &http.HTTP2Config{
+			WriteByteTimeout: options.SendTimeout,
+		},
 	}
 }
 

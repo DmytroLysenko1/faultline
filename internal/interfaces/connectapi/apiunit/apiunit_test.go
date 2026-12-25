@@ -10,11 +10,11 @@ import (
 	"testing/synctest"
 	"time"
 
-	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/goleak"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop/httpstoptest"
@@ -30,8 +30,6 @@ import (
 )
 
 const (
-	readyPath = "/readyz"
-
 	fieldOTLP fielderr.Name = "otlp.Address"
 )
 
@@ -45,7 +43,7 @@ func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m)
 }
 
-func brokenRoutes(trace.TracerProvider) (http.Handler, error) {
+func brokenRoutes(*connectapi.Options) (http.Handler, error) {
 	return nil, errRoutes
 }
 
@@ -116,7 +114,7 @@ func TestTheHTTPLayerServesUntilStoppedThenClosesItsListener(t *testing.T) {
 	address := rolestacktest.ListeningAddress(t, logs.Records(t), Component)
 	client := &http.Client{}
 	if status := getStatus(t, client, address); status != http.StatusOK {
-		t.Errorf("GET %s = %d, want %d", apiunittest.HealthPath, status, http.StatusOK)
+		t.Errorf("GET %s = %d, want %d", connectapi.HealthPath, status, http.StatusOK)
 	}
 	client.CloseIdleConnections()
 	difftest.Assert(t, "open while serving", []string{address}, listens.Open())
@@ -128,7 +126,7 @@ func TestTheHTTPLayerServesUntilStoppedThenClosesItsListener(t *testing.T) {
 
 func getStatus(t *testing.T, client *http.Client, address string) int {
 	t.Helper()
-	target := "http://" + address + apiunittest.HealthPath
+	target := "http://" + address + connectapi.HealthPath
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target, http.NoBody)
 	if err != nil {
 		t.Fatalf("request: %v", err)
@@ -377,7 +375,7 @@ func TestOnlyAResponseBudgetContributesToTheMemoryBudget(t *testing.T) {
 
 func TestTheRoutesAnswerHealthAndReadinessNextToTheirOwn(t *testing.T) {
 	ready := false
-	own := func(trace.TracerProvider) (*http.ServeMux, error) {
+	own := func(*connectapi.Options) (*http.ServeMux, error) {
 		mux := http.NewServeMux()
 		mux.HandleFunc("GET /own", func(writer http.ResponseWriter, _ *http.Request) {
 			writer.WriteHeader(http.StatusTeapot)
@@ -386,7 +384,7 @@ func TestTheRoutesAnswerHealthAndReadinessNextToTheirOwn(t *testing.T) {
 	}
 	handler, err := WithProbes(func() bool {
 		return ready
-	}, own)(apiunittest.NoopTracer{}.TracerProvider())
+	}, own)(&connectapi.Options{})
 	if err != nil {
 		t.Fatalf("routes: %v", err)
 	}
@@ -396,21 +394,21 @@ func TestTheRoutesAnswerHealthAndReadinessNextToTheirOwn(t *testing.T) {
 		return recorder.Code
 	}
 
-	before := []int{status(apiunittest.HealthPath), status(readyPath), status("/own")}
+	before := []int{status(connectapi.HealthPath), status(connectapi.ReadyPath), status("/own")}
 	ready = true
-	after := []int{status(apiunittest.HealthPath), status(readyPath), status("/own")}
+	after := []int{status(connectapi.HealthPath), status(connectapi.ReadyPath), status("/own")}
 
 	difftest.Assert(t, "while not ready", []int{http.StatusOK, http.StatusServiceUnavailable, http.StatusTeapot}, before)
 	difftest.Assert(t, "while ready", []int{http.StatusOK, http.StatusOK, http.StatusTeapot}, after)
 }
 
 func TestFailingOwnRoutesFailTheRoutes(t *testing.T) {
-	broken := func(trace.TracerProvider) (*http.ServeMux, error) {
+	broken := func(*connectapi.Options) (*http.ServeMux, error) {
 		return nil, errRoutes
 	}
 	_, err := WithProbes(func() bool {
 		return true
-	}, broken)(apiunittest.NoopTracer{}.TracerProvider())
+	}, broken)(&connectapi.Options{})
 	if !errors.Is(err, errRoutes) {
 		t.Fatalf("routes = %v, want %v", err, errRoutes)
 	}

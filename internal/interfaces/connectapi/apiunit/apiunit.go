@@ -45,7 +45,7 @@ type httpServer interface {
 	Close() error
 }
 
-type Routes func(tracer trace.TracerProvider) (http.Handler, error)
+type Routes func(options *connectapi.Options) (http.Handler, error)
 
 type tracerSource interface {
 	TracerProvider() trace.TracerProvider
@@ -121,7 +121,7 @@ func (u *unit) Start(ctx context.Context, sup rolestack.Supervisor) error {
 	if err != nil {
 		return err
 	}
-	handler, err := u.routes(u.config.Tracer.TracerProvider())
+	server, err := u.config.newServer(u.routes)
 	if err != nil {
 		routesErr := &rolestack.StageError{
 			Stage: stageRoutes,
@@ -130,8 +130,19 @@ func (u *unit) Start(ctx context.Context, sup rolestack.Supervisor) error {
 		return errors.Join(routesErr, listener.Close())
 	}
 	u.listener = listener
-	u.serve(sup, connectapi.NewServer(handler), listener)
+	u.serve(sup, server, listener)
 	return nil
+}
+
+func (c *Config) newServer(routes Routes) (*http.Server, error) {
+	options := connectapi.DefaultOptions(c.Logger)
+	options.TracerProvider = c.Tracer.TracerProvider()
+	options.ResponseBudget = c.ResponseBudget
+	handler, err := routes(&options)
+	if err != nil {
+		return nil, err
+	}
+	return connectapi.NewServer(handler, &options), nil
 }
 
 func (u *unit) listening() []rolestack.Listening {

@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
-	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
@@ -16,9 +15,9 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
 	faultlinev1 "github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
-	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
@@ -46,27 +45,44 @@ func (oneServiceGraph) Execute(context.Context) (*topology.Snapshot, error) {
 	}, nil
 }
 
-func TestTheGraphRoutesServeWithinTheLayersResponseBudget(t *testing.T) {
+type refusedGraph struct {
+	Code  string
+	Spans int
+}
+
+func TestTheGraphIsServedWithTheBudgetAndTheTracerOfTheLayer(t *testing.T) {
 	logger := logtest.Logger(&logtest.Buffer{})
+	tracer := apiunittest.NewRecordingTracer()
 	config := &Config{
 		ResponseBudget: tooSmallResponseBudget,
+		Tracer:         tracer,
 		Logger:         logger,
 	}
-	routes := graphRoutes(config, &Graph{
-		Service: graphservice.NewHandler(oneServiceGraph{}, logger),
-		Clock:   clock.System{},
-	})
-	handler, err := routes(noop.NewTracerProvider())
+	built, err := config.newServer(routesOf(graphservice.NewHandler(oneServiceGraph{}, logger)))
 	if err != nil {
-		t.Fatalf("graphRoutes: %v", err)
+		t.Fatalf("newServer: %v", err)
 	}
-	server := porttest.UnstartedServer(t, handler)
+	server := porttest.UnstartedServer(t, built.Handler)
 	server.Start()
 	client := faultlinev1connect.NewGraphServiceClient(server.Client(), server.URL)
 	_, err = client.GetGraph(t.Context(), connect.NewRequest(&faultlinev1.GetGraphRequest{}))
-	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
-		t.Errorf("GetGraph with a %d-byte budget = %v, want failed_precondition", tooSmallResponseBudget, err)
+	got := refusedGraph{
+		Code:  connect.CodeOf(err).String(),
+		Spans: len(tracer.Spans.Ended()),
 	}
+	want := refusedGraph{
+		Code:  "failed_precondition",
+		Spans: 1,
+	}
+	difftest.Assert(t, "GetGraph under a one-byte budget", want, got)
+}
+
+func routesOf(service *graphservice.Handler) Routes {
+	return WithProbes(func() bool {
+		return true
+	}, graphRoutes(&Graph{
+		Service: service,
+	}))
 }
 
 type graphAnswer struct {
@@ -87,7 +103,6 @@ func TestTheGraphLayerServesTheGraphNextToItsReadiness(t *testing.T) {
 		Ready: func() bool {
 			return false
 		},
-		Clock: clock.System{},
 	})
 	if err != nil {
 		t.Fatalf("GraphLayer: %v", err)
@@ -110,13 +125,13 @@ func TestTheGraphLayerServesTheGraphNextToItsReadiness(t *testing.T) {
 
 func readyStatus(t *testing.T, client *http.Client, address string) int {
 	t.Helper()
-	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+address+readyPath, http.NoBody)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+address+connectapi.ReadyPath, http.NoBody)
 	if err != nil {
 		t.Fatalf("request: %v", err)
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		t.Fatalf("GET %s: %v", readyPath, err)
+		t.Fatalf("GET %s: %v", connectapi.ReadyPath, err)
 	}
 	if err := response.Body.Close(); err != nil {
 		t.Errorf("close body: %v", err)
@@ -134,18 +149,16 @@ func servicesOf(t *testing.T, client *http.Client, address string) int {
 	return len(response.Msg.GetGraph().GetNodes())
 }
 
-func TestGraphRoutesWithoutAResponseBudgetFail(t *testing.T) {
+func TestAGraphServerWithoutAResponseBudgetIsRefused(t *testing.T) {
 	logger := logtest.Logger(&logtest.Buffer{})
 	config := &Config{
 		ResponseBudget: noResponseBudget,
+		Tracer:         apiunittest.NoopTracer{},
 		Logger:         logger,
 	}
-	routes := graphRoutes(config, &Graph{
-		Service: graphservice.NewHandler(oneServiceGraph{}, logger),
-		Clock:   clock.System{},
-	})
-	if _, err := routes(noop.NewTracerProvider()); !errors.Is(err, graphservice.ErrInvalidBudget) {
-		t.Errorf("graphRoutes with a %d-byte budget = %v, want %v", noResponseBudget, err, graphservice.ErrInvalidBudget)
+	_, err := config.newServer(routesOf(graphservice.NewHandler(oneServiceGraph{}, logger)))
+	if !errors.Is(err, graphservice.ErrInvalidBudget) {
+		t.Errorf("newServer with a %d-byte budget = %v, want %v", noResponseBudget, err, graphservice.ErrInvalidBudget)
 	}
 }
 
@@ -174,7 +187,6 @@ func TestTheGraphLayerRefusesABudgetBelowTheWorstResponseAtItsLimits(t *testing.
 				Logger:         logger,
 			}, &Graph{
 				Service:  graphservice.NewHandler(oneServiceGraph{}, logger),
-				Clock:    clock.System{},
 				MaxNodes: limitNodes,
 				MaxEdges: limitEdges,
 			})
@@ -199,7 +211,6 @@ func TestTheGraphLayerReportsItsBudgetAndItsAddressTogether(t *testing.T) {
 		Logger:         logger,
 	}, &Graph{
 		Service:  graphservice.NewHandler(oneServiceGraph{}, logger),
-		Clock:    clock.System{},
 		MaxNodes: limitNodes,
 		MaxEdges: limitEdges,
 	})

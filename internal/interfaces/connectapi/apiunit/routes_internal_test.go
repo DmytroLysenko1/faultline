@@ -5,9 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"go.opentelemetry.io/otel/trace/noop"
-
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
 
@@ -24,7 +22,7 @@ func TestARoleWithoutRoutesServesOnlyItsProbes(t *testing.T) {
 		{
 			name: "health",
 			args: args{
-				path: apiunittest.HealthPath,
+				path: "/healthz",
 			},
 			want: http.StatusOK,
 		},
@@ -32,14 +30,14 @@ func TestARoleWithoutRoutesServesOnlyItsProbes(t *testing.T) {
 			name: "ready",
 			args: args{
 				ready: true,
-				path:  readyPath,
+				path:  "/readyz",
 			},
 			want: http.StatusOK,
 		},
 		{
 			name: "not ready",
 			args: args{
-				path: readyPath,
+				path: "/readyz",
 			},
 			want: http.StatusServiceUnavailable,
 		},
@@ -57,7 +55,7 @@ func TestARoleWithoutRoutesServesOnlyItsProbes(t *testing.T) {
 			ready := func() bool {
 				return tt.args.ready
 			}
-			handler, err := WithProbes(ready, NoRoutes)(noop.NewTracerProvider())
+			handler, err := WithProbes(ready, NoRoutes)(&connectapi.Options{})
 			if err != nil {
 				t.Fatalf("routes: %v", err)
 			}

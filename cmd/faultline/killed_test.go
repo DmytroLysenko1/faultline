@@ -43,6 +43,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
@@ -1022,7 +1023,7 @@ func TestAKilledIngesterLosesNoAcknowledgedRequest(t *testing.T) {
 	ingester.serving(t)
 	api := apiAddressOf(t, ingester.logs)
 	ingester.reach(t, "ready ingester", func() bool {
-		return statusOf(t, api, readyPath) == http.StatusOK
+		return statusOf(t, api, connectapi.ReadyPath) == http.StatusOK
 	})
 	exporter := ptraceotlp.NewGRPCClient(otlptest.Dial(t, otlpAddressOf(t, ingester.logs)))
 	acknowledged := world.exportUntilKilled(t, ingester, exporter)

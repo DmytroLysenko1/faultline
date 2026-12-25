@@ -8,19 +8,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/limit"
-	"github.com/DmytroLysenko1/faultline/pkg/clock"
-)
-
-const (
-	procedure    = "/faultline.v1.GraphService/GetGraph"
-	writeTimeout = time.Minute
 )
 
 var errBrokenConnection = errors.New("broken connection")
@@ -49,25 +41,10 @@ func (w *brokenWriter) Write(_ []byte) (int, error) {
 func (w *brokenWriter) WriteHeader(_ int) {
 }
 
-type deadlineWriter struct {
-	*httptest.ResponseRecorder
-	ReadDeadlines  []time.Time
-	WriteDeadlines []time.Time
-}
-
-func (w *deadlineWriter) SetReadDeadline(deadline time.Time) error {
-	w.ReadDeadlines = append(w.ReadDeadlines, deadline)
-	return nil
-}
-
-func (w *deadlineWriter) SetWriteDeadline(deadline time.Time) error {
-	w.WriteDeadlines = append(w.WriteDeadlines, deadline)
-	return nil
-}
-
 func connectRequest(t *testing.T) *http.Request {
 	t.Helper()
-	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, procedure, strings.NewReader("{}"))
+	target := faultlinev1connect.GraphServiceGetGraphProcedure
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, target, strings.NewReader("{}"))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Connect-Protocol-Version", "1")
 	return request
@@ -75,7 +52,7 @@ func connectRequest(t *testing.T) *http.Request {
 
 func newHandler(t *testing.T, next http.Handler, maxConcurrent int64, logger *slog.Logger) *limit.Handler {
 	t.Helper()
-	handler, err := limit.New(next, maxConcurrent, writeTimeout, clock.System{}, logger)
+	handler, err := limit.New(next, maxConcurrent, logger)
 	if err != nil {
 		t.Fatalf("limit.New: %v", err)
 	}
@@ -90,9 +67,7 @@ func TestSlotIsReleasedAfterEachRequest(t *testing.T) {
 	next := &countingHandler{}
 	handler := newHandler(t, next, 1, silentLogger())
 	for range 3 {
-		recorder := &deadlineWriter{
-			ResponseRecorder: httptest.NewRecorder(),
-		}
+		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, connectRequest(t))
 		if diff := cmp.Diff(http.StatusOK, recorder.Code); diff != "" {
 			t.Fatalf("status mismatch, the slot leaked (-want +got):\n%s", diff)
@@ -100,65 +75,6 @@ func TestSlotIsReleasedAfterEachRequest(t *testing.T) {
 	}
 	if diff := cmp.Diff(3, next.Calls); diff != "" {
 		t.Errorf("next calls (-want +got):\n%s", diff)
-	}
-}
-
-func TestEveryAcceptedRequestGetsReadAndWriteDeadlines(t *testing.T) {
-	handler := newHandler(t, &countingHandler{}, 1, silentLogger())
-	writer := &deadlineWriter{
-		ResponseRecorder: httptest.NewRecorder(),
-	}
-	started := time.Now()
-	handler.ServeHTTP(writer, connectRequest(t))
-	finished := time.Now()
-	if len(writer.ReadDeadlines) != 1 || len(writer.WriteDeadlines) != 1 {
-		t.Fatalf("read deadlines %v, write deadlines %v, want one of each", writer.ReadDeadlines, writer.WriteDeadlines)
-	}
-	if diff := cmp.Diff(writer.ReadDeadlines[0], writer.WriteDeadlines[0]); diff != "" {
-		t.Errorf("read and write deadlines differ (-read +write):\n%s", diff)
-	}
-	deadline := writer.WriteDeadlines[0]
-	if deadline.Before(started.Add(writeTimeout)) || deadline.After(finished.Add(writeTimeout)) {
-		t.Errorf("deadline %v is not %v after the request", deadline, writeTimeout)
-	}
-}
-
-func TestTheDeadlineIsCountedFromTheClockItWasHanded(t *testing.T) {
-	handed := clocktest.Fixed{
-		At: time.Date(2030, time.January, 1, 0, 0, 0, 0, time.UTC),
-	}
-	handler, err := limit.New(&countingHandler{}, 1, writeTimeout, handed, silentLogger())
-	if err != nil {
-		t.Fatalf("limit.New: %v", err)
-	}
-	writer := &deadlineWriter{
-		ResponseRecorder: httptest.NewRecorder(),
-	}
-	handler.ServeHTTP(writer, connectRequest(t))
-	want := []time.Time{handed.At.Add(writeTimeout)}
-	if diff := cmp.Diff(want, writer.WriteDeadlines); diff != "" {
-		t.Errorf("write deadlines mismatch (-want +got):\n%s", diff)
-	}
-}
-
-func TestALimitWithoutAClockIsRefused(t *testing.T) {
-	_, err := limit.New(&countingHandler{}, 1, writeTimeout, nil, silentLogger())
-	if !errors.Is(err, limit.ErrInvalidLimit) {
-		t.Errorf("limit.New = %v, want ErrInvalidLimit", err)
-	}
-}
-
-func TestUnsupportedDeadlineIsLoggedAndServed(t *testing.T) {
-	var logs bytes.Buffer
-	next := &countingHandler{}
-	handler := newHandler(t, next, 1, slog.New(slog.NewTextHandler(&logs, nil)))
-	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, connectRequest(t))
-	if diff := cmp.Diff(1, next.Calls); diff != "" {
-		t.Errorf("next calls (-want +got):\n%s", diff)
-	}
-	if !strings.Contains(logs.String(), "api.io_deadline_unsupported") {
-		t.Errorf("log %q does not report the unsupported deadline", logs.String())
 	}
 }
 
@@ -180,7 +96,7 @@ func TestBusySlotsRejectWithoutCallingNext(t *testing.T) {
 	if diff := cmp.Diff(0, next.Calls); diff != "" {
 		t.Errorf("next was called while all slots were busy (-want +got):\n%s", diff)
 	}
-	for _, want := range []string{"api.busy", "procedure=" + procedure} {
+	for _, want := range []string{"api.busy", "procedure=" + faultlinev1connect.GraphServiceGetGraphProcedure} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("log %q does not contain %q", logs.String(), want)
 		}
@@ -198,7 +114,7 @@ func TestFailedRejectionIsLogged(t *testing.T) {
 	}, connectRequest(t))
 	wantFragments := []string{
 		"api.reject_write_failed",
-		"procedure=" + procedure,
+		"procedure=" + faultlinev1connect.GraphServiceGetGraphProcedure,
 		"broken connection",
 	}
 	for _, want := range wantFragments {

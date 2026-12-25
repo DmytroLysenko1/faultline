@@ -23,6 +23,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules/routerulestest"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
@@ -119,8 +120,8 @@ func TestTheOTLPPortOpensOnlyWithServing(t *testing.T) {
 	difftest.Assert(t, "listening components while waiting", []any{"api"},
 		logtest.Values(logs.All(t, rolestack.EventListening), "component"))
 	difftest.Assert(t, "health and readiness while waiting", []int{http.StatusOK, http.StatusServiceUnavailable}, []int{
-		statusOf(t, api, healthPath),
-		statusOf(t, api, readyPath),
+		statusOf(t, api, connectapi.HealthPath),
+		statusOf(t, api, connectapi.ReadyPath),
 	})
 	notify.Send()
 	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
