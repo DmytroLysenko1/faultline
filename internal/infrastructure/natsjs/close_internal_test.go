@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"runtime"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -16,8 +15,6 @@ import (
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
-
-const poolGenerations = 2
 
 func silentLink(t *testing.T, role string) *Link {
 	t.Helper()
@@ -44,15 +41,8 @@ func silentLinks(t *testing.T) *Conn {
 	}
 }
 
-func dropPooledTimers() {
-	for range poolGenerations {
-		runtime.GC()
-	}
-}
-
-func TestCloseWithAPublishInFlightEndsInsideItsBudget(t *testing.T) {
+func TestCloseWithAPublishInFlightEndsBeforeTheDrainTimesOut(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		defer dropPooledTimers()
 		conn := silentLinks(t)
 		published := make(chan error, 1)
 		go func() {
@@ -64,8 +54,8 @@ func TestCloseWithAPublishInFlightEndsInsideItsBudget(t *testing.T) {
 
 		err := conn.Close(t.Context())
 
-		if took := time.Since(started); err != nil || took >= 500*time.Millisecond {
-			t.Errorf("Close = %v after %s, want nil inside 500ms", err, took)
+		if took := time.Since(started); err != nil || took >= 300*time.Millisecond {
+			t.Errorf("Close = %v after %s, want nil before the drain times out at 300ms", err, took)
 		}
 		if publishErr := <-published; !errors.Is(publishErr, nats.ErrConnectionClosed) {
 			t.Errorf("the publish in flight = %v, want it ended by the closed connection", publishErr)
@@ -73,10 +63,11 @@ func TestCloseWithAPublishInFlightEndsInsideItsBudget(t *testing.T) {
 	})
 }
 
-func TestCloseGivesUpAtItsBudgetOnALinkThatNeverReportsClosed(t *testing.T) {
+func TestCloseGivesUpAtItsBudgetOnLinksThatNeverReportClosed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		conn := silentLinks(t)
 		conn.Publish.NATS.Close()
+		conn.Feed.Closed = make(chan struct{})
 		conn.Control.Closed = make(chan struct{})
 		started := time.Now()
 
@@ -86,6 +77,6 @@ func TestCloseGivesUpAtItsBudgetOnALinkThatNeverReportsClosed(t *testing.T) {
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("Close = %v, want DeadlineExceeded", err)
 		}
-		difftest.Assert(t, "time Close waits for a link", 500*time.Millisecond, took)
+		difftest.Assert(t, "time Close waits for its links", 500*time.Millisecond, took)
 	})
 }

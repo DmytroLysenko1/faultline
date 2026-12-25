@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"net"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,6 +25,8 @@ const (
 const (
 	noReconnectBuffer = -1
 	reconnectForever  = -1
+
+	collectionsToEmptyAPool = 2
 )
 
 var errSilentServerGone = errors.New("the silent server is gone")
@@ -53,8 +56,15 @@ func ConnectSilent(tb testing.TB, options ...nats.Option) *SilentServer {
 	tb.Cleanup(func() {
 		client.Close()
 		silent.served.Wait()
+		dropTimersPooledInABubble()
 	})
 	return silent
+}
+
+func dropTimersPooledInABubble() {
+	for range collectionsToEmptyAPool {
+		runtime.GC()
+	}
 }
 
 func (s *SilentServer) Leave(tb testing.TB) {
