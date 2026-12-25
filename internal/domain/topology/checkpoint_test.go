@@ -800,13 +800,30 @@ func forgedImages(tb testing.TB) [][]byte {
 			builder.Matcher.Clock.Epoch = time.Unix(0, 0).UTC()
 			builder.Matcher.Clock.Elapsed = clock.LongestRun
 		},
+		func(builder *topology.Builder) {
+			arrivals := &builder.Graph.Observed.Arrivals
+			arrivals.Elapsed = clock.LongestRun - 2*day
+			arrivals.Epoch = time.Unix(0, 0).UTC().Add(time.Hour - arrivals.Elapsed)
+		},
+		func(builder *topology.Builder) {
+			builder.Graph.Observed.Arrivals.Epoch = time.Unix(0, 0).UTC()
+			builder.Graph.Observed.Arrivals.Elapsed = math.MaxInt64
+		},
+		func(builder *topology.Builder) {
+			*builder = *newTestBuilder(tb, builderLimits())
+			builder.Matcher.Clock = clock.Monotonic{
+				Epoch:   time.Unix(0, 0).UTC(),
+				Started: true,
+				Elapsed: math.MaxInt64,
+			}
+		},
 	}
 	images := lo.Map(forgeries, func(forge func(builder *topology.Builder), _ int) []byte {
 		builder, _ := steadyBuilder(tb)
 		forge(builder)
 		return writeTB(tb, builder)
 	})
-	return append(images, writeTB(tb, watermarkInYear9999(tb)), coveredSinceTheEarliestTime(tb))
+	return append(images, writeTB(tb, watermarkInYear9999(tb)), forgottenEdge(tb))
 }
 
 func watermarkInYear9999(tb testing.TB) *topology.Builder {
@@ -818,27 +835,49 @@ func watermarkInYear9999(tb testing.TB) *topology.Builder {
 	return builder
 }
 
-func coveredSinceTheEarliestTime(tb testing.TB) []byte {
+func forgottenEdge(tb testing.TB) []byte {
 	tb.Helper()
-	limits := builderLimits()
-	earliest := time.Unix(0, math.MinInt64)
-	received := earliest.Add(limits.Windows.Delay + limits.Windows.AllowedLateness)
-	builder := newTestBuilder(tb, limits)
-	forged := batch.Heartbeat(batch.AtOnce(telemetrytest.Epoch()))
-	forged.ReceivedAt = received
-	builder.Apply(&forged)
-	coverage := storedMark(earliest)
-	healthy, moved := slices.Concat(coverage, storedMark(received)), slices.Concat(coverage, coverage)
-	image := writeTB(tb, builder)
-	if bytes.Count(image, healthy) != 1 || len(moved) != len(healthy) {
-		tb.Fatal("the coverage and the latest candidate are not where the test looks for them")
+	a := topologytest.NewAgeing(tb, topologytest.Limits())
+	a.Receive(a.Pair("api", "db")...)
+	a.During(2*time.Minute, func() []span.Span {
+		return append(a.Pair("shop", "api"), a.Pair("pay", "db")...)
+	})
+	nodes := a.Builder.Graph.Nodes
+	api, pay := nodes[telemetrytest.Service("api")].Handle, nodes[telemetrytest.Service("pay")].Handle
+	for _, edge := range a.Builder.Graph.Edges {
+		if edge.Callee == api {
+			edge.Callee = pay
+		}
 	}
-	return reseal(bytes.Replace(image, healthy, moved, 1))
+	named := slices.Concat(storedService("shop"), storedService("api"), []byte{byte(api)})
+	return replaceOnce(tb, writeTB(tb, a.Builder), named, []byte{0, 0, 0})
 }
 
-func storedMark(at time.Time) []byte {
-	mark := binary.AppendVarint([]byte{1}, at.Unix())
-	return binary.AppendVarint(mark, int64(at.Nanosecond()))
+func storedService(name string) []byte {
+	service := telemetrytest.Service(name)
+	stored := []byte{1}
+	for _, text := range []string{service.Namespace, service.Name} {
+		stored = append(binary.AppendUvarint(stored, uint64(len(text))), text...)
+	}
+	return stored
+}
+
+func replaceOnce(tb testing.TB, image, stored, forged []byte) []byte {
+	tb.Helper()
+	found := bytes.Index(image, stored)
+	if found < 0 || bytes.Count(image, stored) != 1 {
+		tb.Fatalf("%d copies of %q in the checkpoint, want 1", bytes.Count(image, stored), stored)
+	}
+	resized := slices.Clone(image)
+	for at := checkpointHeaderBytes; at < found; {
+		length := binary.LittleEndian.Uint32(image[at+1:])
+		end := at + chunkFrameBytes + int(length) + chunkCRCBytes
+		if end > found {
+			binary.LittleEndian.PutUint32(resized[at+1:], length+uint32(len(forged)-len(stored)))
+		}
+		at = end
+	}
+	return reseal(bytes.Replace(resized, stored, forged, 1))
 }
 
 type clocks struct {
@@ -853,32 +892,40 @@ func clocksOf(builder *topology.Builder) clocks {
 	}
 }
 
-func hasADayOfRoom(builder *topology.Builder) bool {
-	return builder.Graph.Observed.Arrivals.Elapsed <= clock.LongestRun-day &&
-		builder.Graph.Observed.Elapsed <= clock.LongestAgeing-day &&
-		builder.Matcher.Clock.Elapsed <= clock.LongestRun-day
+func restorable(builder *topology.Builder) bool {
+	return builder.Graph.Observed.Arrivals.Elapsed <= clock.LongestRun &&
+		builder.Graph.Observed.Elapsed <= clock.LongestAgeing &&
+		builder.Matcher.Clock.Elapsed <= clock.LongestRun
+}
+
+func runsOnFrom(arrivals *clock.Monotonic) time.Time {
+	reached, epoch := arrivals.Now(), telemetrytest.Epoch()
+	lastDay := time.Unix(clock.LatestUnix, 0).Add(-day)
+	if !arrivals.Started || reached.After(lastDay) {
+		return epoch
+	}
+	if reached.Before(epoch) && arrivals.Epoch.Add(clock.LongestRun).After(epoch) {
+		return epoch
+	}
+	return reached
 }
 
 func mustRunOn(t *testing.T, builder *topology.Builder) {
 	t.Helper()
+	const fed = 5 * time.Minute
 	a := newAgeing(t)
-	a.Builder, a.Now = builder, builder.Graph.Observed.Arrivals.Now()
-	lastDay := time.Unix(clock.LatestUnix, 0).Add(-day)
-	if a.Now.Before(telemetrytest.Epoch()) || a.Now.After(lastDay) {
-		a.Now = telemetrytest.Epoch()
-	}
-	before, mustRestart := clocksOf(builder), hasADayOfRoom(builder)
+	a.Builder, a.Now = builder, runsOnFrom(&builder.Graph.Observed.Arrivals)
+	before := clocksOf(builder)
 	a.During(batchEvery, a.calledWithoutTimes)
 	a.After(time.Hour, a.called)
-	a.During(5*time.Minute, a.called)
+	a.During(fed, a.called)
 	builder.Fire()
-	if !mustRestart {
-		return
+	after := clocksOf(builder)
+	if after.Data-before.Data < fed || after.Pairing-before.Pairing < fed {
+		t.Errorf("a clock of an accepted checkpoint gains less than the %s it was fed: %+v, then %+v", fed, before, after)
 	}
-	a.Restart()
-	after := clocksOf(a.Builder)
-	if after.Data <= before.Data || after.Pairing <= before.Pairing {
-		t.Errorf("a clock of an accepted checkpoint stands over 5 min of data: %+v, then %+v", before, after)
+	if restorable(builder) {
+		a.Restart()
 	}
 }
 
