@@ -625,7 +625,8 @@ func TestADuplicateWithoutTheKeyIsUnknown(t *testing.T) {
 
 func TestRegisterWithLostRepliesEndsUnknownWithinTheBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		store := storeOn(t, natsjstest.ConnectSilent(t))
+		client := natsjstest.ConnectSilent(t).NATS
+		store := storeOn(t, client)
 		started := time.Now()
 
 		err := store.Register(settleContext(t, lostBudget), new(testGrant(t, 14)))
@@ -634,25 +635,18 @@ func TestRegisterWithLostRepliesEndsUnknownWithinTheBudget(t *testing.T) {
 		if !errors.Is(err, tokenadmin.ErrOutcomeUnknown) {
 			t.Errorf("Register = %v, want ErrOutcomeUnknown", err)
 		}
-		difftest.Assert(t, "one publish and one read without an answer", 3*time.Second, took)
+		difftest.Assert(t, "time for one publish and one read without an answer", 3*time.Second, took)
+		difftest.Assert(t, "messages sent: one publish and one read", uint64(2), client.Stats().OutMsgs)
 	})
 }
 
-func storeOn(t *testing.T, silent *natsjstest.SilentServer) *Store {
+func storeOn(t *testing.T, client *nats.Conn) *Store {
 	t.Helper()
-	js, err := jetstream.New(silent.NATS)
+	store, err := newStore(client, wallclock.System{})
 	if err != nil {
-		t.Fatalf("jetstream: %v", err)
+		t.Fatalf("newStore: %v", err)
 	}
-	return &Store{
-		reader: bucketReader{
-			nc:     silent.NATS,
-			api:    natsjs.LocalAPIPrefix,
-			stream: StreamName,
-		},
-		js:    js,
-		clock: wallclock.System{},
-	}
+	return store
 }
 
 func TestRevokeSettlesALostReply(t *testing.T) {
@@ -721,7 +715,7 @@ func TestWritesDuringAReconnectEndUnavailable(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				silent := natsjstest.ConnectSilent(t)
-				store := storeOn(t, silent)
+				store := storeOn(t, silent.NATS)
 				silent.Leave(t)
 				synctest.Wait()
 				if !silent.NATS.IsReconnecting() {
@@ -899,7 +893,7 @@ func TestAClosedConnectionIsUnavailable(t *testing.T) {
 
 func TestListWithoutACallerDeadlineEnds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		store := storeOn(t, natsjstest.ConnectSilent(t))
+		store := storeOn(t, natsjstest.ConnectSilent(t).NATS)
 		started := time.Now()
 
 		_, err := store.List(t.Context())
@@ -1180,16 +1174,7 @@ func TestARevokeAnsweredByANonLeaderIsUnknownNotUnavailable(t *testing.T) {
 	}
 	js := natsjstest.JetStream(t, cluster.Servers[keptNode].ClientURL())
 	awaitMetaLeaderless(t, js.Conn())
-	nonLeader := &Store{
-		reader: bucketReader{
-			nc:     js.Conn(),
-			api:    natsjs.LocalAPIPrefix,
-			stream: StreamName,
-		},
-		js:    js,
-		clock: wallclock.System{},
-	}
-	_, revokeErr := nonLeader.Revoke(settleContext(t, settleBudget), grant.ID)
+	_, revokeErr := storeOn(t, js.Conn()).Revoke(settleContext(t, settleBudget), grant.ID)
 	if errors.Is(revokeErr, tokenadmin.ErrStoreUnavailable) {
 		t.Errorf("Revoke = %v; a non-leader answer may follow an applied purge, so it is never unavailable", revokeErr)
 	}
