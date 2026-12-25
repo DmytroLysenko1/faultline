@@ -13,6 +13,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
@@ -21,18 +22,41 @@ const (
 	smallWriteBytes   = 200
 	proposalBytes     = 14 << 10
 	largestWriteBytes = 1 << 20
-	slowestLinkRate   = 1 << 20
+	quickLooks        = 1000
 )
 
-func TestAWriteBudgetCarriesACheckpointChunkAndEndsWithAPublish(t *testing.T) {
-	conn := dial(t, natsjstest.Start(t, singleNode))
-	chunkNeeds := time.Duration(checkpoint.ChunkMessageBytes()/slowestLinkRate) * time.Second
+func TestTheWriteBudgetNeedsThisMuchOfTheLink(t *testing.T) {
+	budget := dial(t, natsjstest.Start(t, singleNode)).Publish.NATS.Opts.FlusherTimeout
+	tests := []struct {
+		name string
+		args int64
+		want int64
+	}{
+		{
+			name: "a checkpoint chunk",
+			args: checkpoint.ChunkMessageBytes(),
+			want: 1_050_624,
+		},
+		{
+			name: "the largest journal record",
+			args: natsjs.PayloadNeed(),
+			want: 3_147_776,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := int64(float64(tt.args) / budget.Seconds())
 
-	for _, link := range conn.Links() {
-		budget := link.NATS.Opts.FlusherTimeout
-		if budget < chunkNeeds || budget > journal.MaxPublishTimeout {
-			t.Errorf("%s cuts a write after %v, want between %v of a chunk and %v of a publish",
-				link.NATS.Opts.Name, budget, chunkNeeds, journal.MaxPublishTimeout)
+			difftest.Assert(t, "slowest link in bytes a second", tt.want, got)
+		})
+	}
+}
+
+func TestEveryLinkCutsAWriteBeforeItsPublishGivesUp(t *testing.T) {
+	for _, link := range dial(t, natsjstest.Start(t, singleNode)).Links() {
+		if budget := link.NATS.Opts.FlusherTimeout; budget <= 0 || budget >= journal.MaxPublishTimeout {
+			t.Errorf("%s cuts a write after %v, want less than the %v of a publish",
+				link.NATS.Opts.Name, budget, journal.MaxPublishTimeout)
 		}
 	}
 }
@@ -96,11 +120,20 @@ func writeUntilCut(t *testing.T, link *natsjs.Link, payload []byte) {
 }
 
 func awaitWritten(nc *nats.Conn) {
-	for {
-		waiting, err := nc.Buffered()
-		if err != nil || waiting == 0 {
+	for range quickLooks {
+		if written(nc) {
 			return
 		}
 		runtime.Gosched()
 	}
+	looks := time.NewTicker(waittest.Poll)
+	defer looks.Stop()
+	for !written(nc) {
+		<-looks.C
+	}
+}
+
+func written(nc *nats.Conn) bool {
+	waiting, err := nc.Buffered()
+	return err != nil || waiting == 0
 }

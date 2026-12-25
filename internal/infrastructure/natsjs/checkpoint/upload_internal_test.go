@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -22,7 +23,9 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	framed "github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
@@ -45,6 +48,10 @@ const (
 	changedChunk       = 3
 	staleAck           = `{"stream":"OBJ_checkpoints_p0","seq":1}`
 	unboundedPublish   = time.Minute
+	pauseSubject       = "pause.before.upload"
+	pausedClient       = "paused-upload"
+	overSocketBuffers  = 6 << 20
+	largeSection       = overSocketBuffers / 4
 	replicatedConflict = `{"error":{"code":400,"err_code":10164,"description":"wrong last sequence"}}`
 )
 
@@ -371,6 +378,61 @@ func TestAMetaWhoseAnswerWasLostIsSettledByItsOwnMessage(t *testing.T) {
 
 type terminalArgs struct {
 	pointerEpoch uint64
+}
+
+func (w *world) uploadsOver(t *testing.T, name string) *natsjs.Link {
+	t.Helper()
+	link := natsunittest.DialAs(t, w.proxy.URL(), natsjstest.WriteCreds(t), name).Publish
+	data, err := jetstream.New(link.NATS)
+	if err != nil {
+		t.Fatalf("jetstream: %v", err)
+	}
+	w.store.buckets.data = data
+	w.store.chunkBytes = overSocketBuffers
+	return link
+}
+
+func imageWithSectionsOf(t *testing.T, size int) []byte {
+	t.Helper()
+	var image bytes.Buffer
+	writer := framed.NewWriter(&image, topology.CheckpointVersion)
+	for _, section := range topology.CheckpointSections() {
+		writer.Begin(section)
+		for part := range slices.Chunk(imageOf(size), framed.MaxStringBytes) {
+			writer.Fixed(part)
+		}
+		writer.End()
+	}
+	if err := writer.Err(); err != nil {
+		t.Fatalf("write an image: %v", err)
+	}
+	return image.Bytes()
+}
+
+func TestAnUploadSurvivesAServerThatPausesLongerThanTheWriteBudget(t *testing.T) {
+	w := startWorld(t)
+	link := w.uploadsOver(t, pausedClient)
+	sink, retention := w.started(t)
+	paused := newGate(t)
+	w.holdFirst(paused, natsjstest.Prefixed(pauseSubject))
+	if err := link.NATS.Publish(pauseSubject, nil); err != nil {
+		t.Fatalf("pause the server: %v", err)
+	}
+	paused.waitHeld(t)
+	if err := spoolCheckpoint(t, sink, firstPosition, imageWithSectionsOf(t, largeSection)); err != nil {
+		t.Fatalf("spool: %v", err)
+	}
+	waittest.Eventually(t, "a chunk is cut in the full socket", func() bool {
+		return link.Disconnects.Load() > 0
+	})
+
+	paused.release()
+
+	stats := w.settled(t, cycled(1))
+	if !committedThrough(firstPosition)(&stats) {
+		t.Errorf("the paused upload ended otherwise: committed through %d, %s", stats.CommittedThrough, droppedText(stats))
+	}
+	w.assertInvariants(t, retention, 0)
 }
 
 func TestAPointerOfAnotherHolderEndsTheStoreAndKeepsTheObject(t *testing.T) {

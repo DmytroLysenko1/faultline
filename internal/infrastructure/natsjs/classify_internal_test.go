@@ -4,14 +4,40 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"os"
+	"syscall"
 	"testing"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
 
 func apiError(code jetstream.ErrorCode, description string) error {
 	return fmt.Errorf("nats: %w", &jetstream.APIError{Code: 503, ErrorCode: code, Description: description})
+}
+
+func cutWrite(cause error) error {
+	conn := &cutConn{
+		Conn: &brokenConn{
+			writeErr: &net.OpError{
+				Op:  "write",
+				Net: "tcp",
+				Err: cause,
+			},
+		},
+	}
+	_, err := conn.Write([]byte("data"))
+	return fmt.Errorf("publish: %w", err)
+}
+
+func TestAWriteCutInTheHandshakeIsANetworkFailure(t *testing.T) {
+	reason, unreachable := Unreachable(cutWrite(os.ErrDeadlineExceeded))
+
+	difftest.Assert(t, "unreachable", true, unreachable)
+	difftest.Assert(t, "reason", DialNetwork, reason)
 }
 
 func TestEveryFailureHasOneReasonAndKeepsItsCause(t *testing.T) {
@@ -55,6 +81,28 @@ func TestEveryFailureHasOneReasonAndKeepsItsCause(t *testing.T) {
 		{name: "no responders after retries", args: jetstream.ErrNoStreamResponse, wantReason: ReasonNoResponders},
 		{name: "invalid ack", args: jetstream.ErrInvalidJSAck, wantReason: ReasonUnexpected},
 		{name: "reconnect buffer off", args: nats.ErrReconnectBufExceeded, wantReason: ReasonDisconnected},
+		{
+			name:       "a write cut at its deadline",
+			args:       cutWrite(os.ErrDeadlineExceeded),
+			wantReason: ReasonDisconnected,
+		},
+		{
+			name:       "a write behind the cut one",
+			args:       cutWrite(net.ErrClosed),
+			wantReason: ReasonDisconnected,
+		},
+		{name: "a write the client itself closed the connection for", args: fmt.Errorf("tls: %w", net.ErrClosed),
+			wantReason: ReasonDisconnected},
+		{
+			name:       "a write the server reset",
+			args:       cutWrite(syscall.ECONNRESET),
+			wantReason: ReasonDisconnected,
+		},
+		{
+			name:       "a write into a broken pipe",
+			args:       cutWrite(syscall.EPIPE),
+			wantReason: ReasonDisconnected,
+		},
 		{name: "draining", args: nats.ErrConnectionDraining, wantReason: ReasonClosed},
 		{name: "closed by its owner", args: nats.ErrConnectionClosed, wantReason: ReasonClosed},
 		{name: "max payload", args: nats.ErrMaxPayload, wantReason: ReasonTooLarge},
@@ -134,6 +182,14 @@ func TestUnsentIsOnlyWhatTheClientNeverSent(t *testing.T) {
 		{name: "no responders", args: nats.ErrNoResponders, want: true},
 		{name: "no stream response", args: jetstream.ErrNoStreamResponse, want: true},
 		{name: "a lost connection while waiting", args: nats.ErrDisconnected},
+		{
+			name: "a cut write, some bytes may have left",
+			args: cutWrite(os.ErrDeadlineExceeded),
+		},
+		{
+			name: "a write into a closed connection",
+			args: net.ErrClosed,
+		},
 		{
 			name: "a server without a meta leader answered",
 			args: apiError(codeClusterUnavailable, "JetStream system temporarily unavailable"),
