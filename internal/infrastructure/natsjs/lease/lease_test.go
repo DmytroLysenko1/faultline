@@ -20,6 +20,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
 const (
@@ -232,23 +233,20 @@ func TestARenewedKeyExpiresTheTTLAfterItsLastRenewal(t *testing.T) {
 
 func keyAgeAtTakeover(t *testing.T, writes jetstream.KeyWatcher) time.Duration {
 	t.Helper()
-	var renewed time.Time
-	watching, cancel := context.WithTimeout(t.Context(), natsjstest.SettleWithin)
-	defer cancel()
-	for {
+	var renewed, taken time.Time
+	waittest.Eventually(t, "the takeover by "+second+" on the watch", func() bool {
 		select {
-		case entry, open := <-writes.Updates():
-			if !open {
-				t.Fatal("the watch ended before the takeover")
+		case entry := <-writes.Updates():
+			if entry == nil {
+				return false
 			}
-			if strings.HasPrefix(string(entry.Value()), second) {
-				return entry.Created().Sub(renewed)
-			}
-			renewed = entry.Created()
-		case <-watching.Done():
-			t.Fatalf("the watch showed no takeover by %s within %s", second, natsjstest.SettleWithin)
+			renewed, taken = taken, entry.Created()
+			return strings.HasPrefix(string(entry.Value()), second)
+		default:
+			return false
 		}
-	}
+	})
+	return taken.Sub(renewed)
 }
 
 func TestADeletedBucketLosesTheLeaseAtTheTTL(t *testing.T) {
