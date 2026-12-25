@@ -3,6 +3,11 @@ package otlp
 import "bytes"
 
 const (
+	ExportHeapRatio               = 11
+	ConnectionHeapBytes           = 80 << 10
+	RefusalHeapBaseBytes          = 12 << 20
+	RefusalHeapPerConnectionBytes = 2 << 20
+
 	growthFactor = 2
 
 	httpTLSRecordBytes        = 16_645
@@ -27,6 +32,14 @@ const (
 	httpConnectionBytes = httpSecureBytes + max(httpHelloBytes, httpHeaderBytes) + httpBuffersBytes + httpConnectionStructBytes
 	httpRetainedBytes   = httpConnectionBytes + httpPoolGenerations*httpPooledBytes
 )
+
+func WorstHeapBytes() int64 {
+	return RequestSlots * MaxRecvMsgBytes * ExportHeapRatio
+}
+
+func ConnectionsHeapBytes(maxConnections int) int64 {
+	return int64(maxConnections)*(ConnectionHeapBytes+RefusalHeapPerConnectionBytes) + RefusalHeapBaseBytes
+}
 
 func HTTPConnectionsHeapBytes(maxConnections int) int64 {
 	retained := ConnectionLimits(maxConnections).RetainedConnections()
