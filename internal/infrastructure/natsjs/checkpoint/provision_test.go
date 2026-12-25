@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,7 +20,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
-	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
 )
 
@@ -40,6 +40,8 @@ const (
 	noUpdateUser    = "no-update"
 	streamUpdateAPI = "$JS.API.STREAM.UPDATE.>"
 	repeatBudget    = 3 * time.Second
+
+	streamMissingAnswer = `{"error":{"code":404,"err_code":10059,"description":"stream not found"}}`
 )
 
 type bucketShape struct {
@@ -149,6 +151,27 @@ func TestProvisionKeepsCheckpointUsedAboveWant(t *testing.T) {
 	}
 	if got := l.shape(t, objectStream).MaxBytes; got != oversizeFactor*bucketBytes {
 		t.Errorf("max bytes = %d, want %d kept above the %d used", got, oversizeFactor*bucketBytes, used)
+	}
+}
+
+func TestProvisionFitsABucketAnotherProvisionCreatedInBetween(t *testing.T) {
+	l := startLive(t, singleNode)
+	l.provision(t)
+	proxy := natsjstest.StartProxy(t, l.cluster.URLs()[0])
+	var missed atomic.Bool
+	proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
+		if f.Subject == natsjstest.StreamInfoAPIPrefix+objectStream && missed.CompareAndSwap(false, true) {
+			return natsjstest.Answer([]byte(streamMissingAnswer))
+		}
+		return natsjstest.Forward()
+	})
+	l.conn = natsunittest.DialAs(t, proxy.URL(), natsjstest.WriteCreds(t), provisionerUser)
+	l.options.MaxBytes = oversizeFactor * bucketBytes
+
+	l.provision(t)
+
+	if got := l.shape(t, objectStream).MaxBytes; !missed.Load() || got != oversizeFactor*bucketBytes {
+		t.Errorf("missed %t, max bytes = %d, want a missed bucket raised to %d", missed.Load(), got, oversizeFactor*bucketBytes)
 	}
 }
 
@@ -498,11 +521,5 @@ func noUpdateRights(clientName string) (natsjstest.Rights, bool) {
 
 func dialAs(t *testing.T, cluster *natsjstest.Cluster, user string) *natsjs.Conn {
 	t.Helper()
-	return natsunittest.Dial(t, &natsjs.ConnOptions{
-		URLs:           cluster.URLs(),
-		CredsFile:      natsjstest.WriteCreds(t),
-		Name:           user,
-		ConnectTimeout: connectTimeout,
-		Clock:          clock.System{},
-	})
+	return natsunittest.DialAs(t, cluster.URLs()[0], natsjstest.WriteCreds(t), user)
 }

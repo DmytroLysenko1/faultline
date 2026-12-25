@@ -38,13 +38,7 @@ func TestMain(m *testing.M) {
 
 func dialTest(t *testing.T, url string) *natsjs.Conn {
 	t.Helper()
-	return natsunittest.Dial(t, &natsjs.ConnOptions{
-		URLs:           []string{url},
-		CredsFile:      natsjstest.WriteCreds(t),
-		Name:           testInstance,
-		ConnectTimeout: connectWithin,
-		Clock:          clock.System{},
-	})
+	return natsunittest.DialAs(t, url, natsjstest.WriteCreds(t), testInstance)
 }
 
 func refusedConns(t *testing.T) *Conns {
