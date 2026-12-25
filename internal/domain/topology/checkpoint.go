@@ -6,6 +6,9 @@ import (
 	"hash/fnv"
 	"io"
 
+	"github.com/samber/lo"
+
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/matcher"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
@@ -125,19 +128,15 @@ func (b *Builder) restorePublished(r *checkpoint.Reader) error {
 }
 
 func (b *Builder) restoreMatcher(r *checkpoint.Reader) error {
-	pairing, err := matcher.Restore(b.limits.matcherLimits(), r)
+	pairing, err := matcher.Restore(b.limits.matcherLimits(), b.lose, r)
 	b.Matcher = pairing
 	return err
 }
 
 func (b *Builder) restoreGraph(r *checkpoint.Reader) error {
 	services, err := graph.Restore(b.limits.graphLimits(), r)
-	if err != nil {
-		return err
-	}
 	b.Graph = services
-	b.Matcher.Lost = services.Lose
-	return nil
+	return err
 }
 
 func (b *Builder) restoreTraffic(r *checkpoint.Reader) error {
@@ -148,20 +147,16 @@ func (b *Builder) restoreTraffic(r *checkpoint.Reader) error {
 
 func subjectsOf(services *graph.Graph) *traffic.Subjects {
 	return &traffic.Subjects{
-		Nodes: services.ServicesByHandle(),
-		Edges: endsByHandle(services),
+		Nodes: lo.Map(services.NodesByHandle(), func(node *graph.Node, _ int) resource.ServiceRef {
+			return node.Service
+		}),
+		Edges: lo.Map(services.EdgesByHandle(), func(edge *graph.Edge, _ int) traffic.EdgeSubject {
+			return traffic.EdgeSubject{
+				Caller: edge.Caller,
+				Callee: edge.Callee,
+			}
+		}),
 	}
-}
-
-func endsByHandle(services *graph.Graph) []traffic.EdgeSubject {
-	edges := make([]traffic.EdgeSubject, len(services.Edges))
-	for _, edge := range services.Edges {
-		edges[edge.Handle] = traffic.EdgeSubject{
-			Caller: edge.Caller,
-			Callee: edge.Callee,
-		}
-	}
-	return edges
 }
 
 func (l *Limits) Hash() uint64 {

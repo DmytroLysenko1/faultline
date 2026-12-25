@@ -1,8 +1,25 @@
 package clock
 
-import "github.com/DmytroLysenko1/faultline/pkg/checkpoint"
+import (
+	"math"
+	"time"
 
-const FirstObservedVersion uint32 = 2
+	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
+)
+
+const FirstAgeingVersion uint32 = 2
+
+const (
+	LatestUnix    = math.MaxInt64 / int64(time.Second)
+	LongestRun    = math.MaxInt64 - roomToRun
+	LongestAgeing = math.MaxUint32*time.Second - roomToRun
+
+	roomToRun = 10 * 365 * 24 * time.Hour
+)
+
+func HasAgeing(r *checkpoint.Reader) bool {
+	return r.Version() >= FirstAgeingVersion
+}
 
 func (c *Monotonic) WriteCheckpoint(w *checkpoint.Writer) {
 	w.Bool(c.Started)
@@ -17,11 +34,11 @@ func Restore(r *checkpoint.Reader) Monotonic {
 		Epoch:   r.Time(),
 		Elapsed: r.Duration(),
 	}
-	if r.Version() >= FirstObservedVersion {
+	if HasAgeing(r) {
 		restored.BehindFrom = r.Time()
 	}
 	if !restored.valid() {
-		r.Fail("clock is not monotonic")
+		r.Fail("clock is out of range")
 	}
 	return restored
 }
@@ -30,5 +47,14 @@ func (c *Monotonic) valid() bool {
 	if !c.Started {
 		return *c == Monotonic{}
 	}
-	return c.Elapsed >= 0 && (c.BehindFrom.IsZero() || c.BehindFrom.Before(c.Now().Add(-LongestStep)))
+	return within(c.Elapsed, LongestRun) && stampable(c.Now()) &&
+		(c.BehindFrom.IsZero() || c.BehindFrom.Before(c.Now().Add(-LongestStep)))
+}
+
+func stampable(at time.Time) bool {
+	return at.Unix() >= 0 && at.Unix() <= LatestUnix
+}
+
+func within(value, limit time.Duration) bool {
+	return value >= 0 && value <= limit
 }

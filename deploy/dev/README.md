@@ -192,7 +192,7 @@ SIGTERM stops the layers in reverse: OTLP, journal, the partition (drain, final 
 - A faultline pod restart restores the graph from the last checkpoint and replays the stream from there.
 - A processor killed by `SIGKILL` at any moment (while it uploads a checkpoint, moves the checkpoint pointer, purges the stream below it, restores, or reads the stream) comes back to the same graph as a run that was never killed: the pointer only moves to a complete object, the stream is purged only below a committed pointer, and the restart reads from the pointer position. A lost answer (the write was done, the process never learned it) is the same as a kill after the write. The next pod waits for the 25 s lease of the killed one. `TestAKilledProcessorRestartsToTheSameGraphAsAnUninterruptedRun` kills the binary at 7 fixed points and 3 random ones — after the k-th record delivered from the stream or the k-th answered checkpoint write (`TEST_KILL_SEED` replays a run); the windows, the waiting halves of calls and the counts are all in the checkpoint it restarts from, and the graph without kills is checked against the records. `make test-stress` runs 10 random points with the real lease TTL, `TestAKilledIngesterLosesNoAcknowledgedRequest` (every export answered OK before a `SIGKILL` of the ingester is in the graph) and `TestALeaseLostWhileServingStopsWithoutRelease` (a processor whose lease was taken exits with code 1 and leaves the new holder's key).
 - NATS keeps JetStream on the claim `nats-store` (6 Gi, `ReadWriteOnce`, the default storage class, `standard` in kind). Deleting or recreating the NATS pod (`Recreate`, an edit of `nats.conf`: `configMapGenerator` gives the ConfigMap a new hash and the NATS Deployment rolls) keeps the stream, the checkpoints, the lease and the token bucket: the new pod mounts the same claim. While NATS is away a running `all` cannot renew its lease: when that lasts past the 25 s lease (Warn `lease.suspended` 20 s after the last renewal) it logs Error `lease.lost` (a page), exits with code 1 and restarts from the last checkpoint. The claim goes away only with the namespace or the cluster (`make demo-down`). Production storage (three replicas) is step 11.
-- Sizes: `PARTITIONS × (STREAM_MAX_BYTES + 4.4 × worst checkpoint image) + DLQ 1 GiB` = 2 GiB + 837.7 MiB + 1 GiB ≈ 3.8 GiB fits `max_file_store: 5GB`, which fits the 6 Gi claim. The checkpoint spool (`CHECKPOINT_DIR`) needs two worst images plus 64 MiB, 444.8 MiB for `all`; its volume has 512 Mi. `max_payload: 8MB` covers the largest record with its headers. `TestTheSkeletonNATSHoldsWhatTheAllRoleWrites` checks all four against the runtime loaders.
+- Sizes: `PARTITIONS × (STREAM_MAX_BYTES + 4.4 × worst checkpoint image) + DLQ 1 GiB` = 2 GiB + 838.9 MiB + 1 GiB ≈ 3.8 GiB fits `max_file_store: 5GB`, which fits the 6 Gi claim. The checkpoint spool (`CHECKPOINT_DIR`) needs two worst images plus 64 MiB, 445.3 MiB for `all`; its volume has 512 Mi. `max_payload: 8MB` covers the largest record with its headers. `TestTheSkeletonNATSHoldsWhatTheAllRoleWrites` checks all four against the runtime loaders.
 
 ### Memory of `all`
 
@@ -214,9 +214,18 @@ Raising `SKETCH_MAX_ENTRIES` or `PAIRING_MAX_PENDING` needs a larger `GOMEMLIMIT
 
 A checkpoint written by `all` with the earlier defaults (`TOMBSTONE_TTL=1m`, `SKETCH_MAX_ENTRIES=8388608`) does not restore with the new ones: the start logs Error `checkpoint.restore_failed` with a hint. Set the hinted `CHECKPOINT_RECOVERY=discard:p0:…` once, let the pod start with an empty graph, then remove the variable. Going back to the old values is not an option at the default `GOMEMLIMIT`: the 8 Mi arena does not fit the budget.
 
+### Upgrading to the checkpoint format version 2
+
+The processor writes checkpoints of version 2 and still reads version 1: the graph is kept and the edges age from the first batch after the upgrade. The largest checkpoint has grown, so the buckets `OBJ_checkpoints_p<n>` grow with it:
+
+- With `NATS_CREDS_FILE` or a NATS client certificate the roles only check the topology. Run `faultline provision` from the new image first (the skeleton's provision Job does); without it the processor stays in `waiting_streams` with Warn `nats.streams_not_ready`, whose hint names the command. An older image accepts the larger buckets.
+- Without them the processor resizes the bucket itself.
+
+The smallest `API_RESPONSE_BUDGET` at the default graph limits is now 258002560 (it was 257762560); a smaller value exits with code 2.
+
 ### Rolling back from the checkpoint format version 2
 
-The processor writes checkpoints of version 2 and still reads version 1, so an upgrade needs nothing. An older image does not read version 2: it logs Error `checkpoint.restore_failed` and exits with code 1, and so does an old replica that takes the lease after a new one wrote a checkpoint. The checkpoint stays intact. First return the new image: it restores the whole graph. Only if the old image has to stay, set the hinted `CHECKPOINT_RECOVERY=discard:p0:…` once: the graph starts empty.
+An older image does not read version 2: it logs Error `checkpoint.restore_failed` and exits with code 1, and so does an old replica that takes the lease after a new one wrote a checkpoint. The checkpoint stays intact. First return the new image: it restores the whole graph. Only if the old image has to stay, set the hinted `CHECKPOINT_RECOVERY=discard:p0:…` once: the graph starts empty.
 
 ### Upgrading: 4318 on by default
 

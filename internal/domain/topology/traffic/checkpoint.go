@@ -68,6 +68,8 @@ func (t *Traffic) restore(r *checkpoint.Reader, known *Subjects) error {
 	if err != nil {
 		return err
 	}
+	t.checkEngines(r)
+	t.checkViews(r)
 	arena.Finish(r)
 	operations.check(r, t.registry)
 	t.checkOwnersOverLimit(r)
@@ -116,6 +118,32 @@ func (t *Traffic) restoreEngines(r *checkpoint.Reader, arena *sketch.ArenaRestor
 		return nil, fmt.Errorf("overflow windows: %w", err)
 	}
 	return operations, nil
+}
+
+func (t *Traffic) checkEngines(r *checkpoint.Reader) {
+	reached := t.watermark.Current
+	if !t.subjects.StandsAt(reached) || !t.operations.StandsAt(reached) || !t.overflow.StandsAt(reached) {
+		r.Fail("the windows stand at another time than the watermark")
+	}
+}
+
+func (t *Traffic) checkViews(r *checkpoint.Reader) {
+	if !t.withinHorizon(t.views.nodes) || !t.withinHorizon(t.views.edges) {
+		r.Fail("a published window starts after the last one the horizon holds")
+	}
+}
+
+func (t *Traffic) withinHorizon(subjects []SubjectRED) bool {
+	for i := range subjects {
+		if !t.reaches(subjects[i].Live) || !t.reaches(subjects[i].Final) {
+			return false
+		}
+	}
+	return true
+}
+
+func (t *Traffic) reaches(stats red.WindowStats) bool {
+	return stats == red.WindowStats{} || t.subjects.Reaches(stats.StartUnixNano)
 }
 
 func (t *Traffic) checkOwnersOverLimit(r *checkpoint.Reader) {

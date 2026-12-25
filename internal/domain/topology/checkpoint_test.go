@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"iter"
+	"math"
 	"math/rand/v2"
 	"os"
 	"slices"
@@ -23,6 +25,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/matcher"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
@@ -132,10 +135,10 @@ func withHeartbeats(rng *rand.Rand, batches []batch.Batch) []batch.Batch {
 	for _, received := range batches {
 		out = append(out, received)
 		if rng.IntN(4) == 0 {
-			out = append(out, batch.Heartbeat(received.ReceivedAt))
+			out = append(out, batch.Heartbeat(batch.AtOnce(received.ReceivedAt)))
 		}
 	}
-	return append(out, batch.Heartbeat(telemetrytest.Epoch().Add(time.Hour)))
+	return append(out, batch.Heartbeat(batch.AtOnce(telemetrytest.Epoch().Add(time.Hour))))
 }
 
 func (j *journal) replay(t *testing.T, builder *topology.Builder, sink *finalsSink, from, to int) run {
@@ -407,9 +410,11 @@ func TestAnotherVersionIsIncompatible(t *testing.T) {
 	}
 }
 
+const version1Image = "testdata/checkpoint-v1.bin"
+
 func upgraded(t *testing.T) *ageing {
 	t.Helper()
-	image, err := os.ReadFile("testdata/checkpoint-v1.bin")
+	image, err := os.ReadFile(version1Image)
 	if err != nil {
 		t.Fatalf("read the version 1 checkpoint: %v", err)
 	}
@@ -421,28 +426,88 @@ func upgraded(t *testing.T) *ageing {
 	return a
 }
 
-func TestAVersion1CheckpointKeepsTheGraph(t *testing.T) {
-	a := upgraded(t)
-	type kept struct {
-		Nodes, Edges int
-		Calls        uint64
-		LastDataAt   time.Time
-	}
+type keptByVersion1 struct {
+	Caller, Callee  graph.Node
+	Nodes           int
+	Calls, Failed   []uint64
+	Pairing         matcher.Stats
+	Untimed, Finals uint64
+	LastDataAt      time.Time
+}
+
+func (a *ageing) keptByVersion1() keptByVersion1 {
+	a.t.Helper()
 	snapshot := a.Builder.Snapshot()
-	want := kept{
-		Nodes: 4,
-		Edges: 2,
-		Calls: 80,
-	}
-	got := kept{
-		Nodes:      len(snapshot.Nodes),
-		Edges:      len(snapshot.Edges),
-		Calls:      snapshot.CallsTotal(),
+	return keptByVersion1{
+		Caller: a.Node("shop").Node,
+		Callee: a.Node("pay").Node,
+		Nodes:  len(snapshot.Nodes),
+		Calls: lo.Map(snapshot.Edges, func(edge topology.EdgeView, _ int) uint64 {
+			return edge.Calls
+		}),
+		Failed: lo.Map(snapshot.Edges, func(edge topology.EdgeView, _ int) uint64 {
+			return edge.FailedCalls
+		}),
+		Pairing:    snapshot.PairingStats,
+		Untimed:    snapshot.TrafficStats.Untimed,
+		Finals:     snapshot.TrafficStats.Finals,
 		LastDataAt: snapshot.LastDataAt,
 	}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Fatalf("the graph of the version 1 checkpoint (-want +got):\n%s", diff)
+}
+
+func TestAVersion1CheckpointKeepsEveryCounter(t *testing.T) {
+	a := upgraded(t)
+	want := keptByVersion1{
+		Caller: graph.Node{
+			ID:                    "svc:shop/shop",
+			Service:               telemetrytest.Service("shop"),
+			Handle:                2,
+			UnansweredCalls:       2,
+			UnansweredFailedCalls: 1,
+		},
+		Callee: graph.Node{
+			ID:      "svc:shop/pay",
+			Service: telemetrytest.Service("pay"),
+			Handle:  3,
+			Served:  43,
+		},
+		Nodes:  4,
+		Calls:  []uint64{40, 41},
+		Failed: []uint64{0, 4},
+		Pairing: matcher.Stats{
+			Observed:      169,
+			Matched:       81,
+			Duplicate:     1,
+			Unpairable:    1,
+			Expired:       3,
+			ExpiredCaller: 2,
+			Pending:       2,
+		},
+		Untimed: 1,
+		Finals:  309,
 	}
+	if diff := cmp.Diff(want, a.keptByVersion1()); diff != "" {
+		t.Errorf("kept by the version 1 checkpoint (-want +got):\n%s", diff)
+	}
+}
+
+func TestTheHalvesThatWaitedInAVersion1CheckpointExpire(t *testing.T) {
+	a := upgraded(t)
+	a.Receive(a.idle()...)
+	got := a.keptByVersion1()
+	want := [4]uint64{3, 2, 5, 3}
+	if diff := cmp.Diff(want, [4]uint64{
+		got.Caller.UnansweredCalls,
+		got.Caller.UnansweredFailedCalls,
+		got.Pairing.Expired,
+		got.Pairing.ExpiredCaller,
+	}); diff != "" {
+		t.Errorf("[unanswered, unanswered failed, expired, expired callers] (-want +got):\n%s", diff)
+	}
+}
+
+func TestTheEdgesOfAVersion1CheckpointAgeFromTheFirstBatch(t *testing.T) {
+	a := upgraded(t)
 	a.want("right after the upgrade", graph.Active)
 	a.During(5*time.Minute+batchEvery, a.idle)
 	a.want("11 batches, 300 s", graph.Active)
@@ -468,6 +533,11 @@ func TestACalleeSilentSinceTheUpgradeIsNoProof(t *testing.T) {
 	a.returnsAfterSixMinutes(a.callerOnly)
 }
 
+func TestACallerSilentSinceTheUpgradeIsNoProof(t *testing.T) {
+	a := upgraded(t)
+	a.returnsAfterSixMinutes(a.calleeOnly)
+}
+
 func TestTheClockIsAFunctionOfTheJournal(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
 	for range 20 {
@@ -477,7 +547,7 @@ func TestTheClockIsAFunctionOfTheJournal(t *testing.T) {
 			a.Now = a.Now.Add(seconds(rng.IntN(120) - 20))
 			received := a.Batch(a.called()...)
 			if rng.IntN(3) == 0 {
-				received = new(batch.Heartbeat(a.Now))
+				received = new(batch.Heartbeat(batch.AtOnce(a.Now)))
 			}
 			a.Builder.Apply(received)
 			uninterrupted.Apply(received)
@@ -554,7 +624,7 @@ func (a *ageing) randomRecord(rng *rand.Rand) *batch.Batch {
 		a.Now = a.Now.Add(seconds(rng.IntN(1200) - 600))
 	}
 	if rng.IntN(4) == 0 {
-		return new(batch.Heartbeat(a.Now))
+		return new(batch.Heartbeat(batch.AtOnce(a.Now)))
 	}
 	feeds := []func() []span.Span{
 		a.called,
@@ -590,19 +660,49 @@ func TestADamagedCheckpointIsRejected(t *testing.T) {
 	}
 }
 
-func reseal(data []byte) []byte {
-	const header, frame, crc = 8, 5, 4
-	out := slices.Clone(data)
-	for at := header; at+frame <= len(out); {
-		length := int(binary.LittleEndian.Uint32(out[at+1:]))
-		end := at + frame + length
-		if end+crc > len(out) {
-			return out
+const (
+	checkpointHeaderBytes = 8
+	chunkTagBytes         = 1
+	chunkFrameBytes       = 5
+	chunkCRCBytes         = 4
+)
+
+type chunk struct {
+	Start int
+	CRC   int
+	End   int
+}
+
+func (c chunk) length() int {
+	return c.CRC - c.Start - chunkFrameBytes
+}
+
+func (c chunk) resize(image []byte, length int) {
+	binary.LittleEndian.PutUint32(image[c.Start+chunkTagBytes:], uint32(length))
+}
+
+func chunks(image []byte) iter.Seq[chunk] {
+	return func(yield func(chunk) bool) {
+		for start := checkpointHeaderBytes; start+chunkFrameBytes <= len(image); {
+			crc := start + chunkFrameBytes + int(binary.LittleEndian.Uint32(image[start+chunkTagBytes:]))
+			found := chunk{
+				Start: start,
+				CRC:   crc,
+				End:   crc + chunkCRCBytes,
+			}
+			if found.End > len(image) || !yield(found) {
+				return
+			}
+			start = found.End
 		}
-		sum := crc32.Update(0, crc32.MakeTable(crc32.Castagnoli), out[at:at+frame])
-		sum = crc32.Update(sum, crc32.MakeTable(crc32.Castagnoli), out[at+frame:end])
-		binary.LittleEndian.PutUint32(out[end:], sum)
-		at = end + crc
+	}
+}
+
+func reseal(data []byte) []byte {
+	out := slices.Clone(data)
+	for c := range chunks(out) {
+		sum := crc32.Checksum(out[c.Start:c.CRC], crc32.MakeTable(crc32.Castagnoli))
+		binary.LittleEndian.PutUint32(out[c.CRC:], sum)
 	}
 	return out
 }
@@ -625,21 +725,13 @@ func mirroredBuilder(tb testing.TB, count int) *topology.Builder {
 	return builder
 }
 
-const (
-	checkpointHeaderBytes = 8
-	chunkFrameBytes       = 5
-	chunkCRCBytes         = 4
-)
-
 func sections(data []byte) ([]byte, [][]byte) {
 	var split [][]byte
 	start := checkpointHeaderBytes
-	for at := start; at+chunkFrameBytes <= len(data); {
-		length := int(binary.LittleEndian.Uint32(data[at+1:]))
-		at += chunkFrameBytes + length + chunkCRCBytes
-		if length == 0 {
-			split = append(split, data[start:at])
-			start = at
+	for c := range chunks(data) {
+		if c.length() == 0 {
+			split = append(split, data[start:c.End])
+			start = c.End
 		}
 	}
 	return data[:checkpointHeaderBytes], split
@@ -694,31 +786,290 @@ func TestSectionsFromAnotherBuilderAreRefused(t *testing.T) {
 	}
 }
 
+type forgedImage struct {
+	name    string
+	image   []byte
+	wantErr error
+}
+
+func forgedImages(tb testing.TB) []forgedImage {
+	tb.Helper()
+	forgeries := []struct {
+		name    string
+		forge   func(builder *topology.Builder)
+		wantErr error
+	}{
+		{
+			name: "arrivals ran for 292 years since the test epoch",
+			forge: func(builder *topology.Builder) {
+				builder.Graph.Observed.Arrivals.Elapsed = math.MaxInt64
+			},
+			wantErr: topology.ErrCheckpointCorrupt,
+		},
+		{
+			name: "arrivals started before year 0",
+			forge: func(builder *topology.Builder) {
+				builder.Graph.Observed.Arrivals.Epoch = time.Unix(math.MinInt32<<8, 0)
+			},
+			wantErr: topology.ErrCheckpointCorrupt,
+		},
+		{
+			name: "the graph is older than its clock",
+			forge: func(builder *topology.Builder) {
+				builder.Graph.Observed.Elapsed = math.MaxUint32 * time.Second
+			},
+			wantErr: topology.ErrCheckpointCorrupt,
+		},
+		{
+			name: "the pairing clock ran for 292 years since the test epoch",
+			forge: func(builder *topology.Builder) {
+				builder.Matcher.Clock.Elapsed = math.MaxInt64
+			},
+			wantErr: topology.ErrCheckpointCorrupt,
+		},
+		{
+			name: "a tombstone outlives its ttl",
+			forge: func(builder *topology.Builder) {
+				closed := &builder.Matcher.Tombstones
+				closed.Ring[(closed.Head+closed.Size-1)%len(closed.Ring)].Deadline += 1_000 * time.Hour
+			},
+			wantErr: topology.ErrCheckpointCorrupt,
+		},
+		{
+			name: "arrivals ten minutes before the end of their range",
+			forge: func(builder *topology.Builder) {
+				builder.Graph.Observed.Arrivals.Epoch = time.Unix(clock.LatestUnix, 0).Add(
+					-10*time.Minute - builder.Graph.Observed.Arrivals.Elapsed)
+			},
+		},
+		{
+			name: "arrivals with ten years of room",
+			forge: func(builder *topology.Builder) {
+				builder.Graph.Observed.Arrivals.Epoch = time.Unix(0, 0).UTC()
+				builder.Graph.Observed.Arrivals.Elapsed = clock.LongestRun
+			},
+		},
+		{
+			name: "the graph age with ten years of room",
+			forge: func(builder *topology.Builder) {
+				observed := &builder.Graph.Observed
+				observed.Arrivals.Epoch = time.Unix(0, 0).UTC()
+				observed.Arrivals.Elapsed = clock.LongestAgeing
+				observed.SeenAt, observed.Elapsed = clock.LongestAgeing, clock.LongestAgeing
+			},
+		},
+		{
+			name: "the pairing clock with ten years of room",
+			forge: func(builder *topology.Builder) {
+				builder.Matcher.Clock.Epoch = time.Unix(0, 0).UTC()
+				builder.Matcher.Clock.Elapsed = clock.LongestRun
+			},
+		},
+		{
+			name: "arrivals two days before the end of their room",
+			forge: func(builder *topology.Builder) {
+				arrivals := &builder.Graph.Observed.Arrivals
+				arrivals.Elapsed = clock.LongestRun - 2*day
+				arrivals.Epoch = time.Unix(0, 0).UTC().Add(time.Hour - arrivals.Elapsed)
+			},
+		},
+		{
+			name: "arrivals at the end of their range",
+			forge: func(builder *topology.Builder) {
+				builder.Graph.Observed.Arrivals.Epoch = time.Unix(0, 0).UTC()
+				builder.Graph.Observed.Arrivals.Elapsed = math.MaxInt64
+			},
+			wantErr: topology.ErrCheckpointCorrupt,
+		},
+		{
+			name: "the pairing clock at the end of its range",
+			forge: func(builder *topology.Builder) {
+				*builder = *newTestBuilder(tb, builderLimits())
+				builder.Matcher.Clock = clock.Monotonic{
+					Epoch:   time.Unix(0, 0).UTC(),
+					Started: true,
+					Elapsed: math.MaxInt64,
+				}
+			},
+			wantErr: topology.ErrCheckpointCorrupt,
+		},
+	}
+	steady, _ := steadyBuilder(tb)
+	stored := writeTB(tb, steady)
+	images := []forgedImage{
+		{
+			name:    "a watermark in year 9999",
+			image:   writeTB(tb, watermarkInYear9999(tb)),
+			wantErr: topology.ErrCheckpointCorrupt,
+		},
+		{
+			name:    "a window of an edge the book does not name",
+			image:   forgottenEdge(tb),
+			wantErr: topology.ErrCheckpointCorrupt,
+		},
+	}
+	for _, forgery := range forgeries {
+		builder, err := topology.RestoreBuilder(builderLimits(), bytes.NewReader(stored))
+		if err != nil {
+			tb.Fatalf("restore the steady checkpoint: %v", err)
+		}
+		forgery.forge(builder)
+		images = append(images, forgedImage{
+			name:    forgery.name,
+			image:   writeTB(tb, builder),
+			wantErr: forgery.wantErr,
+		})
+	}
+	return images
+}
+
+func watermarkInYear9999(tb testing.TB) *topology.Builder {
+	tb.Helper()
+	builder := newTestBuilder(tb, builderLimits())
+	forged := batch.Heartbeat(batch.AtOnce(telemetrytest.Epoch()))
+	forged.ReceivedAt = time.Date(9999, time.January, 1, 0, 0, 0, 0, time.UTC)
+	builder.Apply(&forged)
+	return builder
+}
+
+func forgottenEdge(tb testing.TB) []byte {
+	tb.Helper()
+	a := topologytest.NewAgeing(tb, topologytest.Limits())
+	a.Receive(a.Pair("api", "db")...)
+	a.During(2*time.Minute, func() []span.Span {
+		return append(a.Pair("shop", "api"), a.Pair("pay", "db")...)
+	})
+	nodes := a.Builder.Graph.Nodes
+	api, pay := nodes[telemetrytest.Service("api")].Handle, nodes[telemetrytest.Service("pay")].Handle
+	for _, edge := range a.Builder.Graph.Edges {
+		if edge.Callee == api {
+			edge.Callee = pay
+		}
+	}
+	named := slices.Concat(storedService("shop"), storedService("api"), []byte{byte(api)})
+	return replaceOnce(tb, writeTB(tb, a.Builder), named, []byte{0, 0, 0})
+}
+
+func storedService(name string) []byte {
+	service := telemetrytest.Service(name)
+	stored := []byte{1}
+	for _, text := range []string{service.Namespace, service.Name} {
+		stored = append(binary.AppendUvarint(stored, uint64(len(text))), text...)
+	}
+	return stored
+}
+
+func replaceOnce(tb testing.TB, image, stored, forged []byte) []byte {
+	tb.Helper()
+	found := bytes.Index(image, stored)
+	if found < 0 || bytes.Count(image, stored) != 1 {
+		tb.Fatalf("%d copies of %q in the checkpoint, want 1", bytes.Count(image, stored), stored)
+	}
+	resized := slices.Clone(image)
+	for c := range chunks(image) {
+		if c.Start < found && found < c.End {
+			c.resize(resized, c.length()+len(forged)-len(stored))
+		}
+	}
+	return reseal(bytes.Replace(resized, stored, forged, 1))
+}
+
+type clocks struct {
+	Data    time.Duration
+	Pairing time.Duration
+}
+
+func clocksOf(builder *topology.Builder) clocks {
+	return clocks{
+		Data:    builder.Graph.Observed.Elapsed,
+		Pairing: builder.Matcher.Clock.Elapsed,
+	}
+}
+
+func restorable(builder *topology.Builder) bool {
+	return builder.Graph.Observed.Arrivals.Elapsed <= clock.LongestRun &&
+		builder.Graph.Observed.Elapsed <= clock.LongestAgeing &&
+		builder.Matcher.Clock.Elapsed <= clock.LongestRun
+}
+
+func runsOnFrom(arrivals *clock.Monotonic) time.Time {
+	reached, epoch := arrivals.Now(), telemetrytest.Epoch()
+	lastDay := time.Unix(clock.LatestUnix, 0).Add(-day)
+	if !arrivals.Started || reached.After(lastDay) {
+		return epoch
+	}
+	if reached.Before(epoch) && arrivals.Epoch.Add(clock.LongestRun).After(epoch) {
+		return epoch
+	}
+	return reached
+}
+
+func mustRunOn(t *testing.T, builder *topology.Builder) {
+	t.Helper()
+	const fed = 5 * time.Minute
+	a := newAgeing(t)
+	a.Builder, a.Now = builder, runsOnFrom(&builder.Graph.Observed.Arrivals)
+	before := clocksOf(builder)
+	a.During(batchEvery, a.calledWithoutTimes)
+	a.After(time.Hour, a.called)
+	a.During(fed, a.called)
+	builder.Fire()
+	after := clocksOf(builder)
+	if after.Data-before.Data < fed || after.Pairing-before.Pairing < fed {
+		t.Errorf("a clock of an accepted checkpoint gains less than the %s it was fed: %+v, then %+v", fed, before, after)
+	}
+	if restorable(builder) {
+		a.Restart()
+	}
+}
+
+func TestAForgedCheckpointIsRefusedOrRunsOn(t *testing.T) {
+	for _, tt := range forgedImages(t) {
+		t.Run(tt.name, func(t *testing.T) {
+			builder, err := topology.RestoreBuilder(builderLimits(), bytes.NewReader(tt.image))
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr == nil {
+				mustRunOn(t, builder)
+			}
+		})
+	}
+}
+
+func mustRunOnOrBeRefused(t *testing.T, image []byte) {
+	t.Helper()
+	if builder, err := topology.RestoreBuilder(builderLimits(), bytes.NewReader(image)); err == nil {
+		mustRunOn(t, builder)
+	}
+}
+
 func FuzzCheckpointDecode(f *testing.F) {
 	steady, _ := steadyBuilder(f)
 	own, other := writeTB(f, steady), writeTB(f, mirroredBuilder(f, steadyWarmBatches))
-	f.Add(own, uint16(0), byte(0))
-	f.Add(other, uint16(0), byte(0))
+	version1, err := os.ReadFile(version1Image)
+	if err != nil {
+		f.Fatalf("read the version 1 checkpoint: %v", err)
+	}
+	seeds := lo.Map(forgedImages(f), func(forged forgedImage, _ int) []byte {
+		return forged.image
+	})
+	seeds = append(seeds, own, other, version1)
 	_, parts := sections(own)
 	for section := range parts {
-		f.Add(spliced(own, other, section), uint16(0), byte(0))
+		seeds = append(seeds, spliced(own, other, section))
 	}
-	batches := steadyBatches(f, 8)
+	for _, seed := range seeds {
+		f.Add(seed, uint16(0), byte(0))
+	}
 	f.Fuzz(func(t *testing.T, data []byte, at uint16, flip byte) {
 		mutated := slices.Clone(data)
 		if len(mutated) > 0 {
 			mutated[int(at)%len(mutated)] ^= flip
 		}
-		for _, input := range [][]byte{mutated, reseal(mutated)} {
-			builder, err := topology.RestoreBuilder(builderLimits(), bytes.NewReader(input))
-			if err != nil {
-				continue
-			}
-			for _, received := range batches {
-				builder.Apply(&received)
-				builder.Fire()
-			}
-			builder.Snapshot()
+		mustRunOnOrBeRefused(t, mutated)
+		if resealed := reseal(mutated); !bytes.Equal(resealed, mutated) {
+			mustRunOnOrBeRefused(t, resealed)
 		}
 	})
 }

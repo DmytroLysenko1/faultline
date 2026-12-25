@@ -21,6 +21,7 @@ const (
 	restoreLimit     = 20
 	restoreKeys      = 40
 	restoreTTL       = 20 * time.Second
+	latestDeadline   = 10 * time.Minute
 	tombstoneSection = checkpoint.Tag(1)
 )
 
@@ -67,7 +68,7 @@ func setCheckpoint(t *testing.T, set *tombstone.Set) []byte {
 func restoreSet(limit int, data []byte) (tombstone.Set, error) {
 	r := checkpoint.NewReader(bytes.NewReader(data))
 	r.Begin(tombstoneSection)
-	restored, err := tombstone.Restore(limit, r)
+	restored, err := tombstone.Restore(limit, latestDeadline, r)
 	if err != nil {
 		return tombstone.Set{}, err
 	}
@@ -136,6 +137,23 @@ func TestASetCheckpointRefusesWhatExpireCouldNotHandle(t *testing.T) {
 			wantErr: checkpoint.ErrCorrupt},
 		{name: "deadlines out of order", data: rawSet(rawEntry{key: 1, deadline: 2}, rawEntry{key: 2, deadline: 1}),
 			limit: restoreLimit, wantErr: checkpoint.ErrCorrupt},
+		{
+			name: "the latest deadline",
+			data: rawSet(rawEntry{
+				key:      1,
+				deadline: latestDeadline,
+			}),
+			limit: restoreLimit,
+		},
+		{
+			name: "a deadline after the latest",
+			data: rawSet(rawEntry{
+				key:      1,
+				deadline: latestDeadline + 1,
+			}),
+			limit:   restoreLimit,
+			wantErr: checkpoint.ErrCorrupt,
+		},
 		{name: "an unknown scope", data: rawSet(rawEntry{key: 1, scope: 2}), limit: restoreLimit,
 			wantErr: checkpoint.ErrCorrupt},
 		{name: "more entries than the limit", data: rawSet(rawEntry{key: 1}, rawEntry{key: 2, deadline: 1}), limit: 1,

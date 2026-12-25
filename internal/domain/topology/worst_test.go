@@ -197,7 +197,7 @@ func filledBuilder(tb testing.TB, limits *topology.Limits) *topology.Builder {
 	if err != nil {
 		tb.Fatalf("NewBuilder: %v", err)
 	}
-	builder.Apply(new(batch.Heartbeat(telemetrytest.Epoch())))
+	builder.Apply(new(batch.Heartbeat(batch.AtOnce(telemetrytest.Epoch()))))
 	plan := planFor(limits)
 	var at time.Time
 	for round := range filledRounds {

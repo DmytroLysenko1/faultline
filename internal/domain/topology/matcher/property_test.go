@@ -4,7 +4,6 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/matcher"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/role"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
@@ -19,19 +18,15 @@ func TestPairingAccountsForEverySpan(t *testing.T) {
 	rng := rand.New(rand.NewPCG(propertySeed, propertySeed))
 	for scenario := range propertyScenarios {
 		limits := topologytest.RandomLimits(rng)
-		pairing, err := matcher.New(limits)
-		if err != nil {
-			t.Fatalf("scenario %d: matcher.New(%+v): %v", scenario, limits, err)
-		}
+		pairing := matcherOf(t, limits, ignoreLost)
 		var fed, pairs uint64
 		for _, step := range topologytest.RandomSteps(t, rng) {
-			now := telemetrytest.Epoch().Add(step.At)
-			pairing.Expire(now)
+			beginAt(pairing, step.At)
 			for _, span := range step.Spans {
 				if _, side := role.Of(&span); side != role.Ignored {
 					fed++
 				}
-				if _, outcome := pairing.Match(&span, now); outcome == matcher.OutcomeMatched {
+				if _, outcome := pairing.Match(&span); outcome == matcher.OutcomeMatched {
 					pairs++
 				}
 			}

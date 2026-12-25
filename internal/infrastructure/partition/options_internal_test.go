@@ -532,7 +532,7 @@ func TestThePartitionBudgetsItsMemoryPerPart(t *testing.T) {
 		},
 		{
 			Name:  "checkpoint",
-			Bytes: 3_234_857,
+			Bytes: 3_229_257,
 		},
 	}
 	difftest.Assert(t, "contributions", want, testConfig(t).Contributions())

@@ -52,14 +52,18 @@ func TestTheRuleAnswersWhenAHeartbeatIsDue(t *testing.T) {
 		}},
 		{name: "a heartbeat alone does not start the rule", steps: func(t *testing.T) []idleStep {
 			return []idleStep{
-				{record: new(batch.Heartbeat(idleAt(0)))},
+				{
+					record: new(batch.Heartbeat(batch.AtOnce(idleAt(0)))),
+				},
 				{dueAt: idleAt(time.Hour), wantDue: false},
 				{before: new(idleBatch(t, idleAt(time.Hour), idleAt(-time.Minute))), wantDue: false},
 			}
 		}},
 		{name: "a heartbeat before any data leaves the rule untouched", steps: func(t *testing.T) []idleStep {
 			return []idleStep{
-				{record: new(batch.Heartbeat(idleAt(time.Hour)))},
+				{
+					record: new(batch.Heartbeat(batch.AtOnce(idleAt(time.Hour)))),
+				},
 				{record: new(idleBatch(t, idleAt(0), idleAt(-time.Second)))},
 				{record: new(idleBatch(t, idleAt(20*time.Second), idleAt(19*time.Second)))},
 				{dueAt: idleAt(20*time.Second + idleAfter - time.Nanosecond), wantDue: false},
@@ -99,7 +103,9 @@ func TestTheRuleAnswersWhenAHeartbeatIsDue(t *testing.T) {
 		{name: "a heartbeat after data restarts the idle period: one pulse per period", steps: func(t *testing.T) []idleStep {
 			return []idleStep{
 				{record: new(idleBatch(t, idleAt(0), idleAt(-time.Second)))},
-				{record: new(batch.Heartbeat(idleAt(idleAfter)))},
+				{
+					record: new(batch.Heartbeat(batch.AtOnce(idleAt(idleAfter)))),
+				},
 				{dueAt: idleAt(idleAfter + time.Second), wantDue: false},
 				{dueAt: idleAt(2 * idleAfter), wantDue: true},
 			}

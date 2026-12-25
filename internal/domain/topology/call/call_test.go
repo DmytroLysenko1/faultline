@@ -7,7 +7,6 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/call"
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology/role"
 )
 
 func TestBetween(t *testing.T) {
@@ -68,20 +67,5 @@ func TestBetween(t *testing.T) {
 				t.Errorf("call mismatch (-want +got):\n%s", diff)
 			}
 		})
-	}
-}
-
-func TestAnUnansweredCallIsALostCallerHalf(t *testing.T) {
-	unanswered := call.Unanswered{
-		Service: telemetrytest.Service("frontend"),
-		Failed:  true,
-	}
-	want := call.Lost{
-		Service: telemetrytest.Service("frontend"),
-		Side:    role.Caller,
-		Failed:  true,
-	}
-	if diff := cmp.Diff(want, unanswered.Lost()); diff != "" {
-		t.Errorf("lost half mismatch (-want +got):\n%s", diff)
 	}
 }

@@ -30,6 +30,19 @@ type published struct {
 	edges       int
 }
 
+func (p published) differsFrom(services *graph.Graph) bool {
+	return len(services.Nodes) != p.nodes || len(services.Edges) != p.edges
+}
+
+func (p published) next(view *graph.View) published {
+	return published{
+		revision:    p.revision + 1,
+		generatedAt: view.GeneratedAt,
+		nodes:       len(view.Nodes),
+		edges:       len(view.Edges),
+	}
+}
+
 func (b *Builder) Snapshot() *Snapshot {
 	view, summaries := b.publish()
 	taken := &Snapshot{
@@ -51,9 +64,8 @@ func (b *Builder) publish() (graph.View, traffic.View) {
 }
 
 func (s *Snapshot) setViews(services *graph.Graph, view *graph.View, summaries *traffic.View) {
-	now := services.Observed.Moment()
-	s.Nodes = nodeViews(view.Nodes, services.Evidence, now, summaries.Nodes)
-	s.Edges = edgeViews(view.Edges, services.Evidence, now, summaries.Edges)
+	s.Nodes = nodeViews(services, view.Nodes, summaries.Nodes)
+	s.Edges = edgeViews(services, view.Edges, summaries.Edges)
 }
 
 func (s *Snapshot) setWindows(summaries *traffic.View) {
@@ -71,14 +83,9 @@ func (b *Builder) advance(view *graph.View, graphChanged, summariesChanged bool)
 	if !graphChanged && !summariesChanged {
 		return
 	}
-	b.published = published{
-		revision:    b.published.revision + 1,
-		generatedAt: view.GeneratedAt,
-		nodes:       len(view.Nodes),
-		edges:       len(view.Edges),
-	}
+	b.published = b.published.next(view)
 	if summariesChanged {
-		b.published.generatedAt = later(view.GeneratedAt, b.Graph.Clock.Now())
+		b.published.generatedAt = later(view.GeneratedAt, b.Graph.Observed.Arrivals.Now())
 	}
 }
 

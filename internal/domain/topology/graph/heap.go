@@ -19,7 +19,7 @@ const (
 	viewNodeBytes   = int64(unsafe.Sizeof(Node{}))
 	viewEdgeBytes   = int64(unsafe.Sizeof(Edge{}))
 	indexNodeBytes  = int64(unsafe.Sizeof((*Node)(nil)))
-	indexEdgeBytes  = int64(unsafe.Sizeof(edgeKey{}))
+	indexEdgeBytes  = int64(unsafe.Sizeof((*Edge)(nil)))
 
 	nodesAndEdgesInCheckpoint checkpoint.PermilleOfHeap = 220
 )

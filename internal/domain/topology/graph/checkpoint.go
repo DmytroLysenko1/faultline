@@ -1,15 +1,12 @@
 package graph
 
 import (
-	"math"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 )
-
-const latestUnix = uint64(math.MaxInt64 / time.Second)
 
 func (g *Graph) WriteCheckpoint(w *checkpoint.Writer) {
 	g.Stats.write(w)
@@ -27,32 +24,23 @@ func (s *Stats) write(w *checkpoint.Writer) {
 func (g *Graph) writeProgress(w *checkpoint.Writer) {
 	w.Bool(g.Dirty)
 	w.Time(g.ChangedAt)
-	g.Clock.WriteCheckpoint(w)
 	g.Observed.WriteCheckpoint(w)
 	w.Uint(g.View.Revision)
 	w.Time(g.View.GeneratedAt)
 }
 
 func (g *Graph) writeNodes(w *checkpoint.Writer) {
-	byHandle := make([]*Node, len(g.Nodes))
-	for _, node := range g.Nodes {
-		byHandle[node.Handle] = node
-	}
-	w.Count(len(byHandle))
-	for _, node := range byHandle {
+	w.Count(len(g.Nodes))
+	for _, node := range g.NodesByHandle() {
 		node.writeCheckpoint(w)
 		g.Evidence[node.Handle].writeCheckpoint(w)
 	}
 }
 
 func (g *Graph) writeEdges(w *checkpoint.Writer) {
-	byHandle := make([]edgeKey, len(g.Edges))
-	for key, edge := range g.Edges {
-		byHandle[edge.Handle] = key
-	}
-	w.Count(len(byHandle))
-	for _, key := range byHandle {
-		g.Edges[key].writeCheckpoint(w)
+	w.Count(len(g.Edges))
+	for _, edge := range g.EdgesByHandle() {
+		edge.writeCheckpoint(w)
 	}
 }
 
@@ -80,8 +68,7 @@ func readStats(r *checkpoint.Reader) Stats {
 func (g *Graph) readProgress(r *checkpoint.Reader) {
 	g.Dirty = r.Bool()
 	g.ChangedAt = r.Time()
-	g.Clock = clock.Restore(r)
-	g.Observed = clock.RestoreObserved(r, &g.Clock)
+	g.Observed = clock.RestoreObserved(r)
 	g.View.Revision = r.Uint()
 	g.View.GeneratedAt = r.Time()
 }
@@ -174,7 +161,7 @@ func readEvidence(r *checkpoint.Reader, latest clock.Reading) Evidence {
 		CallerUnknownAt: clock.ReadReading(r, latest),
 		EvictedAt:       clock.ReadReading(r, latest),
 	}
-	if r.Version() >= clock.FirstObservedVersion {
+	if clock.HasAgeing(r) {
 		read.LastDataAtUnix = readUnix(r)
 	}
 	return read
@@ -182,7 +169,7 @@ func readEvidence(r *checkpoint.Reader, latest clock.Reading) Evidence {
 
 func readUnix(r *checkpoint.Reader) int64 {
 	seconds := r.Uint()
-	if seconds > latestUnix {
+	if seconds > uint64(clock.LatestUnix) {
 		r.Fail("the time of the last data is out of range")
 		return 0
 	}

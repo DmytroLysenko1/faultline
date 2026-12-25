@@ -1,9 +1,6 @@
 package stream
 
-import (
-	"math"
-	"time"
-)
+import "time"
 
 func (w *Windows[K, C]) Classify(t time.Time) Placement {
 	placement, _, _ := w.classify(t)
@@ -46,7 +43,7 @@ func (w *Windows[K, C]) classify(t time.Time) (Placement, int64, bool) {
 	if !w.batch.known {
 		return PlacementDroppedNoWatermark, 0, false
 	}
-	nanos, beyond := w.saturatedNanos(t), t.After(w.latest)
+	nanos, beyond := w.nanos.saturated(t), t.After(w.nanos.latest)
 	if nanos < w.batch.dropBelow {
 		return PlacementDroppedLate, 0, false
 	}
@@ -59,20 +56,10 @@ func (w *Windows[K, C]) classify(t time.Time) (Placement, int64, bool) {
 
 func (w *Windows[K, C]) horizonWindow(nanos int64, beyond bool) (int64, bool) {
 	id := floorDiv(nanos, int64(w.cfg.Size))
-	if beyond || id >= w.batch.firstLive+w.slotsPer {
+	if beyond || id >= w.horizonEnd() {
 		return w.batch.anchorID, true
 	}
 	return id, false
-}
-
-func (w *Windows[K, C]) saturatedNanos(t time.Time) int64 {
-	switch {
-	case t.Before(w.earliest):
-		return math.MinInt64
-	case t.After(w.latest):
-		return math.MaxInt64
-	}
-	return t.UnixNano()
 }
 
 func (w *Windows[K, C]) seriesFor(key K) (int32, bool) {

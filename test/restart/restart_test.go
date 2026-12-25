@@ -96,7 +96,7 @@ func randomJournal(t *testing.T, rng *rand.Rand) []batch.Batch {
 		batches = append(batches, processingtest.TimedCalls(t, trace, calls, caller, callee, end))
 		trace += uint64(calls)
 	}
-	return append(batches, batch.Heartbeat(end.Add(heartbeatAhead)))
+	return append(batches, batch.Heartbeat(batch.AtOnce(end.Add(heartbeatAhead))))
 }
 
 type scenario struct {

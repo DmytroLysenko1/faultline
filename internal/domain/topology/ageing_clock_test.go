@@ -116,7 +116,7 @@ func TestAGapWhileTheClockStandsIsSeen(t *testing.T) {
 				return a.Batch(a.idle()...)
 			},
 			"a heartbeat": func(a *ageing) *batch.Batch {
-				return new(batch.Heartbeat(a.Now))
+				return new(batch.Heartbeat(batch.AtOnce(a.Now)))
 			},
 		} {
 			t.Run(fmt.Sprintf("%v, then %s", setBack, name), func(t *testing.T) {

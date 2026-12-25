@@ -41,6 +41,10 @@ func (m Moment) Visible(mark Reading) bool {
 	return m.Reading.Within(mark, VisibleFor) || m.Pauses.holdVisible(m.Reading, mark)
 }
 
+func (m Moment) Settled(doubt Reading) bool {
+	return !m.Reading.Within(max(m.Pauses.ResumedAt, doubt), ActiveFor)
+}
+
 func (p *Pauses) holdActive(now, mark Reading) bool {
 	return p.PreviousAt <= mark && p.hold(now, mark, p.StoppedAt, ActiveFor)
 }
@@ -66,5 +70,8 @@ func readPauses(r *checkpoint.Reader, latest Reading) Pauses {
 	restored.PreviousAt = ReadReading(r, restored.ResumedAt)
 	restored.StoppedAt = ReadReading(r, restored.ResumedAt)
 	restored.VisibleChain = ReadReading(r, restored.StoppedAt)
+	if restored.PreviousAt > restored.StoppedAt {
+		r.Fail("a pause begins before the last resume")
+	}
 	return restored
 }

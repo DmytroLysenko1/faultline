@@ -19,7 +19,7 @@ type Evidence struct {
 
 func (e *Evidence) heard(observed *clock.Observed) {
 	now := observed.Reading()
-	if !now.Within(e.HeardAt, clock.LongestStep) {
+	if !e.present(now) {
 		e.CallUnknownAt, e.CallerUnknownAt = now, now
 	}
 	e.HeardAt, e.LastDataAtUnix = now, observed.LastDataAt.Unix()
@@ -50,6 +50,10 @@ func (e *Evidence) SilentSince(now clock.Moment) time.Time {
 	return time.Unix(e.LastDataAtUnix, 0).UTC()
 }
 
+func (g *Graph) SilentSince(node *Node, now clock.Moment) time.Time {
+	return g.Evidence[node.Handle].SilentSince(now)
+}
+
 func (g *Graph) Hear(service resource.ServiceRef) (known bool) {
 	node, known := g.Nodes[service]
 	if known {
@@ -59,7 +63,20 @@ func (g *Graph) Hear(service resource.ServiceRef) (known bool) {
 }
 
 func (g *Graph) Lose(half call.Lost) {
-	if node, exists := g.Nodes[half.Service]; exists {
+	node, known := g.Nodes[half.Service]
+	if known {
 		g.Evidence[node.Handle].lost(half, g.Observed.Reading())
 	}
+	if half.Unanswered() {
+		g.countUnanswered(node, half)
+	}
+}
+
+func (g *Graph) countUnanswered(node *Node, half call.Lost) {
+	if node == nil {
+		g.Stats.UnansweredOverflow++
+		return
+	}
+	node.RecordUnanswered(half)
+	g.markChanged()
 }

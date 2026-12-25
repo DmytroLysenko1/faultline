@@ -32,11 +32,22 @@ func (w *Windows[K, C]) monotonicMark(mark Mark) int64 {
 	if !mark.Known {
 		return w.batch.markNanos
 	}
-	nanos := w.saturatedNanos(mark.Time)
+	nanos := w.nanos.saturated(mark.Time)
 	if w.batch.known {
 		return max(nanos, w.batch.markNanos)
 	}
 	return nanos
+}
+
+func (w *Windows[K, C]) StandsAt(mark Mark) bool {
+	if !w.batch.known || !mark.Known {
+		return w.batch.known == mark.Known
+	}
+	return w.batch.markNanos == w.nanos.saturated(mark.Time)
+}
+
+func (w *Windows[K, C]) Reaches(startNanos int64) bool {
+	return w.batch.known && floorDiv(startNanos, int64(w.cfg.Size)) < w.horizonEnd()
 }
 
 func (w *Windows[K, C]) End() {
@@ -79,7 +90,11 @@ func (w *Windows[K, C]) finalizeIfDue(position int) {
 }
 
 func (w *Windows[K, C]) clampToHorizon(id int64) int64 {
-	return min(max(id, w.batch.firstLive), w.batch.firstLive+w.slotsPer-1)
+	return min(max(id, w.batch.firstLive), w.horizonEnd()-1)
+}
+
+func (w *Windows[K, C]) horizonEnd() int64 {
+	return w.batch.firstLive + w.slotsPer
 }
 
 func (w *Windows[K, C]) liveBucketsInOrder() []int {

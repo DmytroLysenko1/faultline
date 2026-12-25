@@ -19,10 +19,8 @@ import (
 
 func newMatcher(t *testing.T) *matcher.Matcher {
 	t.Helper()
-	pairing, err := matcher.New(testLimits())
-	if err != nil {
-		t.Fatalf("matcher.New: %v", err)
-	}
+	pairing := matcherOf(t, testLimits(), ignoreLost)
+	beginAt(pairing, 0)
 	return pairing
 }
 
@@ -31,7 +29,7 @@ func outcomesOf(t *testing.T, spans ...span.Span) []matcher.Outcome {
 	pairing := newMatcher(t)
 	outcomes := make([]matcher.Outcome, 0, len(spans))
 	for i := range spans {
-		_, outcome := pairing.Match(&spans[i], telemetrytest.Epoch())
+		_, outcome := pairing.Match(&spans[i])
 		outcomes = append(outcomes, outcome)
 	}
 	return outcomes
@@ -81,26 +79,26 @@ func TestBestEffortRowsOfTheServedTable(t *testing.T) {
 	}{
 		{Name: "callee after its caller expired is still a request", Args: func(pairing *matcher.Matcher) []matcher.Outcome {
 			caller, callee := telemetrytest.Client(t, 1, 1, "frontend", nil), telemetrytest.Server(t, 1, 2, "cart", nil)
-			_, first := pairing.Match(&caller, telemetrytest.Epoch())
-			pairing.Expire(telemetrytest.Epoch().Add(limits.TTL))
-			_, late := pairing.Match(&callee, telemetrytest.Epoch().Add(limits.TTL))
+			_, first := pairing.Match(&caller)
+			beginAt(pairing, limits.TTL)
+			_, late := pairing.Match(&callee)
 			return []matcher.Outcome{first, late}
 		}, Want: []matcher.Outcome{matcher.OutcomeWaiting, matcher.OutcomeWaiting}},
 		{Name: "callee re-sent after its own expiry is counted again", Args: func(pairing *matcher.Matcher) []matcher.Outcome {
 			callee := telemetrytest.Server(t, 1, 2, "cart", nil)
-			_, first := pairing.Match(&callee, telemetrytest.Epoch())
-			pairing.Expire(telemetrytest.Epoch().Add(limits.TTL))
-			_, again := pairing.Match(&callee, telemetrytest.Epoch().Add(limits.TTL))
+			_, first := pairing.Match(&callee)
+			beginAt(pairing, limits.TTL)
+			_, again := pairing.Match(&callee)
 			return []matcher.Outcome{first, again}
 		}, Want: []matcher.Outcome{matcher.OutcomeWaiting, matcher.OutcomeWaiting}},
 		{Name: "callee re-sent after eviction is counted again", Args: func(pairing *matcher.Matcher) []matcher.Outcome {
 			callee := telemetrytest.Server(t, 1, 2, "cart", nil)
-			_, first := pairing.Match(&callee, telemetrytest.Epoch())
+			_, first := pairing.Match(&callee)
 			for trace := byte(2); trace < byte(2+limits.MaxPending); trace++ {
 				other := telemetrytest.Server(t, trace, 2, "cart", nil)
-				pairing.Match(&other, telemetrytest.Epoch())
+				pairing.Match(&other)
 			}
-			_, again := pairing.Match(&callee, telemetrytest.Epoch())
+			_, again := pairing.Match(&callee)
 			return []matcher.Outcome{first, again}
 		}, Want: []matcher.Outcome{matcher.OutcomeWaiting, matcher.OutcomeWaiting}},
 	}
@@ -143,8 +141,8 @@ func TestMatchedCallCarriesTheCallerTimeAndTheCalleeOperation(t *testing.T) {
 	callee.Interval, callee.Operation = eventtime.FromUnixNanos(2_000, 8_000), route
 	pairing := newMatcher(t)
 
-	pairing.Match(&callee, telemetrytest.Epoch())
-	got, outcome := pairing.Match(&caller, telemetrytest.Epoch())
+	pairing.Match(&callee)
+	got, outcome := pairing.Match(&caller)
 
 	want := call.Call{Caller: caller.Service, Callee: callee.Service, Interval: callerTime, Operation: route}
 	if outcome != matcher.OutcomeMatched {

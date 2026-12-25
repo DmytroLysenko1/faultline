@@ -39,9 +39,7 @@ type entry struct {
 }
 
 func heartbeatBefore(next *batch.Batch) entry {
-	pulse := batch.Heartbeat(next.StampedAt)
-	pulse.ReceivedAt = next.ReceivedAt
 	return entry{
-		batch: pulse,
+		batch: batch.Heartbeat(next.Times),
 	}
 }

@@ -5,9 +5,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samber/lo"
+
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/eventtime"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/kind"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 )
@@ -49,6 +53,13 @@ func (a *ageing) called() []span.Span {
 	return a.with(a.Pair("shop", "pay")...)
 }
 
+func (a *ageing) calledWithoutTimes() []span.Span {
+	return lo.Map(a.called(), func(half span.Span, _ int) span.Span {
+		half.Interval = eventtime.Interval{}
+		return half
+	})
+}
+
 func (a *ageing) idle() []span.Span {
 	return a.with(a.Heard("shop", "pay")...)
 }
@@ -88,6 +99,12 @@ func TestAgeingRows(t *testing.T) {
 			a.want("24h30s", graph.Hidden)
 			a.During(batchEvery, a.called)
 			a.want("called again", graph.Active)
+			if calls := a.Edge("shop", "pay").Calls; calls != 21 {
+				a.t.Errorf("called again: %d calls, want 21", calls)
+			}
+			if edges := len(a.Builder.Snapshot().Edges); edges != 2 {
+				a.t.Errorf("called again: %d edges, want 2", edges)
+			}
 		},
 		"dead-and-its-caller-silent": func(a *ageing) {
 			a.During(5*time.Minute, a.others)
@@ -321,6 +338,10 @@ func TestAgeingRows(t *testing.T) {
 			a.want("5m after", graph.Unknown)
 			a.During(batchEvery, a.idle)
 			a.want("5m30s after, no calls", graph.Inactive)
+			a.After(40*time.Second, a.idle)
+			a.want("resumed again after 40s", graph.Unknown)
+			a.During(batchEvery, a.called)
+			a.want("the first seen call", graph.Active)
 		},
 		"one-call-in-eleven-minutes-is-traced": func(a *ageing) {
 			for range 3 {
@@ -438,7 +459,7 @@ func (a *ageing) lostNowAndThenThenSilent(lost func(service string) span.Span) {
 func (a *ageing) heartbeats(length time.Duration) {
 	for end := a.Now.Add(length); a.Now.Before(end); {
 		a.Now = a.Now.Add(batchEvery)
-		a.Builder.Apply(new(batch.Heartbeat(a.Now)))
+		a.Builder.Apply(new(batch.Heartbeat(batch.AtOnce(a.Now))))
 		a.Builder.Fire()
 	}
 }
@@ -473,9 +494,11 @@ func TestHeartbeatsDoNotAge(t *testing.T) {
 	builder.Fire()
 	last, before := builder.Snapshot().LastDataAt, builder.Graph.Observed
 
-	builder.Apply(new(batch.Heartbeat(last.Add(25 * time.Hour))))
+	builder.Apply(new(batch.Heartbeat(batch.AtOnce(last.Add(25 * time.Hour)))))
 
-	if after := builder.Graph.Observed; after != before {
+	after := builder.Graph.Observed
+	after.Arrivals = before.Arrivals
+	if after != before {
 		t.Errorf("the clock of the data moved from %+v to %+v", before, after)
 	}
 	if got := builder.Snapshot().LastDataAt; !got.Equal(last) {
@@ -484,7 +507,7 @@ func TestHeartbeatsDoNotAge(t *testing.T) {
 }
 
 func TestAnEdgeWithFreshCallsIsActiveOrUnknown(t *testing.T) {
-	const longestSeenStep = 35
+	const longestSeenStep = int(clock.LongestStep / time.Second)
 	rng := rand.New(rand.NewPCG(5, 6))
 	swallowed, seen := 0, map[graph.Status]int{}
 	for round := range 20 {

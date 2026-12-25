@@ -136,11 +136,11 @@ func TestNodeRecordUnanswered(t *testing.T) {
 		ID:      "svc:shop/frontend",
 		Service: telemetrytest.Service("frontend"),
 	}
-	node.RecordUnanswered(call.Unanswered{
+	node.RecordUnanswered(call.Lost{
 		Service: telemetrytest.Service("frontend"),
 		Failed:  true,
 	})
-	node.RecordUnanswered(call.Unanswered{
+	node.RecordUnanswered(call.Lost{
 		Service: telemetrytest.Service("frontend"),
 	})
 	want := graph.Node{

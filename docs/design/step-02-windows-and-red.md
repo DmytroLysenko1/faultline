@@ -63,7 +63,7 @@ processing.Pipeline ◄── [spanFeed].Receive(ctx, 64, maxWait) — паке�
    │  итерация: Apply пакетов и пульсов → [Fire()] → [Snapshot → Publish → Release held]     [clock].Now() — только каденс Fire
    ▼
 topology.Builder                                   — доменный фасад, единственный владелец порядка и ревизии снимка
-   ├ matcher.Matcher   Match(span, now) → (Call, Outcome)
+   ├ matcher.Matcher   Match(span) → (Call, Outcome)
    ├ graph.Graph       Apply(change) → Applied{хэндлы}
    └ traffic.Traffic   Begin(batch) → RecordCall… / RecordServed… → End() ; Fire() ; Changed() ; View()
         ├ stream.Watermark                         (FR-STR-002: кандидат пакета, функция журнала)
@@ -89,19 +89,19 @@ topology.Builder.Snapshot() = graph.View + traffic.View (по хэндлу) + с
 | `internal/domain/telemetry/operation` | `Operation`, `Protocol`, `Facts` (вход нормализации), `Normalizer` (без состояния), `Rules`, `ParseRules`, `OverflowName`, `ErrInvalidRules` | `telemetry/resource` |
 | `internal/domain/telemetry/response` | `Attributes` — struct вместо `map[string]string` | stdlib |
 | `internal/domain/telemetry/span` | `Span` + `Interval`, `Operation`; `New(resource, fields)` — сигнатура шага 1, операция приходит в `Fields` | + `eventtime`, `operation` |
-| `internal/domain/telemetry/batch` | `Batch` (поля `Spans`, `ReceivedAt`, `Latest`, `Heartbeat`) + `Heartbeat(receivedAt)`, `Candidate()`; `ReceivedAt` ставит журнал (forbidigo: `NewOwning` и `Heartbeat` вне `memjournal` и тестов запрещены) | `span` |
+| `internal/domain/telemetry/batch` | `Batch` (поля `Spans`, `Latest`, `Heartbeat` и времена записи `Times`: `ReceivedAt`, `StampedAt`, `WrittenAt`) + `Heartbeat(times)`, `Candidate()`; `Times` ставит журнал (forbidigo: `NewOwning` и `Heartbeat` вне `memjournal` и тестов запрещены) | `span` |
 | `internal/domain/topology/handle` | `Node`, `Edge` (плотные `int32`), `None` | stdlib |
 | `internal/domain/topology/cardinality` | `Registry`, `ID`, `Limits`, `Stats` | `telemetry/operation`, `handle` |
 | `internal/domain/topology/role` | + `Role.Entry` (корневой server-спан) | как в шаге 1 |
 | `internal/domain/topology/call` | `Call` + `Interval`, `Operation` | `resource`, `eventtime`, `operation` |
-| `internal/domain/topology/matcher` | `Match(span, now) (call.Call, Outcome)`, `Outcome.Served` | + `operation` |
+| `internal/domain/topology/matcher` | `Match(span) (call.Call, Outcome)`, `Outcome.Served` | + `operation` |
 | `internal/domain/topology/graph` | `Apply(*Change) Applied`, хэндлы, `Node.Served` | + `handle` |
 | `internal/domain/topology/red` | `Cell`, `Counts`, `WindowStats` (VO), `PaneKind`, `Summarize` | `pkg/sketch`, `pkg/stream` |
 | `internal/domain/topology/traffic` | `Traffic`, `Limits`, `View`, `SubjectRED`, `SeriesKey`, `Final`, `FinalSink`, `Stats` | `pkg/*`, `red`, `cardinality`, `handle`, `call`, `telemetry/*` |
 | `internal/domain/topology` | `Builder` (+ `Fire`, `WithFinalSink`, ревизия снимка), `Snapshot`, `NodeView`, `EdgeView`, `Limits` | + `traffic`, `red` |
 | `internal/application/ingest` | `AcceptBatch` получает `*operation.Normalizer`; порт `clock` **удалён** (время ставит журнал) | `telemetry` |
 | `internal/application/processing` | `Pipeline` (+ каденс), порты `spanFeed`, `graphPublisher`, `clock`; `Cadence` | `topology` |
-| `memjournal` (с шага 4 `journaltest.Memory`, только для тестов) | `Append` ставит `ReceivedAt`; `Receive(ctx, limit, maxWait)` с пульсом | как в шаге 1 |
+| `internal/infrastructure/journaltest` (в шаге 2 — `memjournal`) | `Append` ставит `ReceivedAt`; `Receive(ctx, limit, maxWait)` с пульсом | как в шаге 1 |
 | `internal/interfaces/connectapi/*` | маппинг RED; `graphservice.Admission` — обёртка и хэндлер `GetGraph` в одном пакете, держатель резерва неэкспортируем | как в шаге 1 + `topology/red`; `pkg/*` запрещён |
 | `internal/cli` | RED в DOT и JSON | `internal/gen` |
 
@@ -155,9 +155,9 @@ topology.Builder.Snapshot() = graph.View + traffic.View (по хэндлу) + с
 - шаг стенных часов вперёд или назад (NTP, возобновление ВМ) watermark не трогает: в пределах процесса часы журнала монотонны. В шаге 3 показание теряется при сериализации — там `ReceivedAt` ставит журнал NATS при записи, свойство то же;
 - переназначенное событие (ниже) никогда не оказывается опоздавшим: `ReceivedAt` не меньше любого прошлого.
 
-**Пульс.** Застой кандидата проверяется **на каждом `Receive` и каждом `Append`**, а не только при пустом ожидании (ред. 5, ревью osmani: поток крошечных пакетов со старыми событиями каждые 0,5 s иначе никогда не давал `Receive` вернуться пустым). Если **наибольший кандидат записанных пакетов не рос** `idle_advance_after` (35 s), журнал под тем же мьютексом **добавляет в очередь пульс** `batch.Heartbeat(ReceivedAt = now)` и возвращает его как обычную доставку. Журнал знает кандидат каждого пакета и хранит наибольший: наибольший интервал пакета считается в `NewOwning` вне мьютекса, как `Footprint`, а `Batch.Candidate()` под мьютексом — O(1) (срез 4). Решение о пульсе принимается и в `Append`: если кандидат не рос `idle_advance_after` **и кандидат входящего пакета не больше текущего наибольшего**, пульс вставляется **перед** пакетом (пакет, который сам двигает кандидат, пульса не получает: иначе пульс `R` после молчания источника поставил бы watermark в `R − 30 s` вместо `кандидат − 30 s`, и часть событий самого пакета стала бы `late_dropped`); **пульс никогда не занимает последний свободный слот** — приоритет у данных: в момент вставки пульса пакету всегда остаётся слот (тест; уже стоящий в очереди пульс — обычная запись и занимает слот, как пакет; журнал на один слот пульсов не пишет) — иначе плотный поток только старых событий (`Receive` никогда не пуст) не дал бы пульсу шанса. Пульс сам считается записью: следующий пульс — не раньше чем через `idle_advance_after` (окно в простое закрывается с шагом `idle_advance_after`, а в шаге 3 нет записи в секунду на партицию). Два уточнения ред. 4 (ревью osmani):
+**Пульс.** Застой кандидата проверяется **на каждом `Receive` и каждом `Append`**, а не только при пустом ожидании (ред. 5, ревью osmani: поток крошечных пакетов со старыми событиями каждые 0,5 s иначе никогда не давал `Receive` вернуться пустым). Если **наибольший кандидат записанных пакетов не рос** `idle_advance_after` (35 s), журнал под тем же мьютексом **добавляет в очередь пульс** `batch.Heartbeat(times)` с `ReceivedAt = now` и возвращает его как обычную доставку. Журнал знает кандидат каждого пакета и хранит наибольший: наибольший интервал пакета считается в `NewOwning` вне мьютекса, как `Footprint`, а `Batch.Candidate()` под мьютексом — O(1) (срез 4). Решение о пульсе принимается и в `Append`: если кандидат не рос `idle_advance_after` **и кандидат входящего пакета не больше текущего наибольшего**, пульс вставляется **перед** пакетом (пакет, который сам двигает кандидат, пульса не получает: иначе пульс `R` после молчания источника поставил бы watermark в `R − 30 s` вместо `кандидат − 30 s`, и часть событий самого пакета стала бы `late_dropped`); **пульс никогда не занимает последний свободный слот** — приоритет у данных: в момент вставки пульса пакету всегда остаётся слот (тест; уже стоящий в очереди пульс — обычная запись и занимает слот, как пакет; журнал на один слот пульсов не пишет) — иначе плотный поток только старых событий (`Receive` никогда не пуст) не дал бы пульсу шанса. Пульс сам считается записью: следующий пульс — не раньше чем через `idle_advance_after` (окно в простое закрывается с шагом `idle_advance_after`, а в шаге 3 нет записи в секунду на партицию). Два уточнения ред. 4 (ревью osmani):
 - **по кандидату, а не по факту записи**: поток пакетов только из старых событий (клиент с часами на час назад, мелкий злоумышленник) не двигает кандидат и раньше подавлял бы пульс — watermark замёрз бы для всех; теперь пульс идёт, а догоняющая досылка с растущим кандидатом его по-прежнему откладывает;
-- **не раньше первой записи с данными**: иначе через `idle_advance_after` после старта пульс поставил бы watermark в `now − 30 s` до прихода очереди Collector (повтор после простоя — до 30 s), и вся досылка старше 60 s стала бы `late_dropped`. Тест: старт → ожидание дольше `idle_after` → досылка 2 минут принята. Пакет только из спанов без времени тоже считается записью с данными (срез 4, ревью osmani предлагал ждать первого кандидата — отклонено): иначе источник, шлющий только спаны без времени, не получил бы watermark никогда и терял бы их все как `no_watermark`, а не только первые ≤ `idle_advance_after`; случайный спан с `end = 0` перед досылкой — та же задокументированная потеря, что и свежий пакет перед досылкой (тест `TestAFirstBatchWithoutTimesStartsTheIdleClock`). Пульс — запись журнала: следующий пакет получит `ReceivedAt` не меньше пульса, а повторный прогон журнала (шаг 5) увидит те же пульсы в том же месте. Поэтому продвижение в простое детерминировано **по построению**, без `idle_guard` и без `Builder.Idle(now)`. Пульс не держит кредит (0 байт), в I1 и I4 не участвует; **`memjournal.Stats()` пульсы не считает** — иначе остановка в простое давала бы `drain_incomplete` с 0 спанов и код выхода 1 (`stop.go` в `cmd/faultline`, файл позже удалён; тест). На пульсе `Builder` вызывает и `Matcher.Expire(ReceivedAt)`: пульс детерминирован, а без этого TTL половинок и вызовы без ответа замирали бы на всё время простоя. В шаге 3 пульсы пишет процесс приёма в NATS тем же правилом.
+- **не раньше первой записи с данными**: иначе через `idle_advance_after` после старта пульс поставил бы watermark в `now − 30 s` до прихода очереди Collector (повтор после простоя — до 30 s), и вся досылка старше 60 s стала бы `late_dropped`. Тест: старт → ожидание дольше `idle_after` → досылка 2 минут принята. Пакет только из спанов без времени тоже считается записью с данными (срез 4, ревью osmani предлагал ждать первого кандидата — отклонено): иначе источник, шлющий только спаны без времени, не получил бы watermark никогда и терял бы их все как `no_watermark`, а не только первые ≤ `idle_advance_after`; случайный спан с `end = 0` перед досылкой — та же задокументированная потеря, что и свежий пакет перед досылкой (тест `TestAFirstBatchWithoutTimesStartsTheIdleClock`). Пульс — запись журнала: следующий пакет получит `ReceivedAt` не меньше пульса, а повторный прогон журнала (шаг 5) увидит те же пульсы в том же месте. Поэтому продвижение в простое детерминировано **по построению**, без `idle_guard` и без `Builder.Idle(now)`. Пульс не держит кредит (0 байт), в I1 и I4 не участвует; **`memjournal.Stats()` пульсы не считает** — иначе остановка в простое давала бы `drain_incomplete` с 0 спанов и код выхода 1 (в шаге 2 — остановка в `cmd/faultline`, тест). На пульсе `Builder` вызывает и `Matcher.Begin(StampedAt, WrittenAt)`: пульс детерминирован, а без этого TTL половинок и вызовы без ответа замирали бы на всё время простоя. В шаге 3 пульсы пишет процесс приёма в NATS тем же правилом.
 
 ### Watermark (FR-STR-002, уточнение)
 
@@ -396,8 +396,8 @@ type operationKey struct {    // 12 B
 
 ```go
 func (b *Builder) Apply(received batch.Batch)
-// пульс: Expire(ReceivedAt) → Graph.Apply(change только с Unanswered) → Traffic.Begin(received) → Traffic.End()
-// пакет: Expire → Match каждого спана → Graph.Apply(change) → Applied
+// пульс: Graph.Begin → Matcher.Begin (истёкшие половинки → Graph.Lose) → Graph.Apply(пустой change) → Traffic.Begin(received) → Traffic.End()
+// пакет: Graph.Begin → Matcher.Begin → Match каждого спана → Graph.Apply(change) → Applied
 //        → Traffic.Begin(received) → RecordCall… / RecordServed… → Traffic.End()
 func (b *Builder) Fire()               // ранние панели субъектов
 func (b *Builder) StructureChanged() bool
@@ -407,7 +407,7 @@ func (b *Builder) Snapshot() *Snapshot
 - `Traffic.Begin` идёт после `Graph.Apply`: ключи — хэндлы созданных в этом пакете субъектов. `Applied` — буферы графа, действительны до следующего `Apply`; `Builder` их не хранит (тест).
 - **Ревизией снимка владеет `Builder`**: `Snapshot()` увеличивает её, если с прошлого снимка граф стал `Dirty` или `traffic.Changed()` (изменилась хотя бы одна сводка `live` / `final`). `graph.View.Revision` шага 1 становится внутренним признаком «вид пересобран».
 - `Fire` без параметра: покрытие ранних окон — от `maxReceivedAt` (журнал). Домен часов не вызывает.
-- **Матчер остаётся на `ReceivedAt`** (уточнение плана шага 1): watermark отстаёт на 30 s, истечение по нему держало бы половинки втрое дольше; `Match(span, now)` — сигнатура шага 1, исход добавлен. Половинка хранит `Interval` и `Operation` спана (уже нормализованную при приёме).
+- **Матчер остаётся на времени записи, а не на watermark** (уточнение плана шага 1; с среза 3b-6 это `StampedAt` и `WrittenAt`, раньше `ReceivedAt`): watermark отстаёт на 30 s, истечение по нему держало бы половинки втрое дольше; `Match(span)` возвращает вызов и исход. Половинка хранит `Interval` и `Operation` спана (уже нормализованную при приёме).
 - **Снимок:** `Snapshot.Nodes []NodeView{graph.Node; Live, Final red.WindowStats}`, `Snapshot.Edges []EdgeView{…}`; сборка — проход по отсортированному view графа с поиском сводок по хэндлу (`traffic.View`, индекс = хэндл), O(узлов + рёбер) на публикацию.
 - **`FinalSink`** — доменный наблюдатель финальных панелей (GoF Observer) всех трёх движков: `Final(f traffic.Final)`, синхронно, без ошибок. `Final` — **значение** (ред. 4: интерфейс с единственной реализацией был гипотетическим швом, а «действителен только во время вызова» держалось на соглашении): `Series`, `Pane`, `Counts` — жадно, копией; `Stats()` — лениво считает сводку со скетчем только для серий субъектов, у операций — из `Counts`. Сохранённый `Final` безопасен для `Series`/`Pane`/`Counts`; `Stats()` после возврата из `Final` — паника **всегда** (сравнение поколения ячейки, одно `uint32`; будущий буфер шага 4 — ровно такой вызывающий, молча вернуть данные чужой ячейки нельзя). Продовый счётчик шага 2 не платит за 60 000 перцентилей при закрытии окна. Тесты I7/I8 на уровне `Builder` и replay-golden подключают сборщик (`topology.WithFinalSink`); в шаге 4 сюда подключится запись в хранилище через порт `application` у потребителя.
 - `NewBuilder` передаёт свой `startedAt` в граф (первый `generated_at`, шаг 1); `traffic` время старта не получает (покрытие — от журнала).
@@ -539,7 +539,7 @@ enum PaneKind {
 Денег и внешних побочных эффектов нет.
 
 1. **Приём:** по спанам `Normalize` → `span.New` (валидация) → `Append` (отметка `ReceivedAt`, постановка) → ответ OK.
-2. **Пакет:** `Expire → Match по спанам → Graph.Apply → Traffic.Begin (watermark, ON_TIME по возрастанию окна, пенсии) → Record → Traffic.End (LATE)`; пульс — `Expire → Graph.Apply (только Unanswered) → Begin → End`. Паника между шагами ломает I1, I3, I6, I10 вместе; `recover` в Pipeline нет (шаг 1).
+2. **Пакет:** `Graph.Begin → Matcher.Begin → Match по спанам → Graph.Apply → Traffic.Begin (watermark, ON_TIME по возрастанию окна, пенсии) → Record → Traffic.End (LATE)`; пульс — те же шаги без спанов. Паника между шагами ломает I1, I3, I6, I10 вместе; `recover` в Pipeline нет (шаг 1).
 3. **Пенсия ячейки:** сначала `Sink.Retire` (блок арены возвращён), потом обнуление; **закрытие серии:** серия удаляется из индекса, затем `Sink.Closed` (`Registry.Release`) — до освобождения ссылки серию уже не найти, и новое событие откроет новую (уточнено в срезе 6c по коду `pkg/stream`). Счётчик ссылок двигается только в `Closed`. Обратный порядок терял бы блоки и ссылки до рестарта (I12).
 4. **Итерация Pipeline:** `Receive → Apply каждой записи → [Fire] → [Snapshot → Publish → Release held]`. Публикация, когда:
    - пора `Fire` (≤ 1 s);
@@ -578,7 +578,7 @@ enum PaneKind {
 | Оракул RED | генератор пар шага 1 + латентности и время → финальные панели (`FinalSink`) = пересчёт по истинным вызовам |
 | Replay дампа | `test/replay`: дамп → `AcceptBatch` (нормализация) → `Builder` → пульсы далеко вперёд → финальные панели субъектов и операций = golden; B1, B2, B4 по дампу |
 | I2 расширенный | `TestSnapshotAtomicity` + сводки: на каждом снимке инварианты VO; одна ревизия — одни данные графа и RED (watermark и статистики исключены). `make test-stress`: `-race -count=200` |
-| Каденс Pipeline | фейковые feed и часы: `maxWait`; пульс → `Expire`/`Begin`/`End`; `Fire` не чаще периода; публикация по 4 причинам и ни по какой другой; `held` по байтам; `Release` после успешного `Publish` (и при `ErrFeedClosed`); ошибка `Publish` → не освобождены |
+| Каденс Pipeline | фейковые feed и часы: `maxWait`; пульс → `Matcher.Begin` и `Traffic.Begin`/`End`; `Fire` не чаще периода; публикация по 4 причинам и ни по какой другой; `held` по байтам; `Release` после успешного `Publish` (и при `ErrFeedClosed`); ошибка `Publish` → не освобождены |
 | `memjournal.Receive(maxWait)` | `testing/synctest`: пусто → `(nil, nil)` через `maxWait`; простой ≥ `idle_after` → один пульс; пакет раньше — сразу; `Close` во время ожидания → `ErrFeedClosed`; отмена → ошибка ctx; goleak |
 | API | `GetGraph` с RED: gRPC = Connect-JSON; допуск по закреплённому снимку (граф растёт между `Latest` и маршалингом — вес не меняется, отдаётся взвешенный снимок); маленькие графы — 4 одновременных; отказ с `RetryInfo`; `api.busy` дросселирован; ответ на максимальном конфиге ≤ 192 MiB |
 | Ingest | `eventtime.FromUnixNanos`; `spanmap`: факты в обеих формах semconv; `response.Attributes` как struct — таблица `failed` шага 1 без изменений; бенчмарк маппинга до/после; `span.Span` ≤ 128 B (`unsafe.Sizeof`) |
@@ -1085,18 +1085,18 @@ type LineError struct{ Line int; Err error } // Line = 0 — строка неи
 func New(source resource.Resource, fields *Fields) (Span, error) // Fields выросли до 208 B — по указателю (срез 3b)
 func (s *Span) IdentityStrings() [3]string                       // + имя операции; Span 112 B — matcher.Match и role.Of тоже берут *Span
 
-// batch — поля публичные (Spans, ReceivedAt, Latest, Heartbeat; правило проекта — без геттеров); пакет создают конструкторы, ReceivedAt ставит журнал присваиванием под мьютексом
-func New(spans []span.Span, receivedAt time.Time) (Batch, error) // копия + отметка; тесты и тестовые пакеты
+// batch — поля публичные (Spans, Latest, Heartbeat и встроенные Times: ReceivedAt, StampedAt, WrittenAt; правило проекта — без геттеров); пакет создают конструкторы, Times ставит журнал присваиванием под мьютексом
+func New(spans []span.Span, at time.Time) (Batch, error)         // копия + одно время во всех полях Times; тесты и тестовые пакеты
 func NewOwning(spans []span.Span) (Batch, error)                  // без копии и без отметки; только журнал
-func Heartbeat(receivedAt time.Time) Batch                        // только журнал
-func (b Batch) Candidate() (time.Time, bool) // min(ReceivedAt, max t со временем); пульс → (ReceivedAt, true); без таких спанов → false
+func Heartbeat(times Times) Batch                                 // только журнал
+func (b *Batch) Candidate() (time.Time, bool) // min(ReceivedAt, max t со временем); пульс → (ReceivedAt, true); без таких спанов → false
 // наибольший интервал считается в NewOwning вне мьютекса журнала, Candidate — O(1) и без аллокаций
 // forbidigo: New, NewOwning, Heartbeat вне memjournal, batch, тестовых пакетов */*test/ и *_test.go запрещены (проверено пробным файлом в ingest)
 // Footprint: + длины различных Operation.Name
 // eventtime.Interval.EndsAfter(other) — сравнение концов без time.Time; интервал без времени раньше любого со временем
 ```
 
-**`internal/application/ingest`, `memjournal`** (срезы 3–4; с шага 4 `memjournal` — `journaltest.Memory`)
+**`internal/application/ingest`, `internal/infrastructure/journaltest`** (в шаге 2 — `memjournal`; срезы 3–4)
 
 ```go
 // ingest
@@ -1159,7 +1159,7 @@ func WorstHeapBytes(maxOperations, maxOwners int) int64 // операций ≤ 
 // matcher
 type Outcome uint8 // OutcomeIgnored, OutcomeUnpairable, OutcomeWaiting, OutcomeMatched, OutcomeDuplicate
 func (o Outcome) Served(side role.Role) bool
-func (m *Matcher) Match(observed *span.Span, now time.Time) (call.Call, Outcome) // указатель с среза 3b
+func (m *Matcher) Match(observed *span.Span) (call.Call, Outcome) // указатель с среза 3b; время — только в Begin
 
 // graph
 type Change struct { /* шаг 1 + */ Served []resource.ServiceRef } // сервисы обслуженных спанов, по порядку
@@ -1290,7 +1290,7 @@ type EdgeView struct {
 // Snapshot: Nodes []NodeView, Edges []EdgeView, + WindowSize time.Duration, Watermark time.Time,
 // WatermarkKnown bool, TrafficStats traffic.Stats; каждый снимок — своя копия (правка читателя не доходит до следующего)
 // StructureChanged — число узлов или рёбер графа отличается от последнего снимка (граф их не удаляет)
-// GeneratedAt — время графа; если изменилась сводка, — max(время графа, ReceivedAt последнего пакета)
+// GeneratedAt — время графа; если изменилась сводка, — max(время графа, StampedAt последнего пакета)
 // Apply переиспользует буферы изменения и очищает их в конце (clear): иначе строки самого большого пакета жили бы после Release
 ```
 

@@ -17,7 +17,7 @@ func (r Reading) WriteCheckpoint(w *checkpoint.Writer) {
 }
 
 func ReadReading(r *checkpoint.Reader, latest Reading) Reading {
-	if r.Version() < FirstObservedVersion {
+	if !HasAgeing(r) {
 		return 0
 	}
 	return Reading(r.Uint32(uint32(latest)))

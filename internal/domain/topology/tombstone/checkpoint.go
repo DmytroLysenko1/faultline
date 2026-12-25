@@ -22,7 +22,7 @@ func (s *Set) writeEntry(w *checkpoint.Writer, closed Entry) {
 	w.Uint(uint64(s.ScopeByKey[closed.Key]))
 }
 
-func Restore(limit int, r *checkpoint.Reader) (Set, error) {
+func Restore(limit int, latest time.Duration, r *checkpoint.Reader) (Set, error) {
 	restored, err := New(limit)
 	if err != nil {
 		return Set{}, err
@@ -30,6 +30,9 @@ func Restore(limit int, r *checkpoint.Reader) (Set, error) {
 	size, previous := r.Count(limit), time.Duration(math.MinInt64)
 	for range size {
 		previous = restored.readEntry(r, previous)
+	}
+	if previous > latest {
+		r.Fail("a tombstone outlives its ttl")
 	}
 	return restored, nil
 }

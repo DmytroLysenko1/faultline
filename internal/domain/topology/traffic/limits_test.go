@@ -119,7 +119,7 @@ func TestClosingWindowsDoesNotAllocateAFinalPerPane(t *testing.T) {
 		built.RecordCall(handle.Edge(edge), cartNode, frontendToCart(base.Add(time.Second), httpOperation("GET /"), false))
 	}
 	built.End()
-	heartbeat := batch.Heartbeat(base.Add(flushAhead))
+	heartbeat := batch.Heartbeat(batch.AtOnce(base.Add(flushAhead)))
 
 	before := mallocs()
 	built.Begin(&heartbeat)

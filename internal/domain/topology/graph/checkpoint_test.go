@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
@@ -17,6 +18,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/handle"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/role"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 )
 
@@ -48,10 +50,18 @@ func randomChange(rng *rand.Rand) graph.Change {
 	for range rng.IntN(3) {
 		change.Served = append(change.Served, randomService(rng))
 	}
-	for range rng.IntN(2) {
-		change.Unanswered = append(change.Unanswered, call.Unanswered{Service: randomService(rng), Failed: rng.IntN(2) == 0})
-	}
 	return change
+}
+
+func loseRandomHalves(g *graph.Graph, rng *rand.Rand) {
+	for range rng.IntN(3) {
+		g.Lose(call.Lost{
+			Service: randomService(rng),
+			Side:    lo.Ternary(rng.IntN(3) == 0, role.Callee, role.Caller),
+			Failed:  rng.IntN(2) == 0,
+			Evicted: rng.IntN(3) == 0,
+		})
+	}
 }
 
 type graphRun struct {
@@ -66,6 +76,7 @@ func applyChanges(g *graph.Graph, rng *rand.Rand, from time.Time, count int) (gr
 	for range count {
 		at = at.Add(time.Duration(rng.IntN(3000)-500) * time.Millisecond)
 		g.Begin(at, false)
+		loseRandomHalves(g, rng)
 		applied := g.Apply(new(randomChange(rng)))
 		observed.Applied = append(observed.Applied, graph.Applied{
 			CallEdges:   append([]handle.Edge(nil), applied.CallEdges...),
@@ -83,7 +94,7 @@ func applyChanges(g *graph.Graph, rng *rand.Rand, from time.Time, count int) (gr
 func graphCheckpoint(t *testing.T, g *graph.Graph) []byte {
 	t.Helper()
 	var out bytes.Buffer
-	w := checkpoint.NewWriter(&out, clock.FirstObservedVersion)
+	w := checkpoint.NewWriter(&out, clock.FirstAgeingVersion)
 	w.Begin(graphSection)
 	g.WriteCheckpoint(w)
 	w.End()

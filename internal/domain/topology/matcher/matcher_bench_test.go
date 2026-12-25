@@ -28,12 +28,9 @@ func BenchmarkHeapPerPendingHalf(b *testing.B) {
 	}
 	for b.Loop() {
 		before := heaptest.InUse()
-		pairing, err := matcher.New(limits)
-		if err != nil {
-			b.Fatalf("matcher.New: %v", err)
-		}
+		pairing := matcherOf(b, limits, ignoreLost)
 		for _, observed := range spans {
-			pairing.Match(&observed, telemetrytest.Epoch())
+			pairing.Match(&observed)
 		}
 		b.ReportMetric(float64(heaptest.InUse()-before)/benchPendingHalves, "B/half")
 		runtime.KeepAlive(pairing)

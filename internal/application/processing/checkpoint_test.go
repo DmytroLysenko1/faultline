@@ -65,7 +65,7 @@ func steadyJournal(t *testing.T, size int) []batch.Batch {
 		end = end.Add(stepBetweenEnds)
 		batches = append(batches, processingtest.TimedPairs(t, uint64(index*callsPerBatch), callsPerBatch, end))
 	}
-	return append(batches, batch.Heartbeat(end.Add(heartbeatAhead)))
+	return append(batches, batch.Heartbeat(batch.AtOnce(end.Add(heartbeatAhead))))
 }
 
 type processor struct {

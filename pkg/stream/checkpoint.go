@@ -3,6 +3,7 @@ package stream
 import (
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 )
@@ -54,7 +55,7 @@ func (w *Windows[K, C]) counters() []*uint64 {
 
 func (w *Windows[K, C]) onHorizon(b *bucket, position int) bool {
 	return w.batch.known &&
-		b.windowID >= w.batch.firstLive && b.windowID-w.batch.firstLive < w.slotsPer &&
+		b.windowID >= w.batch.firstLive && b.windowID < w.horizonEnd() &&
 		floorMod(b.windowID, w.slotsPer) == int64(position) &&
 		b.final == (b.windowID < w.batch.openFrom)
 }
@@ -248,14 +249,56 @@ func RestoreWatermark(cfg Config, r *checkpoint.Reader) (*Watermark, error) {
 	if err != nil {
 		return nil, err
 	}
+	nanos := int64Nanos()
 	for _, mark := range []*Mark{
 		&w.Current,
 		&w.MaxReceivedAt,
 		&w.CoverageStart,
 		&w.maxCandidate,
 	} {
-		mark.Known = r.Bool()
-		mark.Time = r.Time()
+		*mark = readMark(r, &nanos)
 	}
+	w.check(r, cfg.Size, &nanos)
 	return w, nil
+}
+
+func (w *Watermark) check(r *checkpoint.Reader, size time.Duration, nanos *nanoRange) {
+	if !w.candidateFits() {
+		r.Fail("the watermark is not one delay behind the latest candidate")
+	}
+	if !w.coverageFits() {
+		r.Fail("the coverage starts after the watermark")
+	}
+	if !w.firstWindowFits(size, nanos) {
+		r.Fail("the coverage leaves no room for its first window")
+	}
+}
+
+func readMark(r *checkpoint.Reader, nanos *nanoRange) Mark {
+	mark := Mark{
+		Known: r.Bool(),
+		Time:  r.Time(),
+	}
+	if mark.Known && !nanos.holds(mark.Time) {
+		r.Fail("a watermark time is out of range")
+	}
+	return mark
+}
+
+func (w *Watermark) candidateFits() bool {
+	if !w.maxCandidate.Known || !w.Current.Known {
+		return w.maxCandidate.Known == w.Current.Known
+	}
+	return w.maxCandidate.Time.Add(-w.delay).Equal(w.Current.Time)
+}
+
+func (w *Watermark) firstWindowFits(size time.Duration, nanos *nanoRange) bool {
+	return !w.CoverageStart.Known || nanos.holds(w.CoverageStart.Time.Add(-size))
+}
+
+func (w *Watermark) coverageFits() bool {
+	if !w.CoverageStart.Known || !w.Current.Known {
+		return w.CoverageStart.Known == w.Current.Known
+	}
+	return !w.CoverageStart.Time.After(w.Current.Time.Add(-w.lateness))
 }

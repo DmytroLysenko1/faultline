@@ -8,6 +8,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/eventtime"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/call"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/role"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/tombstone"
@@ -35,15 +36,16 @@ func (m *Matcher) writeQueue(w *checkpoint.Writer) {
 	}
 }
 
-func Restore(limits Limits, r *checkpoint.Reader) (*Matcher, error) {
-	restored, err := New(limits)
+func Restore(limits Limits, lost func(call.Lost), r *checkpoint.Reader) (*Matcher, error) {
+	restored, err := New(limits, lost)
 	if err != nil {
 		return nil, err
 	}
 	restored.Stats.read(r)
 	restored.readClock(r)
 	restored.readQueue(r)
-	if restored.Tombstones, err = tombstone.Restore(limits.MaxTombstones, r); err != nil {
+	latest := restored.Clock.Elapsed + limits.TombstoneTTL
+	if restored.Tombstones, err = tombstone.Restore(limits.MaxTombstones, latest, r); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidLimits, err)
 	}
 	return restored, nil
@@ -57,7 +59,7 @@ func (s *Stats) read(r *checkpoint.Reader) {
 
 func (m *Matcher) readClock(r *checkpoint.Reader) {
 	m.Clock = clock.Restore(r)
-	if r.Version() >= clock.FirstObservedVersion {
+	if clock.HasAgeing(r) {
 		m.WrittenAt = r.Time()
 	}
 }
@@ -76,6 +78,9 @@ func (m *Matcher) readQueue(r *checkpoint.Reader) {
 	pending, previous := r.Count(m.Limits.MaxPending), time.Duration(math.MinInt64)
 	for range pending {
 		previous = m.readPending(r, previous)
+	}
+	if previous > m.Clock.Elapsed+m.Limits.TTL {
+		r.Fail("a waiting half outlives its ttl")
 	}
 	if m.Stats.Pending != nonNegative(int64(pending)) {
 		r.Fail(fmt.Sprintf("%d halves wait, stats count %d", pending, m.Stats.Pending))

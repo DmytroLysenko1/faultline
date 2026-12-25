@@ -12,6 +12,10 @@ const (
 	Unknown
 )
 
+func (g *Graph) StatusOf(edge *Edge, now clock.Moment) Status {
+	return edge.StatusAt(now, &g.Evidence[edge.Caller], &g.Evidence[edge.Callee])
+}
+
 func (e *Edge) StatusAt(now clock.Moment, caller, callee *Evidence) Status {
 	switch {
 	case now.Active(e.CalledAt):
@@ -28,8 +32,7 @@ func (e *Edge) StatusAt(now clock.Moment, caller, callee *Evidence) Status {
 }
 
 func provenSilent(now clock.Moment, caller, callee *Evidence) bool {
-	lastDoubt := max(now.Pauses.ResumedAt, caller.CallUnknownAt, callee.CallerUnknownAt)
 	return caller.present(now.Reading) &&
 		callee.present(now.Reading) &&
-		!now.Reading.Within(lastDoubt, clock.ActiveFor)
+		now.Settled(max(caller.CallUnknownAt, callee.CallerUnknownAt))
 }

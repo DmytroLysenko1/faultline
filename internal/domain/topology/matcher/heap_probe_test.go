@@ -73,13 +73,10 @@ func steadyGrowth(t *testing.T, pending int, sourceOf func(index int) resource.R
 func growthOf(t *testing.T, pending int, halfOf func(index int) span.Span) uint64 {
 	t.Helper()
 	return telemetrytest.HeapGrowth(func() any {
-		pairing, err := matcher.New(limitsOf(pending))
-		if err != nil {
-			t.Fatalf("matcher.New: %v", err)
-		}
+		pairing := matcherOf(t, limitsOf(pending), ignoreLost)
 		for index := range telemetrytest.SteadyStateRounds * pending {
 			half := halfOf(index)
-			pairing.Match(&half, telemetrytest.Epoch())
+			pairing.Match(&half)
 		}
 		return pairing
 	})
@@ -133,17 +130,14 @@ func calleeHalf(t *testing.T, index int) span.Span {
 
 func TestWorstCaseHeapKeepsNoStringsOfPairedHalves(t *testing.T) {
 	grown := telemetrytest.HeapGrowth(func() any {
-		pairing, err := matcher.New(limitsOf(worstStringLimit))
-		if err != nil {
-			t.Fatalf("matcher.New: %v", err)
-		}
+		pairing := matcherOf(t, limitsOf(worstStringLimit), ignoreLost)
 		for index := range worstStringLimit {
 			caller := namedCallerHalf(t, index)
-			pairing.Match(&caller, telemetrytest.Epoch())
+			pairing.Match(&caller)
 		}
 		for index := range worstStringLimit {
 			callee := calleeHalf(t, index)
-			if _, outcome := pairing.Match(&callee, telemetrytest.Epoch()); outcome != matcher.OutcomeMatched {
+			if _, outcome := pairing.Match(&callee); outcome != matcher.OutcomeMatched {
 				t.Fatalf("callee %d: outcome %v, want matched", index, outcome)
 			}
 		}

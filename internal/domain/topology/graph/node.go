@@ -45,9 +45,9 @@ func NewNode(service resource.ServiceRef) Node {
 	}
 }
 
-func (n *Node) RecordUnanswered(unanswered call.Unanswered) {
+func (n *Node) RecordUnanswered(half call.Lost) {
 	n.UnansweredCalls++
-	if unanswered.Failed {
+	if half.Failed {
 		n.UnansweredFailedCalls++
 	}
 }

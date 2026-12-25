@@ -36,10 +36,16 @@ type View struct {
 }
 
 type Change struct {
-	Services   []resource.ServiceRef
-	Calls      []call.Call
-	Unanswered []call.Unanswered
-	Served     []resource.ServiceRef
+	Services []resource.ServiceRef
+	Calls    []call.Call
+	Served   []resource.ServiceRef
+}
+
+func (c *Change) Reset() {
+	clear(c.Services)
+	clear(c.Calls)
+	clear(c.Served)
+	c.Services, c.Calls, c.Served = c.Services[:0], c.Calls[:0], c.Served[:0]
 }
 
 type Applied struct {
@@ -56,7 +62,6 @@ type Graph struct {
 	Stats     Stats
 	Dirty     bool
 	ChangedAt time.Time
-	Clock     clock.Monotonic
 	Observed  clock.Observed
 	View      View
 	applied   Applied
@@ -89,12 +94,11 @@ func (l Limits) validate() error {
 }
 
 func (g *Graph) Begin(stampedAt time.Time, heartbeat bool) {
-	g.Clock.Advance(stampedAt)
 	if heartbeat {
 		g.Observed.Heartbeat(stampedAt)
 		return
 	}
-	g.Observed.Advance(&g.Clock, stampedAt)
+	g.Observed.Advance(stampedAt)
 }
 
 func (g *Graph) Apply(change *Change) Applied {
@@ -108,13 +112,12 @@ func (g *Graph) Apply(change *Change) Applied {
 func (g *Graph) add(change *Change) (changed bool) {
 	changed = g.addNodes(change.Services)
 	changed = g.addCalls(change.Calls) || changed
-	changed = g.addServed(change.Served) || changed
-	return g.addUnanswered(change.Unanswered) || changed
+	return g.addServed(change.Served) || changed
 }
 
 func (g *Graph) markChanged() {
 	g.Dirty = true
-	g.ChangedAt = g.Clock.Now()
+	g.ChangedAt = g.Observed.Arrivals.Now()
 }
 
 func (g *Graph) resetApplied() {
@@ -166,12 +169,20 @@ func (g *Graph) enroll(service resource.ServiceRef) *Node {
 	return created
 }
 
-func (g *Graph) ServicesByHandle() []resource.ServiceRef {
-	services := make([]resource.ServiceRef, len(g.Nodes))
+func (g *Graph) NodesByHandle() []*Node {
+	nodes := make([]*Node, len(g.Nodes))
 	for _, node := range g.Nodes {
-		services[node.Handle] = node.Service
+		nodes[node.Handle] = node
 	}
-	return services
+	return nodes
+}
+
+func (g *Graph) EdgesByHandle() []*Edge {
+	edges := make([]*Edge, len(g.Edges))
+	for _, edge := range g.Edges {
+		edges[edge.Handle] = edge
+	}
+	return edges
 }
 
 func (g *Graph) addCalls(calls []call.Call) (changed bool) {
@@ -191,7 +202,7 @@ func (g *Graph) recordCall(matched *call.Call) (handle.Edge, handle.Node) {
 		return handle.None, handle.None
 	}
 	edge.Record(matched, g.Observed.Reading())
-	return edge.Handle, g.Nodes[matched.Callee].Handle
+	return edge.Handle, edge.Callee
 }
 
 func (g *Graph) addServed(served []resource.ServiceRef) (changed bool) {
@@ -240,20 +251,6 @@ func (g *Graph) connect(key edgeKey, caller, callee *Node) *Edge {
 	g.nextEdge++
 	g.Edges[key] = edge
 	return edge
-}
-
-func (g *Graph) addUnanswered(unanswered []call.Unanswered) (changed bool) {
-	for _, expired := range unanswered {
-		node, exists := g.Nodes[expired.Service]
-		if !exists {
-			g.Stats.UnansweredOverflow++
-			continue
-		}
-		node.RecordUnanswered(expired)
-		g.Evidence[node.Handle].lost(expired.Lost(), g.Observed.Reading())
-		changed = true
-	}
-	return changed
 }
 
 func sortedCopies[K comparable, V any](items map[K]*V, compare func(a, b *V) int) []V {

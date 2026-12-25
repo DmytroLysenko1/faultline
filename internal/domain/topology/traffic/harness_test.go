@@ -100,7 +100,7 @@ func (h *harness) batch(receivedAt, latest time.Time, record func()) {
 }
 
 func (h *harness) heartbeat(at time.Time) {
-	h.traffic.Begin(new(batch.Heartbeat(at)))
+	h.traffic.Begin(new(batch.Heartbeat(batch.AtOnce(at))))
 	h.traffic.End()
 }
 

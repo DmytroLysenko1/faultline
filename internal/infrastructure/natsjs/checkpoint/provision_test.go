@@ -373,6 +373,23 @@ func TestAProvisionedOpenOnlyChecksTheBuckets(t *testing.T) {
 	}
 }
 
+func TestAnImageWithALargerCheckpointNeedsProvisionBeforeItOpens(t *testing.T) {
+	l := startLive(t, singleNode)
+	l.provision(t)
+	l.options.MaxBytes++
+
+	_, _, err := checkpoint.Open(t.Context(), l.conn, natsjstest.Held{}, l.options)
+	if !errors.Is(err, checkpoint.ErrNotProvisioned) {
+		t.Fatalf("Open on the bucket of the old image: err = %v, want %v", err, checkpoint.ErrNotProvisioned)
+	}
+
+	l.provision(t)
+	_, notes, err := checkpoint.Open(t.Context(), l.conn, natsjstest.Held{}, l.options)
+	if err != nil || len(notes) != 0 {
+		t.Fatalf("Open after provision: notes %v, err %v", notes, err)
+	}
+}
+
 func TestAProvisionedOpenRemovesTheSpoolsAnEarlierRunLeft(t *testing.T) {
 	l := startLive(t, singleNode)
 	l.provision(t)

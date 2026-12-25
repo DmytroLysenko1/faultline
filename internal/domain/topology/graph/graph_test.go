@@ -12,13 +12,14 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/call"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/role"
 )
 
 type applyArgs struct {
-	Limits     graph.Limits
-	Services   []resource.ServiceRef
-	Calls      []call.Call
-	Unanswered []call.Unanswered
+	Limits   graph.Limits
+	Services []resource.ServiceRef
+	Calls    []call.Call
+	Lost     []call.Lost
 }
 
 type applyResult struct {
@@ -106,9 +107,10 @@ func TestGraphApply(t *testing.T) {
 				Calls: []call.Call{
 					frontendToCart,
 				},
-				Unanswered: []call.Unanswered{
+				Lost: []call.Lost{
 					{
 						Service: telemetrytest.Service("frontend"),
+						Side:    role.Caller,
 						Failed:  true,
 					},
 				},
@@ -216,9 +218,10 @@ func TestGraphApply(t *testing.T) {
 				Calls: []call.Call{
 					frontendToCart,
 				},
-				Unanswered: []call.Unanswered{
+				Lost: []call.Lost{
 					{
 						Service: telemetrytest.Service("cart"),
+						Side:    role.Caller,
 					},
 				},
 			},
@@ -243,10 +246,12 @@ func TestGraphApply(t *testing.T) {
 			services := newTestGraph(t, tt.Args.Limits)
 			services.Begin(changedAt, false)
 			services.Apply(&graph.Change{
-				Services:   tt.Args.Services,
-				Calls:      tt.Args.Calls,
-				Unanswered: tt.Args.Unanswered,
+				Services: tt.Args.Services,
+				Calls:    tt.Args.Calls,
 			})
+			for _, half := range tt.Args.Lost {
+				services.Lose(half)
+			}
 			got := applyResult{
 				View:  services.CurrentView(),
 				Stats: services.Stats,

@@ -40,7 +40,7 @@ func TestApplyDoesNotKeepAReleasedBatchAlive(t *testing.T) {
 	}
 	builder.Apply(new(receivedAt(t, start.Add(time.Second), spans...)))
 	builder.Apply(new(receivedAt(t, start.Add(2*time.Second), topologytest.TimedPair(t, 0, "frontend", "cart", start, false)...)))
-	builder.Apply(new(batch.Heartbeat(start.Add(redFlushAhead))))
+	builder.Apply(new(batch.Heartbeat(batch.AtOnce(start.Add(redFlushAhead)))))
 	waittest.EventuallyEvery(t, "every operation name freed", waittest.Within, retainedPause, func() bool {
 		runtime.GC()
 		return freed.Load() == retainedPairs

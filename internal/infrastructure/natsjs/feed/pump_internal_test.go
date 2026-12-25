@@ -207,6 +207,52 @@ func TestReceivedAtTakesTheEarlierClockAndNeverGoesBack(t *testing.T) {
 	}
 }
 
+func TestARejectedRecordLeavesTheReceiveTimeOfTheNextAlone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := openPlain(t)
+		rejected := withCorruptBody(batchAt(t, 2, spansOf(t, 0), at(time.Hour), at(time.Hour)))
+		for _, next := range []*message{
+			batchAt(t, 1, spansOf(t, 0), at(0), at(0)),
+			rejected,
+			batchAt(t, 3, spansOf(t, 10), at(time.Second), at(time.Second)),
+		} {
+			h.reader.push(step{
+				next: next,
+			})
+		}
+
+		got, err := receiveNow(t, h.feed)
+
+		if err != nil {
+			t.Fatalf("Receive: %v", err)
+		}
+		want := []received{
+			{
+				Sequence:   1,
+				ReceivedAt: at(0),
+				Spans:      spansPerRecord,
+			},
+			{
+				Sequence:   3,
+				ReceivedAt: at(time.Second),
+				Spans:      spansPerRecord,
+			},
+		}
+		if diff := cmp.Diff(want, summarize(got)); diff != "" {
+			t.Errorf("deliveries mismatch (-want +got):\n%s", diff)
+		}
+		letter := storedLetter{
+			Sequence: 2,
+			Reason:   "body",
+			High:     2,
+			Bytes:    len(rejected.data),
+		}
+		if diff := cmp.Diff([]storedLetter{letter}, h.letters.copies()); diff != "" {
+			t.Errorf("DLQ mismatch (-want +got):\n%s", diff)
+		}
+	})
+}
+
 func TestARecordKeepsTheTimeNATSPutOnItAndTheTimeOfItsWriter(t *testing.T) {
 	type origin struct {
 		StampedAt time.Time
@@ -252,6 +298,32 @@ func TestARecordKeepsTheTimeNATSPutOnItAndTheTimeOfItsWriter(t *testing.T) {
 		})
 		if diff := cmp.Diff(want, got); diff != "" {
 			t.Errorf("origin of the records (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func TestTheReceiverMayChangeTheBatchItWasGiven(t *testing.T) {
+	const records = 64
+	synctest.Test(t, func(t *testing.T) {
+		h := open(t, &Start{}, testOptions(), answering())
+		for sequence := range uint64(records) {
+			h.reader.push(step{
+				next: heartbeatAt(t, sequence+1, at(0), at(0)),
+			})
+		}
+
+		for range records {
+			received, err := h.feed.Receive(t.Context(), 1, time.Second)
+			if err != nil || len(received) != 1 {
+				t.Fatalf("Receive = %d deliveries, %v, want one", len(received), err)
+			}
+			received[0].Batch().Heartbeat = false
+			received[0].Release()
+		}
+
+		synctest.Wait()
+		if got := h.feed.Stats().Heartbeats; got != records {
+			t.Errorf("%d heartbeats counted, want %d", got, records)
 		}
 	})
 }

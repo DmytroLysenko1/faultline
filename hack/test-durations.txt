@@ -135,7 +135,7 @@ internal/domain/telemetry/operation - 4.552
 internal/domain/telemetry/resource - 2.136
 internal/domain/telemetry/response - 2.413
 internal/domain/telemetry/span - 2.608
-internal/domain/topology - 50.206
+internal/domain/topology - 107.057
 internal/domain/topology/call - 2.887
 internal/domain/topology/cardinality - 42.814
 internal/domain/topology/clock - 2.893
