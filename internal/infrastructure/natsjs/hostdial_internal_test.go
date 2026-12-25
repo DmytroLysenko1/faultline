@@ -208,6 +208,24 @@ func TestAHostIsReachedWhileOneOfItsAddressesAnswers(t *testing.T) {
 	}
 }
 
+func TestALookupThatFindsNoAddressIsADNSFailure(t *testing.T) {
+	dialer := cuttingDialer{
+		dialer: hostDialer{
+			resolver: namedAddresses{},
+			dialer:   &answeringAddresses{},
+			clock:    wallclock.System{},
+			timeout:  shortestTimeout,
+		},
+	}
+
+	conn, err := dialer.Dial("tcp", namedHost)
+
+	reason, _ := Unreachable(err)
+	if conn != nil || reason != DialDNS {
+		t.Errorf("Dial = %v, %v with reason %q, want no connection and %q", conn, err, reason, DialDNS)
+	}
+}
+
 func TestEveryAddressOfAHostIsTriedFirstNowAndThen(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		network := &answeringAddresses{

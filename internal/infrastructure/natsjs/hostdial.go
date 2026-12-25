@@ -13,6 +13,8 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 )
 
+const noAddressFound = "the lookup found no address"
+
 type hostResolver interface {
 	LookupHost(ctx context.Context, host string) ([]string, error)
 }
@@ -63,6 +65,13 @@ func (d hostDialer) shuffledAddresses(ctx context.Context, address string) ([]st
 	found, err := d.resolver.LookupHost(ctx, host)
 	if err != nil {
 		return nil, fmt.Errorf("look a nats host up: %w", err)
+	}
+	if len(found) == 0 {
+		return nil, fmt.Errorf("look a nats host up: %w", &net.DNSError{
+			Err:        noAddressFound,
+			Name:       host,
+			IsNotFound: true,
+		})
 	}
 	addresses := lo.Map(found, func(ip string, _ int) string {
 		return net.JoinHostPort(ip, port)
