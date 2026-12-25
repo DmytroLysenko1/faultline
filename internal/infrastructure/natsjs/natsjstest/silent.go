@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -41,14 +42,15 @@ type SilentServer struct {
 func ConnectSilent(tb testing.TB, options ...nats.Option) *SilentServer {
 	tb.Helper()
 	silent := &SilentServer{}
-	client, err := nats.Connect(natsScheme+porttest.Refused, append([]nats.Option{
-		nats.SetCustomDialer(silentDialer{
-			tb:     tb,
-			silent: silent,
-		}),
+	defaults := []nats.Option{
 		nats.ReconnectBufSize(noReconnectBuffer),
 		nats.MaxReconnects(reconnectForever),
-	}, options...)...)
+	}
+	dialer := nats.SetCustomDialer(silentDialer{
+		tb:     tb,
+		silent: silent,
+	})
+	client, err := nats.Connect(natsScheme+porttest.Refused, append(slices.Concat(defaults, options), dialer)...)
 	if err != nil {
 		tb.Fatalf("connect to the silent server: %v", err)
 	}
