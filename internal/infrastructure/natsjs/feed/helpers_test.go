@@ -120,17 +120,13 @@ func startLive(t testing.TB, nodes, replicas int) *live {
 
 func dial(t testing.TB, cluster *natsjstest.Cluster) *natsjs.Conn {
 	t.Helper()
-	conn := natsunittest.Dial(t, &natsjs.ConnOptions{
+	return natsunittest.Dial(t, &natsjs.ConnOptions{
 		URLs:           cluster.URLs(),
 		CredsFile:      natsjstest.WriteCreds(t),
 		Name:           "feed-test",
 		ConnectTimeout: connectTimeout,
 		Clock:          clock.System{},
 	})
-	for _, link := range conn.Links() {
-		cluster.AwaitAnswers(link.NATS)
-	}
-	return conn
 }
 
 func rawJetStream(t testing.TB, cluster *natsjstest.Cluster) jetstream.JetStream {
@@ -140,7 +136,6 @@ func rawJetStream(t testing.TB, cluster *natsjstest.Cluster) jetstream.JetStream
 		t.Fatalf("connect: %v", err)
 	}
 	t.Cleanup(nc.Close)
-	cluster.AwaitAnswers(nc)
 	js, err := jetstream.New(nc)
 	if err != nil {
 		t.Fatalf("jetstream: %v", err)

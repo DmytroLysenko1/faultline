@@ -43,15 +43,29 @@ func Start(tb testing.TB, nodes int, configure ...func(*server.Options)) *Cluste
 	store := tb.TempDir()
 	tb.Cleanup(cluster.stopAll)
 	for node := range nodes {
-		options := nodeOptions(store, node)
-		if nodes > 1 {
-			joinCluster(options, cluster.seedRoute())
-		}
-		cluster.launch(node, configured(options, configure))
+		cluster.launch(node, cluster.memberOptions(store, node, nodes, configure))
 		cluster.awaitReady(node)
 	}
 	cluster.AwaitLeader()
+	if nodes > 1 {
+		cluster.awaitEveryAnswer()
+	}
 	return cluster
+}
+
+func (c *Cluster) memberOptions(
+	store string,
+	node, nodes int,
+	configure []func(*server.Options),
+) *server.Options {
+	options := nodeOptions(store, node)
+	if nodes == 1 {
+		return configured(options, configure)
+	}
+	joinCluster(options, c.seedRoute())
+	options = configured(options, configure)
+	admitInspector(options)
+	return options
 }
 
 func configured(options *server.Options, configure []func(*server.Options)) *server.Options {

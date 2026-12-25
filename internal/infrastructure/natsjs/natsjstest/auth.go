@@ -12,10 +12,11 @@ import (
 )
 
 const (
-	Inspector     = "natsjstest-inspector"
-	FakeJWT       = "a.b.c"
-	credsFileName = "faultline.creds"
-	credsTemplate = "-----BEGIN NATS USER JWT-----\n%s\n------END NATS USER JWT------\n\n" +
+	Inspector         = "natsjstest-inspector"
+	FakeJWT           = "a.b.c"
+	inspectorPassword = "inspector-password"
+	credsFileName     = "faultline.creds"
+	credsTemplate     = "-----BEGIN NATS USER JWT-----\n%s\n------END NATS USER JWT------\n\n" +
 		"-----BEGIN USER NKEY SEED-----\n%s\n------END USER NKEY SEED------\n"
 )
 
@@ -75,6 +76,30 @@ func InspectorIdentity(tb testing.TB) []nats.Option {
 		nats.Name(Inspector),
 		nats.UserJWTAndSeed(FakeJWT, string(userSeed(tb))),
 	}
+}
+
+func admitInspector(options *server.Options) {
+	if len(options.Users) == 0 {
+		return
+	}
+	options.Users = append(options.Users, &server.User{
+		Username: Inspector,
+		Password: inspectorPassword,
+	})
+}
+
+func inspectorOf(tb testing.TB, options *server.Options) []nats.Option {
+	tb.Helper()
+	if options.Username != "" {
+		return []nats.Option{
+			nats.UserInfo(options.Username, options.Password),
+		}
+	}
+	return append(InspectorIdentity(tb), nats.UserInfo(Inspector, inspectorPassword))
+}
+
+func refusesInspector(options *server.Options) bool {
+	return len(options.TrustedOperators) > 0
 }
 
 func WriteCreds(tb testing.TB) string {

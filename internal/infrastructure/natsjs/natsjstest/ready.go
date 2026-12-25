@@ -100,11 +100,33 @@ func refusedWith(err error, code jetstream.ErrorCode) bool {
 	return ok && refusal.ErrorCode == code
 }
 
-func (c *Cluster) AwaitAnswers(nc *nats.Conn) {
+func (c *Cluster) awaitEveryAnswer() {
 	c.tb.Helper()
-	Eventually(c.tb, "an answer from every server to "+nc.ConnectedServerName(), func(ctx context.Context) error {
+	for node, options := range c.options {
+		if refusesInspector(options) {
+			continue
+		}
+		c.awaitAnswersTo(node)
+	}
+}
+
+func (c *Cluster) awaitAnswersTo(node int) {
+	c.tb.Helper()
+	nc := c.inspect(node)
+	defer nc.Close()
+	Eventually(c.tb, fmt.Sprintf("an answer from every nats server to server %d", node), func(ctx context.Context) error {
 		return answeredBy(ctx, nc, c.running())
 	})
+}
+
+func (c *Cluster) inspect(node int) *nats.Conn {
+	c.tb.Helper()
+	identity := inspectorOf(c.tb, c.options[node])
+	nc, err := nats.Connect("", append(identity, nats.InProcessServer(c.Servers[node]), nats.NoReconnect())...)
+	if err != nil {
+		c.tb.Fatalf("inspect nats server %d: %v", node, err)
+	}
+	return nc
 }
 
 func answeredBy(ctx context.Context, nc *nats.Conn, servers int) error {
