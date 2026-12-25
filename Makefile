@@ -170,7 +170,7 @@ test-durations: ## Refresh hack/test-durations.txt, the package and RACE_SHARDS 
 	./hack/test-durations.sh hack/test-durations.txt $(RACE_SHARD_PACKAGES)
 
 .PHONY: test-race
-RACE_SHARDS := ./cmd/faultline:4 ./internal/infrastructure/natsjs/feed:3 ./internal/infrastructure/natsjs/checkpoint:3 ./pkg/stream:2
+RACE_SHARDS := ./cmd/faultline:4 ./internal/infrastructure/natsjs/feed:3 ./internal/infrastructure/natsjs/checkpoint:3 ./pkg/stream:3 ./internal/domain/topology:3
 RACE_SHARD_PACKAGES := $(foreach shard,$(RACE_SHARDS),$(firstword $(subst :, ,$(shard))))
 RACE_GROUPS := 3
 RACE_GROUP ?=

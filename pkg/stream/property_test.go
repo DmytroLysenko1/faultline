@@ -1,8 +1,8 @@
 package stream_test
 
 import (
-	"fmt"
 	"math/rand/v2"
+	"slices"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -11,17 +11,13 @@ import (
 )
 
 const (
-	scenarios      = 10_000
-	scenarioChunks = 8
+	scenarios         = 10_000
+	journalChunks     = 5
+	scenariosPerChunk = scenarios / journalChunks
 )
 
-type scenarioChunk struct {
-	name  string
-	count int
-	state []byte
-}
-
 func TestEveryRetiredWindowEqualsTheBatchRecomputation(t *testing.T) {
+	t.Parallel()
 	random := rand.New(rand.NewPCG(7, 11))
 	for range scenarios {
 		s := generate(random)
@@ -59,7 +55,16 @@ func runScenario(t *testing.T, s scenario, early bool, fire func() int) *run {
 			r.windows.FireEarly(everything())
 		}
 	}
+	assertArenaKeptEveryLatency(t, r)
 	return r
+}
+
+func assertArenaKeptEveryLatency(t *testing.T, r *run) {
+	t.Helper()
+	stats := r.recorder.arena.Stats
+	if stats.CollapsedAdds+stats.CollapsedSketches+stats.DroppedSamples != 0 {
+		t.Fatalf("the arena of %d entries is too small for the scenario: %+v", arenaSize, stats)
+	}
 }
 
 func noFiring() int {
@@ -85,6 +90,7 @@ func assertRetiredCellsMatch(t *testing.T, r *run, want oracle) {
 			t.Fatalf("window %+v: retired %d requests, oracle %+v", key, got.requests, cell)
 		}
 		reference := want.sketchOf(r.recorder.arena, key)
+		assertArenaKeptEveryLatency(t, r)
 		matches := r.recorder.arena.Equal(&got.latency, reference)
 		r.recorder.arena.Release(reference)
 		if !matches {
@@ -113,43 +119,41 @@ func assertLastFinalPanesMatch(t *testing.T, finals []finalPane, want oracle) {
 	}
 }
 
-func TestFinalPanesAreAFunctionOfTheJournal(t *testing.T) {
-	for _, chunk := range chunksOf(t, rand.NewPCG(13, 17)) {
-		t.Run(chunk.name, func(t *testing.T) {
-			t.Parallel()
-			source := new(rand.PCG)
-			if err := source.UnmarshalBinary(chunk.state); err != nil {
-				t.Fatalf("restore the generator: %v", err)
-			}
-			random := rand.New(source)
-			for range chunk.count {
-				assertFinalPanesFollowTheJournal(t, generate(random), random.Uint64())
-			}
-		})
-	}
+func TestFinalPanesAreAFunctionOfTheJournalInScenarios0To1999(t *testing.T) {
+	t.Parallel()
+	assertChunkFollowsTheJournal(t, 0)
 }
 
-func chunksOf(t *testing.T, source *rand.PCG) []scenarioChunk {
+func TestFinalPanesAreAFunctionOfTheJournalInScenarios2000To3999(t *testing.T) {
+	t.Parallel()
+	assertChunkFollowsTheJournal(t, 1)
+}
+
+func TestFinalPanesAreAFunctionOfTheJournalInScenarios4000To5999(t *testing.T) {
+	t.Parallel()
+	assertChunkFollowsTheJournal(t, 2)
+}
+
+func TestFinalPanesAreAFunctionOfTheJournalInScenarios6000To7999(t *testing.T) {
+	t.Parallel()
+	assertChunkFollowsTheJournal(t, 3)
+}
+
+func TestFinalPanesAreAFunctionOfTheJournalInScenarios8000To9999(t *testing.T) {
+	t.Parallel()
+	assertChunkFollowsTheJournal(t, 4)
+}
+
+func assertChunkFollowsTheJournal(t *testing.T, chunk int) {
 	t.Helper()
-	random := rand.New(source)
-	per := scenarios / scenarioChunks
-	chunks := make([]scenarioChunk, 0, scenarioChunks)
-	for index := range scenarioChunks {
-		state, err := source.MarshalBinary()
-		if err != nil {
-			t.Fatalf("save the generator: %v", err)
-		}
-		chunks = append(chunks, scenarioChunk{
-			name:  fmt.Sprintf("scenarios %d to %d", index*per, (index+1)*per-1),
-			count: per,
-			state: state,
-		})
-		for range per {
-			generate(random)
-			random.Uint64()
-		}
+	random := rand.New(rand.NewPCG(13, 17))
+	for range chunk * scenariosPerChunk {
+		generate(random)
+		random.Uint64()
 	}
-	return chunks
+	for range scenariosPerChunk {
+		assertFinalPanesFollowTheJournal(t, generate(random), random.Uint64())
+	}
 }
 
 func assertFinalPanesFollowTheJournal(t *testing.T, s scenario, fireSeed uint64) {
@@ -159,12 +163,11 @@ func assertFinalPanesFollowTheJournal(t *testing.T, s scenario, fireSeed uint64)
 	assertPaneLog(t, quiet.recorder)
 	want := quiet.recorder.finals()
 	for name, got := range map[string][]finalPane{
-		"with FireEarly":             finalsWithFiring(t, s, fireSeed),
-		"replayed in a fresh engine": finalsWithFiring(t, s, fireSeed),
-		"flushed by heartbeats":      finalsFlushedStepByStep(t, s),
+		"with FireEarly":        finalsWithFiring(t, s, fireSeed),
+		"flushed by heartbeats": finalsFlushedStepByStep(t, s),
 	} {
-		if diff := cmp.Diff(want, got); diff != "" {
-			t.Fatalf("final panes %s differ (-one jump, quiet +%s):\n%s", name, name, diff)
+		if !slices.Equal(want, got) {
+			t.Fatalf("final panes %s differ (-one jump, quiet +%s):\n%s", name, name, cmp.Diff(want, got))
 		}
 	}
 }
