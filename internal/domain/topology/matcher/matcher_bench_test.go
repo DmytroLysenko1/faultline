@@ -1,7 +1,6 @@
 package matcher_test
 
 import (
-	"runtime"
 	"testing"
 	"time"
 
@@ -27,12 +26,13 @@ func BenchmarkHeapPerPendingHalf(b *testing.B) {
 		MaxTombstones: 1,
 	}
 	for b.Loop() {
-		before := heaptest.InUse()
-		pairing := matcherOf(b, limits, ignoreLost)
-		for _, observed := range spans {
-			pairing.Match(&observed)
-		}
-		b.ReportMetric(float64(heaptest.InUse()-before)/benchPendingHalves, "B/half")
-		runtime.KeepAlive(pairing)
+		grown := heaptest.Growth(func() any {
+			pairing := matcherOf(b, limits, ignoreLost)
+			for _, observed := range spans {
+				pairing.Match(&observed)
+			}
+			return pairing
+		})
+		b.ReportMetric(float64(grown)/benchPendingHalves, "B/half")
 	}
 }
