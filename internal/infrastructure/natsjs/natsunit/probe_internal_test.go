@@ -23,24 +23,15 @@ import (
 )
 
 const (
-	purgeTokenStream   = natsjstest.StreamPurgeAPIPrefix + "KV_ingest_tokens"
-	probingStage       = "conn/write_probe"
-	notDeniedEvent     = "nats.write_not_denied"
-	inboxDeniedEvent   = "nats.inbox_prefix_denied"
-	probeUnresolved    = "nats.write_probe_unresolved"
-	reconnectedEvent   = "nats.reconnected"
-	clusterNodes       = 3
-	inboxPrefixEnv     = "INBOX_VARIABLE"
-	notDeniedText      = "write to a guarded stream is not denied"
-	hintWriteNotDenied = "the NATS user of this link may call the listed subjects; its rights must deny them " +
-		"(JetStream API calls that change or destroy streams, consumers, messages or the token bucket, " +
-		"and server monitoring); take the rights from the generator output (hack/natsaccounts); " +
-		"new accounts hide the journal, the checkpoints and the tokens until the previous files are put back"
-	hintInboxPrefixDenied = "INBOX_VARIABLE is outside the sub.allow of the creds or under their sub.deny; " +
-		"take the value from the generator output"
-	unreadScopeHint = "NATS did not name the account of the user of this link; " +
-		"the user needs publish on $SYS.REQ.USER.INFO and a subscription on its own inbox; " +
-		"a pod restart repeats the probe"
+	purgeTokenStream = natsjstest.StreamPurgeAPIPrefix + "KV_ingest_tokens"
+	probingStage     = "conn/write_probe"
+	notDeniedEvent   = "nats.write_not_denied"
+	inboxDeniedEvent = "nats.inbox_prefix_denied"
+	probeUnresolved  = "nats.write_probe_unresolved"
+	reconnectedEvent = "nats.reconnected"
+	clusterNodes     = 3
+	inboxPrefixEnv   = "INBOX_VARIABLE"
+	notDeniedText    = "write to a guarded stream is not denied"
 )
 
 type connRun struct {
@@ -132,9 +123,8 @@ func TestEveryLinkIsProbed(t *testing.T) {
 						purgeTokenStream,
 					},
 					"error": "link " + tt.args + ": probe writes, open [" + purgeTokenStream + "]: " + notDeniedText,
-					"hint":  hintWriteNotDenied,
 				},
-			}, logtest.Picked(run.Logs.All(t, notDeniedEvent), "level", "stage", "link", "open", "error", "hint"))
+			}, logtest.Picked(run.Logs.All(t, notDeniedEvent), "level", "stage", "link", "open", "error"))
 			difftest.Assert(t, "served", false, run.Served)
 		})
 	}
@@ -191,9 +181,8 @@ func TestAnUnreadableScopeExitsWithOneAndNamesTheAccountRead(t *testing.T) {
 			"stage": probingStage,
 			"link":  rightstest.PublishLink,
 			"error": "link publish: probe writes: probe scope: $SYS.REQ.USER.INFO: user info names no account",
-			"hint":  unreadScopeHint,
 		},
-	}, logtest.Picked(run.Logs.All(t, probeUnresolved), "level", "stage", "link", "error", "hint", "unresolved"))
+	}, logtest.Picked(run.Logs.All(t, probeUnresolved), "level", "stage", "link", "error", "unresolved"))
 	logtest.AssertNoLine(t, run.Logs, notDeniedEvent)
 }
 
@@ -263,7 +252,6 @@ func TestALaterProbeNamesTheLinkAndWhatItFound(t *testing.T) {
 					"level",
 					"link",
 					"prefix",
-					"hint",
 				},
 			},
 			want: []map[string]any{
@@ -271,7 +259,6 @@ func TestALaterProbeNamesTheLinkAndWhatItFound(t *testing.T) {
 					"level":  logtest.LevelError,
 					"link":   rightstest.FeedLink,
 					"prefix": "_INBOX.processor",
-					"hint":   hintInboxPrefixDenied,
 				},
 			},
 		},
@@ -285,7 +272,6 @@ func TestALaterProbeNamesTheLinkAndWhatItFound(t *testing.T) {
 					"level",
 					"link",
 					"open",
-					"hint",
 				},
 			},
 			want: []map[string]any{
@@ -295,7 +281,6 @@ func TestALaterProbeNamesTheLinkAndWhatItFound(t *testing.T) {
 					"open": []any{
 						purgeTokenStream,
 					},
-					"hint": hintWriteNotDenied,
 				},
 			},
 		},
@@ -310,7 +295,6 @@ func TestALaterProbeNamesTheLinkAndWhatItFound(t *testing.T) {
 					"stage",
 					"link",
 					"error",
-					"hint",
 				},
 			},
 			want: []map[string]any{
@@ -319,7 +303,6 @@ func TestALaterProbeNamesTheLinkAndWhatItFound(t *testing.T) {
 					"stage": probingStage,
 					"link":  rightstest.FeedLink,
 					"error": "link feed: probe writes: probe scope: $SYS.REQ.USER.INFO: user info names no account",
-					"hint":  unreadScopeHint,
 				},
 			},
 		},
