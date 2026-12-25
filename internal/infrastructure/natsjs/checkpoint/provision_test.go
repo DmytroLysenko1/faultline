@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -40,8 +39,6 @@ const (
 	noUpdateUser    = "no-update"
 	streamUpdateAPI = "$JS.API.STREAM.UPDATE.>"
 	repeatBudget    = 3 * time.Second
-
-	streamMissingAnswer = `{"error":{"code":404,"err_code":10059,"description":"stream not found"}}`
 )
 
 type bucketShape struct {
@@ -158,20 +155,32 @@ func TestProvisionFitsABucketAnotherProvisionCreatedInBetween(t *testing.T) {
 	l := startLive(t, singleNode)
 	l.provision(t)
 	proxy := natsjstest.StartProxy(t, l.cluster.URLs()[0])
-	var missed atomic.Bool
-	proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
-		if f.Subject == natsjstest.StreamInfoAPIPrefix+objectStream && missed.CompareAndSwap(false, true) {
-			return natsjstest.Answer([]byte(streamMissingAnswer))
-		}
-		return natsjstest.Forward()
-	})
+	proxy.Intercept(natsjstest.StreamMissing(objectStream, 1))
 	l.conn = natsunittest.DialAs(t, proxy.URL(), natsjstest.WriteCreds(t), provisionerUser)
 	l.options.MaxBytes = oversizeFactor * bucketBytes
 
 	l.provision(t)
 
-	if got := l.shape(t, objectStream).MaxBytes; !missed.Load() || got != oversizeFactor*bucketBytes {
-		t.Errorf("missed %t, max bytes = %d, want a missed bucket raised to %d", missed.Load(), got, oversizeFactor*bucketBytes)
+	if got := l.shape(t, objectStream).MaxBytes; got != oversizeFactor*bucketBytes {
+		t.Errorf("max bytes = %d, want a missed bucket raised to %d", got, oversizeFactor*bucketBytes)
+	}
+}
+
+func TestProvisionThatCannotReadABucketCreatesNothing(t *testing.T) {
+	for _, stream := range []string{pointerStream, objectStream} {
+		t.Run(stream, func(t *testing.T) {
+			l := startLive(t, singleNode)
+			proxy := natsjstest.StartProxy(t, l.cluster.URLs()[0])
+			proxy.Intercept(natsjstest.StreamUnreadable(stream))
+			l.conn = natsunittest.DialAs(t, proxy.URL(), natsjstest.WriteCreds(t), provisionerUser)
+
+			_, err := checkpoint.Provision(t.Context(), l.conn, l.options)
+
+			_, created := natsjstest.StreamInfo(t, l.cluster.URLs()[0], stream)
+			if created || !natsjs.HasCode(err, natsjstest.CodeStreamUnreadable) {
+				t.Errorf("Provision = %v, bucket created %t, want the failed read and no bucket", err, created)
+			}
+		})
 	}
 }
 

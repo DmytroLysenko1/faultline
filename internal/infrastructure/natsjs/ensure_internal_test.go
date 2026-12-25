@@ -21,10 +21,15 @@ const (
 	twoHiddenReads      = 300 * time.Millisecond
 	readsInDesignedWait = 8
 	readsInShortBudget  = 5
+	readsAfterARefusal  = 3
+	designedLook        = 500 * time.Millisecond
 	slowAnswer          = 500 * time.Millisecond
 )
 
-var errBroken = errors.New("stream read broken")
+var (
+	errBroken = errors.New("stream read broken")
+	errNoRoom = errors.New("insufficient storage resources")
+)
 
 type laggingStreams struct {
 	jetstream.JetStream
@@ -34,6 +39,7 @@ type laggingStreams struct {
 	hangs    bool
 	slowBy   time.Duration
 	ownName  bool
+	refusal  error
 	config   jetstream.StreamConfig
 	reads    int
 	updates  int
@@ -61,7 +67,7 @@ func (l *laggingStreams) CreateStream(context.Context, jetstream.StreamConfig) (
 	if l.ownName {
 		return &shownStream{}, nil
 	}
-	return nil, jetstream.ErrStreamNameAlreadyInUse
+	return nil, l.refusal
 }
 
 func (l *laggingStreams) UpdateStream(context.Context, jetstream.StreamConfig) (jetstream.Stream, error) {
@@ -94,6 +100,7 @@ func (s *shownStream) CachedInfo() *jetstream.StreamInfo {
 type lagArgs struct {
 	create   bool
 	ownName  bool
+	refusal  error
 	hangs    bool
 	slowBy   time.Duration
 	hidden   int
@@ -133,6 +140,34 @@ func TestAJustCreatedStreamIsWaitedForOnlyWhereItCanStillAppear(t *testing.T) {
 			args:    lagArgs{create: true, hidden: neverVisible, hiddenAs: errBroken},
 			want:    lagOutcome{reads: 1},
 			wantErr: errBroken, notErr: errStreamNotVisible},
+		{
+			name: "a create refused for room finds the stream of the other processor",
+			args: lagArgs{
+				create:  true,
+				refusal: errNoRoom,
+				hidden:  1,
+			},
+			want: lagOutcome{
+				reads:   3,
+				updates: 1,
+				took:    firstRetryWait,
+			},
+			notErr: errNoRoom,
+		},
+		{
+			name: "a create refused for room with no such stream says so after a short look",
+			args: lagArgs{
+				create:  true,
+				refusal: errNoRoom,
+				hidden:  neverVisible,
+			},
+			want: lagOutcome{
+				reads: readsAfterARefusal,
+				took:  designedLook,
+			},
+			wantErr: errNoRoom,
+			notErr:  errStreamNotVisible,
+		},
 		{name: "a stream seen at plan time and gone is not waited for",
 			args:    lagArgs{hidden: neverVisible},
 			want:    lagOutcome{reads: 1},
@@ -159,6 +194,19 @@ func TestAJustCreatedStreamIsWaitedForOnlyWhereItCanStillAppear(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestAStreamThatCannotBeReadIsNotPlanned(t *testing.T) {
+	streams, next := lagging(lagArgs{
+		hidden:   neverVisible,
+		hiddenAs: errBroken,
+	})
+
+	got, _, err := planStream(t.Context(), streams, next.want)
+
+	if !errors.Is(err, errBroken) || got.create {
+		t.Errorf("planStream = create %t, %v, want no plan and %v", got.create, err, errBroken)
 	}
 }
 
@@ -203,6 +251,7 @@ func lagging(args lagArgs) (*laggingStreams, plan) {
 		hidden:   args.hidden,
 		hiddenAs: cmp.Or[error](args.hiddenAs, jetstream.ErrStreamNotFound),
 		ownName:  args.ownName,
+		refusal:  cmp.Or[error](args.refusal, jetstream.ErrStreamNameAlreadyInUse),
 		hangs:    args.hangs,
 		slowBy:   args.slowBy,
 		config:   *want,
