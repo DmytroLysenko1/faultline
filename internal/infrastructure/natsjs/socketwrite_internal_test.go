@@ -173,7 +173,7 @@ func TestEightWritesIntoAFullSocketEndWithOneCut(t *testing.T) {
 			args: servePlain,
 		},
 		{
-			name:  "plain, the server took a part of the first write",
+			name:  "plain when the server took a part of the first write",
 			args:  servePlain,
 			taken: takenBytes,
 		},
@@ -183,7 +183,7 @@ func TestEightWritesIntoAFullSocketEndWithOneCut(t *testing.T) {
 			ca:   authority.CAFile,
 		},
 		{
-			name:  "over TLS, the server took a part of the first write",
+			name:  "over TLS when the server took a part of the first write",
 			args:  serveTLS,
 			ca:    authority.CAFile,
 			taken: takenBytes,
