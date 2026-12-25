@@ -11,6 +11,8 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
 
+const topologyApplyProbeSpans = 148_470
+
 func TestTheAllRoleKeepsFourConnectionsPerPort(t *testing.T) {
 	if otlp.DefaultAllMaxConnections != 4 {
 		t.Errorf("DefaultAllMaxConnections = %d, want 4", otlp.DefaultAllMaxConnections)
@@ -41,8 +43,6 @@ func TestTheTokenTimersKeepTheirOrder(t *testing.T) {
 	assertAscending(t, keepalive.MaxConnectionIdle, keepalive.MaxConnectionAge)
 	assertAscending(t, otlp.ConnectionTimeout, otlp.StopGrace)
 }
-
-const topologyApplyProbeSpans = 148_470
 
 func TestNoAcceptedRequestCarriesMoreThanMaxSpansPerRequest(t *testing.T) {
 	weigher := decodelimit.NewWeigher(decodelimit.Limits{

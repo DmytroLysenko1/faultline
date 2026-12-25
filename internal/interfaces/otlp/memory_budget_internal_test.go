@@ -64,8 +64,8 @@ func TestAHeaderValueCostsNoMoreThanItsShareOfTheBudget(t *testing.T) {
 	})
 	perValue := (int64(grown) - growthFactor*int64(len(text))) / maxHeaderValues
 	t.Logf("%d bytes a value over its text", perValue)
-	if perValue > httpHeaderValueBytes {
-		t.Errorf("a header value costs %d bytes over its text, the budget has %d", perValue, httpHeaderValueBytes)
+	if perValue <= 0 || perValue > httpHeaderValueBytes {
+		t.Errorf("a header value costs %d bytes over its text, want a cost the budget of %d covers", perValue, httpHeaderValueBytes)
 	}
 }
 
