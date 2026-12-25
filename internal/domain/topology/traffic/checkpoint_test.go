@@ -182,6 +182,29 @@ func TestTrafficRefusesAnEngineThatStandsAheadOfTheWatermark(t *testing.T) {
 	}
 }
 
+func TestTrafficRefusesAWindowOfASubjectTheBookDoesNotName(t *testing.T) {
+	tests := map[string]func(built *traffic.Traffic){
+		"node": func(built *traffic.Traffic) {
+			built.ForgetNode(0)
+		},
+		"edge": func(built *traffic.Traffic) {
+			built.ForgetEdge(0)
+		},
+	}
+	for name, forget := range tests {
+		t.Run(name, func(t *testing.T) {
+			original, _ := playFor(t, 7, testLimits(), batchesEach)
+			forget(original.traffic)
+
+			_, err := restoreTraffic(t, testLimits(), generatedSubjects(), trafficCheckpoint(t, original.traffic))
+
+			if !errors.Is(err, checkpoint.ErrCorrupt) {
+				t.Errorf("err = %v, want ErrCorrupt", err)
+			}
+		})
+	}
+}
+
 func TestTrafficRefusesAPublishedWindowPastTheHorizon(t *testing.T) {
 	windows := testLimits().Windows
 	pick := map[string]func(view traffic.View) *red.WindowStats{

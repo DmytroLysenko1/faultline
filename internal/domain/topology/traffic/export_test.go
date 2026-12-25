@@ -3,6 +3,7 @@ package traffic
 import (
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/pkg/stream"
 )
 
@@ -23,4 +24,12 @@ func (t *Traffic) MoveOneEngine(name string, by time.Duration) {
 	}
 	engines[name].Begin(ahead, ahead.Time)
 	engines[name].End()
+}
+
+func (t *Traffic) ForgetNode(node int) {
+	t.book.nodes[node] = resource.ServiceRef{}
+}
+
+func (t *Traffic) ForgetEdge(edge int) {
+	t.book.edges[edge] = edgeEnds{}
 }

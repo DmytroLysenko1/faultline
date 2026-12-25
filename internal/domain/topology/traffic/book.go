@@ -46,6 +46,16 @@ func (b *subjectBook) noteEdge(edge handle.Edge, ends edgeEnds) {
 	b.edges[edge] = ends
 }
 
+func (b *subjectBook) names(key subjectKey) bool {
+	switch key.Kind {
+	case SubjectNode:
+		return b.nodes[key.Subject] != resource.ServiceRef{}
+	case SubjectEdge:
+		return b.edges[key.Subject] != edgeEnds{}
+	}
+	return false
+}
+
 func (b *subjectBook) owner(key operationKey) handle.Node {
 	if key.Kind == SubjectNode {
 		return handle.Node(key.Subject)

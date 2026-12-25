@@ -29,8 +29,8 @@ func (k subjectKeys) ReadKey(r *checkpoint.Reader) subjectKey {
 		Subject: r.Int32(subjectLimit(known)),
 		Kind:    kind,
 	}
-	if kind != SubjectNode && kind != SubjectEdge {
-		r.Fail("unknown subject kind")
+	if r.Err() == nil && !k.book.names(key) {
+		r.Fail("a window belongs to a subject the book does not name")
 	}
 	return key
 }
