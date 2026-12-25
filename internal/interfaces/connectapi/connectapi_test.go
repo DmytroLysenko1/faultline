@@ -879,7 +879,7 @@ func TestReflectionStreamsReleaseTheirSlotsAfterTheReadTimeout(t *testing.T) {
 				}
 				answers := make([]int, len(streams))
 				waittest.EventuallyEvery(t, "the last question", slowClientPatience, askEvery, func() bool {
-					return !askEach(streams, answers) || !tt.args
+					return !askEach(t, streams, answers) || !tt.args
 				})
 				if diff := cmp.Diff(slices.Repeat([]int{tt.want}, len(streams)), answers); diff != "" {
 					t.Errorf("answers per stream, one question every %v (-want +got):\n%s", askEvery, diff)
@@ -895,13 +895,16 @@ func TestReflectionStreamsReleaseTheirSlotsAfterTheReadTimeout(t *testing.T) {
 	}
 }
 
-func askEach(streams []*grpcreflect.ClientStream, answers []int) bool {
+func askEach(t *testing.T, streams []*grpcreflect.ClientStream, answers []int) bool {
+	t.Helper()
 	answered := false
 	for index, stream := range streams {
-		if _, err := stream.ListServices(); err == nil {
-			answers[index]++
-			answered = true
+		if _, err := stream.ListServices(); err != nil {
+			t.Logf("reflection stream %d after %d answers: %v", index, answers[index], err)
+			continue
 		}
+		answers[index]++
+		answered = true
 	}
 	return answered
 }
