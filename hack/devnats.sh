@@ -76,7 +76,7 @@ max_payload: 8MB
 jetstream {
   store_dir: "${store}"
   max_memory_store: 64MB
-  max_file_store: 5GB
+  max_file_store: 6GB
 }
 
 include accounts/nats-accounts.conf
