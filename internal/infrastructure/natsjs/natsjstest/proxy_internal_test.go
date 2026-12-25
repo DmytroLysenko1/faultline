@@ -29,7 +29,6 @@ const (
 	streamAnswer   = `{"stream":"ABC"}`
 	alteredAnswer  = `{"stream":"ABB"}`
 	replacedAnswer = `{"error":{"code":503,"err_code":10077,"description":"maximum bytes exceeded"}}`
-	requestWait    = 300 * time.Millisecond
 	oneNode        = 1
 	heldBody       = "held"
 	nextBody       = "next"
@@ -173,7 +172,7 @@ func TestEachVerdictDoesWhatItSays(t *testing.T) {
 			})
 			client := connect(t, proxy.URL())
 
-			answer, err := client.Request(serviceSubject, nil, requestWait)
+			answer, err := client.Request(serviceSubject, nil, askWithin)
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Request = %v, want %v", err, tt.wantErr)
@@ -213,13 +212,13 @@ func TestAHeldFrameGoesOnlyOnReleaseAndItsAnswerIsSeen(t *testing.T) {
 	}
 
 	publish(t, client, inbox, heldBody)
-	if _, err := client.Request(serviceSubject, []byte(nextBody), requestWait); err != nil {
+	if _, err := client.Request(serviceSubject, []byte(nextBody), askWithin); err != nil {
 		t.Fatalf("the request after the held one: %v", err)
 	}
 	held.Release()
 	<-held.Answered()
 
-	if _, err := replies.NextMsg(requestWait); err != nil {
+	if _, err := replies.NextMsg(askWithin); err != nil {
 		t.Fatalf("the answer to the held request: %v", err)
 	}
 	got := heldOutcome{Order: order.seen(), Answer: string(held.Answer())}

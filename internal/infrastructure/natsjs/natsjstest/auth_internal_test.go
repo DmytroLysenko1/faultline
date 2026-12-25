@@ -17,7 +17,7 @@ const (
 	forbiddenWrite = "forbidden.write"
 	forbiddenAll   = "forbidden.>"
 	allowedWrite   = "allowed.write"
-	authWait       = requestWait
+	authWait       = askWithin
 )
 
 func knownRights(clientName string) (Rights, bool) {
