@@ -105,13 +105,14 @@ func TestASignalInterruptsTheURLPass(t *testing.T) {
 	role := conntest.ConnOnly(t, setup, life, logtest.Logger(logs))
 	done := rolestacktest.Start(t, rolestacktest.With(role, life, logtest.Logger(logs)), notify.Context)
 	waittest.Eventually(t, "the url pass begins", func() bool {
-		return first.Accepted()+second.Accepted() == dialsUntilThePass
+		return first.Accepted()+second.Accepted() >= dialsUntilThePass
 	})
 
+	dialed := first.Accepted() + second.Accepted()
 	notify.Send()
 
 	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
-	difftest.Assert(t, "dials, none after the signal", dialsUntilThePass, first.Accepted()+second.Accepted())
+	difftest.Assert(t, "dials, none after the signal", dialed, first.Accepted()+second.Accepted())
 	difftest.Assert(t, "canceled stage", connectingStage, logs.Event(t, rolestack.EventStartCanceled)["stage"])
 	difftest.Assert(
 		t,

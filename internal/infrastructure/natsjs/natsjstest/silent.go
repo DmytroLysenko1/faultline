@@ -25,9 +25,9 @@ const (
 const (
 	noReconnectBuffer = -1
 	reconnectForever  = -1
-
-	collectionsToEmptyAPool = 2
 )
+
+const collectionsToEmptyAPool = 2
 
 var errSilentServerGone = errors.New("the silent server is gone")
 
