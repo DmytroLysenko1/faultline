@@ -20,9 +20,7 @@ func BenchmarkHeapPerTombstone(b *testing.B) {
 				b.Fatalf("tombstone.New: %v", err)
 			}
 			for i := range uint64(benchTombstones) {
-				stones.Add(ids.NewCallKey(telemetrytest.NumberedTrace(i), ids.SpanID{
-					1,
-				}), tombstone.BothSides, time.Minute)
+				stones.Add(ids.NewCallKey(telemetrytest.NumberedTrace(i), ids.SpanID{1}), tombstone.BothSides, time.Minute)
 			}
 			return &stones
 		})
