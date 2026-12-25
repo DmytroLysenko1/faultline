@@ -258,13 +258,20 @@ func RestoreWatermark(cfg Config, r *checkpoint.Reader) (*Watermark, error) {
 	} {
 		*mark = readMark(r, &nanos)
 	}
+	w.check(r, cfg.Size, &nanos)
+	return w, nil
+}
+
+func (w *Watermark) check(r *checkpoint.Reader, size time.Duration, nanos *nanoRange) {
+	if !w.candidateFits() {
+		r.Fail("the watermark is not one delay behind the latest candidate")
+	}
 	if !w.coverageFits() {
 		r.Fail("the coverage starts after the watermark")
 	}
-	if !w.firstWindowFits(cfg.Size, &nanos) {
-		r.Fail("the first covered window starts out of range")
+	if !w.firstWindowFits(size, nanos) {
+		r.Fail("the coverage leaves no room for its first window")
 	}
-	return w, nil
 }
 
 func readMark(r *checkpoint.Reader, nanos *nanoRange) Mark {
@@ -276,6 +283,13 @@ func readMark(r *checkpoint.Reader, nanos *nanoRange) Mark {
 		r.Fail("a watermark time is out of range")
 	}
 	return mark
+}
+
+func (w *Watermark) candidateFits() bool {
+	if !w.maxCandidate.Known || !w.Current.Known {
+		return w.maxCandidate.Known == w.Current.Known
+	}
+	return w.maxCandidate.Time.Add(-w.delay).Equal(w.Current.Time)
 }
 
 func (w *Watermark) firstWindowFits(size time.Duration, nanos *nanoRange) bool {

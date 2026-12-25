@@ -134,6 +134,18 @@ func TestASmallerCapacityRefusesTheCheckpoint(t *testing.T) {
 	}
 }
 
+func restoreWatermark(t *testing.T, change func(watermark *stream.Watermark)) error {
+	t.Helper()
+	original := newRun(t, true)
+	original.apply(randomBatch(rand.New(rand.NewPCG(1, 1)), epoch))
+	change(original.watermark)
+	_, err := restoreRun(t, checkpointOf(t, original), stream.Options{
+		Capacity: capacity,
+		Early:    true,
+	})
+	return err
+}
+
 func TestAWatermarkCheckpointRefusesCoverageItCouldNotReach(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -169,14 +181,7 @@ func TestAWatermarkCheckpointRefusesCoverageItCouldNotReach(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			original := newRun(t, true)
-			original.apply(randomBatch(rand.New(rand.NewPCG(1, 1)), epoch))
-			tt.change(original.watermark)
-
-			_, err := restoreRun(t, checkpointOf(t, original), stream.Options{
-				Capacity: capacity,
-				Early:    true,
-			})
+			err := restoreWatermark(t, tt.change)
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Errorf("err = %v, want %v", err, tt.wantErr)
@@ -206,23 +211,21 @@ func TestAWatermarkCheckpointHoldsOnlyTimesOfAnInt64OfNanoseconds(t *testing.T) 
 			wantErr: checkpoint.ErrCorrupt,
 		},
 		{
-			name: "the watermark alone 1 ns after the latest time",
+			name: "received 1 ns before the earliest time",
 			change: func(watermark *stream.Watermark) {
-				watermark.Current.Time = latest.Add(1)
+				watermark.MaxReceivedAt.Time = time.Unix(0, math.MinInt64).Add(-1)
 			},
 			wantErr: checkpoint.ErrCorrupt,
 		},
 		{
 			name: "the candidate alone 1 ns after the latest time",
 			change: func(watermark *stream.Watermark) {
-				healthy := *watermark
+				received := watermark.MaxReceivedAt
 				watermark.Advance(latest.Add(1), stream.Mark{
 					Time:  latest.Add(1),
 					Known: true,
 				})
-				watermark.Current = healthy.Current
-				watermark.MaxReceivedAt = healthy.MaxReceivedAt
-				watermark.CoverageStart = healthy.CoverageStart
+				watermark.MaxReceivedAt = received
 			},
 			wantErr: checkpoint.ErrCorrupt,
 		},
@@ -239,28 +242,35 @@ func TestAWatermarkCheckpointHoldsOnlyTimesOfAnInt64OfNanoseconds(t *testing.T) 
 			},
 			wantErr: checkpoint.ErrCorrupt,
 		},
-		{
-			name: "the watermark and its coverage in year 9999",
-			change: func(watermark *stream.Watermark) {
-				watermark.Current.Time = time.Date(9999, time.January, 1, 0, 0, 0, 0, time.UTC)
-				watermark.CoverageStart.Time = watermark.Current.Time.Add(-config.AllowedLateness)
-			},
-			wantErr: checkpoint.ErrCorrupt,
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			original := newRun(t, true)
-			original.apply(randomBatch(rand.New(rand.NewPCG(1, 1)), epoch))
-			tt.change(original.watermark)
-
-			_, err := restoreRun(t, checkpointOf(t, original), stream.Options{
-				Capacity: capacity,
-				Early:    true,
-			})
+			err := restoreWatermark(t, tt.change)
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Errorf("err = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestAWatermarkCheckpointRefusesAWatermarkOffItsLatestCandidate(t *testing.T) {
+	tests := map[string]func(watermark *stream.Watermark){
+		"1 ns ahead": func(watermark *stream.Watermark) {
+			watermark.Current.Time = watermark.Current.Time.Add(1)
+		},
+		"1 ns behind": func(watermark *stream.Watermark) {
+			watermark.Current.Time = watermark.Current.Time.Add(-1)
+			watermark.CoverageStart.Time = watermark.CoverageStart.Time.Add(-1)
+		},
+		"a candidate without a watermark": func(watermark *stream.Watermark) {
+			watermark.Current, watermark.CoverageStart = stream.Mark{}, stream.Mark{}
+		},
+	}
+	for name, change := range tests {
+		t.Run(name, func(t *testing.T) {
+			if err := restoreWatermark(t, change); !errors.Is(err, checkpoint.ErrCorrupt) {
+				t.Errorf("err = %v, want ErrCorrupt", err)
 			}
 		})
 	}
