@@ -369,7 +369,7 @@ func TestOneTokenCannotHoldAllConnections(t *testing.T) {
 			server := startLimited(t, limitedSetup{
 				maxConnections: tt.args,
 				acceptor:       returning(ingest.AcceptResult{}, nil),
-				clock:          clock.System{},
+				clock:          clocktest.NewManual(time.Time{}),
 			})
 			for index := range tt.args {
 				if err := exportWithinOn(t.Context(), clientOf(t, server.address, tokenOfA), connectDeadline); err != nil {

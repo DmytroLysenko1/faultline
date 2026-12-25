@@ -335,7 +335,7 @@ func TestASecondConnectionIsRefusedWhileTheOnlyOneIsFresh(t *testing.T) {
 	defer cancel()
 	_, err := ptraceotlp.NewGRPCClient(tcpClient(t, address)).Export(ctx, requestOf(1))
 	if status.Code(err) != codes.Unavailable {
-		t.Errorf("second connection answered %v next to the only fresh one, want it closed at once", err)
+		t.Errorf("second connection answered %v next to the only fresh one, want it refused as unavailable", err)
 	}
 	close(release)
 	busy.Wait()
