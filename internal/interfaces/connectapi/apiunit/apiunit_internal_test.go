@@ -21,15 +21,19 @@ import (
 )
 
 type serverBounds struct {
-	Read  time.Duration
-	Write time.Duration
-	Stall time.Duration
+	ReadHeader time.Duration
+	Read       time.Duration
+	Write      time.Duration
+	Idle       time.Duration
+	Stall      time.Duration
 }
 
 func boundsOf(server *http.Server) serverBounds {
 	bounds := serverBounds{
-		Read:  server.ReadTimeout,
-		Write: server.WriteTimeout,
+		ReadHeader: server.ReadHeaderTimeout,
+		Read:       server.ReadTimeout,
+		Write:      server.WriteTimeout,
+		Idle:       server.IdleTimeout,
 	}
 	if server.HTTP2 != nil {
 		bounds.Stall = server.HTTP2.WriteByteTimeout
