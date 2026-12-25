@@ -11,10 +11,13 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/tenanttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 
@@ -38,7 +41,6 @@ const (
 	lostBudget     = 4 * time.Second
 	quorumWithin   = 20 * time.Second
 	pollEvery      = 100 * time.Millisecond
-	deadlineSlack  = 200 * time.Millisecond
 	metaSettles    = 11 * time.Second
 	metaLeaderless = 40 * time.Second
 )
@@ -603,9 +605,11 @@ func TestADuplicateWithoutTheKeyIsUnknown(t *testing.T) {
 	store := openStore(t, l.conn)
 	duplicate := []byte(`{"stream":"` + StreamName + `","seq":1,"duplicate":true}`)
 	noMessage := []byte(`{"error":{"code":404,"err_code":10037,"description":"no message found"}}`)
+	var published atomic.Int32
 	l.proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
 		switch {
 		case strings.HasPrefix(f.Subject, subjectPrefix):
+			published.Add(1)
 			return natsjstest.Answer(duplicate)
 		case strings.HasPrefix(f.Subject, natsjstest.StreamMsgGetAPIPrefix):
 			return natsjstest.Answer(noMessage)
@@ -613,27 +617,36 @@ func TestADuplicateWithoutTheKeyIsUnknown(t *testing.T) {
 			return natsjstest.Forward()
 		}
 	})
-	started := time.Now()
 	err := store.Register(settleContext(t, settleBudget), new(testGrant(t, 13)))
-	if !errors.Is(err, tokenadmin.ErrOutcomeUnknown) || time.Since(started) > writeAttempt+settleRead {
-		t.Errorf("Register = %v after %s; want unknown at once, without retrying a duplicate", err, time.Since(started))
+	if sent := published.Load(); !errors.Is(err, tokenadmin.ErrOutcomeUnknown) || sent != 1 {
+		t.Errorf("Register = %v after %d publishes; want unknown without retrying a duplicate", err, sent)
 	}
 }
 
 func TestRegisterWithLostRepliesEndsUnknownWithinTheBudget(t *testing.T) {
-	l := startLossy(t)
-	store := openStore(t, l.conn)
-	l.proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
-		if strings.HasPrefix(f.Subject, subjectPrefix) || strings.HasPrefix(f.Subject, natsjstest.StreamMsgGetAPIPrefix) {
-			return natsjstest.LoseReply()
+	synctest.Test(t, func(t *testing.T) {
+		client := natsjstest.ConnectSilent(t).NATS
+		store := storeOn(t, client)
+		started := time.Now()
+
+		err := store.Register(settleContext(t, lostBudget), new(testGrant(t, 14)))
+
+		took := time.Since(started)
+		if !errors.Is(err, tokenadmin.ErrOutcomeUnknown) {
+			t.Errorf("Register = %v, want ErrOutcomeUnknown", err)
 		}
-		return natsjstest.Forward()
+		difftest.Assert(t, "time for one publish and one read without an answer", 3*time.Second, took)
+		difftest.Assert(t, "messages sent: one publish and one read", uint64(2), client.Stats().OutMsgs)
 	})
-	started := time.Now()
-	err := store.Register(settleContext(t, lostBudget), new(testGrant(t, 14)))
-	if !errors.Is(err, tokenadmin.ErrOutcomeUnknown) || time.Since(started) > lostBudget+deadlineSlack {
-		t.Errorf("Register = %v after %s; want ErrOutcomeUnknown within %s", err, time.Since(started), lostBudget)
+}
+
+func storeOn(t *testing.T, client *nats.Conn) *Store {
+	t.Helper()
+	store, err := newStore(client, wallclock.System{})
+	if err != nil {
+		t.Fatalf("newStore: %v", err)
 	}
+	return store
 }
 
 func TestRevokeSettlesALostReply(t *testing.T) {
@@ -679,29 +692,46 @@ func TestLostKVQuorumMakesReadsFail(t *testing.T) {
 }
 
 func TestWritesDuringAReconnectEndUnavailable(t *testing.T) {
-	b := startBed(t, singleNode)
-	mustCreate(t, b.conn, singleNode)
-	store := b.store(t)
-	b.cluster.Stop(0)
-	awaitReconnecting(t, b.conn.Control.NATS)
 	grant := testGrant(t, 16)
-	calls := []func(ctx context.Context) error{
-		func(ctx context.Context) error { return store.Register(ctx, &grant) },
-		func(ctx context.Context) error {
-			_, err := store.Revoke(ctx, grant.ID)
-			return err
+	tests := []struct {
+		name string
+		args func(ctx context.Context, store *Store) error
+	}{
+		{
+			name: "register",
+			args: func(ctx context.Context, store *Store) error {
+				return store.Register(ctx, &grant)
+			},
+		},
+		{
+			name: "revoke",
+			args: func(ctx context.Context, store *Store) error {
+				_, err := store.Revoke(ctx, grant.ID)
+				return err
+			},
 		},
 	}
-	for _, call := range calls {
-		started := time.Now()
-		err := call(settleContext(t, lostBudget))
-		took := time.Since(started)
-		if !errors.Is(err, tokenadmin.ErrStoreUnavailable) || errors.Is(err, tokenadmin.ErrOutcomeUnknown) {
-			t.Errorf("err = %v; nothing was sent, so the store is unavailable, not unknown", err)
-		}
-		if took < lostBudget-writeAttempt-deliveryPause || took > lostBudget {
-			t.Errorf("took %s; want retries until less than %s of the %s budget is left", took, writeAttempt, lostBudget)
-		}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				silent := natsjstest.ConnectSilent(t)
+				store := storeOn(t, silent.NATS)
+				silent.Leave(t)
+				synctest.Wait()
+				if !silent.NATS.IsReconnecting() {
+					t.Fatalf("the client is %s after its server left, want it reconnecting", silent.NATS.Status())
+				}
+				started := time.Now()
+
+				err := tt.args(settleContext(t, lostBudget), store)
+
+				took := time.Since(started)
+				if !errors.Is(err, tokenadmin.ErrStoreUnavailable) || errors.Is(err, tokenadmin.ErrOutcomeUnknown) {
+					t.Errorf("err = %v; nothing was sent, so the store is unavailable, not unknown", err)
+				}
+				difftest.Assert(t, "retries until no room for a write is left", 2*time.Second, took)
+			})
+		})
 	}
 }
 
@@ -862,24 +892,18 @@ func TestAClosedConnectionIsUnavailable(t *testing.T) {
 }
 
 func TestListWithoutACallerDeadlineEnds(t *testing.T) {
-	l := startLossy(t)
-	store := openStore(t, l.conn)
-	l.proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
-		if strings.HasPrefix(f.Subject, natsjstest.StreamInfoAPIPrefix) {
-			return natsjstest.LoseReply()
-		}
-		return natsjstest.Forward()
-	})
-	started := time.Now()
-	_, err := store.List(t.Context())
-	if !errors.Is(err, tokenadmin.ErrStoreUnavailable) || time.Since(started) > settleTime+deadlineSlack {
-		t.Errorf("List = %v after %s; want unavailable within %s", err, time.Since(started), settleTime)
-	}
-}
+	synctest.Test(t, func(t *testing.T) {
+		store := storeOn(t, natsjstest.ConnectSilent(t).NATS)
+		started := time.Now()
 
-func awaitReconnecting(t *testing.T, nc *nats.Conn) {
-	t.Helper()
-	waittest.EventuallyWithin(t, "the client noticing the stopped server", quorumWithin, nc.IsReconnecting)
+		_, err := store.List(t.Context())
+
+		took := time.Since(started)
+		if !errors.Is(err, tokenadmin.ErrStoreUnavailable) {
+			t.Errorf("List = %v, want ErrStoreUnavailable", err)
+		}
+		difftest.Assert(t, "time spent on a silent server", 7*time.Second, took)
+	})
 }
 
 func TestOnlyABucketPublishIsAGrant(t *testing.T) {
@@ -1150,16 +1174,7 @@ func TestARevokeAnsweredByANonLeaderIsUnknownNotUnavailable(t *testing.T) {
 	}
 	js := natsjstest.JetStream(t, cluster.Servers[keptNode].ClientURL())
 	awaitMetaLeaderless(t, js.Conn())
-	nonLeader := &Store{
-		reader: bucketReader{
-			nc:     js.Conn(),
-			api:    natsjs.LocalAPIPrefix,
-			stream: StreamName,
-		},
-		js:    js,
-		clock: wallclock.System{},
-	}
-	_, revokeErr := nonLeader.Revoke(settleContext(t, settleBudget), grant.ID)
+	_, revokeErr := storeOn(t, js.Conn()).Revoke(settleContext(t, settleBudget), grant.ID)
 	if errors.Is(revokeErr, tokenadmin.ErrStoreUnavailable) {
 		t.Errorf("Revoke = %v; a non-leader answer may follow an applied purge, so it is never unavailable", revokeErr)
 	}

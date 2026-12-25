@@ -7,17 +7,17 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
-	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 
 	"github.com/google/go-cmp/cmp"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
@@ -30,7 +30,6 @@ const (
 	honestBodySlack    = 4 << 10
 	honestPadKey       = "pad"
 	honestPadLetter    = "p"
-	honestRoundTrips   = 4
 	honestCallTimeout  = 30 * time.Second
 	delayedWriteQueue  = 1 << 12
 	honestWarmUpCalls  = 1
@@ -134,7 +133,7 @@ func honestBody(t *testing.T) []byte {
 
 func startDelayed(t *testing.T, acceptor otlptest.AcceptorFunc, delay time.Duration) *grpc.ClientConn {
 	t.Helper()
-	inner := porttest.Listen(t)
+	inner := otlptest.ListenInMemory(bufferBytes)
 	var pumps sync.WaitGroup
 	t.Cleanup(pumps.Wait)
 	listener := delayedListener{
@@ -144,33 +143,17 @@ func startDelayed(t *testing.T, acceptor otlptest.AcceptorFunc, delay time.Durat
 	}
 	settings := options(&logtest.Buffer{}, clocktest.NewManual(time.Time{}))
 	serveTapped(t, listener, acceptor, otlp.NewTap(otlptest.Admitting(), settings), settings)
-	conn, err := grpc.NewClient("passthrough:///"+inner.Addr().String(),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		otlptest.WithTestToken(),
-	)
-	if err != nil {
-		t.Fatalf("NewClient: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := conn.Close(); err != nil {
-			t.Errorf("close client: %v", err)
-		}
-	})
-	return conn
+	return dialWith(t, func(ctx context.Context, _ string) (net.Conn, error) {
+		return inner.DialContext(ctx)
+	}, otlptest.WithTestToken())
 }
 
 func TestAnHonestBodyOverARoundTripIsNotCut(t *testing.T) {
 	wire := honestBody(t)
-	baseline := honestExportsTook(t, wire, 0)
-	delayed := honestExportsTook(t, wire, serverWriteDelay)
-	roundTrips := float64(delayed-baseline) / float64(serverWriteDelay)
-	if roundTrips > honestRoundTrips {
-		t.Errorf("%d honest %d B exports on one connection: %s with server writes %s late, %s without, "+
-			"%.1f round trips, want at most %d",
-			honestExports, len(wire), delayed, serverWriteDelay, baseline, roundTrips, honestRoundTrips)
-	}
-	t.Logf("%d × %d B exports: %s with server writes %s late, %s without, %.1f round trips",
-		honestExports, len(wire), delayed, serverWriteDelay, baseline, roundTrips)
+	synctest.Test(t, func(t *testing.T) {
+		took := honestExportsTook(t, wire, serverWriteDelay)
+		difftest.Assert(t, "one round trip for the bodies and one for the answers", time.Second, took)
+	})
 }
 
 func honestExportsTook(t *testing.T, wire []byte, delay time.Duration) time.Duration {

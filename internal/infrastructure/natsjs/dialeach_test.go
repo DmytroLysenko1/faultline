@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -14,6 +15,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/tlstest"
 )
@@ -157,23 +159,64 @@ func TestDialEachUsesTheSameCredentials(t *testing.T) {
 }
 
 func TestDialEachStopsOnCancel(t *testing.T) {
-	options := optionsFor(t, []string{
-		natsjstest.SilentEndpoint(t).URL,
-		natsjstest.SilentEndpoint(t).URL,
-		natsjstest.SilentEndpoint(t).URL,
-	})
+	silent, urls := silentEndpoints(t)
+	settings := natsunittest.Settings(t, patientOptionsFor(t, urls))
 	ctx, cancel := context.WithCancel(t.Context())
 	stop := time.AfterFunc(dialDeadline, cancel)
 	defer stop.Stop()
 	started := time.Now()
 
-	report, err := natsjs.DialEach(ctx, natsunittest.Settings(t, options))
+	report, err := natsjs.DialEach(ctx, settings)
 
 	if !errors.Is(err, ctx.Err()) || report.Failures != nil {
 		t.Fatalf("DialEach = %+v, %v; want the cancel and no failures", report, err)
 	}
-	if took := time.Since(started); took > connectTimeout {
-		t.Errorf("DialEach returned %s after a cancel at %s", took, dialDeadline)
+	if took := time.Since(started); took >= natsjstest.SettleWithin {
+		t.Errorf("DialEach took %s, want the cancel to end it before one connect timeout of %s", took, natsjstest.SettleWithin)
+	}
+	difftest.Assert(t, "dials of the urls after the cancelled one", []int64{0, 0}, acceptedBy(silent[1:]))
+}
+
+func TestACancelledDialEndsWithoutAWait(t *testing.T) {
+	settings := natsunittest.Settings(t, patientOptionsFor(t, []string{
+		natsjstest.RefusedURL,
+		natsjstest.RefusedOtherURL,
+	}))
+	tests := []struct {
+		name string
+		args func(ctx context.Context) error
+	}{
+		{
+			name: "the dial of the three roles",
+			args: func(ctx context.Context) error {
+				_, err := natsjs.Dial(ctx, settings)
+				return err
+			},
+		},
+		{
+			name: "the url pass",
+			args: func(ctx context.Context) error {
+				_, err := natsjs.DialEach(ctx, settings)
+				return err
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+				started := time.Now()
+
+				err := tt.args(ctx)
+
+				took := time.Since(started)
+				if !errors.Is(err, context.Canceled) {
+					t.Errorf("err = %v, want the cancel", err)
+				}
+				difftest.Assert(t, "time spent after the cancel", time.Duration(0), took)
+			})
+		})
 	}
 }
 

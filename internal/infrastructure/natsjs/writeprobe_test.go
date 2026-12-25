@@ -11,6 +11,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
@@ -119,11 +120,13 @@ func (p *prober) subscribed(t *testing.T, subscription *nats.Subscription, err e
 
 func (p *prober) probe(t *testing.T, budget time.Duration, subjects ...string) (natsjs.WriteProbe, error) {
 	t.Helper()
-	targets := make([]natsjs.ProbeTarget, 0, len(subjects))
-	for _, subject := range subjects {
-		targets = append(targets, natsjs.PublishGuard(subject, nil, nil))
-	}
-	return p.probeTargets(t, budget, targets)
+	return p.probeTargets(t, budget, publishGuards(subjects))
+}
+
+func publishGuards(subjects []string) []natsjs.ProbeTarget {
+	return lo.Map(subjects, func(subject string, _ int) natsjs.ProbeTarget {
+		return natsjs.PublishGuard(subject, nil, nil)
+	})
 }
 
 func (p *prober) probeTargets(t *testing.T, budget time.Duration, targets []natsjs.ProbeTarget) (natsjs.WriteProbe, error) {
@@ -154,7 +157,7 @@ func TestEachTargetEndsInOneOutcome(t *testing.T) {
 	p.answer(t, guardAnswered)
 	p.silence(t)
 
-	probe, err := p.probe(t, silentBudget, guardDenied, guardAnswered, guardNobody, guardSilent)
+	probe, err := p.probe(t, natsjs.ProbeBudget, guardDenied, guardAnswered, guardNobody, guardSilent)
 
 	want := natsjs.WriteProbe{
 		Open: []string{
@@ -177,7 +180,7 @@ func TestADeniedAndSilentRunIsUnresolvedNotOpen(t *testing.T) {
 	p := startProber(t, singleNode, guardDenied)
 	p.silence(t)
 
-	probe, err := p.probe(t, silentBudget, guardDenied, guardSilent)
+	probe, err := p.probe(t, natsjs.ProbeBudget, guardDenied, guardSilent)
 
 	want := natsjs.WriteProbe{
 		Unresolved: []string{
@@ -211,12 +214,13 @@ func TestAFullyDeniedRunEndsBeforeItsBudget(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			p := startProber(t, singleNode, guardDenied, guardNobody)
-			started := time.Now()
+			budget, cancel := context.WithTimeout(t.Context(), natsjstest.SettleWithin)
+			defer cancel()
 
-			probe, err := p.probe(t, natsjs.ProbeBudget, tt.subjects...)
+			probe, err := natsjs.ProbeWriteDenied(budget, p.link, publishGuards(tt.subjects))
 
-			if elapsed := time.Since(started); elapsed >= natsjs.ProbeBudget/2 {
-				t.Errorf("the run took %v, want it to end well before the %v budget", elapsed, natsjs.ProbeBudget)
+			if budget.Err() != nil {
+				t.Errorf("the run lasted its whole budget of %s, want it to end with the last denial", natsjstest.SettleWithin)
 			}
 			if err != nil {
 				t.Errorf("ProbeWriteDenied = %v, want every target denied", err)
@@ -231,13 +235,19 @@ func TestAFullyDeniedRunEndsBeforeItsBudget(t *testing.T) {
 func TestAnUnreadableScopeIsAnUnresolvedRun(t *testing.T) {
 	tests := []struct {
 		name     string
+		budget   time.Duration
+		denied   []string
 		canceled bool
 		userInfo []byte
+		maxSent  uint64
 		want     gauges
 		wantErr  error
 	}{
 		{
-			name: "the budget ran out",
+			name:    "the budget ran out",
+			budget:  silentBudget,
+			denied:  []string{natsjs.UserInfoSubject},
+			maxSent: 1,
 			want: gauges{
 				WriteProbes:          1,
 				WriteProbeUnresolved: 1,
@@ -247,7 +257,9 @@ func TestAnUnreadableScopeIsAnUnresolvedRun(t *testing.T) {
 		},
 		{
 			name:     "user info names no account",
+			budget:   natsjstest.SettleWithin,
 			userInfo: []byte(`{}`),
+			maxSent:  1,
 			want: gauges{
 				WriteProbes:          1,
 				WriteProbeUnresolved: 1,
@@ -257,6 +269,7 @@ func TestAnUnreadableScopeIsAnUnresolvedRun(t *testing.T) {
 		},
 		{
 			name:     "the start was canceled",
+			budget:   natsjstest.SettleWithin,
 			canceled: true,
 			want:     gauges{},
 			wantErr:  context.Canceled,
@@ -264,18 +277,26 @@ func TestAnUnreadableScopeIsAnUnresolvedRun(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p := startProber(t, threeNodes, natsjs.UserInfoSubject)
+			p := startProber(t, threeNodes, tt.denied...)
 			link := p.linkAnswering(t, tt.userInfo)
-			budget, stop := context.WithTimeout(t.Context(), silentBudget)
+			budget, stop := context.WithTimeout(t.Context(), tt.budget)
 			defer stop()
 			if tt.canceled {
 				stop()
 			}
 
+			sentBefore := link.NATS.Stats().OutMsgs
+
 			_, err := natsjs.ProbeLink(budget, link, deniedGuard)
 
+			if sent := link.NATS.Stats().OutMsgs - sentBefore; sent > tt.maxSent {
+				t.Errorf("%d messages sent, want at most %d: no probe follows an unreadable scope", sent, tt.maxSent)
+			}
 			if !errors.Is(err, tt.wantErr) || errors.Is(err, natsjs.ErrWriteNotDenied) {
 				t.Errorf("ProbeLink = %v, want %v and no open write", err, tt.wantErr)
+			}
+			if late := errors.Is(err, context.DeadlineExceeded); late != errors.Is(tt.wantErr, context.DeadlineExceeded) {
+				t.Errorf("ProbeLink = %v, ended by its budget %t, want %v", err, late, tt.wantErr)
 			}
 			assertDiff(t, "gauges", tt.want, gaugesOf(link))
 		})

@@ -20,6 +20,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
 const (
@@ -28,7 +29,6 @@ const (
 	fastStep       = 200 * time.Millisecond
 	fastElection   = 400 * time.Millisecond
 	connectTimeout = 2 * time.Second
-	expirySlack    = 500 * time.Millisecond
 	heldWindow     = 2 * time.Second
 	afterTheTTL    = fastTTL + time.Second
 	shortBucket    = 3 * time.Second
@@ -40,6 +40,7 @@ const (
 	oneReplica     = 1
 	testMaxBytes   = 1 << 30
 	testWindow     = 5 * time.Minute
+	attemptsPerTTL = 30
 	firstVersion   = 1
 	keyHistory     = 1
 	first          = "processor-a"
@@ -206,43 +207,66 @@ func TestAKilledHolderIsTakenOverOnceItsKeyExpiresAndItsLateReleaseLeavesTheNewK
 
 func TestARenewedKeyExpiresTheTTLAfterItsLastRenewal(t *testing.T) {
 	cluster := natsjstest.Start(t, singleNode)
+	js := natsjstest.JetStream(t, cluster.URLs()[0])
 	cut := dial(t, cluster)
 	held := acquire(t, cut, first)
+	writes := leasetest.WatchFirstKey(t, js)
 	_, returned := renewing(t, held)
 	time.Sleep(afterTheTTL)
-	stillHeld := holderOf(t, natsjstest.JetStream(t, cluster.URLs()[0]))
+	stillHeld := holderOf(t, js)
 
-	cutAt := time.Now()
 	cut.Control.NATS.Close()
 	taken := acquire(t, dial(t, cluster), second)
-	waited := time.Since(cutAt)
+	expired := keyAgeAtTakeover(t, writes)
 
 	if stillHeld != first {
 		t.Errorf("after the TTL the key is held by %q, want the renewing %q", stillHeld, first)
 	}
-	if waited < fastTTL-fastStep-expirySlack || waited > fastTTL+expirySlack || taken.Epoch <= held.Epoch {
-		t.Errorf("taken over %s after renewals stopped with epoch %d over %d, want about the TTL %s", waited,
-			taken.Epoch, held.Epoch, fastTTL)
+	if kept := shapeOf(t, js).MaxAge; kept != fastTTL || expired < fastTTL || taken.Epoch <= held.Epoch {
+		t.Errorf("keys kept for %s, taken over %s after the last renewal with epoch %d over %d; want both the TTL %s", kept,
+			expired, taken.Epoch, held.Epoch, fastTTL)
 	}
 	if err := <-returned; !errors.Is(err, ownership.ErrLeaseLost) {
 		t.Errorf("Run of the cut holder = %v, want ErrLeaseLost", err)
 	}
 }
 
+func keyAgeAtTakeover(t *testing.T, writes jetstream.KeyWatcher) time.Duration {
+	t.Helper()
+	var renewed, taken time.Time
+	waittest.Eventually(t, "the takeover by "+second+" on the watch", func() bool {
+		select {
+		case entry := <-writes.Updates():
+			if entry == nil {
+				return false
+			}
+			renewed, taken = taken, entry.Created()
+			return strings.HasPrefix(string(entry.Value()), second)
+		default:
+			return false
+		}
+	})
+	return taken.Sub(renewed)
+}
+
 func TestADeletedBucketLosesTheLeaseAtTheTTL(t *testing.T) {
 	cluster := natsjstest.Start(t, singleNode)
 	held := acquire(t, dial(t, cluster), first)
 	_, returned := renewing(t, held)
-	deletedAt := time.Now()
 
 	if err := natsjstest.JetStream(t, cluster.URLs()[0]).DeleteKeyValue(t.Context(), lease.Bucket); err != nil {
 		t.Fatalf("delete the lease bucket: %v", err)
 	}
+	deleted := held.Stats()
 	err := <-returned
 
-	lostAfter := time.Since(deletedAt)
-	if !errors.Is(err, ownership.ErrLeaseLost) || lostAfter > fastTTL+expirySlack || lostAfter < fastTTL-fastStep-expirySlack {
-		t.Errorf("Run = %v after %s, want ErrLeaseLost within the TTL %s", err, lostAfter, fastTTL)
+	lost := held.Stats()
+	if !errors.Is(err, ownership.ErrLeaseLost) || lost.RenewAge < fastTTL {
+		t.Errorf("Run = %v %s after the last renewal, want ErrLeaseLost at the TTL %s", err, lost.RenewAge, fastTTL)
+	}
+	if attempts := lost.RenewFailures - deleted.RenewFailures; attempts > attemptsPerTTL {
+		t.Errorf("%d renewals tried without the bucket, one every %s; want at most the %d of one TTL", attempts, fastStep,
+			attemptsPerTTL)
 	}
 	if held.Valid() {
 		t.Error("a lost lease is still valid")

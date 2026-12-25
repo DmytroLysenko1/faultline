@@ -40,7 +40,7 @@ const (
 	streamSubject     = "spans.p0"
 	repeatedAsks      = 12
 	foreignSubject    = "other.p0"
-	fastStop          = 100 * time.Millisecond
+	exitedWithin      = 100 * time.Millisecond
 	topologyDrift     = "nats.topology_drift"
 	streamsNotReady   = "nats.streams_not_ready"
 	testPublishBudget = 2 * time.Second
@@ -108,8 +108,19 @@ func publishingLayers(
 	logs *logtest.Buffer,
 ) []rolestack.Layer {
 	tb.Helper()
+	return publishingLayersWith(tb, options, journalOptions(), life, logs)
+}
+
+func publishingLayersWith(
+	tb testing.TB,
+	options *natsjs.ConnOptions,
+	journalSettings *journal.Options,
+	life *rolestack.Lifecycle,
+	logs *logtest.Buffer,
+) []rolestack.Layer {
+	tb.Helper()
 	conn, conns := connLayerOf(tb, options, rights.ProcessorName, life, logtest.Logger(logs))
-	published, _ := journalLayerOf(tb, conns, journalOptions(), life, logtest.Logger(logs))
+	published, _ := journalLayerOf(tb, conns, journalSettings, life, logtest.Logger(logs))
 	return []rolestack.Layer{conn, published}
 }
 
@@ -308,7 +319,9 @@ func TestAJournalStopOnAClosedConnectionFailsFast(t *testing.T) {
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
 	logs := &logtest.Buffer{}
 	life := rolestack.NewLifecycle(logtest.Logger(logs))
-	layers := publishingLayers(t, rightstest.ConnOptions(t, rights.IngesterName, proxy.URL()), life, logs)
+	options := journalOptions()
+	options.PublishTimeout = journal.MaxPublishTimeout
+	layers := publishingLayersWith(t, rightstest.ConnOptions(t, rights.IngesterName, proxy.URL()), options, life, logs)
 	views := []rolestack.Supervisor{rolestacktest.Idle(), rolestacktest.Idle()}
 	for index := range layers {
 		if err := layers[index].Unit.Start(t.Context(), views[index]); err != nil {
@@ -325,9 +338,7 @@ func TestAJournalStopOnAClosedConnectionFailsFast(t *testing.T) {
 	<-fired
 	probing := exitOf(t, views[0], componentWriteProbe)
 
-	if err := stopWithin(t, &layers[0]); err != nil {
-		t.Errorf("conn stop under an in-flight publish = %v, want nil", err)
-	}
+	stopConnection(t, &layers[0])
 	difftest.Assert(t, "conn components before and after the stop", []componentExit{
 		{},
 		{
@@ -341,16 +352,18 @@ func TestAJournalStopOnAClosedConnectionFailsFast(t *testing.T) {
 		exitOf(t, views[0], componentConn),
 		exitOf(t, views[0], componentWriteProbe),
 	})
-	began := time.Now()
-	err := stopWithin(t, &layers[1])
-	took := time.Since(began)
-
-	if err != nil || took > fastStop {
-		t.Errorf("journal stop on a closed connection = %v after %s, want nil within %s", err, took, fastStop)
+	stopping, cancel := context.WithTimeout(t.Context(), natsjstest.SettleWithin)
+	defer cancel()
+	if err := layers[1].Unit.Stop(stopping); err != nil || stopping.Err() != nil {
+		t.Errorf("journal stop on a closed connection = %v with its budget %v, want nil before the budget ends", err,
+			stopping.Err())
 	}
 	if appendErr := <-appended; appendErr == nil {
 		t.Error("the in-flight append succeeded on a closed connection, want it refused")
 	}
+	failed := journals.Opened().Stats().Failed
+	difftest.Assert(t, "appends ended by the closed connection and by the publish timeout", []uint64{1, 0},
+		[]uint64{failed[natsjs.ReasonClosed], failed[natsjs.ReasonTimeout]})
 	if layers[1].Ready() {
 		t.Error("the journal reports ready on a closed connection")
 	}
@@ -362,7 +375,9 @@ func TestTheJournalStopWaitsForAnInFlightAppendAndRefusesNewOnes(t *testing.T) {
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
 	logs := &logtest.Buffer{}
 	life := rolestack.NewLifecycle(logtest.Logger(logs))
-	layers := publishingLayers(t, rightstest.ConnOptions(t, rights.IngesterName, proxy.URL()), life, logs)
+	options := journalOptions()
+	options.PublishTimeout = journal.MaxPublishTimeout
+	layers := publishingLayersWith(t, rightstest.ConnOptions(t, rights.IngesterName, proxy.URL()), options, life, logs)
 	views := []rolestack.Supervisor{rolestacktest.Idle(), rolestacktest.Idle()}
 	for index := range layers {
 		if err := layers[index].Unit.Start(t.Context(), views[index]); err != nil {
@@ -370,32 +385,38 @@ func TestTheJournalStopWaitsForAnInFlightAppendAndRefusesNewOnes(t *testing.T) {
 		}
 	}
 	held, fired := holdFirstPublish(proxy)
+	t.Cleanup(held.Release)
 	journals := layers[1].Unit.(*Journals)
 	appended := make(chan error, 1)
 	go func() {
 		appended <- journals.Opened().Append(t.Context(), []span.Span{telemetrytest.Client(t, 1, 1, "GET /", nil)})
 	}()
 	<-fired
-	began := time.Now()
-	release := time.AfterFunc(fastStop, held.Release)
-	defer release.Stop()
+	stopped := make(chan error, 1)
+	go func() {
+		stopping, cancel := context.WithTimeout(t.Context(), natsjstest.SettleWithin)
+		defer cancel()
+		stopped <- layers[1].Unit.Stop(stopping)
+	}()
 
-	err := stopWithin(t, &layers[1])
-	took := time.Since(began)
+	waittest.Eventually(t, "the stopping journal refuses a new append", func() bool {
+		late := journals.Opened().Append(t.Context(), []span.Span{telemetrytest.Client(t, 2, 1, "GET /", nil)})
+		return late != nil && journals.Opened().Stats().Closing == 1
+	})
+	select {
+	case err := <-stopped:
+		t.Fatalf("journal stop = %v before the held append ended, want it to wait", err)
+	default:
+	}
+	held.Release()
 
-	if err != nil || took < fastStop {
-		t.Errorf("journal stop = %v after %s, want nil only once the held append ends (%s)", err, took, fastStop)
+	if err := <-stopped; err != nil {
+		t.Errorf("journal stop once the held append ended = %v, want nil", err)
 	}
 	if appendErr := <-appended; appendErr != nil {
 		t.Errorf("the held append = %v, want its PubAck", appendErr)
 	}
-	late := journals.Opened().Append(t.Context(), []span.Span{telemetrytest.Client(t, 2, 1, "GET /", nil)})
-	if late == nil || journals.Opened().Stats().Closing != 1 {
-		t.Errorf("an append after the stop = %v (closing %d), want it refused", late, journals.Opened().Stats().Closing)
-	}
-	if err := stopWithin(t, &layers[0]); err != nil {
-		t.Errorf("conn stop = %v, want nil", err)
-	}
+	stopConnection(t, &layers[0])
 }
 
 func TestAServerWithoutJetStreamIsAVisibleWait(t *testing.T) {
@@ -456,11 +477,21 @@ func TestTheJournalLayerRefusesAPublishTimeoutOutsideItsRangeBeforeItStarts(t *t
 	difftest.Assert(t, "refused field", journal.FieldPublishTimeout, refused.Field)
 }
 
-func stopWithin(t *testing.T, current *rolestack.Layer) error {
+func stopConnection(t *testing.T, current *rolestack.Layer) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), current.StopBudget)
+	stopping, cancel := context.WithTimeout(t.Context(), natsjstest.SettleWithin)
 	defer cancel()
-	return current.Unit.Stop(ctx)
+	if err := current.Unit.Stop(stopping); err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("conn stop = %v, want the connection closed", err)
+	}
+	if stopping.Err() != nil {
+		t.Errorf("the conn stop lasted the whole %s it was given", natsjstest.SettleWithin)
+	}
+	for _, link := range current.Unit.(*Conns).Conn().Links() {
+		if !link.NATS.IsClosed() {
+			t.Errorf("the %s link is open after the conn stop", link.Role)
+		}
+	}
 }
 
 func TestTheConnLayerHandsItsLiveConnectionToTheLayersAbove(t *testing.T) {
@@ -501,7 +532,7 @@ type componentExit struct {
 
 func exitOf(t *testing.T, view rolestack.Supervisor, component string) componentExit {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), fastStop)
+	ctx, cancel := context.WithTimeout(t.Context(), exitedWithin)
 	defer cancel()
 	exited, err := view.Wait(ctx, component)
 	return componentExit{

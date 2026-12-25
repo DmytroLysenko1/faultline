@@ -7,6 +7,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/samber/lo"
 	"go.uber.org/goleak"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
@@ -39,6 +40,13 @@ func optionsFor(tb testing.TB, urls []string) *natsjs.ConnOptions {
 	return options
 }
 
+func patientOptionsFor(tb testing.TB, urls []string) *natsjs.ConnOptions {
+	tb.Helper()
+	options := optionsFor(tb, urls)
+	options.ConnectTimeout = natsjstest.SettleWithin
+	return options
+}
+
 func unidentifiedOptionsFor(urls []string) *natsjs.ConnOptions {
 	return &natsjs.ConnOptions{
 		URLs:           urls,
@@ -56,6 +64,24 @@ func dial(t *testing.T, cluster *natsjstest.Cluster) *natsjs.Conn {
 func dialURLs(t *testing.T, urls []string) *natsjs.Conn {
 	t.Helper()
 	return natsunittest.Dial(t, optionsFor(t, urls))
+}
+
+func silentEndpoints(t *testing.T) ([]*natsjstest.Endpoint, []string) {
+	t.Helper()
+	silent := []*natsjstest.Endpoint{
+		natsjstest.SilentEndpoint(t),
+		natsjstest.SilentEndpoint(t),
+		natsjstest.SilentEndpoint(t),
+	}
+	return silent, lo.Map(silent, func(endpoint *natsjstest.Endpoint, _ int) string {
+		return endpoint.URL
+	})
+}
+
+func acceptedBy(endpoints []*natsjstest.Endpoint) []int64 {
+	return lo.Map(endpoints, func(endpoint *natsjstest.Endpoint, _ int) int64 {
+		return endpoint.Accepted()
+	})
 }
 
 func rawConn(t *testing.T, cluster *natsjstest.Cluster) *nats.Conn {

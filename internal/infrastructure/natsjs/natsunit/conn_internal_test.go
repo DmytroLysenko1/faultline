@@ -1,9 +1,11 @@
 package natsunit
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -17,6 +19,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
@@ -41,6 +44,55 @@ func dialTest(t *testing.T, url string) *natsjs.Conn {
 		Name:           testInstance,
 		ConnectTimeout: connectWithin,
 		Clock:          clock.System{},
+	})
+}
+
+func refusedConns(t *testing.T) *Conns {
+	t.Helper()
+	logger := logtest.Logger(&logtest.Buffer{})
+	_, conns := connLayerOf(t, &natsjs.ConnOptions{
+		URLs:           []string{natsjstest.RefusedURL},
+		CredsFile:      natsjstest.WriteCreds(t),
+		Name:           testInstance,
+		ConnectTimeout: connectWithin,
+		Clock:          clock.System{},
+	}, rights.IngesterName, rolestack.NewLifecycle(logger), logger)
+	return conns
+}
+
+func TestARetryAfterACancelledURLPassEndsWithoutAWait(t *testing.T) {
+	retrying := refusedConns(t)
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		started := time.Now()
+
+		err := retrying.awaitRetry(ctx, newDialWait(started), nats.ErrNoServers)
+
+		took := time.Since(started)
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("awaitRetry = %v, want the cancel", err)
+		}
+		difftest.Assert(t, "time spent after the cancel", time.Duration(0), took)
+	})
+}
+
+func TestAStartCancelledBetweenTwoDialsEndsAtOnce(t *testing.T) {
+	starting := refusedConns(t)
+	synctest.Test(t, func(t *testing.T) {
+		const cancelAfter = dialPause / 2
+		ctx, cancel := context.WithCancel(t.Context())
+		stopTimer := time.AfterFunc(cancelAfter, cancel)
+		defer stopTimer.Stop()
+		started := time.Now()
+
+		err := starting.Start(ctx, nil)
+
+		took := time.Since(started)
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("Start = %v, want the cancel", err)
+		}
+		difftest.Assert(t, "time from the start to its end", cancelAfter, took)
 	})
 }
 
