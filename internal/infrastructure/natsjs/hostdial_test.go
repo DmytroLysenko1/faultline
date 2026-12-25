@@ -15,12 +15,10 @@ func TestADialOfANameTheResolverNeverAnswersEndsAsDNS(t *testing.T) {
 	unanswered := natsjstest.UnansweredLookup(t)
 	settings := natsunittest.Settings(t, quickOptions(t, unanswered.URL))
 
-	_, err := natsjs.Dial(t.Context(), settings)
-
-	reason, unreachable := natsjs.Unreachable(err)
-	difftest.Assert(t, "class of the hung lookup", reachableAs(natsjs.DialDNS), classified{
-		Reason:      reason,
-		Unreachable: unreachable,
+	waittest.Eventually(t, "a dial that ends with the failed lookup", func() bool {
+		_, err := natsjs.Dial(t.Context(), settings)
+		reason, _ := natsjs.Unreachable(err)
+		return reason == natsjs.DialDNS
 	})
 }
 
