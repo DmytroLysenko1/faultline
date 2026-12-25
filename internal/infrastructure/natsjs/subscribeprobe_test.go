@@ -28,7 +28,7 @@ const (
 	ownInboxAll    = "_INBOX.me.>"
 	otherInboxAll  = "_INBOX.other.>"
 	inboxAll       = "_INBOX.>"
-	errorOpen      = "open"
+	errorOpen      = "a probe is open"
 	errorNone      = "none"
 	errorUndecided = "undecided"
 	errorInbox     = "inbox denied"
