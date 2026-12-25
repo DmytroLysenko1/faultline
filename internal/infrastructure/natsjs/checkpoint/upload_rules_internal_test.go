@@ -11,6 +11,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 )
 
@@ -314,6 +315,14 @@ func TestAMetaWrittenToHeadersReadsBackTheSame(t *testing.T) {
 		RecordVersion:     1<<8 - 1,
 		LimitsHash:        1<<64 - 1,
 		RulesHash:         1<<32 - 2,
+		Continuity: topology.Continuity{
+			Since: created.Add(-time.Hour),
+			Heard: created.Add(time.Nanosecond),
+			Pauses: []topology.Pause{
+				{From: created.Add(-time.Minute), Until: created.Add(-time.Second)},
+				{From: created.Add(-15 * time.Second), Until: created},
+			},
+		},
 	}
 
 	got, err := decodeMeta(encodeMeta(&want))

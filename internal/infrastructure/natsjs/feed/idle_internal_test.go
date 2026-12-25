@@ -315,3 +315,43 @@ func pulseCountsOf(stats *Stats) pulseCounts {
 		Stop:          stats.Stop,
 	}
 }
+
+func TestAHeartbeatComesWithAnExportOrAfterAPause(t *testing.T) {
+	exports := []time.Duration{0, 10 * time.Second, 31 * time.Second}
+	for _, idleAfter := range []time.Duration{time.Second, 5 * time.Second, testIdleAfter} {
+		t.Run("idle after "+idleAfter.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				options := idleOptions()
+				options.IdleAfter = idleAfter
+				h := open(t, &Start{}, options, answering())
+				for _, exported := range exports {
+					time.AfterFunc(exported, func() {
+						h.reader.push(step{next: h.journal.ingest(t, spansOf(t, 0), at(exported))})
+					})
+				}
+				time.Sleep(quietFor)
+
+				pulses := h.journal.pulses()
+
+				if len(pulses) == 0 {
+					t.Fatal("the quiet partition got no heartbeat")
+				}
+				for _, pulse := range pulses {
+					if after := sinceExport(exports, pulse.WrittenAt); after != 0 && after < 15*time.Second {
+						t.Errorf("a heartbeat came %s after an export, want 0s, or 15s and more", after)
+					}
+				}
+			})
+		})
+	}
+}
+
+func sinceExport(exports []time.Duration, written time.Time) time.Duration {
+	last := exports[0]
+	for _, exported := range exports {
+		if !at(exported).After(written) {
+			last = exported
+		}
+	}
+	return written.Sub(at(last))
+}
