@@ -37,7 +37,10 @@ func TestWorstCaseHeapBytesBoundsTheMeasuredHeap(t *testing.T) {
 func measureHeap(t *testing.T, series int) uint64 {
 	t.Helper()
 	return heaptest.Growth(func() any {
-		windows, err := stream.New[int, subjectCell](config, stream.Options{Capacity: series}, subjectSink{})
+		options := stream.Options{
+			Capacity: series,
+		}
+		windows, err := stream.New[int, subjectCell](config, options, subjectSink{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -48,7 +51,11 @@ func measureHeap(t *testing.T, series int) uint64 {
 
 func fillEverySeries(windows *stream.Windows[int, subjectCell], series int) {
 	now := at(0)
-	windows.Begin(stream.Mark{Time: now, Known: true}, now)
+	mark := stream.Mark{
+		Time:  now,
+		Known: true,
+	}
+	windows.Begin(mark, now)
 	for key := range series {
 		windows.Locate(key, now)
 	}
