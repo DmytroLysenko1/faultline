@@ -1,6 +1,7 @@
 package natsjs_test
 
 import (
+	"cmp"
 	"context"
 	"testing"
 	"time"
@@ -63,6 +64,10 @@ func dial(t *testing.T, cluster *natsjstest.Cluster) *natsjs.Conn {
 func dialURLs(t *testing.T, urls []string) *natsjs.Conn {
 	t.Helper()
 	return natsunittest.Dial(t, optionsFor(t, urls))
+}
+
+func budgetOr(chosen, standard time.Duration) time.Duration {
+	return cmp.Or(chosen, standard)
 }
 
 func rawConn(t *testing.T, cluster *natsjstest.Cluster) *nats.Conn {
