@@ -18,6 +18,7 @@ const (
 	silentInfo = `INFO {"server_id":"silent","version":"2.12.0","proto":1,"headers":true,"max_payload":1048576}` + "\r\n"
 	silentPong = "PONG\r\n"
 	silentPing = "PING"
+	lineEnd    = '\n'
 )
 
 const (
@@ -34,18 +35,17 @@ type SilentServer struct {
 	served sync.WaitGroup
 }
 
-func ConnectSilent(tb testing.TB) *SilentServer {
+func ConnectSilent(tb testing.TB, options ...nats.Option) *SilentServer {
 	tb.Helper()
 	silent := &SilentServer{}
-	client, err := nats.Connect(
-		natsScheme+porttest.Refused,
+	client, err := nats.Connect(natsScheme+porttest.Refused, append([]nats.Option{
 		nats.SetCustomDialer(silentDialer{
 			tb:     tb,
 			silent: silent,
 		}),
 		nats.ReconnectBufSize(noReconnectBuffer),
 		nats.MaxReconnects(reconnectForever),
-	)
+	}, options...)...)
 	if err != nil {
 		tb.Fatalf("connect to the silent server: %v", err)
 	}
@@ -85,9 +85,13 @@ func answerOnlyPings(conn net.Conn) {
 	if _, err := conn.Write([]byte(silentInfo)); err != nil {
 		return
 	}
-	lines := bufio.NewScanner(conn)
-	for lines.Scan() {
-		if err := answerPing(conn, lines.Text()); err != nil {
+	lines := bufio.NewReader(conn)
+	for {
+		line, err := lines.ReadString(lineEnd)
+		if err != nil {
+			return
+		}
+		if err := answerPing(conn, line); err != nil {
 			return
 		}
 	}
