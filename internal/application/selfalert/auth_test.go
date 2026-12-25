@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
 )
 
@@ -18,7 +19,6 @@ const (
 	driftAlert          = "auth.token_bucket_drift"
 	epochAlert          = "auth.token_epoch_changed"
 	massAlert           = "auth.token_mass_revoke"
-	writeNotDeniedAlert = "nats.write_not_denied"
 	writeStaleAlert     = "nats.write_probe_stale"
 )
 
@@ -73,7 +73,7 @@ func TestAuthStateAlertsRaiseAtOnceAndClearAfterTwoQuietReports(t *testing.T) {
 			args: func(sample *selfalert.Sample) {
 				sample.WriteNotDenied = true
 			},
-			want: writeNotDeniedAlert,
+			want: rolestacktest.EventWriteNotDenied,
 		},
 		{
 			name: "a write probe unresolved three times running",

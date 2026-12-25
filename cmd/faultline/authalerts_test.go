@@ -45,7 +45,6 @@ const (
 	driftAlertEvent     = "auth.token_bucket_drift"
 	epochAlertEvent     = "auth.token_epoch_changed"
 	massAlertEvent      = "auth.token_mass_revoke"
-	writeNotDeniedAlert = "nats.write_not_denied"
 	writeStaleAlert     = "nats.write_probe_stale"
 )
 
@@ -230,14 +229,14 @@ func TestAnOpenWriteRaisesTheWriteAlert(t *testing.T) {
 	cluster.Stop(0)
 	cluster.Restart(0)
 	waittest.Eventually(t, "the write alert raised after the reconnect",
-		logtest.LineWith(t, logs, writeNotDeniedAlert, "state", alertRaised))
+		logtest.LineWith(t, logs, rolestacktest.EventWriteNotDenied, "state", alertRaised))
 
 	notify.Send()
 	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
 	final := logs.All(t, rolestack.EventPipelineStats)
 	alerts, _ := final[len(final)-1]["alerts"].(map[string]any)
 	difftest.Assert(t, "write alerts of the final report", map[string]any{
-		writeNotDeniedAlert: true,
-		writeStaleAlert:     false,
-	}, lo.PickByKeys(alerts, []string{writeNotDeniedAlert, writeStaleAlert}))
+		rolestacktest.EventWriteNotDenied: true,
+		writeStaleAlert:                   false,
+	}, lo.PickByKeys(alerts, []string{rolestacktest.EventWriteNotDenied, writeStaleAlert}))
 }

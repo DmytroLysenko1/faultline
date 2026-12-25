@@ -9,6 +9,7 @@ import (
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/samber/lo"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
@@ -226,7 +227,7 @@ func TestEveryNATSCommandRefusesWritesItsRightsShouldDeny(t *testing.T) {
 					provisionerClient: {tokenProbeSubject},
 				}),
 				user:    rights.ProvisionerName,
-				command: provisionReported(notDeniedEvent),
+				command: provisionReported(rolestacktest.EventWriteNotDenied),
 			},
 			want: commandOutcome{
 				Code:    exitConfig,
@@ -238,7 +239,7 @@ func TestEveryNATSCommandRefusesWritesItsRightsShouldDeny(t *testing.T) {
 			args: args{
 				rightsOf: subscribing(provisionerClient, isolatedTokenRead),
 				user:     rights.ProvisionerName,
-				command:  provisionReported(notDeniedEvent),
+				command:  provisionReported(rolestacktest.EventWriteNotDenied),
 			},
 			want: commandOutcome{
 				Code:    exitConfig,
@@ -327,7 +328,7 @@ func TestAnUnansweredCreateProbeEndsTheProvisionWithExitOne(t *testing.T) {
 	proxy := natsjstest.StartProxy(t, startNATS(t, singleNATSNode).URLs()[0])
 	proxy.Silence(streamCreateProbe)
 
-	got := provisionReport(t, credsValues(t, proxy.URL(), rights.ProvisionerName, nil), probeUnresolved)
+	got := provisionReport(t, credsValues(t, proxy.URL(), rights.ProvisionerName, nil), rolestacktest.EventWriteProbeUnresolved)
 
 	difftest.Assert(t, "outcome", commandOutcome{
 		Code:    exitFailure,
