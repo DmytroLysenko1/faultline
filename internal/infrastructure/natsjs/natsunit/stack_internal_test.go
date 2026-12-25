@@ -484,6 +484,9 @@ func stopConnection(t *testing.T, current *rolestack.Layer) {
 	if err := current.Unit.Stop(stopping); err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("conn stop = %v, want the connection closed", err)
 	}
+	if stopping.Err() != nil {
+		t.Errorf("the conn stop lasted the whole %s it was given", natsjstest.SettleWithin)
+	}
 	for _, link := range current.Unit.(*Conns).Conn().Links() {
 		if !link.NATS.IsClosed() {
 			t.Errorf("the %s link is open after the conn stop", link.Role)

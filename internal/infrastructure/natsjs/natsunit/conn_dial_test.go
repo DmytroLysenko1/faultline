@@ -44,6 +44,7 @@ const (
 	firstReleasedPort    = 20000
 	releasedPorts        = 10000
 	releasedPickAttempts = 64
+	dialsUntilThePass    = int64(3)
 )
 
 func natsComingUpLateIsJoinedWithoutRestart(t *testing.T, port int) {
@@ -100,15 +101,17 @@ func TestASignalInterruptsTheURLPass(t *testing.T) {
 	life := rolestack.NewLifecycle(logtest.Logger(logs))
 	first, second := natsjstest.SilentEndpoint(t), natsjstest.SilentEndpoint(t)
 	setup := rightstest.ConnOptions(t, rights.IngesterName, first.URL, second.URL)
+	setup.ConnectTimeout = 2 * rightstest.ConnectTimeout
 	role := conntest.ConnOnly(t, setup, life, logtest.Logger(logs))
 	done := rolestacktest.Start(t, rolestacktest.With(role, life, logtest.Logger(logs)), notify.Context)
 	waittest.Eventually(t, "the url pass begins", func() bool {
-		return first.Accepted()+second.Accepted() > 2
+		return first.Accepted()+second.Accepted() == dialsUntilThePass
 	})
 
 	notify.Send()
 
 	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
+	difftest.Assert(t, "dials, none after the signal", dialsUntilThePass, first.Accepted()+second.Accepted())
 	difftest.Assert(t, "canceled stage", connectingStage, logs.Event(t, rolestack.EventStartCanceled)["stage"])
 	difftest.Assert(
 		t,
