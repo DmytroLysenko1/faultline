@@ -84,3 +84,5 @@ d93 allow hack/ssot.allow text "a clock is required" github.com/DmytroLysenko1/f
 d96 make Makefile 3dbe5c28c8b2 67312ef4595d
 d94 tool hack/fuzz.sh a046f44dc173 d105a14e3310
 d95 allow hack/clock-twins.allow internal/domain/topology/clock/clock.go Stopwatch - 1
+d97 tool hack/devnats.sh fdb0a61b7f93 59df7af4f523
+d98 tool hack/natsaccounts/main.go a4983f773348 b9d6a27bb849
