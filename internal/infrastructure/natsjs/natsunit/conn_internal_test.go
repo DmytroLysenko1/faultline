@@ -1,9 +1,11 @@
 package natsunit
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -41,6 +43,34 @@ func dialTest(t *testing.T, url string) *natsjs.Conn {
 		Name:           testInstance,
 		ConnectTimeout: connectWithin,
 		Clock:          clock.System{},
+	})
+}
+
+func TestARetryCancelledDuringItsURLPassEndsWithoutAWait(t *testing.T) {
+	settings := natsunittest.Settings(t, &natsjs.ConnOptions{
+		URLs:           []string{natsjstest.RefusedURL},
+		CredsFile:      natsjstest.WriteCreds(t),
+		Name:           testInstance,
+		ConnectTimeout: connectWithin,
+		Clock:          clock.System{},
+	})
+	synctest.Test(t, func(t *testing.T) {
+		retrying := &Conns{
+			settings: settings,
+			clock:    clock.System{},
+			logger:   logtest.Logger(&logtest.Buffer{}),
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		started := time.Now()
+
+		err := retrying.awaitRetry(ctx, newDialWait(started), nats.ErrNoServers)
+
+		took := time.Since(started)
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("awaitRetry = %v, want the cancel", err)
+		}
+		difftest.Assert(t, "time spent after the cancel", time.Duration(0), took)
 	})
 }
 

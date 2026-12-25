@@ -177,24 +177,47 @@ func TestDialEachStopsOnCancel(t *testing.T) {
 	difftest.Assert(t, "dials of the urls after the cancelled one", []int64{0, 0}, acceptedBy(silent[1:]))
 }
 
-func TestACancelledDialEachEndsWithoutAWait(t *testing.T) {
+func TestACancelledDialEndsWithoutAWait(t *testing.T) {
 	settings := natsunittest.Settings(t, patientOptionsFor(t, []string{
 		natsjstest.RefusedURL,
 		natsjstest.RefusedOtherURL,
 	}))
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel()
-		started := time.Now()
+	tests := []struct {
+		name string
+		args func(ctx context.Context) error
+	}{
+		{
+			name: "the dial of the three roles",
+			args: func(ctx context.Context) error {
+				_, err := natsjs.Dial(ctx, settings)
+				return err
+			},
+		},
+		{
+			name: "the url pass",
+			args: func(ctx context.Context) error {
+				_, err := natsjs.DialEach(ctx, settings)
+				return err
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+				started := time.Now()
 
-		_, err := natsjs.DialEach(ctx, settings)
+				err := tt.args(ctx)
 
-		took := time.Since(started)
-		if !errors.Is(err, context.Canceled) {
-			t.Errorf("DialEach = %v, want the cancel", err)
-		}
-		difftest.Assert(t, "time spent after the cancel", time.Duration(0), took)
-	})
+				took := time.Since(started)
+				if !errors.Is(err, context.Canceled) {
+					t.Errorf("err = %v, want the cancel", err)
+				}
+				difftest.Assert(t, "time spent after the cancel", time.Duration(0), took)
+			})
+		})
+	}
 }
 
 func TestDialEachRefusesSettingsNotBuilt(t *testing.T) {
