@@ -35,8 +35,6 @@ const (
 	tokenOfA          = "aaaaaaaaaaaa"
 	tokenOfB          = otlptest.StrangerID
 	refusedDials      = 10
-	closedWithin      = 2 * time.Second
-	legitimateWithin  = time.Second
 	silentConnections = 64
 	openPoll          = time.Millisecond
 	openWithin        = 10 * time.Second
@@ -146,7 +144,7 @@ func dialSilent(t *testing.T, address string) net.Conn {
 
 func closedByTheServer(t *testing.T, conn net.Conn) bool {
 	t.Helper()
-	if err := conn.SetReadDeadline(time.Now().Add(closedWithin)); err != nil {
+	if err := conn.SetReadDeadline(time.Now().Add(connectDeadline)); err != nil {
 		t.Fatalf("set deadline: %v", err)
 	}
 	_, err := io.Copy(io.Discard, conn)
@@ -309,9 +307,9 @@ func TestTheTransportClosingAnEvictedConnectionDoesNotDeadlockTheListener(t *tes
 	}
 	clock.Advance(otlp.ActiveTokenWindow)
 	newcomer := clientOf(t, server.address, tokenOfB)
-	code := status.Code(exportWithinOn(t.Context(), newcomer, legitimateWithin))
+	code := status.Code(exportWithinOn(t.Context(), newcomer, connectDeadline))
 	if code == codes.OK {
-		code = status.Code(exportWithinOn(t.Context(), newcomer, legitimateWithin))
+		code = status.Code(exportWithinOn(t.Context(), newcomer, connectDeadline))
 	}
 	got := want{
 		Newcomer: code,
@@ -341,7 +339,7 @@ func TestSixtyFourSilentConnectionsDoNotLockOutALegitimateClient(t *testing.T) {
 	}
 	waitForOpen(t, server.listener, silentConnections)
 	began := time.Now()
-	err := exportWithinOn(t.Context(), clientOf(t, server.address, tokenOfA), legitimateWithin)
+	err := exportWithinOn(t.Context(), clientOf(t, server.address, tokenOfA), connectDeadline)
 	took := time.Since(began)
 	if err != nil {
 		t.Fatalf("the legitimate client after %s: %v", took, err)
@@ -380,7 +378,7 @@ func TestOneTokenCannotHoldAllConnections(t *testing.T) {
 			}
 			waitForOpen(t, server.listener, tt.args)
 			began := time.Now()
-			err := exportWithinOn(t.Context(), clientOf(t, server.address, tokenOfB), legitimateWithin)
+			err := exportWithinOn(t.Context(), clientOf(t, server.address, tokenOfB), connectDeadline)
 			took := time.Since(began)
 			if err != nil {
 				t.Fatalf("B after %s: %v", took, err)

@@ -9,6 +9,7 @@ import (
 	"net"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
@@ -27,7 +28,6 @@ import (
 
 const (
 	stallHoldLimit    = 200 * time.Millisecond
-	stallAnswerBound  = time.Second
 	nearHoldLimit     = 600 * time.Millisecond
 	nearBodyDelay     = 300 * time.Millisecond
 	nearAcceptorWork  = 500 * time.Millisecond
@@ -236,54 +236,55 @@ func serveStalling(t *testing.T, acceptor otlptest.AcceptorFunc, holdLimit time.
 }
 
 func TestAStalledBodyLosesItsSlotWithinTheHoldLimit(t *testing.T) {
-	served := serveStalling(t, returning(ingest.AcceptResult{}, nil), stallHoldLimit)
-	client := dialStalling(t, served.listener)
-	opened := time.Now()
-	client.open(t, firstStreamID, stalledBodyBytes, []byte{0})
-	stalled := client.await(t, firstStreamID)
-	afterStall := settledStats(t, served.gate)
-	client.open(t, secondStreamID, 0, nil)
-	client.finish(secondStreamID, nil)
-	next := client.await(t, secondStreamID)
-	type outcome struct {
-		Stalled         string
-		WithinBound     bool
-		InUseAfterStall int
-		Next            string
-		Stats           admission.Stats
-		TooSlowEvents   []map[string]any
-	}
-	want := outcome{
-		Stalled:     statusCancelled,
-		WithinBound: true,
-		Next:        statusOK,
-		Stats: admission.Stats{
-			ActiveTokens: 1,
-			Admitted:     2,
-			TooSlow:      1,
-		},
-		TooSlowEvents: []map[string]any{
-			{
-				"level":               "WARN",
-				"msg":                 eventTooSlow,
-				"token_id":            otlptest.TokenID,
-				"peer":                bufconnPeerString,
-				"suppressed_requests": float64(0),
+	synctest.Test(t, func(t *testing.T) {
+		served := serveStalling(t, returning(ingest.AcceptResult{}, nil), stallHoldLimit)
+		client := dialStalling(t, served.listener)
+		opened := time.Now()
+		client.open(t, firstStreamID, stalledBodyBytes, []byte{0})
+		stalled := client.await(t, firstStreamID)
+		afterStall := settledStats(t, served.gate)
+		client.open(t, secondStreamID, 0, nil)
+		client.finish(secondStreamID, nil)
+		next := client.await(t, secondStreamID)
+		type outcome struct {
+			Stalled         string
+			StalledFor      time.Duration
+			InUseAfterStall int
+			Next            string
+			Stats           admission.Stats
+			TooSlowEvents   []map[string]any
+		}
+		want := outcome{
+			Stalled:    statusCancelled,
+			StalledFor: 200 * time.Millisecond,
+			Next:       statusOK,
+			Stats: admission.Stats{
+				ActiveTokens: 1,
+				Admitted:     2,
+				TooSlow:      1,
 			},
-		},
-	}
-	got := outcome{
-		Stalled:         stalled.status,
-		WithinBound:     stalled.at.Sub(opened) >= stallHoldLimit && stalled.at.Sub(opened) <= stallHoldLimit+stallAnswerBound,
-		InUseAfterStall: afterStall.InUse,
-		Next:            next.status,
-		Stats:           settledStats(t, served.gate),
-		TooSlowEvents:   withoutTime(served.logs.All(t, eventTooSlow)),
-	}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("a stalled body, then a prompt one on the same connection, stall answered after %s (-want +got):\n%s",
-			stalled.at.Sub(opened), diff)
-	}
+			TooSlowEvents: []map[string]any{
+				{
+					"level":               "WARN",
+					"msg":                 eventTooSlow,
+					"token_id":            otlptest.TokenID,
+					"peer":                bufconnPeerString,
+					"suppressed_requests": float64(0),
+				},
+			},
+		}
+		got := outcome{
+			Stalled:         stalled.status,
+			StalledFor:      stalled.at.Sub(opened),
+			InUseAfterStall: afterStall.InUse,
+			Next:            next.status,
+			Stats:           settledStats(t, served.gate),
+			TooSlowEvents:   withoutTime(served.logs.All(t, eventTooSlow)),
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("a stalled body, then a prompt one on the same connection (-want +got):\n%s", diff)
+		}
+	})
 }
 
 type slowAcceptor struct {
@@ -318,40 +319,42 @@ func (a *slowAcceptor) counts() (int, int) {
 }
 
 func TestABodyJustBeforeTheHoldLimitIsAccepted(t *testing.T) {
-	acceptor := &slowAcceptor{}
-	served := serveStalling(t, acceptor.accept, nearHoldLimit)
-	client := dialStalling(t, served.listener)
-	wire, err := requestOf(1).MarshalProto()
-	if err != nil {
-		t.Fatalf("MarshalProto: %v", err)
-	}
-	client.open(t, firstStreamID, uint32(len(wire)), wire[:1])
-	time.Sleep(nearBodyDelay)
-	client.finish(firstStreamID, wire[1:])
-	near := client.await(t, firstStreamID)
-	accepted, doomed := acceptor.counts()
-	type outcome struct {
-		Status   string
-		Accepted int
-		Doomed   int
-		Stats    admission.Stats
-	}
-	want := outcome{
-		Status:   statusOK,
-		Accepted: 1,
-		Stats: admission.Stats{
-			ActiveTokens: 1,
-			Admitted:     1,
-		},
-	}
-	got := outcome{
-		Status:   near.status,
-		Accepted: accepted,
-		Doomed:   doomed,
-		Stats:    settledStats(t, served.gate),
-	}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("a body done %s before the hold limit, the acceptor busy %s (-want +got):\n%s",
-			nearHoldLimit-nearBodyDelay, nearAcceptorWork, diff)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		acceptor := &slowAcceptor{}
+		served := serveStalling(t, acceptor.accept, nearHoldLimit)
+		client := dialStalling(t, served.listener)
+		wire, err := requestOf(1).MarshalProto()
+		if err != nil {
+			t.Fatalf("MarshalProto: %v", err)
+		}
+		client.open(t, firstStreamID, uint32(len(wire)), wire[:1])
+		time.Sleep(nearBodyDelay)
+		client.finish(firstStreamID, wire[1:])
+		near := client.await(t, firstStreamID)
+		accepted, doomed := acceptor.counts()
+		type outcome struct {
+			Status   string
+			Accepted int
+			Doomed   int
+			Stats    admission.Stats
+		}
+		want := outcome{
+			Status:   statusOK,
+			Accepted: 1,
+			Stats: admission.Stats{
+				ActiveTokens: 1,
+				Admitted:     1,
+			},
+		}
+		got := outcome{
+			Status:   near.status,
+			Accepted: accepted,
+			Doomed:   doomed,
+			Stats:    settledStats(t, served.gate),
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("a body done %s before the hold limit, the acceptor busy %s (-want +got):\n%s",
+				nearHoldLimit-nearBodyDelay, nearAcceptorWork, diff)
+		}
+	})
 }
