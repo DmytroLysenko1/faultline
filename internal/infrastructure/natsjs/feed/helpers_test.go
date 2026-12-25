@@ -108,6 +108,18 @@ type live struct {
 func startLive(t testing.TB, nodes, replicas int) *live {
 	t.Helper()
 	cluster := natsjstest.Start(t, nodes)
+	l := &live{
+		cluster:  cluster,
+		conn:     dial(t, cluster),
+		raw:      rawJetStream(t, cluster),
+		topology: topologyOf(replicas),
+	}
+	l.ensure(t)
+	return l
+}
+
+func dial(t testing.TB, cluster *natsjstest.Cluster) *natsjs.Conn {
+	t.Helper()
 	conn := natsunittest.Dial(t, &natsjs.ConnOptions{
 		URLs:           cluster.URLs(),
 		CredsFile:      natsjstest.WriteCreds(t),
@@ -115,9 +127,10 @@ func startLive(t testing.TB, nodes, replicas int) *live {
 		ConnectTimeout: connectTimeout,
 		Clock:          clock.System{},
 	})
-	l := &live{cluster: cluster, conn: conn, raw: rawJetStream(t, cluster), topology: topologyOf(replicas)}
-	l.ensure(t)
-	return l
+	for _, link := range conn.Links() {
+		cluster.AwaitAnswers(link.NATS)
+	}
+	return conn
 }
 
 func rawJetStream(t testing.TB, cluster *natsjstest.Cluster) jetstream.JetStream {
@@ -127,6 +140,7 @@ func rawJetStream(t testing.TB, cluster *natsjstest.Cluster) jetstream.JetStream
 		t.Fatalf("connect: %v", err)
 	}
 	t.Cleanup(nc.Close)
+	cluster.AwaitAnswers(nc)
 	js, err := jetstream.New(nc)
 	if err != nil {
 		t.Fatalf("jetstream: %v", err)
@@ -395,13 +409,7 @@ func settled(t testing.TB, what string, condition func() bool) {
 
 func (l *live) redial(t testing.TB) *natsjs.Conn {
 	t.Helper()
-	conn := natsunittest.Dial(t, &natsjs.ConnOptions{
-		URLs:           l.cluster.URLs(),
-		CredsFile:      natsjstest.WriteCreds(t),
-		Name:           "feed-test",
-		ConnectTimeout: connectTimeout,
-		Clock:          clock.System{},
-	})
+	conn := dial(t, l.cluster)
 	l.raw = rawJetStream(t, l.cluster)
 	return conn
 }

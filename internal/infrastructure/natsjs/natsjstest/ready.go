@@ -2,11 +2,14 @@ package natsjstest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
@@ -17,6 +20,8 @@ const (
 	streamSubjectInProcess  jetstream.ErrorCode = 10164
 )
 
+const pingEveryServer = "$SYS.REQ.ACCOUNT.PING.CONNZ"
+
 const (
 	SettleWithin = 30 * time.Second
 	askWithin    = 2 * time.Second
@@ -25,6 +30,7 @@ const (
 
 var (
 	errNoStreamLeader = errors.New("stream has no leader yet")
+	errUnnamedServer  = errors.New("an answer names no server")
 	errProbeStored    = errors.New("the stream stored a probe it had to refuse")
 )
 
@@ -92,4 +98,54 @@ func WhileSubjectInProcess(ctx context.Context, write func() error) error {
 func refusedWith(err error, code jetstream.ErrorCode) bool {
 	refusal, ok := errors.AsType[*jetstream.APIError](err)
 	return ok && refusal.ErrorCode == code
+}
+
+func (c *Cluster) AwaitAnswers(nc *nats.Conn) {
+	c.tb.Helper()
+	Eventually(c.tb, "an answer from every server to "+nc.ConnectedServerName(), func(ctx context.Context) error {
+		return answeredBy(ctx, nc, c.running())
+	})
+}
+
+func answeredBy(ctx context.Context, nc *nats.Conn, servers int) error {
+	inbox := nc.NewInbox()
+	answers, err := nc.SubscribeSync(inbox)
+	if err != nil {
+		return fmt.Errorf("subscribe to the answers: %w", err)
+	}
+	if err := nc.PublishRequest(pingEveryServer, inbox, nil); err != nil {
+		return errors.Join(err, answers.Unsubscribe())
+	}
+	return errors.Join(collectAnswers(ctx, answers, servers), answers.Unsubscribe())
+}
+
+func collectAnswers(ctx context.Context, answers *nats.Subscription, servers int) error {
+	answered := make(map[string]struct{}, servers)
+	for len(answered) < servers {
+		answer, err := answers.NextMsgWithContext(ctx)
+		if err != nil {
+			return fmt.Errorf("%d of %d servers answered: %w", len(answered), servers, err)
+		}
+		name, err := answeringServer(answer.Data)
+		if err != nil {
+			return err
+		}
+		answered[name] = struct{}{}
+	}
+	return nil
+}
+
+func answeringServer(data []byte) (string, error) {
+	var answer struct {
+		Server struct {
+			Name string `json:"name"`
+		} `json:"server"`
+	}
+	if err := json.Unmarshal(data, &answer); err != nil {
+		return "", fmt.Errorf("decode %s: %w", pingEveryServer, err)
+	}
+	if answer.Server.Name == "" {
+		return "", errUnnamedServer
+	}
+	return answer.Server.Name, nil
 }
