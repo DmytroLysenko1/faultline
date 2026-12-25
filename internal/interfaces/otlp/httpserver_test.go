@@ -83,7 +83,14 @@ const (
 	shutdownPollSlack     = time.Second
 	fittingMessageBytes   = 16_000
 	fillingMessageBytes   = 20_000
+	overfullMessageBytes  = 30_000
 	tinyRecordBytes       = 100
+	wholeTinyRecordsBytes = MaxHeaderListBytes / tinyRecordBytes * tinyRecordBytes
+	exportsReadAhead      = 13
+	fedPartBytes          = 19_000
+	keyUpdatesInARow      = 16
+	largeHelloProtocols   = 35
+	largeProtocolBytes    = 250
 	slowRecordBytes       = 4 << 10
 	slowRecordPause       = 10 * time.Millisecond
 	largestMessageBytes   = 256 << 10
@@ -1462,7 +1469,7 @@ func failedHandshakeCases() []failedHandshakeCase {
 			name:   "a client hello over the read budget",
 			stream: unfinishedClientHello(maxClientHelloBytes),
 			want: failedHandshakeOutcome{
-				Taken:  readBudgetBytes,
+				Taken:  receivedBudgetBytes,
 				Logged: 1,
 			},
 		},
@@ -1483,6 +1490,32 @@ func failedHandshakeCases() []failedHandshakeCase {
 				Logged: 1,
 			},
 		},
+	}
+}
+
+type spentBudgetOutcome struct {
+	Taken   int
+	Refused bool
+}
+
+func TestABudgetedConnectionTakesExactlyItsBudget(t *testing.T) {
+	client, server := net.Pipe()
+	writer := newRawClient(t, client)
+	writer.sendBytes(make([]byte, readBudgetBytes+1))
+	budgeted := newBudgetConn(server, readBudgetBytes)
+	buffer := make([]byte, readBudgetBytes+1)
+	taken, _ := budgeted.Read(buffer)
+	_, err := budgeted.Read(buffer)
+	got := spentBudgetOutcome{
+		Taken:   taken,
+		Refused: errors.Is(err, errReadBudgetSpent),
+	}
+	want := spentBudgetOutcome{
+		Taken:   readBudgetBytes,
+		Refused: true,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("one byte over the budget (-want +got):\n%s", diff)
 	}
 }
 
@@ -1866,8 +1899,8 @@ func TestHTTPAuthRejectionsCarryThePeer(t *testing.T) {
 	}
 }
 
-func padded(request rawRequest, headerBytes int) rawRequest {
-	request.headers = append(request.headers, paddingHeaderName+strings.Repeat("p", headerBytes))
+func padded(request rawRequest, paddingBytes int) rawRequest {
+	request.headers = append(request.headers, paddingHeaderName+strings.Repeat("p", paddingBytes))
 	return request
 }
 
@@ -2155,9 +2188,9 @@ func splitHeaderCases() []splitHeaderCase {
 	}
 	return []splitHeaderCase{
 		{
-			name:        "the first request of 12000 header bytes after a record of 3000",
+			name:        "the first request of 12000 header bytes after a record of 5000",
 			headerBytes: 12_000,
-			send:        splitAt(3_000),
+			send:        splitAt(5_000),
 			want:        accepted,
 		},
 		{
@@ -2169,15 +2202,15 @@ func splitHeaderCases() []splitHeaderCase {
 		},
 		{
 			name:        "the first request of 16384 header bytes after records of 100",
-			headerBytes: 16_384,
-			send:        inRecordsUntil(tinyRecordBytes, 16_300),
+			headerBytes: MaxHeaderListBytes,
+			send:        inRecordsUntil(tinyRecordBytes, wholeTinyRecordsBytes),
 			want:        accepted,
 		},
 		{
 			name:        "the second request of 16384 header bytes after records of 100",
 			warm:        true,
-			headerBytes: 16_384,
-			send:        inRecordsUntil(tinyRecordBytes, 16_300),
+			headerBytes: MaxHeaderListBytes,
+			send:        inRecordsUntil(tinyRecordBytes, wholeTinyRecordsBytes),
 			want:        bothPublished(),
 		},
 		{
@@ -2243,18 +2276,64 @@ func startingLate(next http.Handler) http.Handler {
 	})
 }
 
+func acceptingUnlessCanceled(ctx context.Context, _ ingest.AcceptCommand) (ingest.AcceptResult, error) {
+	return ingest.AcceptResult{}, ctx.Err()
+}
+
+type readBehindCase struct {
+	name        string
+	secure      bool
+	headerBytes int
+	writes      func(header, followers []byte) [][]byte
+}
+
+func inTwoWrites(header, followers []byte) [][]byte {
+	return [][]byte{header, followers}
+}
+
+func inOneWrite(header, followers []byte) [][]byte {
+	return [][]byte{slices.Concat(header, followers)}
+}
+
+func readBehindCases() []readBehindCase {
+	return []readBehindCase{
+		{
+			name:        "over TLS false",
+			headerBytes: 5_000,
+			writes:      inTwoWrites,
+		},
+		{
+			name:        "over TLS true",
+			secure:      true,
+			headerBytes: 5_000,
+			writes:      inTwoWrites,
+		},
+		{
+			name:        "the largest header in one write over TLS false",
+			headerBytes: MaxHeaderListBytes,
+			writes:      inOneWrite,
+		},
+		{
+			name:        "the largest header in one write over TLS true",
+			secure:      true,
+			headerBytes: MaxHeaderListBytes,
+			writes:      inOneWrite,
+		},
+	}
+}
+
 func TestAnEmptyExportKeepsTheExportsReadBehindItsHeader(t *testing.T) {
-	for _, secure := range []bool{false, true} {
-		t.Run(fmt.Sprintf("over TLS %t", secure), func(t *testing.T) {
+	for _, test := range readBehindCases() {
+		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				port := serveHTTPPort(t, portFor(1, acceptingAll), secure)
+				port := serveHTTPPort(t, portFor(1, acceptingUnlessCanceled), test.secure)
 				port.fixture.server.Handler = startingLate(port.fixture.server.Handler)
 				empty := exportOf(t)
 				empty.body = nil
-				client := port.dialInWholeRecords(t, secure)
-				header := headerOfExactly(t, empty, 5_000).encoded()
+				client := port.dialInWholeRecords(t, test.secure)
+				header := headerOfExactly(t, empty, test.headerBytes).encoded()
 				followers := append(exportOfExactlyTheLimit(t).encoded(), exportOf(t).encoded()...)
-				client.sendBytes(header, followers)
+				client.sendBytes(test.writes(header, followers)...)
 				want := []int{http.StatusOK, http.StatusOK, http.StatusOK}
 				if diff := cmp.Diff(want, client.statuses(len(want))); diff != "" {
 					t.Errorf("an empty export and two behind it (-want +got):\n%s", diff)
@@ -2356,6 +2435,11 @@ func unfinishedMessageCases() []unfinishedMessageCase {
 			want:   connectionsLeft(1, 0),
 		},
 		{
+			name:   "half as large again as the budget, before a request",
+			stream: messageOf(overfullMessageBytes),
+			want:   connectionsLeft(0, 0),
+		},
+		{
 			name:   "of 256 KiB, before a request",
 			stream: messageOf(largestMessageBytes),
 			want:   connectionsLeft(0, 0),
@@ -2402,14 +2486,20 @@ func inRecordsOf(size int, pause time.Duration) func(*recordConn, []byte) error 
 	}
 }
 
-func withKeyUpdates(records *recordConn, stream []byte) error {
-	for part := range slices.Chunk(stream, maxRecordPayloadBytes) {
-		sealed := append(records.sealKeyUpdate(updateNotRequested), records.seal(dataRecord, part)...)
-		if _, err := records.NetConn().Write(sealed); err != nil {
-			return fmt.Errorf("write after a key update: %w", err)
+func withKeyUpdates(count int) func(*recordConn, []byte) error {
+	return func(records *recordConn, stream []byte) error {
+		for part := range slices.Chunk(stream, maxRecordPayloadBytes) {
+			var sealed []byte
+			for range count {
+				sealed = append(sealed, records.sealKeyUpdate(updateNotRequested)...)
+			}
+			sealed = append(sealed, records.seal(dataRecord, part)...)
+			if _, err := records.NetConn().Write(sealed); err != nil {
+				return fmt.Errorf("write after %d key updates: %w", count, err)
+			}
 		}
+		return nil
 	}
-	return nil
 }
 
 func legalTraffics() []legalTraffic {
@@ -2424,7 +2514,11 @@ func legalTraffics() []legalTraffic {
 		},
 		{
 			name: "with a key update before every record",
-			send: withKeyUpdates,
+			send: withKeyUpdates(1),
+		},
+		{
+			name: "with sixteen key updates before every record",
+			send: withKeyUpdates(keyUpdatesInARow),
 		},
 	}
 }
@@ -2462,6 +2556,21 @@ func TestTheLargestExportPassesOverTLSTwice(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestTheFirstFullRecordBehindALargeClientHelloIsRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		port := serveHTTPPort(t, portFor(1, acceptingAll), true)
+		offering := port.trusting.Clone()
+		for index := range largeHelloProtocols {
+			offering.NextProtos = append(offering.NextProtos, fmt.Sprintf("%0*d", largeProtocolBytes, index))
+		}
+		client := newRawClient(t, dialRecords(t, port.inner.connect(t), offering))
+		client.send(exportOfExactlyTheLimit(t))
+		if diff := cmp.Diff([]int{http.StatusOK}, client.statuses(1)); diff != "" {
+			t.Errorf("an export behind a large client hello (-want +got):\n%s", diff)
+		}
+	})
 }
 
 func leaveAKeyUpdateAnswerUnread(t *testing.T, records *recordConn) {
@@ -2604,6 +2713,38 @@ func TestAnUnreadKeyUpdateAnswerHoldsAFullPortOnlyForTheActiveWindow(t *testing.
 	})
 }
 
+type unreadInAHeaderOutcome struct {
+	OpenAfterTheHeaderLimit int
+	Newcomer                exportVerdict
+	WaitedFor               time.Duration
+}
+
+func TestAnUnreadKeyUpdateAnswerInsideAHeaderHoldsAFullPortOnlyUntilANewcomer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		port := serveHTTPPort(t, portFor(1, acceptingAll), true)
+		records := dialRecords(t, port.inner.connect(t), port.trusting)
+		client := newRawClient(t, records)
+		client.sendBytes(partOfAHeader(t))
+		client.writers.Wait()
+		leaveAKeyUpdateAnswerUnread(t, records)
+		synctest.Sleep(2 * ConnectionTimeout)
+		open := port.listener.Stats().Open
+		arrived := time.Now()
+		got := unreadInAHeaderOutcome{
+			OpenAfterTheHeaderLimit: open,
+			Newcomer:                port.newcomer(t, bearerOf(otlptest.Token)),
+			WaitedFor:               time.Since(arrived),
+		}
+		want := unreadInAHeaderOutcome{
+			OpenAfterTheHeaderLimit: 1,
+			Newcomer:                exportAccepted,
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("a tokenless client that never reads the answer to its key update (-want +got):\n%s", diff)
+		}
+	})
+}
+
 type refusedStreamCase struct {
 	name   string
 	stream string
@@ -2721,6 +2862,65 @@ func TestAnUnfinishedHandshakeMessageStaysWithinTheConnectionsBudget(t *testing.
 					})
 					if diff := cmp.Diff(test.want(connections), got); diff != "" {
 						t.Errorf("connections with an unfinished handshake message (-want +got):\n%s", diff)
+					}
+				})
+			})
+		}
+	}
+}
+
+func withoutAToken(*testing.T) rawRequest {
+	return rawRequest{
+		method: http.MethodGet,
+		target: tracesPath.String(),
+	}
+}
+
+func feedBetweenAnswers(t *testing.T, port httpPort, request rawRequest) {
+	t.Helper()
+	conn := port.inner.connect(t)
+	records := dialRecords(t, conn, port.trusting)
+	client := newRawClient(t, records)
+	client.send(slices.Repeat([]rawRequest{request}, exportsReadAhead)...)
+	client.writers.Wait()
+	parts := make(chan []byte, exportsReadAhead)
+	defer close(parts)
+	client.writers.Go(func() {
+		for part := range parts {
+			if _, err := conn.Write(records.seal(handshakeRecord, part)); err != nil {
+				return
+			}
+		}
+	})
+	part := append(messageHeader(certificateMessage, maxCertificateBytes), make([]byte, fedPartBytes-messageHeaderBytes)...)
+	for range exportsReadAhead {
+		synctest.Wait()
+		parts <- part
+		part = make([]byte, fedPartBytes)
+		synctest.Wait()
+		client.statuses(1)
+	}
+	client.writers.Go(func() {
+		client.statuses(stopNever)
+	})
+	synctest.Wait()
+}
+
+func TestAnUnfinishedHandshakeMessageFedBetweenAnswersStaysWithinTheConnectionsBudget(t *testing.T) {
+	requests := map[string]func(*testing.T) rawRequest{
+		"behind exports":                  exportOf,
+		"behind requests without a token": withoutAToken,
+	}
+	for name, request := range requests {
+		for _, connections := range []int{DefaultAllMaxConnections, DefaultMaxConnections} {
+			t.Run(fmt.Sprintf("%d connections %s", connections, name), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					port := serveHTTPPort(t, portFor(connections, acceptingAll), true)
+					got := fillTwice(t, port, connections, func() {
+						feedBetweenAnswers(t, port, request(t))
+					})
+					if diff := cmp.Diff(connectionsLeft(0, 0)(connections), got); diff != "" {
+						t.Errorf("connections fed with an unfinished handshake message (-want +got):\n%s", diff)
 					}
 				})
 			})

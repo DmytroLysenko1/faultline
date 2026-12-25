@@ -19,6 +19,7 @@ import (
 const (
 	netHTTPHeaderSlackBytes = 4 << 10
 	readBudgetBytes         = MaxHeaderListBytes + netHTTPHeaderSlackBytes - 1
+	receivedBudgetBytes     = 20<<10 - 1
 	liftedBudgetBytes       = math.MaxInt64
 	maxHeaderValues         = 500
 	readOperation           = "read"
@@ -28,23 +29,20 @@ var errReadBudgetSpent = errors.New("read budget of the connection is spent")
 
 type connKey struct{}
 
-type allowance struct {
+type readBudget struct {
+	size int64
 	left atomic.Int64
+	cut  atomic.Bool
 }
 
-func (a *allowance) read(from net.Conn, p []byte) (int, error) {
-	left := a.left.Load()
+func (b *readBudget) read(from net.Conn, p []byte) (int, error) {
+	left := b.left.Load()
 	if left <= 0 {
 		return 0, errReadBudgetSpent
 	}
 	n, err := readUnwrapped(from, p[:min(int64(len(p)), left)])
-	a.left.Add(-int64(n))
+	b.left.Add(-int64(n))
 	return n, err
-}
-
-type readBudget struct {
-	allowance
-	cut atomic.Bool
 }
 
 func (b *readBudget) lift() {
@@ -52,7 +50,7 @@ func (b *readBudget) lift() {
 }
 
 func (b *readBudget) arm() {
-	b.left.Store(readBudgetBytes)
+	b.left.Store(b.size)
 }
 
 type budgetConn struct {
@@ -60,9 +58,12 @@ type budgetConn struct {
 	budget readBudget
 }
 
-func newBudgetConn(conn net.Conn) *budgetConn {
+func newBudgetConn(conn net.Conn, size int64) *budgetConn {
 	budgeted := &budgetConn{
 		Conn: conn,
+		budget: readBudget{
+			size: size,
+		},
 	}
 	budgeted.budget.arm()
 	return budgeted
@@ -98,10 +99,13 @@ type securedConn struct {
 }
 
 func newSecuredConn(conn net.Conn, config *tls.Config) *securedConn {
-	received := newBudgetConn(conn)
+	received := newBudgetConn(conn, receivedBudgetBytes)
 	secured := &securedConn{
 		Conn:     tls.Server(received, config),
 		received: received,
+		budget: readBudget{
+			size: readBudgetBytes,
+		},
 	}
 	secured.budget.arm()
 	return secured
@@ -110,8 +114,11 @@ func newSecuredConn(conn net.Conn, config *tls.Config) *securedConn {
 func (s *securedConn) Read(p []byte) (int, error) {
 	s.reading.Lock()
 	defer s.reading.Unlock()
-	s.received.budget.arm()
-	return s.budget.read(s.Conn, p)
+	n, err := s.budget.read(s.Conn, p)
+	if n > 0 {
+		s.received.budget.arm()
+	}
+	return n, err
 }
 
 func (s *securedConn) Close() error {
@@ -133,7 +140,11 @@ func (s *securedConn) closeUnderTheRead() error {
 }
 
 func (s *securedConn) HandshakeContext(ctx context.Context) error {
-	return withLentConn(s.Conn.HandshakeContext(ctx))
+	if err := s.Conn.HandshakeContext(ctx); err != nil {
+		return withLentConn(err)
+	}
+	s.received.budget.arm()
+	return nil
 }
 
 type lentConn struct {
@@ -168,7 +179,7 @@ func (l budgetListener) Accept() (net.Conn, error) {
 	if l.security != nil {
 		return newSecuredConn(conn, l.security), nil
 	}
-	return newBudgetConn(conn), nil
+	return newBudgetConn(conn, readBudgetBytes), nil
 }
 
 func connContext(ctx context.Context, conn net.Conn) context.Context {

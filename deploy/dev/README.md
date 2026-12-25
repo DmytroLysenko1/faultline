@@ -271,7 +271,7 @@ What you see: Warn `otlp.connections.refused{reason, peer, open, max_connections
 
 ### OTLP/HTTP on 4318
 
-`POST /v1/traces` with `Content-Type: application/x-protobuf`, plain or `Content-Encoding: gzip`, a body of at most 4 MiB before and after decompression, HTTP/1.1. JSON is not accepted. In a Collector this is the exporter `otlp_http` with its default encoding `proto`. The token, the slots, the shares and the rate are the ones of 4317, and an answer `200` is sent only after the journal acknowledged the spans. A refusal carries a protobuf `google.rpc.Status`; its message says what was wrong.
+`POST /v1/traces` with `Content-Type: application/x-protobuf`, plain or `Content-Encoding: gzip`, a body of at most 4 MiB before and after decompression, HTTP/1.1. JSON is not accepted. In a Collector this is the exporter `otlp_http` with its default encoding `proto`. The token, the slots, the shares and the rate are the ones of 4317, and an answer `200` is sent only after the journal acknowledged the spans. A refusal carries a protobuf `google.rpc.Status`; its message says what was wrong. The exception is a refusal of the request header (`400` or `431`): it comes from the HTTP server before the request is read and its body is plain text.
 
 | Status | Meaning | Retried by the client |
 |---|---|---|
@@ -283,8 +283,9 @@ What you see: Warn `otlp.connections.refused{reason, peer, open, max_connections
 | `429` with `Retry-After: 1` | `share`, `slots`, `rate`, or the stream is full: see [Refusals with `RESOURCE_EXHAUSTED`](#refusals-with-resource_exhausted) | yes |
 | `503` | the journal does not answer, the body was too slow, the role is stopping; with `Retry-After: 5` the token directory is stale | yes |
 | `504` | the deadline of the request expired before the journal acknowledged it; 4318 sets no deadline itself, and a journal that does not answer in `PUBLISH_TIMEOUT` is `503` | yes |
+| `431` | the request header holds more than 500 values | no |
 | `500` | an unexpected error, with an Error line in the log | no |
-| no answer, the connection closes | any other panic, with Error `otlp.panic`; the one with `kind=execute` also stops the role | yes |
+| no answer, the connection closes | without TLS, the request header is over the limit; or any other panic, with Error `otlp.panic`; the one with `kind=execute` also stops the role | yes |
 
 `404`, `405`, `413`, `415` and the broken gzip log Warn `otlp.http.refused{reason, token_id, peer, suppressed_requests}`, one per `reason` per 10 s; `404` and `405` are answered before the token is read, so their `token_id` is empty. In `pipeline.stats`:
 
