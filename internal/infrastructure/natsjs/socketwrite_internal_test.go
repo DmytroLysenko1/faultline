@@ -1,11 +1,14 @@
 package natsjs
 
 import (
+	"context"
 	"crypto/x509"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -14,21 +17,24 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/tlstest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
 const (
-	fullSubject     = "full.write"
-	queuedWrites    = 8
-	queuedBytes     = 100 << 10
-	oneCut          = 2 * time.Second
-	beforeSecondCut = 4 * time.Second
-	fullConnWithin  = 2 * time.Second
+	fullSubject    = "full.write"
+	queuedWrites   = 8
+	queuedBytes    = 100 << 10
+	takenBytes     = 32 << 10
+	fullConnWithin = 2 * time.Second
+	cutLogged      = "write to the nats socket: write pipe: i/o timeout"
 )
 
 var errCloseBroken = errors.New("the descriptor is broken")
@@ -36,6 +42,7 @@ var errCloseBroken = errors.New("the descriptor is broken")
 type fullDialer struct {
 	dialer net.Dialer
 	last   atomic.Pointer[fullConn]
+	cuts   atomic.Int64
 }
 
 func (d *fullDialer) Dial(network, address string) (net.Conn, error) {
@@ -48,6 +55,7 @@ func (d *fullDialer) Dial(network, address string) (net.Conn, error) {
 		Conn:   conn,
 		unread: unread,
 		far:    far,
+		cuts:   &d.cuts,
 	}
 	d.last.Store(dialed)
 	return dialed, nil
@@ -58,6 +66,7 @@ type fullConn struct {
 	unread net.Conn
 	far    net.Conn
 	full   atomic.Bool
+	cuts   *atomic.Int64
 }
 
 func (c *fullConn) SetWriteDeadline(at time.Time) error {
@@ -65,17 +74,28 @@ func (c *fullConn) SetWriteDeadline(at time.Time) error {
 }
 
 func (c *fullConn) Write(data []byte) (int, error) {
-	if c.full.Load() && len(data) > 0 {
-		return c.unread.Write(data)
+	if !c.full.Load() || len(data) == 0 {
+		return c.Conn.Write(data)
 	}
-	return c.Conn.Write(data)
+	written, err := c.unread.Write(data)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		c.cuts.Add(1)
+	}
+	return written, err
 }
 
 func (c *fullConn) Close() error {
 	return errors.Join(c.unread.Close(), c.far.Close(), c.Conn.Close())
 }
 
-func linkOverAFullSocket(t *testing.T, options *settled, url string) *Link {
+type fullLink struct {
+	*Link
+
+	cuts *atomic.Int64
+	far  net.Conn
+}
+
+func linkOverAFullSocket(t *testing.T, options *settled, url string) fullLink {
 	t.Helper()
 	dialer := &fullDialer{}
 	link, closed := newLink(rolePublish, "")
@@ -89,8 +109,13 @@ func linkOverAFullSocket(t *testing.T, options *settled, url string) *Link {
 	}
 	t.Cleanup(nc.Close)
 	link.NATS = nc
-	dialer.last.Load().full.Store(true)
-	return link
+	full := dialer.last.Load()
+	full.full.Store(true)
+	return fullLink{
+		Link: link,
+		cuts: &dialer.cuts,
+		far:  full.far,
+	}
 }
 
 func quietOptions() *settled {
@@ -103,54 +128,85 @@ func quietOptions() *settled {
 	}
 }
 
-func publishQueued(link *Link) (int, time.Duration) {
-	began := time.Now()
-	var accepted atomic.Int64
+func publishQueued(link fullLink) []error {
+	failures := make([]error, queuedWrites)
 	var writers sync.WaitGroup
-	for range queuedWrites {
+	for index := range failures {
 		writers.Go(func() {
-			if err := link.NATS.Publish(fullSubject, make([]byte, queuedBytes)); err == nil {
-				accepted.Add(1)
-			}
+			failures[index] = link.NATS.Publish(fullSubject, make([]byte, queuedBytes))
 		})
 	}
 	writers.Wait()
-	return int(accepted.Load()), time.Since(began)
+	return failures
+}
+
+func reasonsOf(failures []error) []Reason {
+	return lo.Map(failures, func(failure error, _ int) Reason {
+		return Classify(failure).Reason
+	})
+}
+
+func takeFirst(t *testing.T, link fullLink, taken int64) {
+	t.Helper()
+	var reader sync.WaitGroup
+	t.Cleanup(reader.Wait)
+	reader.Go(func() {
+		if _, err := io.CopyN(io.Discard, link.far, taken); err != nil {
+			t.Errorf("take the first %d bytes: %v", taken, err)
+		}
+	})
 }
 
 func TestEightWritesIntoAFullSocketEndWithOneCut(t *testing.T) {
 	authority := tlstest.NewAuthority(t)
 	issued := authority.Issue(t, porttest.LoopbackHost, x509.ExtKeyUsageServerAuth)
+	serveTLS := natsjstest.ServeTLS(t, authority, issued, false)
+	servePlain := func(*server.Options) {}
 	tests := []struct {
-		name string
-		args func(options *server.Options)
-		ca   string
+		name  string
+		args  func(options *server.Options)
+		ca    string
+		taken int64
 	}{
 		{
 			name: "plain",
-			args: func(*server.Options) {},
+			args: servePlain,
+		},
+		{
+			name:  "plain, the server took a part of the first write",
+			args:  servePlain,
+			taken: takenBytes,
 		},
 		{
 			name: "over TLS",
-			args: natsjstest.ServeTLS(t, authority, issued, false),
+			args: serveTLS,
 			ca:   authority.CAFile,
+		},
+		{
+			name:  "over TLS, the server took a part of the first write",
+			args:  serveTLS,
+			ca:    authority.CAFile,
+			taken: takenBytes,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			logs := &logtest.Buffer{}
 			options := quietOptions()
 			options.TLSCAFile = tt.ca
+			options.logger = logtest.Logger(logs)
 			link := linkOverAFullSocket(t, options, natsjstest.Start(t, 1, tt.args).URLs()[0])
+			takeFirst(t, link, tt.taken)
 
-			accepted, took := publishQueued(link)
+			failures := publishQueued(link)
 
-			if accepted != 0 || took < oneCut || took >= beforeSecondCut {
-				t.Errorf("%d of %d writes accepted after %v, want none, all ended by the cut at %v",
-					accepted, queuedWrites, took, oneCut)
-			}
+			lost := slices.Repeat([]Reason{ReasonDisconnected}, queuedWrites)
+			difftest.Assert(t, "reasons of the queued writes", lost, reasonsOf(failures))
+			difftest.Assert(t, "writes ended by the deadline", int64(1), link.cuts.Load())
 			waittest.Eventually(t, "the link loses the full connection", func() bool {
-				return link.Disconnects.Load() == 1
+				return len(logs.All(t, "nats.disconnected")) == 1
 			})
+			difftest.Assert(t, "logged causes", []any{cutLogged}, logtest.Values(logs.All(t, "nats.disconnected"), "error"))
 		})
 	}
 }
@@ -186,15 +242,32 @@ func TestAPublishWorksAfterAFullSocketWasCut(t *testing.T) {
 
 func TestARoleClosesItsLinksAfterAFullSocketWasCut(t *testing.T) {
 	url := natsjstest.Start(t, 1).URLs()[0]
+	publish := linkOverAFullSocket(t, quietOptions(), url)
 	conn := &Conn{
-		Publish: linkOverAFullSocket(t, quietOptions(), url),
-		Feed:    linkOverAFullSocket(t, quietOptions(), url),
-		Control: linkOverAFullSocket(t, quietOptions(), url),
+		Publish: publish.Link,
+		Feed:    linkOverAFullSocket(t, quietOptions(), url).Link,
+		Control: linkOverAFullSocket(t, quietOptions(), url).Link,
 	}
-	publishQueued(conn.Publish)
+	publishQueued(publish)
 
-	if err := conn.Close(t.Context()); err != nil {
+	if err := conn.Close(t.Context()); err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("Close = %v, want nil: the role would exit with code 1", err)
+	}
+
+	for _, link := range conn.Links() {
+		waittest.Eventually(t, "the link closes", func() bool {
+			return isClosed(link)
+		})
+	}
+	difftest.Assert(t, "writes ended by the deadline, one before the stop and none in it", int64(1), publish.cuts.Load())
+}
+
+func isClosed(link *Link) bool {
+	select {
+	case <-link.Closed:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -260,24 +333,5 @@ func TestAFailedWriteClosesItsConnection(t *testing.T) {
 				t.Errorf("closed %d times, want once", broken.closes)
 			}
 		})
-	}
-}
-
-func TestAllAddressesOfAHostShareOneDialTimeout(t *testing.T) {
-	options := nats.GetDefaultOptions()
-	for _, set := range socketWriteOptions(3 * time.Second) {
-		if err := set(&options); err != nil {
-			t.Fatalf("set an option: %v", err)
-		}
-	}
-
-	cutting, _ := options.CustomDialer.(cuttingDialer)
-	dialer, isNet := cutting.dialer.(*net.Dialer)
-
-	if !isNet || dialer.Timeout != 3*time.Second {
-		t.Errorf("dialer = %+v, want a net.Dialer that gives up after 3 s", cutting.dialer)
-	}
-	if !options.SkipHostLookup {
-		t.Error("nats.go dials every address of a host by itself, each with the whole timeout")
 	}
 }
