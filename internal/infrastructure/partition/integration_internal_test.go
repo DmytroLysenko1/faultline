@@ -107,6 +107,13 @@ func TestTheNextStartResumesFromTheFinalCheckpointAndDoesNotRereadWhatItCovers(t
 	if resumed["found"] != true || resumed["after"] == float64(0) {
 		t.Errorf("second feed_resumed %v, want the final checkpoint found", resumed)
 	}
+	since := first.unit.resumed.Builder.Continuity().Since
+	if since.IsZero() {
+		t.Fatal("the first life left no bound")
+	}
+	if got := second.unit.resumed.Builder.Continuity().Since; !got.Equal(since) {
+		t.Errorf("the second life reads without a gap since %s, want the bound of the first life %s", got, since)
+	}
 }
 
 func TestASecondPartitionRemindsWithTheHolderWhileWaitingAndTakesOverOnRelease(t *testing.T) {
