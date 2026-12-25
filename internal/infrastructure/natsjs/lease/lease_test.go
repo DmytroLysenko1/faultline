@@ -233,14 +233,22 @@ func TestARenewedKeyExpiresTheTTLAfterItsLastRenewal(t *testing.T) {
 func keyAgeAtTakeover(t *testing.T, writes jetstream.KeyWatcher) time.Duration {
 	t.Helper()
 	var renewed time.Time
-	for entry := range writes.Updates() {
-		if strings.HasPrefix(string(entry.Value()), second) {
-			return entry.Created().Sub(renewed)
+	limit := time.NewTimer(natsjstest.SettleWithin)
+	defer limit.Stop()
+	for {
+		select {
+		case entry, open := <-writes.Updates():
+			if !open {
+				t.Fatal("the watch ended before the takeover")
+			}
+			if strings.HasPrefix(string(entry.Value()), second) {
+				return entry.Created().Sub(renewed)
+			}
+			renewed = entry.Created()
+		case <-limit.C:
+			t.Fatalf("the watch showed no takeover by %s within %s", second, natsjstest.SettleWithin)
 		}
-		renewed = entry.Created()
 	}
-	t.Fatal("the watch ended before the takeover")
-	return 0
 }
 
 func TestADeletedBucketLosesTheLeaseAtTheTTL(t *testing.T) {
