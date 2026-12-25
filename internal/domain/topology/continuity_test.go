@@ -61,11 +61,17 @@ func (s *skewedSender) half(t *testing.T, side kind.Kind, trace uint64, service 
 	sent := telemetrytest.NumberedSpan(t, side, trace, fmt.Sprintf("svc-%d", service))
 	end := at.Add(s.ahead[service])
 	sent.Interval = eventtime.FromUnixNanos(uint64(end.Add(-time.Millisecond).UnixNano()), uint64(end.UnixNano()))
-	first := arrival{at: at.Add(s.rng.N(cutPairSpread)), span: sent}
+	first := arrival{
+		at:   at.Add(s.rng.N(cutPairSpread)),
+		span: sent,
+	}
 	if s.rng.IntN(cutRepeatOneIn) != 0 {
 		return []arrival{first}
 	}
-	return []arrival{first, {at: first.at.Add(s.rng.N(cutRepeatWithin)), span: sent}}
+	return []arrival{first, {
+		at:   first.at.Add(s.rng.N(cutRepeatWithin)),
+		span: sent,
+	}}
 }
 
 func (s *skewedSender) journal(t *testing.T) []batch.Batch {
@@ -106,13 +112,14 @@ func (c seriesCounts) requests() uint64 {
 
 func windowsOf(log *topologytest.WindowLog, size time.Duration) map[time.Time]seriesCounts {
 	windows := map[time.Time]seriesCounts{}
-	for _, window := range log.Windows {
-		for at := window.From; at.Before(window.To); at = at.Add(size) {
+	for i := range log.Windows {
+		for at := log.Windows[i].From; at.Before(log.Windows[i].To); at = at.Add(size) {
 			windows[at] = seriesCounts{}
 		}
-		for _, row := range window.Rows {
-			windows[row.From][row.Series] = row.Counts
-		}
+	}
+	rows := log.Rows()
+	for i := range rows {
+		windows[rows[i].From][rows[i].Series] = rows[i].Counts
 	}
 	return windows
 }
@@ -136,15 +143,42 @@ func TestNoWindowIsShortAfterACutJournal(t *testing.T) {
 		ahead time.Duration
 		more  bool
 	}{
-		{size: small},
-		{size: small, ahead: 10 * time.Second},
-		{size: small, ahead: 25 * time.Second, more: true},
-		{size: small, ahead: 30 * time.Second, more: true},
-		{size: usual},
-		{size: usual, ahead: 10 * time.Second},
-		{size: usual, ahead: 25 * time.Second},
-		{size: usual, ahead: 30 * time.Second},
-		{size: large, ahead: 30 * time.Second},
+		{
+			size: small,
+		},
+		{
+			size:  small,
+			ahead: 10 * time.Second,
+		},
+		{
+			size:  small,
+			ahead: 25 * time.Second,
+			more:  true,
+		},
+		{
+			size:  small,
+			ahead: 30 * time.Second,
+			more:  true,
+		},
+		{
+			size: usual,
+		},
+		{
+			size:  usual,
+			ahead: 10 * time.Second,
+		},
+		{
+			size:  usual,
+			ahead: 25 * time.Second,
+		},
+		{
+			size:  usual,
+			ahead: 30 * time.Second,
+		},
+		{
+			size:  large,
+			ahead: 30 * time.Second,
+		},
 	} {
 		t.Run(fmt.Sprintf("windows of %s and clocks up to %s ahead", tt.size, tt.ahead), func(t *testing.T) {
 			limits := topologytest.Limits()
@@ -195,8 +229,15 @@ func TestACutWindowShowsNoRate(t *testing.T) {
 		args time.Duration
 		want time.Duration
 	}{
-		{name: "the reading began inside the window", args: time.Second},
-		{name: "the reading began with the window", args: 0, want: redWindow},
+		{
+			name: "the reading began inside the window",
+			args: time.Second,
+		},
+		{
+			name: "the reading began with the window",
+			args: 0,
+			want: redWindow,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -242,8 +283,15 @@ func TestAFullGraphMarksItsWindows(t *testing.T) {
 		args []string
 		want bool
 	}{
-		{name: "at its limit it refused nobody", args: []string{"cart", "cart"}},
-		{name: "a third service was refused", args: []string{"cart", "payment"}, want: true},
+		{
+			name: "at its limit it refused nobody",
+			args: []string{"cart", "cart"},
+		},
+		{
+			name: "a third service was refused",
+			args: []string{"cart", "payment"},
+			want: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -269,9 +317,23 @@ func TestARaisedLimitMakesTheBoundaryUnknown(t *testing.T) {
 		nodes int
 		want  bool
 	}{
-		{name: "raised over a graph that refused a service", args: []string{"cart", "payment"}, nodes: 3},
-		{name: "the same limit", args: []string{"cart", "payment"}, nodes: 2, want: true},
-		{name: "raised over a graph that refused nobody", args: []string{"cart"}, nodes: 3, want: true},
+		{
+			name:  "raised over a graph that refused a service",
+			args:  []string{"cart", "payment"},
+			nodes: 3,
+		},
+		{
+			name:  "the same limit",
+			args:  []string{"cart", "payment"},
+			nodes: 2,
+			want:  true,
+		},
+		{
+			name:  "raised over a graph that refused nobody",
+			args:  []string{"cart"},
+			nodes: 3,
+			want:  true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -362,9 +424,18 @@ func TestTheContinuityIsACopy(t *testing.T) {
 		Since: start,
 		Heard: start.Add(120 * time.Second),
 		Pauses: []topology.Pause{
-			{From: start, Until: start.Add(60 * time.Second)},
-			{From: start.Add(60 * time.Second), Until: start.Add(100 * time.Second)},
-			{From: start.Add(100 * time.Second), Until: start.Add(120 * time.Second)},
+			{
+				From:  start,
+				Until: start.Add(60 * time.Second),
+			},
+			{
+				From:  start.Add(60 * time.Second),
+				Until: start.Add(100 * time.Second),
+			},
+			{
+				From:  start.Add(100 * time.Second),
+				Until: start.Add(120 * time.Second),
+			},
 		},
 	}
 	if diff := cmp.Diff(want, saved); diff != "" {

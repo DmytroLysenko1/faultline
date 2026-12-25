@@ -30,9 +30,21 @@ func TestBinsListZerosThenStepsBetweenBinsWithTheirCounts(t *testing.T) {
 		Args *sketch.Sketch
 		Want []uint64
 	}{
-		{Name: "two zeros, one sample in bin 120, three in bin 300", Args: filled, Want: []uint64{2, 2, 120, 1, 180, 3}},
-		{Name: "no samples", Args: &sketch.Sketch{}, Want: []uint64{0, 0}},
-		{Name: "zeros only", Args: record(arena, []int64{0}), Want: []uint64{1, 0}},
+		{
+			Name: "two zeros, one sample in bin 120, three in bin 300",
+			Args: filled,
+			Want: []uint64{2, 2, 120, 1, 180, 3},
+		},
+		{
+			Name: "no samples",
+			Args: &sketch.Sketch{},
+			Want: []uint64{0, 0},
+		},
+		{
+			Name: "zeros only",
+			Args: record(arena, []int64{0}),
+			Want: []uint64{1, 0},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {

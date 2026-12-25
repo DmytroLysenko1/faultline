@@ -308,8 +308,17 @@ func TestTheWindowSinkSeesSubjectAndOperationRows(t *testing.T) {
 	flush(builder, start)
 
 	frontend, cart := telemetrytest.Service("frontend"), telemetrytest.Service("cart")
-	edge := topologytest.Series{Kind: traffic.SeriesSubject, Subject: traffic.SubjectEdge, Caller: frontend, Callee: cart}
-	served := topologytest.Series{Kind: traffic.SeriesSubject, Subject: traffic.SubjectNode, Callee: cart}
+	edge := topologytest.Series{
+		Kind:    traffic.SeriesSubject,
+		Subject: traffic.SubjectEdge,
+		Caller:  frontend,
+		Callee:  cart,
+	}
+	served := topologytest.Series{
+		Kind:    traffic.SeriesSubject,
+		Subject: traffic.SubjectNode,
+		Callee:  cart,
+	}
 	row := func(series topologytest.Series, requests, failed uint64) topologytest.LoggedRow {
 		return topologytest.LoggedRow{
 			From:   start,
@@ -461,13 +470,25 @@ func oracleRED(calls []redCall) map[redKey]redCounts {
 		current := &calls[i]
 		caller, callee := telemetrytest.Service(current.Caller), telemetrytest.Service(current.Callee)
 		name := topologytest.OperationOf(current.Trace)
-		edge := topologytest.Series{Kind: traffic.SeriesSubject, Subject: traffic.SubjectEdge, Caller: caller, Callee: callee}
-		served := topologytest.Series{Kind: traffic.SeriesSubject, Subject: traffic.SubjectNode, Callee: callee}
+		edge := topologytest.Series{
+			Kind:    traffic.SeriesSubject,
+			Subject: traffic.SubjectEdge,
+			Caller:  caller,
+			Callee:  callee,
+		}
+		served := topologytest.Series{
+			Kind:    traffic.SeriesSubject,
+			Subject: traffic.SubjectNode,
+			Callee:  callee,
+		}
 		add(edge, current)
 		add(served, current)
 		for _, subject := range []topologytest.Series{edge, served} {
 			subject.Kind = traffic.SeriesOperation
-			subject.Operation = operation.Operation{Protocol: operation.ProtocolHTTP, Name: name}
+			subject.Operation = operation.Operation{
+				Protocol: operation.ProtocolHTTP,
+				Name:     name,
+			}
 			add(subject, current)
 		}
 	}
@@ -476,8 +497,12 @@ func oracleRED(calls []redCall) map[redKey]redCounts {
 
 func countedBySeries(rows []topologytest.LoggedRow) map[redKey]redCounts {
 	got := make(map[redKey]redCounts, len(rows))
-	for _, row := range rows {
-		key := redKey{Series: row.Series, Start: row.From.UnixNano()}
+	for i := range rows {
+		row := &rows[i]
+		key := redKey{
+			Series: row.Series,
+			Start:  row.From.UnixNano(),
+		}
 		counted := got[key]
 		counted.Requests += row.Counts.Requests
 		counted.Failed += row.Counts.Failed
@@ -578,7 +603,11 @@ func TestWindowsAreAFunctionOfTheJournal(t *testing.T) {
 			}
 			flush(builder, telemetrytest.Epoch().Add(redWindowsSpan*redWindow))
 			snapshot := builder.Snapshot()
-			return closed{Windows: log.Windows, Nodes: snapshot.Nodes, Edges: snapshot.Edges}
+			return closed{
+				Windows: log.Windows,
+				Nodes:   snapshot.Nodes,
+				Edges:   snapshot.Edges,
+			}
 		}
 		never := replay(func(int) bool { return false })
 		sometimes := replay(func(index int) bool { return index%fireEvery == 0 })

@@ -70,11 +70,31 @@ func TestABrokenClockMarksOneWindow(t *testing.T) {
 		Args time.Duration
 		Want int
 	}{
-		{Name: "10 min past the deadline", Args: 660 * time.Second, Want: 67},
-		{Name: "a nanosecond more", Args: 660*time.Second + 1, Want: 1},
-		{Name: "11 min old", Args: 670 * time.Second, Want: 1},
-		{Name: "three days old", Args: 3 * day, Want: 1},
-		{Name: "forty days old", Args: 40 * day, Want: 1},
+		{
+			Name: "10 min past the deadline",
+			Args: 660 * time.Second,
+			Want: 67,
+		},
+		{
+			Name: "a nanosecond more",
+			Args: 660*time.Second + 1,
+			Want: 1,
+		},
+		{
+			Name: "11 min old",
+			Args: 670 * time.Second,
+			Want: 1,
+		},
+		{
+			Name: "three days old",
+			Args: 3 * day,
+			Want: 1,
+		},
+		{
+			Name: "forty days old",
+			Args: 40 * day,
+			Want: 1,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {

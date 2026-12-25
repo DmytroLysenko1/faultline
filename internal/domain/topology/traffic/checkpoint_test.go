@@ -63,7 +63,11 @@ func restoreTraffic(t *testing.T, limits *traffic.Limits, known *traffic.Subject
 		return nil, err
 	}
 	r.End()
-	return &harness{t: t, traffic: restored, log: log}, r.Finish()
+	return &harness{
+		t:       t,
+		traffic: restored,
+		log:     log,
+	}, r.Finish()
 }
 
 type published struct {

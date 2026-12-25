@@ -16,7 +16,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 )
 
@@ -37,10 +36,6 @@ type entry struct {
 
 func seconds(count float64) time.Duration {
 	return time.Duration(count * float64(time.Second))
-}
-
-func moment(second int) time.Time {
-	return telemetrytest.Epoch().Add(time.Duration(second) * time.Second)
 }
 
 func secondOf(at time.Time) int {
@@ -92,7 +87,9 @@ func exports(step, from, until int) []entry {
 func heartbeats(from, until int) []entry {
 	var made []entry
 	for second := from; second < until; second += heartbeatEvery {
-		made = append(made, entry{at: time.Duration(second) * time.Second})
+		made = append(made, entry{
+			at: time.Duration(second) * time.Second,
+		})
 	}
 	return made
 }
@@ -105,12 +102,17 @@ func afterAGap(journal []entry) []entry {
 func kept(sent []entry, until time.Duration) []entry {
 	var journal []entry
 	last := sent[0].at
-	for _, one := range append(slices.Clone(sent), entry{at: until, lost: true}) {
+	for _, one := range append(slices.Clone(sent), entry{
+		at:   until,
+		lost: true,
+	}) {
 		if one.lost && one.at != until {
 			continue
 		}
 		for beat := last + heartbeatEvery*time.Second; beat < one.at; beat += heartbeatEvery * time.Second {
-			journal = append(journal, entry{at: beat})
+			journal = append(journal, entry{
+				at: beat,
+			})
 		}
 		if !one.lost {
 			journal, last = append(journal, one), one.at
@@ -154,8 +156,15 @@ func (p *processed) live(t *testing.T, journal []entry) {
 	}
 	p.builder, p.store = resumed.Builder, processingtest.NewCheckpointStore(t, nil)
 	pipeline, err := processing.NewPipeline(processingtest.NewIterationFeed(p.deliveries(t, journal)...), resumed.Builder,
-		&lastPublisher{}, p.store, &clocktest.Stepping{At: telemetrytest.Epoch(), Step: receiveStep},
-		processing.Cadence{FirePeriod: neverFire, MaxHeldBytes: publishEach, CheckpointInterval: neverFire})
+		&lastPublisher{}, p.store, &clocktest.Stepping{
+			At:   telemetrytest.Epoch(),
+			Step: receiveStep,
+		},
+		processing.Cadence{
+			FirePeriod:         neverFire,
+			MaxHeldBytes:       publishEach,
+			CheckpointInterval: neverFire,
+		})
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
@@ -167,7 +176,9 @@ func (p *processed) live(t *testing.T, journal []entry) {
 
 func processLives(t *testing.T, lives ...[]entry) *processed {
 	t.Helper()
-	seen := &processed{store: processingtest.NewCheckpointStore(t, nil)}
+	seen := &processed{
+		store: processingtest.NewCheckpointStore(t, nil),
+	}
 	for _, journal := range lives {
 		seen.live(t, journal)
 	}
@@ -176,7 +187,7 @@ func processLives(t *testing.T, lives ...[]entry) *processed {
 
 func (p *processed) at(second int) (topologytest.LoggedWindow, bool) {
 	index := slices.IndexFunc(p.Windows, func(window topologytest.LoggedWindow) bool {
-		return !moment(second).Before(window.From) && moment(second).Before(window.To)
+		return !telemetrytest.At(second).Before(window.From) && telemetrytest.At(second).Before(window.To)
 	})
 	if index < 0 {
 		return topologytest.LoggedWindow{}, false
@@ -197,7 +208,7 @@ func (p *processed) missing(from, until int) []int {
 func (p *processed) silent(from, until int) []int {
 	var named []int
 	for second := from; second < until; second += windowSeconds {
-		if window, stored := p.at(second); stored && window.Silent != (traffic.Pause{}) {
+		if window, stored := p.at(second); stored && window.Silent != (topology.Pause{}) {
 			named = append(named, second)
 		}
 	}
@@ -207,7 +218,7 @@ func (p *processed) silent(from, until int) []int {
 func (p *processed) late(service string, from, until int) []int {
 	var named []int
 	for second := from; second < until; second += windowSeconds {
-		if p.lateIn(service, moment(second), moment(second+windowSeconds)) {
+		if p.lateIn(service, telemetrytest.At(second), telemetrytest.At(second+windowSeconds)) {
 			named = append(named, second)
 		}
 	}
@@ -239,8 +250,8 @@ func TestAGapMovesTheBoundary(t *testing.T) {
 	seen := processLives(t, slices.Concat(exports(5, 1000, 1400), afterAGap(exports(5, 1400, 1800))))
 
 	requireSteps(t, "windows with no data", stepsOf(1330, 1440), seen.missing(1040, 1730))
-	if got := seen.builder.Traffic.Uncovered; got == 0 {
-		t.Error("the windows around the gap were not counted")
+	if got := seen.builder.Uncovered; got != 22 {
+		t.Errorf("got %d windows counted as not covered, want 11 before the first bound and 11 around the gap", got)
 	}
 }
 
@@ -289,8 +300,9 @@ func TestAPauseIsWrittenInItsOwnWindows(t *testing.T) {
 		},
 		{
 			name: "ends with a gap",
-			args: [][]entry{slices.Concat(exports(5, 1000, 1400), heartbeats(1430, 2000),
-				afterAGap(exports(5, 2000, 2400)))},
+			args: [][]entry{
+				slices.Concat(exports(5, 1000, 1400), heartbeats(1430, 2000), afterAGap(exports(5, 2000, 2400))),
+			},
 			from:    1100,
 			until:   2300,
 			silent:  stepsOf(1330, 1930),
@@ -347,7 +359,9 @@ func TestAHeartbeatIsNoExport(t *testing.T) {
 	requireSteps(t, "windows with the pause", stepsOf(1340, 5040), seen.silent(1100, 5300))
 	requireSteps(t, "windows with no data", nil, seen.missing(1100, 5300))
 	window, _ := seen.at(3000)
-	want := traffic.Pause{From: moment(1395)}
+	want := topology.Pause{
+		From: telemetrytest.At(1395),
+	}
 	if diff := gocmp.Diff(want, window.Silent); diff != "" {
 		t.Errorf("the pause of the window at 3000 (-want +got):\n%s", diff)
 	}
@@ -357,7 +371,7 @@ func meetsAPause(journal []entry, window *topologytest.LoggedWindow) bool {
 	heardBefore := window.To.Add(time.Minute)
 	for i, next := range journal[1:] {
 		last := telemetrytest.Epoch().Add(journal[i].at)
-		reach := moment((secondOf(telemetrytest.Epoch().Add(next.at))/windowSeconds + 4) * windowSeconds)
+		reach := telemetrytest.At((secondOf(telemetrytest.Epoch().Add(next.at))/windowSeconds + 4) * windowSeconds)
 		if next.at-journal[i].at >= 15*time.Second && !last.After(heardBefore) && reach.After(window.From) {
 			return true
 		}
@@ -372,7 +386,11 @@ func TestAWindowCarriesExactlyThePausesItMet(t *testing.T) {
 		at := seconds(1000)
 		for range 600 {
 			at += seconds(-spacing * math.Log(1-random.Float64())).Truncate(time.Second)
-			journal = append(journal, entry{at: at, ages: []time.Duration{0}, service: processingtest.Callee})
+			journal = append(journal, entry{
+				at:      at,
+				ages:    []time.Duration{0},
+				service: processingtest.Callee,
+			})
 		}
 
 		seen := processLives(t, journal)
@@ -382,7 +400,7 @@ func TestAWindowCarriesExactlyThePausesItMet(t *testing.T) {
 		}
 		for i := range seen.Windows {
 			window := &seen.Windows[i]
-			if got, want := window.Silent != (traffic.Pause{}), meetsAPause(journal, window); got != want {
+			if got, want := window.Silent != (topology.Pause{}), meetsAPause(journal, window); got != want {
 				t.Errorf("exports %g s apart: the window %d–%d names a pause: %t, want %t", spacing,
 					secondOf(window.From), secondOf(window.To), got, want)
 			}
@@ -398,7 +416,11 @@ type outage struct {
 func sentThrough(pace, until float64, ages []time.Duration, outages ...outage) []entry {
 	var sent []entry
 	for at := 1000.0; at < until; at += pace {
-		one := entry{at: seconds(at), ages: ages, service: processingtest.Callee}
+		one := entry{
+			at:      seconds(at),
+			ages:    ages,
+			service: processingtest.Callee,
+		}
 		one.lost = slices.ContainsFunc(outages, func(cut outage) bool {
 			return cut.from <= at && at < cut.until
 		})
@@ -417,17 +439,6 @@ func sentPerWindow(sent []entry) map[int]uint64 {
 	return counted
 }
 
-func requestsOf(window *topologytest.LoggedWindow, service string) uint64 {
-	requests := uint64(0)
-	for _, row := range window.Rows {
-		if row.Series.Kind == traffic.SeriesSubject && row.Series.Subject == traffic.SubjectNode &&
-			row.Series.Callee.Name == service {
-			requests += row.Counts.Requests
-		}
-	}
-	return requests
-}
-
 func (p *processed) shortWindows(sent []entry) (named, unnamed []int) {
 	truth := sentPerWindow(sent)
 	for i := range p.Windows {
@@ -436,10 +447,10 @@ func (p *processed) shortWindows(sent []entry) (named, unnamed []int) {
 		for second := secondOf(window.From); second < secondOf(window.To); second += windowSeconds {
 			want += truth[second]
 		}
-		if requestsOf(window, processingtest.Callee) >= want {
+		if window.ServedBy(processingtest.Callee) >= want {
 			continue
 		}
-		if window.Silent == (traffic.Pause{}) && !p.lateIn(processingtest.Callee, window.From, window.To) {
+		if window.Silent == (topology.Pause{}) && !p.lateIn(processingtest.Callee, window.From, window.To) {
 			unnamed = append(unnamed, secondOf(window.From))
 			continue
 		}
@@ -462,7 +473,10 @@ func TestAnOutageIsNamedWhateverTheClocks(t *testing.T) {
 	t.Run("ahead", func(t *testing.T) {
 		for _, ahead := range []float64{0, .5, 1, 5, 20, 30} {
 			for end := 1435.7; end < 1445; end += 3 {
-				sent := sentThrough(.5, 1700, []time.Duration{-seconds(ahead)}, outage{from: end - 40, until: end})
+				sent := sentThrough(.5, 1700, []time.Duration{-seconds(ahead)}, outage{
+					from:  end - 40,
+					until: end,
+				})
 				requireEveryShortWindowNamed(t, sent, 1700)
 			}
 		}
@@ -470,8 +484,14 @@ func TestAnOutageIsNamedWhateverTheClocks(t *testing.T) {
 	t.Run("old spans", func(t *testing.T) {
 		for _, age := range []float64{1, 45, 60, 75, 90, 120, 300, 900} {
 			for size := 16.0; size < 36; size += 6 {
-				sent := sentThrough(1, 3200, []time.Duration{seconds(age)}, outage{from: 2200, until: 2200 + size},
-					outage{from: 2500, until: 2505 + size})
+				sent := sentThrough(1, 3200, []time.Duration{seconds(age)}, outage{
+					from:  2200,
+					until: 2200 + size,
+				},
+					outage{
+						from:  2500,
+						until: 2505 + size,
+					})
 				requireEveryShortWindowNamed(t, sent, 3200)
 			}
 		}
@@ -484,7 +504,10 @@ func TestLateSpansLostInAnOutageAreMarked(t *testing.T) {
 		size float64
 	}{{58, 40}, {65, 40}, {75, 40}, {90, 20}, {120, 40}, {300, 300}, {590, 40}, {650, 40}} {
 		for start := 2000.0; start < 2010; start += 3 {
-			sent := sentThrough(1, 3200, []time.Duration{0, seconds(tt.age)}, outage{from: start, until: start + tt.size})
+			sent := sentThrough(1, 3200, []time.Duration{0, seconds(tt.age)}, outage{
+				from:  start,
+				until: start + tt.size,
+			})
 			requireEveryShortWindowNamed(t, sent, 3200)
 		}
 	}

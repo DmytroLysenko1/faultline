@@ -22,14 +22,21 @@ func pauseOf(silent traffic.Pause) pause {
 	case silent == traffic.Pause{}:
 		return pause{}
 	case silent.Until.IsZero():
-		return pause{From: second(silent.From), Until: ongoing}
+		return pause{
+			From:  second(silent.From),
+			Until: ongoing,
+		}
 	}
-	return pause{From: second(silent.From), Until: second(silent.Until)}
+	return pause{
+		From:  second(silent.From),
+		Until: second(silent.Until),
+	}
 }
 
 func (h *harness) silences() map[int]pause {
 	named := make(map[int]pause)
-	for _, window := range h.log.Windows {
+	for i := range h.log.Windows {
+		window := &h.log.Windows[i]
 		if silent := pauseOf(window.Silent); silent != (pause{}) {
 			named[second(window.From)] = silent
 		}
@@ -47,7 +54,11 @@ func everySecond(from, to int) []int {
 
 func TestAWindowIsCompleteFromTheFirstWindowNoLostSpanCouldReach(t *testing.T) {
 	limits := testLimits()
-	want := map[int]int{0: 40, 9: 40, 10: 50}
+	want := map[int]int{
+		0:  40,
+		9:  40,
+		10: 50,
+	}
 	got := make(map[int]int, len(want))
 	for received := range want {
 		got[received] = second(limits.CompleteFrom(at(received)))
@@ -61,7 +72,10 @@ func TestARestartNamesTheFirstCompleteWindowAndForgetsThePauses(t *testing.T) {
 	h := newHarness(t, testLimits())
 	h.hear(20, 40)
 	complete := h.traffic.RestartAt(at(47))
-	want := traffic.Continuity{Since: at(47), Heard: at(47)}
+	want := traffic.Continuity{
+		Since: at(47),
+		Heard: at(47),
+	}
 	if diff := cmp.Diff(want, h.traffic.Continuity); diff != "" || second(complete) != 80 {
 		t.Errorf("complete from %d s, want 80 s; continuity (-want +got):\n%s", second(complete), diff)
 	}
@@ -74,12 +88,41 @@ func TestTheLongerPauseIsNamed(t *testing.T) {
 		Beat int
 		Want pause
 	}{
-		{Name: "a finished pause longer than the ongoing one", Args: []int{70, 100, 105}, Beat: 125, Want: pause{70, 100}},
-		{Name: "an ongoing pause longer than the finished one", Args: []int{70, 86}, Beat: 106, Want: pause{86, ongoing}},
-		{Name: "the longer of two finished pauses", Args: []int{70, 100, 120, 125}, Beat: 126, Want: pause{70, 100}},
-		{Name: "14 s are no pause", Args: []int{70, 84}, Beat: 98},
-		{Name: "15 s finished", Args: []int{70, 85}, Beat: 95, Want: pause{70, 85}},
-		{Name: "15 s ongoing", Args: []int{70}, Beat: 85, Want: pause{70, ongoing}},
+		{
+			Name: "a finished pause longer than the ongoing one",
+			Args: []int{70, 100, 105},
+			Beat: 125,
+			Want: pause{70, 100},
+		},
+		{
+			Name: "an ongoing pause longer than the finished one",
+			Args: []int{70, 86},
+			Beat: 106,
+			Want: pause{86, ongoing},
+		},
+		{
+			Name: "the longer of two finished pauses",
+			Args: []int{70, 100, 120, 125},
+			Beat: 126,
+			Want: pause{70, 100},
+		},
+		{
+			Name: "14 s are no pause",
+			Args: []int{70, 84},
+			Beat: 98,
+		},
+		{
+			Name: "15 s finished",
+			Args: []int{70, 85},
+			Beat: 95,
+			Want: pause{70, 85},
+		},
+		{
+			Name: "15 s ongoing",
+			Args: []int{70},
+			Beat: 85,
+			Want: pause{70, ongoing},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
@@ -100,7 +143,9 @@ func TestAPauseIsNamedUpToTheFirstCompleteWindowAfterIt(t *testing.T) {
 	h.hear(everySecond(0, 100)...)
 	h.hear(everySecond(125, 260)...)
 	const idleBlock = 40
-	want := map[int]pause{idleBlock: {100, 125}}
+	want := map[int]pause{
+		idleBlock: {100, 125},
+	}
 	for start := 60; start < 160; start += 10 {
 		want[start] = pause{100, 125}
 	}
@@ -132,12 +177,20 @@ func TestPausesAreBounded(t *testing.T) {
 		Args []time.Duration
 		Want int
 	}{
-		{Name: "a thousand ever shorter pauses", Args: shrinking(time.Minute, 1000), Want: 8},
+		{
+			Name: "a thousand ever shorter pauses",
+			Args: shrinking(time.Minute, 1000),
+			Want: 8,
+		},
 		{Name: "a longer pause replaces the shorter ones before it", Args: []time.Duration{
 			16 * time.Second, 17 * time.Second, 18 * time.Second, 19 * time.Second, 20 * time.Second, 21 * time.Second,
 			22 * time.Second, 23 * time.Second,
 		}, Want: 1},
-		{Name: "a pause replaces one of its length", Args: []time.Duration{time.Minute, time.Minute}, Want: 1},
+		{
+			Name: "a pause replaces one of its length",
+			Args: []time.Duration{time.Minute, time.Minute},
+			Want: 1,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
@@ -152,9 +205,15 @@ func TestPausesAreBounded(t *testing.T) {
 
 func TestTheCapHoldsWhateverTheImage(t *testing.T) {
 	h := newHarness(t, testLimits())
-	image := traffic.Continuity{Since: at(0), Heard: at(9000)}
+	image := traffic.Continuity{
+		Since: at(0),
+		Heard: at(9000),
+	}
 	for i := range 9 {
-		image.Pauses = append(image.Pauses, traffic.Pause{From: at(900 * i), Until: at(900*i + 200 - i)})
+		image.Pauses = append(image.Pauses, traffic.Pause{
+			From:  at(900 * i),
+			Until: at(900*i + 200 - i),
+		})
 	}
 	h.traffic.Continue(image)
 	h.pauseFor(shrinking(3*time.Minute, 1000)...)
@@ -178,7 +237,10 @@ func TestAKeptPauseIsInTheJournal(t *testing.T) {
 	for _, length := range shrinking(time.Minute, 20) {
 		from := h.traffic.Continuity.Heard
 		h.pauseFor(length)
-		inJournal[traffic.Pause{From: from, Until: from.Add(length)}] = true
+		inJournal[traffic.Pause{
+			From:  from,
+			Until: from.Add(length),
+		}] = true
 	}
 	kept := h.traffic.Continuity.Pauses
 	invented := slices.DeleteFunc(slices.Clone(kept), func(each traffic.Pause) bool {
@@ -194,7 +256,10 @@ func TestAStepBackOfTheClockMakesNoPause(t *testing.T) {
 	for _, received := range []int{1, 2, -28, -27, 3, 4} {
 		h.traffic.HeardAt(at(received))
 	}
-	if diff := cmp.Diff(traffic.Continuity{Since: base.Add(-longKnown), Heard: at(4)}, h.traffic.Continuity); diff != "" {
+	if diff := cmp.Diff(traffic.Continuity{
+		Since: base.Add(-longKnown),
+		Heard: at(4),
+	}, h.traffic.Continuity); diff != "" {
 		t.Errorf("after the clock stepped back by 30 s (-want +got):\n%s", diff)
 	}
 }

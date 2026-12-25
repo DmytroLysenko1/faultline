@@ -67,10 +67,21 @@ func TestACallIsCountedForItsEdgeAndItsOperation(t *testing.T) {
 	h.flush()
 
 	subject := edgeSeries(traffic.SeriesSubject)
-	counts := red.Counts{Requests: 2, Failed: 1}
+	counts := red.Counts{
+		Requests: 2,
+		Failed:   1,
+	}
 	rows := []topologytest.LoggedRow{
-		{From: base, Series: subject, Counts: counts},
-		{From: base, Series: operationSeries(&subject, route), Counts: counts},
+		{
+			From:   base,
+			Series: subject,
+			Counts: counts,
+		},
+		{
+			From:   base,
+			Series: operationSeries(&subject, route),
+			Counts: counts,
+		},
 	}
 	if diff := cmp.Diff(rows, h.log.Rows()); diff != "" {
 		t.Errorf("rows of the closed window (-want +got):\n%s", diff)
@@ -82,7 +93,13 @@ func TestACallIsCountedForItsEdgeAndItsOperation(t *testing.T) {
 	}
 	shown := h.edgeRED().Final
 	got := final{shown.Kind, shown.Requests, shown.Failed, shown.LatencySamples, shown.Observed}
-	want := final{Kind: red.PaneOnTime, Requests: 2, Failed: 1, Samples: 2, Observed: windowSize}
+	want := final{
+		Kind:     red.PaneOnTime,
+		Requests: 2,
+		Failed:   1,
+		Samples:  2,
+		Observed: windowSize,
+	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("final of the edge (-want +got):\n%s", diff)
 	}

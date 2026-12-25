@@ -10,14 +10,18 @@ func (w *Windows[K, C]) Begin(mark Mark, anchor time.Time) {
 		w.batch.open = true
 		return
 	}
-	unreleased := w.expiredBefore(w.batch.firstLive)
-	w.batch = w.batchAt(w.monotonicMark(mark))
-	if unreleased > 0 && w.expiredBefore(w.batch.firstLive) > unreleased {
-		panic("stream: a window expires while an expired one is not retired")
-	}
+	w.advanceTo(w.monotonicMark(mark))
 	w.batch.open = true
 	w.batch.anchorID = w.clampToHorizon(w.cfg.windowID(anchor))
 	w.finalizeDue()
+}
+
+func (w *Windows[K, C]) advanceTo(nanos int64) {
+	unreleased := w.expiredBefore(w.batch.firstLive)
+	w.batch = w.batchAt(nanos)
+	if unreleased > 0 && w.expiredBefore(w.batch.firstLive) > unreleased {
+		panic("stream: a window expires while an expired one is not retired")
+	}
 }
 
 func (w *Windows[K, C]) batchAt(nanos int64) batchState {

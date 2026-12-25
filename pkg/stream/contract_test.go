@@ -93,13 +93,19 @@ func TestProtocolViolationsPanic(t *testing.T) {
 }
 
 func openAt(r *run, t time.Time) {
-	r.windows.Begin(stream.Mark{Time: t, Known: true}, t)
+	r.windows.Begin(stream.Mark{
+		Time:  t,
+		Known: true,
+	}, t)
 	r.windows.Locate(1, t)
 	r.windows.End()
 }
 
 func markAt(r *run, t time.Time) {
-	r.windows.Begin(stream.Mark{Time: t, Known: true}, t)
+	r.windows.Begin(stream.Mark{
+		Time:  t,
+		Known: true,
+	}, t)
 	r.windows.End()
 }
 
@@ -159,10 +165,16 @@ func TestTheFirstLiveWindowOfAMarkIsWhereRetirementStops(t *testing.T) {
 
 func TestWatermarkThatMovesBackDoesNotMoveTheWindowsBack(t *testing.T) {
 	r := newRun(t, false)
-	begin(r.windows, stream.Mark{Time: at(time.Minute), Known: true}, at(time.Minute))
+	begin(r.windows, stream.Mark{
+		Time:  at(time.Minute),
+		Known: true,
+	}, at(time.Minute))
 	r.windows.End()
 
-	begin(r.windows, stream.Mark{Time: at(-time.Hour), Known: true}, at(-time.Hour))
+	begin(r.windows, stream.Mark{
+		Time:  at(-time.Hour),
+		Known: true,
+	}, at(-time.Hour))
 	placement := r.windows.Classify(at(0))
 	r.windows.End()
 	begin(r.windows, stream.Mark{}, at(0))
@@ -176,7 +188,10 @@ func TestWatermarkThatMovesBackDoesNotMoveTheWindowsBack(t *testing.T) {
 }
 
 func fillBeyondCapacity(r *run) {
-	begin(r.windows, stream.Mark{Time: at(0), Known: true}, at(0))
+	begin(r.windows, stream.Mark{
+		Time:  at(0),
+		Known: true,
+	}, at(0))
 	for key := range capacity + 1 {
 		r.windows.Locate(key, at(0))
 	}
@@ -184,7 +199,10 @@ func fillBeyondCapacity(r *run) {
 
 func TestSeriesLifecycle(t *testing.T) {
 	r := newRun(t, false)
-	begin(r.windows, stream.Mark{Time: at(0), Known: true}, at(0))
+	begin(r.windows, stream.Mark{
+		Time:  at(0),
+		Known: true,
+	}, at(0))
 	_, _, first := r.windows.Locate(1, at(0))
 	_, _, second := r.windows.Locate(1, at(time.Second))
 	r.windows.End()

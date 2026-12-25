@@ -28,8 +28,8 @@ func (h *harness) blocks() []block {
 			To:        second(window.To),
 			NodesFull: window.NodesFull,
 		}
-		for _, row := range window.Rows {
-			seen.Kinds = append(seen.Kinds, row.Series.Kind)
+		for i := range window.Rows {
+			seen.Kinds = append(seen.Kinds, window.Rows[i].Series.Kind)
 		}
 		return seen
 	})
@@ -50,9 +50,20 @@ func TestAWindowClosesOnceAcrossTheThreeEngines(t *testing.T) {
 	h.heartbeat(at(80))
 	const subject, op, overflow = traffic.SeriesSubject, traffic.SeriesOperation, traffic.SeriesOverflow
 	want := []block{
-		{From: -50, To: 0},
-		{From: 0, To: 10, Kinds: []traffic.SeriesKind{subject, op, op, op, overflow}},
-		{From: 10, To: 20, Kinds: []traffic.SeriesKind{subject, op}},
+		{
+			From: -50,
+			To:   0,
+		},
+		{
+			From:  0,
+			To:    10,
+			Kinds: []traffic.SeriesKind{subject, op, op, op, overflow},
+		},
+		{
+			From:  10,
+			To:    20,
+			Kinds: []traffic.SeriesKind{subject, op},
+		},
 	}
 	if diff := cmp.Diff(want, h.blocks()); diff != "" {
 		t.Errorf("blocks of two windows held by three engines (-want +got):\n%s", diff)
@@ -67,9 +78,22 @@ func TestIdleWindowsBecomeOneEmptyBlock(t *testing.T) {
 	h.traffic.Begin(new(batch.Heartbeat(batch.AtOnce(at(3600)))), true)
 	h.traffic.End()
 	want := []block{
-		{From: -60, To: 0, NodesFull: true},
-		{From: 0, To: 10, NodesFull: true, Kinds: []traffic.SeriesKind{traffic.SeriesSubject, traffic.SeriesOperation}},
-		{From: 10, To: 3540, NodesFull: true},
+		{
+			From:      -60,
+			To:        0,
+			NodesFull: true,
+		},
+		{
+			From:      0,
+			To:        10,
+			NodesFull: true,
+			Kinds:     []traffic.SeriesKind{traffic.SeriesSubject, traffic.SeriesOperation},
+		},
+		{
+			From:      10,
+			To:        3540,
+			NodesFull: true,
+		},
 	}
 	if diff := cmp.Diff(want, h.blocks()); diff != "" {
 		t.Errorf("blocks of an hour with one call (-want +got):\n%s", diff)
@@ -88,19 +112,36 @@ func TestWindowsBeforeTheBoundAreCountedNotOpened(t *testing.T) {
 	}{
 		{Name: "the bound is unknown", Args: func(built *traffic.Traffic) {
 			built.Continue(traffic.Continuity{})
-		}, Want: outcome{Uncovered: 360}},
+		}, Want: outcome{
+			Uncovered: 360,
+		}},
 		{Name: "the bound falls into idle windows", Args: func(built *traffic.Traffic) {
 			built.RestartAt(at(5))
-		}, Want: outcome{Blocks: []block{{From: 40, To: 3540}}, Uncovered: 10}},
+		}, Want: outcome{
+			Blocks: []block{{
+				From: 40,
+				To:   3540,
+			}},
+			Uncovered: 10,
+		}},
 		{Name: "the bound is the window with traffic", Args: func(built *traffic.Traffic) {
 			built.RestartAt(at(-40))
 		}, Want: outcome{Blocks: []block{
-			{From: 0, To: 10, Kinds: []traffic.SeriesKind{traffic.SeriesSubject, traffic.SeriesOperation}},
-			{From: 10, To: 3540},
+			{
+				From:  0,
+				To:    10,
+				Kinds: []traffic.SeriesKind{traffic.SeriesSubject, traffic.SeriesOperation},
+			},
+			{
+				From: 10,
+				To:   3540,
+			},
 		}, Uncovered: 6}},
 		{Name: "the bound is ahead of every window", Args: func(built *traffic.Traffic) {
 			built.RestartAt(at(3600))
-		}, Want: outcome{Uncovered: 360}},
+		}, Want: outcome{
+			Uncovered: 360,
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
@@ -110,7 +151,10 @@ func TestWindowsBeforeTheBoundAreCountedNotOpened(t *testing.T) {
 			})
 			tt.Args(h.traffic)
 			h.heartbeat(at(3600))
-			got := outcome{Blocks: h.blocks(), Uncovered: h.traffic.Uncovered}
+			got := outcome{
+				Blocks:    h.blocks(),
+				Uncovered: h.traffic.Uncovered,
+			}
 			if len(got.Blocks) == 0 {
 				got.Blocks = nil
 			}
@@ -164,7 +208,11 @@ func TestARowCarriesTheLatencyOfASubjectAndTheNameOfAnOperation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("traffic.New: %v", err)
 	}
-	h := &harness{t: t, traffic: built, log: &topologytest.WindowLog{}}
+	h := &harness{
+		t:       t,
+		traffic: built,
+		log:     &topologytest.WindowLog{},
+	}
 	built.RestartAt(base.Add(-longKnown))
 	h.batch(at(5), at(5), func() {
 		h.callPaths(perService+1, at(1))

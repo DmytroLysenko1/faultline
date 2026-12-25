@@ -37,6 +37,7 @@ type Builder struct {
 	Matcher     *matcher.Matcher
 	Graph       *graph.Graph
 	Traffic     *traffic.Traffic
+	Uncovered   uint64
 	windows     windowSink
 	incomplete  incompleteSink
 	change      graph.Change
@@ -138,6 +139,7 @@ func (b *Builder) gatherChange(received *batch.Batch) {
 
 func (b *Builder) recordTraffic(received *batch.Batch, applied *graph.Applied) {
 	b.Traffic.Begin(received, b.refusesNodesAt(b.limits.MaxNodes))
+	b.Uncovered = b.Traffic.Uncovered
 	for i, edge := range applied.CallEdges {
 		b.Traffic.RecordCall(edge, applied.CallCallees[i], &b.change.Calls[i])
 	}

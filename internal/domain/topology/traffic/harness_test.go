@@ -81,7 +81,11 @@ func newHarness(t *testing.T, limits *traffic.Limits) *harness {
 		Since: base.Add(-longKnown),
 		Heard: base,
 	})
-	return &harness{t: t, traffic: built, log: log}
+	return &harness{
+		t:       t,
+		traffic: built,
+		log:     log,
+	}
 }
 
 func endingAt(t *testing.T, end time.Time) span.Span {

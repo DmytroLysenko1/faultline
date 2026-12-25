@@ -152,7 +152,11 @@ func (s *scenario) uninterrupted(t *testing.T) outcome {
 	log := processingtest.NewRetainedLog(partition, s.batches)
 	store := processingtest.NewCheckpointStore(t, log)
 	fresh, windows := restored(t, store)
-	publisher := s.process(t.Context(), t, &run{reader: openAt(t, log, 1), store: store, resumed: fresh})
+	publisher := s.process(t.Context(), t, &run{
+		reader:  openAt(t, log, 1),
+		store:   store,
+		resumed: fresh,
+	})
 	return observed(windows, publisher)
 }
 
@@ -172,7 +176,9 @@ func (s *scenario) killed(t *testing.T, rng *rand.Rand, log *processingtest.Reta
 	store := processingtest.NewCheckpointStore(t, log)
 	fresh, windows := restored(t, store)
 	reader := openAt(t, log, 1)
-	windowsAt := map[uint64]topologytest.WindowLog{0: {}}
+	windowsAt := map[uint64]topologytest.WindowLog{
+		0: {},
+	}
 	store.OnBegin(func(*processing.CheckpointMeta) {
 		windowsAt[uint64(len(reader.HandedOut()))] = topologytest.WindowLog{
 			Windows: slices.Clone(windows.Windows),
@@ -185,7 +191,11 @@ func (s *scenario) killed(t *testing.T, rng *rand.Rand, log *processingtest.Reta
 		store.OnWrite(killOnWrite(rng, kill))
 	}
 	reader.KillAfter, reader.Kill = 1+rng.IntN(len(s.batches)/s.perReceive+2), kill
-	s.process(ctx, t, &run{reader: reader, store: store, resumed: fresh})
+	s.process(ctx, t, &run{
+		reader:  reader,
+		store:   store,
+		resumed: fresh,
+	})
 	if store.Unfinished() != 0 {
 		t.Fatalf("%d checkpoint writers left open by the killed processor's pipeline", store.Unfinished())
 	}

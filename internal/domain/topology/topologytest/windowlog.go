@@ -83,10 +83,21 @@ func (l *WindowLog) mustBe(kept bool, broken string) {
 
 func (l *WindowLog) Rows() []LoggedRow {
 	var rows []LoggedRow
-	for _, window := range l.Windows {
-		rows = append(rows, window.Rows...)
+	for i := range l.Windows {
+		rows = append(rows, l.Windows[i].Rows...)
 	}
 	return rows
+}
+
+func (w *LoggedWindow) ServedBy(service string) uint64 {
+	requests := uint64(0)
+	for i := range w.Rows {
+		series := &w.Rows[i].Series
+		if series.Kind == traffic.SeriesSubject && series.Subject == traffic.SubjectNode && series.Callee.Name == service {
+			requests += w.Rows[i].Counts.Requests
+		}
+	}
+	return requests
 }
 
 func seriesOf(row *traffic.Row) Series {

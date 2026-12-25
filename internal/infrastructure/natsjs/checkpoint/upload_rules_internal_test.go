@@ -319,8 +319,14 @@ func TestAMetaWrittenToHeadersReadsBackTheSame(t *testing.T) {
 			Since: created.Add(-time.Hour),
 			Heard: created.Add(time.Nanosecond),
 			Pauses: []topology.Pause{
-				{From: created.Add(-time.Minute), Until: created.Add(-time.Second)},
-				{From: created.Add(-15 * time.Second), Until: created},
+				{
+					From:  created.Add(-time.Minute),
+					Until: created.Add(-time.Second),
+				},
+				{
+					From:  created.Add(-15 * time.Second),
+					Until: created,
+				},
 			},
 		},
 	}

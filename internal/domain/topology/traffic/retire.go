@@ -41,15 +41,24 @@ func (t *Traffic) firstLive(mark stream.Mark) time.Time {
 	return t.subjects.FirstLive(mark.Time).Start
 }
 
+type expiredWindow struct {
+	window stream.Window
+	found  bool
+}
+
+func (e expiredWindow) orOlder(window stream.Window, found bool) expiredWindow {
+	if !found || e.found && e.window.ID <= window.ID {
+		return e
+	}
+	return expiredWindow{
+		window: window,
+		found:  true,
+	}
+}
+
 func (t *Traffic) oldestExpired() (stream.Window, bool) {
-	oldest, found := t.subjects.Expired()
-	if window, expired := t.operations.Expired(); expired && (!found || window.ID < oldest.ID) {
-		oldest, found = window, true
-	}
-	if window, expired := t.overflow.Expired(); expired && (!found || window.ID < oldest.ID) {
-		oldest, found = window, true
-	}
-	return oldest, found
+	oldest := expiredWindow{}.orOlder(t.subjects.Expired()).orOlder(t.operations.Expired()).orOlder(t.overflow.Expired())
+	return oldest.window, oldest.found
 }
 
 func (t *Traffic) passIdle(from, to time.Time, nodesFull bool) {
@@ -86,7 +95,7 @@ func (t *Traffic) coveredFrom(from, to time.Time) time.Time {
 	if !known || to.Before(covered) {
 		covered = to
 	}
-	t.Uncovered += uint64(covered.Sub(from) / t.limits.Windows.Size)
+	t.Uncovered += uint64(max(covered.Sub(from)/t.limits.Windows.Size, 0))
 	return covered
 }
 

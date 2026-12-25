@@ -188,7 +188,10 @@ func fireEvery(records int) func(*topology.Builder) {
 func TestReplayWindowsMatchTheGolden(t *testing.T) {
 	replayed := func(afterApply func(*topology.Builder)) (goldenWindows, *topology.Snapshot) {
 		log, snapshot := replayWindows(t, defaultLimits(), afterApply)
-		return goldenWindows{Rows: goldenRows(t, log.Rows()), Finals: goldenFinals(t, snapshot)}, snapshot
+		return goldenWindows{
+			Rows:   goldenRows(t, log.Rows()),
+			Finals: goldenFinals(t, snapshot),
+		}, snapshot
 	}
 	quiet, _ := replayed(noFire)
 	want := readWindowsGolden(t, &quiet)
@@ -200,9 +203,20 @@ func TestReplayWindowsMatchTheGolden(t *testing.T) {
 		Args      func(*topology.Builder)
 		WantEarly bool
 	}{
-		{Name: "without Fire", Args: noFire},
-		{Name: "with Fire after every record", Args: fireEvery(1), WantEarly: true},
-		{Name: "with Fire after every few records", Args: fireEvery(fireEveryFew), WantEarly: true},
+		{
+			Name: "without Fire",
+			Args: noFire,
+		},
+		{
+			Name:      "with Fire after every record",
+			Args:      fireEvery(1),
+			WantEarly: true,
+		},
+		{
+			Name:      "with Fire after every few records",
+			Args:      fireEvery(fireEveryFew),
+			WantEarly: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
@@ -212,8 +226,7 @@ func TestReplayWindowsMatchTheGolden(t *testing.T) {
 					updateGoldenEnv, diff)
 			}
 			if early := snapshot.TrafficStats.Subjects.PanesEarly > 0; early != tt.WantEarly {
-				t.Errorf("early panes shown = %v, want %v: Fire must have run for the case to prove I8", early,
-					tt.WantEarly)
+				t.Errorf("early panes shown = %v, want %v: Fire must have run for the case to prove I8", early, tt.WantEarly)
 			}
 		})
 	}
@@ -234,7 +247,8 @@ func TestReplayFinalsHoldTheSummaryInvariants(t *testing.T) {
 }
 
 func countedInRows(rows []topologytest.LoggedRow) (subjects, operations uint64) {
-	for _, row := range rows {
+	for i := range rows {
+		row := &rows[i]
 		if row.Series.Kind == traffic.SeriesSubject {
 			subjects += row.Counts.Requests
 			continue
@@ -259,8 +273,15 @@ func TestReplayWindowsAccountForEveryEvent(t *testing.T) {
 		Args         *topology.Limits
 		WantOverflow bool
 	}{
-		{Name: "default limits", Args: defaultLimits()},
-		{Name: "one operation per service", Args: tight, WantOverflow: true},
+		{
+			Name: "default limits",
+			Args: defaultLimits(),
+		},
+		{
+			Name:         "one operation per service",
+			Args:         tight,
+			WantOverflow: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {

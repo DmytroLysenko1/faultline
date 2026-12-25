@@ -326,7 +326,9 @@ func TestAHeartbeatComesWithAnExportOrAfterAPause(t *testing.T) {
 				h := open(t, &Start{}, options, answering())
 				for _, exported := range exports {
 					time.AfterFunc(exported, func() {
-						h.reader.push(step{next: h.journal.ingest(t, spansOf(t, 0), at(exported))})
+						h.reader.push(step{
+							next: h.journal.ingest(t, spansOf(t, 0), at(exported)),
+						})
 					})
 				}
 				time.Sleep(quietFor)
