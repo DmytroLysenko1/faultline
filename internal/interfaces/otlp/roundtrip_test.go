@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 
 	"github.com/google/go-cmp/cmp"
@@ -29,7 +30,6 @@ const (
 	honestBodySlack    = 4 << 10
 	honestPadKey       = "pad"
 	honestPadLetter    = "p"
-	honestRoundTrips   = 4
 	honestCallTimeout  = 30 * time.Second
 	delayedWriteQueue  = 1 << 12
 	honestWarmUpCalls  = 1
@@ -152,11 +152,7 @@ func TestAnHonestBodyOverARoundTripIsNotCut(t *testing.T) {
 	wire := honestBody(t)
 	synctest.Test(t, func(t *testing.T) {
 		took := honestExportsTook(t, wire, serverWriteDelay)
-		if limit := honestRoundTrips * serverWriteDelay; took > limit {
-			t.Errorf("%d honest %d B exports on one connection took %s with server writes %s late, want at most %s",
-				honestExports, len(wire), took, serverWriteDelay, limit)
-		}
-		t.Logf("%d × %d B exports: %s with server writes %s late", honestExports, len(wire), took, serverWriteDelay)
+		difftest.Assert(t, "one round trip for the bodies and one for the answers", time.Second, took)
 	})
 }
 
