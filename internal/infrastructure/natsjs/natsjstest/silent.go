@@ -1,0 +1,102 @@
+package natsjstest
+
+import (
+	"bufio"
+	"errors"
+	"net"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/nats-io/nats.go"
+
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
+)
+
+const (
+	silentInfo = `INFO {"server_id":"silent","version":"2.12.0","proto":1,"headers":true,"max_payload":1048576}` + "\r\n"
+	silentPong = "PONG\r\n"
+	silentPing = "PING"
+)
+
+const (
+	noReconnectBuffer = -1
+	reconnectForever  = -1
+)
+
+var errSilentServerGone = errors.New("the silent server is gone")
+
+type SilentServer struct {
+	NATS   *nats.Conn
+	conn   net.Conn
+	dialed atomic.Bool
+	served sync.WaitGroup
+}
+
+func ConnectSilent(tb testing.TB) *SilentServer {
+	tb.Helper()
+	silent := &SilentServer{}
+	client, err := nats.Connect(
+		natsScheme+porttest.Refused,
+		nats.SetCustomDialer(silentDialer{
+			tb:     tb,
+			silent: silent,
+		}),
+		nats.ReconnectBufSize(noReconnectBuffer),
+		nats.MaxReconnects(reconnectForever),
+	)
+	if err != nil {
+		tb.Fatalf("connect to the silent server: %v", err)
+	}
+	silent.NATS = client
+	tb.Cleanup(func() {
+		client.Close()
+		silent.served.Wait()
+	})
+	return silent
+}
+
+func (s *SilentServer) Leave(tb testing.TB) {
+	tb.Helper()
+	CloseQuietly(tb, s.conn)
+	s.served.Wait()
+}
+
+type silentDialer struct {
+	tb     testing.TB
+	silent *SilentServer
+}
+
+func (d silentDialer) Dial(string, string) (net.Conn, error) {
+	if !d.silent.dialed.CompareAndSwap(false, true) {
+		return nil, errSilentServerGone
+	}
+	client, server := net.Pipe()
+	d.silent.conn = server
+	d.silent.served.Go(func() {
+		defer CloseQuietly(d.tb, server)
+		answerOnlyPings(server)
+	})
+	return client, nil
+}
+
+func answerOnlyPings(conn net.Conn) {
+	if _, err := conn.Write([]byte(silentInfo)); err != nil {
+		return
+	}
+	lines := bufio.NewScanner(conn)
+	for lines.Scan() {
+		if err := answerPing(conn, lines.Text()); err != nil {
+			return
+		}
+	}
+}
+
+func answerPing(conn net.Conn, line string) error {
+	if !strings.HasPrefix(line, silentPing) {
+		return nil
+	}
+	_, err := conn.Write([]byte(silentPong))
+	return err
+}
