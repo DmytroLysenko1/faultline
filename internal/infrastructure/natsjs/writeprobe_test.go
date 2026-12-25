@@ -236,6 +236,7 @@ func TestAnUnreadableScopeIsAnUnresolvedRun(t *testing.T) {
 	tests := []struct {
 		name     string
 		budget   time.Duration
+		denied   []string
 		canceled bool
 		userInfo []byte
 		want     gauges
@@ -244,6 +245,7 @@ func TestAnUnreadableScopeIsAnUnresolvedRun(t *testing.T) {
 		{
 			name:   "the budget ran out",
 			budget: silentBudget,
+			denied: []string{natsjs.UserInfoSubject},
 			want: gauges{
 				WriteProbes:          1,
 				WriteProbeUnresolved: 1,
@@ -272,7 +274,7 @@ func TestAnUnreadableScopeIsAnUnresolvedRun(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p := startProber(t, threeNodes, natsjs.UserInfoSubject)
+			p := startProber(t, threeNodes, tt.denied...)
 			link := p.linkAnswering(t, tt.userInfo)
 			budget, stop := context.WithTimeout(t.Context(), tt.budget)
 			defer stop()
@@ -284,6 +286,9 @@ func TestAnUnreadableScopeIsAnUnresolvedRun(t *testing.T) {
 
 			if !errors.Is(err, tt.wantErr) || errors.Is(err, natsjs.ErrWriteNotDenied) {
 				t.Errorf("ProbeLink = %v, want %v and no open write", err, tt.wantErr)
+			}
+			if late := errors.Is(err, context.DeadlineExceeded); late != errors.Is(tt.wantErr, context.DeadlineExceeded) {
+				t.Errorf("ProbeLink = %v, ended by its budget %t, want %v", err, late, tt.wantErr)
 			}
 			assertDiff(t, "gauges", tt.want, gaugesOf(link))
 		})

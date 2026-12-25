@@ -264,7 +264,7 @@ func TestDialSharesItsDeadlineAmongSilentServers(t *testing.T) {
 	if took := time.Since(started); took >= natsjstest.SettleWithin {
 		t.Errorf("Dial took %s with a %s deadline", took, dialDeadline)
 	}
-	waittest.Eventually(t, "every silent server dialled within the one deadline", func() bool {
+	waittest.Eventually(t, "every silent server dialled", func() bool {
 		return lo.EveryBy(silent, func(endpoint *natsjstest.Endpoint) bool {
 			return endpoint.Accepted() > 0
 		})
