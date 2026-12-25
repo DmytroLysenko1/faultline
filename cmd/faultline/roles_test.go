@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
@@ -493,6 +495,51 @@ func TestARoleBuildFailureExitsByItsOwnersMark(t *testing.T) {
 				Refusal: stderr.String(),
 			})
 		})
+	}
+}
+
+func TestOldCredentialsKeepServing(t *testing.T) {
+	cluster := natsjstest.Start(t, singleNATSNode, natsjstest.WithAuth(natsjstest.NamedAuth{
+		RightsOf: rightsPinnedAtIssue,
+	}))
+	values := map[string]string{}
+	for _, shared := range skeletonConfigMaps(t) {
+		maps.Copy(values, shared)
+	}
+	maps.Copy(values, allEnvironment(t, cluster.URLs()))
+	provisioned(t, values)
+	exportOneCall(t, values)
+
+	serveEveryRole(t, values)
+	provisioned(t, values)
+	serveEveryRole(t, values)
+
+	restarted := startAll(t, withIdentity(t, values, rights.AllName))
+	graphs := graphsOf(t, restarted.logs)
+	waittest.Eventually(t, "the call exported before the second provision", func() bool {
+		return calls(t, graphs) == 1
+	})
+	restarted.sig.Send()
+	rolestacktest.AssertCode(t, <-restarted.done, rolestack.ExitOK, restarted.logs)
+}
+
+func exportOneCall(t *testing.T, values map[string]string) {
+	t.Helper()
+	ingester := startRole(t, commandIngester, withIdentity(t, values, rights.IngesterName))
+	ingester.serving(t)
+	exporter := ptraceotlp.NewGRPCClient(otlptest.Dial(t, otlpAddressOf(t, ingester.logs)))
+	if _, err := exporter.Export(t.Context(), callRequest(1)); err != nil {
+		t.Errorf("Export: %v", err)
+	}
+	ingester.stop(t)
+}
+
+func serveEveryRole(t *testing.T, values map[string]string) {
+	t.Helper()
+	for _, role := range []string{commandIngester, commandProcessor, commandAll} {
+		life := startRole(t, role, withIdentity(t, values, role))
+		life.serving(t)
+		life.stop(t)
 	}
 }
 
