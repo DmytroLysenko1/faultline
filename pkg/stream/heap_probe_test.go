@@ -4,7 +4,6 @@ package stream_test
 
 import (
 	"fmt"
-	"runtime"
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/pkg/stream"
@@ -25,8 +24,8 @@ func TestWorstCaseHeapBytesBoundsTheMeasuredHeap(t *testing.T) {
 	for _, series := range []int{70_000, 100_000} {
 		t.Run(fmt.Sprintf("%d series", series), func(t *testing.T) {
 			measured := measureHeap(t, series)
-			t.Logf("measured %d B, estimate %d B", measured, stream.WorstCaseHeapBytes[int, subjectCell](config, series))
-			estimate := stream.WorstCaseHeapBytes[int, subjectCell](config, series)
+			estimate := uint64(stream.WorstCaseHeapBytes[int, subjectCell](config, series))
+			t.Logf("measured %d B, estimate %d B", measured, estimate)
 			if measured > estimate || float64(estimate) > float64(measured)*overestimateSlack {
 				t.Fatalf("measured %d B, estimate %d B: want measured ≤ estimate ≤ %.2f × measured", measured, estimate,
 					overestimateSlack)
@@ -35,17 +34,16 @@ func TestWorstCaseHeapBytesBoundsTheMeasuredHeap(t *testing.T) {
 	}
 }
 
-func measureHeap(t *testing.T, series int) int64 {
+func measureHeap(t *testing.T, series int) uint64 {
 	t.Helper()
-	before := heaptest.InUse()
-	windows, err := stream.New[int, subjectCell](config, stream.Options{Capacity: series}, subjectSink{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	fillEverySeries(windows, series)
-	grown := heaptest.InUse() - before
-	runtime.KeepAlive(windows)
-	return grown
+	return heaptest.Growth(func() any {
+		windows, err := stream.New[int, subjectCell](config, stream.Options{Capacity: series}, subjectSink{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fillEverySeries(windows, series)
+		return windows
+	})
 }
 
 func fillEverySeries(windows *stream.Windows[int, subjectCell], series int) {
