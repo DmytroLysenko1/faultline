@@ -1,0 +1,232 @@
+package traffic_test
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
+)
+
+type pause struct {
+	From, Until int
+}
+
+const ongoing = -1
+
+func pauseOf(silent traffic.Pause) pause {
+	switch {
+	case silent == traffic.Pause{}:
+		return pause{}
+	case silent.Until.IsZero():
+		return pause{From: second(silent.From), Until: ongoing}
+	}
+	return pause{From: second(silent.From), Until: second(silent.Until)}
+}
+
+func (h *harness) silences() map[int]pause {
+	named := make(map[int]pause)
+	for _, window := range h.log.Windows {
+		if silent := pauseOf(window.Silent); silent != (pause{}) {
+			named[second(window.From)] = silent
+		}
+	}
+	return named
+}
+
+func everySecond(from, to int) []int {
+	seconds := make([]int, 0, to-from+1)
+	for each := from; each <= to; each++ {
+		seconds = append(seconds, each)
+	}
+	return seconds
+}
+
+func TestAWindowIsCompleteFromTheFirstWindowNoLostSpanCouldReach(t *testing.T) {
+	limits := testLimits()
+	want := map[int]int{0: 40, 9: 40, 10: 50}
+	got := make(map[int]int, len(want))
+	for received := range want {
+		got[received] = second(limits.CompleteFrom(at(received)))
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("start of the first complete window by receive time (-want +got):\n%s", diff)
+	}
+}
+
+func TestARestartNamesTheFirstCompleteWindowAndForgetsThePauses(t *testing.T) {
+	h := newHarness(t, testLimits())
+	h.hear(20, 40)
+	complete := h.traffic.RestartAt(at(47))
+	want := traffic.Continuity{Since: at(47), Heard: at(47)}
+	if diff := cmp.Diff(want, h.traffic.Continuity); diff != "" || second(complete) != 80 {
+		t.Errorf("complete from %d s, want 80 s; continuity (-want +got):\n%s", second(complete), diff)
+	}
+}
+
+func TestTheLongerPauseIsNamed(t *testing.T) {
+	tests := []struct {
+		Name string
+		Args []int
+		Beat int
+		Want pause
+	}{
+		{Name: "a finished pause longer than the ongoing one", Args: []int{70, 100, 105}, Beat: 125, Want: pause{70, 100}},
+		{Name: "an ongoing pause longer than the finished one", Args: []int{70, 86}, Beat: 106, Want: pause{86, ongoing}},
+		{Name: "the longer of two finished pauses", Args: []int{70, 100, 120, 125}, Beat: 126, Want: pause{70, 100}},
+		{Name: "14 s are no pause", Args: []int{70, 84}, Beat: 98},
+		{Name: "15 s finished", Args: []int{70, 85}, Beat: 95, Want: pause{70, 85}},
+		{Name: "15 s ongoing", Args: []int{70}, Beat: 85, Want: pause{70, ongoing}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.Name, func(t *testing.T) {
+			h := newHarness(t, testLimits())
+			h.hear(everySecond(0, 70)...)
+			h.hear(tt.Args...)
+			h.heartbeat(at(tt.Beat))
+			last := h.log.Windows[len(h.log.Windows)-1]
+			if diff := cmp.Diff(tt.Want, pauseOf(last.Silent)); diff != "" {
+				t.Errorf("pause named by the window at %d s (-want +got):\n%s", second(last.From), diff)
+			}
+		})
+	}
+}
+
+func TestAPauseIsNamedUpToTheFirstCompleteWindowAfterIt(t *testing.T) {
+	h := newHarness(t, testLimits())
+	h.hear(everySecond(0, 100)...)
+	h.hear(everySecond(125, 260)...)
+	const idleBlock = 40
+	want := map[int]pause{idleBlock: {100, 125}}
+	for start := 60; start < 160; start += 10 {
+		want[start] = pause{100, 125}
+	}
+	if diff := cmp.Diff(want, h.silences()); diff != "" {
+		t.Errorf("pause of 25 s by window start (-want +got):\n%s", diff)
+	}
+	if kept := len(h.traffic.Continuity.Pauses); kept != 0 {
+		t.Errorf("%d pauses kept after their last window closed, want 0", kept)
+	}
+}
+
+func (h *harness) pauseFor(lengths ...time.Duration) {
+	for _, length := range lengths {
+		h.traffic.HeardAt(h.traffic.Continuity.Heard.Add(length))
+	}
+}
+
+func shrinking(from time.Duration, count int) []time.Duration {
+	lengths := make([]time.Duration, count)
+	for i := range lengths {
+		lengths[i] = from - time.Duration(i)*time.Millisecond
+	}
+	return lengths
+}
+
+func TestPausesAreBounded(t *testing.T) {
+	tests := []struct {
+		Name string
+		Args []time.Duration
+		Want int
+	}{
+		{Name: "a thousand ever shorter pauses", Args: shrinking(time.Minute, 1000), Want: 8},
+		{Name: "a longer pause replaces the shorter ones before it", Args: []time.Duration{
+			16 * time.Second, 17 * time.Second, 18 * time.Second, 19 * time.Second, 20 * time.Second, 21 * time.Second,
+			22 * time.Second, 23 * time.Second,
+		}, Want: 1},
+		{Name: "a pause replaces one of its length", Args: []time.Duration{time.Minute, time.Minute}, Want: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.Name, func(t *testing.T) {
+			h := newHarness(t, testLimits())
+			h.pauseFor(tt.Args...)
+			if got := len(h.traffic.Continuity.Pauses); got != tt.Want {
+				t.Errorf("%d pauses kept, want %d", got, tt.Want)
+			}
+		})
+	}
+}
+
+func TestTheCapHoldsWhateverTheImage(t *testing.T) {
+	h := newHarness(t, testLimits())
+	image := traffic.Continuity{Since: at(0), Heard: at(9000)}
+	for i := range 9 {
+		image.Pauses = append(image.Pauses, traffic.Pause{From: at(900 * i), Until: at(900*i + 200 - i)})
+	}
+	h.traffic.Continue(image)
+	h.pauseFor(shrinking(3*time.Minute, 1000)...)
+	if got := len(h.traffic.Continuity.Pauses); got != 8 {
+		t.Errorf("%d pauses kept after an image with 9 and a thousand shorter ones, want 8", got)
+	}
+}
+
+func TestTheLongestPauseStays(t *testing.T) {
+	h := newHarness(t, testLimits())
+	h.pauseFor(shrinking(time.Minute, 20)...)
+	longest := h.traffic.Continuity.Pauses[0]
+	if got := longest.Until.Sub(longest.From); got != time.Minute {
+		t.Errorf("the longest pause kept is %s, want 1m0s", got)
+	}
+}
+
+func TestAKeptPauseIsInTheJournal(t *testing.T) {
+	h := newHarness(t, testLimits())
+	inJournal := make(map[traffic.Pause]bool)
+	for _, length := range shrinking(time.Minute, 20) {
+		from := h.traffic.Continuity.Heard
+		h.pauseFor(length)
+		inJournal[traffic.Pause{From: from, Until: from.Add(length)}] = true
+	}
+	kept := h.traffic.Continuity.Pauses
+	invented := slices.DeleteFunc(slices.Clone(kept), func(each traffic.Pause) bool {
+		return inJournal[each]
+	})
+	if len(invented) != 0 || !kept[len(kept)-1].Until.Equal(h.traffic.Continuity.Heard) {
+		t.Errorf("pauses not in the journal %v, want none; the newest kept is %v", invented, kept[len(kept)-1])
+	}
+}
+
+func TestAStepBackOfTheClockMakesNoPause(t *testing.T) {
+	h := newHarness(t, testLimits())
+	for _, received := range []int{1, 2, -28, -27, 3, 4} {
+		h.traffic.HeardAt(at(received))
+	}
+	if diff := cmp.Diff(traffic.Continuity{Since: base.Add(-longKnown), Heard: at(4)}, h.traffic.Continuity); diff != "" {
+		t.Errorf("after the clock stepped back by 30 s (-want +got):\n%s", diff)
+	}
+}
+
+func TestHearingAndRetiringAllocateNothing(t *testing.T) {
+	for name, step := range map[string]time.Duration{
+		"an export a second":      time.Second,
+		"an export every 20 s":    20 * time.Second,
+		"an export every 5 min":   5 * time.Minute,
+		"every window is retired": windowSize,
+	} {
+		t.Run(name, func(t *testing.T) {
+			built, err := traffic.New(testLimits(), &countingSink{}, nil)
+			if err != nil {
+				t.Fatalf("traffic.New: %v", err)
+			}
+			now := base
+			built.RestartAt(now)
+			beats := batch.Heartbeat(batch.AtOnce(now))
+			beat := func() {
+				now = now.Add(step)
+				beats.Times = batch.AtOnce(now)
+				built.HeardAt(now)
+				built.Begin(&beats, false)
+				built.End()
+			}
+			for range allocRuns {
+				beat()
+			}
+			if allocations := testing.AllocsPerRun(allocRuns, beat); allocations != 0 {
+				t.Errorf("%.0f allocations a record, want 0", allocations)
+			}
+		})
+	}
+}

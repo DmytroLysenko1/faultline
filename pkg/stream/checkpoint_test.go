@@ -288,7 +288,7 @@ func TestAWatermarkCheckpointRefusesAWatermarkOffItsLatestCandidate(t *testing.T
 func TestWindowsReachTheLastWindowOfTheirHorizon(t *testing.T) {
 	r := newRun(t, true)
 	untouched := r.windows.Reaches(0)
-	r.windows.Begin(stream.Mark{
+	begin(r.windows, stream.Mark{
 		Time:  epoch,
 		Known: true,
 	}, epoch)

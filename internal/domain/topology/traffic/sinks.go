@@ -13,7 +13,14 @@ func (s subjectSink) Emit(key subjectKey, pane stream.Pane, cell *red.Cell) {
 	s.traffic.emitSubject(key, pane, cell)
 }
 
-func (s subjectSink) Retire(_ subjectKey, _ stream.Window, cell *red.Cell) {
+func (s subjectSink) Retire(key subjectKey, _ stream.Window, cell *red.Cell) {
+	s.traffic.give(&Row{
+		Kind:    SeriesSubject,
+		Subject: key.Kind,
+		Handle:  key.Subject,
+		Counts:  cell.Counts,
+		latency: &cell.Latency,
+	})
 	cell.Release(s.traffic.arena)
 }
 
@@ -23,18 +30,19 @@ type operationSink struct {
 	traffic *Traffic
 }
 
-func (s operationSink) Emit(key operationKey, pane stream.Pane, counts *red.Counts) {
-	t := s.traffic
-	series := t.book.operationSeries(key, t.registry.Operation(key.Operation))
-	t.final = Final{
-		Series: series,
-		Pane:   pane,
-		Stats:  red.SummarizeCounts(pane, counts, t.observed(pane)),
-	}
-	t.emitFinal()
+func (s operationSink) Emit(operationKey, stream.Pane, *red.Counts) {
+	s.traffic.counters.Finals++
 }
 
-func (operationSink) Retire(operationKey, stream.Window, *red.Counts) {}
+func (s operationSink) Retire(key operationKey, _ stream.Window, counts *red.Counts) {
+	s.traffic.give(&Row{
+		Kind:      SeriesOperation,
+		Subject:   key.Kind,
+		Handle:    key.Subject,
+		Operation: int32(key.Operation),
+		Counts:    *counts,
+	})
+}
 
 func (s operationSink) Closed(key operationKey) {
 	s.traffic.registry.Release(s.traffic.book.owner(key), key.Operation)
@@ -44,16 +52,17 @@ type overflowSink struct {
 	traffic *Traffic
 }
 
-func (s overflowSink) Emit(key subjectKey, pane stream.Pane, counts *red.Counts) {
-	t := s.traffic
-	t.final = Final{
-		Series: t.book.series(SeriesOverflow, key),
-		Pane:   pane,
-		Stats:  red.SummarizeCounts(pane, counts, t.observed(pane)),
-	}
-	t.emitFinal()
+func (s overflowSink) Emit(subjectKey, stream.Pane, *red.Counts) {
+	s.traffic.counters.Finals++
 }
 
-func (overflowSink) Retire(subjectKey, stream.Window, *red.Counts) {}
+func (s overflowSink) Retire(key subjectKey, _ stream.Window, counts *red.Counts) {
+	s.traffic.give(&Row{
+		Kind:    SeriesOverflow,
+		Subject: key.Kind,
+		Handle:  key.Subject,
+		Counts:  *counts,
+	})
+}
 
 func (overflowSink) Closed(subjectKey) {}

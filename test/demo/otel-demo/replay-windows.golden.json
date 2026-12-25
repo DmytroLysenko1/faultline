@@ -1,0 +1,2607 @@
+{
+  "rows": [
+    {
+      "series": "subject node / → otel-demo/frontend-proxy  \"\"",
+      "window_start": "2026-11-05T21:09:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/product-catalog  \"\"",
+      "window_start": "2026-11-05T21:09:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend-proxy http \"GET /api/products/66VCHSJNUP\"",
+      "window_start": "2026-11-05T21:09:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/GetProduct\"",
+      "window_start": "2026-11-05T21:09:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend-proxy  \"\"",
+      "window_start": "2026-11-05T21:09:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/ad  \"\"",
+      "window_start": "2026-11-05T21:09:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend-proxy http \"GET /api/data\"",
+      "window_start": "2026-11-05T21:09:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/ad grpc \"oteldemo.AdService/GetAds\"",
+      "window_start": "2026-11-05T21:09:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/product-catalog  \"\"",
+      "window_start": "2026-11-05T21:10:30Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend-proxy  \"\"",
+      "window_start": "2026-11-05T21:10:30Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/GetProduct\"",
+      "window_start": "2026-11-05T21:10:30Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend-proxy http \"GET /api/products/HQTGWGPNH4\"",
+      "window_start": "2026-11-05T21:10:30Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/ad  \"\"",
+      "window_start": "2026-11-05T21:10:40Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend-proxy  \"\"",
+      "window_start": "2026-11-05T21:10:40Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/ad grpc \"oteldemo.AdService/GetAds\"",
+      "window_start": "2026-11-05T21:10:40Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend-proxy http \"GET /api/data\"",
+      "window_start": "2026-11-05T21:10:40Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/product-catalog  \"\"",
+      "window_start": "2026-11-05T21:11:00Z",
+      "requests": 5,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/recommendation → otel-demo/product-catalog  \"\"",
+      "window_start": "2026-11-05T21:11:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/recommendation  \"\"",
+      "window_start": "2026-11-05T21:11:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend-proxy  \"\"",
+      "window_start": "2026-11-05T21:11:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/ListProducts\"",
+      "window_start": "2026-11-05T21:11:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/GetProduct\"",
+      "window_start": "2026-11-05T21:11:00Z",
+      "requests": 4,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/recommendation → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/ListProducts\"",
+      "window_start": "2026-11-05T21:11:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/recommendation grpc \"oteldemo.RecommendationService/ListRecommendations\"",
+      "window_start": "2026-11-05T21:11:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend-proxy http \"GET /api/recommendations\"",
+      "window_start": "2026-11-05T21:11:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/product-catalog  \"\"",
+      "window_start": "2026-11-05T21:11:30Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend-proxy  \"\"",
+      "window_start": "2026-11-05T21:11:30Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/cart  \"\"",
+      "window_start": "2026-11-05T21:11:30Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend → otel-demo/product-catalog  \"\"",
+      "window_start": "2026-11-05T21:11:30Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend → otel-demo/cart  \"\"",
+      "window_start": "2026-11-05T21:11:30Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend-proxy → otel-demo/frontend  \"\"",
+      "window_start": "2026-11-05T21:11:30Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend  \"\"",
+      "window_start": "2026-11-05T21:11:30Z",
+      "requests": 4,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/GetProduct\"",
+      "window_start": "2026-11-05T21:11:30Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend-proxy http \"GET /api/products/LS4PSXUNUM\"",
+      "window_start": "2026-11-05T21:11:30Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend-proxy http \"POST /api/cart\"",
+      "window_start": "2026-11-05T21:11:30Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/cart http \"POST /oteldemo.CartService/AddItem\"",
+      "window_start": "2026-11-05T21:11:30Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/cart http \"POST /oteldemo.CartService/GetCart\"",
+      "window_start": "2026-11-05T21:11:30Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/GetProduct\"",
+      "window_start": "2026-11-05T21:11:30Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/cart http \"POST /oteldemo.CartService/AddItem\"",
+      "window_start": "2026-11-05T21:11:30Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/cart http \"POST /oteldemo.CartService/GetCart\"",
+      "window_start": "2026-11-05T21:11:30Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend-proxy → otel-demo/frontend http \"GET /api/products/[productId]/index\"",
+      "window_start": "2026-11-05T21:11:30Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend-proxy → otel-demo/frontend http \"POST /api/cart\"",
+      "window_start": "2026-11-05T21:11:30Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend http \"GET /api/products/[productId]/index\"",
+      "window_start": "2026-11-05T21:11:30Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend http \"POST /api/cart\"",
+      "window_start": "2026-11-05T21:11:30Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/ad  \"\"",
+      "window_start": "2026-11-05T21:11:40Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend → otel-demo/ad  \"\"",
+      "window_start": "2026-11-05T21:11:40Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend  \"\"",
+      "window_start": "2026-11-05T21:11:40Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/ad grpc \"oteldemo.AdService/GetAds\"",
+      "window_start": "2026-11-05T21:11:40Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/ad grpc \"oteldemo.AdService/GetAds\"",
+      "window_start": "2026-11-05T21:11:40Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend http \"GET /api/data\"",
+      "window_start": "2026-11-05T21:11:40Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/flagd  \"\"",
+      "window_start": "2026-11-05T21:13:00Z",
+      "requests": 4,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/cart → otel-demo/flagd  \"\"",
+      "window_start": "2026-11-05T21:13:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/flagd  \"\"",
+      "window_start": "2026-11-05T21:13:00Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/flagd grpc \"flagd.evaluation.v2.Service/ResolveBoolean\"",
+      "window_start": "2026-11-05T21:13:00Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/cart → otel-demo/flagd grpc \"flagd.evaluation.v2.Service/ResolveBoolean\"",
+      "window_start": "2026-11-05T21:13:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/flagd  \"\"",
+      "window_start": "2026-11-05T21:13:10Z",
+      "requests": 1,
+      "failed": 1
+    },
+    {
+      "series": "subject edge otel-demo/recommendation → otel-demo/flagd  \"\"",
+      "window_start": "2026-11-05T21:13:10Z",
+      "requests": 1,
+      "failed": 1
+    },
+    {
+      "series": "subject node / → otel-demo/product-catalog  \"\"",
+      "window_start": "2026-11-05T21:13:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend-proxy  \"\"",
+      "window_start": "2026-11-05T21:13:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend → otel-demo/product-catalog  \"\"",
+      "window_start": "2026-11-05T21:13:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend-proxy → otel-demo/frontend  \"\"",
+      "window_start": "2026-11-05T21:13:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend  \"\"",
+      "window_start": "2026-11-05T21:13:10Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/flagd grpc \"flagd.evaluation.v2.Service/EventStream\"",
+      "window_start": "2026-11-05T21:13:10Z",
+      "requests": 1,
+      "failed": 1
+    },
+    {
+      "series": "operation edge otel-demo/recommendation → otel-demo/flagd grpc \"flagd.evaluation.v2.Service/EventStream\"",
+      "window_start": "2026-11-05T21:13:10Z",
+      "requests": 1,
+      "failed": 1
+    },
+    {
+      "series": "operation node / → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/GetProduct\"",
+      "window_start": "2026-11-05T21:13:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend-proxy http \"GET /api/products/OLJCESPC7Z\"",
+      "window_start": "2026-11-05T21:13:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/GetProduct\"",
+      "window_start": "2026-11-05T21:13:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend-proxy → otel-demo/frontend http \"GET /api/products/[productId]/index\"",
+      "window_start": "2026-11-05T21:13:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend http \"GET /api/products/[productId]/index\"",
+      "window_start": "2026-11-05T21:13:10Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend-proxy  \"\"",
+      "window_start": "2026-11-05T21:13:40Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/ad  \"\"",
+      "window_start": "2026-11-05T21:13:40Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend-proxy → otel-demo/frontend  \"\"",
+      "window_start": "2026-11-05T21:13:40Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend → otel-demo/ad  \"\"",
+      "window_start": "2026-11-05T21:13:40Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend  \"\"",
+      "window_start": "2026-11-05T21:13:40Z",
+      "requests": 3,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend-proxy http \"GET /api/data\"",
+      "window_start": "2026-11-05T21:13:40Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/ad grpc \"oteldemo.AdService/GetAds\"",
+      "window_start": "2026-11-05T21:13:40Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend-proxy → otel-demo/frontend http \"GET /api/data\"",
+      "window_start": "2026-11-05T21:13:40Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/ad grpc \"oteldemo.AdService/GetAds\"",
+      "window_start": "2026-11-05T21:13:40Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend http \"GET /api/data\"",
+      "window_start": "2026-11-05T21:13:40Z",
+      "requests": 3,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend  \"\"",
+      "window_start": "2026-11-05T21:14:10Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend → otel-demo/product-catalog  \"\"",
+      "window_start": "2026-11-05T21:14:10Z",
+      "requests": 4,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/product-catalog  \"\"",
+      "window_start": "2026-11-05T21:14:10Z",
+      "requests": 5,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/recommendation → otel-demo/product-catalog  \"\"",
+      "window_start": "2026-11-05T21:14:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend → otel-demo/recommendation  \"\"",
+      "window_start": "2026-11-05T21:14:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/recommendation  \"\"",
+      "window_start": "2026-11-05T21:14:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend-proxy → otel-demo/frontend  \"\"",
+      "window_start": "2026-11-05T21:14:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend-proxy  \"\"",
+      "window_start": "2026-11-05T21:14:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend http \"GET /api/recommendations\"",
+      "window_start": "2026-11-05T21:14:10Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/GetProduct\"",
+      "window_start": "2026-11-05T21:14:10Z",
+      "requests": 4,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/ListProducts\"",
+      "window_start": "2026-11-05T21:14:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/GetProduct\"",
+      "window_start": "2026-11-05T21:14:10Z",
+      "requests": 4,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/recommendation → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/ListProducts\"",
+      "window_start": "2026-11-05T21:14:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/recommendation grpc \"oteldemo.RecommendationService/ListRecommendations\"",
+      "window_start": "2026-11-05T21:14:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/recommendation grpc \"oteldemo.RecommendationService/ListRecommendations\"",
+      "window_start": "2026-11-05T21:14:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend-proxy → otel-demo/frontend http \"GET /api/recommendations\"",
+      "window_start": "2026-11-05T21:14:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend-proxy http \"GET /api/recommendations\"",
+      "window_start": "2026-11-05T21:14:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/product-catalog  \"\"",
+      "window_start": "2026-11-05T21:15:20Z",
+      "requests": 5,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/recommendation → otel-demo/product-catalog  \"\"",
+      "window_start": "2026-11-05T21:15:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/recommendation  \"\"",
+      "window_start": "2026-11-05T21:15:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend-proxy  \"\"",
+      "window_start": "2026-11-05T21:15:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend → otel-demo/recommendation  \"\"",
+      "window_start": "2026-11-05T21:15:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend → otel-demo/product-catalog  \"\"",
+      "window_start": "2026-11-05T21:15:20Z",
+      "requests": 4,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend-proxy → otel-demo/frontend  \"\"",
+      "window_start": "2026-11-05T21:15:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend  \"\"",
+      "window_start": "2026-11-05T21:15:20Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/ListProducts\"",
+      "window_start": "2026-11-05T21:15:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/GetProduct\"",
+      "window_start": "2026-11-05T21:15:20Z",
+      "requests": 4,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/recommendation → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/ListProducts\"",
+      "window_start": "2026-11-05T21:15:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/recommendation grpc \"oteldemo.RecommendationService/ListRecommendations\"",
+      "window_start": "2026-11-05T21:15:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend-proxy http \"GET /api/recommendations\"",
+      "window_start": "2026-11-05T21:15:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/recommendation grpc \"oteldemo.RecommendationService/ListRecommendations\"",
+      "window_start": "2026-11-05T21:15:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/GetProduct\"",
+      "window_start": "2026-11-05T21:15:20Z",
+      "requests": 4,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend-proxy → otel-demo/frontend http \"GET /api/recommendations\"",
+      "window_start": "2026-11-05T21:15:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend http \"GET /api/recommendations\"",
+      "window_start": "2026-11-05T21:15:20Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/fraud-detection → otel-demo/flagd  \"\"",
+      "window_start": "2026-11-05T21:15:50Z",
+      "requests": 1,
+      "failed": 1
+    },
+    {
+      "series": "subject node / → otel-demo/flagd  \"\"",
+      "window_start": "2026-11-05T21:15:50Z",
+      "requests": 1,
+      "failed": 1
+    },
+    {
+      "series": "operation edge otel-demo/fraud-detection → otel-demo/flagd grpc \"flagd.evaluation.v2.Service/EventStream\"",
+      "window_start": "2026-11-05T21:15:50Z",
+      "requests": 1,
+      "failed": 1
+    },
+    {
+      "series": "operation node / → otel-demo/flagd grpc \"flagd.evaluation.v2.Service/EventStream\"",
+      "window_start": "2026-11-05T21:15:50Z",
+      "requests": 1,
+      "failed": 1
+    },
+    {
+      "series": "subject edge otel-demo/cart → otel-demo/flagd  \"\"",
+      "window_start": "2026-11-05T21:16:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/flagd  \"\"",
+      "window_start": "2026-11-05T21:16:00Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/cart → otel-demo/flagd grpc \"flagd.evaluation.v2.Service/ResolveBoolean\"",
+      "window_start": "2026-11-05T21:16:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/flagd  \"\"",
+      "window_start": "2026-11-05T21:16:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/flagd grpc \"flagd.evaluation.v2.Service/ResolveBoolean\"",
+      "window_start": "2026-11-05T21:16:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend-proxy  \"\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 5,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/checkout  \"\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/flagd  \"\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/checkout → otel-demo/product-catalog  \"\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/product-catalog  \"\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 6,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/checkout → otel-demo/shipping  \"\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/shipping  \"\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/checkout → otel-demo/email  \"\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/email  \"\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend → otel-demo/product-catalog  \"\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 4,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend → otel-demo/checkout  \"\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend-proxy → otel-demo/frontend  \"\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 5,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend  \"\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 12,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend → otel-demo/cart  \"\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 4,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/checkout → otel-demo/cart  \"\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/cart → otel-demo/flagd  \"\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/cart  \"\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 6,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/shipping → otel-demo/quote  \"\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/quote  \"\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/checkout → otel-demo/currency  \"\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 3,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/currency  \"\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 4,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/checkout → otel-demo/payment  \"\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/payment  \"\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend → otel-demo/currency  \"\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend-proxy http \"GET /api/products/66VCHSJNUP\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend-proxy http \"POST /api/cart\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend-proxy http \"GET /api/products/LS4PSXUNUM\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend-proxy http \"POST /api/checkout\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/checkout grpc \"oteldemo.CheckoutService/PlaceOrder\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/flagd  \"\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/flagd grpc \"flagd.evaluation.v2.Service/ResolveFloat\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/checkout → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/GetProduct\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/GetProduct\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 6,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/checkout → otel-demo/shipping http \"POST /get-quote\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/checkout → otel-demo/shipping http \"POST /ship-order\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/shipping http \"POST /get-quote\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/shipping http \"POST /ship-order\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/checkout → otel-demo/email http \"POST /send_order_confirmation\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/email http \"POST /send_order_confirmation\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/GetProduct\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 4,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/checkout grpc \"oteldemo.CheckoutService/PlaceOrder\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend-proxy → otel-demo/frontend http \"GET /api/products/[productId]/index\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend-proxy → otel-demo/frontend http \"POST /api/cart\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend-proxy → otel-demo/frontend http \"POST /api/checkout\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend http \"GET /api/products/[productId]/index\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 4,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend http \"POST /api/cart\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 4,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend http \"POST /api/checkout\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/cart http \"POST /oteldemo.CartService/AddItem\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/cart http \"POST /oteldemo.CartService/GetCart\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/checkout → otel-demo/cart http \"POST /oteldemo.CartService/GetCart\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/checkout → otel-demo/cart http \"POST /oteldemo.CartService/EmptyCart\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/cart → otel-demo/flagd grpc \"flagd.evaluation.v2.Service/ResolveFloat\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/cart http \"POST /oteldemo.CartService/AddItem\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/cart http \"POST /oteldemo.CartService/GetCart\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 3,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/cart http \"POST /oteldemo.CartService/EmptyCart\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/shipping → otel-demo/quote http \"POST /getquote\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/quote http \"POST /getquote\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/checkout → otel-demo/currency grpc \"oteldemo.CurrencyService/Convert\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 3,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/currency grpc \"oteldemo.CurrencyService/Convert\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 3,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/checkout → otel-demo/payment grpc \"oteldemo.PaymentService/Charge\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/payment grpc \"oteldemo.PaymentService/Charge\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend http \"GET /api/currency\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/currency grpc \"oteldemo.CurrencyService/GetSupportedCurrencies\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/currency grpc \"oteldemo.CurrencyService/GetSupportedCurrencies\"",
+      "window_start": "2026-11-05T21:16:10Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend  \"\"",
+      "window_start": "2026-11-05T21:16:30Z",
+      "requests": 3,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend-proxy → otel-demo/frontend  \"\"",
+      "window_start": "2026-11-05T21:16:30Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend-proxy  \"\"",
+      "window_start": "2026-11-05T21:16:30Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend → otel-demo/ad  \"\"",
+      "window_start": "2026-11-05T21:16:30Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/ad  \"\"",
+      "window_start": "2026-11-05T21:16:30Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend http \"GET /api/data\"",
+      "window_start": "2026-11-05T21:16:30Z",
+      "requests": 3,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend-proxy → otel-demo/frontend http \"GET /api/data\"",
+      "window_start": "2026-11-05T21:16:30Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend-proxy http \"GET /api/data\"",
+      "window_start": "2026-11-05T21:16:30Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/ad grpc \"oteldemo.AdService/GetAds\"",
+      "window_start": "2026-11-05T21:16:30Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/ad grpc \"oteldemo.AdService/GetAds\"",
+      "window_start": "2026-11-05T21:16:30Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend  \"\"",
+      "window_start": "2026-11-05T21:16:50Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend-proxy → otel-demo/frontend  \"\"",
+      "window_start": "2026-11-05T21:16:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend-proxy  \"\"",
+      "window_start": "2026-11-05T21:16:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend http \"GET /\"",
+      "window_start": "2026-11-05T21:16:50Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend-proxy → otel-demo/frontend http \"GET /\"",
+      "window_start": "2026-11-05T21:16:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend-proxy http \"GET /\"",
+      "window_start": "2026-11-05T21:16:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/flagd  \"\"",
+      "window_start": "2026-11-05T21:17:10Z",
+      "requests": 1,
+      "failed": 1
+    },
+    {
+      "series": "subject edge otel-demo/ad → otel-demo/flagd  \"\"",
+      "window_start": "2026-11-05T21:17:10Z",
+      "requests": 1,
+      "failed": 1
+    },
+    {
+      "series": "operation node / → otel-demo/flagd grpc \"flagd.evaluation.v2.Service/EventStream\"",
+      "window_start": "2026-11-05T21:17:10Z",
+      "requests": 1,
+      "failed": 1
+    },
+    {
+      "series": "operation edge otel-demo/ad → otel-demo/flagd grpc \"flagd.evaluation.v2.Service/EventStream\"",
+      "window_start": "2026-11-05T21:17:10Z",
+      "requests": 1,
+      "failed": 1
+    },
+    {
+      "series": "subject node / → otel-demo/product-catalog  \"\"",
+      "window_start": "2026-11-05T21:17:20Z",
+      "requests": 5,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend → otel-demo/product-catalog  \"\"",
+      "window_start": "2026-11-05T21:17:20Z",
+      "requests": 4,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend  \"\"",
+      "window_start": "2026-11-05T21:17:20Z",
+      "requests": 4,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/recommendation → otel-demo/product-catalog  \"\"",
+      "window_start": "2026-11-05T21:17:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend → otel-demo/recommendation  \"\"",
+      "window_start": "2026-11-05T21:17:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/recommendation  \"\"",
+      "window_start": "2026-11-05T21:17:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend-proxy → otel-demo/frontend  \"\"",
+      "window_start": "2026-11-05T21:17:20Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend-proxy  \"\"",
+      "window_start": "2026-11-05T21:17:20Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/cart  \"\"",
+      "window_start": "2026-11-05T21:17:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend → otel-demo/cart  \"\"",
+      "window_start": "2026-11-05T21:17:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/ListProducts\"",
+      "window_start": "2026-11-05T21:17:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/GetProduct\"",
+      "window_start": "2026-11-05T21:17:20Z",
+      "requests": 4,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/GetProduct\"",
+      "window_start": "2026-11-05T21:17:20Z",
+      "requests": 4,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend http \"GET /api/recommendations\"",
+      "window_start": "2026-11-05T21:17:20Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/recommendation → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/ListProducts\"",
+      "window_start": "2026-11-05T21:17:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/recommendation grpc \"oteldemo.RecommendationService/ListRecommendations\"",
+      "window_start": "2026-11-05T21:17:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/recommendation grpc \"oteldemo.RecommendationService/ListRecommendations\"",
+      "window_start": "2026-11-05T21:17:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend-proxy → otel-demo/frontend http \"GET /api/recommendations\"",
+      "window_start": "2026-11-05T21:17:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend-proxy http \"GET /api/recommendations\"",
+      "window_start": "2026-11-05T21:17:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/cart http \"POST /oteldemo.CartService/GetCart\"",
+      "window_start": "2026-11-05T21:17:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/cart http \"POST /oteldemo.CartService/GetCart\"",
+      "window_start": "2026-11-05T21:17:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend http \"GET /api/cart\"",
+      "window_start": "2026-11-05T21:17:20Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend-proxy → otel-demo/frontend http \"GET /api/cart\"",
+      "window_start": "2026-11-05T21:17:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend-proxy http \"GET /api/cart\"",
+      "window_start": "2026-11-05T21:17:20Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend  \"\"",
+      "window_start": "2026-11-05T21:17:30Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend → otel-demo/currency  \"\"",
+      "window_start": "2026-11-05T21:17:30Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/currency  \"\"",
+      "window_start": "2026-11-05T21:17:30Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend http \"GET /api/currency\"",
+      "window_start": "2026-11-05T21:17:30Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/currency grpc \"oteldemo.CurrencyService/GetSupportedCurrencies\"",
+      "window_start": "2026-11-05T21:17:30Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/currency grpc \"oteldemo.CurrencyService/GetSupportedCurrencies\"",
+      "window_start": "2026-11-05T21:17:30Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/flagd  \"\"",
+      "window_start": "2026-11-05T21:17:40Z",
+      "requests": 1,
+      "failed": 1
+    },
+    {
+      "series": "subject edge otel-demo/payment → otel-demo/flagd  \"\"",
+      "window_start": "2026-11-05T21:17:40Z",
+      "requests": 1,
+      "failed": 1
+    },
+    {
+      "series": "operation node / → otel-demo/flagd grpc \"flagd.evaluation.v2.Service/EventStream\"",
+      "window_start": "2026-11-05T21:17:40Z",
+      "requests": 1,
+      "failed": 1
+    },
+    {
+      "series": "operation edge otel-demo/payment → otel-demo/flagd grpc \"flagd.evaluation.v2.Service/EventStream\"",
+      "window_start": "2026-11-05T21:17:40Z",
+      "requests": 1,
+      "failed": 1
+    },
+    {
+      "series": "subject node / → otel-demo/product-catalog  \"\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 3,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend-proxy  \"\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 3,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/shipping  \"\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/email  \"\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/cart  \"\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 4,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/shipping → otel-demo/quote  \"\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/quote  \"\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/currency  \"\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/checkout → otel-demo/cart  \"\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/checkout → otel-demo/product-catalog  \"\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/checkout → otel-demo/currency  \"\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/checkout → otel-demo/shipping  \"\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/checkout → otel-demo/email  \"\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/checkout  \"\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/cart → otel-demo/flagd  \"\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/flagd  \"\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 6,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend → otel-demo/product-catalog  \"\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend → otel-demo/cart  \"\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend → otel-demo/checkout  \"\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend-proxy → otel-demo/frontend  \"\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 3,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend  \"\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 6,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/payment → otel-demo/flagd  \"\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/checkout → otel-demo/payment  \"\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/payment  \"\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/GetProduct\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 3,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend-proxy http \"GET /api/products/HQTGWGPNH4\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend-proxy http \"POST /api/cart\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend-proxy http \"POST /api/checkout\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/shipping http \"POST /get-quote\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/shipping http \"POST /ship-order\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/email http \"POST /send_order_confirmation\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/cart http \"POST /oteldemo.CartService/AddItem\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/cart http \"POST /oteldemo.CartService/GetCart\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/cart http \"POST /oteldemo.CartService/EmptyCart\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/shipping → otel-demo/quote http \"POST /getquote\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/quote http \"POST /getquote\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/currency grpc \"oteldemo.CurrencyService/Convert\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/checkout → otel-demo/cart http \"POST /oteldemo.CartService/GetCart\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/checkout → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/GetProduct\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/checkout → otel-demo/currency grpc \"oteldemo.CurrencyService/Convert\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/checkout → otel-demo/cart http \"POST /oteldemo.CartService/EmptyCart\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/checkout → otel-demo/shipping http \"POST /get-quote\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/checkout → otel-demo/shipping http \"POST /ship-order\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/checkout → otel-demo/email http \"POST /send_order_confirmation\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/checkout grpc \"oteldemo.CheckoutService/PlaceOrder\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/cart → otel-demo/flagd grpc \"flagd.evaluation.v2.Service/ResolveFloat\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/flagd  \"\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 3,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/flagd grpc \"flagd.evaluation.v2.Service/ResolveFloat\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/flagd grpc \"flagd.evaluation.v2.Service/ResolveBoolean\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/GetProduct\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/cart http \"POST /oteldemo.CartService/AddItem\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/cart http \"POST /oteldemo.CartService/GetCart\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/checkout grpc \"oteldemo.CheckoutService/PlaceOrder\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend-proxy → otel-demo/frontend http \"GET /api/products/[productId]/index\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend-proxy → otel-demo/frontend http \"POST /api/cart\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend-proxy → otel-demo/frontend http \"POST /api/checkout\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend http \"GET /api/products/[productId]/index\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend http \"POST /api/cart\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend http \"POST /api/checkout\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/payment → otel-demo/flagd grpc \"flagd.evaluation.v2.Service/ResolveFloat\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/payment → otel-demo/flagd grpc \"flagd.evaluation.v2.Service/ResolveBoolean\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/checkout → otel-demo/payment grpc \"oteldemo.PaymentService/Charge\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/payment grpc \"oteldemo.PaymentService/Charge\"",
+      "window_start": "2026-11-05T21:17:50Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend-proxy  \"\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 3,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/product-catalog  \"\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 3,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend → otel-demo/product-catalog  \"\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend-proxy → otel-demo/frontend  \"\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 3,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/frontend  \"\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 6,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/payment  \"\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/shipping  \"\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/email  \"\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend → otel-demo/cart  \"\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/cart  \"\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 4,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/shipping → otel-demo/quote  \"\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/quote  \"\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/currency  \"\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/checkout → otel-demo/cart  \"\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/checkout → otel-demo/product-catalog  \"\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/checkout → otel-demo/currency  \"\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/checkout → otel-demo/payment  \"\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/frontend → otel-demo/checkout  \"\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/checkout → otel-demo/shipping  \"\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/checkout → otel-demo/email  \"\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/checkout  \"\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject edge otel-demo/cart → otel-demo/flagd  \"\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "subject node / → otel-demo/flagd  \"\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend-proxy http \"GET /api/products/L9ECAV7KIM\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend-proxy http \"POST /api/cart\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/GetProduct\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 3,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/GetProduct\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend-proxy → otel-demo/frontend http \"GET /api/products/[productId]/index\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend-proxy → otel-demo/frontend http \"POST /api/cart\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend-proxy → otel-demo/frontend http \"POST /api/checkout\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend http \"GET /api/products/[productId]/index\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend http \"POST /api/cart\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend http \"POST /api/checkout\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/payment grpc \"oteldemo.PaymentService/Charge\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/frontend-proxy http \"POST /api/checkout\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/shipping http \"POST /get-quote\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/shipping http \"POST /ship-order\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/email http \"POST /send_order_confirmation\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/cart http \"POST /oteldemo.CartService/AddItem\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/cart http \"POST /oteldemo.CartService/GetCart\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/cart http \"POST /oteldemo.CartService/AddItem\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/cart http \"POST /oteldemo.CartService/GetCart\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/cart http \"POST /oteldemo.CartService/EmptyCart\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/shipping → otel-demo/quote http \"POST /getquote\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/quote http \"POST /getquote\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/currency grpc \"oteldemo.CurrencyService/Convert\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/checkout → otel-demo/cart http \"POST /oteldemo.CartService/GetCart\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/checkout → otel-demo/product-catalog grpc \"oteldemo.ProductCatalogService/GetProduct\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/checkout → otel-demo/currency grpc \"oteldemo.CurrencyService/Convert\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 2,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/checkout → otel-demo/payment grpc \"oteldemo.PaymentService/Charge\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/checkout → otel-demo/cart http \"POST /oteldemo.CartService/EmptyCart\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/frontend → otel-demo/checkout grpc \"oteldemo.CheckoutService/PlaceOrder\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/checkout → otel-demo/shipping http \"POST /get-quote\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/checkout → otel-demo/shipping http \"POST /ship-order\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/checkout → otel-demo/email http \"POST /send_order_confirmation\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/checkout grpc \"oteldemo.CheckoutService/PlaceOrder\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation edge otel-demo/cart → otel-demo/flagd grpc \"flagd.evaluation.v2.Service/ResolveFloat\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/flagd  \"\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    },
+    {
+      "series": "operation node / → otel-demo/flagd grpc \"flagd.evaluation.v2.Service/ResolveFloat\"",
+      "window_start": "2026-11-05T21:19:00Z",
+      "requests": 1,
+      "failed": 0
+    }
+  ],
+  "finals": [
+    {
+      "subject": "edge svc:otel-demo/ad → svc:otel-demo/flagd",
+      "window_start": "2026-11-05T21:17:10Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 1,
+      "failed": 1,
+      "latency_samples": 1,
+      "p50": "9m50.015214482s",
+      "p95": "9m50.015214482s",
+      "p99": "9m50.015214482s",
+      "observed": "10s"
+    },
+    {
+      "subject": "edge svc:otel-demo/cart → svc:otel-demo/flagd",
+      "window_start": "2026-11-05T21:19:00Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 1,
+      "failed": 0,
+      "latency_samples": 1,
+      "p50": "1.501082ms",
+      "p95": "1.501082ms",
+      "p99": "1.501082ms",
+      "observed": "10s"
+    },
+    {
+      "subject": "edge svc:otel-demo/checkout → svc:otel-demo/cart",
+      "window_start": "2026-11-05T21:19:00Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 2,
+      "failed": 0,
+      "latency_samples": 2,
+      "p50": "1.62612ms",
+      "p95": "1.62612ms",
+      "p99": "1.62612ms",
+      "observed": "10s"
+    },
+    {
+      "subject": "edge svc:otel-demo/checkout → svc:otel-demo/currency",
+      "window_start": "2026-11-05T21:19:00Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 2,
+      "failed": 0,
+      "latency_samples": 2,
+      "p50": "674.407µs",
+      "p95": "674.407µs",
+      "p99": "674.407µs",
+      "observed": "10s"
+    },
+    {
+      "subject": "edge svc:otel-demo/checkout → svc:otel-demo/email",
+      "window_start": "2026-11-05T21:19:00Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 1,
+      "failed": 0,
+      "latency_samples": 1,
+      "p50": "6.336825ms",
+      "p95": "6.336825ms",
+      "p99": "6.336825ms",
+      "observed": "10s"
+    },
+    {
+      "subject": "edge svc:otel-demo/checkout → svc:otel-demo/payment",
+      "window_start": "2026-11-05T21:19:00Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 1,
+      "failed": 0,
+      "latency_samples": 1,
+      "p50": "4.420841ms",
+      "p95": "4.420841ms",
+      "p99": "4.420841ms",
+      "observed": "10s"
+    },
+    {
+      "subject": "edge svc:otel-demo/checkout → svc:otel-demo/product-catalog",
+      "window_start": "2026-11-05T21:19:00Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 1,
+      "failed": 0,
+      "latency_samples": 1,
+      "p50": "7.436492ms",
+      "p95": "7.436492ms",
+      "p99": "7.436492ms",
+      "observed": "10s"
+    },
+    {
+      "subject": "edge svc:otel-demo/checkout → svc:otel-demo/shipping",
+      "window_start": "2026-11-05T21:19:00Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 2,
+      "failed": 0,
+      "latency_samples": 2,
+      "p50": "1.385658ms",
+      "p95": "1.385658ms",
+      "p99": "1.385658ms",
+      "observed": "10s"
+    },
+    {
+      "subject": "edge svc:otel-demo/fraud-detection → svc:otel-demo/flagd",
+      "window_start": "2026-11-05T21:15:50Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 1,
+      "failed": 1,
+      "latency_samples": 1,
+      "p50": "9m50.015214482s",
+      "p95": "9m50.015214482s",
+      "p99": "9m50.015214482s",
+      "observed": "10s"
+    },
+    {
+      "subject": "edge svc:otel-demo/frontend → svc:otel-demo/ad",
+      "window_start": "2026-11-05T21:16:30Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 1,
+      "failed": 0,
+      "latency_samples": 1,
+      "p50": "11.547373ms",
+      "p95": "11.547373ms",
+      "p99": "11.547373ms",
+      "observed": "10s"
+    },
+    {
+      "subject": "edge svc:otel-demo/frontend → svc:otel-demo/cart",
+      "window_start": "2026-11-05T21:19:00Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 2,
+      "failed": 0,
+      "latency_samples": 2,
+      "p50": "2.735368ms",
+      "p95": "2.735368ms",
+      "p99": "2.735368ms",
+      "observed": "10s"
+    },
+    {
+      "subject": "edge svc:otel-demo/frontend → svc:otel-demo/checkout",
+      "window_start": "2026-11-05T21:19:00Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 1,
+      "failed": 0,
+      "latency_samples": 1,
+      "p50": "34.00821ms",
+      "p95": "34.00821ms",
+      "p99": "34.00821ms",
+      "observed": "10s"
+    },
+    {
+      "subject": "edge svc:otel-demo/frontend → svc:otel-demo/currency",
+      "window_start": "2026-11-05T21:17:30Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 1,
+      "failed": 0,
+      "latency_samples": 1,
+      "p50": "3.084168ms",
+      "p95": "3.084168ms",
+      "p99": "3.084168ms",
+      "observed": "10s"
+    },
+    {
+      "subject": "edge svc:otel-demo/frontend → svc:otel-demo/product-catalog",
+      "window_start": "2026-11-05T21:19:00Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 2,
+      "failed": 0,
+      "latency_samples": 2,
+      "p50": "4.984564ms",
+      "p95": "4.984564ms",
+      "p99": "4.984564ms",
+      "observed": "10s"
+    },
+    {
+      "subject": "edge svc:otel-demo/frontend → svc:otel-demo/recommendation",
+      "window_start": "2026-11-05T21:17:20Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 1,
+      "failed": 0,
+      "latency_samples": 1,
+      "p50": "10.659455ms",
+      "p95": "10.659455ms",
+      "p99": "10.659455ms",
+      "observed": "10s"
+    },
+    {
+      "subject": "edge svc:otel-demo/frontend-proxy → svc:otel-demo/frontend",
+      "window_start": "2026-11-05T21:19:00Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 3,
+      "failed": 0,
+      "latency_samples": 3,
+      "p50": "36.841047ms",
+      "p95": "36.841047ms",
+      "p99": "36.841047ms",
+      "observed": "10s"
+    },
+    {
+      "subject": "edge svc:otel-demo/payment → svc:otel-demo/flagd",
+      "window_start": "2026-11-05T21:17:50Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 2,
+      "failed": 0,
+      "latency_samples": 2,
+      "p50": "4.789091ms",
+      "p95": "4.789091ms",
+      "p99": "4.789091ms",
+      "observed": "10s"
+    },
+    {
+      "subject": "edge svc:otel-demo/recommendation → svc:otel-demo/flagd",
+      "window_start": "2026-11-05T21:13:10Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 1,
+      "failed": 1,
+      "latency_samples": 1,
+      "p50": "9m50.015214482s",
+      "p95": "9m50.015214482s",
+      "p99": "9m50.015214482s",
+      "observed": "10s"
+    },
+    {
+      "subject": "edge svc:otel-demo/recommendation → svc:otel-demo/product-catalog",
+      "window_start": "2026-11-05T21:17:20Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 1,
+      "failed": 0,
+      "latency_samples": 1,
+      "p50": "4.247474ms",
+      "p95": "4.247474ms",
+      "p99": "4.247474ms",
+      "observed": "10s"
+    },
+    {
+      "subject": "edge svc:otel-demo/shipping → svc:otel-demo/quote",
+      "window_start": "2026-11-05T21:19:00Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 1,
+      "failed": 0,
+      "latency_samples": 1,
+      "p50": "2.151648ms",
+      "p95": "2.151648ms",
+      "p99": "2.151648ms",
+      "observed": "10s"
+    },
+    {
+      "subject": "node svc:otel-demo/ad",
+      "window_start": "2026-11-05T21:16:30Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 1,
+      "failed": 0,
+      "latency_samples": 1,
+      "p50": "7.436492ms",
+      "p95": "7.436492ms",
+      "p99": "7.436492ms",
+      "observed": "10s"
+    },
+    {
+      "subject": "node svc:otel-demo/cart",
+      "window_start": "2026-11-05T21:19:00Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 4,
+      "failed": 0,
+      "latency_samples": 4,
+      "p50": "1.180755ms",
+      "p95": "1.228949ms",
+      "p99": "1.228949ms",
+      "observed": "10s"
+    },
+    {
+      "subject": "node svc:otel-demo/checkout",
+      "window_start": "2026-11-05T21:19:00Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 1,
+      "failed": 0,
+      "latency_samples": 1,
+      "p50": "31.393199ms",
+      "p95": "31.393199ms",
+      "p99": "31.393199ms",
+      "observed": "10s"
+    },
+    {
+      "subject": "node svc:otel-demo/currency",
+      "window_start": "2026-11-05T21:19:00Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 2,
+      "failed": 0,
+      "latency_samples": 2,
+      "p50": "29.768µs",
+      "p95": "29.768µs",
+      "p99": "29.768µs",
+      "observed": "10s"
+    },
+    {
+      "subject": "node svc:otel-demo/email",
+      "window_start": "2026-11-05T21:19:00Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 1,
+      "failed": 0,
+      "latency_samples": 1,
+      "p50": "4.789091ms",
+      "p95": "4.789091ms",
+      "p99": "4.789091ms",
+      "observed": "10s"
+    },
+    {
+      "subject": "node svc:otel-demo/flagd",
+      "window_start": "2026-11-05T21:19:00Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 2,
+      "failed": 0,
+      "latency_samples": 2,
+      "p50": "66.256µs",
+      "p95": "66.256µs",
+      "p99": "66.256µs",
+      "observed": "10s"
+    },
+    {
+      "subject": "node svc:otel-demo/frontend",
+      "window_start": "2026-11-05T21:19:00Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 6,
+      "failed": 0,
+      "latency_samples": 6,
+      "p50": "26.750949ms",
+      "p95": "41.538829ms",
+      "p99": "41.538829ms",
+      "observed": "10s"
+    },
+    {
+      "subject": "node svc:otel-demo/frontend-proxy",
+      "window_start": "2026-11-05T21:19:00Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 3,
+      "failed": 0,
+      "latency_samples": 3,
+      "p50": "38.344763ms",
+      "p95": "38.344763ms",
+      "p99": "38.344763ms",
+      "observed": "10s"
+    },
+    {
+      "subject": "node svc:otel-demo/payment",
+      "window_start": "2026-11-05T21:19:00Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 1,
+      "failed": 0,
+      "latency_samples": 1,
+      "p50": "1.90831ms",
+      "p95": "1.90831ms",
+      "p99": "1.90831ms",
+      "observed": "10s"
+    },
+    {
+      "subject": "node svc:otel-demo/product-catalog",
+      "window_start": "2026-11-05T21:19:00Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 3,
+      "failed": 0,
+      "latency_samples": 3,
+      "p50": "6.864674ms",
+      "p95": "6.864674ms",
+      "p99": "6.864674ms",
+      "observed": "10s"
+    },
+    {
+      "subject": "node svc:otel-demo/quote",
+      "window_start": "2026-11-05T21:19:00Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 1,
+      "failed": 0,
+      "latency_samples": 1,
+      "p50": "291.116µs",
+      "p95": "291.116µs",
+      "p99": "291.116µs",
+      "observed": "10s"
+    },
+    {
+      "subject": "node svc:otel-demo/recommendation",
+      "window_start": "2026-11-05T21:17:20Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 1,
+      "failed": 0,
+      "latency_samples": 1,
+      "p50": "6.088322ms",
+      "p95": "6.088322ms",
+      "p99": "6.088322ms",
+      "observed": "10s"
+    },
+    {
+      "subject": "node svc:otel-demo/shipping",
+      "window_start": "2026-11-05T21:19:00Z",
+      "pane": "on_time",
+      "revision": 1,
+      "requests": 2,
+      "failed": 0,
+      "latency_samples": 2,
+      "p50": "701.934µs",
+      "p95": "701.934µs",
+      "p99": "701.934µs",
+      "observed": "10s"
+    }
+  ]
+}

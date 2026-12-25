@@ -21,7 +21,7 @@ func BenchmarkLocateRecordRandomSeries(b *testing.B) {
 	const series = 100_000
 	windows, watermark := newBenchWindows(b, series, true)
 	now := at(time.Hour)
-	windows.Begin(watermark.Advance(now, stream.Mark{Time: now, Known: true}), now)
+	begin(windows, watermark.Advance(now, stream.Mark{Time: now, Known: true}), now)
 	keys := rand.New(rand.NewPCG(1, 2)).Perm(series)
 	b.ReportAllocs()
 	i := 0
@@ -39,14 +39,14 @@ func BenchmarkWindowClose160k(b *testing.B) {
 		b.StopTimer()
 		windows, watermark := newBenchWindows(b, series, false)
 		now := at(time.Hour)
-		windows.Begin(watermark.Advance(now, stream.Mark{Time: now, Known: true}), now)
+		begin(windows, watermark.Advance(now, stream.Mark{Time: now, Known: true}), now)
 		for key := range series {
 			windows.Locate(key, now)
 		}
 		windows.End()
 		later := now.Add(delay + lateness + 2*windowSize)
 		b.StartTimer()
-		windows.Begin(watermark.Advance(later, stream.Mark{Time: later, Known: true}), later)
+		begin(windows, watermark.Advance(later, stream.Mark{Time: later, Known: true}), later)
 		windows.End()
 	}
 }
@@ -57,7 +57,7 @@ func BenchmarkFireEarly60k(b *testing.B) {
 	now := at(time.Hour)
 	for b.Loop() {
 		b.StopTimer()
-		windows.Begin(watermark.Advance(now, stream.Mark{Time: now, Known: true}), now)
+		begin(windows, watermark.Advance(now, stream.Mark{Time: now, Known: true}), now)
 		for key := range series {
 			windows.Locate(key, now)
 		}

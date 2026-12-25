@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samber/lo"
+
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/eventtime"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/ids"
@@ -12,6 +14,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/call"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/handle"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	"github.com/DmytroLysenko1/faultline/pkg/sketch"
 	"github.com/DmytroLysenko1/faultline/pkg/stream"
@@ -30,6 +33,8 @@ const (
 	sketchEntries = 4 * sketch.MaxEntriesPerSketch
 	flushAhead    = time.Hour
 	callLatency   = 5 * time.Millisecond
+	longKnown     = 24 * time.Hour
+	pairingTTL    = 10 * time.Second
 
 	frontendNode = handle.Node(0)
 	cartNode     = handle.Node(1)
@@ -37,6 +42,14 @@ const (
 )
 
 var base = time.Unix(1_700_000_000, 0)
+
+func at(second int) time.Time {
+	return base.Add(time.Duration(second) * time.Second)
+}
+
+func second(moment time.Time) int {
+	return int(moment.Sub(base) / time.Second)
+}
 
 func testLimits() *traffic.Limits {
 	return &traffic.Limits{
@@ -47,31 +60,28 @@ func testLimits() *traffic.Limits {
 		MaxSeries:       testSeries,
 		MaxPerService:   perService,
 		SketchEntries:   sketchEntries,
+		PairingTTL:      pairingTTL,
 	}
-}
-
-type collector struct {
-	finals []traffic.Final
-}
-
-func (c *collector) Final(final *traffic.Final) {
-	c.finals = append(c.finals, *final)
 }
 
 type harness struct {
 	t       *testing.T
 	traffic *traffic.Traffic
-	sink    *collector
+	log     *topologytest.WindowLog
 }
 
 func newHarness(t *testing.T, limits *traffic.Limits) *harness {
 	t.Helper()
-	sink := &collector{}
-	built, err := traffic.New(limits, sink)
+	log := &topologytest.WindowLog{}
+	built, err := traffic.New(limits, log, log)
 	if err != nil {
 		t.Fatalf("traffic.New: %v", err)
 	}
-	return &harness{t: t, traffic: built, sink: sink}
+	built.Continue(traffic.Continuity{
+		Since: base.Add(-longKnown),
+		Heard: base,
+	})
+	return &harness{t: t, traffic: built, log: log}
 }
 
 func endingAt(t *testing.T, end time.Time) span.Span {
@@ -83,13 +93,20 @@ func endingAt(t *testing.T, end time.Time) span.Span {
 	})))
 }
 
+func batchEnding(t *testing.T, receivedAt, latest time.Time) batch.Batch {
+	t.Helper()
+	received, err := batch.New([]span.Span{endingAt(t, latest)}, receivedAt)
+	if err != nil {
+		t.Fatalf("batch.New: %v", err)
+	}
+	return received
+}
+
 func (h *harness) begin(receivedAt, latest time.Time) {
 	h.t.Helper()
-	received, err := batch.New([]span.Span{endingAt(h.t, latest)}, receivedAt)
-	if err != nil {
-		h.t.Fatalf("batch.New: %v", err)
-	}
-	h.traffic.Begin(&received)
+	received := batchEnding(h.t, receivedAt, latest)
+	h.traffic.HeardAt(receivedAt)
+	h.traffic.Begin(&received, false)
 }
 
 func (h *harness) batch(receivedAt, latest time.Time, record func()) {
@@ -100,8 +117,15 @@ func (h *harness) batch(receivedAt, latest time.Time, record func()) {
 }
 
 func (h *harness) heartbeat(at time.Time) {
-	h.traffic.Begin(new(batch.Heartbeat(batch.AtOnce(at))))
+	h.traffic.Begin(new(batch.Heartbeat(batch.AtOnce(at))), false)
 	h.traffic.End()
+}
+
+func (h *harness) hear(seconds ...int) {
+	h.t.Helper()
+	for _, each := range seconds {
+		h.batch(at(each), at(each), func() {})
+	}
 }
 
 func (h *harness) flush() {
@@ -137,18 +161,14 @@ func servedBy(t *testing.T, service string, at time.Time, op operation.Operation
 	return &served
 }
 
-func (h *harness) finalsOf(kind traffic.SeriesKind) []traffic.Final {
-	var matching []traffic.Final
-	for i := range h.sink.finals {
-		if h.sink.finals[i].Series.Kind == kind {
-			matching = append(matching, h.sink.finals[i])
-		}
-	}
-	return matching
+func (h *harness) rowsOf(kind traffic.SeriesKind) []topologytest.LoggedRow {
+	return lo.Filter(h.log.Rows(), func(row topologytest.LoggedRow, _ int) bool {
+		return row.Series.Kind == kind
+	})
 }
 
-func edgeSeries(kind traffic.SeriesKind) traffic.SeriesKey {
-	return traffic.SeriesKey{
+func edgeSeries(kind traffic.SeriesKind) topologytest.Series {
+	return topologytest.Series{
 		Kind:    kind,
 		Subject: traffic.SubjectEdge,
 		Caller:  telemetrytest.Service("frontend"),
@@ -156,8 +176,8 @@ func edgeSeries(kind traffic.SeriesKind) traffic.SeriesKey {
 	}
 }
 
-func operationSeries(subject *traffic.SeriesKey, op operation.Operation) traffic.SeriesKey {
+func operationSeries(subject *topologytest.Series, op operation.Operation) topologytest.Series {
 	series := *subject
-	series.Kind, series.Protocol, series.Operation = traffic.SeriesOperation, op.Protocol, op.Name
+	series.Kind, series.Operation = traffic.SeriesOperation, op
 	return series
 }

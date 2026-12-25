@@ -1,0 +1,101 @@
+package topologytest
+
+import (
+	"time"
+
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/red"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
+)
+
+type Series struct {
+	Kind      traffic.SeriesKind
+	Subject   traffic.SubjectKind
+	Caller    resource.ServiceRef
+	Callee    resource.ServiceRef
+	Operation operation.Operation
+}
+
+type LoggedRow struct {
+	From   time.Time
+	Series Series
+	Counts red.Counts
+}
+
+type LoggedWindow struct {
+	From      time.Time
+	To        time.Time
+	NodesFull bool
+	Silent    traffic.Pause
+	Rows      []LoggedRow
+}
+
+type LoggedLateness struct {
+	Service  resource.ServiceRef
+	Lateness traffic.Lateness
+}
+
+type WindowLog struct {
+	Windows []LoggedWindow
+	Late    []LoggedLateness
+	open    bool
+}
+
+func (l *WindowLog) Open(from, to time.Time, nodesFull bool, silent traffic.Pause) {
+	l.mustBe(!l.open, "a window opened before the previous one closed")
+	l.open = true
+	l.Windows = append(l.Windows, LoggedWindow{
+		From:      from,
+		To:        to,
+		NodesFull: nodesFull,
+		Silent:    silent,
+	})
+}
+
+func (l *WindowLog) Row(row *traffic.Row) {
+	l.mustBe(l.open, "a row outside a window")
+	last := &l.Windows[len(l.Windows)-1]
+	last.Rows = append(last.Rows, LoggedRow{
+		From:   last.From,
+		Series: seriesOf(row),
+		Counts: row.Counts,
+	})
+}
+
+func (l *WindowLog) Close() {
+	l.mustBe(l.open, "a window closed twice")
+	l.open = false
+}
+
+func (l *WindowLog) Incomplete(service resource.ServiceRef, late traffic.Lateness) {
+	l.Late = append(l.Late, LoggedLateness{
+		Service:  service,
+		Lateness: late,
+	})
+}
+
+func (l *WindowLog) mustBe(kept bool, broken string) {
+	if !kept {
+		panic("window log: " + broken)
+	}
+}
+
+func (l *WindowLog) Rows() []LoggedRow {
+	var rows []LoggedRow
+	for _, window := range l.Windows {
+		rows = append(rows, window.Rows...)
+	}
+	return rows
+}
+
+func seriesOf(row *traffic.Row) Series {
+	caller, callee := row.Names()
+	return Series{
+		Kind:      row.Kind,
+		Subject:   row.Subject,
+		Caller:    caller,
+		Callee:    callee,
+		Operation: row.OperationName(),
+	}
+}

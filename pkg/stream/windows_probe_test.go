@@ -55,7 +55,7 @@ func fillEverySeries(windows *stream.Windows[int, subjectCell], series int) {
 		Time:  now,
 		Known: true,
 	}
-	windows.Begin(mark, now)
+	begin(windows, mark, now)
 	for key := range series {
 		windows.Locate(key, now)
 	}

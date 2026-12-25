@@ -21,14 +21,15 @@ type event struct {
 	failed    bool
 }
 
-func (t *Traffic) Begin(received *batch.Batch) {
-	candidate := markOf(received.Candidate())
+func (t *Traffic) Begin(received *batch.Batch, nodesFull bool) {
+	before, candidate := t.watermark.Current, markOf(received.Candidate())
 	current := t.watermark.Advance(received.ReceivedAt, candidate)
 	anchor := t.watermark.Anchor(candidate, received.ReceivedAt)
 	t.untimedAt = t.acceptedFrom(current, anchor)
 	t.subjects.Begin(current, anchor)
 	t.operations.Begin(current, anchor)
 	t.overflow.Begin(current, anchor)
+	t.retireExpired(before, nodesFull)
 	if received.Heartbeat {
 		t.counters.Heartbeats++
 	}
@@ -110,7 +111,10 @@ func later(first, second time.Time) time.Time {
 }
 
 func (t *Traffic) recordSubject(observed *event, at time.Time) {
-	cell, _, _ := t.subjects.Locate(observed.subject, at)
+	cell, placement, _ := t.subjects.Locate(observed.subject, at)
+	if placement == stream.PlacementDroppedLate {
+		t.recordLate(observed.subject, at)
+	}
 	if cell == nil {
 		return
 	}

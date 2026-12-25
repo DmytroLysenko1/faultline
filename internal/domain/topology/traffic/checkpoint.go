@@ -45,11 +45,17 @@ type EdgeSubject struct {
 	Callee handle.Node
 }
 
-func Restore(limits *Limits, sink FinalSink, known *Subjects, r *checkpoint.Reader) (*Traffic, error) {
+func Restore(
+	limits *Limits,
+	windows windowSink,
+	incomplete incompleteSink,
+	known *Subjects,
+	r *checkpoint.Reader,
+) (*Traffic, error) {
 	if err := limits.admit(); err != nil {
 		return nil, err
 	}
-	restored := unfilled(limits, sink)
+	restored := unfilled(limits, windows, incomplete)
 	if err := restored.restore(r, known); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidLimits, err)
 	}

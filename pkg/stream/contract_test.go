@@ -60,14 +60,24 @@ func TestProtocolViolationsPanic(t *testing.T) {
 		{name: "Drop outside a batch", args: func(r *run) { r.windows.Drop(stream.PlacementDroppedLate) }},
 		{name: "End outside a batch", args: func(r *run) { r.windows.End() }},
 		{name: "Begin twice", args: func(r *run) {
-			r.windows.Begin(stream.Mark{}, at(0))
-			r.windows.Begin(stream.Mark{}, at(0))
+			begin(r.windows, stream.Mark{}, at(0))
+			begin(r.windows, stream.Mark{}, at(0))
 		}},
 		{name: "Drop of a placed event", args: func(r *run) {
-			r.windows.Begin(stream.Mark{}, at(0))
+			begin(r.windows, stream.Mark{}, at(0))
 			r.windows.Drop(stream.PlacementOnTime)
 		}},
 		{name: "new series beyond capacity", args: fillBeyondCapacity},
+		{name: "Retire of a live window", args: func(r *run) {
+			openAt(r, at(0))
+			r.windows.Retire(config.WindowOf(at(0)))
+		}},
+		{name: "a second window expires before the first is retired", args: func(r *run) {
+			openAt(r, at(0))
+			openAt(r, at(10*time.Second))
+			markAt(r, at(40*time.Second))
+			markAt(r, at(50*time.Second))
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -82,15 +92,80 @@ func TestProtocolViolationsPanic(t *testing.T) {
 	}
 }
 
+func openAt(r *run, t time.Time) {
+	r.windows.Begin(stream.Mark{Time: t, Known: true}, t)
+	r.windows.Locate(1, t)
+	r.windows.End()
+}
+
+func markAt(r *run, t time.Time) {
+	r.windows.Begin(stream.Mark{Time: t, Known: true}, t)
+	r.windows.End()
+}
+
+func TestAnExpiredWindowWaitsForItsRetirement(t *testing.T) {
+	r := newRun(t, false)
+	openAt(r, at(0))
+	openAt(r, at(10*time.Second))
+	_, early := r.windows.Expired()
+	markAt(r, at(40*time.Second))
+	first, expired := r.windows.Expired()
+	markAt(r, at(49*time.Second))
+	waits := len(r.recorder.retired)
+	r.windows.Retire(first)
+	r.windows.Retire(first)
+	released := len(r.recorder.retired)
+	_, more := r.windows.Expired()
+	markAt(r, at(50*time.Second))
+	second, _ := r.windows.Expired()
+
+	type lifetime struct {
+		Early, Expired, More bool
+		First, Second        stream.Window
+		Waits, Released      int
+	}
+	want := lifetime{
+		Expired:  true,
+		First:    config.WindowOf(at(0)),
+		Second:   config.WindowOf(at(10 * time.Second)),
+		Released: 1,
+	}
+	got := lifetime{
+		Early:    early,
+		Expired:  expired,
+		More:     more,
+		First:    first,
+		Second:   second,
+		Waits:    waits,
+		Released: released,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("a window from its expiry to its release (-want +got):\n%s", diff)
+	}
+}
+
+func TestTheFirstLiveWindowOfAMarkIsWhereRetirementStops(t *testing.T) {
+	r := newRun(t, false)
+	want := []time.Time{at(-30 * time.Second), at(-30 * time.Second), at(-20 * time.Second)}
+	got := []time.Time{
+		r.windows.FirstLive(at(0)).Start,
+		r.windows.FirstLive(at(10*time.Second - 1)).Start,
+		r.windows.FirstLive(at(10 * time.Second)).Start,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("start of the first live window at 0 s, just before 10 s and at 10 s (-want +got):\n%s", diff)
+	}
+}
+
 func TestWatermarkThatMovesBackDoesNotMoveTheWindowsBack(t *testing.T) {
 	r := newRun(t, false)
-	r.windows.Begin(stream.Mark{Time: at(time.Minute), Known: true}, at(time.Minute))
+	begin(r.windows, stream.Mark{Time: at(time.Minute), Known: true}, at(time.Minute))
 	r.windows.End()
 
-	r.windows.Begin(stream.Mark{Time: at(-time.Hour), Known: true}, at(-time.Hour))
+	begin(r.windows, stream.Mark{Time: at(-time.Hour), Known: true}, at(-time.Hour))
 	placement := r.windows.Classify(at(0))
 	r.windows.End()
-	r.windows.Begin(stream.Mark{}, at(0))
+	begin(r.windows, stream.Mark{}, at(0))
 	afterUnknown := r.windows.Classify(at(0))
 	r.windows.End()
 
@@ -101,7 +176,7 @@ func TestWatermarkThatMovesBackDoesNotMoveTheWindowsBack(t *testing.T) {
 }
 
 func fillBeyondCapacity(r *run) {
-	r.windows.Begin(stream.Mark{Time: at(0), Known: true}, at(0))
+	begin(r.windows, stream.Mark{Time: at(0), Known: true}, at(0))
 	for key := range capacity + 1 {
 		r.windows.Locate(key, at(0))
 	}
@@ -109,7 +184,7 @@ func fillBeyondCapacity(r *run) {
 
 func TestSeriesLifecycle(t *testing.T) {
 	r := newRun(t, false)
-	r.windows.Begin(stream.Mark{Time: at(0), Known: true}, at(0))
+	begin(r.windows, stream.Mark{Time: at(0), Known: true}, at(0))
 	_, _, first := r.windows.Locate(1, at(0))
 	_, _, second := r.windows.Locate(1, at(time.Second))
 	r.windows.End()

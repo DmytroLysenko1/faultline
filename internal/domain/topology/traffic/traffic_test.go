@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/eventtime"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
@@ -15,6 +16,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/handle"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/red"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	"github.com/DmytroLysenko1/faultline/pkg/stream"
 )
@@ -48,7 +50,7 @@ func TestNewRejectsLimitsTheEnginesCannotHold(t *testing.T) {
 		t.Run(tt.Name, func(t *testing.T) {
 			limits := testLimits()
 			tt.Args(limits)
-			if _, err := traffic.New(limits, nil); !errors.Is(err, tt.WantErr) {
+			if _, err := traffic.New(limits, nil, nil); !errors.Is(err, tt.WantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.WantErr)
 			}
 		})
@@ -64,24 +66,25 @@ func TestACallIsCountedForItsEdgeAndItsOperation(t *testing.T) {
 	})
 	h.flush()
 
+	subject := edgeSeries(traffic.SeriesSubject)
+	counts := red.Counts{Requests: 2, Failed: 1}
+	rows := []topologytest.LoggedRow{
+		{From: base, Series: subject, Counts: counts},
+		{From: base, Series: operationSeries(&subject, route), Counts: counts},
+	}
+	if diff := cmp.Diff(rows, h.log.Rows()); diff != "" {
+		t.Errorf("rows of the closed window (-want +got):\n%s", diff)
+	}
 	type final struct {
-		Series                    traffic.SeriesKey
 		Kind                      red.PaneKind
 		Requests, Failed, Samples uint64
 		Observed                  time.Duration
 	}
-	var got []final
-	for _, emitted := range h.sink.finals {
-		got = append(got, final{emitted.Series, emitted.Stats.Kind, emitted.Stats.Requests, emitted.Stats.Failed,
-			emitted.Stats.LatencySamples, emitted.Stats.Observed})
-	}
-	subject := edgeSeries(traffic.SeriesSubject)
-	want := []final{
-		{Series: subject, Kind: red.PaneOnTime, Requests: 2, Failed: 1, Samples: 2, Observed: windowSize},
-		{Series: operationSeries(&subject, route), Kind: red.PaneOnTime, Requests: 2, Failed: 1, Observed: windowSize},
-	}
+	shown := h.edgeRED().Final
+	got := final{shown.Kind, shown.Requests, shown.Failed, shown.LatencySamples, shown.Observed}
+	want := final{Kind: red.PaneOnTime, Requests: 2, Failed: 1, Samples: 2, Observed: windowSize}
 	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("finals (-want +got):\n%s", diff)
+		t.Errorf("final of the edge (-want +got):\n%s", diff)
 	}
 }
 
@@ -93,12 +96,15 @@ func TestAServedRequestIsTheNodesOwnSeries(t *testing.T) {
 	})
 	h.flush()
 
-	node := traffic.SeriesKey{Kind: traffic.SeriesSubject, Subject: traffic.SubjectNode, Callee: telemetrytest.Service("cart")}
-	got := make([]traffic.SeriesKey, 0, len(h.sink.finals))
-	for _, final := range h.sink.finals {
-		got = append(got, final.Series)
+	node := topologytest.Series{
+		Kind:    traffic.SeriesSubject,
+		Subject: traffic.SubjectNode,
+		Callee:  telemetrytest.Service("cart"),
 	}
-	if diff := cmp.Diff([]traffic.SeriesKey{node, operationSeries(&node, route)}, got); diff != "" {
+	got := lo.Map(h.log.Rows(), func(row topologytest.LoggedRow, _ int) topologytest.Series {
+		return row.Series
+	})
+	if diff := cmp.Diff([]topologytest.Series{node, operationSeries(&node, route)}, got); diff != "" {
 		t.Errorf("series (-want +got):\n%s", diff)
 	}
 }
@@ -112,9 +118,9 @@ func TestSeriesKeysKeepSubjectsUnnamedOperationsAndProtocolsApart(t *testing.T) 
 	})
 	h.flush()
 
-	seen := make(map[traffic.SeriesKey]int, len(h.sink.finals))
-	for _, final := range h.sink.finals {
-		seen[final.Series]++
+	seen := make(map[topologytest.Series]int)
+	for _, row := range h.log.Rows() {
+		seen[row.Series]++
 	}
 	if len(seen) != 4 {
 		t.Errorf("%d distinct series keys %v, want the subject and three operations apart", len(seen), seen)
@@ -140,8 +146,8 @@ func TestOperationsPastTheLimitGoToOverflowAndEveryEventIsOfferedOnce(t *testing
 	want := observed{OperationSeries: perService, OverflowRequests: uniquePaths - perService,
 		OverLimit: []resource.ServiceRef{telemetrytest.Service("cart")}, OfferedSplit: true}
 	got := observed{
-		OperationSeries:  len(h.finalsOf(traffic.SeriesOperation)),
-		OverflowRequests: int(h.finalsOf(traffic.SeriesOverflow)[0].Stats.Requests),
+		OperationSeries:  len(h.rowsOf(traffic.SeriesOperation)),
+		OverflowRequests: int(h.rowsOf(traffic.SeriesOverflow)[0].Counts.Requests),
 		OverLimit:        overLimit,
 		OfferedSplit:     stats.Operations.Offered+stats.Overflow.Offered == stats.Subjects.Offered,
 	}
@@ -216,14 +222,14 @@ func TestAnUntimedEventFallsInTheWindowOfTheBatchAnchor(t *testing.T) {
 	h.flush()
 
 	stats := h.traffic.Stats()
-	subject := h.finalsOf(traffic.SeriesSubject)[0]
+	subject := h.rowsOf(traffic.SeriesSubject)[0]
 	type observed struct {
 		WindowStart             time.Time
 		Requests, Samples       uint64
 		Untimed, LatencyUnknown uint64
 	}
 	want := observed{WindowStart: base, Requests: 1, Untimed: 1, LatencyUnknown: 1}
-	got := observed{subject.Pane.Window.Start, subject.Stats.Requests, subject.Stats.LatencySamples, stats.Untimed,
+	got := observed{subject.From, subject.Counts.Requests, h.edgeRED().Final.LatencySamples, stats.Untimed,
 		stats.LatencyUnknown}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("untimed event (-want +got):\n%s", diff)
@@ -251,7 +257,7 @@ func TestHeartbeatsAndFinalsAreCounted(t *testing.T) {
 
 	stats := h.traffic.Stats()
 	got := [2]uint64{stats.Heartbeats, stats.Finals}
-	if diff := cmp.Diff([2]uint64{1, uint64(len(h.sink.finals))}, got); diff != "" {
+	if diff := cmp.Diff([2]uint64{1, 2}, got); diff != "" {
 		t.Errorf("[heartbeats, finals] (-want +got):\n%s", diff)
 	}
 }

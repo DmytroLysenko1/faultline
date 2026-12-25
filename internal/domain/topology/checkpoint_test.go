@@ -27,7 +27,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/matcher"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 )
 
@@ -38,7 +37,8 @@ const (
 )
 
 type run struct {
-	Finals     []traffic.Final
+	Windows    []topologytest.LoggedWindow
+	Late       []topologytest.LoggedLateness
 	Snapshots  []*topology.Snapshot
 	Structures []bool
 }
@@ -141,10 +141,13 @@ func withHeartbeats(rng *rand.Rand, batches []batch.Batch) []batch.Batch {
 	return append(out, batch.Heartbeat(batch.AtOnce(telemetrytest.Epoch().Add(time.Hour))))
 }
 
-func (j *journal) replay(t *testing.T, builder *topology.Builder, sink *finalsSink, from, to int) run {
+func (j *journal) replay(t *testing.T, builder *topology.Builder, log *topologytest.WindowLog, from, to int) run {
 	t.Helper()
 	var observed run
 	for i := from; i < to; i++ {
+		if !j.batches[i].Heartbeat {
+			builder.HeardAt(j.batches[i].ReceivedAt)
+		}
 		builder.Apply(&j.batches[i])
 		if j.fires[i] {
 			builder.Fire()
@@ -154,7 +157,7 @@ func (j *journal) replay(t *testing.T, builder *topology.Builder, sink *finalsSi
 			observed.Snapshots = append(observed.Snapshots, builder.Snapshot())
 		}
 	}
-	observed.Finals = sink.got
+	observed.Windows, observed.Late = log.Windows, log.Late
 	return observed
 }
 
@@ -167,35 +170,39 @@ func checkpointOf(t *testing.T, builder *topology.Builder) []byte {
 	return out.Bytes()
 }
 
-func restored(t *testing.T, limits *topology.Limits, data []byte, sink *finalsSink) *topology.Builder {
+func restored(t *testing.T, limits *topology.Limits, data []byte, from topology.Continuity) (*topology.Builder,
+	*topologytest.WindowLog,
+) {
 	t.Helper()
-	builder, err := topology.RestoreBuilder(limits, bytes.NewReader(data), topology.WithFinalSink(sink))
+	log := &topologytest.WindowLog{}
+	builder, err := topology.RestoreBuilder(limits, bytes.NewReader(data), topology.WithWindowSink(log),
+		topology.WithIncompleteSink(log))
 	if err != nil {
 		t.Fatalf("RestoreBuilder: %v", err)
 	}
-	return builder
+	builder.Continue(from)
+	return builder, log
 }
 
-func TestKilledProcessorProducesTheSameFinalsAsAnUninterruptedRun(t *testing.T) {
+func TestKilledProcessorProducesTheSameWindowsAsAnUninterruptedRun(t *testing.T) {
 	rng := rand.New(rand.NewPCG(killSeed, killSeed))
 	for scenario := range killScenarios {
 		j := randomJournal(t, rng)
-		uninterruptedSink := &finalsSink{}
-		uninterrupted := j.replay(t, newTestBuilder(t, &j.limits, topology.WithFinalSink(uninterruptedSink)),
-			uninterruptedSink, 0, len(j.batches))
+		whole, wholeLog := loggedBuilder(t, &j.limits)
+		uninterrupted := j.replay(t, whole, wholeLog, 0, len(j.batches))
 
 		killAt := rng.IntN(len(j.batches) + 1)
-		firstSink := &finalsSink{}
-		first := newTestBuilder(t, &j.limits, topology.WithFinalSink(firstSink))
-		before := j.replay(t, first, firstSink, 0, killAt)
-		data := checkpointOf(t, first)
-		j.replay(t, first, firstSink, killAt, min(len(j.batches), killAt+1+rng.IntN(5)))
+		first, firstLog := loggedBuilder(t, &j.limits)
+		before := j.replay(t, first, firstLog, 0, killAt)
+		data, continuity := checkpointOf(t, first), first.Continuity()
+		j.replay(t, first, firstLog, killAt, min(len(j.batches), killAt+1+rng.IntN(5)))
 
-		secondSink := &finalsSink{}
-		after := j.replay(t, restored(t, &j.limits, data, secondSink), secondSink, killAt, len(j.batches))
+		second, secondLog := restored(t, &j.limits, data, continuity)
+		after := j.replay(t, second, secondLog, killAt, len(j.batches))
 
 		got := run{
-			Finals:     slices.Concat(before.Finals, after.Finals),
+			Windows:    slices.Concat(before.Windows, after.Windows),
+			Late:       slices.Concat(before.Late, after.Late),
 			Snapshots:  slices.Concat(before.Snapshots, after.Snapshots),
 			Structures: slices.Concat(before.Structures, after.Structures),
 		}
@@ -210,12 +217,12 @@ func TestACheckpointIsAFunctionOfTheState(t *testing.T) {
 	rng := rand.New(rand.NewPCG(killSeed+1, killSeed))
 	for scenario := range killScenarios / 3 {
 		j := randomJournal(t, rng)
-		sink := &finalsSink{}
-		builder := newTestBuilder(t, &j.limits, topology.WithFinalSink(sink))
-		j.replay(t, builder, sink, 0, rng.IntN(len(j.batches)+1))
+		builder, log := loggedBuilder(t, &j.limits)
+		j.replay(t, builder, log, 0, rng.IntN(len(j.batches)+1))
 		data := checkpointOf(t, builder)
 
-		again := checkpointOf(t, restored(t, &j.limits, data, &finalsSink{}))
+		back, _ := restored(t, &j.limits, data, builder.Continuity())
+		again := checkpointOf(t, back)
 
 		if !bytes.Equal(data, again) {
 			t.Fatalf("scenario %d: a restored builder writes a different checkpoint (%d vs %d bytes)",
@@ -227,7 +234,7 @@ func TestACheckpointIsAFunctionOfTheState(t *testing.T) {
 func TestAnEmptyBuilderRestoresToAnEmptyBuilder(t *testing.T) {
 	builder := newTestBuilder(t, builderLimits())
 
-	back := restored(t, builderLimits(), checkpointOf(t, builder), &finalsSink{})
+	back, _ := restored(t, builderLimits(), checkpointOf(t, builder), topology.Continuity{})
 
 	if diff := cmp.Diff(builder.Snapshot(), back.Snapshot()); diff != "" {
 		t.Errorf("empty snapshot changed (-written +restored):\n%s", diff)
@@ -295,16 +302,14 @@ func TestRestoreIntoGrownLimitsContinuesLikeTheOriginal(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			originalSink := &finalsSink{}
 			base := belowEveryLimit()
-			original, rest := steadyBuilderWith(t, &base, originalSink)
+			original, originalLog, rest := steadyBuilderWith(t, &base)
 			grown := belowEveryLimit()
 			tt.change(&grown)
-			grownSink := &finalsSink{}
-			upgraded := restored(t, &grown, checkpointOf(t, original), grownSink)
-			originalSink.got = nil
+			upgraded, grownLog := restored(t, &grown, checkpointOf(t, original), original.Continuity())
+			*originalLog = topologytest.WindowLog{}
 
-			want, got := runSteady(original, originalSink, rest), runSteady(upgraded, grownSink, rest)
+			want, got := runSteady(original, originalLog, rest), runSteady(upgraded, grownLog, rest)
 
 			if diff := cmp.Diff(want, got, ignoreCapacities()); diff != "" {
 				t.Fatalf("grown limits changed what was published (-original +grown):\n%s", diff)
@@ -332,18 +337,20 @@ func belowEveryLimit() topology.Limits {
 
 const steadyTombstoneRoom = 1 << 16
 
-func steadyBuilderWith(t *testing.T, limits *topology.Limits, sink *finalsSink) (*topology.Builder, []batch.Batch) {
+func steadyBuilderWith(t *testing.T, limits *topology.Limits) (*topology.Builder, *topologytest.WindowLog,
+	[]batch.Batch,
+) {
 	t.Helper()
 	batches := steadyBatches(t, steadyWarmBatches+steadyRuns)
-	builder := newTestBuilder(t, limits, topology.WithFinalSink(sink))
+	builder, log := loggedBuilder(t, limits)
 	for _, received := range batches[:steadyWarmBatches] {
 		builder.Apply(&received)
 		builder.Fire()
 	}
-	return builder, batches[steadyWarmBatches:]
+	return builder, log, batches[steadyWarmBatches:]
 }
 
-func runSteady(builder *topology.Builder, sink *finalsSink, batches []batch.Batch) run {
+func runSteady(builder *topology.Builder, log *topologytest.WindowLog, batches []batch.Batch) run {
 	var observed run
 	for i, received := range batches {
 		builder.Apply(&received)
@@ -353,7 +360,7 @@ func runSteady(builder *topology.Builder, sink *finalsSink, batches []batch.Batc
 			observed.Snapshots = append(observed.Snapshots, builder.Snapshot())
 		}
 	}
-	observed.Finals = sink.got
+	observed.Windows, observed.Late = log.Windows, log.Late
 	return observed
 }
 
