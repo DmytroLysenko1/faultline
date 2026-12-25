@@ -23,6 +23,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tracertest"
 )
 
 const (
@@ -52,7 +53,7 @@ type refusedGraph struct {
 
 func TestTheGraphIsServedWithTheBudgetAndTheTracerOfTheLayer(t *testing.T) {
 	logger := logtest.Logger(&logtest.Buffer{})
-	tracer := apiunittest.NewRecordingTracer()
+	tracer := tracertest.NewRecording()
 	config := &Config{
 		ResponseBudget: tooSmallResponseBudget,
 		Tracer:         tracer,
