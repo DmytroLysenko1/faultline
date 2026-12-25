@@ -32,3 +32,12 @@ func TestMarkedLiveCountsABlockAllocatedAfterTheLastCollection(t *testing.T) {
 		t.Errorf("live grew %d bytes with a block of %d held", grown, heldBytes)
 	}
 }
+
+func TestGrowthCountsTheBlockItBuilds(t *testing.T) {
+	grown := Growth(func() any {
+		return make([]byte, heldBytes)
+	})
+	if grown < heldBytes {
+		t.Errorf("the heap grew %d bytes while a block of %d was built and held", grown, heldBytes)
+	}
+}
