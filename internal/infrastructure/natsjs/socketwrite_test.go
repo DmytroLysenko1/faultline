@@ -26,7 +26,7 @@ const (
 
 func TestAWriteBudgetCarriesACheckpointChunkAndEndsWithAPublish(t *testing.T) {
 	conn := dial(t, natsjstest.Start(t, singleNode))
-	chunkNeeds := time.Duration(checkpoint.ChunkBytes()/slowestLinkRate) * time.Second
+	chunkNeeds := time.Duration(checkpoint.ChunkMessageBytes()/slowestLinkRate) * time.Second
 
 	for _, link := range conn.Links() {
 		budget := link.NATS.Opts.FlusherTimeout
