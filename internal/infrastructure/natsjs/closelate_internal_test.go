@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
-	"github.com/nats-io/nats.go"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 )
@@ -25,16 +24,14 @@ func TestALateDialWithoutAConnectionWaitsForNoClosedCallback(t *testing.T) {
 }
 
 func TestALateConnectionWithoutAClosedCallbackIsClosedWithoutWaiting(t *testing.T) {
-	nc, err := nats.Connect(natsjstest.StartWithoutJetStream(t))
-	if err != nil {
-		t.Fatalf("Connect: %v", err)
-	}
-	started := time.Now()
+	synctest.Test(t, func(t *testing.T) {
+		nc := natsjstest.ConnectSilent(t).NATS
+		started := time.Now()
 
-	closeLate(nc, nil)
+		closeLate(nc, nil)
 
-	waited := time.Since(started)
-	if !nc.IsClosed() || waited >= closedCallbackWait {
-		t.Errorf("closeLate: closed %t after %s, want closed before %s", nc.IsClosed(), waited, closedCallbackWait)
-	}
+		if waited := time.Since(started); !nc.IsClosed() || waited != 0 {
+			t.Errorf("closeLate: closed %t after %s, want closed without a wait", nc.IsClosed(), waited)
+		}
+	})
 }

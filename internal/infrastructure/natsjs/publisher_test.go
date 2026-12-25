@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -15,6 +16,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
 
 var (
@@ -25,7 +27,6 @@ var (
 const (
 	fillRecordBytes = 1 << 20
 	maxFillRecords  = 64
-	answerWithin    = publishBudget + time.Second
 )
 
 func msgID(index int) string {
@@ -246,7 +247,6 @@ func TestTwoOfThreeReplicasDownGivesRetryableErrorNotOK(t *testing.T) {
 	for _, node := range otherNodes(survivingNode(t, cluster, conn.Publish)) {
 		cluster.Stop(node)
 	}
-	started := time.Now()
 
 	_, err := publishOnce(t, publisher, firstPartition, make([]byte, smallRecordBytes), msgID(1))
 
@@ -257,9 +257,25 @@ func TestTwoOfThreeReplicasDownGivesRetryableErrorNotOK(t *testing.T) {
 	if reason := failure.Reason; reason != natsjs.ReasonNoResponders && reason != natsjs.ReasonTimeout {
 		t.Errorf("reason = %s (%v), want no responders or timeout", reason, failure.Cause)
 	}
-	if took := time.Since(started); took > answerWithin {
-		t.Errorf("answered after %s, budget %s", took, answerWithin)
-	}
+}
+
+func TestAPublishWithoutAnAnswerEndsAtTheCallersDeadline(t *testing.T) {
+	topology := topologyOf(onePartition, oneReplica)
+	synctest.Test(t, func(t *testing.T) {
+		conn := &natsjs.Conn{
+			Publish: &natsjs.Link{
+				NATS: natsjstest.ConnectSilent(t).NATS,
+			},
+		}
+		publisher := publisherOf(t, conn, topology)
+		started := time.Now()
+
+		_, err := publishOnce(t, publisher, firstPartition, make([]byte, smallRecordBytes), msgID(1))
+
+		took := time.Since(started)
+		assertPublishError(t, err, natsjs.ReasonTimeout)
+		difftest.Assert(t, "time spent on a silent server", 2*time.Second, took)
+	})
 }
 
 func survivingNode(t *testing.T, cluster *natsjstest.Cluster, link *natsjs.Link) int {

@@ -39,6 +39,13 @@ func optionsFor(tb testing.TB, urls []string) *natsjs.ConnOptions {
 	return options
 }
 
+func patientOptionsFor(tb testing.TB, urls []string) *natsjs.ConnOptions {
+	tb.Helper()
+	options := optionsFor(tb, urls)
+	options.ConnectTimeout = natsjstest.SettleWithin
+	return options
+}
+
 func unidentifiedOptionsFor(urls []string) *natsjs.ConnOptions {
 	return &natsjs.ConnOptions{
 		URLs:           urls,

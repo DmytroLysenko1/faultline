@@ -1,6 +1,7 @@
 package natsjs_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net"
@@ -8,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/go-cmp/cmp"
+	gocmp "github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/nats-io/nats-server/v2/server"
 
@@ -44,6 +45,7 @@ type subscribeArgs struct {
 	subscribeAllow []string
 	subscribeDeny  []string
 	inboxPrefix    string
+	budget         time.Duration
 	targets        []natsjs.ProbeTarget
 }
 
@@ -129,6 +131,7 @@ func TestEachReadAndControlTargetEndsInOneOutcome(t *testing.T) {
 		{
 			name: "a delivery on another subject",
 			args: subscribeArgs{
+				budget: silentBudget,
 				targets: []natsjs.ProbeTarget{
 					natsjs.SubscribeGuard(watchedAll, watchedOther, "", watchedOne, nil),
 				},
@@ -174,7 +177,7 @@ func TestEachReadAndControlTargetEndsInOneOutcome(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			link := startSubscriber(t, &tt.args)
-			ctx, cancel := context.WithTimeout(t.Context(), silentBudget)
+			ctx, cancel := context.WithTimeout(t.Context(), cmp.Or(tt.args.budget, natsjstest.SettleWithin))
 			defer cancel()
 
 			probe, err := natsjs.ProbeWriteDenied(ctx, link, tt.args.targets)
@@ -182,7 +185,7 @@ func TestEachReadAndControlTargetEndsInOneOutcome(t *testing.T) {
 			if got := errorKind(err); got != tt.wantErr {
 				t.Errorf("err = %v (%s), want %s", err, got, tt.wantErr)
 			}
-			if diff := cmp.Diff(tt.want, probe); diff != "" {
+			if diff := gocmp.Diff(tt.want, probe); diff != "" {
 				t.Errorf("outcomes (-want +got):\n%s", diff)
 			}
 		})
@@ -312,7 +315,7 @@ func TestADeniedInboxPrefixIsNamedOnEveryRunOfTheConnection(t *testing.T) {
 
 			got := runSteps(t, link, tt.args.steps)
 
-			if diff := cmp.Diff(tt.want, got); diff != "" {
+			if diff := gocmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("errors per run (-want +got):\n%s", diff)
 			}
 		})
@@ -368,7 +371,7 @@ func TestAReconnectWithCredsThatStillDenyTheInboxPrefixKeepsTheDenial(t *testing
 		errorInbox,
 		errorInbox,
 	}
-	if diff := cmp.Diff(want, append(before, after...)); diff != "" {
+	if diff := gocmp.Diff(want, append(before, after...)); diff != "" {
 		t.Errorf("errors before and after the reconnect (-want +got):\n%s", diff)
 	}
 }
@@ -404,13 +407,13 @@ func TestAReconnectWithAnAllowedInboxPrefixClearsTheDenial(t *testing.T) {
 	defer cancel()
 	probe, err := natsjs.ProbeWriteDenied(ctx, link, []natsjs.ProbeTarget{natsjs.ControlGuard(jsAPIInfo, nil)})
 
-	if diff := cmp.Diff([]string{errorInbox}, denied); diff != "" {
+	if diff := gocmp.Diff([]string{errorInbox}, denied); diff != "" {
 		t.Errorf("before the reconnect (-want +got):\n%s", diff)
 	}
 	if err != nil {
 		t.Errorf("ProbeWriteDenied after the reconnect = %v, want nil", err)
 	}
-	if diff := cmp.Diff(natsjs.WriteProbe{}, probe); diff != "" {
+	if diff := gocmp.Diff(natsjs.WriteProbe{}, probe); diff != "" {
 		t.Errorf("outcomes after the reconnect (-want +got):\n%s", diff)
 	}
 }
@@ -548,7 +551,7 @@ func TestAWildcardInboxAllowIsCaught(t *testing.T) {
 			if tt.wantErr == errorInbox {
 				return
 			}
-			if diff := cmp.Diff(tt.want, probe, cmpopts.AcyclicTransformer("ownInbox", ownInboxOf)); diff != "" {
+			if diff := gocmp.Diff(tt.want, probe, cmpopts.AcyclicTransformer("ownInbox", ownInboxOf)); diff != "" {
 				t.Errorf("outcomes (-want +got):\n%s", diff)
 			}
 		})

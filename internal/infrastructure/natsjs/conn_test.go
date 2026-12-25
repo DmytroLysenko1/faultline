@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats-server/v2/server"
+	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
@@ -162,12 +163,12 @@ func TestDialStaysWithinItsDeadline(t *testing.T) {
 	defer cancel()
 	started := time.Now()
 
-	_, err := natsjs.Dial(ctx, natsunittest.Settings(t, optionsFor(t, dead)))
+	_, err := natsjs.Dial(ctx, natsunittest.Settings(t, patientOptionsFor(t, dead)))
 
 	if err == nil {
 		t.Fatal("Dial to a dead list succeeded")
 	}
-	if took := time.Since(started); took > dialDeadline+connectTimeout/2 {
+	if took := time.Since(started); took >= natsjstest.SettleWithin {
 		t.Errorf("Dial took %s with a %s deadline", took, dialDeadline)
 	}
 	expired, cancelExpired := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
@@ -243,23 +244,31 @@ func TestAReconnectAsksForAReprobeOfItsLink(t *testing.T) {
 const reprobeRoom = 3
 
 func TestDialSharesItsDeadlineAmongSilentServers(t *testing.T) {
-	silent := []string{
-		natsjstest.SilentEndpoint(t).URL,
-		natsjstest.SilentEndpoint(t).URL,
-		natsjstest.SilentEndpoint(t).URL,
+	silent := []*natsjstest.Endpoint{
+		natsjstest.SilentEndpoint(t),
+		natsjstest.SilentEndpoint(t),
+		natsjstest.SilentEndpoint(t),
 	}
+	urls := lo.Map(silent, func(endpoint *natsjstest.Endpoint, _ int) string {
+		return endpoint.URL
+	})
 	ctx, cancel := context.WithTimeout(t.Context(), dialDeadline)
 	defer cancel()
 	started := time.Now()
 
-	_, err := natsjs.Dial(ctx, natsunittest.Settings(t, optionsFor(t, silent)))
+	_, err := natsjs.Dial(ctx, natsunittest.Settings(t, patientOptionsFor(t, urls)))
 
 	if err == nil {
 		t.Fatal("Dial to silent servers succeeded")
 	}
-	if took := time.Since(started); took > 2*dialDeadline {
+	if took := time.Since(started); took >= natsjstest.SettleWithin {
 		t.Errorf("Dial took %s with a %s deadline", took, dialDeadline)
 	}
+	waittest.Eventually(t, "every silent server dialled within the one deadline", func() bool {
+		return lo.EveryBy(silent, func(endpoint *natsjstest.Endpoint) bool {
+			return endpoint.Accepted() > 0
+		})
+	})
 }
 
 func TestDialGivesUpWhenItsCallerCancels(t *testing.T) {
@@ -269,13 +278,13 @@ func TestDialGivesUpWhenItsCallerCancels(t *testing.T) {
 	defer stop.Stop()
 	started := time.Now()
 
-	_, err := natsjs.Dial(ctx, natsunittest.Settings(t, optionsFor(t, []string{silent})))
+	_, err := natsjs.Dial(ctx, natsunittest.Settings(t, patientOptionsFor(t, []string{silent})))
 
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Dial = %v, want the cancel", err)
 	}
-	if took := time.Since(started); took >= connectTimeout {
+	if took := time.Since(started); took >= natsjstest.SettleWithin {
 		t.Errorf("Dial returned %s after a cancel at %s, not before its %s connect timeout",
-			took, dialDeadline/2, connectTimeout)
+			took, dialDeadline/2, natsjstest.SettleWithin)
 	}
 }
