@@ -108,8 +108,19 @@ func publishingLayers(
 	logs *logtest.Buffer,
 ) []rolestack.Layer {
 	tb.Helper()
+	return publishingLayersWith(tb, options, journalOptions(), life, logs)
+}
+
+func publishingLayersWith(
+	tb testing.TB,
+	options *natsjs.ConnOptions,
+	journalSettings *journal.Options,
+	life *rolestack.Lifecycle,
+	logs *logtest.Buffer,
+) []rolestack.Layer {
+	tb.Helper()
 	conn, conns := connLayerOf(tb, options, rights.ProcessorName, life, logtest.Logger(logs))
-	published, _ := journalLayerOf(tb, conns, journalOptions(), life, logtest.Logger(logs))
+	published, _ := journalLayerOf(tb, conns, journalSettings, life, logtest.Logger(logs))
 	return []rolestack.Layer{conn, published}
 }
 
@@ -308,7 +319,9 @@ func TestAJournalStopOnAClosedConnectionFailsFast(t *testing.T) {
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
 	logs := &logtest.Buffer{}
 	life := rolestack.NewLifecycle(logtest.Logger(logs))
-	layers := publishingLayers(t, rightstest.ConnOptions(t, rights.IngesterName, proxy.URL()), life, logs)
+	options := journalOptions()
+	options.PublishTimeout = journal.MaxPublishTimeout
+	layers := publishingLayersWith(t, rightstest.ConnOptions(t, rights.IngesterName, proxy.URL()), options, life, logs)
 	views := []rolestack.Supervisor{rolestacktest.Idle(), rolestacktest.Idle()}
 	for index := range layers {
 		if err := layers[index].Unit.Start(t.Context(), views[index]); err != nil {
@@ -341,16 +354,18 @@ func TestAJournalStopOnAClosedConnectionFailsFast(t *testing.T) {
 		exitOf(t, views[0], componentConn),
 		exitOf(t, views[0], componentWriteProbe),
 	})
-	began := time.Now()
-	err := stopWithin(t, &layers[1])
-	took := time.Since(began)
-
-	if err != nil || took > fastStop {
-		t.Errorf("journal stop on a closed connection = %v after %s, want nil within %s", err, took, fastStop)
+	stopping, cancel := context.WithTimeout(t.Context(), natsjstest.SettleWithin)
+	defer cancel()
+	if err := layers[1].Unit.Stop(stopping); err != nil || stopping.Err() != nil {
+		t.Errorf("journal stop on a closed connection = %v with its budget %v, want nil before the budget ends", err,
+			stopping.Err())
 	}
 	if appendErr := <-appended; appendErr == nil {
 		t.Error("the in-flight append succeeded on a closed connection, want it refused")
 	}
+	failed := journals.Opened().Stats().Failed
+	difftest.Assert(t, "appends ended by the closed connection and by the publish timeout", []uint64{1, 0},
+		[]uint64{failed[natsjs.ReasonClosed], failed[natsjs.ReasonTimeout]})
 	if layers[1].Ready() {
 		t.Error("the journal reports ready on a closed connection")
 	}
