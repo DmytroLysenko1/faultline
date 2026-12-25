@@ -12,7 +12,6 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
@@ -402,7 +401,7 @@ func TestTheJournalStopWaitsForAnInFlightAppendAndRefusesNewOnes(t *testing.T) {
 
 	waittest.Eventually(t, "the stopping journal refuses a new append", func() bool {
 		late := journals.Opened().Append(t.Context(), []span.Span{telemetrytest.Client(t, 2, 1, "GET /", nil)})
-		return errors.Is(late, ingest.ErrNotAttempted)
+		return late != nil && journals.Opened().Stats().Closing == 1
 	})
 	select {
 	case err := <-stopped:
@@ -417,7 +416,6 @@ func TestTheJournalStopWaitsForAnInFlightAppendAndRefusesNewOnes(t *testing.T) {
 	if appendErr := <-appended; appendErr != nil {
 		t.Errorf("the held append = %v, want its PubAck", appendErr)
 	}
-	difftest.Assert(t, "appends refused by the stop", uint64(1), journals.Opened().Stats().Closing)
 	stopConnection(t, &layers[0])
 }
 

@@ -233,8 +233,8 @@ func TestARenewedKeyExpiresTheTTLAfterItsLastRenewal(t *testing.T) {
 func keyAgeAtTakeover(t *testing.T, writes jetstream.KeyWatcher) time.Duration {
 	t.Helper()
 	var renewed time.Time
-	limit := time.NewTimer(natsjstest.SettleWithin)
-	defer limit.Stop()
+	watching, cancel := context.WithTimeout(t.Context(), natsjstest.SettleWithin)
+	defer cancel()
 	for {
 		select {
 		case entry, open := <-writes.Updates():
@@ -245,7 +245,7 @@ func keyAgeAtTakeover(t *testing.T, writes jetstream.KeyWatcher) time.Duration {
 				return entry.Created().Sub(renewed)
 			}
 			renewed = entry.Created()
-		case <-limit.C:
+		case <-watching.Done():
 			t.Fatalf("the watch showed no takeover by %s within %s", second, natsjstest.SettleWithin)
 		}
 	}

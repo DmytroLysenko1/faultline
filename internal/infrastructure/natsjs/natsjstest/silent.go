@@ -86,21 +86,20 @@ func answerOnlyPings(conn net.Conn) {
 		return
 	}
 	lines := bufio.NewReader(conn)
-	for {
-		line, err := lines.ReadString(lineEnd)
-		if err != nil {
-			return
-		}
-		if err := answerPing(conn, line); err != nil {
-			return
-		}
+	var gone error
+	for gone == nil {
+		gone = answerNextLine(conn, lines)
 	}
 }
 
-func answerPing(conn net.Conn, line string) error {
+func answerNextLine(conn net.Conn, lines *bufio.Reader) error {
+	line, err := lines.ReadString(lineEnd)
+	if err != nil {
+		return err
+	}
 	if !strings.HasPrefix(line, silentPing) {
 		return nil
 	}
-	_, err := conn.Write([]byte(silentPong))
+	_, err = conn.Write([]byte(silentPong))
 	return err
 }

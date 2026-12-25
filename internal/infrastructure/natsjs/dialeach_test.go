@@ -173,8 +173,7 @@ func TestDialEachStopsOnCancel(t *testing.T) {
 		t.Fatalf("DialEach = %+v, %v; want the cancel and no failures", report, err)
 	}
 	if took := time.Since(started); took >= natsjstest.SettleWithin {
-		t.Errorf("DialEach took %s, want the cancel to end it before one connect timeout of %s", took,
-			natsjstest.SettleWithin)
+		t.Errorf("DialEach took %s, want the cancel to end it before one connect timeout of %s", took, natsjstest.SettleWithin)
 	}
 }
 

@@ -35,20 +35,15 @@ func (d *heldDialer) Dial(string, string) (net.Conn, error) {
 }
 
 type abandonArgs struct {
-	hold  time.Duration
-	leave func(parent context.Context, after time.Duration) (context.Context, context.CancelFunc)
+	hold        time.Duration
+	cancelAfter time.Duration
+	deadline    time.Duration
 }
 
 type abandonWant struct {
 	EndedFirst bool
 	Unsettled  bool
 	Took       time.Duration
-}
-
-func cancelledAfter(parent context.Context, after time.Duration) (context.Context, context.CancelFunc) {
-	ctx, cancel := context.WithCancel(parent)
-	time.AfterFunc(after, cancel)
-	return ctx, cancel
 }
 
 func TestAnAbandonedDialReturnsWhenItsDialEndsOrTheSettleWaitDoes(t *testing.T) {
@@ -61,8 +56,9 @@ func TestAnAbandonedDialReturnsWhenItsDialEndsOrTheSettleWaitDoes(t *testing.T) 
 		{
 			name: "the dial ends within the settle wait",
 			args: abandonArgs{
-				hold:  shortHold,
-				leave: cancelledAfter,
+				hold:        shortHold,
+				cancelAfter: leaveAfter,
+				deadline:    time.Minute,
 			},
 			want: abandonWant{
 				EndedFirst: true,
@@ -73,8 +69,9 @@ func TestAnAbandonedDialReturnsWhenItsDialEndsOrTheSettleWaitDoes(t *testing.T) 
 		{
 			name: "the dial outlives the settle wait",
 			args: abandonArgs{
-				hold:  pastTheSettle,
-				leave: cancelledAfter,
+				hold:        pastTheSettle,
+				cancelAfter: leaveAfter,
+				deadline:    time.Minute,
 			},
 			want: abandonWant{
 				Unsettled: true,
@@ -85,8 +82,9 @@ func TestAnAbandonedDialReturnsWhenItsDialEndsOrTheSettleWaitDoes(t *testing.T) 
 		{
 			name: "the dial outlives the settle wait after the deadline",
 			args: abandonArgs{
-				hold:  pastTheSettle,
-				leave: context.WithTimeout,
+				hold:        pastTheSettle,
+				cancelAfter: time.Minute,
+				deadline:    leaveAfter,
 			},
 			want: abandonWant{
 				Unsettled: true,
@@ -102,8 +100,10 @@ func TestAnAbandonedDialReturnsWhenItsDialEndsOrTheSettleWaitDoes(t *testing.T) 
 					hold:  tt.args.hold,
 					ended: make(chan struct{}),
 				}
-				ctx, cancel := tt.args.leave(t.Context(), leaveAfter)
+				ctx, cancel := context.WithTimeout(t.Context(), tt.args.deadline)
 				defer cancel()
+				stop := time.AfterFunc(tt.args.cancelAfter, cancel)
+				defer stop.Stop()
 				settings := []nats.Option{
 					nats.SetCustomDialer(dialer),
 					nats.Timeout(pastTheSettle),
