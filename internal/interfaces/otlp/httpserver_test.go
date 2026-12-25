@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
@@ -50,6 +51,7 @@ const (
 	stopNever             = -1
 	paddingHeaderName     = "X-Padding: "
 	oversizedHeaderBytes  = 24 << 10
+	overLimitHeaderBytes  = 24_576
 	fittingHeaderBytes    = 17 << 10
 	pipelinedConnections  = 20
 	pipelinedRequests     = 8
@@ -81,8 +83,17 @@ const (
 	slowAuthentication    = 2 * time.Millisecond
 	shutdownPollSlack     = time.Second
 	fittingMessageBytes   = 16_000
+	fittingHelloBytes     = 8_000
+	handshakeLimitBytes   = 8_192
 	fillingMessageBytes   = 20_000
+	overfullMessageBytes  = 30_000
 	tinyRecordBytes       = 100
+	wholeTinyRecordsBytes = MaxHeaderListBytes / tinyRecordBytes * tinyRecordBytes
+	exportsReadAhead      = 13
+	fedPartBytes          = 19_000
+	keyUpdatesInARow      = 16
+	largeHelloProtocols   = 24
+	largeProtocolBytes    = 250
 	slowRecordBytes       = 4 << 10
 	slowRecordPause       = 10 * time.Millisecond
 	largestMessageBytes   = 256 << 10
@@ -244,10 +255,12 @@ func (c *rawClient) send(requests ...rawRequest) {
 	c.sendBytes(stream.Bytes())
 }
 
-func (c *rawClient) sendBytes(stream []byte) {
+func (c *rawClient) sendBytes(writes ...[]byte) {
 	c.writers.Go(func() {
-		if _, err := c.conn.Write(stream); err != nil {
-			return
+		for _, stream := range writes {
+			if _, err := c.conn.Write(stream); err != nil {
+				return
+			}
 		}
 	})
 }
@@ -1074,11 +1087,12 @@ type unreadContinueCase struct {
 }
 
 type unreadContinueOutcome struct {
-	ClosedAfter time.Duration
-	Accepted    int
-	TooSlow     uint64
-	InUse       int
-	InFlight    int
+	ClosedAfter   time.Duration
+	Accepted      int
+	AcceptedUnder error
+	TooSlow       uint64
+	InUse         int
+	InFlight      int
 }
 
 func writingFor(limit time.Duration) func(*testing.T, serverFixture) serverFixture {
@@ -1095,8 +1109,9 @@ func unreadContinueCases() []unreadContinueCase {
 			prepare:  writingFor(SlotHoldLimit - justInTime),
 			requests: exportsOf(1, expectingContinue),
 			want: unreadContinueOutcome{
-				ClosedAfter: SlotHoldLimit - justInTime,
-				Accepted:    1,
+				ClosedAfter:   SlotHoldLimit - justInTime,
+				Accepted:      1,
+				AcceptedUnder: context.Canceled,
 			},
 		},
 		{
@@ -1140,8 +1155,10 @@ func TestAnAnswerOfTheServerItselfThatIsNeverReadHasAnEnd(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				accepted := 0
-				counting := acceptFunc(func(context.Context, ptraceotlp.ExportRequest) (ingest.AcceptResult, error) {
+				var acceptedUnder error
+				counting := acceptFunc(func(ctx context.Context, _ ptraceotlp.ExportRequest) (ingest.AcceptResult, error) {
 					accepted++
+					acceptedUnder = ctx.Err()
 					return ingest.AcceptResult{}, nil
 				})
 				fixture := test.prepare(t, serverOf(t, newRunFixture(t, counting)))
@@ -1157,13 +1174,14 @@ func TestAnAnswerOfTheServerItselfThatIsNeverReadHasAnEnd(t *testing.T) {
 				synctest.Wait()
 				stats := fixture.gate.Stats()
 				got := unreadContinueOutcome{
-					ClosedAfter: closedAfter,
-					Accepted:    accepted,
-					TooSlow:     stats.TooSlow,
-					InUse:       stats.InUse,
-					InFlight:    fixture.handlersInFlight(),
+					ClosedAfter:   closedAfter,
+					Accepted:      accepted,
+					AcceptedUnder: acceptedUnder,
+					TooSlow:       stats.TooSlow,
+					InUse:         stats.InUse,
+					InFlight:      fixture.handlersInFlight(),
 				}
-				if diff := cmp.Diff(test.want, got); diff != "" {
+				if diff := cmp.Diff(test.want, got, cmpopts.EquateErrors()); diff != "" {
 					t.Errorf("a client that never reads (-want +got):\n%s", diff)
 				}
 			})
@@ -1432,7 +1450,7 @@ type failedHandshakeCase struct {
 func failedHandshakeCases() []failedHandshakeCase {
 	plain := []byte(plainRequest)
 	garbage := []byte(garbageHandshake)
-	started := unfinishedClientHello(fittingMessageBytes)
+	started := unfinishedClientHello(fittingHelloBytes)
 	return []failedHandshakeCase{
 		{
 			name: "nothing sent",
@@ -1451,10 +1469,10 @@ func failedHandshakeCases() []failedHandshakeCase {
 			},
 		},
 		{
-			name:   "a client hello over the read budget",
+			name:   "a client hello over the handshake budget",
 			stream: unfinishedClientHello(maxClientHelloBytes),
 			want: failedHandshakeOutcome{
-				Taken:  readBudgetBytes,
+				Taken:  handshakeLimitBytes,
 				Logged: 1,
 			},
 		},
@@ -1475,6 +1493,34 @@ func failedHandshakeCases() []failedHandshakeCase {
 				Logged: 1,
 			},
 		},
+	}
+}
+
+type spentBudgetOutcome struct {
+	Taken   int
+	First   error
+	Refused bool
+}
+
+func TestABudgetedConnectionTakesExactlyItsBudget(t *testing.T) {
+	client, server := net.Pipe()
+	writer := newRawClient(t, client)
+	writer.sendBytes(make([]byte, readBudgetBytes+1))
+	budgeted := newBudgetConn(server, readBudgetBytes)
+	buffer := make([]byte, readBudgetBytes+1)
+	taken, first := budgeted.Read(buffer)
+	_, err := budgeted.Read(buffer)
+	got := spentBudgetOutcome{
+		Taken:   taken,
+		First:   first,
+		Refused: errors.Is(err, errReadBudgetSpent),
+	}
+	want := spentBudgetOutcome{
+		Taken:   readBudgetBytes,
+		Refused: true,
+	}
+	if diff := cmp.Diff(want, got, cmpopts.EquateErrors()); diff != "" {
+		t.Errorf("one byte over the budget (-want +got):\n%s", diff)
 	}
 }
 
@@ -1858,8 +1904,8 @@ func TestHTTPAuthRejectionsCarryThePeer(t *testing.T) {
 	}
 }
 
-func padded(request rawRequest, headerBytes int) rawRequest {
-	request.headers = append(request.headers, paddingHeaderName+strings.Repeat("p", headerBytes))
+func padded(request rawRequest, paddingBytes int) rawRequest {
+	request.headers = append(request.headers, paddingHeaderName+strings.Repeat("p", paddingBytes))
 	return request
 }
 
@@ -2074,7 +2120,7 @@ func publishingBriefly(context.Context, ingest.AcceptCommand) (ingest.AcceptResu
 	return ingest.AcceptResult{}, nil
 }
 
-func (p httpPort) dialSealed(t *testing.T, secure bool) *rawClient {
+func (p httpPort) dialInWholeRecords(t *testing.T, secure bool) *rawClient {
 	t.Helper()
 	conn := p.inner.connect(t)
 	if !secure {
@@ -2089,7 +2135,7 @@ func TestARequestReadAheadKeepsTheHeaderBudget(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				port := serveHTTPPort(t, portFor(1, publishingBriefly), test.secure)
 				closed := firstTime(port.fixture.server, http.StateClosed)
-				client := port.dialSealed(t, test.secure)
+				client := port.dialInWholeRecords(t, test.secure)
 				started := time.Now()
 				client.send(test.first(t), test.second(t))
 				statuses := client.statuses(stopNever)
@@ -2100,6 +2146,202 @@ func TestARequestReadAheadKeepsTheHeaderBudget(t *testing.T) {
 				}
 				if diff := cmp.Diff(test.want, got); diff != "" {
 					t.Errorf("a request read ahead of the answer before it (-want +got):\n%s", diff)
+				}
+			})
+		})
+	}
+}
+
+func headerOfExactly(t *testing.T, request rawRequest, headerBytes int) rawRequest {
+	t.Helper()
+	missing := headerBytes - headerBytesOf(padded(request, 0))
+	if missing < 0 {
+		t.Fatalf("a header of %d bytes is %d too small for the request", headerBytes, -missing)
+	}
+	return padded(request, missing)
+}
+
+func headerBytesOf(request rawRequest) int {
+	return len(request.encoded()) - len(request.body)
+}
+
+func splitAt(firstRecordBytes int) func(*recordConn, []byte) error {
+	return inRecordsUntil(firstRecordBytes, firstRecordBytes)
+}
+
+func inRecordsUntil(recordBytes, fullFrom int) func(*recordConn, []byte) error {
+	return func(records *recordConn, stream []byte) error {
+		if err := inRecordsOf(recordBytes, 0)(records, stream[:fullFrom]); err != nil {
+			return err
+		}
+		return inRecordsOf(maxRecordPayloadBytes, 0)(records, stream[fullFrom:])
+	}
+}
+
+type splitHeaderCase struct {
+	name        string
+	warm        bool
+	headerBytes int
+	send        func(records *recordConn, stream []byte) error
+	want        pipelinedOutcome
+}
+
+func splitHeaderCases() []splitHeaderCase {
+	accepted := pipelinedOutcome{
+		Statuses:    []int{http.StatusOK},
+		ClosedAfter: briefPublish + MaxConnectionIdle,
+	}
+	return []splitHeaderCase{
+		{
+			name:        "the first request of 12000 header bytes after a record of 5000",
+			headerBytes: 12_000,
+			send:        splitAt(5_000),
+			want:        accepted,
+		},
+		{
+			name:        "the second request of 5000 header bytes after a record of 4096",
+			warm:        true,
+			headerBytes: 5_000,
+			send:        splitAt(4_096),
+			want:        bothPublished(),
+		},
+		{
+			name:        "the first request of 16384 header bytes after records of 100",
+			headerBytes: MaxHeaderListBytes,
+			send:        inRecordsUntil(tinyRecordBytes, wholeTinyRecordsBytes),
+			want:        accepted,
+		},
+		{
+			name:        "the second request of 16384 header bytes after records of 100",
+			warm:        true,
+			headerBytes: MaxHeaderListBytes,
+			send:        inRecordsUntil(tinyRecordBytes, wholeTinyRecordsBytes),
+			want:        bothPublished(),
+		},
+		{
+			name:        "the first request of 24576 header bytes after a record of 4096",
+			headerBytes: overLimitHeaderBytes,
+			send:        splitAt(4_096),
+			want: pipelinedOutcome{
+				Statuses: []int{http.StatusBadRequest},
+			},
+		},
+		{
+			name:        "the second request of 24576 header bytes after a record of 4096",
+			warm:        true,
+			headerBytes: overLimitHeaderBytes,
+			send:        splitAt(4_096),
+			want: pipelinedOutcome{
+				Statuses:    []int{http.StatusOK, http.StatusBadRequest},
+				ClosedAfter: briefPublish,
+			},
+		},
+	}
+}
+
+func TestAHeaderSplitAcrossTLSRecordsIsJudgedByItsOwnBytes(t *testing.T) {
+	for _, test := range splitHeaderCases() {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				port := serveHTTPPort(t, portFor(1, publishingBriefly), true)
+				closed := firstTime(port.fixture.server, http.StateClosed)
+				records := dialRecords(t, port.inner.connect(t), port.trusting)
+				client := newRawClient(t, records)
+				stream := headerOfExactly(t, exportOfExactlyTheLimit(t), test.headerBytes).encoded()
+				started := time.Now()
+				var statuses []int
+				if test.warm {
+					client.send(exportOf(t))
+					statuses = client.statuses(1)
+					synctest.Wait()
+				}
+				client.writers.Go(func() {
+					if err := test.send(records, stream); err != nil && !closedByThePeer(err) {
+						t.Errorf("send the export: %v", err)
+					}
+				})
+				statuses = append(statuses, client.statuses(stopNever)...)
+				<-closed
+				got := pipelinedOutcome{
+					Statuses:    statuses,
+					ClosedAfter: time.Since(started),
+				}
+				if diff := cmp.Diff(test.want, got); diff != "" {
+					t.Errorf("a header split across records (-want +got):\n%s", diff)
+				}
+			})
+		})
+	}
+}
+
+func startingLate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		synctest.Sleep(briefPublish)
+		next.ServeHTTP(writer, request)
+	})
+}
+
+func acceptingUnlessCanceled(ctx context.Context, _ ingest.AcceptCommand) (ingest.AcceptResult, error) {
+	return ingest.AcceptResult{}, ctx.Err()
+}
+
+type readBehindCase struct {
+	name        string
+	secure      bool
+	headerBytes int
+	writes      func(header, followers []byte) [][]byte
+}
+
+func inTwoWrites(header, followers []byte) [][]byte {
+	return [][]byte{header, followers}
+}
+
+func inOneWrite(header, followers []byte) [][]byte {
+	return [][]byte{slices.Concat(header, followers)}
+}
+
+func readBehindCases() []readBehindCase {
+	return []readBehindCase{
+		{
+			name:        "over TLS false",
+			headerBytes: 5_000,
+			writes:      inTwoWrites,
+		},
+		{
+			name:        "over TLS true",
+			secure:      true,
+			headerBytes: 5_000,
+			writes:      inTwoWrites,
+		},
+		{
+			name:        "the largest header in one write over TLS false",
+			headerBytes: MaxHeaderListBytes,
+			writes:      inOneWrite,
+		},
+		{
+			name:        "the largest header in one write over TLS true",
+			secure:      true,
+			headerBytes: MaxHeaderListBytes,
+			writes:      inOneWrite,
+		},
+	}
+}
+
+func TestAnEmptyExportKeepsTheExportsReadBehindItsHeader(t *testing.T) {
+	for _, test := range readBehindCases() {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				port := serveHTTPPort(t, portFor(1, acceptingUnlessCanceled), test.secure)
+				port.fixture.server.Handler = startingLate(port.fixture.server.Handler)
+				empty := exportOf(t)
+				empty.body = nil
+				client := port.dialInWholeRecords(t, test.secure)
+				header := headerOfExactly(t, empty, test.headerBytes).encoded()
+				followers := append(exportOfExactlyTheLimit(t).encoded(), exportOf(t).encoded()...)
+				client.sendBytes(test.writes(header, followers)...)
+				want := []int{http.StatusOK, http.StatusOK, http.StatusOK}
+				if diff := cmp.Diff(want, client.statuses(len(want))); diff != "" {
+					t.Errorf("an empty export and two behind it (-want +got):\n%s", diff)
 				}
 			})
 		})
@@ -2198,6 +2440,11 @@ func unfinishedMessageCases() []unfinishedMessageCase {
 			want:   connectionsLeft(1, 0),
 		},
 		{
+			name:   "half as large again as the budget, before a request",
+			stream: messageOf(overfullMessageBytes),
+			want:   connectionsLeft(0, 0),
+		},
+		{
 			name:   "of 256 KiB, before a request",
 			stream: messageOf(largestMessageBytes),
 			want:   connectionsLeft(0, 0),
@@ -2244,14 +2491,20 @@ func inRecordsOf(size int, pause time.Duration) func(*recordConn, []byte) error 
 	}
 }
 
-func withKeyUpdates(records *recordConn, stream []byte) error {
-	for part := range slices.Chunk(stream, maxRecordPayloadBytes) {
-		sealed := append(records.sealKeyUpdate(updateNotRequested), records.seal(dataRecord, part)...)
-		if _, err := records.NetConn().Write(sealed); err != nil {
-			return fmt.Errorf("write after a key update: %w", err)
+func withKeyUpdates(count int) func(*recordConn, []byte) error {
+	return func(records *recordConn, stream []byte) error {
+		for part := range slices.Chunk(stream, maxRecordPayloadBytes) {
+			var sealed []byte
+			for range count {
+				sealed = append(sealed, records.sealKeyUpdate(updateNotRequested)...)
+			}
+			sealed = append(sealed, records.seal(dataRecord, part)...)
+			if _, err := records.NetConn().Write(sealed); err != nil {
+				return fmt.Errorf("write after %d key updates: %w", count, err)
+			}
 		}
+		return nil
 	}
-	return nil
 }
 
 func legalTraffics() []legalTraffic {
@@ -2266,7 +2519,11 @@ func legalTraffics() []legalTraffic {
 		},
 		{
 			name: "with a key update before every record",
-			send: withKeyUpdates,
+			send: withKeyUpdates(1),
+		},
+		{
+			name: "with sixteen key updates before every record",
+			send: withKeyUpdates(keyUpdatesInARow),
 		},
 	}
 }
@@ -2304,6 +2561,21 @@ func TestTheLargestExportPassesOverTLSTwice(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestTheFirstFullRecordBehindALargeClientHelloIsRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		port := serveHTTPPort(t, portFor(1, acceptingAll), true)
+		offering := port.trusting.Clone()
+		for index := range largeHelloProtocols {
+			offering.NextProtos = append(offering.NextProtos, fmt.Sprintf("%0*d", largeProtocolBytes, index))
+		}
+		client := newRawClient(t, dialRecords(t, port.inner.connect(t), offering))
+		client.send(exportOfExactlyTheLimit(t))
+		if diff := cmp.Diff([]int{http.StatusOK}, client.statuses(1)); diff != "" {
+			t.Errorf("an export behind a large client hello (-want +got):\n%s", diff)
+		}
+	})
 }
 
 func leaveAKeyUpdateAnswerUnread(t *testing.T, records *recordConn) {
@@ -2446,6 +2718,38 @@ func TestAnUnreadKeyUpdateAnswerHoldsAFullPortOnlyForTheActiveWindow(t *testing.
 	})
 }
 
+type unreadInAHeaderOutcome struct {
+	OpenAfterTheHeaderLimit int
+	Newcomer                exportVerdict
+	WaitedFor               time.Duration
+}
+
+func TestAnUnreadKeyUpdateAnswerInsideAHeaderHoldsAFullPortOnlyUntilANewcomer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		port := serveHTTPPort(t, portFor(1, acceptingAll), true)
+		records := dialRecords(t, port.inner.connect(t), port.trusting)
+		client := newRawClient(t, records)
+		client.sendBytes(partOfAHeader(t))
+		client.writers.Wait()
+		leaveAKeyUpdateAnswerUnread(t, records)
+		synctest.Sleep(2 * ConnectionTimeout)
+		open := port.listener.Stats().Open
+		arrived := time.Now()
+		got := unreadInAHeaderOutcome{
+			OpenAfterTheHeaderLimit: open,
+			Newcomer:                port.newcomer(t, bearerOf(otlptest.Token)),
+			WaitedFor:               time.Since(arrived),
+		}
+		want := unreadInAHeaderOutcome{
+			OpenAfterTheHeaderLimit: 1,
+			Newcomer:                exportAccepted,
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("a tokenless client that never reads the answer to its key update (-want +got):\n%s", diff)
+		}
+	})
+}
+
 type refusedStreamCase struct {
 	name   string
 	stream string
@@ -2570,13 +2874,113 @@ func TestAnUnfinishedHandshakeMessageStaysWithinTheConnectionsBudget(t *testing.
 	}
 }
 
+func feedBetweenAnswers(t *testing.T, port httpPort, request rawRequest) {
+	t.Helper()
+	conn := port.inner.connect(t)
+	records := dialRecords(t, conn, port.trusting)
+	client := newRawClient(t, records)
+	client.send(slices.Repeat([]rawRequest{request}, exportsReadAhead)...)
+	client.writers.Wait()
+	parts := make(chan []byte, exportsReadAhead)
+	defer close(parts)
+	client.writers.Go(func() {
+		for part := range parts {
+			if _, err := conn.Write(records.seal(handshakeRecord, part)); err != nil {
+				return
+			}
+		}
+	})
+	part := append(messageHeader(certificateMessage, maxCertificateBytes), make([]byte, fedPartBytes-messageHeaderBytes)...)
+	for range exportsReadAhead {
+		synctest.Wait()
+		parts <- part
+		part = make([]byte, fedPartBytes)
+		synctest.Wait()
+		client.statuses(1)
+	}
+	client.writers.Go(func() {
+		client.statuses(stopNever)
+	})
+	synctest.Wait()
+}
+
+func TestAnUnfinishedHandshakeMessageFedBetweenAnswersStaysWithinTheConnectionsBudget(t *testing.T) {
+	requests := map[string]func(*testing.T) rawRequest{
+		"behind exports":                  exportOf,
+		"behind requests without a token": getWithoutAToken,
+	}
+	for name, request := range requests {
+		for _, connections := range []int{DefaultAllMaxConnections, DefaultMaxConnections} {
+			t.Run(fmt.Sprintf("%d connections %s", connections, name), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					port := serveHTTPPort(t, portFor(connections, acceptingAll), true)
+					got := fillTwice(t, port, connections, func() {
+						feedBetweenAnswers(t, port, request(t))
+					})
+					if diff := cmp.Diff(connectionsLeft(0, 0)(connections), got); diff != "" {
+						t.Errorf("connections fed with an unfinished handshake message (-want +got):\n%s", diff)
+					}
+				})
+			})
+		}
+	}
+}
+
+func parsedExport(t *testing.T, stream []byte) *http.Request {
+	t.Helper()
+	request, err := http.ReadRequest(bufio.NewReader(bytes.NewReader(stream)))
+	if err != nil {
+		t.Fatalf("parse the export: %v", err)
+	}
+	return request
+}
+
+func TestTheTrailersAreDroppedFromTheRequestTheServerKeeps(t *testing.T) {
+	declaring := exportOf(t)
+	declaring.chunked = true
+	declaring.headers = append(declaring.headers, "Trailer: X-Late")
+	tests := []struct {
+		name   string
+		stream []byte
+		read   func(io.Reader) error
+	}{
+		{
+			name:   "declared in the header of an unread body",
+			stream: declaring.encoded(),
+			read: func(io.Reader) error {
+				return nil
+			},
+		},
+		{
+			name:   "sent behind a body that is read",
+			stream: exportOfManyNames(t),
+			read: func(body io.Reader) error {
+				_, err := io.Copy(io.Discard, body)
+				return err
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			kept := parsedExport(t, test.stream)
+			exchange := newHTTPExchange(t.Context(), nil, kept, newEvents(testOptions()))
+			if err := test.read(exchange.request.Body); err != nil {
+				t.Fatalf("read the body: %v", err)
+			}
+			if diff := cmp.Diff(http.Header(nil), kept.Trailer); diff != "" {
+				t.Errorf("trailers kept with the request (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 func TestAnUnfinishedClientHelloStaysWithinTheConnectionsBudget(t *testing.T) {
 	for _, connections := range []int{DefaultAllMaxConnections, DefaultMaxConnections} {
 		t.Run(fmt.Sprintf("%d connections", connections), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				port := serveHTTPPort(t, portFor(connections, acceptingAll), true)
 				got := fillTwice(t, port, connections, func() {
-					newRawClient(t, port.inner.connect(t)).sendBytes(unfinishedClientHello(fillingMessageBytes))
+					newRawClient(t, port.inner.connect(t)).sendBytes(unfinishedClientHello(fittingHelloBytes))
 					synctest.Wait()
 				})
 				if diff := cmp.Diff(connectionsLeft(1, 0)(connections), got); diff != "" {

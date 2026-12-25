@@ -126,8 +126,10 @@ type httpExchange struct {
 }
 
 func newHTTPExchange(ctx context.Context, writer http.ResponseWriter, request *http.Request, shared *events) httpExchange {
+	request.Trailer = nil
 	body := &trackedBody{
 		ReadCloser: request.Body,
+		request:    request,
 		atEOF:      request.Body == http.NoBody,
 	}
 	tracked := request.WithContext(ctx)

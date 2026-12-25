@@ -115,12 +115,12 @@ func TestContributionsCountHTTPConnections(t *testing.T) {
 		{
 			name: "the limit of all",
 			args: 4,
-			want: 1_214_480,
+			want: 3_792_992,
 		},
 		{
 			name: "the limit of the ingester",
 			args: 64,
-			want: 19_431_680,
+			want: 60_687_872,
 		},
 	}
 	for _, tt := range tests {

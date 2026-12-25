@@ -196,7 +196,7 @@ SIGTERM stops the layers in reverse: OTLP, journal, the partition (drain, final 
 
 ### Memory of `all`
 
-The process refuses to start (code 2) when its worst case does not fit 0.85 × `GOMEMLIMIT` (1 632 MiB by default); the refusal lists every contribution in MiB. The parts of `all` are OTLP requests, pairing, graph and traffic (sketch arena 2 Mi entries), API responses, feed credit and pull, records waiting for PubAck, `Apply`, snapshots, OTLP gRPC connections (4, the flood of refused requests measured on them included), OTLP/HTTP connections (4), NATS connections, checkpoint, token directory (two snapshots of 1 024 grants) and admission tokens. `TestTheAllDefaultsKeepTheHeadroomFloorThatALargerArenaSpends` keeps at least 36 MiB of headroom at the defaults, the room self-tracing (`SELF_TRACING_ENDPOINT`) and the next ingest slices take theirs from. An `ingester` at its defaults (64 gRPC and 64 HTTP connections) has a worst case of 673.4 MiB and fits the same `GOMEMLIMIT`; its smallest one is 793 MiB. Limits of OTLP ingest: [OTLP ingest limits](#otlp-ingest-limits).
+The process refuses to start (code 2) when its worst case does not fit 0.85 × `GOMEMLIMIT` (1 632 MiB by default); the refusal lists every contribution in MiB. The parts of `all` are OTLP requests, pairing, graph and traffic (sketch arena 2 Mi entries), API responses, feed credit and pull, records waiting for PubAck, `Apply`, snapshots, OTLP gRPC connections (4, the flood of refused requests measured on them included), OTLP/HTTP connections (4), NATS connections, checkpoint, token directory (two snapshots of 1 024 grants) and admission tokens. `TestTheAllDefaultsKeepTheHeadroomFloorThatALargerArenaSpends` keeps at least 36 MiB of headroom at the defaults, the room self-tracing (`SELF_TRACING_ENDPOINT`) and the next ingest slices take theirs from. An `ingester` at its defaults (64 gRPC and 64 HTTP connections) has a worst case of 712.7 MiB and fits the same `GOMEMLIMIT`; its smallest one is 839 MiB. Limits of OTLP ingest: [OTLP ingest limits](#otlp-ingest-limits).
 
 Raising `SKETCH_MAX_ENTRIES` or `PAIRING_MAX_PENDING` needs a larger `GOMEMLIMIT` (and the pod memory limit with it). A subject (a service or an edge) takes arena entries in proportion to its call rate: about 700 at 4 calls/s, 2 082 at 16 calls/s and 3 584 at saturation (64 calls/s and above: 7 live windows of a 512-entry block). The 2 Mi arena holds about 2 900 subjects at 4 calls/s and about 585 at saturation without losing a sample; beyond that the arena collapses buckets and then drops samples (`sketch.dropped_samples` in `pipeline.stats`). The graph limits (10 000 services, 50 000 edges) are not an arena size: at saturation they need about 1.6 GiB of arena. Step 11 sizes the processor arena from the measured entries per subject. The hint printed for a wrong `SKETCH_MAX_ENTRIES` names the processor default 8388608, not the `all` default 2097152 (known).
 
@@ -230,7 +230,7 @@ One ingester instance (`all` or `ingester`) admits at most 10 requests at a time
 |---|---|---|---|
 | `INGEST_MAX_REQUESTS_PER_SEC` | 2 000 | 1 … 100 000 | caps the NATS dedup map: ≤ 2 000 × 300 × 153 B ≈ 92 MB per NATS replica for each ingester instance; one token spends at most `R / n` of it (`n` as in Rate below) |
 | `OTLP_GRPC_MAX_CONNECTIONS` | `ingester` 64, `all` 4 | 1 … 1 024 | each connection and the flood of refused requests on it is part of the memory budget: `L × (80 KiB + 2 MiB) + 12 MiB` (20.3 MiB at 4, 145.0 MiB at 64); the start fails (code 2) when the budget does not fit |
-| `OTLP_HTTP_MAX_CONNECTIONS` | `ingester` 64, `all` 4 | 1 … 1 024 | part of the memory budget as well: `L × 80 KiB + 2 × L × 108.3 KiB` (1.2 MiB at 4, 18.5 MiB at 64), the second term for the open connections and as many evicted ones that are not released yet; not checked when `OTLP_HTTP_ADDR` is empty |
+| `OTLP_HTTP_MAX_CONNECTIONS` | `ingester` 64, `all` 4 | 1 … 1 024 | part of the memory budget as well: `L × 80 KiB + 2 × L × 423.0 KiB` (3.6 MiB at 4, 57.9 MiB at 64), the second term for the open connections and as many evicted ones that are not released yet: the TLS buffers at their full capacity, the server name, the parsed header or client hello and the pooled buffers of each; an `ingester` with the other defaults takes up to 809 at `GOMEMLIMIT` 1 632 MiB, 1 024 need 1 860 MiB; not checked when `OTLP_HTTP_ADDR` is empty |
 
 `GOMEMLIMIT` of `all` is 1 632 MiB (the default and the skeleton). An `ingester` at its defaults fits it too; with more connections its refusal names the worst case and the 0.85 share it must fit.
 
@@ -271,11 +271,11 @@ What you see: Warn `otlp.connections.refused{reason, peer, open, max_connections
 
 ### OTLP/HTTP on 4318
 
-`POST /v1/traces` with `Content-Type: application/x-protobuf`, plain or `Content-Encoding: gzip`, a body of at most 4 MiB before and after decompression, HTTP/1.1. JSON is not accepted. In a Collector this is the exporter `otlp_http` with its default encoding `proto`. The token, the slots, the shares and the rate are the ones of 4317, and an answer `200` is sent only after the journal acknowledged the spans. A refusal carries a protobuf `google.rpc.Status`; its message says what was wrong.
+`POST /v1/traces` with `Content-Type: application/x-protobuf`, plain or `Content-Encoding: gzip`, a body of at most 4 MiB before and after decompression, HTTP/1.1. JSON is not accepted. In a Collector this is the exporter `otlp_http` with its default encoding `proto`. The token, the slots, the shares and the rate are the ones of 4317, and an answer `200` is sent only after the journal acknowledged the spans. A refusal carries a protobuf `google.rpc.Status`; its message says what was wrong. The exception is any refusal by the HTTP server itself, for example `400`, `431` or `501`: it comes before the request reaches the handler and is not a protobuf `Status` but plain text or an empty body. A TLS handshake may take 8 KiB from the client; a longer one ends the connection.
 
 | Status | Meaning | Retried by the client |
 |---|---|---|
-| `400` | the body is not an export request, is nested or weighs too much, its gzip is broken, or it ended early; parsing its spans caused a panic (Error `otlp.panic`, `kind=batch`); or the batch is larger than the whole journal | no |
+| `400` | over TLS, the request header is over the limit (up to 16 KiB always fits; without TLS the connection closes with no answer); the body is not an export request, is nested or weighs too much, its gzip is broken, or it ended early; parsing its spans caused a panic (Error `otlp.panic`, `kind=batch`); or the batch is larger than the whole journal | no |
 | `401` with `WWW-Authenticate: Bearer` | no token or a refused one | no |
 | `404`, `405` | another path than `/v1/traces`, another method than `POST` | no |
 | `413` | the body is over 4 MiB, or unpacks to more | no: smaller batches |
@@ -283,8 +283,9 @@ What you see: Warn `otlp.connections.refused{reason, peer, open, max_connections
 | `429` with `Retry-After: 1` | `share`, `slots`, `rate`, or the stream is full: see [Refusals with `RESOURCE_EXHAUSTED`](#refusals-with-resource_exhausted) | yes |
 | `503` | the journal does not answer, the body was too slow, the role is stopping; with `Retry-After: 5` the token directory is stale | yes |
 | `504` | the deadline of the request expired before the journal acknowledged it; 4318 sets no deadline itself, and a journal that does not answer in `PUBLISH_TIMEOUT` is `503` | yes |
+| `431` | the request header holds more than 500 values | no |
 | `500` | an unexpected error, with an Error line in the log | no |
-| no answer, the connection closes | any other panic, with Error `otlp.panic`; the one with `kind=execute` also stops the role | yes |
+| no answer, the connection closes | without TLS, the request header is over the limit; or any other panic, with Error `otlp.panic`; the one with `kind=execute` also stops the role | yes |
 
 `404`, `405`, `413`, `415` and the broken gzip log Warn `otlp.http.refused{reason, token_id, peer, suppressed_requests}`, one per `reason` per 10 s; `404` and `405` are answered before the token is read, so their `token_id` is empty. In `pipeline.stats`:
 
