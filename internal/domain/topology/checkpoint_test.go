@@ -748,6 +748,46 @@ func TestTheStoredTagsOfTheSections(t *testing.T) {
 	}
 }
 
+func TestTheCheckpointSectionsAreTheOnesTheBuilderWrites(t *testing.T) {
+	steady, _ := steadyBuilder(t)
+
+	err := checkpoint.Walk(bytes.NewReader(writeTB(t, steady)), topology.CheckpointSections()...)
+
+	if err != nil {
+		t.Fatalf("Walk with CheckpointSections: %v", err)
+	}
+}
+
+func TestTheCheckpointOf18000EdgesGrowsBySevenPercentAtMost(t *testing.T) {
+	const (
+		callers       = 20
+		callees       = 900
+		version1Bytes = 1_683_882
+		atMost        = version1Bytes + version1Bytes*7/100
+		aYear         = 365 * 86_400
+	)
+	limits := graphLimits(1_000, 20_000)
+	limits.MaxSeries, limits.MaxPending, limits.MaxTombstones = 100_000, 100_000, 100_000
+	a := topologytest.NewAgeing(t, *limits)
+	for caller := range callers {
+		a.After(10*time.Second, func() []span.Span {
+			return lo.FlatMap(lo.Range(1_000), func(call, _ int) []span.Span {
+				return a.Pair(fmt.Sprintf("c%d", caller), fmt.Sprintf("s%d", call%callees))
+			})
+		})
+	}
+	a.DuringEvery(10*time.Minute, 20*time.Minute, func() []span.Span {
+		return a.Pair("c0", "s0")
+	})
+	markEverythingAt(a.Builder.Graph, aYear)
+	if edges := len(a.Builder.Graph.Edges); edges != callers*callees {
+		t.Fatalf("%d edges, want %d", edges, callers*callees)
+	}
+	if size := len(writeTB(t, a.Builder)); size > atMost {
+		t.Errorf("a checkpoint of %d bytes, want at most %d", size, atMost)
+	}
+}
+
 func spliced(first, second []byte, section int) []byte {
 	header, own := sections(first)
 	_, other := sections(second)
