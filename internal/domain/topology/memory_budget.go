@@ -6,6 +6,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/call"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/handle"
+	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 )
 
 const (
@@ -37,4 +38,20 @@ func (l *Limits) CheckpointIndexBytes() int64 {
 
 func ApplyHeapBytes(maxSpans int) int64 {
 	return int64(maxSpans) * (participantBytes + matchedCallBytes + servedBytes + appliedBytes + servedIndexBytes)
+}
+
+func (l *Limits) WorstCheckpointBytes() int64 {
+	var worst int64
+	for _, bytes := range l.worstSectionBytes() {
+		worst += bytes
+	}
+	return worst
+}
+
+func (l *Limits) worstSectionBytes() map[checkpoint.Tag]int64 {
+	return map[checkpoint.Tag]int64{
+		sectionMatcher: l.matcherLimits().WorstCheckpointBytes(),
+		sectionGraph:   l.graphLimits().WorstCheckpointBytes(),
+		sectionTraffic: l.trafficLimits().WorstCheckpointBytes(),
+	}
 }

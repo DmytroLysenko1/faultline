@@ -73,6 +73,10 @@ type settled struct {
 	reprobe  chan<- *Link
 }
 
+func (o *settled) dialBudget() time.Duration {
+	return time.Duration(len(roles)) * o.ConnectTimeout * time.Duration(len(o.URLs))
+}
+
 func NewConnSettings(options *ConnOptions) (ConnSettings, error) {
 	owned := *options
 	owned.URLs = slices.Clone(options.URLs)

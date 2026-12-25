@@ -214,6 +214,10 @@ linters:
               desc: only topology.Builder keeps the expire → match → apply order (I1, I3)
             - pkg: github.com/DmytroLysenko1/faultline/internal/domain/topology/clock
               desc: only topology.Builder keeps the expire → match → apply order (I1, I3)
+            - pkg: github.com/DmytroLysenko1/faultline/internal/domain/topology/call
+              desc: only topology.Builder keeps the expire → match → apply order (I1, I3)
+            - pkg: github.com/DmytroLysenko1/faultline/internal/domain/topology/role
+              desc: only topology.Builder keeps the expire → match → apply order (I1, I3)
             - pkg: github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic
               desc: application drives RED through topology.Builder; traffic, red, cardinality and handle stay inside it
             - pkg: github.com/DmytroLysenko1/faultline/internal/domain/topology/red

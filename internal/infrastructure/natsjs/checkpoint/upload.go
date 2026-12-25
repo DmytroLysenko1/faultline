@@ -32,6 +32,10 @@ const (
 
 var errForeignAck = errors.New("checkpoint chunk acknowledged by another stream or out of order")
 
+func ChunkMessageBytes() int64 {
+	return chunkSize + natsjs.HeaderBudget
+}
+
 type object struct {
 	name      string
 	nuid      string

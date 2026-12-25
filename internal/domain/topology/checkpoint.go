@@ -36,6 +36,10 @@ const (
 	maxLimit = 1 << 30
 )
 
+func CheckpointSections() []checkpoint.Tag {
+	return []checkpoint.Tag{sectionLimits, sectionBuilder, sectionMatcher, sectionGraph, sectionTraffic}
+}
+
 func (b *Builder) WriteCheckpoint(out io.Writer) error {
 	w := checkpoint.NewWriter(out, CheckpointVersion)
 	section(w, sectionLimits, b.limits.write)

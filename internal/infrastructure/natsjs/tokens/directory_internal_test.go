@@ -3,7 +3,6 @@ package tokens
 import (
 	"fmt"
 	"maps"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -64,16 +63,16 @@ func decodedSnapshot(t *testing.T, subjects map[string]uint64) credential.Grants
 }
 
 func TestTwoFullSnapshotsAndARereadFitTheirPinnedShare(t *testing.T) {
-	before := heaptest.InUse()
-	snapshots := make([]credential.Grants, 0, heldSnapshots)
+	var snapshots []credential.Grants
 	var reread map[string]uint64
-	for seed := range heldSnapshots {
-		reread = streamSubjects(seed)
-		snapshots = append(snapshots, decodedSnapshot(t, reread))
-	}
-	held := heaptest.InUse() - before
-	runtime.KeepAlive(snapshots)
-	runtime.KeepAlive(reread)
+	held := heaptest.Growth(func() any {
+		snapshots = make([]credential.Grants, 0, heldSnapshots)
+		for seed := range heldSnapshots {
+			reread = streamSubjects(seed)
+			snapshots = append(snapshots, decodedSnapshot(t, reread))
+		}
+		return snapshots
+	})
 	for _, snapshot := range snapshots {
 		if len(snapshot) != MaxGrants {
 			t.Fatalf("a snapshot holds %d grants, want %d", len(snapshot), MaxGrants)

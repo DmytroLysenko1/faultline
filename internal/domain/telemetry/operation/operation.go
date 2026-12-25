@@ -54,14 +54,3 @@ func validateName(name string) error {
 	}
 	return nil
 }
-
-type Facts struct {
-	HTTPMethod string
-	Route      string
-	Path       string
-	Target     string
-	URL        string
-	RPCSystem  string
-	RPCService string
-	RPCMethod  string
-}

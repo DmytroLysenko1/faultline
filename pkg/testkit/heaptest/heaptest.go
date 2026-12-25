@@ -132,3 +132,12 @@ func InUse() int64 {
 	runtime.ReadMemStats(&stats)
 	return int64(min(stats.HeapAlloc, math.MaxInt64))
 }
+
+func Growth(build func() any) uint64 {
+	before := InUse()
+	built := build()
+	grown := InUse() - before
+	runtime.KeepAlive(built)
+	runtime.KeepAlive(build)
+	return uint64(max(grown, 0))
+}

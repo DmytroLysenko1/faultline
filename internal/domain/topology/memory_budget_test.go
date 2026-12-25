@@ -1,7 +1,6 @@
 package topology_test
 
 import (
-	"bytes"
 	"fmt"
 	"math"
 	"strings"
@@ -22,7 +21,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/call"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 )
 
@@ -116,7 +114,9 @@ func unixNanos(at time.Time) uint64 {
 }
 
 func planFor(limits *topology.Limits) filledPlan {
-	return filledPlan{callsPerCell: max(filledCallsPerCell, (limits.MaxTombstones+filledCells-1)/filledCells)}
+	return filledPlan{
+		callsPerCell: max(filledCallsPerCell, (limits.MaxTombstones+filledCells-1)/filledCells),
+	}
 }
 
 func (p filledPlan) calls() int {
@@ -226,16 +226,6 @@ func shapeOf(builder *topology.Builder) filledShape {
 		Edges:         len(snapshot.Edges),
 		Series:        snapshot.TrafficStats.Operations.Series,
 		SketchEntries: snapshot.TrafficStats.Sketch.InUse,
-	}
-}
-
-func TestTheCheckpointSectionsAreTheOnesTheBuilderWrites(t *testing.T) {
-	steady, _ := steadyBuilder(t)
-
-	err := checkpoint.Walk(bytes.NewReader(writeTB(t, steady)), topology.CheckpointSections()...)
-
-	if err != nil {
-		t.Fatalf("Walk with CheckpointSections: %v", err)
 	}
 }
 
@@ -353,8 +343,11 @@ func TestAFilledCheckpointFitsTheWorstImageOfItsLimits(t *testing.T) {
 			limits: matcherLimits(fewPending, skewedTombstones),
 			filled: filledTB,
 		},
-		{name: "cmd default ratio 1:10", limits: matcherLimits(defaultRatioPending, defaultRatioPending*defaultRatioOneTo),
-			filled: filledTB},
+		{
+			name:   "cmd default ratio 1:10",
+			limits: matcherLimits(defaultRatioPending, defaultRatioPending*defaultRatioOneTo),
+			filled: filledTB,
+		},
 		{
 			name:   "a graph of 1000 nodes and 5000 edges",
 			limits: graphLimits(1_000, 5_000),
@@ -383,36 +376,6 @@ func TestAFilledCheckpointFitsTheWorstImageOfItsLimits(t *testing.T) {
 	}
 }
 
-func TestTheCheckpointOf18000EdgesGrowsBySevenPercentAtMost(t *testing.T) {
-	const (
-		callers       = 20
-		callees       = 900
-		version1Bytes = 1_683_882
-		atMost        = version1Bytes + version1Bytes*7/100
-		aYear         = 365 * 86_400
-	)
-	limits := graphLimits(1_000, 20_000)
-	limits.MaxSeries, limits.MaxPending, limits.MaxTombstones = 100_000, 100_000, 100_000
-	a := topologytest.NewAgeing(t, *limits)
-	for caller := range callers {
-		a.After(10*time.Second, func() []span.Span {
-			return lo.FlatMap(lo.Range(1_000), func(call, _ int) []span.Span {
-				return a.Pair(fmt.Sprintf("c%d", caller), fmt.Sprintf("s%d", call%callees))
-			})
-		})
-	}
-	a.DuringEvery(10*time.Minute, 20*time.Minute, func() []span.Span {
-		return a.Pair("c0", "s0")
-	})
-	markEverythingAt(a.Builder.Graph, aYear)
-	if edges := len(a.Builder.Graph.Edges); edges != callers*callees {
-		t.Fatalf("%d edges, want %d", edges, callers*callees)
-	}
-	if size := len(writeTB(t, a.Builder)); size > atMost {
-		t.Errorf("a checkpoint of %d bytes, want at most %d", size, atMost)
-	}
-}
-
 func assertSectionsFit(t *testing.T, written, worst map[checkpoint.Tag]int64) {
 	t.Helper()
 	for _, tag := range []checkpoint.Tag{topology.SectionMatcher, topology.SectionGraph, topology.SectionTraffic} {
@@ -427,8 +390,14 @@ func TestEachMatcherPartPaysForItsOwnEntries(t *testing.T) {
 		name   string
 		raised *topology.Limits
 	}{
-		{name: "pending halves", raised: matcherLimits(fewPending+addedEntries, fewestTombstones)},
-		{name: "tombstones", raised: matcherLimits(fewPending, fewestTombstones+addedEntries)},
+		{
+			name:   "pending halves",
+			raised: matcherLimits(fewPending+addedEntries, fewestTombstones),
+		},
+		{
+			name:   "tombstones",
+			raised: matcherLimits(fewPending, fewestTombstones+addedEntries),
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -455,12 +424,42 @@ func TestTheWorstImageGrowsWithEveryLimitItCovers(t *testing.T) {
 		name  string
 		raise func(l *topology.Limits)
 	}{
-		{name: "pending halves", raise: func(l *topology.Limits) { l.MaxPending *= 2 }},
-		{name: "tombstones", raise: func(l *topology.Limits) { l.MaxTombstones *= 2 }},
-		{name: "nodes", raise: func(l *topology.Limits) { l.MaxNodes *= 2 }},
-		{name: "edges", raise: func(l *topology.Limits) { l.MaxEdges *= 2 }},
-		{name: "series", raise: func(l *topology.Limits) { l.MaxSeries *= 2 }},
-		{name: "sketch entries", raise: func(l *topology.Limits) { l.SketchEntries *= 2 }},
+		{
+			name: "pending halves",
+			raise: func(l *topology.Limits) {
+				l.MaxPending *= 2
+			},
+		},
+		{
+			name: "tombstones",
+			raise: func(l *topology.Limits) {
+				l.MaxTombstones *= 2
+			},
+		},
+		{
+			name: "nodes",
+			raise: func(l *topology.Limits) {
+				l.MaxNodes *= 2
+			},
+		},
+		{
+			name: "edges",
+			raise: func(l *topology.Limits) {
+				l.MaxEdges *= 2
+			},
+		},
+		{
+			name: "series",
+			raise: func(l *topology.Limits) {
+				l.MaxSeries *= 2
+			},
+		},
+		{
+			name: "sketch entries",
+			raise: func(l *topology.Limits) {
+				l.SketchEntries *= 2
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

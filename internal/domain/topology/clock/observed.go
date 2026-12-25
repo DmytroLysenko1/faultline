@@ -10,7 +10,7 @@ import (
 const LongestStep = 35 * time.Second
 
 type Observed struct {
-	Arrivals   Monotonic
+	Arrivals   Stopwatch
 	LastDataAt time.Time
 	LowestAt   time.Time
 	SeenAt     time.Duration

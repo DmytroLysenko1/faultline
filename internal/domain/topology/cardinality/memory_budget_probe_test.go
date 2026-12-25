@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/cardinality"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/handle"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 const (
@@ -29,7 +29,10 @@ func fullRegistry(t *testing.T, operations int) *cardinality.Registry {
 	t.Helper()
 	registry := newRegistry(t, perService, probeOwners)
 	for n := range operations {
-		op := operation.Operation{Protocol: operation.ProtocolHTTP, Name: longestName(n)}
+		op := operation.Operation{
+			Protocol: operation.ProtocolHTTP,
+			Name:     longestName(n),
+		}
 		if _, ok := registry.Acquire(handle.Node(n/perService), op); !ok {
 			t.Fatalf("Acquire(%d) refused", n)
 		}
@@ -39,7 +42,7 @@ func fullRegistry(t *testing.T, operations int) *cardinality.Registry {
 
 func TestWorstHeapCoversLiveOperationsWithTheLongestNames(t *testing.T) {
 	for _, operations := range []int{perService, defaultSeries, afterMapGrowth} {
-		grown := telemetrytest.HeapGrowth(func() any {
+		grown := heaptest.Growth(func() any {
 			return fullRegistry(t, operations)
 		})
 		if model := cardinality.WorstHeapBytes(operations, probeOwners); grown > uint64(model) {

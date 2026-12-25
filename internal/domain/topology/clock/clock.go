@@ -2,14 +2,14 @@ package clock
 
 import "time"
 
-type Monotonic struct {
+type Stopwatch struct {
 	Epoch      time.Time
 	Started    bool
 	Elapsed    time.Duration
 	BehindFrom time.Time
 }
 
-func (c *Monotonic) Advance(now time.Time) time.Duration {
+func (c *Stopwatch) Advance(now time.Time) time.Duration {
 	if !c.Started {
 		c.Epoch, c.Started = now, true
 	}
@@ -22,7 +22,7 @@ func (c *Monotonic) Advance(now time.Time) time.Duration {
 	return c.Elapsed
 }
 
-func (c *Monotonic) fallBehind(now time.Time) {
+func (c *Stopwatch) fallBehind(now time.Time) {
 	if c.BehindFrom.IsZero() || now.Before(c.BehindFrom) {
 		c.BehindFrom = now
 		return
@@ -32,13 +32,13 @@ func (c *Monotonic) fallBehind(now time.Time) {
 	}
 }
 
-func (c *Monotonic) AdvanceAtMost(longest time.Duration, now time.Time) time.Duration {
+func (c *Stopwatch) AdvanceAtMost(longest time.Duration, now time.Time) time.Duration {
 	if c.Started && now.Sub(c.Epoch)-c.Elapsed > longest {
 		c.Epoch = now.Add(-c.Elapsed - longest)
 	}
 	return c.Advance(now)
 }
 
-func (c *Monotonic) Now() time.Time {
+func (c *Stopwatch) Now() time.Time {
 	return c.Epoch.Add(c.Elapsed)
 }

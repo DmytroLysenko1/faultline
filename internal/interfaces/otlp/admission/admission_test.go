@@ -1,7 +1,6 @@
 package admission_test
 
 import (
-	"runtime"
 	"testing"
 	"time"
 
@@ -20,13 +19,12 @@ func TestABookEntryFitsItsHeapBudget(t *testing.T) {
 		ids[index] = numbered(index)
 	}
 	gate := newGate(t, unlimitedRate(), clocktest.NewManual(time.Unix(startSeconds, 0)))
-	before := heaptest.InUse()
-	for _, id := range ids {
-		enterAndLeave(gate, id)
-	}
-	grown := heaptest.InUse() - before
-	runtime.KeepAlive(gate)
-	runtime.KeepAlive(ids)
+	grown := heaptest.Growth(func() any {
+		for _, id := range ids {
+			enterAndLeave(gate, id)
+		}
+		return gate
+	})
 	if perEntry := grown / heapEntries; perEntry > admission.EntryHeapBytes {
 		t.Errorf("%d entries grew the heap by %d B, %d B an entry, want at most %d", heapEntries, grown, perEntry,
 			admission.EntryHeapBytes)

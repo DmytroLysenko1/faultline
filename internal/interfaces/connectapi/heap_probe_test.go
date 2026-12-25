@@ -201,7 +201,7 @@ func responseTree(t *testing.T, snapshot *topology.Snapshot) *faultlinev1.GetGra
 
 func treeBytes(t *testing.T, snapshot *topology.Snapshot) uint64 {
 	t.Helper()
-	return telemetrytest.HeapGrowth(func() any {
+	return heaptest.Growth(func() any {
 		return responseTree(t, snapshot)
 	})
 }

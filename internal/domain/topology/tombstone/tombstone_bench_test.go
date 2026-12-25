@@ -1,7 +1,6 @@
 package tombstone_test
 
 import (
-	"runtime"
 	"testing"
 	"time"
 
@@ -15,17 +14,16 @@ const benchTombstones = 1_000_000
 
 func BenchmarkHeapPerTombstone(b *testing.B) {
 	for b.Loop() {
-		before := heaptest.InUse()
-		stones, err := tombstone.New(benchTombstones)
-		if err != nil {
-			b.Fatalf("tombstone.New: %v", err)
-		}
-		for i := range uint64(benchTombstones) {
-			stones.Add(ids.NewCallKey(telemetrytest.NumberedTrace(i), ids.SpanID{
-				1,
-			}), tombstone.BothSides, time.Minute)
-		}
-		b.ReportMetric(float64(heaptest.InUse()-before)/benchTombstones, "B/tombstone")
-		runtime.KeepAlive(&stones)
+		grown := heaptest.Growth(func() any {
+			stones, err := tombstone.New(benchTombstones)
+			if err != nil {
+				b.Fatalf("tombstone.New: %v", err)
+			}
+			for i := range uint64(benchTombstones) {
+				stones.Add(ids.NewCallKey(telemetrytest.NumberedTrace(i), ids.SpanID{1}), tombstone.BothSides, time.Minute)
+			}
+			return &stones
+		})
+		b.ReportMetric(float64(grown)/benchTombstones, "B/tombstone")
 	}
 }

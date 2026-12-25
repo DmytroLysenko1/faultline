@@ -150,7 +150,7 @@ topology.Builder.Snapshot() = graph.View + traffic.View (по хэндлу) + с
 
 ### Время приёма и пульс (ред. 3)
 
-**`ReceivedAt` ставит журнал**, в `Append`, под своим мьютексом: `ReceivedAt = max(prev, now)` по часам, привязанным к монотонному показанию Go (как `topology/clock.Monotonic` шага 1). Порт `clock` у `AcceptBatch` удаляется. Почему (ревью osmani и pstack, доказано прогоном): в шаге 2 ред. 2 время ставил хэндлер **до** `Footprint` и `Append`; пауза GC или троттлинг CPU больше 1 s между отметкой и записью разводили живой прогон и повторный (3 000 журналов: 661 с другой суммой при паузах ≤ 5 s). Теперь:
+**`ReceivedAt` ставит журнал**, в `Append`, под своим мьютексом: `ReceivedAt = max(prev, now)` по часам, привязанным к монотонному показанию Go (как `topology/clock.Stopwatch` шага 1). Порт `clock` у `AcceptBatch` удаляется. Почему (ревью osmani и pstack, доказано прогоном): в шаге 2 ред. 2 время ставил хэндлер **до** `Footprint` и `Append`; пауза GC или троттлинг CPU больше 1 s между отметкой и записью разводили живой прогон и повторный (3 000 журналов: 661 с другой суммой при паузах ≤ 5 s). Теперь:
 - порядок журнала совпадает с порядком `ReceivedAt` по построению — разрыва «отметили, но ещё не записали» нет;
 - шаг стенных часов вперёд или назад (NTP, возобновление ВМ) watermark не трогает: в пределах процесса часы журнала монотонны. В шаге 3 показание теряется при сериализации — там `ReceivedAt` ставит журнал NATS при записи, свойство то же;
 - переназначенное событие (ниже) никогда не оказывается опоздавшим: `ReceivedAt` не меньше любого прошлого.
@@ -1119,7 +1119,7 @@ type Record struct {
 // memjournal
 type Limits struct { /* шаг 1 + */ IdleAfter time.Duration } // IdleAfter ≤ 0 → ErrInvalidLimits; env IDLE_ADVANCE_AFTER (35s, 100ms … 5m)
 type Clock interface{ Now() time.Time }
-func New(limits Limits, clock Clock) (*Journal, error) // nil clock — паника wiring; ReceivedAt = epoch + max(elapsed) по topology/clock.Monotonic: шаг стенных часов назад отметку не уменьшает
+func New(limits Limits, clock Clock) (*Journal, error) // nil clock — паника wiring; ReceivedAt = epoch + max(elapsed) по topology/clock.Stopwatch: шаг стенных часов назад отметку не уменьшает
 func (j *Journal) Append(ctx context.Context, spans []span.Span) error // NewOwning и Footprint вне мьютекса; кредит, отметка, решение о пульсе, отправка — под ним
 func (j *Journal) Receive(ctx context.Context, limit int, maxWait time.Duration) ([]processing.Delivery, error)
 // пульс: только после первой записи с данными; когда наибольший кандидат не рос IdleAfter; пульс считается записью

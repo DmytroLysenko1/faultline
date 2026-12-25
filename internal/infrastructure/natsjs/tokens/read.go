@@ -37,6 +37,13 @@ type bucketState struct {
 	Created  time.Time
 }
 
+func (s bucketState) equal(other bucketState) bool {
+	return s.LastSeq == other.LastSeq &&
+		s.FirstSeq == other.FirstSeq &&
+		s.Msgs == other.Msgs &&
+		s.Created.Equal(other.Created)
+}
+
 type bucketEntries struct {
 	State   bucketState
 	Grants  credential.Grants

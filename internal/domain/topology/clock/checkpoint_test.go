@@ -37,7 +37,7 @@ func throughVersion[T any](
 	return restored, r.Finish()
 }
 
-func restoreClock(write func(w *checkpoint.Writer)) (clock.Monotonic, error) {
+func restoreClock(write func(w *checkpoint.Writer)) (clock.Stopwatch, error) {
 	return throughCheckpoint(write, clock.Restore)
 }
 
@@ -55,7 +55,7 @@ func TestARestoredClockKeepsItsEpochAndNeverGoesBack(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var original clock.Monotonic
+			var original clock.Stopwatch
 			for _, offset := range tt.readings {
 				original.Advance(telemetrytest.Epoch().Add(offset))
 			}
@@ -79,8 +79,8 @@ func TestARestoredClockKeepsItsEpochAndNeverGoesBack(t *testing.T) {
 }
 
 func TestAClockCheckpointIsAcceptedWhileItCanRunOn(t *testing.T) {
-	startedAt := func(epoch time.Time, elapsed time.Duration) clock.Monotonic {
-		return clock.Monotonic{
+	startedAt := func(epoch time.Time, elapsed time.Duration) clock.Stopwatch {
+		return clock.Stopwatch{
 			Started: true,
 			Epoch:   epoch,
 			Elapsed: elapsed,
@@ -92,7 +92,7 @@ func TestAClockCheckpointIsAcceptedWhileItCanRunOn(t *testing.T) {
 	behind.BehindFrom = telemetrytest.Epoch().Add(time.Minute - clock.LongestStep)
 	tests := []struct {
 		name    string
-		stored  clock.Monotonic
+		stored  clock.Stopwatch
 		wantErr error
 	}{
 		{
@@ -130,7 +130,7 @@ func TestAClockCheckpointIsAcceptedWhileItCanRunOn(t *testing.T) {
 		},
 		{
 			name: "not started but with an epoch",
-			stored: clock.Monotonic{
+			stored: clock.Stopwatch{
 				Epoch: telemetrytest.Epoch(),
 			},
 			wantErr: checkpoint.ErrCorrupt,
@@ -171,7 +171,7 @@ func TestAVersion1CheckpointHasNoObservationClockAndNoReadings(t *testing.T) {
 	}
 	want := read{
 		Observed: clock.Observed{
-			Arrivals: clock.Monotonic{
+			Arrivals: clock.Stopwatch{
 				Started: true,
 				Epoch:   epoch,
 				Elapsed: time.Hour,

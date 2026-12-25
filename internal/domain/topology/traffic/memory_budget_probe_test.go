@@ -12,6 +12,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/handle"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 const (
@@ -57,7 +58,7 @@ func fullTraffic(t *testing.T, limits *traffic.Limits) any {
 
 func TestWorstCaseHeapCoversEverySubjectSeriesAndOperationWithTheLongestNames(t *testing.T) {
 	limits := probeLimits()
-	grown := telemetrytest.HeapGrowth(func() any {
+	grown := heaptest.Growth(func() any {
 		return fullTraffic(t, limits)
 	})
 	model := uint64(limits.WorstCaseHeapBytes())

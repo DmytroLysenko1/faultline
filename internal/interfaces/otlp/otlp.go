@@ -15,7 +15,6 @@ const (
 	MaxRecvMsgBytes       = 4 << 20
 	MaxHeaderListBytes    = 16 << 10
 	MaxConcurrentStreams  = 10
-	ExportHeapRatio       = 11
 	MaxDecodedBytes       = 32 << 20
 	MaxNestingDepth       = 32
 	KeepaliveMinTime      = 10 * time.Second
@@ -44,12 +43,9 @@ const (
 	StreamWindowBytes        = 64 << 10
 	ConnWindowBytes          = MaxConcurrentStreams * MaxRecvMsgBytes
 
-	DefaultMaxConnections         = 64
-	DefaultAllMaxConnections      = 4
-	MaxMaxConnections             = 1024
-	ConnectionHeapBytes           = 80 << 10
-	RefusalHeapBaseBytes          = 12 << 20
-	RefusalHeapPerConnectionBytes = 2 << 20
+	DefaultMaxConnections    = 64
+	DefaultAllMaxConnections = 4
+	MaxMaxConnections        = 1024
 )
 
 func MaxBatchFootprint() int64 {
@@ -110,18 +106,10 @@ func AdmissionLimits(requestsPerSecond int) admission.Limits {
 	}
 }
 
-func WorstHeapBytes() int64 {
-	return RequestSlots * MaxRecvMsgBytes * ExportHeapRatio
-}
-
 func ConnectionLimits(maxConnections int) connlimit.Limits {
 	return connlimit.Limits{
 		MaxConnections:     maxConnections,
 		ActiveWindow:       ActiveTokenWindow,
 		RefusalLogInterval: LogInterval,
 	}
-}
-
-func ConnectionsHeapBytes(maxConnections int) int64 {
-	return int64(maxConnections)*(ConnectionHeapBytes+RefusalHeapPerConnectionBytes) + RefusalHeapBaseBytes
 }

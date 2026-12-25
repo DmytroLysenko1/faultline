@@ -143,7 +143,9 @@ pkg/testkit/logtest layer=test concerns=harness
 pkg/testkit/manifesttest layer=test concerns=classification,harness
 pkg/testkit/porttest layer=test concerns=classification,harness
 pkg/testkit/signaltest layer=test concerns=harness,spawn
+pkg/testkit/tenanttest layer=test concerns=harness
 pkg/testkit/tlstest layer=test concerns=harness
+pkg/testkit/tracertest layer=test concerns=harness
 pkg/testkit/waittest layer=test concerns=harness,spawn,timer
 pkg/testkit/writetest layer=test concerns=harness
 test/demo/reference layer=test concerns=harness

@@ -16,6 +16,8 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/stream"
 )
 
+var ErrInvalidLimits = errors.New("invalid topology limits")
+
 type Limits struct {
 	PairingTTL              time.Duration
 	MaxPending              int

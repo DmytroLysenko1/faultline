@@ -3,7 +3,6 @@
 package sketch_test
 
 import (
-	"runtime"
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/pkg/sketch"
@@ -14,12 +13,11 @@ const overestimateSlackBytes = 32 << 10
 
 func TestWorstCaseHeapBytesBoundsTheMeasuredArena(t *testing.T) {
 	for _, budget := range []int{smallBudget, defaultBudget} {
-		before := heaptest.InUse()
-		arena := newArena(t, budget)
-		measured := heaptest.InUse() - before
-		runtime.KeepAlive(arena)
+		measured := heaptest.Growth(func() any {
+			return newArena(t, budget)
+		})
 
-		bound := sketch.WorstCaseHeapBytes(budget)
+		bound := uint64(sketch.WorstCaseHeapBytes(budget))
 		if measured > bound {
 			t.Errorf("budget %d: measured heap %d B > WorstCaseHeapBytes %d B", budget, measured, bound)
 		}

@@ -1,14 +1,18 @@
 package otlp
 
 import (
+	"bufio"
 	"bytes"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
 
 	"github.com/google/go-cmp/cmp"
+
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
 const (
@@ -19,6 +23,8 @@ const (
 	distinctTrailers     = 480
 	unfinishedTailBytes  = 32_772
 	lastRecordShareBytes = 2_000
+	shortNameBytes       = 4
+	shortValueBytes      = 1
 )
 
 func TestHTTPConnectionsHeapBytes(t *testing.T) {
@@ -42,6 +48,25 @@ func numbered(count, nameBytes, valueBytes int) []string {
 		lines = append(lines, fmt.Sprintf("K%0*d: %s", nameBytes-1, index, strings.Repeat("v", valueBytes)))
 	}
 	return lines
+}
+
+func TestAHeaderValueCostsNoMoreThanItsShareOfTheBudget(t *testing.T) {
+	request := getWithoutAToken(t)
+	request.headers = numbered(maxHeaderValues, shortNameBytes, shortValueBytes)
+	text := request.encoded()
+	reader := bufio.NewReader(bytes.NewReader(text))
+	grown := heaptest.Growth(func() any {
+		parsed, err := http.ReadRequest(reader)
+		if err != nil {
+			t.Fatalf("parse a header of %d values: %v", maxHeaderValues, err)
+		}
+		return parsed.Header
+	})
+	perValue := (int64(grown) - growthFactor*int64(len(text))) / maxHeaderValues
+	t.Logf("%d bytes a value over its text", perValue)
+	if perValue <= 0 || perValue > httpHeaderValueBytes {
+		t.Errorf("a header value costs %d bytes over its text, want a cost the budget of %d covers", perValue, httpHeaderValueBytes)
+	}
 }
 
 func exportOfManyNames(t *testing.T) []byte {

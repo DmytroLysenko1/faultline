@@ -1,33 +1,17 @@
 package otlp_test
 
 import (
+	"errors"
 	"slices"
 	"testing"
 	"time"
 
-	"github.com/google/go-cmp/cmp"
-
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/decodelimit"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
 
-type heapOf struct {
-	All      int64
-	Ingester int64
-}
-
-func TestConnectionsHeapBytes(t *testing.T) {
-	want := heapOf{
-		All:      21_299_200,
-		Ingester: 152_043_520,
-	}
-	got := heapOf{
-		All:      otlp.ConnectionsHeapBytes(4),
-		Ingester: otlp.ConnectionsHeapBytes(64),
-	}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("heap of the grpc connections (-want +got):\n%s", diff)
-	}
-}
+const topologyApplyProbeSpans = 148_470
 
 func TestTheAllRoleKeepsFourConnectionsPerPort(t *testing.T) {
 	if otlp.DefaultAllMaxConnections != 4 {
@@ -58,4 +42,21 @@ func TestTheTokenTimersKeepTheirOrder(t *testing.T) {
 	assertAscending(t, otlp.RetryDelay, otlp.AuthRetryDelay, otlp.ClientRetryGapMax)
 	assertAscending(t, keepalive.MaxConnectionIdle, keepalive.MaxConnectionAge)
 	assertAscending(t, otlp.ConnectionTimeout, otlp.StopGrace)
+}
+
+func TestNoAcceptedRequestCarriesMoreThanMaxSpansPerRequest(t *testing.T) {
+	weigher := decodelimit.NewWeigher(decodelimit.Limits{
+		MaxDecodedBytes: otlp.MaxDecodedBytes,
+		MaxNestingDepth: otlp.MaxNestingDepth,
+	})
+	wire := otlptest.Encode(t, otlptest.EmptySpans(otlp.MaxSpansPerRequest+1))
+	if _, err := weigher.Weigh(wire); !errors.Is(err, decodelimit.ErrTooHeavy) {
+		t.Errorf("request of MaxSpansPerRequest+1 empty spans weighed with %v, want ErrTooHeavy", err)
+	}
+}
+
+func TestTheTopologyApplyProbeUsesTheLargestRequest(t *testing.T) {
+	if otlp.MaxSpansPerRequest != topologyApplyProbeSpans {
+		t.Errorf("MaxSpansPerRequest = %d, the topology Apply probe uses %d", otlp.MaxSpansPerRequest, topologyApplyProbeSpans)
+	}
 }

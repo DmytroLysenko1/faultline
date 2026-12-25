@@ -42,6 +42,10 @@ type Unit interface {
 	Stop(ctx context.Context) error
 }
 
+type timeSource interface {
+	Now() time.Time
+}
+
 type Layer struct {
 	Name          string
 	Unit          Unit

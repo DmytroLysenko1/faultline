@@ -11,7 +11,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
 )
 
-func TestMonotonicNeverGoesBack(t *testing.T) {
+func TestStopwatchNeverGoesBack(t *testing.T) {
 	type tick struct {
 		Elapsed time.Duration
 		Now     time.Time
@@ -85,13 +85,13 @@ func TestMonotonicNeverGoesBack(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
-			var monotonic clock.Monotonic
+			var stopwatch clock.Stopwatch
 			got := make([]tick, 0, len(tt.Args))
 			for _, offset := range tt.Args {
-				elapsed := monotonic.Advance(telemetrytest.Epoch().Add(offset))
+				elapsed := stopwatch.Advance(telemetrytest.Epoch().Add(offset))
 				got = append(got, tick{
 					Elapsed: elapsed,
-					Now:     monotonic.Now(),
+					Now:     stopwatch.Now(),
 				})
 			}
 			if diff := cmp.Diff(tt.Want, got); diff != "" {
@@ -143,7 +143,7 @@ func TestTheClockWaitsForABatchAStepAfterTheFurthestBehind(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var arrivals clock.Monotonic
+			var arrivals clock.Stopwatch
 			ahead, behind := telemetrytest.Epoch().Add(2*time.Hour), telemetrytest.Epoch().Add(time.Hour)
 			arrivals.Advance(telemetrytest.Epoch())
 			arrivals.Advance(ahead)
@@ -167,7 +167,7 @@ func TestTheClockWaitsForABatchAStepAfterTheFurthestBehind(t *testing.T) {
 }
 
 func TestAReturnOfTheClockEndsTheWaitForTheNextStepBack(t *testing.T) {
-	var arrivals clock.Monotonic
+	var arrivals clock.Stopwatch
 	for _, offset := range []time.Duration{
 		0,
 		20 * time.Minute,
