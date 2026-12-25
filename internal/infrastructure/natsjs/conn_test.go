@@ -45,6 +45,23 @@ func TestDialOpensThreeNamedConnectionsWithoutAReconnectBuffer(t *testing.T) {
 	}
 }
 
+func TestTheClientOfASilentServerReconnectsLikeADialledOne(t *testing.T) {
+	type reconnects struct {
+		BufferBytes int
+		Attempts    int
+	}
+	dialled := dial(t, natsjstest.Start(t, singleNode)).Control.NATS.Opts
+	silent := natsjstest.ConnectSilent(t).NATS.Opts
+
+	difftest.Assert(t, "reconnect options", reconnects{
+		BufferBytes: dialled.ReconnectBufSize,
+		Attempts:    dialled.MaxReconnect,
+	}, reconnects{
+		BufferBytes: silent.ReconnectBufSize,
+		Attempts:    silent.MaxReconnect,
+	})
+}
+
 func TestDialRefusesAServerThatCannotTakeTheLargestRecordWithItsHeaders(t *testing.T) {
 	tests := []struct {
 		name    string
