@@ -239,13 +239,15 @@ func TestAnUnreadableScopeIsAnUnresolvedRun(t *testing.T) {
 		denied   []string
 		canceled bool
 		userInfo []byte
+		maxSent  uint64
 		want     gauges
 		wantErr  error
 	}{
 		{
-			name:   "the budget ran out",
-			budget: silentBudget,
-			denied: []string{natsjs.UserInfoSubject},
+			name:    "the budget ran out",
+			budget:  silentBudget,
+			denied:  []string{natsjs.UserInfoSubject},
+			maxSent: 1,
 			want: gauges{
 				WriteProbes:          1,
 				WriteProbeUnresolved: 1,
@@ -257,6 +259,7 @@ func TestAnUnreadableScopeIsAnUnresolvedRun(t *testing.T) {
 			name:     "user info names no account",
 			budget:   natsjstest.SettleWithin,
 			userInfo: []byte(`{}`),
+			maxSent:  1,
 			want: gauges{
 				WriteProbes:          1,
 				WriteProbeUnresolved: 1,
@@ -282,8 +285,13 @@ func TestAnUnreadableScopeIsAnUnresolvedRun(t *testing.T) {
 				stop()
 			}
 
+			sentBefore := link.NATS.Stats().OutMsgs
+
 			_, err := natsjs.ProbeLink(budget, link, deniedGuard)
 
+			if sent := link.NATS.Stats().OutMsgs - sentBefore; sent > tt.maxSent {
+				t.Errorf("%d messages sent, want at most %d: no probe follows an unreadable scope", sent, tt.maxSent)
+			}
 			if !errors.Is(err, tt.wantErr) || errors.Is(err, natsjs.ErrWriteNotDenied) {
 				t.Errorf("ProbeLink = %v, want %v and no open write", err, tt.wantErr)
 			}

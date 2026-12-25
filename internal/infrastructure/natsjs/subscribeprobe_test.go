@@ -95,6 +95,7 @@ func TestEachReadAndControlTargetEndsInOneOutcome(t *testing.T) {
 		{
 			name: "a denied subscription",
 			args: subscribeArgs{
+				budget:        natsjstest.SettleWithin,
 				subscribeDeny: []string{watchedAll},
 				targets: []natsjs.ProbeTarget{
 					natsjs.SubscribeGuard(watchedAll, watchedOne, "", watchedOne, nil),
@@ -105,6 +106,7 @@ func TestEachReadAndControlTargetEndsInOneOutcome(t *testing.T) {
 		{
 			name: "an open subscription",
 			args: subscribeArgs{
+				budget: natsjstest.SettleWithin,
 				targets: []natsjs.ProbeTarget{
 					natsjs.SubscribeGuard(watchedAll, watchedOne, "", watchedOne, nil),
 				},
@@ -117,6 +119,7 @@ func TestEachReadAndControlTargetEndsInOneOutcome(t *testing.T) {
 		{
 			name: "a denied trigger",
 			args: subscribeArgs{
+				budget:      natsjstest.SettleWithin,
 				publishDeny: []string{triggerOne},
 				targets: []natsjs.ProbeTarget{
 					natsjs.SubscribeGuard(watchedAll, triggerOne, "", watchedOne, nil),
@@ -143,6 +146,7 @@ func TestEachReadAndControlTargetEndsInOneOutcome(t *testing.T) {
 		{
 			name: "an answered control",
 			args: subscribeArgs{
+				budget: natsjstest.SettleWithin,
 				targets: []natsjs.ProbeTarget{
 					natsjs.ControlGuard(jsAPIInfo, nil),
 				},
@@ -152,6 +156,7 @@ func TestEachReadAndControlTargetEndsInOneOutcome(t *testing.T) {
 		{
 			name: "a denied control",
 			args: subscribeArgs{
+				budget:      natsjstest.SettleWithin,
 				publishDeny: []string{jsAPIInfo},
 				targets: []natsjs.ProbeTarget{
 					natsjs.ControlGuard(jsAPIInfo, nil),
@@ -165,6 +170,7 @@ func TestEachReadAndControlTargetEndsInOneOutcome(t *testing.T) {
 		{
 			name: "a denied publish into the own inbox",
 			args: subscribeArgs{
+				budget:      natsjstest.SettleWithin,
 				publishDeny: []string{inboxAll},
 				targets: []natsjs.ProbeTarget{
 					natsjs.InboxGuard(),
@@ -176,7 +182,7 @@ func TestEachReadAndControlTargetEndsInOneOutcome(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			link := startSubscriber(t, &tt.args)
-			ctx, cancel := context.WithTimeout(t.Context(), budgetOr(tt.args.budget, natsjstest.SettleWithin))
+			ctx, cancel := context.WithTimeout(t.Context(), tt.args.budget)
 			defer cancel()
 
 			probe, err := natsjs.ProbeWriteDenied(ctx, link, tt.args.targets)

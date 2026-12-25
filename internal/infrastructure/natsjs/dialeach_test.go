@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -14,6 +15,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/tlstest"
 )
@@ -157,11 +159,8 @@ func TestDialEachUsesTheSameCredentials(t *testing.T) {
 }
 
 func TestDialEachStopsOnCancel(t *testing.T) {
-	settings := natsunittest.Settings(t, patientOptionsFor(t, []string{
-		natsjstest.SilentEndpoint(t).URL,
-		natsjstest.SilentEndpoint(t).URL,
-		natsjstest.SilentEndpoint(t).URL,
-	}))
+	silent, urls := silentEndpoints(t)
+	settings := natsunittest.Settings(t, patientOptionsFor(t, urls))
 	ctx, cancel := context.WithCancel(t.Context())
 	stop := time.AfterFunc(dialDeadline, cancel)
 	defer stop.Stop()
@@ -175,6 +174,27 @@ func TestDialEachStopsOnCancel(t *testing.T) {
 	if took := time.Since(started); took >= natsjstest.SettleWithin {
 		t.Errorf("DialEach took %s, want the cancel to end it before one connect timeout of %s", took, natsjstest.SettleWithin)
 	}
+	difftest.Assert(t, "dials of the urls after the cancelled one", []int64{0, 0}, acceptedBy(silent[1:]))
+}
+
+func TestACancelledDialEachEndsWithoutAWait(t *testing.T) {
+	settings := natsunittest.Settings(t, patientOptionsFor(t, []string{
+		natsjstest.RefusedURL,
+		natsjstest.RefusedOtherURL,
+	}))
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		started := time.Now()
+
+		_, err := natsjs.DialEach(ctx, settings)
+
+		took := time.Since(started)
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("DialEach = %v, want the cancel", err)
+		}
+		difftest.Assert(t, "time spent after the cancel", time.Duration(0), took)
+	})
 }
 
 func TestDialEachRefusesSettingsNotBuilt(t *testing.T) {

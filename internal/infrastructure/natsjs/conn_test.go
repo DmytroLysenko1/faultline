@@ -10,7 +10,6 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats-server/v2/server"
-	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
@@ -272,14 +271,7 @@ func TestAReconnectAsksForAReprobeOfItsLink(t *testing.T) {
 const reprobeRoom = 3
 
 func TestDialSharesItsDeadlineAmongSilentServers(t *testing.T) {
-	silent := []*natsjstest.Endpoint{
-		natsjstest.SilentEndpoint(t),
-		natsjstest.SilentEndpoint(t),
-		natsjstest.SilentEndpoint(t),
-	}
-	urls := lo.Map(silent, func(endpoint *natsjstest.Endpoint, _ int) string {
-		return endpoint.URL
-	})
+	silent, urls := silentEndpoints(t)
 	settings := natsunittest.Settings(t, patientOptionsFor(t, urls))
 	ctx, cancel := context.WithTimeout(t.Context(), dialDeadline)
 	defer cancel()
@@ -294,14 +286,14 @@ func TestDialSharesItsDeadlineAmongSilentServers(t *testing.T) {
 		t.Errorf("Dial took %s, want it to end before one connect timeout of %s", took, natsjstest.SettleWithin)
 	}
 	waittest.Eventually(t, "every silent server dialled", func() bool {
-		return lo.EveryBy(silent, func(endpoint *natsjstest.Endpoint) bool {
-			return endpoint.Accepted() > 0
-		})
+		return !slices.Contains(acceptedBy(silent), 0)
 	})
+	difftest.Assert(t, "dials per server, one role only", []int64{1, 1, 1}, acceptedBy(silent))
 }
 
 func TestDialGivesUpWhenItsCallerCancels(t *testing.T) {
-	settings := natsunittest.Settings(t, patientOptionsFor(t, []string{natsjstest.SilentEndpoint(t).URL}))
+	silent := natsjstest.SilentEndpoint(t)
+	settings := natsunittest.Settings(t, patientOptionsFor(t, []string{silent.URL}))
 	ctx, cancel := context.WithCancel(t.Context())
 	stop := time.AfterFunc(dialDeadline/2, cancel)
 	defer stop.Stop()
@@ -314,5 +306,8 @@ func TestDialGivesUpWhenItsCallerCancels(t *testing.T) {
 	}
 	if took := time.Since(started); took >= natsjstest.SettleWithin {
 		t.Errorf("Dial took %s, want the cancel to end it before its connect timeout of %s", took, natsjstest.SettleWithin)
+	}
+	if dials := silent.Accepted(); dials > 1 {
+		t.Errorf("%d dials, want none after the cancelled one", dials)
 	}
 }
