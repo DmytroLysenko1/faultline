@@ -17,10 +17,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
 
-const (
-	unansweredSubject = "spans.p0"
-	poolGenerations   = 2
-)
+const poolGenerations = 2
 
 func silentLink(t *testing.T, role string) *Link {
 	t.Helper()
@@ -59,7 +56,7 @@ func TestCloseWithAPublishInFlightEndsInsideItsBudget(t *testing.T) {
 		conn := silentLinks(t)
 		published := make(chan error, 1)
 		go func() {
-			_, err := conn.Publish.NATS.RequestWithContext(t.Context(), unansweredSubject, nil)
+			_, err := conn.Publish.NATS.RequestWithContext(t.Context(), probedSubject, nil)
 			published <- err
 		}()
 		synctest.Wait()
