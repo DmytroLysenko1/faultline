@@ -224,6 +224,16 @@ func (p *Proxy) SilenceWhere(silenced func(f *Frame) bool, notice func()) {
 	})
 }
 
+func (p *Proxy) StallFirstOn(subject string) {
+	var stalled atomic.Bool
+	p.Intercept(func(f *Frame) Verdict {
+		if f.Subject == subject && stalled.CompareAndSwap(false, true) {
+			<-p.done
+		}
+		return Forward()
+	})
+}
+
 func Prefixed(prefixes ...string) func(f *Frame) bool {
 	return func(f *Frame) bool {
 		return slices.ContainsFunc(prefixes, func(prefix string) bool {

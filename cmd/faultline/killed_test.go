@@ -409,6 +409,15 @@ func startRole(t *testing.T, role string, values map[string]string) *processorLi
 	return life
 }
 
+func (l *processorLife) running() bool {
+	select {
+	case <-l.exited:
+		return false
+	default:
+		return true
+	}
+}
+
 func (l *processorLife) tail() string {
 	lines := strings.Split(strings.TrimRight(l.logs.String(), "\n"), "\n")
 	return strings.Join(lines[max(0, len(lines)-killLogTail):], "\n")
