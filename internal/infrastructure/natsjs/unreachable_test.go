@@ -205,6 +205,13 @@ func TestUnreachableClassifiesWhatDialMeets(t *testing.T) {
 			want: reachableAs(natsjs.DialNetwork),
 		},
 		{
+			name: "a name that does not resolve",
+			args: func(t *testing.T) string {
+				return "tls://" + natsjstest.HostPort(t, natsjstest.UnresolvedURL(t))
+			},
+			want: reachableAs(natsjs.DialDNS),
+		},
+		{
 			name: "a server that refuses our credentials",
 			args: authServer,
 		},
