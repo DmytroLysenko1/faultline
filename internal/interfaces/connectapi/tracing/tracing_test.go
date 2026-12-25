@@ -9,8 +9,6 @@ import (
 	"connectrpc.com/connect"
 	"github.com/google/go-cmp/cmp"
 	"go.opentelemetry.io/otel/codes"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
 
 	faultlinev1 "github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1"
@@ -18,6 +16,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/tracing"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tracertest"
 )
 
 const (
@@ -56,17 +55,16 @@ type span struct {
 	Attributes  map[string]string
 }
 
-func serve(t *testing.T, recorder *tracetest.SpanRecorder, handler graphHandler) faultlinev1connect.GraphServiceClient {
+func serve(t *testing.T, tracer tracertest.Recording, handler graphHandler) faultlinev1connect.GraphServiceClient {
 	t.Helper()
-	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
 	t.Cleanup(func() {
-		if err := provider.Shutdown(context.WithoutCancel(t.Context())); err != nil {
+		if err := tracer.Shutdown(context.WithoutCancel(t.Context())); err != nil {
 			t.Errorf("provider shutdown: %v", err)
 		}
 	})
 	mux := http.NewServeMux()
 	mux.Handle(faultlinev1connect.NewGraphServiceHandler(handler,
-		connect.WithInterceptors(tracing.Interceptor(provider.Tracer(tracerName))),
+		connect.WithInterceptors(tracing.Interceptor(tracer.Provider.Tracer(tracerName))),
 		connect.WithRecover(recoverPanic),
 	))
 	server := porttest.UnstartedServer(t, mux)
@@ -74,9 +72,9 @@ func serve(t *testing.T, recorder *tracetest.SpanRecorder, handler graphHandler)
 	return faultlinev1connect.NewGraphServiceClient(server.Client(), server.URL)
 }
 
-func spanOf(t *testing.T, recorder *tracetest.SpanRecorder) span {
+func spanOf(t *testing.T, tracer tracertest.Recording) span {
 	t.Helper()
-	ended := recorder.Ended()
+	ended := tracer.Spans.Ended()
 	if len(ended) != 1 {
 		t.Fatalf("ended spans = %d, want 1", len(ended))
 	}
@@ -180,8 +178,8 @@ func TestInterceptorRecordsOneRootServerSpanPerCall(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
-			recorder := tracetest.NewSpanRecorder()
-			client := serve(t, recorder, tt.Args)
+			tracer := tracertest.NewRecording()
+			client := serve(t, tracer, tt.Args)
 			request := connect.NewRequest(&faultlinev1.GetGraphRequest{})
 			request.Header().Set(traceparentHeader, otlptest.Traceparent)
 			if _, err := client.GetGraph(t.Context(), request); err != nil && connect.CodeOf(err) == connect.CodeUnknown {
@@ -190,7 +188,7 @@ func TestInterceptorRecordsOneRootServerSpanPerCall(t *testing.T) {
 			want := tt.Want
 			want.Name = "faultline.v1.GraphService/GetGraph"
 			want.Kind = trace.SpanKindServer
-			if diff := cmp.Diff(want, spanOf(t, recorder)); diff != "" {
+			if diff := cmp.Diff(want, spanOf(t, tracer)); diff != "" {
 				t.Errorf("span (-want +got):\n%s", diff)
 			}
 		})

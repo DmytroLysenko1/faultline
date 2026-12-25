@@ -27,7 +27,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit/selftraceunittest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlpunit"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
@@ -35,6 +34,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/signaltest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/tracertest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
@@ -166,7 +166,7 @@ func recordTracing(t *testing.T, role *rolestack.Stack) *tracetest.SpanRecorder 
 	if !found {
 		t.Fatalf("the first layer is %T, want the tracing unit", role.Layers[0].Unit)
 	}
-	tracer := apiunittest.NewRecordingTracer()
+	tracer := tracertest.NewRecording()
 	traced.Open = selftraceunittest.Opened(tracer)
 	return tracer.Spans
 }

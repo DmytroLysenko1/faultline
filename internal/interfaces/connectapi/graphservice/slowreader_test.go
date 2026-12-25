@@ -238,6 +238,9 @@ func TestASlowReaderKeepsOnlyTheWrittenWeightOnTheRealStack(t *testing.T) {
 			if response.StatusCode != http.StatusOK {
 				t.Fatalf("GetGraph status %d", response.StatusCode)
 			}
+			if overHTTP2 := response.ProtoMajor == 2; overHTTP2 != tt.Args.http2 {
+				t.Fatalf("GetGraph answered over %s, want HTTP/2 %t", response.Proto, tt.Args.http2)
+			}
 			waitForFree(t, admission, tt.Want)
 			if !staysFree(admission, tt.Want) {
 				t.Errorf("free budget left %d while the client reads nothing: the server finished its writes", tt.Want)

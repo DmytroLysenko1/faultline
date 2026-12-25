@@ -29,10 +29,11 @@ const (
 var errStartFailed = errors.New("nats server stopped during start")
 
 type Cluster struct {
-	tb      testing.TB
-	Servers []*server.Server
-	options []*server.Options
-	logs    []*fatalLog
+	tb         testing.TB
+	Servers    []*server.Server
+	options    []*server.Options
+	logs       []*fatalLog
+	inspectors []inspector
 }
 
 func Start(tb testing.TB, nodes int, configure ...func(*server.Options)) *Cluster {
@@ -43,15 +44,28 @@ func Start(tb testing.TB, nodes int, configure ...func(*server.Options)) *Cluste
 	store := tb.TempDir()
 	tb.Cleanup(cluster.stopAll)
 	for node := range nodes {
-		options := nodeOptions(store, node)
+		options := cluster.memberOptions(store, node, nodes, configure)
 		if nodes > 1 {
-			joinCluster(options, cluster.seedRoute())
+			cluster.inspectWith(options)
 		}
-		cluster.launch(node, configured(options, configure))
+		cluster.launch(node, options)
 		cluster.awaitReady(node)
 	}
 	cluster.AwaitLeader()
+	cluster.awaitEveryAnswer()
 	return cluster
+}
+
+func (c *Cluster) memberOptions(
+	store string,
+	node, nodes int,
+	configure []func(*server.Options),
+) *server.Options {
+	options := nodeOptions(store, node)
+	if nodes > 1 {
+		joinCluster(options, c.seedRoute())
+	}
+	return configured(options, configure)
 }
 
 func configured(options *server.Options, configure []func(*server.Options)) *server.Options {
@@ -126,12 +140,7 @@ func (c *Cluster) Restart(node int) {
 
 func (c *Cluster) AwaitLeader() {
 	c.tb.Helper()
-	c.await("a JetStream metadata leader", c.hasLeader)
-}
-
-func (c *Cluster) await(what string, condition func() bool) {
-	c.tb.Helper()
-	waittest.EventuallyEvery(c.tb, what, readyTimeout, leaderPoll, condition)
+	waittest.EventuallyEvery(c.tb, "a JetStream metadata leader", SettleWithin, leaderPoll, c.hasLeader)
 }
 
 func (c *Cluster) awaitReady(node int) {
@@ -144,7 +153,8 @@ func (c *Cluster) awaitReady(node int) {
 func (c *Cluster) ready(node int) error {
 	c.tb.Helper()
 	log := c.logs[node]
-	c.await(fmt.Sprintf("nats server %d ready or stopped", node), func() bool {
+	what := fmt.Sprintf("nats server %d ready or stopped", node)
+	waittest.EventuallyEvery(c.tb, what, readyTimeout, leaderPoll, func() bool {
 		return log.stopped() || c.Servers[node].ReadyForConnections(leaderPoll)
 	})
 	if log.stopped() {

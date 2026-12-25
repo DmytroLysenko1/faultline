@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/nats-io/jwt/v2"
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 )
 
@@ -139,5 +141,66 @@ func TestNamedAuthAdmitsOnlyKnownNamesWithCredsAndEnforcesTheirRights(t *testing
 				t.Errorf("admission (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+func TestAdmitInspectorKnowsWhichClusterItCannotEnter(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    *server.Options
+		want    bool
+		wantErr error
+	}{
+		{
+			name: "no auth",
+			args: &server.Options{},
+		},
+		{
+			name: "trusted operators are left out",
+			args: &server.Options{
+				TrustedOperators: []*jwt.OperatorClaims{
+					{},
+				},
+			},
+			want: true,
+		},
+		{
+			name: "an nkey is refused",
+			args: &server.Options{
+				Nkeys: []*server.NkeyUser{
+					{},
+				},
+			},
+			wantErr: errNkeyLogin,
+		},
+		{
+			name: "a token is refused",
+			args: &server.Options{
+				Authorization: testPassword,
+			},
+			wantErr: errTokenLogin,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := admitInspector(t, tt.args)
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("admitInspector = %v, want %v", err, tt.wantErr)
+			}
+			if got.leftOut != tt.want {
+				t.Errorf("left out = %t, want %t", got.leftOut, tt.want)
+			}
+		})
+	}
+}
+
+func TestJetStreamEntersAClusterWithItsOwnUsers(t *testing.T) {
+	cluster := Start(t, clusterNodes, withItsOwnUsers)
+
+	js := JetStream(t, cluster.URLs()[0])
+
+	if _, err := js.AccountInfo(t.Context()); err != nil {
+		t.Errorf("AccountInfo: %v", err)
 	}
 }

@@ -3,6 +3,7 @@ package apiunit
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	faultlinev1 "github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
@@ -19,9 +21,24 @@ import (
 )
 
 type serverBounds struct {
-	Read  time.Duration
-	Write time.Duration
-	Stall time.Duration
+	ReadHeader time.Duration
+	Read       time.Duration
+	Write      time.Duration
+	Idle       time.Duration
+	Stall      time.Duration
+}
+
+func boundsOf(server *http.Server) serverBounds {
+	bounds := serverBounds{
+		ReadHeader: server.ReadHeaderTimeout,
+		Read:       server.ReadTimeout,
+		Write:      server.WriteTimeout,
+		Idle:       server.IdleTimeout,
+	}
+	if server.HTTP2 != nil {
+		bounds.Stall = server.HTTP2.WriteByteTimeout
+	}
+	return bounds
 }
 
 func TestTheAPIServerOfTheLayerIsBounded(t *testing.T) {
@@ -33,19 +50,8 @@ func TestTheAPIServerOfTheLayerIsBounded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newServer: %v", err)
 	}
-	got := serverBounds{
-		Read:  built.ReadTimeout,
-		Write: built.WriteTimeout,
-	}
-	if built.HTTP2 != nil {
-		got.Stall = built.HTTP2.WriteByteTimeout
-	}
-	want := serverBounds{
-		Read:  30 * time.Second,
-		Write: 60 * time.Second,
-		Stall: 30 * time.Second,
-	}
-	difftest.Assert(t, "bounds of the api server", want, got)
+	bounded := connectapi.NewServer(http.NotFoundHandler(), new(connectapi.DefaultOptions(config.Logger)))
+	difftest.Assert(t, "bounds of the api server", boundsOf(bounded), boundsOf(built))
 }
 
 type panickingGraph struct{}

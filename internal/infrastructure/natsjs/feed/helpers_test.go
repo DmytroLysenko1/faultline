@@ -41,8 +41,7 @@ const (
 	publishAttempts = 30
 	receiveLimit    = 64
 	receiveWait     = 10 * time.Second
-	identityWait    = 45 * time.Second
-	maxReceives     = 200
+	receiveBudget   = 45 * time.Second
 	feedMaxBytes    = 64 << 20
 	maxFootprint    = 6 << 20
 	pullMaxBytes    = 16 << 20
@@ -108,16 +107,25 @@ type live struct {
 func startLive(t testing.TB, nodes, replicas int) *live {
 	t.Helper()
 	cluster := natsjstest.Start(t, nodes)
-	conn := natsunittest.Dial(t, &natsjs.ConnOptions{
+	l := &live{
+		cluster:  cluster,
+		conn:     dial(t, cluster),
+		raw:      rawJetStream(t, cluster),
+		topology: topologyOf(replicas),
+	}
+	l.ensure(t)
+	return l
+}
+
+func dial(t testing.TB, cluster *natsjstest.Cluster) *natsjs.Conn {
+	t.Helper()
+	return natsunittest.Dial(t, &natsjs.ConnOptions{
 		URLs:           cluster.URLs(),
 		CredsFile:      natsjstest.WriteCreds(t),
 		Name:           "feed-test",
 		ConnectTimeout: connectTimeout,
 		Clock:          clock.System{},
 	})
-	l := &live{cluster: cluster, conn: conn, raw: rawJetStream(t, cluster), topology: topologyOf(replicas)}
-	l.ensure(t)
-	return l
 }
 
 func rawJetStream(t testing.TB, cluster *natsjstest.Cluster) jetstream.JetStream {
@@ -254,36 +262,50 @@ func shut(t testing.TB, opened *feed.Feed) {
 
 func receive(t *testing.T, opened *feed.Feed, count int) []processing.Delivery {
 	t.Helper()
-	var got []processing.Delivery
-	if count == 0 {
-		return got
+	got, err := receiveUntil(t, opened, func(got []processing.Delivery) bool {
+		return len(got) >= count
+	})
+	if err != nil {
+		t.Fatalf("Receive of %d records stopped at positions %v: %v", count, sequencesOf(got), err)
 	}
-	for range maxReceives {
-		deliveries, err := opened.Receive(t.Context(), receiveLimit, receiveWait)
-		if err != nil {
-			t.Fatalf("Receive after %d of %d: %v", len(got), count, err)
-		}
-		got = append(got, released(deliveries)...)
-		if len(got) >= count {
-			return got
-		}
+	return got
+}
+
+func receiveThrough(t *testing.T, opened *feed.Feed, sequence uint64) []processing.Delivery {
+	t.Helper()
+	got, err := receiveUntil(t, opened, func(got []processing.Delivery) bool {
+		return len(got) > 0 && got[len(got)-1].Position().Sequence >= sequence
+	})
+	if err != nil {
+		t.Fatalf("Receive through position %d stopped at positions %v: %v", sequence, sequencesOf(got), err)
 	}
-	t.Fatalf("%d of %d deliveries after %d receives", len(got), count, maxReceives)
-	return nil
+	return got
 }
 
 func receiveUntilStopped(t *testing.T, opened *feed.Feed) ([]processing.Delivery, error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), identityWait)
+	return receiveUntil(t, opened, func([]processing.Delivery) bool {
+		return false
+	})
+}
+
+func receiveUntil(
+	t *testing.T,
+	opened *feed.Feed,
+	enough func(got []processing.Delivery) bool,
+) ([]processing.Delivery, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), receiveBudget)
 	defer cancel()
 	var got []processing.Delivery
-	for {
+	for !enough(got) {
 		deliveries, err := opened.Receive(ctx, receiveLimit, receiveWait)
 		if err != nil {
 			return got, err
 		}
 		got = append(got, released(deliveries)...)
 	}
+	return got, nil
 }
 
 func released(deliveries []processing.Delivery) []processing.Delivery {
@@ -395,13 +417,7 @@ func settled(t testing.TB, what string, condition func() bool) {
 
 func (l *live) redial(t testing.TB) *natsjs.Conn {
 	t.Helper()
-	conn := natsunittest.Dial(t, &natsjs.ConnOptions{
-		URLs:           l.cluster.URLs(),
-		CredsFile:      natsjstest.WriteCreds(t),
-		Name:           "feed-test",
-		ConnectTimeout: connectTimeout,
-		Clock:          clock.System{},
-	})
+	conn := dial(t, l.cluster)
 	l.raw = rawJetStream(t, l.cluster)
 	return conn
 }

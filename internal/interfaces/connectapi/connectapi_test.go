@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -136,6 +137,7 @@ func defaultOptions() *connectapi.Options {
 
 type transport struct {
 	Name     string
+	Major    int
 	Speak    func(*http.Protocols)
 	Protocol connect.ClientOption
 }
@@ -148,10 +150,34 @@ func speakHTTP2(protocols *http.Protocols) {
 	protocols.SetUnencryptedHTTP2(true)
 }
 
-func httpVersions() map[string]func(*http.Protocols) {
-	return map[string]func(*http.Protocols){
-		"http2": speakHTTP2,
-		"http1": speakHTTP1,
+func httpVersions() map[int]func(*http.Protocols) {
+	return map[int]func(*http.Protocols){
+		2: speakHTTP2,
+		1: speakHTTP1,
+	}
+}
+
+type spokenVersions chan int
+
+func newSpokenVersions() spokenVersions {
+	return make(spokenVersions, pipeRequests)
+}
+
+func (s spokenVersions) heardBy(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		s <- request.ProtoMajor
+		next.ServeHTTP(response, request)
+	})
+}
+
+func (s spokenVersions) check(t *testing.T, want int) {
+	t.Helper()
+	got := make([]int, 0, len(s))
+	for range len(s) {
+		got = append(got, <-s)
+	}
+	if diff := cmp.Diff([]int{want}, slices.Compact(got)); diff != "" {
+		t.Errorf("HTTP versions of the requests (-want +got):\n%s", diff)
 	}
 }
 
@@ -159,16 +185,19 @@ func transports() []transport {
 	return []transport{
 		{
 			Name:     "grpc over http2",
+			Major:    2,
 			Speak:    speakHTTP2,
 			Protocol: connect.WithGRPC(),
 		},
 		{
 			Name:     "connect json over http2",
+			Major:    2,
 			Speak:    speakHTTP2,
 			Protocol: connect.WithProtoJSON(),
 		},
 		{
 			Name:     "connect json over http1.1",
+			Major:    1,
 			Speak:    speakHTTP1,
 			Protocol: connect.WithProtoJSON(),
 		},
@@ -315,7 +344,8 @@ func TestFifthConcurrentRequestIsRejectedWithRetryInfo(t *testing.T) {
 			release := sync.OnceFunc(func() {
 				close(graphs.Release)
 			})
-			server := startServer(t, newMux(t, graphs, defaultOptions()), tt.Speak)
+			spoken := newSpokenVersions()
+			server := startServer(t, spoken.heardBy(newMux(t, graphs, defaultOptions())), tt.Speak)
 			graphClient := client(server, tt.Protocol)
 			t.Cleanup(release)
 			results := occupyAllSlots(t, graphs, graphClient)
@@ -329,6 +359,7 @@ func TestFifthConcurrentRequestIsRejectedWithRetryInfo(t *testing.T) {
 					t.Errorf("one of the first %d requests failed: %v", connectapi.MaxConcurrentGetGraph, err)
 				}
 			}
+			spoken.check(t, tt.Major)
 		})
 	}
 }
@@ -402,6 +433,7 @@ func TestSlowRequestEndsWithDeadlineExceeded(t *testing.T) {
 					t.Errorf("code of %v (-want +got):\n%s", err, diff)
 				}
 				server.Served.checkAfter(t, 1, changedTimeout)
+				server.Spoken.check(t, tt.Major)
 			})
 		})
 	}
@@ -496,12 +528,13 @@ func TestReflectionRequestLargerThanReadLimitIsRejected(t *testing.T) {
 }
 
 func TestSlowClientReleasesTheSlotAfterTheWriteTimeout(t *testing.T) {
-	for name, speak := range httpVersions() {
-		t.Run(name, func(t *testing.T) {
+	for major, speak := range httpVersions() {
+		t.Run(fmt.Sprintf("http%d", major), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				server := serveLargeGraphs(t, 1)
 				server.stall(t, server.transport(t, speak))
 				server.Served.checkAfter(t, 1, connectapi.RequestTimeout+connectapi.SendTimeout)
+				server.Spoken.check(t, major)
 				server.checkFreeSlot(t)
 			})
 		})
@@ -545,8 +578,8 @@ func TestAReaderGetsTheWholeGraphWithinTheWriteTimeout(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
-		for version, speak := range httpVersions() {
-			t.Run(tt.name+" "+version, func(t *testing.T) {
+		for major, speak := range httpVersions() {
+			t.Run(fmt.Sprintf("%s http%d", tt.name, major), func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					server := serveLargeGraphs(t, 1)
 					reply := server.stall(t, server.transport(t, speak))
@@ -566,6 +599,7 @@ func TestAReaderGetsTheWholeGraphWithinTheWriteTimeout(t *testing.T) {
 					if diff := cmp.Diff(tt.want, got); diff != "" {
 						t.Errorf("%d bytes, then %v (-want +got):\n%s", body.Len(), err, diff)
 					}
+					server.Spoken.check(t, major)
 				})
 			})
 		}
@@ -599,6 +633,7 @@ func TestStreamsBehindAClosedConnectionWindowReleaseTheirSlots(t *testing.T) {
 type pipeServer struct {
 	Listener *porttest.PipeListener
 	Served   timedEvents
+	Spoken   spokenVersions
 }
 
 type timedEvents struct {
@@ -646,7 +681,8 @@ func servePipes(t *testing.T, graphs reader, options *connectapi.Options) pipeSe
 	mux := newMux(t, graphs, options)
 	mux.Handle(connectapi.HealthPath, connectapi.Health(readyFlag(true)))
 	mux.Handle(connectapi.ReadyPath, connectapi.Health(readyFlag(false)))
-	server := connectapi.NewServer(signalServed(mux, served), options)
+	spoken := newSpokenVersions()
+	server := connectapi.NewServer(signalServed(spoken.heardBy(mux), served), options)
 	listener := porttest.NewPipeListener()
 	ended := make(chan error, 1)
 	go func() {
@@ -669,6 +705,7 @@ func servePipes(t *testing.T, graphs reader, options *connectapi.Options) pipeSe
 			Times:   served,
 			Started: time.Now(),
 		},
+		Spoken: spoken,
 	}
 }
 
@@ -742,6 +779,7 @@ func TestSlowRequestBodyReleasesTheSlot(t *testing.T) {
 			}
 		})
 		server.Served.checkAfter(t, 1, connectapi.ReadTimeout)
+		server.Spoken.check(t, 1)
 		server.checkFreeSlot(t)
 	})
 }
@@ -841,7 +879,7 @@ func TestReflectionStreamsReleaseTheirSlotsAfterTheReadTimeout(t *testing.T) {
 				}
 				answers := make([]int, len(streams))
 				waittest.EventuallyEvery(t, "the last question", slowClientPatience, askEvery, func() bool {
-					return !askEach(streams, answers) || !tt.args
+					return !askEach(t, streams, answers) || !tt.args
 				})
 				if diff := cmp.Diff(slices.Repeat([]int{tt.want}, len(streams)), answers); diff != "" {
 					t.Errorf("answers per stream, one question every %v (-want +got):\n%s", askEvery, diff)
@@ -857,13 +895,16 @@ func TestReflectionStreamsReleaseTheirSlotsAfterTheReadTimeout(t *testing.T) {
 	}
 }
 
-func askEach(streams []*grpcreflect.ClientStream, answers []int) bool {
+func askEach(t *testing.T, streams []*grpcreflect.ClientStream, answers []int) bool {
+	t.Helper()
 	answered := false
 	for index, stream := range streams {
-		if _, err := stream.ListServices(); err == nil {
-			answers[index]++
-			answered = true
+		if _, err := stream.ListServices(); err != nil {
+			t.Logf("reflection stream %d after %d answers: %v", index, answers[index], err)
+			continue
 		}
+		answers[index]++
+		answered = true
 	}
 	return answered
 }
