@@ -29,7 +29,7 @@ import (
 const (
 	stallHoldLimit    = 200 * time.Millisecond
 	nearHoldLimit     = 600 * time.Millisecond
-	nearBodyDelay     = 300 * time.Millisecond
+	nearBodyDelay     = 599 * time.Millisecond
 	nearAcceptorWork  = 500 * time.Millisecond
 	statusWait        = 5 * time.Second
 	stalledBodyBytes  = 10

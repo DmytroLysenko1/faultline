@@ -53,7 +53,7 @@ internal/interfaces/otlp/connlimit/common_test.go 1 — baseline 20c1bb2, owner 
 internal/interfaces/otlp/otlptest/holding.go 1 — WaitArrivals moved from server_test.go (baseline 20c1bb2), owner pending
 internal/interfaces/otlp/refusedflood_test.go 1 — baseline 20c1bb2, owner pending
 internal/interfaces/otlp/roundtrip_test.go 1 — baseline 20c1bb2, owner pending
-internal/interfaces/otlp/stall_test.go 2 — baseline 20c1bb2, owner pending
+internal/interfaces/otlp/stall_test.go 1 — baseline 20c1bb2, owner pending
 internal/interfaces/otlp/window_test.go 1 — baseline 20c1bb2, owner pending
 internal/interfaces/tokenscli/output_internal_test.go 1 — baseline 20c1bb2, owner pending
 pkg/ctxtime/ctxtime_test.go 1 — baseline 20c1bb2, owner pending
