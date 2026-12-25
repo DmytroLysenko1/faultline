@@ -20,7 +20,10 @@ const (
 	streamSubjectInProcess  jetstream.ErrorCode = 10164
 )
 
-const pingEveryServer = "$SYS.REQ.ACCOUNT.PING.CONNZ"
+const (
+	pingEveryServer     = "$SYS.REQ.ACCOUNT.PING.STATZ"
+	answerWithoutClient = `{"include_unused":true}`
+)
 
 const (
 	SettleWithin = 30 * time.Second
@@ -135,7 +138,7 @@ func answeredBy(ctx context.Context, nc *nats.Conn, servers int) error {
 	if err != nil {
 		return fmt.Errorf("subscribe to the answers: %w", err)
 	}
-	if err := nc.PublishRequest(pingEveryServer, inbox, nil); err != nil {
+	if err := nc.PublishRequest(pingEveryServer, inbox, []byte(answerWithoutClient)); err != nil {
 		return errors.Join(err, answers.Unsubscribe())
 	}
 	return errors.Join(collectAnswers(ctx, answers, servers), answers.Unsubscribe())
