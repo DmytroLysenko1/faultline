@@ -19,6 +19,7 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/tlstest"
 )
@@ -150,6 +151,7 @@ func TestAStrippedDialIsARefusalOnlyAfterTheServerIsReached(t *testing.T) {
 	options := &ConnOptions{
 		Name:           "stripped-dial-test",
 		ConnectTimeout: dialWithin,
+		Clock:          wallclock.System{},
 		TLSCAFile:      authority.CAFile,
 		TLSCertFile:    role.CertFile,
 		TLSKeyFile:     role.KeyFile,
@@ -567,6 +569,7 @@ func TestALostVerdictIsReadByACertlessProbe(t *testing.T) {
 	options := &ConnOptions{
 		Name:           "lost-verdict-test",
 		ConnectTimeout: dialWithin,
+		Clock:          wallclock.System{},
 		TLSCAFile:      authority.CAFile,
 	}
 	type args struct {
