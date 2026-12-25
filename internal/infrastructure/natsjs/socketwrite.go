@@ -3,6 +3,7 @@ package natsjs
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"sync/atomic"
 	"time"
@@ -59,7 +60,7 @@ func (c *cutConn) Write(data []byte) (int, error) {
 }
 
 func (c *cutConn) Read(data []byte) (int, error) {
-	read, err := c.Conn.Read(data)
+	read, err := io.Reader(c.Conn).Read(data)
 	cut := c.cut.Load()
 	if err == nil || cut == nil {
 		return read, err
