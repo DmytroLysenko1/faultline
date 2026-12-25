@@ -2120,15 +2120,6 @@ func publishingBriefly(context.Context, ingest.AcceptCommand) (ingest.AcceptResu
 	return ingest.AcceptResult{}, nil
 }
 
-func (p httpPort) dialInWholeRecords(t *testing.T, secure bool) *rawClient {
-	t.Helper()
-	conn := p.inner.connect(t)
-	if !secure {
-		return newRawClient(t, conn)
-	}
-	return newRawClient(t, dialRecords(t, conn, p.trusting))
-}
-
 func TestARequestReadAheadKeepsTheHeaderBudget(t *testing.T) {
 	for _, test := range pipelinedCases() {
 		t.Run(test.name, func(t *testing.T) {

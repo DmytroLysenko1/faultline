@@ -278,6 +278,15 @@ func serveHTTPPort(t *testing.T, setup portSetup, secure bool) httpPort {
 	}
 }
 
+func (p httpPort) dialInWholeRecords(t *testing.T, secure bool) *rawClient {
+	t.Helper()
+	conn := p.inner.connect(t)
+	if !secure {
+		return newRawClient(t, conn)
+	}
+	return newRawClient(t, dialRecords(t, conn, p.trusting))
+}
+
 type httpDialer struct {
 	inner    *pipeListener
 	trusting *tls.Config
