@@ -47,7 +47,7 @@
 | Операции владельца | `cardinality.Registry` | — | Различные допущенные операции владельца; их ≤ `max_operations_per_service` | серии операций |
 | Владелец сверх лимита | `OwnersOverLimit` (везде одно имя) | — | Владелец, которому отказано в новой операции, пока число его операций не упадёт ниже лимита | — |
 | Переполнение | движок переполнения в `traffic`, имя `operation.OverflowName` | — | Серия `(субъект, __overflow__)` для событий операций сверх лимитов FR-STR-007 | вытеснение |
-| Ключ серии | `traffic.SeriesKey` | — | Семантический id серии для FR-STR-004: вид серии, стороны, протокол и имя операции | хэндл |
+| Ключ серии | `traffic.Row` | — | Семантический id серии для FR-STR-004: вид серии, стороны, протокол и имя операции | хэндл |
 | Бюджет скетчей | `sketch.Arena` | — | Общий предел записей бинов всех скетчей; при исчерпании скетч сливает нижние записи | кредит журнала |
 
 ---
@@ -68,7 +68,7 @@ topology.Builder                                   — доменный фаса
    └ traffic.Traffic   Begin(batch) → RecordCall… / RecordServed… → End() ; Fire() ; Changed() ; View()
         ├ stream.Watermark                         (FR-STR-002: кандидат пакета, функция журнала)
         ├ stream.Windows[subjectKey, red.Cell]     рёбра и узлы: EARLY + финальные, скетч латентности → RED графа
-        ├ stream.Windows[operationKey, red.Counts] операции: только финальные, без скетча → FinalSink
+        ├ stream.Windows[operationKey, red.Counts] операции: только финальные, без скетча → приёмник окон (`WithWindowSink`)
         ├ stream.Windows[subjectKey, red.Counts]   переполнение операций (резерв по построению)
         ├ cardinality.Registry                     (FR-STR-007: ≤ 500 операций владельца, refcount от движка)
         └ sketch.Arena                             (разреженные скетчи субъектов, buddy-аллокатор, бюджет)
@@ -97,8 +97,8 @@ topology.Builder.Snapshot() = graph.View + traffic.View (по хэндлу) + с
 | `internal/domain/topology/matcher` | `Match(span) (call.Call, Outcome)`, `Outcome.Served` | + `operation` |
 | `internal/domain/topology/graph` | `Apply(*Change) Applied`, хэндлы, `Node.Served` | + `handle` |
 | `internal/domain/topology/red` | `Cell`, `Counts`, `WindowStats` (VO), `PaneKind`, `Summarize` | `pkg/sketch`, `pkg/stream` |
-| `internal/domain/topology/traffic` | `Traffic`, `Limits`, `View`, `SubjectRED`, `SeriesKey`, `Final`, `FinalSink`, `Stats` | `pkg/*`, `red`, `cardinality`, `handle`, `call`, `telemetry/*` |
-| `internal/domain/topology` | `Builder` (+ `Fire`, `WithFinalSink`, ревизия снимка), `Snapshot`, `NodeView`, `EdgeView`, `Limits` | + `traffic`, `red` |
+| `internal/domain/topology/traffic` | `Traffic`, `Limits`, `View`, `SubjectRED`, `Row`, `Pause`, `Continuity`, `Lateness`, `Stats` | `pkg/*`, `red`, `cardinality`, `handle`, `call`, `telemetry/*` |
+| `internal/domain/topology` | `Builder` (+ `Fire`, `WithWindowSink`, `WithIncompleteSink`, ревизия снимка), `Snapshot`, `NodeView`, `EdgeView`, `Limits` | + `traffic`, `red` |
 | `internal/application/ingest` | `AcceptBatch` получает `*operation.Rules` и сам строит `Normalizer`; порт `clock` **удалён** (время ставит журнал) | `telemetry` |
 | `internal/application/processing` | `Pipeline` (+ каденс), порты `spanFeed`, `graphPublisher`, `clock`; `Cadence` | `topology` |
 | `internal/infrastructure/journaltest` (в шаге 2 — `memjournal`) | `Append` ставит `ReceivedAt`; `Receive(ctx, limit, maxWait)` с пульсом | как в шаге 1 |
@@ -234,9 +234,10 @@ Watermark — **функция журнала**: всё, что его двиг�
 
 **Покрытие окна** (`observed`, знаменатель `rate`):
 - у `EARLY` — `clamp(maxReceivedAt − start, early_fire_period, size)`: сразу после начала окна 5 запросов не превращаются в 5 000/s, деления на ноль нет;
-- у финального — `end − max(start, coverageStart)`, где `coverageStart = watermark первого пакета − allowed_lateness`: раньше этого момента события не принимались. Величина — **функция журнала**, а не времени старта процесса (ред. 2 брал `startedAt` и этим пускал время обработки в финальный результат — ревью osmani). Тест: повторный прогон журнала в новом процессе даёт те же `WindowStats`.
+- у финального — `end − max(start, coverageStart)`, где `coverageStart = watermark первого пакета − allowed_lateness`: раньше этого момента события не принимались;
+- у окна, которое началось раньше первой прочитанной записи журнала (`Continuity.Since`), — 0 у обеих панелей: часть его событий могла быть до начала чтения, частоты нет (`Rate()` даёт 0). Обе величины — **функция журнала**, а не времени старта процесса: граница чтения едет с чекпоинтом в заголовке `Checkpoint-Windows`. Тест: повторный прогон журнала в новом процессе даёт те же `WindowStats`.
 
-**Детерминированный id финального результата (FR-STR-004):** `(SeriesKey, начало окна, ревизия)`. `SeriesKey` — семантический: **вид серии** (`Subject` / `Operation` / `Overflow`), вид субъекта, `ServiceRef` сторон, **протокол** и имя операции. Вид серии — явное поле, а не «пустое имя»: иначе серия субъекта и серия неизвестной операции (`""`) получили бы один id, и `ReplacingMergeTree` в шаге 4 схлопнул бы их (прогон pstack). Хэндлы и номера операций — локальные для процесса, в id не входят. Отнесение к `__overflow__` зависит от истории экземпляра; шаг 4 пишет переполнение отдельной серией.
+**Детерминированный id финального результата (FR-STR-004):** `(серия, начало окна, ревизия)`. Серия (`traffic.Row`) — семантическая: **вид серии** (`Subject` / `Operation` / `Overflow`), вид субъекта, `ServiceRef` сторон, **протокол** и имя операции. Вид серии — явное поле, а не «пустое имя»: иначе серия субъекта и серия неизвестной операции (`""`) получили бы один id, и `ReplacingMergeTree` в шаге 4 схлопнул бы их (прогон pstack). Хэндлы и номера операций — локальные для процесса, в id не входят. Отнесение к `__overflow__` зависит от истории экземпляра; шаг 4 пишет переполнение отдельной серией.
 
 **Почему на остановке окна не финализируются.** Финал при неполных данных — ложь, которую шаг 4 не исправит. Последний снимок перед выходом содержит ранние панели; состояние сохранит чекпоинт шага 5.
 
@@ -381,7 +382,7 @@ id, known := registry.Lookup(owner, op)
 ```go
 type subjectKey struct {      // движки субъектов и переполнения; 8 B
 	Subject int32             // handle.Node или handle.Edge
-	Kind    SubjectKind       // SubjectNode | SubjectEdge (экспортирован: нужен для литералов SeriesKey в тестах и шаге 4)
+	Kind    SubjectKind       // SubjectNode | SubjectEdge (экспортирован: нужен для литералов серий в тестах и приёмнику окон)
 }
 type operationKey struct {    // 12 B
 	Subject   int32
@@ -409,7 +410,7 @@ func (b *Builder) Snapshot() *Snapshot
 - `Fire` без параметра: покрытие ранних окон — от `maxReceivedAt` (журнал). Домен часов не вызывает.
 - **Матчер остаётся на времени записи, а не на watermark** (уточнение плана шага 1; с среза 3b-6 это `StampedAt` и `WrittenAt`, раньше `ReceivedAt`): watermark отстаёт на 30 s, истечение по нему держало бы половинки втрое дольше; `Match(span)` возвращает вызов и исход. Половинка хранит `Interval` и `Operation` спана (уже нормализованную при приёме).
 - **Снимок:** `Snapshot.Nodes []NodeView{graph.Node; Live, Final red.WindowStats}`, `Snapshot.Edges []EdgeView{…}`; сборка — проход по отсортированному view графа с поиском сводок по хэндлу (`traffic.View`, индекс = хэндл), O(узлов + рёбер) на публикацию.
-- **`FinalSink`** — доменный наблюдатель финальных панелей (GoF Observer) всех трёх движков: `Final(f traffic.Final)`, синхронно, без ошибок. `Final` — **значение** (ред. 4: интерфейс с единственной реализацией был гипотетическим швом, а «действителен только во время вызова» держалось на соглашении): `Series`, `Pane`, `Counts` — жадно, копией; `Stats()` — лениво считает сводку со скетчем только для серий субъектов, у операций — из `Counts`. Сохранённый `Final` безопасен для `Series`/`Pane`/`Counts`; `Stats()` после возврата из `Final` — паника **всегда** (сравнение поколения ячейки, одно `uint32`; будущий буфер шага 4 — ровно такой вызывающий, молча вернуть данные чужой ячейки нельзя). Продовый счётчик шага 2 не платит за 60 000 перцентилей при закрытии окна. Тесты I7/I8 на уровне `Builder` и replay-golden подключают сборщик (`topology.WithFinalSink`); в шаге 4 сюда подключится запись в хранилище через порт `application` у потребителя.
+- **Приёмник окон** (срез 3b-7; прежний `FinalSink` удалён) — доменный наблюдатель закрытых окон: `Open(from, to, nodesFull, silent)`, `Row(*Row)` на каждую серию всех трёх движков, `Close()`; синхронно, без ошибок, окна по порядку, каждое один раз. Подряд идущие пустые окна — один `Open`/`Close` на весь участок. `Row` действительна только во время вызова; скетч дописывается в байты вызывающего (`AppendLatency`). Окно закрывается, когда истекло во всех движках (`stream.Windows.Expired` / `Retire`); окна раньше границы целости не открываются, их считает `Traffic.Uncovered`. Подключается `topology.WithWindowSink`; спаны позже срока опоздания идут в `topology.WithIncompleteSink`.
 - `NewBuilder` передаёт свой `startedAt` в граф (первый `generated_at`, шаг 1); `traffic` время старта не получает (покрытие — от журнала).
 
 ---
@@ -451,7 +452,8 @@ func (b *Builder) Snapshot() *Snapshot
 | `clock` (processing) | `Now() time.Time` | **Новый.** Только каденс `Fire`; в финальные результаты не попадает |
 | `graphPublisher`, `graphReader` | как в шаге 1 | Без изменений |
 | `Delivery` | `Batch()`, `Bytes()`, `Release()` | `Bytes()` — новое: `Footprint`, посчитанный журналом при `Append` (у пульса 0); `Release` пульса — no-op; `Release` — после успешного `Publish` |
-| `FinalSink` (topology, доменный наблюдатель) | `Final(traffic.Final)` | Не порт I/O: синхронно в горутине `Builder`, без ctx и ошибок; порт `application` с ctx появится в шаге 4 у потребителя |
+| `windowSink` (topology, доменный наблюдатель) | `Open` / `Row` / `Close` | Не порт I/O: синхронно в горутине `Builder`, без ctx и ошибок |
+| `incompleteSink` (topology, доменный наблюдатель) | `Incomplete(service, Lateness)` | То же; спан, который пришёл после закрытия своего окна |
 
 ### Внешний контракт — изменения `graph.proto`
 
@@ -496,7 +498,7 @@ message WindowStats {
   google.protobuf.Duration p50 = 7;
   google.protobuf.Duration p95 = 8;
   google.protobuf.Duration p99 = 9;
-  google.protobuf.Duration observed = 10;     // > 0; rate = requests / observed
+  google.protobuf.Duration observed = 10;     // >= 0; rate = requests / observed, 0 — частоты нет
 }
 
 enum PaneKind {
@@ -567,15 +569,15 @@ enum PaneKind {
 | I9 | событие «сейчас + 4 min» → переназначено, watermark по `ReceivedAt`; первый пакет только из событий 1970 года → watermark по ним, следующий свежий пакет закрывает и отправляет на пенсию окна 1970 года без столкновений |
 | Раскладка | по проверкам 1–4: граница `= lateness` / `+1ns`; ровно на `end`; до 1970; за горизонтом; поздняя серия → `LATE` ревизии 1; несколько опоздавших за пакет → одна `LATE` |
 | Приёмки FR-STR-001/002 | дословно (FR-STR-001 — синтетический поток) |
-| `live` / `final` | `LATE` старого окна не меняет `final`; `EARLY` старого не перезаписывает `live`; окно впереди `maxReceivedAt` не становится `live`; `ON_TIME` сбрасывает `live`; `final` остаётся после закрытия серии; `observed > 0`; `coverageStart` от журнала |
-| `SeriesKey` | серия субъекта и серия операции `""` различаются; одно имя под `GRPC` и `RPC` различается |
+| `live` / `final` | `LATE` старого окна не меняет `final`; `EARLY` старого не перезаписывает `live`; окно впереди `maxReceivedAt` не становится `live`; `ON_TIME` сбрасывает `live`; `final` остаётся после закрытия серии; `observed` не меньше 0; начало чтения — от журнала |
+| серии | серия субъекта и серия операции `""` различаются; одно имя под `GRPC` и `RPC` различается |
 | Нормализация FR-STR-006 | таблица правил сегмента и границ (hex 15/16; base64 19/20 с цифрой; нерегулярный регистр; camelCase, PascalCase, kebab-case остаются; `@`); методы и `_OTHER`; RPC в двух формах → одно имя; приоритет route > path > url; правила сервиса с возвратом; 32 сегмента; 256 B по UTF-8; невалидный UTF-8. Приёмка: 10 000 запросов `/users/<id>/orders/<uuid>` → одна операция |
 | `FuzzNormalize`, `FuzzRouteRules` | нет паники; UTF-8 без управляющих; ≤ 256 B; `N(N(x)) = N(x)`; ≠ `__overflow__`; отказ правил — `ErrInvalidRules` |
 | Нормализатор параллельно | 10 горутин нормализуют одно и то же под `-race` — одинаковый результат |
 | FR-STR-007 | приёмка по субъекту; 10⁵ опоздавших событий с уникальными операциями → `Operations = 0`; тихий сервис рядом с шумным; полный движок операций → переполнение; освобождение → забывание → допуск; фронты состояния |
 | `Served` | таблица «роль × исход → обслуженный» |
 | I10, I11, I12 | через `Builder`: случайные пакеты пар → формулы I10, I11 после сброса; I12 |
-| Оракул RED | генератор пар шага 1 + латентности и время → финальные панели (`FinalSink`) = пересчёт по истинным вызовам |
+| Оракул RED | генератор пар шага 1 + латентности и время → строки закрытых окон (`WithWindowSink`) = пересчёт по истинным вызовам |
 | Replay дампа | `test/replay`: дамп → `AcceptBatch` (нормализация) → `Builder` → пульсы далеко вперёд → финальные панели субъектов и операций = golden; B1, B2, B4 по дампу |
 | I2 расширенный | `TestSnapshotAtomicity` + сводки: на каждом снимке инварианты VO; одна ревизия — одни данные графа и RED (watermark и статистики исключены). `make test-stress`: `-race -count=200` |
 | Каденс Pipeline | фейковые feed и часы: `maxWait`; пульс → `Matcher.Begin` и `Traffic.Begin`/`End`; `Fire` не чаще периода; публикация по 4 причинам и ни по какой другой; `held` по байтам; `Release` после успешного `Publish` (и при `ErrFeedClosed`); ошибка `Publish` → не освобождены |
@@ -908,7 +910,7 @@ publish: Publish(Snapshot()) — ошибка → return (held не освобо
 | 3 | telemetry: `eventtime`, `operation` (`Normalizer`, `Rules`, дерево), `response.Attributes` struct, нормализация в `AcceptBatch`, проверка операции в `span.New`, `batch.Heartbeat`; `spanmap`. Удаление `clock` из `AcceptBatch`, forbidigo на `batch.NewOwning`/`batch.Heartbeat` вне журнала и инкапсуляция `Batch.Spans` (пульс без спанов по построению) — в срезе 4 вместе с журналом, ставящим `ReceivedAt`; загрузка файла правил из env — в срезе 8 (до него `NewNormalizer(nil)`) | таблицы интервала и нормализации, FR-STR-006, fuzz, параллельный нормализатор, бенчмарки до/после, `span.Span` ≤ 128 B, ratio OTLP, B1, B2 |
 | 4 ✔ 10.11 | `memjournal`: `Append(spans)` с `ReceivedAt` под мьютексом, `Receive(maxWait)` с пульсом | synctest, монотонность под `-race`, goleak |
 | 5 ✔ 10.11 | `cardinality.Registry` (+ `handle` из среза 6) | FR-STR-007, утечка 0, глобальный лимит, фронты |
-| 6 | `handle`, `role.Entry`, `matcher` (`Outcome`), `call`, `graph.Applied`, `red`, `traffic`, `Builder` (`Fire`, ревизия, `FinalSink`), `Snapshot`; 6d — `Builder` + `Snapshot`, 6e — replay с финалами | I10–I12, `Served`, `SeriesKey`, оракул RED (6d), I8 на `Builder` (6d), replay = golden и B4 (6e), `live`/`final` |
+| 6 | `handle`, `role.Entry`, `matcher` (`Outcome`), `call`, `graph.Applied`, `red`, `traffic`, `Builder` (`Fire`, ревизия, приёмник окон), `Snapshot`; 6d — `Builder` + `Snapshot`, 6e — replay с финалами | I10–I12, `Served`, `SeriesKey`, оракул RED (6d), I8 на `Builder` (6d), replay = golden и B4 (6e), `live`/`final` |
 | ✔ | **Контрольная точка 1:** дамп OTel Demo → финальные панели = golden | |
 | 7 | `processing`: `Cadence`, `clock`, пульсы | каденс, I2 со сводками под `test-stress`, дренаж ≤ 2,5 s |
 | 8 | 8a — `graph.proto` + маппинг, допуск по весу ответа, `SendMaxBytes` 192 MiB, `API_RESPONSE_BUDGET`, арена 8 Mi; 8b — частичное освобождение резерва и сжатие в обёртке; 8c — env окон и лимитов, файл правил; 8d — пробы памяти и производительности, пул половинок матчера; 8e — `pipeline.stats` и self-alert | `buf breaking`, gRPC = JSON, размеры, golden вкладов, фронты |
@@ -1196,7 +1198,7 @@ func SummarizeCounts(pane stream.Pane, counts *Counts, observed time.Duration) W
 // публичные поля; методы Rate, ErrorRatio, HasLatency, IsZero, Equal
 // срез 6b: WindowStats хранит начало окна как Unix-наносекунды (stream ограничивает время диапазоном int64) — 72 B, без указателей,
 // value receivers, Equal = «==» (cmp вызывает его и в составе SubjectRED); Summarize ≈ 39 ns, 0 аллокаций
-// SummarizeCounts: Failed > Requests, observed вне (0, размер окна] и неизвестный stream.PaneKind — паника wiring с префиксом "red: ";
+// SummarizeCounts: Failed > Requests, observed вне [0, размер окна] и неизвестный stream.PaneKind — паника wiring с префиксом "red: ";
 // Summarize дополнительно: образцов латентности больше, чем запросов
 // depguard: red и cardinality не импортируют matcher, graph, traffic (проверено пробным импортом)
 
@@ -1213,8 +1215,8 @@ type Limits struct {
 func (l *Limits) Validate() error              // Limits 80 B — по указателю (gocritic hugeParam)
 func (l *Limits) WorstCaseHeapBytes() int64    // три движка + арена + реестр + книга сервисов + сводки; проба кучи
 func (l *Limits) ViewHeapBytes() int64         // одна копия View
-func New(limits *Limits, sink FinalSink) (*Traffic, error) // nil sink — финалы никуда не идут
-func (t *Traffic) Begin(received batch.Batch)  // Advance watermark, якорь, Begin трёх движков; пульс — +Heartbeats
+func New(limits *Limits, windows windowSink, incomplete incompleteSink) (*Traffic, error) // nil — никуда не идут
+func (t *Traffic) Begin(received *batch.Batch, nodesFull bool) // Advance watermark, якорь, Begin трёх движков, выдача истёкших окон; пульс — +Heartbeats
 func (t *Traffic) RecordCall(edge handle.Edge, callee handle.Node, observed *call.Call) // None — пропуск (graph_overflow)
 func (t *Traffic) RecordServed(node handle.Node, observed *span.Span)
 func (t *Traffic) End()
@@ -1222,6 +1224,10 @@ func (t *Traffic) Fire()          // EARLY только у движка субъ
 func (t *Traffic) Changed() bool  // с прошлого View изменилась хотя бы одна сводка live или final; сбрасывается только View()
 func (t *Traffic) View() View     // срезы — сами сводки traffic, без копии (срез 6d: копия — 8 MiB на снимок вне бюджета);
                                   // действительны до следующего Begin/Fire, Builder.Snapshot сразу копирует их в NodeView/EdgeView
+func (l *Limits) CompleteFrom(receivedAt time.Time) time.Time // начало первого целого окна, если чтение началось в receivedAt
+func (t *Traffic) RestartAt(receivedAt time.Time) time.Time   // начало чтения или разрыв журнала: граница заново, пауз нет
+func (t *Traffic) HeardAt(receivedAt time.Time)               // запись с данными; промежуток от 15 s — пауза, хранится до 8
+func (t *Traffic) Continue(from Continuity)                   // граница и паузы из чекпоинта
 type View struct {
 	Nodes, Edges []SubjectRED     // индекс = хэндл
 	WindowSize   time.Duration
@@ -1230,23 +1236,26 @@ type View struct {
 type SubjectRED struct{ Live, Final red.WindowStats }
 type SeriesKind uint8  // SeriesSubject, SeriesOperation, SeriesOverflow
 type SubjectKind uint8 // SubjectNode, SubjectEdge
-type SeriesKey struct {
-	Kind           SeriesKind
-	Subject        SubjectKind
-	Caller, Callee resource.ServiceRef // у узла Caller пуст
-	Protocol       operation.Protocol  // только у SeriesOperation
-	Operation      string              // только у SeriesOperation
+type Row struct { // действительна только во время вызова приёмника
+	Kind      SeriesKind
+	Subject   SubjectKind
+	Handle    int32
+	Operation int32 // номер операции в реестре, только у SeriesOperation
+	Counts    red.Counts
 }
-// Final — значение с публичными полями (ред. 7, срез 6c): сводка считается сразу. Сводка субъекта с перцентилями
-// всё равно нужна для final во View, сводка операции — без скетча; ленивое Stats() с поколениями ничего не экономило.
-type Final struct {
-	Series SeriesKey
-	Pane   stream.Pane
-	Stats  red.WindowStats
+func (r *Row) Names() (caller, callee resource.ServiceRef) // у узла caller пуст
+func (r *Row) OperationName() operation.Operation          // протокол и имя, только у SeriesOperation
+func (r *Row) AppendLatency(to []byte) []byte              // корзины скетча, только у SeriesSubject
+type Pause struct{ From, Until time.Time }                 // нулевой Until — пауза ещё идёт
+type Continuity struct {
+	Since, Heard time.Time // начало чтения без разрывов; последняя запись с данными. Нулевой Since — граница неизвестна
+	Pauses       []Pause
 }
-type FinalSink interface{ Final(final *Final) } // синхронно, в порядке выдачи движков; *Final — одно переиспользуемое значение,
-                                                // действительно только на время вызова (иначе аллокация на каждую финальную панель — ревью pocock, osmani);
-                                                // из Final нельзя вызывать Begin/End (повторный вход в движок — паника stream)
+type Lateness struct { // спан узла, пришедший после закрытия своего окна
+	Window stream.Window
+	Until  time.Time // до прихода спана; у просрочки больше 10 min — конец одного своего окна
+	By     time.Duration
+}
 const MaxOwnersOverLimitListed = 64
 type Stats struct {
 	Subjects, Operations, Overflow stream.Stats
@@ -1258,7 +1267,7 @@ type Stats struct {
 	Heartbeats, Finals             uint64
 }
 // книга сервисов: хэндл узла → ServiceRef (из RecordServed и вызываемого RecordCall), ребро → (caller, callee, узел вызываемого);
-// SeriesKey собирается из неё, владелец операции ребра — узел вызываемого; срезы выделены под лимиты графа
+// имена строки берутся из неё, владелец операции ребра — узел вызываемого; срезы выделены под лимиты графа
 // depguard: application не импортирует traffic, red, cardinality, handle, pkg/stream, pkg/sketch; pkg не импортирует internal (pkg-pure)
 // Fire передаёт движку MaxReceivedAt: окно впереди журнала станет live, когда журнал дойдёт до его старта (ревью osmani, pstack)
 // спан без времени получает max(якорь, watermark − lateness): старый догоняющий пакет не теряет его как опоздавший (ревью pstack)
@@ -1275,7 +1284,8 @@ type Limits struct {
 	SketchEntries           int
 }
 type Option func(*Builder)
-func WithFinalSink(sink traffic.FinalSink) Option
+func WithWindowSink(sink windowSink) Option
+func WithIncompleteSink(sink incompleteSink) Option
 func NewBuilder(limits *Limits, startedAt time.Time, options ...Option) (*Builder, error)
 func (b *Builder) Fire()
 func (b *Builder) StructureChanged() bool
@@ -1355,7 +1365,7 @@ func ResponseWeight(nodes, edges int) int64                          // конс
 | `buf breaking` | `make proto-breaking` против `v0.1.1` — без нарушений (CI: отдельный шаг `ci.yml`) |
 | бенчмарки | `make bench` (`benchstat` — `tool` в `go.mod`, в бинарник не попадает: `go version -m` без `x/perf`), база `test/bench/baseline.txt` (M1 Pro, `-count=10`), `make bench-baseline` — замена базы после просмотра diff; `make profile` — top-10 CPU и `alloc_space` итерации на 50 000 рёбер; `make fuzz` — каждый `Fuzz*` по `FUZZTIME`; 0 аллокаций — `AllocsPerRun` в 13 файлах тестов |
 | FR-TOP-002, скетч | `TestPercentilesOfLognormalLatencyStayWithinTwoPercent` (σ 0,5 / 1 / 2), `TestNormalLoadFitsTheBudgetWithoutCollapsing` (420 000 ячеек), `TestReleasedNarrowSketchesMergeBackIntoFullWidthBlocks` и соседние (фрагментация) |
-| I6–I9, приёмки FR-STR-001/002 | property `pkg/stream` (10 000 сценариев), `TestReplayFinalsMatchTheGolden` (I8), `TestEventFromAFastClockIsReassignedToTheBatchAnchor` и сценарии 1970 года в `pkg/stream` (I9), `TestUntimedEventAfterABacklogBatchIsPlacedAtTheLatestCandidate` (догоняющие) |
+| I6–I9, приёмки FR-STR-001/002 | property `pkg/stream` (10 000 сценариев), `TestReplayWindowsMatchTheGolden` (I8), `TestEventFromAFastClockIsReassignedToTheBatchAnchor` и сценарии 1970 года в `pkg/stream` (I9), `TestUntimedEventAfterABacklogBatchIsPlacedAtTheLatestCandidate` (догоняющие) |
 | FR-STR-006/007 | property нормализатора (10 000 путей → одна операция), три `Fuzz*` нормализатора и правил, property реестра (10 000 сценариев, утечка 0), `TestAServedSpanOfARefusedNodeCountsOnlyAsNodeOverflow` |
 | I10–I12, `Served`, `SeriesKey`, `live`/`final` | `TestOneStatsLineBalancesI6I10AndI11`, `TestEveryRetiredWindowEqualsTheBatchRecomputation`, `TestNodesCountTheRequestsTheyServed`, `TestSeriesKeysKeepSubjectsUnnamedOperationsAndProtocolsApart`, `TestReplayFinalsHoldTheSummaryInvariants` |
 | API | `TestProtocolsReturnTheSameGraph` (gRPC = Connect-JSON), `TestDefaultWorstCaseIsPinned`, `TestLargestAllowedGraphPassesTheClientLimit` (192 MiB) |
@@ -1470,7 +1480,7 @@ func ResponseWeight(nodes, edges int) int64                          // конс
 | pocock HIGH, pstack MEDIUM: переиспользуемые буферы `Apply` держат строки самого большого пакета после `Release` (37 MiB на 50 000 пар) | `defer releaseChange()` — `clear` буферов; `TestApplyDoesNotKeepAReleasedBatchAlive` (`runtime.AddCleanup`, без `clear` освобождается 1 из 2 000) |
 | osmani, pstack MEDIUM: `traffic.View()` копировал сводки на каждый снимок (8 MiB вне бюджета при запасе 7,7 MiB) | `View` отдаёт сами сводки; `TestSnapshotHeapIsTheViewModel`; модель снимка + 64 KiB (заголовок, статистики, округление страниц) |
 | pocock LOW: watermark в снимке дважды, второй раз — `stream.Mark` | watermark только из `traffic.View`, `traffic.Stats` без него |
-| osmani LOW: I8 на уровне `Builder` | `TestFinalsAreAFunctionOfTheJournal`: тот же журнал при разном числе `Fire` — те же финалы целиком |
+| osmani LOW: I8 на уровне `Builder` | `TestWindowsAreAFunctionOfTheJournal`: тот же журнал при разном числе `Fire` — те же финалы целиком |
 | pstack LOW: бенчмарк возвращался к старым пакетам | пересборка без таймера, когда пакеты кончились |
 | pocock LOW: `Snapshot()` > 25 строк | ревизия — `advance()` |
 | clean-arch MEDIUM: `Snapshot()` — запрос с побочным эффектом | Отклонено: ревизия двигается только с данными, повтор без данных её не меняет (тест), как в шаге 1 |
