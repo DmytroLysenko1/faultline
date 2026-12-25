@@ -41,8 +41,7 @@ const (
 	publishAttempts = 30
 	receiveLimit    = 64
 	receiveWait     = 10 * time.Second
-	identityWait    = 45 * time.Second
-	maxReceives     = 200
+	receiveBudget   = 45 * time.Second
 	feedMaxBytes    = 64 << 20
 	maxFootprint    = 6 << 20
 	pullMaxBytes    = 16 << 20
@@ -263,53 +262,50 @@ func shut(t testing.TB, opened *feed.Feed) {
 
 func receive(t *testing.T, opened *feed.Feed, count int) []processing.Delivery {
 	t.Helper()
-	var got []processing.Delivery
-	if count == 0 {
-		return got
+	got, err := receiveUntil(t, opened, func(got []processing.Delivery) bool {
+		return len(got) >= count
+	})
+	if err != nil {
+		t.Fatalf("Receive of %d records stopped at positions %v: %v", count, sequencesOf(got), err)
 	}
-	for range maxReceives {
-		deliveries, err := opened.Receive(t.Context(), receiveLimit, receiveWait)
-		if err != nil {
-			t.Fatalf("Receive after %d of %d: %v", len(got), count, err)
-		}
-		got = append(got, released(deliveries)...)
-		if len(got) >= count {
-			return got
-		}
-	}
-	t.Fatalf("%d of %d deliveries after %d receives", len(got), count, maxReceives)
-	return nil
+	return got
 }
 
 func receiveThrough(t *testing.T, opened *feed.Feed, sequence uint64) []processing.Delivery {
 	t.Helper()
-	var got []processing.Delivery
-	for range maxReceives {
-		deliveries, err := opened.Receive(t.Context(), receiveLimit, receiveWait)
-		if err != nil {
-			t.Fatalf("Receive after %d records, waiting for sequence %d: %v", len(got), sequence, err)
-		}
-		got = append(got, released(deliveries)...)
-		if len(got) > 0 && got[len(got)-1].Position().Sequence >= sequence {
-			return got
-		}
+	got, err := receiveUntil(t, opened, func(got []processing.Delivery) bool {
+		return len(got) > 0 && got[len(got)-1].Position().Sequence >= sequence
+	})
+	if err != nil {
+		t.Fatalf("Receive through position %d stopped at positions %v: %v", sequence, sequencesOf(got), err)
 	}
-	t.Fatalf("sequence %d is not among %d deliveries after %d receives", sequence, len(got), maxReceives)
-	return nil
+	return got
 }
 
 func receiveUntilStopped(t *testing.T, opened *feed.Feed) ([]processing.Delivery, error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), identityWait)
+	return receiveUntil(t, opened, func([]processing.Delivery) bool {
+		return false
+	})
+}
+
+func receiveUntil(
+	t *testing.T,
+	opened *feed.Feed,
+	enough func(got []processing.Delivery) bool,
+) ([]processing.Delivery, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), receiveBudget)
 	defer cancel()
 	var got []processing.Delivery
-	for {
+	for !enough(got) {
 		deliveries, err := opened.Receive(ctx, receiveLimit, receiveWait)
 		if err != nil {
 			return got, err
 		}
 		got = append(got, released(deliveries)...)
 	}
+	return got, nil
 }
 
 func released(deliveries []processing.Delivery) []processing.Delivery {

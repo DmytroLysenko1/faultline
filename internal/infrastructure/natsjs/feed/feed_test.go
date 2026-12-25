@@ -21,6 +21,7 @@ const (
 	truncatedBelow = 4
 	pausedFor      = 40 * time.Second
 	leaderRecords  = 10
+	endRecord      = 2*leaderRecords + 1
 	pulledRecords  = 40
 	spansPerLarge  = 30_000
 	largeFootprint = 8 << 20
@@ -231,8 +232,7 @@ func TestAPurgeBeyondThePullWindowIsAGapNotALoss(t *testing.T) {
 	first := receive(t, opened, 1)
 
 	l.purgeBelow(t, purgedBelow)
-	rest := receive(t, opened, 1)
-	rest = append(rest, receiveAll(t, opened, rest[len(rest)-1].Position().Sequence)...)
+	rest := receiveThrough(t, opened, pulledRecords)
 
 	got := slices.Concat(first, rest)
 	gaps := opened.Stats().SequenceGapRecords
@@ -243,17 +243,6 @@ func TestAPurgeBeyondThePullWindowIsAGapNotALoss(t *testing.T) {
 	if gaps == 0 {
 		t.Error("no gap after a purge beyond the pull window")
 	}
-}
-
-func receiveAll(t *testing.T, opened *feed.Feed, after uint64) []processing.Delivery {
-	t.Helper()
-	var got []processing.Delivery
-	for after < pulledRecords {
-		next := receive(t, opened, 1)
-		got = append(got, next...)
-		after = next[len(next)-1].Position().Sequence
-	}
-	return got
 }
 
 func TestARecreatedStreamStopsTheFeedWithoutHandingOutItsRecords(t *testing.T) {
@@ -324,14 +313,15 @@ func TestLosingTheConsumersNodeLosesAndRepeatsNothing(t *testing.T) {
 	l := startLive(t, threeNodes, threeReplicas)
 	l.publishMany(t, leaderRecords, 0)
 	opened := l.open(t, feed.Start{}, optionsOf(l.topology))
-	before := receive(t, opened, leaderRecords)
+	before := receiveThrough(t, opened, leaderRecords)
 
 	l.cluster.Stop(l.consumerNode(t))
 	l.publishMany(t, leaderRecords, traceStride)
-	after := receiveThrough(t, opened, 2*leaderRecords)
+	l.publishFrom(t, 2*traceStride)
+	after := receiveThrough(t, opened, endRecord)
 
 	got := slices.Concat(before, after)
-	if diff := cmp.Diff(consecutive(1, 2*leaderRecords), sequencesOf(got)); diff != "" {
+	if diff := cmp.Diff(consecutive(1, endRecord), sequencesOf(got)); diff != "" {
 		t.Errorf("positions across the leader change mismatch (-want +got):\n%s", diff)
 	}
 	if stats := opened.Stats(); stats.Stop != feed.StopNone || stats.SequenceGapRecords != 0 ||
