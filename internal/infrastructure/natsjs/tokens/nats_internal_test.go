@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -604,9 +605,11 @@ func TestADuplicateWithoutTheKeyIsUnknown(t *testing.T) {
 	store := openStore(t, l.conn)
 	duplicate := []byte(`{"stream":"` + StreamName + `","seq":1,"duplicate":true}`)
 	noMessage := []byte(`{"error":{"code":404,"err_code":10037,"description":"no message found"}}`)
+	var published atomic.Int32
 	l.proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
 		switch {
 		case strings.HasPrefix(f.Subject, subjectPrefix):
+			published.Add(1)
 			return natsjstest.Answer(duplicate)
 		case strings.HasPrefix(f.Subject, natsjstest.StreamMsgGetAPIPrefix):
 			return natsjstest.Answer(noMessage)
@@ -614,10 +617,9 @@ func TestADuplicateWithoutTheKeyIsUnknown(t *testing.T) {
 			return natsjstest.Forward()
 		}
 	})
-	started := time.Now()
 	err := store.Register(settleContext(t, settleBudget), new(testGrant(t, 13)))
-	if !errors.Is(err, tokenadmin.ErrOutcomeUnknown) || time.Since(started) > writeAttempt+settleRead {
-		t.Errorf("Register = %v after %s; want unknown at once, without retrying a duplicate", err, time.Since(started))
+	if sent := published.Load(); !errors.Is(err, tokenadmin.ErrOutcomeUnknown) || sent != 1 {
+		t.Errorf("Register = %v after %d publishes; want unknown without retrying a duplicate", err, sent)
 	}
 }
 
