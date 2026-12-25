@@ -352,6 +352,7 @@ func (u *unit) buildPipeline(_ context.Context) error {
 	if err != nil {
 		return fmt.Errorf("build pipeline: %w", err)
 	}
+	built.ContinueFrom(&u.resumed)
 	u.pipeline = built
 	return nil
 }
