@@ -164,7 +164,11 @@ func TestAnAbandonedDialEndsAtOnce(t *testing.T) {
 				if !errors.Is(err, context.Canceled) {
 					t.Errorf("the dial = %v, want its cancel", err)
 				}
-				difftest.Assert(t, "the last one ended after", tt.want, network.lastEnded.Load().Sub(started))
+				ended := network.lastEnded.Load()
+				if ended == nil {
+					t.Fatal("no call of the given network ended")
+				}
+				difftest.Assert(t, "the last network call ended after", tt.want, ended.Sub(started))
 			})
 		})
 	}
