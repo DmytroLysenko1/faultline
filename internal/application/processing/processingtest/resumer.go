@@ -9,7 +9,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 )
 
-type CheckpointResumer interface {
+type CheckpointResumer interface { //nolint:interfacebloat // the contract test of the resumer covers all four
 	Latest(ctx context.Context, partition uint16) (processing.CheckpointMeta, io.ReadCloser, error)
 	Stake(ctx context.Context) (processing.Staked, error)
 	Discard(ctx context.Context, target processing.DiscardTarget) (processing.Staked, error)

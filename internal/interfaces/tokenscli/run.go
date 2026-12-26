@@ -18,7 +18,7 @@ const (
 	actionNamesBreak = "|"
 )
 
-type tokenAdmin interface {
+type tokenAdmin interface { //nolint:interfacebloat // one method for each command of faultline tokens
 	Init(ctx context.Context, replicas int) (string, error)
 	Issue(ctx context.Context, out tokenadmin.Output, replicas int, tenant string) (string, error)
 	Revoke(ctx context.Context, out tokenadmin.Output, id credential.ID) (string, error)
