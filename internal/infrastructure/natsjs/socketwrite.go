@@ -3,7 +3,6 @@ package natsjs
 import (
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"sync/atomic"
 	"time"
@@ -60,7 +59,7 @@ func (c *cutConn) Write(data []byte) (int, error) {
 }
 
 func (c *cutConn) Read(data []byte) (int, error) {
-	read, err := io.Reader(c.Conn).Read(data)
+	read, err := c.Conn.Read(data) //nolint:wrapcheck // crypto/tls compares the read error with io.EOF, a wrapped one breaks it
 	cut := c.cut.Load()
 	if err == nil || cut == nil {
 		return read, err
