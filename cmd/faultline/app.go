@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/tokenscli"
@@ -27,6 +28,7 @@ func usage() string {
 type process struct {
 	Args           []string
 	Lookup         lookupFunc
+	ReadBuild      func() (*debug.BuildInfo, bool)
 	ReadCgroup     func() ([]byte, error)
 	SetMemoryLimit func(limit int64) int64
 	Stdout         *os.File

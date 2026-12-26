@@ -2,6 +2,7 @@ package rolestack_test
 
 import (
 	"log/slog"
+	"runtime"
 	"runtime/debug"
 	"testing"
 	"time"
@@ -12,12 +13,9 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
-const buildGo = "go1.27.5"
-
 func buildWith(settings ...debug.BuildSetting) *debug.BuildInfo {
 	return &debug.BuildInfo{
-		GoVersion: buildGo,
-		Settings:  settings,
+		Settings: settings,
 	}
 }
 
@@ -59,7 +57,6 @@ func TestVersionOfPrefersTheRecordedCommitAndNeverMixesTwoSources(t *testing.T) 
 				Commit:     "bbbb",
 				CommitTime: "2026-12-26T10:00:00Z",
 				Modified:   "true",
-				GoVersion:  "go1.27.5",
 			},
 		},
 		{
@@ -72,8 +69,7 @@ func TestVersionOfPrefersTheRecordedCommitAndNeverMixesTwoSources(t *testing.T) 
 				Stamped: stamped,
 			},
 			want: rolestack.Version{
-				Commit:    "bbbb",
-				GoVersion: "go1.27.5",
+				Commit: "bbbb",
 			},
 		},
 		{
@@ -86,16 +82,12 @@ func TestVersionOfPrefersTheRecordedCommitAndNeverMixesTwoSources(t *testing.T) 
 				Commit:     "aaaa",
 				CommitTime: "2026-12-01T00:00:00Z",
 				Modified:   "false",
-				GoVersion:  "go1.27.5",
 			},
 		},
 		{
 			name: "no source of the commit",
 			args: args{
 				Build: buildWith(),
-			},
-			want: rolestack.Version{
-				GoVersion: "go1.27.5",
 			},
 		},
 		{
@@ -112,9 +104,7 @@ func TestVersionOfPrefersTheRecordedCommitAndNeverMixesTwoSources(t *testing.T) 
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := rolestack.VersionOf(func() (*debug.BuildInfo, bool) {
-				return tt.args.Build, tt.args.Build != nil
-			}, tt.args.Stamped)
+			got := rolestack.VersionOf(tt.args.Build, tt.args.Stamped)
 			difftest.Assert(t, "version", tt.want, got)
 		})
 	}
@@ -132,7 +122,6 @@ func TestTheVersionLineShowsAtEveryLogLevelAndNamesWhatIsUnknown(t *testing.T) {
 				Commit:     "aaaa",
 				CommitTime: "2026-12-01T00:00:00Z",
 				Modified:   "true",
-				GoVersion:  buildGo,
 			},
 			want: []map[string]any{{
 				"time":        "2026-12-20T10:30:00Z",
@@ -141,7 +130,7 @@ func TestTheVersionLineShowsAtEveryLogLevelAndNamesWhatIsUnknown(t *testing.T) {
 				"commit":      "aaaa",
 				"commit_time": "2026-12-01T00:00:00Z",
 				"modified":    "true",
-				"go_version":  "go1.27.5",
+				"go_version":  runtime.Version(),
 			}},
 		},
 		{
@@ -153,7 +142,7 @@ func TestTheVersionLineShowsAtEveryLogLevelAndNamesWhatIsUnknown(t *testing.T) {
 				"commit":      "unknown",
 				"commit_time": "unknown",
 				"modified":    "unknown",
-				"go_version":  "unknown",
+				"go_version":  runtime.Version(),
 			}},
 		},
 	}

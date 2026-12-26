@@ -172,7 +172,7 @@ func (r roleRecipe[S]) run(current *process) int {
 		return fail(current.Stderr, err)
 	}
 	ctx := context.Background()
-	rolestack.LogVersion(ctx, role.Logger, role.Clock, loadVersion(current.Lookup))
+	rolestack.LogVersion(ctx, role.Logger, role.Clock, loadVersion(current))
 	return int(rolestack.Launch(ctx, current.Notify, role))
 }
 

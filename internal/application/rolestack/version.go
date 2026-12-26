@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"log/slog"
+	"runtime"
 	"runtime/debug"
 )
 
@@ -20,20 +21,17 @@ type Version struct {
 	Commit     string
 	CommitTime string
 	Modified   string
-	GoVersion  string
 }
 
-func VersionOf(readBuild func() (*debug.BuildInfo, bool), stamped Version) Version {
-	build, found := readBuild()
-	if !found {
+func VersionOf(build *debug.BuildInfo, stamped Version) Version {
+	if build == nil {
 		return stamped
 	}
-	version := recordedVersion(build.Settings)
-	if version.Commit == "" {
-		version = stamped
+	recorded := recordedVersion(build.Settings)
+	if recorded.Commit == "" {
+		return stamped
 	}
-	version.GoVersion = build.GoVersion
-	return version
+	return recorded
 }
 
 func recordedVersion(settings []debug.BuildSetting) Version {
@@ -53,6 +51,6 @@ func LogVersion(ctx context.Context, logger *slog.Logger, clock timeSource, vers
 		slog.String("commit", cmp.Or(version.Commit, unknownFact)),
 		slog.String("commit_time", cmp.Or(version.CommitTime, unknownFact)),
 		slog.String("modified", cmp.Or(version.Modified, unknownFact)),
-		slog.String("go_version", cmp.Or(version.GoVersion, unknownFact)),
+		slog.String("go_version", runtime.Version()),
 	)
 }

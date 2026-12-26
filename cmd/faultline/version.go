@@ -1,10 +1,6 @@
 package main
 
-import (
-	"runtime/debug"
-
-	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
-)
+import "github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 
 const (
 	envBuildCommit     = "BUILD_COMMIT"
@@ -12,11 +8,12 @@ const (
 	envBuildModified   = "BUILD_MODIFIED"
 )
 
-func loadVersion(lookup lookupFunc) rolestack.Version {
-	commit, _ := lookup(envBuildCommit)
-	commitTime, _ := lookup(envBuildCommitTime)
-	modified, _ := lookup(envBuildModified)
-	return rolestack.VersionOf(debug.ReadBuildInfo, rolestack.Version{
+func loadVersion(current *process) rolestack.Version {
+	build, _ := current.ReadBuild()
+	commit, _ := current.Lookup(envBuildCommit)
+	commitTime, _ := current.Lookup(envBuildCommitTime)
+	modified, _ := current.Lookup(envBuildModified)
+	return rolestack.VersionOf(build, rolestack.Version{
 		Commit:     commit,
 		CommitTime: commitTime,
 		Modified:   modified,

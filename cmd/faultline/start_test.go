@@ -38,6 +38,7 @@ func startWith(t *testing.T, values map[string]string) (int, []map[string]any) {
 			commandAll,
 		},
 		Lookup:         environment(withIdentity(t, values, rights.AllName)),
+		ReadBuild:      noBuildRecord,
 		ReadCgroup:     membudgettest.NoCgroup,
 		SetMemoryLimit: limits.setLimit,
 		Stderr:         &stderr,

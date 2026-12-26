@@ -61,6 +61,7 @@ func TestEveryRoleLogsTheVersionOfItsImageOnceAtEveryLogLevel(t *testing.T) {
 					envOTLPHTTPAddr:    porttest.Loopback,
 					envAPIAddr:         porttest.Loopback,
 				})),
+				ReadBuild:      noBuildRecord,
 				ReadCgroup:     membudgettest.NoCgroup,
 				SetMemoryLimit: (&recordedLimit{}).setLimit,
 				Stderr:         logs,

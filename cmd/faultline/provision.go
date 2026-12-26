@@ -21,7 +21,7 @@ func provisionCommand(current *process) int {
 	signalCtx, stopSignals := current.Notify(context.Background())
 	defer stopSignals()
 	logger := roleLogger(current.Stderr, slog.LevelInfo)
-	rolestack.LogVersion(signalCtx, logger, commandClock, loadVersion(current.Lookup))
+	rolestack.LogVersion(signalCtx, logger, commandClock, loadVersion(current))
 	code, refusal := provision.Run(signalCtx, provisionConfig(&setup.NATS, &setup.Partition, logger))
 	return exitWith(current.Stderr, code, refusal)
 }

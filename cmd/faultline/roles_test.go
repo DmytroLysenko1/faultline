@@ -346,6 +346,7 @@ func TestARoleWiredWithoutWritesExitsByItsOwnersMark(t *testing.T) {
 
 			code := recipe.run(&process{
 				Lookup:         environment(tt.args),
+				ReadBuild:      noBuildRecord,
 				ReadCgroup:     membudgettest.NoCgroup,
 				SetMemoryLimit: (&recordedLimit{}).setLimit,
 				Stderr:         stderr,
