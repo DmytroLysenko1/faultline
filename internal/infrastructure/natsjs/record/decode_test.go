@@ -235,7 +235,7 @@ func TestALaterSpanIsRefusedThoughItsStringsWereAlreadyRead(t *testing.T) {
 }
 
 func TestOneStringServesEveryRoleItIsValidIn(t *testing.T) {
-	const shared = "checkout"
+	const shared = "basket"
 	protocols := []operation.Protocol{
 		operation.ProtocolHTTP,
 		operation.ProtocolGRPC,
