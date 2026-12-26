@@ -60,6 +60,24 @@ func TestLongestUnsecuredCoversTheExtremeSettings(t *testing.T) {
 			want: 81_500 * time.Millisecond,
 		},
 		{
+			name: "an upload of exactly two intervals is refused twice",
+			args: args{
+				interval: time.Minute,
+				step:     5 * time.Second,
+				cycle:    longestCycle,
+			},
+			want: 250 * time.Second,
+		},
+		{
+			name: "an upload a moment longer than two intervals is refused a third time",
+			args: args{
+				interval: time.Minute,
+				step:     5 * time.Second,
+				cycle:    longestCycle + time.Nanosecond,
+			},
+			want: 305*time.Second + 2*time.Nanosecond,
+		},
+		{
 			name: "an upload longer than two intervals is refused three times",
 			args: args{
 				interval: 59 * time.Second,

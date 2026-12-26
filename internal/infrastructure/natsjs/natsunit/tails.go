@@ -188,9 +188,8 @@ func (w *tails) visit(ctx context.Context, current *watchedPartition) {
 	asked := w.config.Clock.Now()
 	reading, err := w.read(ctx, current.partition)
 	next := &observed{
-		reading:  before.reading,
-		stream:   before.stream.after(asked, err),
-		position: before.position,
+		reading: before.reading,
+		stream:  before.stream.after(asked, err),
 	}
 	if err == nil {
 		w.source.answered(asked)

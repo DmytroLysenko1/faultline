@@ -54,7 +54,6 @@ func progressAfter(sequence uint64) *progress {
 		newest: first,
 	}
 	created.oldest.Store(first)
-	created.read.Store(sequence)
 	created.settled.Store(sequence)
 	return created
 }

@@ -221,6 +221,13 @@ func TestTheFillOfAStreamWithoutALimitIsNotKnown(t *testing.T) {
 			},
 			want: selfalert.AtLeast(0),
 		},
+		{
+			name: "a limit of zero",
+			args: tail.Reading{
+				Bytes: 1_500,
+			},
+			want: selfalert.AtLeast(0),
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

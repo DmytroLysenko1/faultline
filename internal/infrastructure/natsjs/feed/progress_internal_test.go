@@ -50,14 +50,15 @@ func heldBlocks(made *progress, atMost int) int {
 	return held
 }
 
-func TestASnapshotEndsWhenNoBlockIsRetired(t *testing.T) {
-	made := progressAfter(1)
+func TestFinishedBlocksStopNeitherTheWriterNorTheReader(t *testing.T) {
+	made := progressAfter(0)
 	taken := make(chan tail.Progress, 1)
 	go func() {
+		finishBlocks(made, 3)
 		taken <- made.snapshot()
 	}()
 
-	waittest.EventuallyWithin(t, "the snapshot of a feed at rest", snapshotWithin, func() bool {
+	waittest.EventuallyWithin(t, "three blocks written and read", snapshotWithin, func() bool {
 		return len(taken) == 1
 	})
 }

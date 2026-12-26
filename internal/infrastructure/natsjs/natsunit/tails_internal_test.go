@@ -27,6 +27,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tail"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
@@ -526,6 +527,36 @@ func TestAsksDuringASweepMakeOneMoreSweep(t *testing.T) {
 			t.Errorf("Stop = %v, want nil", err)
 		}
 	})
+}
+
+func TestAStopThatTheSweepOutlivesIsReported(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		watch, reads := tailsOf(rights.IngesterName, 1, clock.System{}, answersWith(clock.System{}))
+		watch.watch(t.Context(), rolestacktest.Returns(false, nil), reads)
+
+		if err := watch.Stop(t.Context()); !errors.Is(err, ctxtime.ErrStepAbandoned) {
+			t.Errorf("Stop = %v, want %v", err, ctxtime.ErrStepAbandoned)
+		}
+	})
+}
+
+func TestAReadIsOverForNATSBeforeTheNextOneBegins(t *testing.T) {
+	var asked []context.Context
+	var open int
+	watch, _ := tailsOf(rights.IngesterName, 3, clock.System{}, func(ctx context.Context, _ uint16) (*tail.Reading, error) {
+		for _, earlier := range asked {
+			if earlier.Err() == nil {
+				open++
+			}
+		}
+		asked = append(asked, ctx)
+		return quietReading(clock.System{}), nil
+	})
+
+	watch.sweep(t.Context())
+
+	difftest.Assert(t, "reads begun", 3, len(asked))
+	difftest.Assert(t, "earlier reads still open", 0, open)
 }
 
 type doubtSeen struct {
