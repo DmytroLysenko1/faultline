@@ -10,8 +10,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 )
 
-const quorumStream = "SPANS_P0"
-
 func TestLeaderWithQuorum(t *testing.T) {
 	peer := func(active time.Duration, offline, pending bool) *jetstream.PeerInfo {
 		return &jetstream.PeerInfo{
@@ -87,7 +85,7 @@ func TestLeaderWithQuorum(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			config := jetstream.StreamConfig{
-				Name:     quorumStream,
+				Name:     natsjs.Topology{}.Stream(0),
 				Replicas: tt.replicas,
 			}
 			info := &jetstream.StreamInfo{
