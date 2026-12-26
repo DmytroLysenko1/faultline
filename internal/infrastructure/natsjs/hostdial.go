@@ -43,7 +43,24 @@ func (o *settled) hostNetwork() hostNetwork {
 	if o.Network != nil {
 		return o.Network
 	}
-	return &machineNetwork{}
+	return &machineNetwork{
+		Resolver: net.Resolver{
+			Dial: dialNameServer,
+		},
+	}
+}
+
+func dialNameServer(ctx context.Context, network, address string) (net.Conn, error) {
+	conn, err := new(net.Dialer).DialContext(ctx, network, address)
+	if err != nil {
+		return nil, fmt.Errorf("dial a name server: %w", err)
+	}
+	context.AfterFunc(ctx, func() {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			_ = conn.Close()
+		}
+	})
+	return conn, nil
 }
 
 func (d hostDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {

@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"slices"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -17,6 +18,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
@@ -490,4 +492,155 @@ func TestAHostWithASilentAddressIsConnectedAndReconnected(t *testing.T) {
 	}
 
 	difftest.Assert(t, "round trip after the silent address was met", "", difftest.ErrText(link.NATS.Flush()))
+}
+
+type silentNameServer struct {
+	address string
+	asked   chan struct{}
+	ends    atomic.Pointer[error]
+}
+
+func listenSilently(t *testing.T) *silentNameServer {
+	t.Helper()
+	socket := porttest.ListenPacket(t)
+	server := &silentNameServer{
+		address: socket.LocalAddr().String(),
+		asked:   make(chan struct{}),
+	}
+	go func() {
+		if _, _, err := socket.ReadFrom(make([]byte, 1)); err == nil {
+			close(server.asked)
+		}
+	}()
+	return server
+}
+
+func (s *silentNameServer) servesProduction(t *testing.T) *machineNetwork {
+	t.Helper()
+	network, ok := (&settled{}).hostNetwork().(*machineNetwork)
+	if !ok || network.Resolver.Dial == nil {
+		t.Fatal("a link without a given network does not dial the name servers itself")
+	}
+	dial := network.Resolver.Dial
+	network.PreferGo = true
+	network.Resolver.Dial = func(ctx context.Context, _, _ string) (net.Conn, error) {
+		conn, err := dial(ctx, porttest.PacketNetwork, s.address)
+		socket, dialed := conn.(*net.UDPConn)
+		if !dialed {
+			return nil, err
+		}
+		return &lookupSocket{
+			UDPConn: socket,
+			server:  s,
+		}, nil
+	}
+	return network
+}
+
+type lookupSocket struct {
+	*net.UDPConn
+	server *silentNameServer
+}
+
+func (s *lookupSocket) SetDeadline(time.Time) error {
+	return s.UDPConn.SetDeadline(time.Now().Add(waittest.Within))
+}
+
+func (s *lookupSocket) Read(data []byte) (int, error) {
+	read, err := s.UDPConn.Read(data)
+	s.server.ends.CompareAndSwap(nil, &err)
+	return read, err
+}
+
+func TestACancelledDialEndsTheLookupANameServerNeverAnswers(t *testing.T) {
+	tests := []struct {
+		name string
+		args func(ctx context.Context, settings ConnSettings) error
+	}{
+		{
+			name: "the dial of the roles",
+			args: dialRoles,
+		},
+		{
+			name: "the url pass",
+			args: passURLs,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := listenSilently(t)
+			settings, err := NewConnSettings(&ConnOptions{
+				Name:           "silent-name-server",
+				URLs:           []string{"tls://faultline-unanswered.invalid:4222"},
+				CredsFile:      natsjstest.WriteCreds(t),
+				Clock:          wallclock.System{},
+				ConnectTimeout: MaxConnectTimeout,
+				Network:        server.servesProduction(t),
+			})
+			if err != nil {
+				t.Fatalf("NewConnSettings: %v", err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			ended := make(chan error, 1)
+			go func() {
+				ended <- tt.args(ctx, settings)
+			}()
+			select {
+			case <-server.asked:
+				cancel()
+			case err := <-ended:
+				t.Fatalf("the dial ended before its lookup was sent: %v", err)
+			}
+
+			if err := <-ended; !errors.Is(err, context.Canceled) {
+				t.Errorf("the dial = %v, want its cancel", err)
+			}
+			if err := *server.ends.Load(); !errors.Is(err, net.ErrClosed) {
+				t.Errorf("the wait for the name server ended with %v, want its socket closed by the cancel", err)
+			}
+		})
+	}
+}
+
+func TestOnlyACancelClosesTheSocketOfALookup(t *testing.T) {
+	tests := []struct {
+		name string
+		args func(ctx context.Context) (context.Context, context.CancelFunc)
+		want bool
+	}{
+		{
+			name: "a lookup that is given up",
+			args: func(ctx context.Context) (context.Context, context.CancelFunc) {
+				given, cancel := context.WithCancel(ctx)
+				time.AfterFunc(leaveAfter, cancel)
+				return given, cancel
+			},
+			want: true,
+		},
+		{
+			name: "a lookup whose time is up keeps its timeout error",
+			args: func(ctx context.Context) (context.Context, context.CancelFunc) {
+				return context.WithTimeout(ctx, leaveAfter)
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := porttest.ListenPacket(t).LocalAddr().String()
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := tt.args(t.Context())
+				defer cancel()
+				conn, err := dialNameServer(ctx, porttest.PacketNetwork, server)
+				if err != nil {
+					t.Fatalf("dialNameServer: %v", err)
+				}
+
+				<-ctx.Done()
+				synctest.Wait()
+
+				difftest.Assert(t, "closed", tt.want, errors.Is(conn.Close(), net.ErrClosed))
+			})
+		})
+	}
 }
