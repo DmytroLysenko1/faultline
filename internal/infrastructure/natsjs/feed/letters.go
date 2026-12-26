@@ -19,6 +19,7 @@ var (
 	errNoLetter        = errors.New("no dead letter of this partition")
 	errMalformedLetter = errors.New("dead letter headers do not parse")
 	errForeignAck      = errors.New("publish acknowledged by another stream")
+	errNewerLetter     = errors.New("the stream leader holds a newer dead letter than the one read")
 )
 
 const (
@@ -32,6 +33,8 @@ const (
 	letterIDFormat  = "dlq-p%d-%d-%d"
 	decimal         = 10
 	int64Bits       = 64
+
+	letterReaderIdle = 2 * deadLetterAttempt
 )
 
 type deadLetter struct {
@@ -66,6 +69,11 @@ type lastLetter struct {
 	window  window
 }
 
+type letterHeaders struct {
+	position uint64
+	header   nats.Header
+}
+
 type deadLetterQueue struct {
 	js       jetstream.JetStream
 	topology natsjs.Topology
@@ -90,15 +98,67 @@ func (q deadLetterQueue) Last(ctx context.Context, partition uint16) (lastLetter
 	if err != nil {
 		return lastLetter{}, err
 	}
-	msg, err := stream.GetLastMsgForSubject(ctx, q.topology.DeadLetterSubject(partition))
-	if errors.Is(err, jetstream.ErrMsgNotFound) {
-		return lastLetter{}, errNoLetter
-	}
+	return lastOn(ctx, stream, q.topology.DeadLetterSubject(partition))
+}
+
+func lastOn(ctx context.Context, stream jetstream.Stream, subject string) (lastLetter, error) {
+	found, err := newestHeaders(ctx, stream, subject)
 	if err != nil {
 		return lastLetter{}, err
 	}
-	return parseLetter(msg.Header)
+	if err := nothingAfter(ctx, stream, subject, found.position); err != nil {
+		return lastLetter{}, err
+	}
+	if found.position == 0 {
+		return lastLetter{}, errNoLetter
+	}
+	return parseLetter(found.header)
 }
+
+func newestHeaders(ctx context.Context, stream jetstream.Stream, subject string) (letterHeaders, error) {
+	reader, err := stream.CreateConsumer(ctx, letterReader(subject))
+	if err != nil {
+		return letterHeaders{}, err
+	}
+	if reader.CachedInfo().NumPending == 0 {
+		return letterHeaders{}, nil
+	}
+	msg, err := reader.Next(jetstream.FetchContext(ctx))
+	if err != nil {
+		return letterHeaders{}, err
+	}
+	stored, err := msg.Metadata()
+	if err != nil {
+		return letterHeaders{}, err
+	}
+	return letterHeaders{
+		position: stored.Sequence.Stream,
+		header:   msg.Headers(),
+	}, nil
+}
+
+func letterReader(subject string) jetstream.ConsumerConfig {
+	return jetstream.ConsumerConfig{
+		FilterSubject:     subject,
+		DeliverPolicy:     jetstream.DeliverLastPolicy,
+		AckPolicy:         jetstream.AckNonePolicy,
+		HeadersOnly:       true,
+		MemoryStorage:     true,
+		InactiveThreshold: letterReaderIdle,
+	}
+}
+
+func nothingAfter(ctx context.Context, stream jetstream.Stream, subject string, position uint64) error {
+	_, err := stream.GetMsg(ctx, position+1, jetstream.WithGetMsgSubject(subject))
+	if errors.Is(err, jetstream.ErrMsgNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: after position %d", errNewerLetter, position)
+}
+
 func parseLetter(header nats.Header) (lastLetter, error) {
 	created, err := strconv.ParseInt(header.Get(headerCreated), decimal, int64Bits)
 	if err != nil {
