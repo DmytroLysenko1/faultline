@@ -311,9 +311,7 @@ func TestTheReasonOfAFailedDialDoesNotDependOnTheOrderOfTheAddresses(t *testing.
 			options.URLs = []string{"nats://" + namedHost}
 			options.ConnectTimeout = shortestTimeout
 			options.Network = failingNetwork{
-				namedAddresses: namedAddresses{
-					found: addressesUpTo(2),
-				},
+				found: addressesUpTo(2),
 				failingAddresses: failingAddresses{
 					"192.0.2.1:4222": tt.args[0],
 					"192.0.2.2:4222": tt.args[1],
@@ -402,9 +400,7 @@ func TestEveryAddressOfAHostIsTriedFirstNowAndThen(t *testing.T) {
 		}
 
 		dialShuffled(t.Context(), namedNetwork{
-			namedAddresses: namedAddresses{
-				found: addressesUpTo(3),
-			},
+			found:              addressesUpTo(3),
 			answeringAddresses: network,
 		})
 
@@ -461,9 +457,7 @@ func connectByName(t *testing.T, live, silent string) (*Link, error) {
 	options.URLs = []string{"nats://" + namedHost}
 	options.ConnectTimeout = silentTimeout
 	options.Network = mappedNetwork{
-		namedAddresses: namedAddresses{
-			found: addressesUpTo(2),
-		},
+		found: addressesUpTo(2),
 		mappedAddresses: &mappedAddresses{
 			target: map[string]string{
 				"192.0.2.1:4222": natsjstest.HostPort(t, live),

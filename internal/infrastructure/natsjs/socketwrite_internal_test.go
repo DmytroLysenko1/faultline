@@ -121,10 +121,8 @@ func linkOverAFullSocket(t *testing.T, options *settled, url string) fullLink {
 func quietOptions() *settled {
 	return &settled{
 		logger: slog.New(slog.DiscardHandler),
-		ConnOptions: ConnOptions{
-			Name:  "full-socket",
-			Clock: wallclock.System{},
-		},
+		Name:   "full-socket",
+		Clock:  wallclock.System{},
 	}
 }
 
