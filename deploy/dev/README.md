@@ -227,9 +227,9 @@ A late Error `lease.lost` can arrive up to about 10 s after the partition stoppe
 
 There is no ticket rule for Warn `lifecycle.component_exit{followup=true}`: it is a layer stopping after an Error that already paged, and no resource leaks behind it.
 
-### Stop: grace 25 s and no preStop
+### Stop: grace 30 s and no preStop
 
-SIGTERM stops the layers in reverse: OTLP, journal, the partition (drain, final checkpoint, lease release), stats, token directory, NATS connection, HTTP, tracing, pprof. Their budgets add up to 22.9 s at `PUBLISH_TIMEOUT=3s` (21.9 s at the default 2 s; without pprof 0.5 s less each); with 2 s for the kubelet that is 24.9 s within `terminationGracePeriodSeconds: 25`. `TestStopBudgetOfEveryRoleFitsItsGracePeriod` reads the grace from `deployment.yaml` and fails if they stop fitting. There is no `preStop`: with `Recreate` and one replica nothing routes traffic to a terminating pod, and every second of `preStop` comes out of the same 25 s, so a `sleep 5` would need 28.9 s even at the default. When the ingester and the processor get their own Deployments, each gets grace 20.
+SIGTERM stops the layers in reverse: OTLP, journal, the partition (drain, final checkpoint, lease release), stats, token directory, NATS connection, HTTP, tracing, pprof. Their budgets add up to 22.9 s at `PUBLISH_TIMEOUT=3s` (21.9 s at the default 2 s; without pprof 0.5 s less each); with 2 s for the kubelet that is 24.9 s of `terminationGracePeriodSeconds: 30`, so 5.1 s are left. `TestStopBudgetOfEveryRoleFitsItsGracePeriod` reads the grace from `deployment.yaml` and fails if they stop fitting. There is no `preStop`: with `Recreate` and one replica nothing routes traffic to a terminating pod, and every second of `preStop` comes out of the same 30 s: a `sleep 5` would leave 0.1 s. When the ingester and the processor get their own Deployments, each gets grace 20.
 
 ### Full stream, restarts and what is lost
 

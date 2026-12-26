@@ -768,7 +768,7 @@ waitCtx := WithTimeout(ctx, min(publish_timeout (2 s), remaining − publish_res
 | продление аренды / пульс / проверка личности | 2 s / 2 s / 5 s | ctx обслуживания |
 | остановка `processor` | `Feed.Close` 0,5 s → дренаж 2,5 + 0,5 s → **финальный чекпоинт** (spool ≤ 1 s вне 6 s бюджета `Store`; загрузка по плану остановки в `Close` 6 s, иначе пропуск — повтор с прошлого) → `Store.Wait` ≤ 6 s → аренда `kv.Delete` 0,5 s → `Wait` фида 0,5 s → `Drain` 0,5 s → HTTP 2 s → 0,3 s = **≤ 14,3 s** (срез 3.4c, как в правке :1276) | `terminationGracePeriodSeconds` 20 |
 | остановка `ingester` | OTLP 3,5 s → `Journal.Close` ≤ 2 s → `Drain` 0,5 s → HTTP 2 s → 0,3 s = **8,3 s** | — |
-| остановка `all` | OTLP 3,5 → `Journal.Close` 2 → процессор как выше без HTTP ≈ 12,3 → HTTP 2 → 0,3 ≈ **20,1 s** | `terminationGracePeriodSeconds` 25 |
+| остановка `all` | OTLP 3,5 → `Journal.Close` 2 → процессор как выше без HTTP ≈ 12,3 → HTTP 2 → 0,3 ≈ **20,1 s** | `terminationGracePeriodSeconds` 30 |
 
 ## 5. Классификация ретраев + карта ошибок OTLP
 
@@ -908,7 +908,7 @@ FSM ингестера — как в ред. 2 (приложение А) с за
 
 ## Жизненный цикл ролей
 
-Как в ред. 2, с изменениями для `processor`: `Starting → WaitingLease → Restoring (указатель → объект → проверки → RestoreBuilder, ≤ 30 s) → Serving`; ошибка восстановления — `Exit1` (fail-closed). Остановка `processor`: `Feed.Close` → дренаж Pipeline → **финальный чекпоинт** (spool вне 6 s; срез 3.4c: `Close` ставит `stopAt` = дедлайн − 0,5 s и три среза — до CAS `stopAt − 1 s`, вызовы `stopAt − 0,5 s`, корень `stopAt`; горутина на каждой границе выбирает план: (а) идущая и финальный подряд, (б) только финальный — идущая снимается, (в) только идущая, (г) ничего; `Wait` ждёт выход горутины; финальный помещается до ≈ 200–245 MiB при замеренной `R_read`, до замера при 64 MiB/s ≈ 140 MiB — `(6 − 1 − 0,2 − 0,4) s · 32 MiB/s`; иначе пропуск — следующий старт повторит с прошлого) → `kv.Delete` аренды → `Drain` → HTTP. `terminationGracePeriodSeconds`: `processor` 20, `all` 25. Шов `drainSource` (`memjournal` — `drain_incomplete`; `natsjs` — `feed_unprocessed`, код 0), `roles.go`, `/healthz` против `/readyz`, владение конфигурацией стримов процессором — как в ред. 2 (приложение А).
+Как в ред. 2, с изменениями для `processor`: `Starting → WaitingLease → Restoring (указатель → объект → проверки → RestoreBuilder, ≤ 30 s) → Serving`; ошибка восстановления — `Exit1` (fail-closed). Остановка `processor`: `Feed.Close` → дренаж Pipeline → **финальный чекпоинт** (spool вне 6 s; срез 3.4c: `Close` ставит `stopAt` = дедлайн − 0,5 s и три среза — до CAS `stopAt − 1 s`, вызовы `stopAt − 0,5 s`, корень `stopAt`; горутина на каждой границе выбирает план: (а) идущая и финальный подряд, (б) только финальный — идущая снимается, (в) только идущая, (г) ничего; `Wait` ждёт выход горутины; финальный помещается до ≈ 200–245 MiB при замеренной `R_read`, до замера при 64 MiB/s ≈ 140 MiB — `(6 − 1 − 0,2 − 0,4) s · 32 MiB/s`; иначе пропуск — следующий старт повторит с прошлого) → `kv.Delete` аренды → `Drain` → HTTP. `terminationGracePeriodSeconds`: `processor` 20, `all` 30. Шов `drainSource` (`memjournal` — `drain_incomplete`; `natsjs` — `feed_unprocessed`, код 0), `roles.go`, `/healthz` против `/readyz`, владение конфигурацией стримов процессором — как в ред. 2 (приложение А).
 
 ---
 
@@ -1291,7 +1291,7 @@ func (f *Feed) Commit(ctx context.Context, through processing.Position) error //
 (`Commit` на остановке не вызывается; после `ErrFeedClosed` и для финального — никогда; снятие своего — точечное, в бюджете остановки, широкой чистки на остановке нет). Ctx продления отменяется после `Store.Wait`; не уложился в 6 s — аренда не
 освобождается, ключ истекает по TTL (то же правило, что при нештатном стопе).
 **Остановка `all`** (правка :722): OTLP 3,5 → `Journal.Close` 2 → процессор без HTTP ≈ 12,3 → HTTP 2 → 0,3 ≈
-**20,1 s** при grace 25 s.
+**20,1 s** при grace 30 s.
 
 **Восстановление после SIGKILL** (NFR-REL-002 — время до нулевого отставания ≤ 60 s):
 `T = S + L / (c − 1)`, где `S = TTL + опрос + восстановление` — простой до начала чтения (восстановление =
