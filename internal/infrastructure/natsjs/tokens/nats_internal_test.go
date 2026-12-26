@@ -38,7 +38,6 @@ const (
 	connectTimeout = 10 * time.Second
 	singleNode     = 1
 	threeNodes     = 3
-	settleBudget   = 7 * time.Second
 	lostBudget     = 4 * time.Second
 	quorumWithin   = 20 * time.Second
 	pollEvery      = 100 * time.Millisecond
@@ -202,11 +201,11 @@ func TestRegisterListRevokeOnTheRealBucket(t *testing.T) {
 	store := b.store(t)
 	first, second := testGrant(t, 1), testGrant(t, 2)
 	for _, grant := range []*credential.Grant{&first, &second} {
-		if err := store.Register(settleContext(t, settleBudget), grant); err != nil {
+		if err := store.Register(settleContext(t, settleTime), grant); err != nil {
 			t.Fatalf("Register: %v", err)
 		}
 	}
-	if err := store.Register(settleContext(t, settleBudget), &first); err != nil {
+	if err := store.Register(settleContext(t, settleTime), &first); err != nil {
 		t.Fatalf("a repeated Register of the same grant = %v, want its own record found", err)
 	}
 	listed, err := store.List(t.Context())
@@ -218,7 +217,7 @@ func TestRegisterListRevokeOnTheRealBucket(t *testing.T) {
 	}
 	var got []tokenadmin.Revocation
 	for range 2 {
-		revocation, err := store.Revoke(settleContext(t, settleBudget), first.ID)
+		revocation, err := store.Revoke(settleContext(t, settleTime), first.ID)
 		if err != nil {
 			t.Fatalf("Revoke: %v", err)
 		}
@@ -234,7 +233,7 @@ func TestARegisteredGrantReadsBackWithItsDigest(t *testing.T) {
 	mustCreate(t, b.conn, singleNode)
 	store := b.store(t)
 	grant := testGrant(t, 3)
-	if err := store.Register(settleContext(t, settleBudget), &grant); err != nil {
+	if err := store.Register(settleContext(t, settleTime), &grant); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	listed, err := store.List(t.Context())
@@ -252,7 +251,7 @@ func TestLeaderGetTable(t *testing.T) {
 	b := startBed(t, singleNode)
 	mustCreate(t, b.conn, singleNode)
 	grant := testGrant(t, 4)
-	if err := b.store(t).Register(settleContext(t, settleBudget), &grant); err != nil {
+	if err := b.store(t).Register(settleContext(t, settleTime), &grant); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	nc := b.conn.Control.NATS
@@ -275,7 +274,7 @@ func TestPurgeSubjectReportsTheCount(t *testing.T) {
 	b := startBed(t, threeNodes)
 	mustCreate(t, b.conn, threeNodes)
 	grant := testGrant(t, 5)
-	if err := b.store(t).Register(settleContext(t, settleBudget), &grant); err != nil {
+	if err := b.store(t).Register(settleContext(t, settleTime), &grant); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	var got []uint64
@@ -306,14 +305,14 @@ func TestAFullBucketRefusesIssueButAlwaysRevokes(t *testing.T) {
 		return store.Register(ctx, &last)
 	})
 	extra := uniqueGrant(t, MaxGrants)
-	if err := store.Register(settleContext(t, settleBudget), &extra); !errors.Is(err, tokenadmin.ErrTokenLimit) {
+	if err := store.Register(settleContext(t, settleTime), &extra); !errors.Is(err, tokenadmin.ErrTokenLimit) {
 		t.Fatalf("Register past the limit = %v, want ErrTokenLimit", err)
 	}
-	revocation, err := store.Revoke(settleContext(t, settleBudget), uniqueGrant(t, 0).ID)
+	revocation, err := store.Revoke(settleContext(t, settleTime), uniqueGrant(t, 0).ID)
 	if err != nil || revocation != tokenadmin.Revoked {
 		t.Fatalf("Revoke on a full bucket = %v, %v", revocation, err)
 	}
-	if err := store.Register(settleContext(t, settleBudget), &extra); err != nil {
+	if err := store.Register(settleContext(t, settleTime), &extra); err != nil {
 		t.Errorf("Register after a revoke on a full bucket = %v", err)
 	}
 	listed, err := store.List(t.Context())
@@ -573,7 +572,7 @@ func TestAnIrreversibleBucketRefusesWritesButLists(t *testing.T) {
 	b := startBed(t, singleNode)
 	mustCreate(t, b.conn, singleNode)
 	grant := testGrant(t, 6)
-	if err := b.store(t).Register(settleContext(t, settleBudget), &grant); err != nil {
+	if err := b.store(t).Register(settleContext(t, settleTime), &grant); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	config := b.config(t)
@@ -582,11 +581,11 @@ func TestAnIrreversibleBucketRefusesWritesButLists(t *testing.T) {
 		t.Fatalf("UpdateStream: %v", err)
 	}
 	store := b.store(t)
-	err := store.Register(settleContext(t, settleBudget), new(testGrant(t, 7)))
+	err := store.Register(settleContext(t, settleTime), new(testGrant(t, 7)))
 	if !errors.Is(err, tokenadmin.ErrStoreUnavailable) || !errors.Is(err, ErrIrreversible) {
 		t.Errorf("Register = %v, want ErrStoreUnavailable and ErrIrreversible", err)
 	}
-	if _, err := store.Revoke(settleContext(t, settleBudget), grant.ID); !errors.Is(err, tokenadmin.ErrRevokeBlocked) ||
+	if _, err := store.Revoke(settleContext(t, settleTime), grant.ID); !errors.Is(err, tokenadmin.ErrRevokeBlocked) ||
 		!errors.Is(err, ErrIrreversible) {
 		t.Errorf("Revoke = %v, want ErrRevokeBlocked from the bucket check, before any purge", err)
 	}
@@ -603,7 +602,7 @@ func TestADriftedBucketStillRevokesAndLists(t *testing.T) {
 	b := startBed(t, singleNode)
 	mustCreate(t, b.conn, singleNode)
 	grant := testGrant(t, 8)
-	if err := b.store(t).Register(settleContext(t, settleBudget), &grant); err != nil {
+	if err := b.store(t).Register(settleContext(t, settleTime), &grant); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	config := b.config(t)
@@ -616,13 +615,13 @@ func TestADriftedBucketStillRevokesAndLists(t *testing.T) {
 	if diff := cmp.Diff([]string{"MaxAge", "NoAck"}, store.ConfigNotes()); diff != "" {
 		t.Errorf("notes (-want +got):\n%s", diff)
 	}
-	if err := store.Register(settleContext(t, settleBudget), new(testGrant(t, 9))); !errors.Is(err, ErrBucketDrift) {
+	if err := store.Register(settleContext(t, settleTime), new(testGrant(t, 9))); !errors.Is(err, ErrBucketDrift) {
 		t.Errorf("Register = %v, want ErrBucketDrift", err)
 	}
 	if listed, err := store.List(t.Context()); err != nil || len(listed) != 1 {
 		t.Errorf("List = %v, %v", listed, err)
 	}
-	revocation, err := store.Revoke(settleContext(t, settleBudget), grant.ID)
+	revocation, err := store.Revoke(settleContext(t, settleTime), grant.ID)
 	if err != nil || revocation != tokenadmin.Revoked {
 		t.Errorf("Revoke = %v, %v; a drift must never block a revocation", revocation, err)
 	}
@@ -646,7 +645,7 @@ func TestAnInvalidEntryDisablesOnlyItsToken(t *testing.T) {
 	b := startBed(t, singleNode)
 	mustCreate(t, b.conn, singleNode)
 	good := testGrant(t, 10)
-	if err := b.store(t).Register(settleContext(t, settleBudget), &good); err != nil {
+	if err := b.store(t).Register(settleContext(t, settleTime), &good); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	for _, value := range []string{`{"v":2}`, strings.Repeat("x", MaxValueBytes+1)} {
@@ -731,7 +730,7 @@ func TestRegisterSettlesALostReply(t *testing.T) {
 	l := startLossy(t)
 	store := openStore(t, l.conn)
 	l.proxy.Intercept(once(subjectPrefix, natsjstest.LoseReply))
-	if err := store.Register(settleContext(t, settleBudget), new(testGrant(t, 11))); err != nil {
+	if err := store.Register(settleContext(t, settleTime), new(testGrant(t, 11))); err != nil {
 		t.Fatalf("Register after a lost reply = %v, want the settle to find its own record", err)
 	}
 	if l.proxy.AnswersAltered() != 1 {
@@ -744,7 +743,7 @@ func TestRegisterSettlesAnInProcessReply(t *testing.T) {
 	store := openStore(t, l.conn)
 	inProcess := []byte(`{"error":{"code":503,"err_code":10158,"description":"duplicate message id is in process"}}`)
 	l.proxy.Intercept(once(subjectPrefix, func() natsjstest.Verdict { return natsjstest.Answer(inProcess) }))
-	if err := store.Register(settleContext(t, settleBudget), new(testGrant(t, 12))); err != nil {
+	if err := store.Register(settleContext(t, settleTime), new(testGrant(t, 12))); err != nil {
 		t.Fatalf("Register after a 10158 = %v", err)
 	}
 }
@@ -766,7 +765,7 @@ func TestADuplicateWithoutTheKeyIsUnknown(t *testing.T) {
 			return natsjstest.Forward()
 		}
 	})
-	err := store.Register(settleContext(t, settleBudget), new(testGrant(t, 13)))
+	err := store.Register(settleContext(t, settleTime), new(testGrant(t, 13)))
 	if sent := published.Load(); !errors.Is(err, tokenadmin.ErrOutcomeUnknown) || sent != 1 {
 		t.Errorf("Register = %v after %d publishes; want unknown without retrying a duplicate", err, sent)
 	}
@@ -789,6 +788,45 @@ func TestRegisterWithLostRepliesEndsUnknownWithinTheBudget(t *testing.T) {
 	})
 }
 
+func TestTheCompensationBudgetFitsTwoAttempts(t *testing.T) {
+	tests := []struct {
+		name string
+		args time.Duration
+		want int
+	}{
+		{
+			name: "the budget of the program",
+			args: adminBudget().Compensation,
+			want: 2,
+		},
+		{
+			name: "five seconds",
+			args: 5 * time.Second,
+			want: 1,
+		},
+		{
+			name: "one attempt",
+			args: 2 * time.Second,
+			want: 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				silent := natsjstest.ConnectSilent(t)
+
+				_, err := storeOn(t, silent.NATS).Revoke(settleContext(t, tt.args), testGrant(t, 19).ID)
+
+				if !errors.Is(err, tokenadmin.ErrOutcomeUnknown) {
+					t.Errorf("Revoke = %v, want ErrOutcomeUnknown", err)
+				}
+				synctest.Wait()
+				difftest.Assert(t, "attempts to revoke", tt.want, silent.Requests(natsjstest.StreamPurgeAPIPrefix))
+			})
+		})
+	}
+}
+
 func storeOn(t *testing.T, client *nats.Conn) *Store {
 	t.Helper()
 	store, err := newStore(client, wallclock.System{})
@@ -801,12 +839,12 @@ func storeOn(t *testing.T, client *nats.Conn) *Store {
 func TestRevokeSettlesALostReply(t *testing.T) {
 	l := startLossy(t)
 	grant := testGrant(t, 15)
-	if err := l.store(t).Register(settleContext(t, settleBudget), &grant); err != nil {
+	if err := l.store(t).Register(settleContext(t, settleTime), &grant); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	store := openStore(t, l.conn)
 	l.proxy.Intercept(once(natsjstest.StreamPurgeAPIPrefix, natsjstest.LoseReply))
-	revocation, err := store.Revoke(settleContext(t, settleBudget), grant.ID)
+	revocation, err := store.Revoke(settleContext(t, settleTime), grant.ID)
 	if err != nil || revocation != tokenadmin.Absent {
 		t.Errorf("Revoke after a lost reply = %v, %v; want Absent", revocation, err)
 	}
@@ -886,7 +924,7 @@ func TestWritesDuringAReconnectEndUnavailable(t *testing.T) {
 
 func TestAFailedKeyReadStillReturnsTheDriftOfTheBucket(t *testing.T) {
 	l := startLossy(t)
-	if err := l.store(t).Register(settleContext(t, settleBudget), new(testGrant(t, 18))); err != nil {
+	if err := l.store(t).Register(settleContext(t, settleTime), new(testGrant(t, 18))); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	drifted := l.config(t)
@@ -916,7 +954,7 @@ func TestAFailedKeyReadStillReturnsTheDriftOfTheBucket(t *testing.T) {
 
 func TestAFailedKeyReadFailsTheRereadInsteadOfDroppingTheGrant(t *testing.T) {
 	l := startLossy(t)
-	if err := l.store(t).Register(settleContext(t, settleBudget), new(testGrant(t, 17))); err != nil {
+	if err := l.store(t).Register(settleContext(t, settleTime), new(testGrant(t, 17))); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	unavailable := []byte(`{"error":{"code":503,"err_code":10008,"description":"jetstream cluster not available"}}`)
@@ -941,7 +979,7 @@ func TestAKeyPurgedDuringARereadIsAbsent(t *testing.T) {
 	l := startLossy(t)
 	kept, purged := testGrant(t, 18), testGrant(t, 19)
 	for _, grant := range []*credential.Grant{&kept, &purged} {
-		if err := l.store(t).Register(settleContext(t, settleBudget), grant); err != nil {
+		if err := l.store(t).Register(settleContext(t, settleTime), grant); err != nil {
 			t.Fatalf("Register: %v", err)
 		}
 	}
@@ -977,10 +1015,10 @@ func TestAnIDHeldByAnotherTenantIsTaken(t *testing.T) {
 	grant := testGrant(t, 20)
 	other := grant
 	other.Tenant = "bank"
-	if err := b.store(t).Register(settleContext(t, settleBudget), &other); err != nil {
+	if err := b.store(t).Register(settleContext(t, settleTime), &other); err != nil {
 		t.Fatalf("Register of the other tenant: %v", err)
 	}
-	if err := b.store(t).Register(settleContext(t, settleBudget), &grant); !errors.Is(err, tokenadmin.ErrIDTaken) {
+	if err := b.store(t).Register(settleContext(t, settleTime), &grant); !errors.Is(err, tokenadmin.ErrIDTaken) {
 		t.Errorf("Register = %v, want ErrIDTaken for a grant of another tenant", err)
 	}
 	if listed, err := b.store(t).List(t.Context()); err != nil || len(listed) != 1 || listed[0].Tenant != "bank" {
@@ -999,7 +1037,7 @@ func TestAnInvalidRecordAtTheIDIsWithdrawn(t *testing.T) {
 	if _, err := b.js.Publish(t.Context(), keyOf(grant.ID), value); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
-	err = b.store(t).Register(settleContext(t, settleBudget), &grant)
+	err = b.store(t).Register(settleContext(t, settleTime), &grant)
 	if !errors.Is(err, ErrUnacceptedGrant) || !errors.Is(err, tokenadmin.ErrStoreUnavailable) {
 		t.Errorf("Register = %v; a record the directory refuses is not a taken id", err)
 	}
@@ -1012,7 +1050,7 @@ func TestAReadFailureAfterAFreshPublishIsASuccess(t *testing.T) {
 	l := startLossy(t)
 	store := openStore(t, l.conn)
 	l.proxy.Intercept(once(natsjstest.StreamMsgGetAPIPrefix, natsjstest.LoseReply))
-	if err := store.Register(settleContext(t, settleBudget), new(testGrant(t, 25))); err != nil {
+	if err := store.Register(settleContext(t, settleTime), new(testGrant(t, 25))); err != nil {
 		t.Errorf("Register = %v; an acknowledged publish stays a success when the read-back is lost", err)
 	}
 }
@@ -1021,7 +1059,7 @@ func TestAKVDeleteMarkerIsNeitherAGrantNorInvalid(t *testing.T) {
 	b := startBed(t, singleNode)
 	mustCreate(t, b.conn, singleNode)
 	deleted := testGrant(t, 22)
-	if err := b.store(t).Register(settleContext(t, settleBudget), new(testGrant(t, 21))); err != nil {
+	if err := b.store(t).Register(settleContext(t, settleTime), new(testGrant(t, 21))); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	marker := &nats.Msg{Subject: keyOf(deleted.ID), Header: nats.Header{operationHeader: []string{operationDelete}}}
@@ -1048,7 +1086,7 @@ func TestAFullBucketAfterALostPublishIsUnknown(t *testing.T) {
 		}
 	}
 	l.proxy.Intercept(once(subjectPrefix, natsjstest.Drop))
-	err := store.Register(settleContext(t, settleBudget), new(uniqueGrant(t, MaxGrants)))
+	err := store.Register(settleContext(t, settleTime), new(uniqueGrant(t, MaxGrants)))
 	if !errors.Is(err, tokenadmin.ErrOutcomeUnknown) || errors.Is(err, tokenadmin.ErrTokenLimit) {
 		t.Errorf("Register = %v; a full bucket after a publish that may have landed proves nothing", err)
 	}
@@ -1061,8 +1099,8 @@ func TestAClosedConnectionIsUnavailable(t *testing.T) {
 	store := openStore(t, conn)
 	conn.Control.NATS.Close()
 	grant := testGrant(t, 23)
-	registerErr := store.Register(settleContext(t, settleBudget), &grant)
-	_, revokeErr := store.Revoke(settleContext(t, settleBudget), grant.ID)
+	registerErr := store.Register(settleContext(t, settleTime), &grant)
+	_, revokeErr := store.Revoke(settleContext(t, settleTime), grant.ID)
 	for _, err := range []error{registerErr, revokeErr} {
 		if !errors.Is(err, tokenadmin.ErrStoreUnavailable) || errors.Is(err, tokenadmin.ErrOutcomeUnknown) {
 			t.Errorf("err = %v; a closed connection sends nothing", err)
@@ -1089,7 +1127,7 @@ func TestOnlyABucketPublishIsAGrant(t *testing.T) {
 	b := startBed(t, singleNode)
 	mustCreate(t, b.conn, singleNode)
 	legit := testGrant(t, 30)
-	if err := b.store(t).Register(settleContext(t, settleBudget), &legit); err != nil {
+	if err := b.store(t).Register(settleContext(t, settleTime), &legit); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	expected := func(id credential.ID) nats.Header {
@@ -1156,7 +1194,7 @@ func TestARegisterWritesExactlyItsThreeHeaders(t *testing.T) {
 	b := startBed(t, singleNode)
 	mustCreate(t, b.conn, singleNode)
 	grant := testGrant(t, 31)
-	if err := b.store(t).Register(settleContext(t, settleBudget), &grant); err != nil {
+	if err := b.store(t).Register(settleContext(t, settleTime), &grant); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	entry, found, err := leaderGet(t.Context(), b.raw, natsjs.LocalAPIPrefix, StreamName, keyOf(grant.ID))
@@ -1262,7 +1300,7 @@ func awaitStreamReply(t *testing.T, reader *bufio.Reader) {
 func TestAnUndecodableHeaderDisablesOnlyItsKey(t *testing.T) {
 	b := startBed(t, singleNode)
 	mustCreate(t, b.conn, singleNode)
-	if err := b.store(t).Register(settleContext(t, settleBudget), new(testGrant(t, 33))); err != nil {
+	if err := b.store(t).Register(settleContext(t, settleTime), new(testGrant(t, 33))); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	rawPublish(t, b.cluster.URLs()[0], keyOf(uniqueGrant(t, 950).ID), "NATS/1.0\r\nbogus line without a colon\r\n\r\n", "x")
@@ -1326,7 +1364,7 @@ func TestARevokeAnsweredByANonLeaderIsUnknownNotUnavailable(t *testing.T) {
 	mustCreate(t, conn, threeNodes)
 	store := openStore(t, conn)
 	grant := testGrant(t, 34)
-	if err := store.Register(settleContext(t, settleBudget), &grant); err != nil {
+	if err := store.Register(settleContext(t, settleTime), &grant); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	reader := bucketReader{
@@ -1353,7 +1391,7 @@ func TestARevokeAnsweredByANonLeaderIsUnknownNotUnavailable(t *testing.T) {
 	}
 	js := natsjstest.JetStream(t, cluster.Servers[keptNode].ClientURL())
 	awaitMetaLeaderless(t, js.Conn())
-	_, revokeErr := storeOn(t, js.Conn()).Revoke(settleContext(t, settleBudget), grant.ID)
+	_, revokeErr := storeOn(t, js.Conn()).Revoke(settleContext(t, settleTime), grant.ID)
 	if errors.Is(revokeErr, tokenadmin.ErrStoreUnavailable) {
 		t.Errorf("Revoke = %v; a non-leader answer may follow an applied purge, so it is never unavailable", revokeErr)
 	}
@@ -1385,7 +1423,7 @@ func TestARegisterTheDirectoryWouldRefuseIsAnError(t *testing.T) {
 	l.proxy.Intercept(once(natsjstest.StreamMsgGetAPIPrefix, func() natsjstest.Verdict {
 		return natsjstest.Answer([]byte(stripped))
 	}))
-	err = store.Register(settleContext(t, settleBudget), &grant)
+	err = store.Register(settleContext(t, settleTime), &grant)
 	if !errors.Is(err, ErrUnacceptedGrant) || !errors.Is(err, tokenadmin.ErrStoreUnavailable) {
 		t.Errorf("Register = %v; a grant stored without its publish headers is dead and must not be reported as issued", err)
 	}
@@ -1417,7 +1455,7 @@ func TestARefusedRecordThatCannotBeWithdrawnIsUnknown(t *testing.T) {
 			return natsjstest.Forward()
 		}
 	})
-	err = store.Register(settleContext(t, settleBudget), &grant)
+	err = store.Register(settleContext(t, settleTime), &grant)
 	if !errors.Is(err, ErrUnacceptedGrant) ||
 		!errors.Is(err, tokenadmin.ErrOutcomeUnknown) ||
 		errors.Is(err, tokenadmin.ErrStoreUnavailable) {
@@ -1437,7 +1475,7 @@ func TestAWithdrawalWhileOurPublishMayLandIsUnknown(t *testing.T) {
 	}
 	store := openStore(t, l.conn)
 	l.proxy.Intercept(once(subjectPrefix, natsjstest.LoseReply))
-	err = store.Register(settleContext(t, settleBudget), &grant)
+	err = store.Register(settleContext(t, settleTime), &grant)
 	if !errors.Is(err, ErrUnacceptedGrant) ||
 		!errors.Is(err, tokenadmin.ErrOutcomeUnknown) ||
 		errors.Is(err, tokenadmin.ErrStoreUnavailable) {
@@ -1469,7 +1507,7 @@ func TestADuplicateOfARefusedRecordIsUnknown(t *testing.T) {
 			return natsjstest.Forward()
 		}
 	})
-	err = store.Register(settleContext(t, settleBudget), &grant)
+	err = store.Register(settleContext(t, settleTime), &grant)
 	if !errors.Is(err, ErrUnacceptedGrant) || !errors.Is(err, tokenadmin.ErrOutcomeUnknown) {
 		t.Errorf("Register = %v; a deduplicated attempt may still have a twin in flight", err)
 	}
@@ -1496,7 +1534,7 @@ func TestAForeignGrantSeenAfterAFreshPublishIsTaken(t *testing.T) {
 	l.proxy.Intercept(once(natsjstest.StreamMsgGetAPIPrefix, func() natsjstest.Verdict {
 		return natsjstest.Answer([]byte(foreign))
 	}))
-	if err := store.Register(settleContext(t, settleBudget), &grant); !errors.Is(err, tokenadmin.ErrIDTaken) {
+	if err := store.Register(settleContext(t, settleTime), &grant); !errors.Is(err, tokenadmin.ErrIDTaken) {
 		t.Errorf("Register = %v; a grant of another tenant under the key is not our success", err)
 	}
 }

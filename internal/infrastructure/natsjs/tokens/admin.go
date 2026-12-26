@@ -74,10 +74,14 @@ func OpenAdmin(ctx context.Context, conn *natsjs.Conn, deps AdminDeps) (*tokenad
 	if err != nil {
 		return nil, fmt.Errorf("open the token bucket: %w", err)
 	}
-	return tokenadmin.NewAdmin(store, deps.Random, deps.Clock, deps.Output, tokenadmin.Budget{
+	return tokenadmin.NewAdmin(store, deps.Random, deps.Clock, deps.Output, adminBudget())
+}
+
+func adminBudget() tokenadmin.Budget {
+	return tokenadmin.Budget{
 		Settle:       settleTime,
 		Compensation: compensation,
-	})
+	}
 }
 
 func IssuedNote(id credential.ID, tenant string) string {

@@ -118,3 +118,22 @@ func TestABubbleSharesNoPooledTimerWithTheTestsAroundIt(t *testing.T) {
 	})
 	leaveTimersInThePool(t)
 }
+
+func TestASilentServerCountsTheRequestsOfASubjectPrefix(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		silent := ConnectSilent(t)
+		for _, subject := range []string{"purge.a", "purge.b", "read.a"} {
+			if err := silent.NATS.Publish(subject, nil); err != nil {
+				t.Fatalf("Publish %s: %v", subject, err)
+			}
+		}
+
+		synctest.Wait()
+
+		difftest.Assert(t, "purge, read, other", []int{2, 1, 0}, []int{
+			silent.Requests("purge."),
+			silent.Requests("read."),
+			silent.Requests("other."),
+		})
+	})
+}
