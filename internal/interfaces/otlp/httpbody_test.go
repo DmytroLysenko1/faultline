@@ -146,16 +146,16 @@ func encodedSpans(t *testing.T) []byte {
 	return otlptest.Encode(t, oneSpan())
 }
 
-func gzipped(t *testing.T, parts ...[]byte) []byte {
-	t.Helper()
+func gzipped(tb testing.TB, parts ...[]byte) []byte {
+	tb.Helper()
 	var stream bytes.Buffer
 	for _, part := range parts {
 		writer := gzip.NewWriter(&stream)
 		if _, err := writer.Write(part); err != nil {
-			t.Fatalf("gzip a part: %v", err)
+			tb.Fatalf("gzip a part: %v", err)
 		}
 		if err := writer.Close(); err != nil {
-			t.Fatalf("close a gzip member: %v", err)
+			tb.Fatalf("close a gzip member: %v", err)
 		}
 	}
 	return stream.Bytes()

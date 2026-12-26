@@ -1,7 +1,6 @@
 package otlp
 
 import (
-	"compress/gzip"
 	"errors"
 	"fmt"
 	"io"
@@ -36,6 +35,7 @@ func (t *transportReader) Read(p []byte) (int, error) {
 type httpBody struct {
 	transport  *transportReader
 	negotiated negotiatedBody
+	gzip       *gzipReaders
 	request    *http.Request
 	codec      *decodelimit.Codec
 	holdLimit  time.Duration
@@ -52,10 +52,18 @@ func (b *httpBody) read() (ptraceotlp.ExportRequest, error) {
 }
 
 func (b *httpBody) wire() ([]byte, error) {
-	source, err := b.decoded()
-	if err != nil {
-		return nil, b.classify(err)
+	if b.negotiated.Encoding != gzipEncoding {
+		return b.limited(b.transport)
 	}
+	unzipped, err := b.gzip.open(b.transport)
+	if err != nil {
+		return nil, b.classify(fmt.Errorf("open the gzip stream: %w", err))
+	}
+	wire, err := b.limited(unzipped)
+	return wire, errors.Join(err, unzipped.Close())
+}
+
+func (b *httpBody) limited(source io.Reader) ([]byte, error) {
 	wire, err := io.ReadAll(io.LimitReader(source, MaxRecvMsgBytes+1))
 	if err != nil {
 		return nil, b.classify(err)
@@ -64,17 +72,6 @@ func (b *httpBody) wire() ([]byte, error) {
 		return nil, fmt.Errorf("decoded body over %d bytes: %w", MaxRecvMsgBytes, errBodyTooLarge)
 	}
 	return wire, nil
-}
-
-func (b *httpBody) decoded() (io.Reader, error) {
-	if b.negotiated.Encoding != gzipEncoding {
-		return b.transport, nil
-	}
-	unzipped, err := gzip.NewReader(b.transport)
-	if err != nil {
-		return nil, fmt.Errorf("open the gzip stream: %w", err)
-	}
-	return unzipped, nil
 }
 
 func (b *httpBody) classify(err error) error {
