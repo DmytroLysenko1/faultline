@@ -36,6 +36,7 @@ linters:
     - copyloopvar
     - exhaustive
     - gocritic
+    - modernize
 
     - funlen
     - gocyclo

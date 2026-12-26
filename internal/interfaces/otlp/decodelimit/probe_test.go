@@ -4,6 +4,7 @@ package decodelimit_test
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -17,8 +18,8 @@ type probedMessage struct {
 
 func within(numbers ...protowire.Number) func(encoded []byte) []byte {
 	return func(encoded []byte) []byte {
-		for index := len(numbers) - 1; index >= 0; index-- {
-			encoded = message(numbers[index], encoded)
+		for _, number := range slices.Backward(numbers) {
+			encoded = message(number, encoded)
 		}
 		return encoded
 	}

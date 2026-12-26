@@ -3450,19 +3450,15 @@ func rejectFloodCases() []rejectFloodCase {
 	foreignMedia := bodyless(http.MethodPost, tracesPath.String(), bearerOf(otlptest.Token))
 	foreignMedia.headers[0] = contentTypeHeader.String() + ": " + textMediaType
 	return append(cases, rejectFloodCase{
-		rejectedRequest: rejectedRequest{
-			name:    "foreign media type",
-			request: foreignMedia,
-			status:  http.StatusUnsupportedMediaType,
-		},
+		name:     "foreign media type",
+		request:  foreignMedia,
+		status:   http.StatusUnsupportedMediaType,
 		prepare:  func(httpPort) {},
 		newcomer: exportAccepted,
 	}, rejectFloodCase{
-		rejectedRequest: rejectedRequest{
-			name:    "handler shutting down",
-			request: bodyless(http.MethodPost, tracesPath.String(), bearerOf(otlptest.Token)),
-			status:  http.StatusServiceUnavailable,
-		},
+		name:    "handler shutting down",
+		request: bodyless(http.MethodPost, tracesPath.String(), bearerOf(otlptest.Token)),
+		status:  http.StatusServiceUnavailable,
 		prepare: func(port httpPort) {
 			port.fixture.handler.inFlight.close()
 		},

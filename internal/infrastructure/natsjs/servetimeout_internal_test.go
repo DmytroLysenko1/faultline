@@ -70,11 +70,9 @@ func TestEachURLGetsItsShareOfTheCallersDeadlineCappedByTheConnectTimeout(t *tes
 				ctx, cancel := servingCaller(t.Context(), tt.args)
 				defer cancel()
 				got, err := serveTimeout(ctx, &settled{
-					ConnOptions: ConnOptions{
-						URLs:           make([]string, threeURLs),
-						ConnectTimeout: urlConnectTimeout,
-						Clock:          wallclock.System{},
-					},
+					URLs:           make([]string, threeURLs),
+					ConnectTimeout: urlConnectTimeout,
+					Clock:          wallclock.System{},
 				})
 				if !errors.Is(err, tt.wantErr) {
 					t.Fatalf("err = %v, want %v", err, tt.wantErr)

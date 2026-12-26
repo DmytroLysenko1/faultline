@@ -163,7 +163,7 @@ func TestOwnersListsTheMappedOwnerPackagesOfTheChangedFiles(t *testing.T) {
 			root := gitxtest.Init(t)
 			writeFile(t, filepath.Join(root, corpusMap), tt.mapText)
 			writeFile(t, filepath.Join(root, "go.mod"), "module owners\n")
-			for _, name := range strings.Fields(tt.changed) {
+			for name := range strings.FieldsSeq(tt.changed) {
 				if !slices.Contains(tt.deleted, name) {
 					writeFile(t, filepath.Join(root, name), "package "+path.Base(path.Dir(name))+"\n")
 				}

@@ -25,11 +25,11 @@ func Instance(user string) string {
 }
 
 func ByClientName(clientName string) (natsjstest.Rights, bool) {
-	at := strings.LastIndex(clientName, LinkSeparator)
-	if at < 0 {
+	instance, _, linked := strings.CutLast(clientName, LinkSeparator)
+	if !linked {
 		return natsjstest.Rights{}, false
 	}
-	user, tested := strings.CutSuffix(clientName[:at], InstanceSuffix)
+	user, tested := strings.CutSuffix(instance, InstanceSuffix)
 	if !tested {
 		return natsjstest.Rights{}, false
 	}

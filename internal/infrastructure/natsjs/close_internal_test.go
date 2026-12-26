@@ -19,9 +19,7 @@ import (
 func silentLink(t *testing.T, role string) *Link {
 	t.Helper()
 	options := &settled{
-		ConnOptions: ConnOptions{
-			Clock: wallclock.System{},
-		},
+		Clock:  wallclock.System{},
 		logger: slog.New(slog.DiscardHandler),
 	}
 	link, closed := newLink(role, "")

@@ -30,7 +30,7 @@ type asyncLine struct {
 func asyncLines(t *testing.T, logs *bytes.Buffer) []asyncLine {
 	t.Helper()
 	var lines []asyncLine
-	for _, raw := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+	for raw := range strings.SplitSeq(strings.TrimSpace(logs.String()), "\n") {
 		record := map[string]any{}
 		if err := json.Unmarshal([]byte(raw), &record); err != nil {
 			t.Fatalf("log line is not JSON: %v", err)

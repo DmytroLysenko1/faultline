@@ -32,12 +32,10 @@ func (o *object) metaID() string {
 
 func (o *object) info(bucket string) *jetstream.ObjectInfo {
 	return &jetstream.ObjectInfo{
-		ObjectMeta: jetstream.ObjectMeta{
-			Name:    o.name,
-			Headers: encodeMeta(&o.meta),
-			Opts: &jetstream.ObjectMetaOptions{
-				ChunkSize: o.chunkSize,
-			},
+		Name:    o.name,
+		Headers: encodeMeta(&o.meta),
+		Opts: &jetstream.ObjectMetaOptions{
+			ChunkSize: o.chunkSize,
 		},
 		Bucket:  bucket,
 		NUID:    o.nuid,

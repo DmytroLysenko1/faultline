@@ -41,7 +41,7 @@ func (s demoShell) podsLeft(t *testing.T) []string {
 	t.Helper()
 	deleted := strings.Fields(s.readState(t, tokensPodDeleted))
 	left := []string{}
-	for _, pod := range strings.Fields(s.readState(t, tokensPodCreated)) {
+	for pod := range strings.FieldsSeq(s.readState(t, tokensPodCreated)) {
 		if !slices.Contains(deleted, pod) {
 			left = append(left, pod)
 		}

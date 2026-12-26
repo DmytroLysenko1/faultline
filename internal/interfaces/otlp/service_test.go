@@ -269,10 +269,8 @@ func serveHTTPPort(t *testing.T, setup portSetup, secure bool) httpPort {
 		trusting: trusting,
 	}
 	return httpPort{
-		limitedPort: limitedPort{
-			listener: listener,
-			dial:     dialer.dialAny,
-		},
+		listener:   listener,
+		dial:       dialer.dialAny,
 		httpDialer: dialer,
 		fixture:    served,
 	}
