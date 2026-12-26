@@ -350,6 +350,22 @@ func TestAFailureKeepsItsCause(t *testing.T) {
 	}
 }
 
+func TestAnUnsetStepIsNeverASuccess(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		script := &scripted{
+			steps: []next{{}},
+			sent:  []bool{true},
+			start: time.Now(),
+		}
+
+		err := untilSettled(settleContext(t, budget), wallclock.System{}, script.try)
+
+		if !errors.Is(err, tokenadmin.ErrOutcomeUnknown) {
+			t.Errorf("untilSettled of an unset step = %v, want %v", err, tokenadmin.ErrOutcomeUnknown)
+		}
+	})
+}
+
 func TestACanceledCallerStartsNoAttempt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), budget)
 	cancel()

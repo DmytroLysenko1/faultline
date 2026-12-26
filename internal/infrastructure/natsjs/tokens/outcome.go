@@ -24,7 +24,7 @@ const (
 type move uint8
 
 const (
-	moveDone move = iota
+	moveDone move = iota + 1
 	moveRetry
 	moveSettle
 	moveFail
