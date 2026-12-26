@@ -121,7 +121,7 @@ func replayInto(t *testing.T, limits *topology.Limits, lines []ptrace.Traces, af
 		t.Fatalf("NewBuilder: %v", err)
 	}
 	journal := &collectingJournal{clock: clock}
-	accept := otlptest.AcceptBatch(t, journal)
+	accept := otlptest.AcceptBatch(t, journal, nil)
 	for _, line := range lines {
 		clock.AdvanceTo(lastEnd(line))
 		if _, err := accept.Execute(t.Context(), spanmap.AcceptCommand(line)); err != nil {

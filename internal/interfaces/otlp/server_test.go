@@ -417,7 +417,7 @@ func TestRoutedSpansKeepAnOperationNamePerSpan(t *testing.T) {
 			journal := &namingJournal{
 				names: make(map[string]struct{}),
 			}
-			accept := otlptest.AcceptBatch(t, journal)
+			accept := otlptest.AcceptBatch(t, journal, nil)
 			h := start(t, accept.Execute)
 			traces := otlptest.RoutedSpans(t, tt.Args)
 			if err := sendRaw(t.Context(), h.Conn, otlptest.Encode(t, traces)); err != nil {

@@ -58,7 +58,7 @@ func startPipeline(t *testing.T, limits journaltest.Limits) pipeline {
 		t.Fatalf("journaltest.NewMemory: %v", err)
 	}
 	settings := otlp.DefaultOptions(slog.New(slog.DiscardHandler), clock)
-	accept := otlptest.AcceptBatch(t, journal)
+	accept := otlptest.AcceptBatch(t, journal, nil)
 	listener := otlptest.ListenInMemory(bufferBytes)
 	received, err := otlp.NewIngest(t.Context(), accept, otlp.Guards{
 		Tap:       otlp.NewTap(otlptest.Admitting(), settings),

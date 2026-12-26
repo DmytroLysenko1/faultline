@@ -9,5 +9,5 @@ import (
 
 func newAcceptBatch(tb testing.TB) *ingest.AcceptBatch {
 	tb.Helper()
-	return otlptest.AcceptBatch(tb, otlptest.DiscardJournal{})
+	return otlptest.AcceptBatch(tb, otlptest.DiscardJournal{}, nil)
 }

@@ -124,7 +124,7 @@ func (s *system) startOTLP(t *testing.T) ptraceotlp.GRPCClient {
 		At: time.Unix(0, 0),
 	}
 	settings := otlp.DefaultOptions(slog.New(slog.DiscardHandler), clock)
-	accept := otlptest.AcceptBatch(t, s.journal)
+	accept := otlptest.AcceptBatch(t, s.journal, nil)
 	listener := otlptest.ListenInMemory(bufferBytes)
 	received, err := otlp.NewIngest(t.Context(), accept, otlp.Guards{
 		Tap:       otlp.NewTap(otlptest.Admitting(), settings),

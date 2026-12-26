@@ -55,7 +55,7 @@ func NewHolding(tb testing.TB, requests int) Holding {
 	return Holding{
 		Arrived: make(chan struct{}, requests),
 		Release: make(chan struct{}),
-		accept:  AcceptBatch(tb, DiscardJournal{}),
+		accept:  AcceptBatch(tb, DiscardJournal{}, nil),
 	}
 }
 

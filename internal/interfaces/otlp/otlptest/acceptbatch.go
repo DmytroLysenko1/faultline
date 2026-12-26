@@ -7,9 +7,9 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 )
 
-func AcceptBatch(tb testing.TB, journal ingest.SpanJournal) *ingest.AcceptBatch {
+func AcceptBatch(tb testing.TB, journal ingest.SpanJournal, rules *operation.Rules) *ingest.AcceptBatch {
 	tb.Helper()
-	accept, err := ingest.NewAcceptBatch(journal, operation.NewNormalizer(nil))
+	accept, err := ingest.NewAcceptBatch(journal, operation.NewNormalizer(rules))
 	if err != nil {
 		tb.Fatalf("NewAcceptBatch: %v", err)
 	}
