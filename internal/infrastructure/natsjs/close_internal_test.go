@@ -284,17 +284,18 @@ func TestCloseCutsALinkThatHoldsTheLibraryLock(t *testing.T) {
 
 func TestAWireCutDuringADialKeepsNoSocket(t *testing.T) {
 	held := &wire{}
-	dialer := cuttingDialer{
-		wire: held,
-		dialer: &pipeNetwork{
-			first: func(ctx context.Context) (net.Conn, error) {
-				if _, err := held.cut(); err != nil {
-					return nil, err
-				}
-				return servedBy(greetThenReadNothing)(ctx)
-			},
-			later: servedBy(greetThenReadNothing),
+	network := &pipeNetwork{
+		first: func(ctx context.Context) (net.Conn, error) {
+			if _, err := held.cut(); err != nil {
+				return nil, err
+			}
+			return servedBy(greetThenReadNothing)(ctx)
 		},
+		later: servedBy(greetThenReadNothing),
+	}
+	dialer := cuttingDialer{
+		wire:   held,
+		dialer: network,
 	}
 
 	_, during := dialer.Dial("tcp", "cut:4222")
@@ -304,6 +305,7 @@ func TestAWireCutDuringADialKeepsNoSocket(t *testing.T) {
 		errors.Is(during, errWireCut),
 		errors.Is(after, errWireCut),
 	})
+	difftest.Assert(t, "dials that reached the network", int64(1), network.dials.Load())
 	if _, err := held.conn.Write([]byte("late")); !errors.Is(err, io.ErrClosedPipe) {
 		t.Errorf("a write after the cut = %v, want the closed socket", err)
 	}
