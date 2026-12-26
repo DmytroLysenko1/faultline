@@ -145,6 +145,7 @@ The skeleton runs one `faultline all` pod (the image entrypoint) and one NATS po
 | the write probe got no answer within 2 s for some subject of a link, or could not read the user's account in a cluster | Error `nats.write_probe_unresolved{stage=conn/write_probe, link, unresolved, hint}`: `link` names the link, `unresolved` the subjects without an answer; the start is held up to 2 s per link | code 1 |
 | the checkpoint cannot be restored | Error `checkpoint.restore_failed{hint="CHECKPOINT_RECOVERY=discard:p0:…"}` | code 1 |
 | another program holds the port of `PPROF_ADDR` | Error `lifecycle.start_failed{stage=pprof/listen}`, `error` names the address; the role does not start without this port, set `PPROF_ADDR` to a free one or leave it empty | code 1 |
+| the settings are accepted | Info `lifecycle.version{commit, commit_time, modified, go_version}`, one line per start of `all`, `ingester`, `processor` and `provision` at every `LOG_LEVEL`: which code runs; `modified` is `true` when the source tree had uncommitted changes, a fact the build does not know is `unknown` | — |
 | a port is open | Info `lifecycle.listening{layer, component, address}`, one line per listener at every `LOG_LEVEL`: `component` is `pprof`, `api`, `otlp` or `otlp-http`, `address` is the address the socket holds, also when the variable names port 0 | — |
 | everything is up | Info `lifecycle.state{state=serving}`, `/readyz` 200 | — |
 

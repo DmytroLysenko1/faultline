@@ -527,7 +527,7 @@ stateDiagram-v2
 | `TOMBSTONE_MAX` | `1000000` | 1 … 5 000 000 |
 | `GRAPH_MAX_NODES` | `10000` | 1 … 20 000 |
 | `GRAPH_MAX_EDGES` | `50000` | 1 … 100 000 |
-| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`; строку `lifecycle.listening` не скрывает ни один уровень |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`; строки `lifecycle.listening` и `lifecycle.version` не скрывает ни один уровень |
 | `SELF_TRACING_ENDPOINT` | пусто (no-op) | `host:port`, не равный `OTLP_GRPC_ADDR`; без TLS — только внутри кластера; трассируется только путь API (см. «Self-tracing», срез 5b-3) |
 | `GOMEMLIMIT` (рантайм Go) | `memory.max × 1408 / 2048` в контейнере, иначе `1408MiB` | число с единицей рантайма; `off` и значение больше `memory.max` — отказ старта (срез 5b-1, D5) |
 

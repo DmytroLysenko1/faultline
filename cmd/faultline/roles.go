@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"runtime/debug"
 	"slices"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
@@ -171,7 +172,9 @@ func (r roleRecipe[S]) run(current *process) int {
 	if err != nil {
 		return fail(current.Stderr, err)
 	}
-	return int(rolestack.Launch(context.Background(), current.Notify, role))
+	ctx := context.Background()
+	rolestack.LogVersion(ctx, role.Logger, role.Clock, rolestack.VersionOf(debug.ReadBuildInfo))
+	return int(rolestack.Launch(ctx, current.Notify, role))
 }
 
 func prepareRole[S any](current *process, recipe roleRecipe[S]) (*rolestack.Stack, error) {

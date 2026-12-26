@@ -24,7 +24,7 @@ func (s *Stack) logListening(ctx context.Context, current *Layer) {
 		return
 	}
 	for _, listening := range current.Listening() {
-		s.logUnhidden(ctx, EventListening,
+		logUnhidden(ctx, s.Logger, s.Clock, EventListening,
 			slog.String("layer", current.Name),
 			slog.String("component", listening.Component),
 			slog.String("address", listening.Address),
@@ -32,10 +32,10 @@ func (s *Stack) logListening(ctx context.Context, current *Layer) {
 	}
 }
 
-func (s *Stack) logUnhidden(ctx context.Context, event string, attrs ...slog.Attr) {
-	record := slog.NewRecord(s.Clock.Now(), slog.LevelInfo, event, 0)
+func logUnhidden(ctx context.Context, logger *slog.Logger, clock timeSource, event string, attrs ...slog.Attr) {
+	record := slog.NewRecord(clock.Now(), slog.LevelInfo, event, 0)
 	record.AddAttrs(attrs...)
-	if err := s.Logger.Handler().Handle(ctx, record); err != nil {
-		s.Logger.WarnContext(ctx, event, "error", err)
+	if err := logger.Handler().Handle(ctx, record); err != nil {
+		logger.WarnContext(ctx, event, "error", err)
 	}
 }
