@@ -21,11 +21,20 @@ linters:
     - errcheck
     - errorlint
     - nilerr
+    - nilnesserr
+    - errchkjson
     - err113
     - errname
     - wrapcheck
 
     - govet
+    - durationcheck
+    - gochecknoinits
+    - nakedret
+    - nolintlint
+    - recvcheck
+    - interfacebloat
+    - sloglint
     - staticcheck
     - ineffassign
     - unused
@@ -50,6 +59,16 @@ linters:
     - mnd
 
   settings:
+    govet:
+      enable:
+        - nilness
+    interfacebloat:
+      max: 3
+    nakedret:
+      max-func-lines: 0
+    nolintlint:
+      require-explanation: true
+      require-specific: true
     wrapcheck:
       ignore-package-globs:
         - github.com/DmytroLysenko1/faultline/*
