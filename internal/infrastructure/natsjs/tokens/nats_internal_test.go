@@ -800,6 +800,11 @@ func TestTheCompensationBudgetFitsTwoAttempts(t *testing.T) {
 			want: 2,
 		},
 		{
+			name: "the budget of the program after 50 ms of delay",
+			args: adminBudget().Compensation - 50*time.Millisecond,
+			want: 2,
+		},
+		{
 			name: "five seconds",
 			args: 5 * time.Second,
 			want: 1,
