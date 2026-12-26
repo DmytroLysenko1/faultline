@@ -207,7 +207,7 @@ func createStream(ctx context.Context, js jetstream.JetStream, want *bucketWant)
 		return err
 	})
 	info, err := natsjs.FoundAfterCreate(ctx, js, want.config.Name, err)
-	if err != nil || info == nil {
+	if info == nil {
 		return nil, err
 	}
 	return fit(ctx, js, want, info)

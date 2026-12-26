@@ -278,7 +278,7 @@ func (p plan) reader() configReader {
 
 func (w writer) createOrUpdate(ctx context.Context, next plan) error {
 	got, err := w.found(ctx, next)
-	if err != nil || got == nil {
+	if got == nil {
 		return err
 	}
 	if drifts := olderOrDrift(next.want, &got.Config); len(drifts) > 0 {

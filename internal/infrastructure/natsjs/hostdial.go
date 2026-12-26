@@ -21,8 +21,8 @@ type hostNetwork interface {
 }
 
 type machineNetwork struct {
-	*net.Resolver
-	*net.Dialer
+	net.Resolver
+	net.Dialer
 }
 
 type hostDialer struct {
@@ -43,10 +43,7 @@ func (o *settled) hostNetwork() hostNetwork {
 	if o.Network != nil {
 		return o.Network
 	}
-	return machineNetwork{
-		Resolver: net.DefaultResolver,
-		Dialer:   &net.Dialer{},
-	}
+	return &machineNetwork{}
 }
 
 func (d hostDialer) Dial(network, address string) (net.Conn, error) {
@@ -78,9 +75,8 @@ func (d hostDialer) shuffledAddresses(ctx context.Context, address string) ([]st
 	}
 	if len(found) == 0 {
 		return nil, fmt.Errorf("look a nats host up: %w", &net.DNSError{
-			Err:        noAddressFound,
-			Name:       host,
-			IsNotFound: true,
+			Err:  noAddressFound,
+			Name: host,
 		})
 	}
 	addresses := lo.Map(found, func(ip string, _ int) string {
