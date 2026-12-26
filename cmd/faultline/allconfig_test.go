@@ -264,16 +264,18 @@ func TestAllNamesOperationsWithItsRouteRules(t *testing.T) {
 	}
 
 	difftest.Assert(t, "rejected spans", int64(0), response.PartialSuccess().RejectedSpans())
-	got := streamOperations(t, cluster.URLs()[0], run.setup.Journal.Topology)
+	got := lo.Map(streamSpans(t, cluster.URLs()[0], run.setup.Journal.Topology), func(stored span.Span, _ int) string {
+		return stored.Operation.Name
+	})
 	difftest.Assert(t, "operations in the stream the graph reads", []string{routedTemplate}, got)
 	run.sig.Send()
 	rolestacktest.AssertCode(t, <-run.done, rolestack.ExitOK, run.logs)
 }
 
-func streamOperations(t *testing.T, url string, streams natsjs.Topology) []string {
+func streamSpans(t *testing.T, url string, streams natsjs.Topology) []span.Span {
 	t.Helper()
 	js := natsjstest.JetStream(t, url)
-	var names []string
+	var found []span.Span
 	for partition := range uint16(streams.Partitions) {
 		stream, err := js.Stream(t.Context(), streams.Stream(partition))
 		if err != nil {
@@ -284,13 +286,13 @@ func streamOperations(t *testing.T, url string, streams natsjs.Topology) []strin
 			if err != nil {
 				t.Fatalf("GetMsg %d: %v", sequence+1, err)
 			}
-			names = append(names, recordOperations(t, stored.Data, partition)...)
+			found = append(found, recordSpans(t, stored.Data, partition)...)
 		}
 	}
-	return names
+	return found
 }
 
-func recordOperations(t *testing.T, data []byte, partition uint16) []string {
+func recordSpans(t *testing.T, data []byte, partition uint16) []span.Span {
 	t.Helper()
 	header, err := record.ReadHeader(data, partition, recordFootprint)
 	if err != nil {
@@ -300,9 +302,7 @@ func recordOperations(t *testing.T, data []byte, partition uint16) []string {
 	if err != nil {
 		t.Fatalf("Decode: %v", err)
 	}
-	return lo.Map(spans, func(stored span.Span, _ int) string {
-		return stored.Operation.Name
-	})
+	return spans
 }
 
 func TestAllServesOnOneNATSConnection(t *testing.T) {

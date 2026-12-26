@@ -84,7 +84,7 @@ type namedNetwork struct {
 	*answeringAddresses
 }
 
-func dialShuffled(network namedNetwork) dialOutcome {
+func dialShuffled(ctx context.Context, network namedNetwork) dialOutcome {
 	dialer := hostDialer{
 		network: network,
 		clock:   wallclock.System{},
@@ -93,7 +93,7 @@ func dialShuffled(network namedNetwork) dialOutcome {
 	var outcome dialOutcome
 	for range shuffledDials {
 		began := time.Now()
-		if _, err := dialer.Dial("tcp", namedHost); err != nil {
+		if _, err := dialer.DialContext(ctx, "tcp", namedHost); err != nil {
 			outcome.failed++
 		}
 		outcome.slowest = max(outcome.slowest, time.Since(began))
@@ -201,7 +201,7 @@ func TestAHostIsReachedWhileOneOfItsAddressesAnswers(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				got := dialShuffled(namedNetwork{
+				got := dialShuffled(t.Context(), namedNetwork{
 					namedAddresses: tt.args,
 					answeringAddresses: &answeringAddresses{
 						live: []string{tt.live},
@@ -224,6 +224,7 @@ func TestALookupThatFindsNoAddressIsADNSFailure(t *testing.T) {
 			clock:   wallclock.System{},
 			timeout: shortestTimeout,
 		},
+		wire: &wire{},
 	}
 
 	conn, err := dialer.Dial("tcp", namedHost)
@@ -247,7 +248,7 @@ func TestAFailedLookupIsReportedInTheWordsOfTheResolver(t *testing.T) {
 		timeout: shortestTimeout,
 	}
 
-	conn, err := dialer.Dial("tcp", namedHost)
+	conn, err := dialer.DialContext(t.Context(), "tcp", namedHost)
 
 	if conn != nil || !errors.Is(err, errResolverBroken) {
 		t.Errorf("Dial = %v, %v, want no connection and %v", conn, err, errResolverBroken)
@@ -341,7 +342,7 @@ func TestAnAddressWithoutAPortIsRefusedBeforeTheLookup(t *testing.T) {
 		timeout: shortestTimeout,
 	}
 
-	conn, err := dialer.Dial("tcp", "nats.test")
+	conn, err := dialer.DialContext(t.Context(), "tcp", "nats.test")
 
 	if _, refused := errors.AsType[*net.AddrError](err); conn != nil || !refused {
 		t.Errorf("Dial = %v, %v, want no connection and a refused address", conn, err)
@@ -385,7 +386,7 @@ func TestADialReleasesTheTimeLimitsItSet(t *testing.T) {
 		timeout: time.Hour,
 	}
 
-	if conn, err := dialer.Dial("tcp", namedHost); conn != nil || err == nil {
+	if conn, err := dialer.DialContext(t.Context(), "tcp", namedHost); conn != nil || err == nil {
 		t.Fatalf("Dial = %v, %v, want no connection and an error", conn, err)
 	}
 
@@ -400,7 +401,7 @@ func TestEveryAddressOfAHostIsTriedFirstNowAndThen(t *testing.T) {
 			live: []string{"192.0.2.1:4222", "192.0.2.2:4222", "192.0.2.3:4222"},
 		}
 
-		dialShuffled(namedNetwork{
+		dialShuffled(t.Context(), namedNetwork{
 			namedAddresses: namedAddresses{
 				found: addressesUpTo(3),
 			},
@@ -432,7 +433,7 @@ func TestAnAddressLiteralIsNeverLookedUp(t *testing.T) {
 			timeout: shortestTimeout,
 		}
 
-		_, err := dialer.Dial("tcp", address)
+		_, err := dialer.DialContext(t.Context(), "tcp", address)
 
 		difftest.Assert(t, "dial of "+address, "", difftest.ErrText(err))
 		difftest.Assert(t, "dialed", []string{address}, network.tried)

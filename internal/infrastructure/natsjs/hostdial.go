@@ -46,8 +46,8 @@ func (o *settled) hostNetwork() hostNetwork {
 	return &machineNetwork{}
 }
 
-func (d hostDialer) Dial(network, address string) (net.Conn, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), d.timeout)
+func (d hostDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, d.timeout)
 	defer cancel()
 	addresses, err := d.shuffledAddresses(ctx, address)
 	if err != nil {

@@ -250,8 +250,8 @@ func TestARoleClosesItsLinksAfterAFullSocketWasCut(t *testing.T) {
 	}
 	publishQueued(publish)
 
-	if err := conn.Close(t.Context()); err != nil && !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("Close = %v, want nil: the role would exit with code 1", err)
+	if err := conn.Close(t.Context()); err != nil {
+		cutLinks(t, err)
 	}
 
 	for _, link := range conn.Links() {
@@ -320,7 +320,7 @@ func TestAFailedWriteClosesItsConnection(t *testing.T) {
 				writeErr: os.ErrDeadlineExceeded,
 				closeErr: errCloseBroken,
 			},
-			want: "write to the nats socket: i/o timeout\nthe descriptor is broken",
+			want: "write to the nats socket: i/o timeout\nclose the nats socket: the descriptor is broken",
 		},
 	}
 	for _, tt := range tests {

@@ -110,6 +110,18 @@ func TestAFailedCloseOnlyAddsANote(t *testing.T) {
 			args: context.DeadlineExceeded,
 			want: "close the NATS connection: context deadline exceeded\n",
 		},
+		{
+			name: "a link closed by force",
+			args: &natsjs.CutError{
+				Links: []natsjs.CutLink{
+					{
+						Role:   "publish",
+						Reason: natsjs.CutUnanswered,
+					},
+				},
+			},
+			want: "close the NATS connection: nats links closed by force: publish: nats did not end the connection in time\n",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

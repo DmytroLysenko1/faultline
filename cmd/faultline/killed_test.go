@@ -495,13 +495,18 @@ func (l *processorLife) exit(t *testing.T, within time.Duration) int {
 	return 0
 }
 
-func (l *processorLife) stop(t *testing.T) {
+func (l *processorLife) terminate(t *testing.T) int {
 	t.Helper()
 	if err := l.command.Process.Signal(syscall.SIGTERM); err != nil {
 		<-l.exited
 		l.exitedBefore(t, "its SIGTERM")
 	}
-	if code := l.exit(t, killStopDeadline); code != exitOK {
+	return l.exit(t, killStopDeadline)
+}
+
+func (l *processorLife) stop(t *testing.T) {
+	t.Helper()
+	if code := l.terminate(t); code != exitOK {
 		t.Errorf("the last life ended with %v (%v):\n%s", l.command.ProcessState, l.waitErr, l.tail())
 	}
 }

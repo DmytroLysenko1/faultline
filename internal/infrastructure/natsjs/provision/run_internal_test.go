@@ -3,6 +3,7 @@ package provision
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -166,6 +167,54 @@ func TestProvisionCreatesEveryPartitionAndASecondRunFindsNothingToChange(t *test
 		clean,
 	}, []any{first, afterFirst, second, afterSecond})
 	difftest.Assert(t, "usage warnings", 0, len(logs.All(t, eventShrunkBelowUsage))+len(logs.All(t, eventUsedAboveWant)))
+}
+
+func goodbyeUnansweredAfter(t *testing.T, url, stream string) string {
+	t.Helper()
+	proxy := natsjstest.StartProxy(t, url)
+	proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
+		if strings.HasSuffix(f.Subject, stream) {
+			proxy.AnswerNoFlushFromNow()
+		}
+		return natsjstest.Forward()
+	})
+	return proxy.URL()
+}
+
+func assertPublishCut(t *testing.T, logs *logtest.Buffer) {
+	t.Helper()
+	warned := logs.All(t, "nats.closed_by_force")
+	if !slices.Contains(logtest.Values(warned, "connection"), any("publish")) {
+		t.Errorf("nats.closed_by_force lines = %v, want the publish link named", warned)
+	}
+}
+
+func TestAProvisionWithAnUnansweredGoodbyeReportsDoneOnlyWhatIsThere(t *testing.T) {
+	url := rightstest.StartNATS(t, singleNode).URLs()[0]
+	logs := &logtest.Buffer{}
+	proxied := goodbyeUnansweredAfter(t, url, natsjs.KVStreamPrefix+lease.Bucket)
+	config := fullConfig(t, rights.ProvisionerName, proxied, logtest.Logger(logs), onePartition)
+
+	mustProvision(t, config, logs)
+
+	assertPublishCut(t, logs)
+	clean := strictView{
+		CheckpointNotes: [][]natsjs.Drift{nil},
+	}
+	difftest.Assert(t, "what the run reported as done", clean, strictlyVerified(t, url, config))
+}
+
+func TestARefusedProvisionWithAnUnansweredGoodbyeStaysRefused(t *testing.T) {
+	url := rightstest.StartNATS(t, singleNode).URLs()[0]
+	logs := &logtest.Buffer{}
+	mustProvision(t, fullConfig(t, rights.ProvisionerName, url, logtest.Logger(logs), onePartition), logs)
+	natsjstest.DriftMaxAge(t, url, spansStreamP0)
+	proxied := goodbyeUnansweredAfter(t, url, spansStreamP0)
+
+	got := provisionOnce(t, fullConfig(t, rights.ProvisionerName, proxied, logtest.Logger(logs), onePartition))
+
+	assertPublishCut(t, logs)
+	difftest.Assert(t, "code", rolestack.ExitConfig, got.Code)
 }
 
 func TestProvisionWarnsWhenAStreamShrinksBelowWhatItHolds(t *testing.T) {

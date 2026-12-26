@@ -2,6 +2,7 @@ package natsunittest
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -65,7 +66,12 @@ func Close(tb testing.TB, conn *natsjs.Conn) {
 	tb.Helper()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(tb.Context()), CloseWithin)
 	defer cancel()
-	if err := conn.Close(ctx); err != nil {
+	err := conn.Close(ctx)
+	if forced, found := errors.AsType[*natsjs.CutError](err); found {
+		tb.Logf("Close: %v", forced)
+		return
+	}
+	if err != nil {
 		tb.Errorf("Close: %v", err)
 	}
 }

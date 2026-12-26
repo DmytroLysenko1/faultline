@@ -21,11 +21,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 )
 
-const (
-	CloseBudget  = 500 * time.Millisecond
-	drainTimeout = 300 * time.Millisecond
-)
-
 var (
 	errLinksUnsettled = errors.New("nats links did not report closed within the settle wait")
 	errDialUnsettled  = errors.New("an abandoned nats dial did not end within the settle wait")
@@ -63,6 +58,8 @@ type Link struct {
 	WriteProbes          atomic.Uint64
 	WriteProbeUnresolved atomic.Uint64
 	UnresolvedStreak     atomic.Uint64
+	wire                 wire
+	ended                <-chan nats.Status
 }
 
 type Conn struct {
@@ -143,7 +140,7 @@ func probe(ctx context.Context, options *settled, raw string) (URLFailure, error
 
 func connectOnce(ctx context.Context, options *settled, raw string, extra ...nats.Option) error {
 	settings := slices.Concat(
-		baseOptions(options, roleProbe, options.ConnectTimeout),
+		baseOptions(options, roleProbe, options.ConnectTimeout, &wire{}),
 		[]nats.Option{
 			nats.IgnoreDiscoveredServers(),
 			nats.ErrorHandler(ignoreAsyncError),
@@ -193,21 +190,8 @@ func (l *Link) Connected() bool {
 	return l.NATS.IsConnected()
 }
 
-func (c *Conn) Close(ctx context.Context) error {
-	bounded, cancel := ctxtime.Detached(ctx, CloseBudget)
-	defer cancel()
-	if err := c.Publish.NATS.Drain(); err != nil {
-		c.Publish.NATS.Close()
-	}
-	c.Feed.NATS.Close()
-	c.Control.NATS.Close()
-	for _, link := range c.Links() {
-		if err := awaitClosed(bounded, link); err != nil {
-			c.Publish.NATS.Close()
-			return err
-		}
-	}
-	return nil
+func (l *Link) IsClosed() bool {
+	return len(l.ended) > 0
 }
 
 func (c *Conn) Links() []*Link {
@@ -238,12 +222,13 @@ func connect(ctx context.Context, options *settled, role string) (*Link, error) 
 		return nil, fmt.Errorf("connect %s: %w", role, err)
 	}
 	link, closed := newLink(role, options.InboxPrefix)
-	settings := append(baseOptions(options, role, timeout), handlers(options, link, closed)...)
+	settings := append(baseOptions(options, role, timeout, &link.wire), handlers(options, link, closed)...)
 	nc, err := connectWith(ctx, strings.Join(options.URLs, ","), settings, closed)
 	if err != nil {
 		return nil, fmt.Errorf("connect %s: %w", role, err)
 	}
 	link.NATS = nc
+	link.ended = nc.StatusChanged(nats.CLOSED)
 	link.Identity = options.Identity
 	return link, nil
 }
@@ -331,7 +316,7 @@ func serveTimeout(ctx context.Context, options *settled) (time.Duration, error) 
 	return min(options.ConnectTimeout, share), nil
 }
 
-func baseOptions(options *settled, role string, timeout time.Duration) []nats.Option {
+func baseOptions(options *settled, role string, timeout time.Duration, wire *wire) []nats.Option {
 	required := []nats.Option{
 		nats.Name(options.Name + "-" + role),
 		nats.ReconnectBufSize(noReconnectBuffer),
@@ -339,7 +324,7 @@ func baseOptions(options *settled, role string, timeout time.Duration) []nats.Op
 		nats.Timeout(timeout),
 		nats.DrainTimeout(drainTimeout),
 	}
-	return slices.Concat(required, socketWriteOptions(options, timeout), optionalSettings(options))
+	return slices.Concat(required, socketWriteOptions(options, timeout, wire), optionalSettings(options))
 }
 
 func optionalSettings(options *settled) []nats.Option {

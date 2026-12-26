@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -21,12 +22,14 @@ import (
 	"time"
 
 	"github.com/samber/lo"
+	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
@@ -682,30 +685,98 @@ func TestAnIngesterStopsCleanlyWhileNATSStopsReading(t *testing.T) {
 	ingester := startRole(t, commandIngester, world.ingesterValues(t))
 	ingester.serving(t)
 	exporter := ptraceotlp.NewGRPCClient(otlptest.Dial(t, otlpAddressOf(t, ingester.logs)))
+	answers := exportUntilExited(t, ingester, exporter)
 	world.proxy.StallFirstOn(world.topology(t).Subject(0))
-	exportUntilExited(t, ingester, exporter)
 	ingester.reach(t, "a write the stalled NATS cut", func() bool {
 		return len(ingester.logs.All(t, eventDisconnected)) > 0
 	})
 
 	ingester.stop(t)
+
+	answers.assertAcceptedAreStored(t, world)
 }
 
-func exportUntilExited(t *testing.T, ingester *processorLife, exporter ptraceotlp.GRPCClient) {
+func TestAnIngesterStopsWhileItsCutLinkIsComingBack(t *testing.T) {
+	world := newKillWorld(t, true)
+	ingester := startRole(t, commandIngester, world.ingesterValues(t))
+	ingester.serving(t)
+	exporter := ptraceotlp.NewGRPCClient(otlptest.Dial(t, otlpAddressOf(t, ingester.logs)))
+	answers := exportUntilExited(t, ingester, exporter)
+	ungreeted := world.proxy.GreetNobodyFromNow()
+	world.proxy.StallFirstOn(world.topology(t).Subject(0))
+	ingester.reach(t, "a dial NATS accepts and never greets", func() bool {
+		return ungreeted.Load() > 0
+	})
+
+	code := ingester.terminate(t)
+
+	difftest.Assert(t, "code", exitFailure, code)
+	failed := ingester.logs.Event(t, "lifecycle.stop_failed")
+	difftest.Assert(t, "layers that did not finish", any([]any{"otlp", "journal"}), failed["layers"])
+	cut := logtest.Values(ingester.logs.All(t, "nats.closed_by_force"), "connection")
+	difftest.Assert(t, "links closed by force", []any{"publish"}, cut)
+	answers.assertAcceptedAreStored(t, world)
+}
+
+type exportAnswers struct {
+	exporters sync.WaitGroup
+	lock      sync.Mutex
+	acked     []string
+	failed    int
+}
+
+func (a *exportAnswers) add(mark string, response ptraceotlp.ExportResponse, err error) {
+	a.lock.Lock()
+	defer a.lock.Unlock()
+	if err != nil || response.PartialSuccess().RejectedSpans() > 0 {
+		a.failed++
+		return
+	}
+	a.acked = append(a.acked, mark)
+}
+
+func (a *exportAnswers) accepted() int {
+	a.lock.Lock()
+	defer a.lock.Unlock()
+	return len(a.acked)
+}
+
+func (a *exportAnswers) assertAcceptedAreStored(t *testing.T, world *killWorld) {
 	t.Helper()
-	var exporters sync.WaitGroup
-	t.Cleanup(exporters.Wait)
-	request := incompressibleRequest()
-	for range killExporters {
-		exporters.Go(func() {
-			for ingester.running() {
-				_, _ = exporter.Export(t.Context(), request)
-			}
-		})
+	a.exporters.Wait()
+	if a.failed == 0 {
+		t.Error("no export was answered as failed, want the ones in flight at the stop")
+	}
+	stored := lo.Map(streamSpans(t, world.cluster.URLs()[0], world.topology(t)), func(stored span.Span, _ int) string {
+		return stored.Service.Name
+	})
+	if lost := lo.Without(a.acked, stored...); len(lost) > 0 {
+		t.Errorf("%d of %d accepted exports are not in the stream: %v", len(lost), len(a.acked), lost)
 	}
 }
 
-func incompressibleRequest() ptraceotlp.ExportRequest {
+func exportUntilExited(t *testing.T, ingester *processorLife, exporter ptraceotlp.GRPCClient) *exportAnswers {
+	t.Helper()
+	answers := &exportAnswers{}
+	t.Cleanup(answers.exporters.Wait)
+	for range killExporters {
+		request, marked := incompressibleRequest()
+		answers.exporters.Go(func() {
+			for ingester.running() {
+				mark := rand.Text()
+				marked.Attributes().PutStr(attrServiceName, mark)
+				response, err := exporter.Export(t.Context(), request)
+				answers.add(mark, response, err)
+			}
+		})
+	}
+	ingester.reach(t, "accepted exports", func() bool {
+		return answers.accepted() >= killExporters
+	})
+	return answers
+}
+
+func incompressibleRequest() (ptraceotlp.ExportRequest, pcommon.Resource) {
 	traces := ptrace.NewTraces()
 	for trace := range uint32(stuckRequestSpans) {
 		var service strings.Builder
@@ -714,5 +785,6 @@ func incompressibleRequest() ptraceotlp.ExportRequest {
 		}
 		appendSpan(traces, service.String(), ptrace.SpanKindServer, trace, calleeSpan, 0)
 	}
-	return ptraceotlp.NewExportRequestFromTraces(traces)
+	marked := traces.ResourceSpans().At(0).Resource()
+	return ptraceotlp.NewExportRequestFromTraces(traces), marked
 }

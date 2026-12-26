@@ -1,19 +1,26 @@
 package natsjs
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
+	"net"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/nats-io/nats.go"
+	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
 func silentLink(t *testing.T, role string) *Link {
@@ -24,7 +31,7 @@ func silentLink(t *testing.T, role string) *Link {
 	}
 	link, closed := newLink(role, "")
 	link.NATS = natsjstest.ConnectSilent(t, slices.Concat(
-		baseOptions(options, role, urlConnectTimeout),
+		baseOptions(options, role, urlConnectTimeout, &link.wire),
 		handlers(options, link, closed),
 	)...).NATS
 	return link
@@ -72,9 +79,253 @@ func TestCloseGivesUpAtItsBudgetOnLinksThatNeverReportClosed(t *testing.T) {
 		err := conn.Close(t.Context())
 
 		took := time.Since(started)
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("Close = %v, want DeadlineExceeded", err)
+		want := []CutLink{
+			{
+				Role:   roleFeed,
+				Reason: "nats did not end the connection in time",
+			},
+			{
+				Role:   roleControl,
+				Reason: "nats did not end the connection in time",
+			},
 		}
+		difftest.Assert(t, "links closed by force", want, cutLinks(t, err))
 		difftest.Assert(t, "time Close waits for its links", 500*time.Millisecond, took)
 	})
+}
+
+func cutLinks(t *testing.T, closing error) []CutLink {
+	t.Helper()
+	forced, found := errors.AsType[*CutError](closing)
+	if !found {
+		t.Fatalf("Close = %v, want the links it closed by force", closing)
+	}
+	return forced.Links
+}
+
+const (
+	pipeGreeting = `INFO {"server_id":"pipe","version":"2.12.0","proto":1,"headers":true,"max_payload":1048576}` + "\r\n"
+	pipeAnswer   = "PONG\r\n"
+	pipePing     = "PING"
+	neverTimesUp = time.Hour
+)
+
+type pipeDial func(ctx context.Context) (net.Conn, error)
+
+type pipeNetwork struct {
+	first pipeDial
+	later pipeDial
+	dials atomic.Int64
+}
+
+func (n *pipeNetwork) LookupHost(_ context.Context, host string) ([]string, error) {
+	return []string{host}, nil
+}
+
+func (n *pipeNetwork) DialContext(ctx context.Context, _, _ string) (net.Conn, error) {
+	if n.dials.Add(1) == 1 {
+		return n.first(ctx)
+	}
+	return n.later(ctx)
+}
+
+type unboundedConn struct {
+	net.Conn
+}
+
+func (c unboundedConn) SetWriteDeadline(time.Time) error {
+	return nil
+}
+
+func servedBy(serve func(server net.Conn)) pipeDial {
+	return func(context.Context) (net.Conn, error) {
+		client, server := net.Pipe()
+		go serve(server)
+		return unboundedConn{
+			Conn: client,
+		}, nil
+	}
+}
+
+func greet(server net.Conn) *bufio.Reader {
+	lines := bufio.NewReader(server)
+	if _, err := io.WriteString(server, pipeGreeting); err != nil {
+		return lines
+	}
+	for {
+		line, err := lines.ReadString('\n')
+		if err != nil {
+			return lines
+		}
+		if strings.HasPrefix(line, pipePing) {
+			_, _ = io.WriteString(server, pipeAnswer)
+			return lines
+		}
+	}
+}
+
+func greetThenReadNothing(server net.Conn) {
+	greet(server)
+}
+
+func greetThenAnswerNothing(server net.Conn) {
+	_, _ = io.Copy(io.Discard, greet(server))
+}
+
+func acceptAndNeverGreet(net.Conn) {}
+
+func dialUntilAbandoned(ctx context.Context) (net.Conn, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func pipeLink(t *testing.T, role string, network *pipeNetwork) *Link {
+	t.Helper()
+	options := quietOptions()
+	options.URLs = []string{"nats://127.0.0.1:4222"}
+	options.ConnectTimeout = neverTimesUp
+	options.Network = network
+	link, err := connect(t.Context(), options, role)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	link.NATS.Opts.ReconnectWait = time.Millisecond
+	return link
+}
+
+func pipeConn(t *testing.T, publish *pipeNetwork) *Conn {
+	t.Helper()
+	answered := func() *pipeNetwork {
+		return &pipeNetwork{
+			first: servedBy(greetThenAnswerNothing),
+			later: dialUntilAbandoned,
+		}
+	}
+	return &Conn{
+		Publish: pipeLink(t, rolePublish, publish),
+		Feed:    pipeLink(t, roleFeed, answered()),
+		Control: pipeLink(t, roleControl, answered()),
+	}
+}
+
+func TestCloseCutsALinkWhoseServerNeverAnswersTheDrain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conn := pipeConn(t, &pipeNetwork{
+			first: servedBy(greetThenAnswerNothing),
+			later: dialUntilAbandoned,
+		})
+		started := time.Now()
+
+		err := conn.Close(t.Context())
+
+		took := time.Since(started)
+		want := []CutLink{
+			{
+				Role:   rolePublish,
+				Reason: "nats did not end the connection in time",
+			},
+		}
+		difftest.Assert(t, "links closed by force", want, cutLinks(t, err))
+		difftest.Assert(t, "time before the cut", 350*time.Millisecond, took)
+		if !conn.Publish.IsClosed() {
+			t.Error("the publish link is still open after its cut")
+		}
+	})
+}
+
+func TestCloseCutsALinkThatHoldsTheLibraryLock(t *testing.T) {
+	loseTheSocket := func(t *testing.T, link *Link, network *pipeNetwork) {
+		t.Helper()
+		if err := link.wire.conn.Close(); err != nil {
+			t.Fatalf("close the socket: %v", err)
+		}
+		waittest.Eventually(t, "the link dials again", func() bool {
+			return network.dials.Load() > 1
+		})
+	}
+	tests := []struct {
+		name    string
+		network *pipeNetwork
+		args    func(t *testing.T, link *Link, network *pipeNetwork)
+		want    CutReason
+	}{
+		{
+			name: "a write that never ends",
+			network: &pipeNetwork{
+				first: servedBy(greetThenReadNothing),
+				later: dialUntilAbandoned,
+			},
+			args: func(t *testing.T, link *Link, _ *pipeNetwork) {
+				t.Helper()
+				if err := link.NATS.Publish(fullSubject, nil); err != nil {
+					t.Fatalf("Publish: %v", err)
+				}
+				waittest.Eventually(t, "the write is stuck", func() bool {
+					return link.wire.conn.writing.Load() > 0
+				})
+			},
+			want: "a write was stuck in the socket",
+		},
+		{
+			name: "a dial that never ends",
+			network: &pipeNetwork{
+				first: servedBy(greetThenAnswerNothing),
+				later: dialUntilAbandoned,
+			},
+			args: loseTheSocket,
+			want: "a dial was under way",
+		},
+		{
+			name: "a server that accepts and never greets",
+			network: &pipeNetwork{
+				first: servedBy(greetThenAnswerNothing),
+				later: servedBy(acceptAndNeverGreet),
+			},
+			args: loseTheSocket,
+			want: "nats did not end the connection in time",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			conn := pipeConn(t, tt.network)
+			tt.args(t, conn.Publish, tt.network)
+
+			closing := conn.Close(t.Context())
+
+			waittest.Eventually(t, "every link closes", func() bool {
+				return lo.EveryBy(conn.Links(), isClosed)
+			})
+			reasons := lo.SliceToMap(cutLinks(t, closing), func(link CutLink) (string, CutReason) {
+				return link.Role, link.Reason
+			})
+			difftest.Assert(t, "reason of the publish link", tt.want, reasons[rolePublish])
+		})
+	}
+}
+
+func TestAWireCutDuringADialKeepsNoSocket(t *testing.T) {
+	held := &wire{}
+	dialer := cuttingDialer{
+		wire: held,
+		dialer: &pipeNetwork{
+			first: func(ctx context.Context) (net.Conn, error) {
+				if _, err := held.cut(); err != nil {
+					return nil, err
+				}
+				return servedBy(greetThenReadNothing)(ctx)
+			},
+			later: servedBy(greetThenReadNothing),
+		},
+	}
+
+	_, during := dialer.Dial("tcp", "cut:4222")
+	_, after := dialer.Dial("tcp", "cut:4222")
+
+	difftest.Assert(t, "dials refused", []bool{true, true}, []bool{
+		errors.Is(during, errWireCut),
+		errors.Is(after, errWireCut),
+	})
+	if _, err := held.conn.Write([]byte("late")); !errors.Is(err, io.ErrClosedPipe) {
+		t.Errorf("a write after the cut = %v, want the closed socket", err)
+	}
 }
