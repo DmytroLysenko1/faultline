@@ -183,16 +183,31 @@ func TestAllWithPprofOnStopsItLast(t *testing.T) {
 	logtest.AssertErrors(t, run.logs)
 }
 
-func TestAForcedPprofStopReachesTheLogOfTheRole(t *testing.T) {
-	logs := &logtest.Buffer{}
+func servePprof(t *testing.T, logs *logtest.Buffer) (running *rolestacktest.Running, address string) {
+	t.Helper()
 	layers, err := profilingLayers(&Config{
 		PprofAddr: porttest.LoopbackAddress(),
 	}, nil, clock.System{}, logtest.Logger(logs))
 	if err != nil {
 		t.Fatalf("profilingLayers: %v", err)
 	}
-	running := rolestacktest.Run(t, logs, layers...)
-	address := rolestacktest.ListeningAddress(t, logs.Records(t), profiling.Component)
+	running = rolestacktest.Run(t, logs, layers...)
+	return running, rolestacktest.ListeningAddress(t, logs.Records(t), profiling.Component)
+}
+
+func TestThePprofPortOfARoleServesATrace(t *testing.T) {
+	logs := &logtest.Buffer{}
+	running, address := servePprof(t, logs)
+
+	status := statusOf(t, address, "/debug/pprof/trace?seconds=0.001")
+
+	difftest.Assert(t, "status", http.StatusOK, status)
+	rolestacktest.AssertCode(t, running.Stop(), rolestack.ExitOK, logs)
+}
+
+func TestAForcedPprofStopReachesTheLogOfTheRole(t *testing.T) {
+	logs := &logtest.Buffer{}
+	running, address := servePprof(t, logs)
 	porttest.Dial(t, address)
 	difftest.Assert(t, "status after the silent connection was accepted", http.StatusOK, statusOf(t, address, profiling.IndexPath))
 

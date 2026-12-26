@@ -281,6 +281,15 @@ func TestAStopEndsEveryKindOfProfileWithItsAnswer(t *testing.T) {
 	}
 }
 
+func awaitEntered(t *testing.T, entered <-chan struct{}, answered <-chan answer) {
+	t.Helper()
+	select {
+	case <-entered:
+	case early := <-answered:
+		t.Fatalf("the request was answered before its handler ran: %+v", early)
+	}
+}
+
 func TestAStopWaitsForTheRunningProfileWithItsPortOpen(t *testing.T) {
 	logs := &logtest.Buffer{}
 	layer := patientLayer(logs)
@@ -296,7 +305,7 @@ func TestAStopWaitsForTheRunningProfileWithItsPortOpen(t *testing.T) {
 	go func() {
 		first <- profiles.get(t.Context(), heapProfile)
 	}()
-	<-entered
+	awaitEntered(t, entered, first)
 	go func() {
 		stopped <- running.Stop()
 	}()
@@ -328,7 +337,7 @@ func TestAStopForcedByAProfileNamesItOnce(t *testing.T) {
 	go func() {
 		first <- profiles.get(t.Context(), heapProfile)
 	}()
-	<-entered
+	awaitEntered(t, entered, first)
 
 	code := running.Stop()
 

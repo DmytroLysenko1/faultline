@@ -125,6 +125,11 @@ func TestSecondsOutOfRangeAreRefusedForEveryKind(t *testing.T) {
 			want: refused,
 		},
 		{
+			name: "a hair above the maximum",
+			args: "300.00001",
+			want: refused,
+		},
+		{
 			name: "more than a duration holds",
 			args: "10000000000",
 			want: refused,
