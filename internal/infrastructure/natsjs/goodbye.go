@@ -9,6 +9,8 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 )
 
+const EventClosedByForce = "nats.closed_by_force"
+
 const (
 	CloseBudget  = 500 * time.Millisecond
 	drainTimeout = 300 * time.Millisecond

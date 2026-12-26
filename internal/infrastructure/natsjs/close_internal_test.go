@@ -216,16 +216,17 @@ func TestCloseCutsALinkWhoseServerNeverAnswersTheDrain(t *testing.T) {
 	})
 }
 
-func TestCloseCutsALinkThatHoldsTheLibraryLock(t *testing.T) {
-	loseTheSocket := func(t *testing.T, link *Link, network *pipeNetwork) {
-		t.Helper()
-		if err := link.wire.conn.Close(); err != nil {
-			t.Fatalf("close the socket: %v", err)
-		}
-		waittest.Eventually(t, "the link dials again", func() bool {
-			return network.dials.Load() > 1
-		})
+func loseTheSocket(t *testing.T, link *Link, network *pipeNetwork) {
+	t.Helper()
+	if err := link.wire.conn.Close(); err != nil {
+		t.Fatalf("close the socket: %v", err)
 	}
+	waittest.Eventually(t, "the link dials again", func() bool {
+		return network.dials.Load() > 1
+	})
+}
+
+func TestCloseCutsALinkThatHoldsTheLibraryLock(t *testing.T) {
 	tests := []struct {
 		name  string
 		first pipeDial
@@ -289,6 +290,28 @@ func TestCloseCutsALinkThatHoldsTheLibraryLock(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestALinkAnswersWhetherItIsClosedWhileTheLibraryHoldsItsLock(t *testing.T) {
+	network := &pipeNetwork{
+		first: servedBy(greetThenAnswerNothing),
+		later: dialUntilAbandoned,
+	}
+	conn := pipeConn(t, network)
+	loseTheSocket(t, conn.Publish, network)
+	answered := make(chan bool, 1)
+
+	go func() {
+		answered <- conn.Publish.IsClosed()
+	}()
+
+	waittest.Eventually(t, "the answer", func() bool {
+		return len(answered) > 0
+	})
+	difftest.Assert(t, "closed while it dials", false, <-answered)
+	if err := conn.Close(t.Context()); err != nil {
+		cutLinks(t, err)
 	}
 }
 

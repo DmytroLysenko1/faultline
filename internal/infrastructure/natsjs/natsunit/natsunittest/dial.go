@@ -80,8 +80,8 @@ func Close(tb testing.TB, conn *natsjs.Conn) {
 
 func AssertPublishCut(t *testing.T, logs *logtest.Buffer) {
 	t.Helper()
-	warned := logs.All(t, "nats.closed_by_force")
+	warned := logs.All(t, natsjs.EventClosedByForce)
 	if !slices.Contains(logtest.Values(warned, "connection"), any("publish")) {
-		t.Errorf("nats.closed_by_force lines = %v, want the publish link named", warned)
+		t.Errorf("%s lines = %v, want the publish link named", natsjs.EventClosedByForce, warned)
 	}
 }

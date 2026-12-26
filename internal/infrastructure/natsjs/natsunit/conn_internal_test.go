@@ -262,15 +262,16 @@ func TestAGoodbyeOutOfTimeIsAWarningNotAFailure(t *testing.T) {
 	}
 }
 
-func endedConns(t *testing.T, waits func(ctx context.Context, name string) (bool, error)) *Conns {
+func quietConns(t *testing.T, waits func(ctx context.Context, name string) (bool, error)) *Conns {
 	t.Helper()
-	ended := make(chan struct{})
-	close(ended)
 	link := func(role string) *natsjs.Link {
+		closed := make(chan struct{})
 		return &natsjs.Link{
-			Role:   role,
-			NATS:   natsjstest.ConnectSilent(t).NATS,
-			Closed: ended,
+			Role: role,
+			NATS: natsjstest.ConnectSilent(t, nats.ClosedHandler(func(*nats.Conn) {
+				close(closed)
+			})).NATS,
+			Closed: closed,
 		}
 	}
 	return &Conns{
@@ -291,7 +292,7 @@ func endedConns(t *testing.T, waits func(ctx context.Context, name string) (bool
 func TestTheStopWaitsForTheProbeShortlyBeforeTheCloseAndFullyAfterIt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var budgets []time.Duration
-		conns := endedConns(t, func(ctx context.Context, _ string) (bool, error) {
+		conns := quietConns(t, func(ctx context.Context, _ string) (bool, error) {
 			deadline, _ := ctx.Deadline()
 			budgets = append(budgets, time.Until(deadline))
 			return false, nil
@@ -309,7 +310,7 @@ func TestTheStopWaitsForTheProbeShortlyBeforeTheCloseAndFullyAfterIt(t *testing.
 func TestTheStopReportsTheErrorOfTheProbe(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		probeFailed := errors.New("the probe failed")
-		conns := endedConns(t, func(context.Context, string) (bool, error) {
+		conns := quietConns(t, func(context.Context, string) (bool, error) {
 			return true, probeFailed
 		})
 
@@ -339,7 +340,7 @@ func TestAFailedSaveWithAnUnclosedLinkStaysAFailure(t *testing.T) {
 
 	rolestacktest.AssertCode(t, <-done, rolestack.ExitFailure, logs)
 	waittest.Eventually(t, "the publish link is closed by force",
-		logtest.LineWith(t, logs, "nats.closed_by_force", "connection", "publish"))
+		logtest.LineWith(t, logs, natsjs.EventClosedByForce, "connection", "publish"))
 	failed := logs.Event(t, "lifecycle.stop_failed")
 	if layers, _ := failed["layers"].([]any); !slices.Contains(layers, any("saving")) {
 		t.Errorf("failed layers = %v, want the one that did not save", layers)
