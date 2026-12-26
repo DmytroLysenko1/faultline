@@ -50,26 +50,13 @@ func provisionerValues(t *testing.T, url string, extra map[string]string) map[st
 
 func TestProvisionWithAnInboxPrefixTheCredsDoNotAllowExitsWithTwo(t *testing.T) {
 	url := rightstest.StartOpened(t, nil).URLs()[0]
-	logs := &logtest.Buffer{}
 	values := credsValues(t, url, rights.ProvisionerName, nil)
 	values[envNATSInboxPrefix] = natsjs.RoleInboxPrefix(rights.ProcessorName)
-
-	code := provisionCommand(&process{
-		Notify:    signaltest.NewNotify().Context,
-		Args:      []string{provisionArg},
-		Lookup:    environment(values),
-		ReadBuild: noBuildRecord,
-		Stderr:    logs,
-		Hostname:  podHostname,
-	})
 
 	difftest.Assert(t, "outcome", commandOutcome{
 		Code:    exitConfig,
 		Reports: oneReport,
-	}, commandOutcome{
-		Code:    code,
-		Reports: len(logs.All(t, "nats.inbox_prefix_denied")),
-	})
+	}, provisionReport(t, values, "nats.inbox_prefix_denied"))
 }
 
 const wantProvisionHint = "run faultline provision"

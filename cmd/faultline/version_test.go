@@ -77,6 +77,14 @@ type versionedStart struct {
 	Versions    []map[string]any
 }
 
+func upToVersion(messages []string) []string {
+	index := slices.Index(messages, rolestack.EventVersion)
+	if index < 0 {
+		return messages
+	}
+	return messages[:index+1]
+}
+
 func (c *versionedCommand) start(
 	t *testing.T,
 	values map[string]string,
@@ -99,7 +107,7 @@ func (c *versionedCommand) start(
 	versions := logs.All(t, rolestack.EventVersion)
 	return versionedStart{
 		Code:        code,
-		UpToVersion: messages[:slices.Index(messages, rolestack.EventVersion)+1],
+		UpToVersion: upToVersion(messages),
 		Versions:    logtest.Picked(versions, "level", "commit", "commit_time", "modified", "go_version"),
 	}
 }
