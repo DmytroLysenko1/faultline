@@ -458,6 +458,8 @@ func TestTheOTLPLayerReportsEveryGroupAfterAnExport(t *testing.T) {
 			"rejected_spans":       int64(0),
 			"overloaded_responses": int64(0),
 			"too_large_responses":  int64(0),
+			"empty_requests":       int64(0),
+			"undecodable_requests": uint64(0),
 		},
 		"admission": map[string]any{
 			"in_use":        int64(0),
@@ -625,4 +627,64 @@ func TestTheOTLPLayerKeepsASignalDuringItsStart(t *testing.T) {
 	code := <-rolestacktest.Launch(t, role, notify.Context, logs)
 
 	rolestacktest.AssertCode(t, code, rolestack.ExitOK, logs)
+}
+
+func TestEmptyAndUndecodableRequestsAreCounted(t *testing.T) {
+	tests := []struct {
+		name      string
+		component string
+		args      func(t *testing.T, address string, request ptraceotlp.ExportRequest) bool
+	}{
+		{
+			name:      "over gRPC",
+			component: Component,
+			args: func(t *testing.T, address string, request ptraceotlp.ExportRequest) bool {
+				t.Helper()
+				_, err := ptraceotlp.NewGRPCClient(otlptest.Dial(t, address)).Export(t.Context(), request)
+				return err == nil
+			},
+		},
+		{
+			name:      "over HTTP",
+			component: ComponentHTTP,
+			args: func(t *testing.T, address string, request ptraceotlp.ExportRequest) bool {
+				t.Helper()
+				client := clientOver(t, &http.Transport{})
+				status, err := otlptest.Post(t.Context(), client, "http://"+address+otlptest.TracesPath, request)
+				if err != nil {
+					t.Fatalf("post: %v", err)
+				}
+				return status == http.StatusOK
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs := &logtest.Buffer{}
+			current := layerOf(t, withHTTP(servingConfig(porttest.LoopbackAddress(), maxConnections, logs)), tokensSource{
+				AuthSource: otlptest.AdmittingSource(t),
+			})
+			running := rolestacktest.Run(t, logs, current)
+			address := rolestacktest.ListeningAddress(t, logs.Records(t), tt.component)
+
+			accepted := []bool{
+				tt.args(t, address, oneSpanRequest()),
+				tt.args(t, address, ptraceotlp.NewExportRequest()),
+				tt.args(t, address, ptraceotlp.NewExportRequestFromTraces(otlptest.NestedValues(otlp.MaxNestingDepth+1))),
+			}
+			groups := current.StatsGroups(t.Context())
+			rolestacktest.AssertCode(t, running.Stop(), rolestack.ExitOK, logs)
+
+			difftest.Assert(t, "one span, no spans and too deep accepted", []bool{true, true, false}, accepted)
+			want := map[string]any{
+				"accepted_spans":       int64(1),
+				"rejected_spans":       int64(0),
+				"overloaded_responses": int64(0),
+				"too_large_responses":  int64(0),
+				"empty_requests":       int64(1),
+				"undecodable_requests": uint64(1),
+			}
+			difftest.Assert(t, "ingest group", want, otlptest.Group(t, groups, "ingest"))
+		})
+	}
 }

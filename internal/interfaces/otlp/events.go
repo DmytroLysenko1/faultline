@@ -64,6 +64,7 @@ type events struct {
 	panicCount    atomic.Uint64
 	serverErrors  atomic.Uint64
 	interruptions atomic.Uint64
+	undecodable   atomic.Uint64
 	fatal         chan struct{}
 	fatalOnce     sync.Once
 }
@@ -279,6 +280,7 @@ func (e *events) interrupted(ctx context.Context, err error) {
 }
 
 func (e *events) decodeRejected(rejected decodelimit.Rejection) {
+	e.undecodable.Add(1)
 	suppressed, admitted := e.rejections.Admit(0)
 	if !admitted {
 		return

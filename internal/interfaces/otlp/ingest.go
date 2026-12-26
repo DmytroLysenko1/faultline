@@ -35,6 +35,7 @@ type IngestStats struct {
 	ServerErrors uint64
 	Panics       uint64
 	Interrupted  uint64
+	Undecodable  uint64
 }
 
 func NewIngest(ctx context.Context, acceptor spanAcceptor, guards Guards, options Options) *Ingest {
@@ -199,5 +200,6 @@ func (i *Ingest) Stats() IngestStats {
 		ServerErrors: i.events.serverErrors.Load(),
 		Panics:       i.events.panicCount.Load(),
 		Interrupted:  i.events.interruptions.Load(),
+		Undecodable:  i.events.undecodable.Load(),
 	}
 }

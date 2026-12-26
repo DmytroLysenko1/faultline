@@ -116,10 +116,6 @@ func requestOf(spanCount int, firstSpan int) ptraceotlp.ExportRequest {
 	return ptraceotlp.NewExportRequestFromTraces(traces)
 }
 
-func ptraceotlpRequest(traces ptrace.Traces) ptraceotlp.ExportRequest {
-	return ptraceotlp.NewExportRequestFromTraces(traces)
-}
-
 func footprintOf(t *testing.T, request ptraceotlp.ExportRequest) int64 {
 	t.Helper()
 	probe := startPipeline(t, journaltest.Limits{

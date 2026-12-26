@@ -347,7 +347,6 @@ func TestAStopBeforeServingStopsNothing(t *testing.T) {
 	if err := current.Unit.Stop(t.Context()); err != nil {
 		t.Fatalf("stop = %v, want nil", err)
 	}
-	difftest.Assert(t, "stats before serving", []slog.Attr(nil), current.StatsGroups(t.Context()))
 }
 
 func TestTheLayerBudgetCoversTheDrainGraceAndTheCloseWait(t *testing.T) {

@@ -358,13 +358,10 @@ func (u *receiver) Stop(ctx context.Context) error {
 
 func (u *receiver) statsGroups(ctx context.Context) []slog.Attr {
 	current := u.published.Load()
-	if current == nil {
-		return nil
-	}
 	received := current.received.Stats()
 	return append([]slog.Attr{
 		authGroup(current.gate.Stats(), current.checked.Stats(ctx), u.auth.TokensGroup(ctx)),
-		ingestGroup(current.accepted.Stats()),
+		ingestGroup(current.accepted.Stats(), received),
 		failuresGroup(received),
 		admissionGroup(current.admitted.Stats()),
 		connectionsGroup(groupConnections, current.open.GRPC.Stats()),

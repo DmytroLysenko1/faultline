@@ -37,7 +37,10 @@ func TestTheLargestRequestsFitTheBatchFootprintBound(t *testing.T) {
 		Name string
 		Args ptraceotlp.ExportRequest
 	}{
-		{Name: "most spans", Args: ptraceotlpRequest(otlptest.MinimalSpans(t))},
+		{
+			Name: "most spans",
+			Args: ptraceotlp.NewExportRequestFromTraces(otlptest.MinimalSpans(t)),
+		},
 		{Name: "a distinct longest service name per span", Args: uniqueNamesRequest()},
 	}
 	for _, tt := range tests {
