@@ -125,9 +125,10 @@ ci-verify-check: ## Fail when a prerequisite of verify is not run by exactly one
 	./hack/ci-verify-check.sh Makefile .github/workflows/ci.yml
 
 .PHONY: shutdown-tests-check
-shutdown-tests-check: ## Fail when the SHUTDOWN_TESTS or LEASE_ORDER_TESTS pattern has a space or selects no test for a listed name
+shutdown-tests-check: ## Fail when the SHUTDOWN_TESTS, LEASE_ORDER_TESTS or SELFALERT_TESTS pattern has a space or selects no test for a listed name
 	$(call selects-every-name,SHUTDOWN_TESTS,$(SHUTDOWN_TESTS),$(SHUTDOWN_NAMES),$(SHUTDOWN_PACKAGES))
 	$(call selects-every-name,LEASE_ORDER_TESTS,$(LEASE_ORDER_TESTS),$(LEASE_ORDER_NAMES),$(LEASE_ORDER_PACKAGES))
+	$(call selects-every-name,SELFALERT_TESTS,$(SELFALERT_TESTS),$(SELFALERT_NAMES),$(SELFALERT_PACKAGES))
 
 define selects-every-name
 	@case '$(2)' in *' '*) echo "$(1) has a space: $(2)"; exit 1;; esac
@@ -204,6 +205,8 @@ KILL_NAMES := TestAKilledProcessorRestartsToTheSameGraphAsAnUninterruptedRun Tes
 	TestALeaseLostWhileServingStopsWithoutRelease TestALeaseLostWhileAllServesStopsWithCodeOneAndLeavesTheIntrudersKey
 KILL_STRESS_POINTS := 10
 KILL_STRESS_TIMEOUT := 30m
+SELFALERT_STRESS_COUNT := 12
+SELFALERT_STRESS_TIMEOUT := 40m
 CONN_FLOOD_TESTS := ^(TestAConnectionFloodDoesNotDisturbAConnectedClient|TestALegitimateClientReconnectsDuringAConnectionFlood|TestARefusedFloodStaysWithinTheConnectionsBudget|TestARefusedHTTPFloodStaysWithinTheConnectionsBudget)$$
 CONN_FLOOD_TIMEOUT := 50m
 empty :=
@@ -225,6 +228,9 @@ SHUTDOWN_PACKAGES := ./cmd/faultline/ ./internal/application/rolestack/ ./intern
 LEASE_ORDER_NAMES := TestOneErrorAndOneLeaseLineInEveryOrder TestTwoExitsBeforeTheSnapshotLogOneErrorAndOneLeaseLine
 LEASE_ORDER_TESTS := ^($(subst $(space),|,$(strip $(LEASE_ORDER_NAMES))))$$
 LEASE_ORDER_PACKAGES := ./internal/application/rolestack/
+SELFALERT_NAMES := TestADeletedStreamKeepsTheFillAlert TestAStalledDeadLetterRaisesTheLag
+SELFALERT_TESTS := ^($(subst $(space),|,$(strip $(SELFALERT_NAMES))))$$
+SELFALERT_PACKAGES := ./cmd/faultline/
 KILL_TEST := ^($(subst $(space),|,$(strip $(KILL_NAMES))))$$
 
 BENCH_DIR := tmp/bench
@@ -259,7 +265,7 @@ fuzz: ## Run every Fuzz* target for FUZZTIME each (default 60s); seed corpora al
 	./hack/fuzz.sh
 
 .PHONY: test-stress
-test-stress: test-stress-races test-stress-floods ## Every stress run (nightly CI as two jobs, before a tag)
+test-stress: test-stress-races test-stress-floods test-stress-selfalert ## Every stress run (nightly CI as three jobs, before a tag)
 
 .PHONY: test-stress-floods
 test-stress-floods: ## Connection floods against the OTLP ports, the heap budgets on Linux only
@@ -272,6 +278,10 @@ test-stress-races: ## Repeat concurrency-sensitive tests under the race detector
 	go test -race -count=$(LEASE_ORDER_STRESS_COUNT) -timeout=$(LEASE_ORDER_STRESS_TIMEOUT) -run '$(LEASE_ORDER_TESTS)' $(LEASE_ORDER_PACKAGES)
 	go test -race -count=$(STREAM_STRESS_COUNT) -timeout=$(STREAM_STRESS_TIMEOUT) ./pkg/stream/...
 	TEST_KILL_STRESS=1 TEST_KILL_RANDOM_POINTS=$(KILL_STRESS_POINTS) TEST_KILL_REAL_TTL=1 go test -count=1 -timeout=$(KILL_STRESS_TIMEOUT) -run '$(KILL_TEST)' ./cmd/faultline/
+
+.PHONY: test-stress-selfalert
+test-stress-selfalert: ## Repeat the self-alert tests with real roles: a deleted stream, a dead letter stream that does not answer
+	TEST_KILL_STRESS=1 go test -race -count=$(SELFALERT_STRESS_COUNT) -timeout=$(SELFALERT_STRESS_TIMEOUT) -run '$(SELFALERT_TESTS)' $(SELFALERT_PACKAGES)
 
 .PHONY: cover-check
 cover-check: test-race verify-coverage ## Race tests, then the per-package coverage thresholds (NFR-MAINT-001)

@@ -66,8 +66,8 @@ internal/domain/topology/topologytest layer=test concerns=harness
 internal/domain/topology/traffic layer=domain concerns=rule
 internal/infrastructure/journaltest layer=test concerns=classification,harness,timer
 internal/infrastructure/memgraph layer=infrastructure concerns=rule
-internal/infrastructure/natsjs layer=infrastructure concerns=classification,rule,spawn,timer split-plan=TBD max=3592
-internal/infrastructure/natsjs/checkpoint layer=infrastructure concerns=classification,retry,rule,spawn,timer split-plan=TBD max=5265
+internal/infrastructure/natsjs layer=infrastructure concerns=classification,rule,spawn,timer split-plan=TBD max=3676
+internal/infrastructure/natsjs/checkpoint layer=infrastructure concerns=classification,retry,rule,spawn,timer split-plan=TBD max=5288
 internal/infrastructure/natsjs/feed layer=infrastructure concerns=classification,rule,spawn,timer
 internal/infrastructure/natsjs/journal layer=infrastructure concerns=classification,rule,spawn
 internal/infrastructure/natsjs/journal/natsjournaltest layer=test concerns=harness
@@ -75,7 +75,7 @@ internal/infrastructure/natsjs/lease layer=infrastructure concerns=classificatio
 internal/infrastructure/natsjs/lease/leasetest layer=test concerns=classification,harness
 internal/infrastructure/natsjs/natsexit layer=infrastructure concerns=classification,rule
 internal/infrastructure/natsjs/natsjstest layer=test concerns=classification,harness,retry,spawn,timer
-internal/infrastructure/natsjs/natsunit layer=infrastructure concerns=rule
+internal/infrastructure/natsjs/natsunit layer=infrastructure concerns=classification,rule
 internal/infrastructure/natsjs/natsunit/conntest layer=test concerns=harness
 internal/infrastructure/natsjs/natsunit/natsunittest layer=test concerns=harness
 internal/infrastructure/natsjs/provision layer=infrastructure concerns=classification,rule
@@ -83,6 +83,7 @@ internal/infrastructure/natsjs/record layer=infrastructure concerns=classificati
 internal/infrastructure/natsjs/rights layer=infrastructure concerns=rule
 internal/infrastructure/natsjs/rights/rightstest layer=test concerns=harness
 internal/infrastructure/natsjs/streamwait layer=infrastructure concerns=classification,rule
+internal/infrastructure/natsjs/tail layer=infrastructure
 internal/infrastructure/natsjs/tokens layer=infrastructure concerns=classification,rule
 internal/infrastructure/natsjs/tokens/tokensrun layer=infrastructure concerns=classification,rule
 internal/infrastructure/natsjs/tokens/tokensrun/tokensruntest layer=test concerns=classification,harness
