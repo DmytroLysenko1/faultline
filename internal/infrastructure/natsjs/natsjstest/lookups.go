@@ -6,13 +6,11 @@ import (
 	"net"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
 const (
-	unresolvedURL   = natsScheme + "faultline-missing.invalid:4222"
-	unansweredURL   = "tls://" + "faultline-unanswered.invalid:4222"
-	callersPatience = 4 * time.Second
+	unresolvedURL  = natsScheme + "faultline-missing.invalid:4222"
+	unansweredHost = "faultline-unanswered.invalid"
 )
 
 var (
@@ -33,43 +31,57 @@ func (s *NameServer) Asked() int64 {
 }
 
 func UnresolvedName() *NameServer {
-	return nameServer(unresolvedURL, func(context.Context) error {
-		return errNoNameServer
-	})
-}
-
-func UnansweredName(tb testing.TB) *NameServer {
-	tb.Helper()
-	ended := make(chan struct{})
-	tb.Cleanup(func() {
-		close(ended)
-	})
-	return nameServer(unansweredURL, func(ctx context.Context) error {
-		return unanswered(ctx, ended)
-	})
-}
-
-func nameServer(url string, answer func(ctx context.Context) error) *NameServer {
 	server := &NameServer{
 		Dialer: &net.Dialer{},
-		URL:    url,
+		URL:    unresolvedURL,
 	}
 	server.Resolver = &net.Resolver{
 		PreferGo: true,
-		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		Dial: func(context.Context, string, string) (net.Conn, error) {
 			server.asked.Add(1)
-			return nil, answer(ctx)
+			return nil, errNoNameServer
 		},
 	}
 	return server
 }
 
-func unanswered(ctx context.Context, ended <-chan struct{}) error {
-	deadline, bounded := ctx.Deadline()
-	if bounded && time.Until(deadline) < callersPatience {
-		<-ctx.Done()
-		return ctx.Err()
+type HungName struct {
+	net.Dialer
+
+	URL   string
+	ended chan struct{}
+	asked atomic.Int64
+}
+
+func UnansweredName(tb testing.TB) *HungName {
+	tb.Helper()
+	name := &HungName{
+		URL:   "tls://" + unansweredHost + ":4222",
+		ended: make(chan struct{}),
 	}
-	<-ended
-	return errNeverAnswered
+	tb.Cleanup(func() {
+		close(name.ended)
+	})
+	return name
+}
+
+func (n *HungName) Asked() int64 {
+	return n.asked.Load()
+}
+
+func (n *HungName) LookupHost(ctx context.Context, host string) ([]string, error) {
+	if host != unansweredHost {
+		return new(net.Resolver).LookupHost(ctx, host)
+	}
+	n.asked.Add(1)
+	select {
+	case <-ctx.Done():
+		return nil, &net.DNSError{
+			Err:       ctx.Err().Error(),
+			Name:      host,
+			IsTimeout: true,
+		}
+	case <-n.ended:
+		return nil, errNeverAnswered
+	}
 }
