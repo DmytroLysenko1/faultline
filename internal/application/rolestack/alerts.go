@@ -30,6 +30,13 @@ func transitionAttrs(transition *selfalert.Transition) []slog.Attr {
 	if transition.LowTraffic {
 		attrs = append(attrs, slog.String("reason", reasonLowTraffic))
 	}
+	if transition.Reading.Partition != "" {
+		attrs = append(attrs,
+			slog.String("worst", transition.Reading.Partition),
+			slog.Int("above", transition.Reading.Above),
+			slog.Int("unknown", transition.Reading.Unknown),
+		)
+	}
 	if len(transition.Owners) > 0 {
 		attrs = append(attrs, slog.Any("services", ownerNames(transition.Owners)))
 	}

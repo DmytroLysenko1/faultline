@@ -1243,7 +1243,7 @@ func TestTheFinalReportCarriesAStoppedLayersValue(t *testing.T) {
 			},
 		}
 		done := rolestacktest.Start(t, rolestacktest.With(role, life, logger), notify.Context)
-		time.Sleep(2 * rolestack.StatsInterval)
+		time.Sleep(2 * rolestack.ReportInterval)
 		notify.Send()
 		rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
 		finals := logtest.Picked(rolestack.FinalReports(t, logs), "upper")
@@ -1330,7 +1330,7 @@ func TestAStuckStatsLayerOutlivesItsStop(t *testing.T) {
 		}
 		role.Layers = []rolestack.Layer{role.StatsLayer(), hanging}
 		done := rolestacktest.Start(t, rolestacktest.With(role, life, logger), notify.Context)
-		time.Sleep(rolestack.StatsInterval + rolestack.TickSlack)
+		time.Sleep(rolestack.ReportInterval + rolestack.TickSlack)
 		synctest.Wait()
 		notify.Send()
 		code := <-done

@@ -54,6 +54,7 @@ type Layer struct {
 	Contributions func() []membudget.Contribution
 	Rules         []Rule
 	Alerts        []selfalert.Rule
+	Refresh       func()
 	StatsGroups   func(ctx context.Context) []slog.Attr
 	Sample        func(ctx context.Context, sample *selfalert.Sample)
 	Ready         func() bool

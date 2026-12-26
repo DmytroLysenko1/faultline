@@ -15,6 +15,8 @@ import (
 const (
 	lagThreshold = time.Minute
 	behind       = 2 * time.Minute
+	staleAfter   = 90 * time.Second
+	unreadAfter  = time.Minute
 
 	specRaiseRatio      = 0.01
 	specLagRaiseReports = 3
@@ -31,6 +33,7 @@ type outcome struct {
 func everyRule() []selfalert.Rule {
 	return slices.Concat(
 		selfalert.GraphRules(lagThreshold), selfalert.TokenRules(), selfalert.WriteRules(), selfalert.FeedRules(),
+		selfalert.CheckpointRules(staleAfter), selfalert.StreamRules(), selfalert.ReadRules(unreadAfter),
 	)
 }
 
@@ -391,9 +394,13 @@ func TestAlertsReportTheCurrentStateOfEveryRule(t *testing.T) {
 		"auth.token_mass_revoke unknown",
 		"nats.write_not_denied unknown",
 		"nats.write_probe_stale ok",
+		"feed.lag_high unknown",
 		"journal.sequence_gap unknown",
 		"journal.poison_records unknown",
 		"journal.heartbeat_conflict_unread unknown",
+		"checkpoint.stale unknown",
+		"journal.stream_near_full unknown",
+		"nats.state_unread unknown",
 	}
 	var got []string
 	for _, alert := range evaluator.Alerts() {

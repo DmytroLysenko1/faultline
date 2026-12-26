@@ -119,11 +119,11 @@ func TestStatsDoesNotReportBeforeServing(t *testing.T) {
 		logs := &logtest.Buffer{}
 		var served atomic.Bool
 		running := startStats(t, logs, served.Load, seriesLimitLayer())
-		time.Sleep(quietTicks*statsInterval + tickSlack)
+		time.Sleep(quietTicks*ReportInterval + tickSlack)
 		synctest.Wait()
 		difftest.Assert(t, "lines before serving", []string(nil), logtest.Messages(logs.Records(t)))
 		served.Store(true)
-		time.Sleep(statsInterval)
+		time.Sleep(ReportInterval)
 		synctest.Wait()
 		difftest.Assert(t, "stats lines", 1, len(logs.All(t, EventPipelineStats)))
 		difftest.Assert(t, "alert lines", []string{selfalert.SeriesLimitReached}, alertLines(t, logs))
@@ -188,7 +188,7 @@ func TestLayersFillOneSampleForTheAlerts(t *testing.T) {
 			},
 		}
 		running := startStats(t, logs, alwaysServed, first, second)
-		time.Sleep(statsInterval + tickSlack)
+		time.Sleep(ReportInterval + tickSlack)
 		synctest.Wait()
 		want := []string{selfalert.SeriesLimitReached, selfalert.SequenceGap}
 		difftest.Assert(t, "alert lines", want, alertLines(t, logs))
@@ -220,7 +220,7 @@ func TestTheReportPrintsThreeStates(t *testing.T) {
 			},
 		}
 		running := startStats(t, logs, alwaysServed, seriesLimitLayer(), tokens)
-		time.Sleep(statsInterval + tickSlack)
+		time.Sleep(ReportInterval + tickSlack)
 		synctest.Wait()
 		want := map[string]any{
 			"windows.series_limit_reached": "raised",
@@ -232,6 +232,107 @@ func TestTheReportPrintsThreeStates(t *testing.T) {
 			t.Fatalf("stop: %v", err)
 		}
 	})
+}
+
+func TestAnAlertLineNamesTheWorstPartition(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := &logtest.Buffer{}
+		lagging := Layer{
+			Name:   "lagging",
+			Alerts: selfalert.FeedRules(),
+			Sample: func(_ context.Context, sample *selfalert.Sample) {
+				sample.Feed = &selfalert.Feed{
+					Lags: []selfalert.Measure{
+						selfalert.Exactly(1).Of("p0"),
+						selfalert.Exactly(45).Of("p1"),
+						selfalert.AtLeast(99).Of("p2"),
+						selfalert.AtLeast(0).Of("p3"),
+					},
+				}
+			},
+		}
+		running := startStats(t, logs, alwaysServed, lagging)
+		time.Sleep(quietTicks*ReportInterval + tickSlack)
+		synctest.Wait()
+		want := []map[string]any{
+			{
+				"state":     "raised",
+				"value":     99.0,
+				"threshold": 30.0,
+				"worst":     "p2",
+				"above":     2.0,
+				"unknown":   1.0,
+			},
+		}
+		got := logtest.Picked(logs.All(t, "feed.lag_high"), "state", "value", "threshold", "worst", "above", "unknown")
+		difftest.Assert(t, "lag lines", want, got)
+		if _, err := running.Stop(t); err != nil {
+			t.Fatalf("stop: %v", err)
+		}
+	})
+}
+
+func TestLayersAreAskedBeforeEveryReport(t *testing.T) {
+	type want struct {
+		Asked    []time.Duration
+		Reported []time.Duration
+	}
+	tests := []struct {
+		name        string
+		args        time.Duration
+		servedAfter time.Duration
+		want        want
+	}{
+		{
+			name:        "six seconds ahead and only while the role serves",
+			args:        ReportInterval,
+			servedAfter: 45 * time.Second,
+			want: want{
+				Asked:    []time.Duration{54 * time.Second, 84 * time.Second, 114 * time.Second},
+				Reported: []time.Duration{60 * time.Second, 90 * time.Second, 120 * time.Second},
+			},
+		},
+		{
+			name:        "half an interval ahead when the interval is short",
+			args:        quickInterval,
+			servedAfter: 115 * time.Second,
+			want: want{
+				Asked:    []time.Duration{117500 * time.Millisecond, 122500 * time.Millisecond},
+				Reported: []time.Duration{120 * time.Second, 125 * time.Second},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				began := time.Now()
+				var got want
+				var served atomic.Bool
+				asked := Layer{
+					Name: "asked",
+					Refresh: func() {
+						got.Asked = append(got.Asked, time.Since(began))
+					},
+					StatsGroups: func(context.Context) []slog.Attr {
+						got.Reported = append(got.Reported, time.Since(began))
+						return nil
+					},
+				}
+				running := startStatsEvery(t, &logtest.Buffer{}, tt.args, served.Load, Layer{
+					Name: "no hook",
+				}, asked)
+				time.Sleep(tt.servedAfter + tickSlack)
+				served.Store(true)
+				time.Sleep(125*time.Second - tt.servedAfter)
+				synctest.Wait()
+				served.Store(false)
+				if _, err := running.Stop(t); err != nil {
+					t.Fatalf("stop: %v", err)
+				}
+				difftest.Assert(t, "asked and reported", tt.want, got)
+			})
+		})
+	}
 }
 
 func firstAlerts(t *testing.T, logs *logtest.Buffer, events []string) map[string]any {
@@ -258,7 +359,7 @@ func TestTheSampleCarriesTheTimeOfItsTick(t *testing.T) {
 			},
 		}
 		running := startStats(t, logs, alwaysServed, behind)
-		time.Sleep(lagRaiseTicks*statsInterval + tickSlack)
+		time.Sleep(lagRaiseTicks*ReportInterval + tickSlack)
 		synctest.Wait()
 		want := []map[string]any{
 			{
@@ -301,7 +402,7 @@ func TestNilHooksAreSkipped(t *testing.T) {
 			},
 			filled,
 		)
-		time.Sleep(statsInterval + tickSlack)
+		time.Sleep(ReportInterval + tickSlack)
 		synctest.Wait()
 		if _, err := running.Stop(t); err != nil {
 			t.Fatalf("stop: %v", err)
@@ -321,7 +422,7 @@ func TestAnEmptySampleRaisesNoAlert(t *testing.T) {
 			Name:   "silent",
 			Alerts: slices.Concat(selfalert.GraphRules(tickWatermarkLag), selfalert.FeedRules()),
 		})
-		time.Sleep(emptyTicks*statsInterval + tickSlack)
+		time.Sleep(emptyTicks*ReportInterval + tickSlack)
 		synctest.Wait()
 		if _, err := running.Stop(t); err != nil {
 			t.Fatalf("stop: %v", err)
@@ -351,7 +452,7 @@ func TestAStatsUnitThatMissesItsBudgetIsAbandoned(t *testing.T) {
 			},
 		}
 		running := startStats(t, logs, alwaysServed, hanging)
-		time.Sleep(statsInterval + tickSlack)
+		time.Sleep(ReportInterval + tickSlack)
 		synctest.Wait()
 		elapsed, err := running.Stop(t)
 		close(release)
@@ -409,7 +510,7 @@ func TestAnAbandonedReporterCallsNoHookAfterItsStop(t *testing.T) {
 			},
 		}
 		running := startStats(t, logs, alwaysServed, hanging)
-		time.Sleep(statsInterval + tickSlack)
+		time.Sleep(ReportInterval + tickSlack)
 		synctest.Wait()
 		_, err := running.Stop(t)
 		close(release)
@@ -481,7 +582,7 @@ func TestAReportCaughtByTheStopIsPrintedWhole(t *testing.T) {
 				close(open)
 				printed := uint64(time.Now().Unix())
 				running := startStats(t, logs, alwaysServed, gatedLayer(&printed, sampling, reading))
-				time.Sleep(statsInterval)
+				time.Sleep(ReportInterval)
 				synctest.Wait()
 				stopped := make(chan error, 1)
 				go func() {
@@ -600,7 +701,7 @@ func assertNoHookAfterTheAbandon(
 	release := make(chan struct{})
 	var calls atomic.Int32
 	running := startStats(t, logs, alwaysServed, blocking(release), counted(&calls))
-	time.Sleep(statsInterval + tickSlack)
+	time.Sleep(ReportInterval + tickSlack)
 	synctest.Wait()
 	_, err := running.Stop(t)
 	close(release)
@@ -619,7 +720,7 @@ func TestTheReportIntervalFallsBackToTheDefault(t *testing.T) {
 		args time.Duration
 		want time.Duration
 	}{
-		{"unset", 0, statsInterval},
+		{"unset", 0, ReportInterval},
 		{"set", quickInterval, quickInterval},
 	}
 	for _, tt := range tests {

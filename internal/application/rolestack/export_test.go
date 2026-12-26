@@ -46,7 +46,6 @@ const (
 	StageStopping     = stageStopping
 	LayerStats        = layerStats
 	ExitGrace         = exitGrace
-	StatsInterval     = statsInterval
 	ComponentStats    = componentStats
 	FinalReportBudget = finalReportBudget
 )
