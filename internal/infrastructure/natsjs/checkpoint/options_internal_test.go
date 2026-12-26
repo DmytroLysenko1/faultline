@@ -178,11 +178,6 @@ func TestEveryFailureLeavesTheStoreInTheVocabularyOfProcessing(t *testing.T) {
 			err:  errLeaseLost,
 			want: []error{ownership.ErrLeaseLost},
 		},
-		{
-			name: "a pointer write that nobody decided",
-			err:  errUnjudged,
-			want: []error{processing.ErrCheckpointRefused},
-		},
 		{name: "no checkpoint", err: processing.ErrNoCheckpoint, want: []error{processing.ErrNoCheckpoint},
 			not: []error{processing.ErrCheckpointUnavailable}},
 		{name: "another partition", err: processing.ErrForeignCheckpoint, want: []error{processing.ErrForeignCheckpoint}},
@@ -219,7 +214,6 @@ func TestEveryCauseOfTheStoreHasAProcessingMeaning(t *testing.T) {
 		errEpochRegressed, errPointerMoved, errObjectChanged, errCheckpointMissing, errStreamRecreated, errCorrupt,
 		errStoreClosed, errStoreState, errDiscardTarget, errLeaseLost, errPointerForeign, errFenced, errCASUnknown,
 		errUnresolved, errPositionRegressed, errNameCollision, errSweepLeaseLost, errReadIncomplete,
-		errUnjudged,
 	}
 	for _, cause := range causes {
 		if !slices.ContainsFunc(translations(), func(t translation) bool { return errors.Is(t.cause, cause) }) {

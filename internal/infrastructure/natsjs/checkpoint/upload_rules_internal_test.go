@@ -89,7 +89,11 @@ func TestJudgeAfterDecidesWhatFollowsAWriteWithoutASuccess(t *testing.T) {
 		args afterArgs
 		want verdict
 	}{
-		{name: "the update landed", args: afterArgs{found: pointerAt(ownEpoch, ownNext(), created)}, want: verdictAccepted},
+		{
+			name: "the update landed",
+			args: afterArgs{found: pointerAt(ownEpoch, ownNext(), created), step: stepUpdate},
+			want: verdictAccepted,
+		},
 		{
 			name: "the fence lost to the update that landed",
 			args: afterArgs{found: pointerAt(ownEpoch, ownNext(), created), step: stepFence},
@@ -97,11 +101,19 @@ func TestJudgeAfterDecidesWhatFollowsAWriteWithoutASuccess(t *testing.T) {
 		},
 		{
 			name: "a later epoch took the object over",
-			args: afterArgs{found: pointerAt(ownEpoch+1, ownNext(), created)},
+			args: afterArgs{found: pointerAt(ownEpoch+1, ownNext(), created), step: stepUpdate},
 			want: verdictLeaseLost,
 		},
-		{name: "after the update, the old current", args: afterArgs{found: pointerAt(ownEpoch, old, created)},
-			want: verdictRetry},
+		{
+			name: "after a step that was never set, the old current",
+			args: afterArgs{found: pointerAt(ownEpoch, old, created)},
+			want: verdictNone,
+		},
+		{
+			name: "after the update, the old current",
+			args: afterArgs{found: pointerAt(ownEpoch, old, created), step: stepUpdate},
+			want: verdictRetry,
+		},
 		{
 			name: "after the retry, the old current",
 			args: afterArgs{found: pointerAt(ownEpoch, old, created), step: stepRetry},
@@ -112,9 +124,17 @@ func TestJudgeAfterDecidesWhatFollowsAWriteWithoutASuccess(t *testing.T) {
 			args: afterArgs{found: pointerAt(ownEpoch, old, created), step: stepFence},
 			want: verdictPending,
 		},
-		{name: "no key", args: afterArgs{}, want: verdictForeign},
-		{name: "a pointer that does not parse", args: afterArgs{found: &pointer{corrupt: true}}, want: verdictForeign},
-		{name: "an earlier epoch", args: afterArgs{found: pointerAt(ownEpoch-1, nil, created)}, want: verdictForeign},
+		{name: "no key", args: afterArgs{step: stepUpdate}, want: verdictForeign},
+		{
+			name: "a pointer that does not parse",
+			args: afterArgs{found: &pointer{corrupt: true}, step: stepUpdate},
+			want: verdictForeign,
+		},
+		{
+			name: "an earlier epoch",
+			args: afterArgs{found: pointerAt(ownEpoch-1, nil, created), step: stepUpdate},
+			want: verdictForeign,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

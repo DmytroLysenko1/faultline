@@ -16,7 +16,7 @@ const feedCommitBudget = 5 * time.Second
 var (
 	errPositionRegressed = errors.New("checkpoint pointer is past this checkpoint on the same stream")
 	errFenced            = errors.New("checkpoint pointer write fenced off after no known outcome")
-	errUnjudged          = errors.New("checkpoint pointer write has no decision")
+	errUnjudged          = errors.New("checkpoint pointer has no usable decision before the write")
 )
 
 type casRun struct {
@@ -63,15 +63,14 @@ func (u *uploader) commit(ctx context.Context, written *object) error {
 }
 
 func (u *uploader) judged(ctx context.Context, written *object, found *pointer, decided verdict) error {
+	if ended := epochEnded(decided, written.name); ended != nil {
+		return ended
+	}
 	switch decided {
 	case verdictProceed:
 		return u.update(ctx, &casRun{
 			written: written,
 		}, found, stepUpdate)
-	case verdictForeign:
-		return terminal(fmt.Errorf("%w: before %s", errPointerForeign, written.name))
-	case verdictLeaseLost:
-		return terminal(fmt.Errorf("%w: a later epoch holds the pointer before %s", errLeaseLost, written.name))
 	case verdictRegressed:
 		return u.dropped(ctx, written, failed(failRegressed, fmt.Errorf("%w: %s", errPositionRegressed, written.name)))
 	default:
@@ -140,12 +139,12 @@ func (u *uploader) proceed(ctx context.Context, run *casRun, reread *pointer, de
 	}
 }
 
-func epochEnded(decided verdict, name string) error {
+func epochEnded(decided verdict, seenAt string) error {
 	switch decided {
 	case verdictLeaseLost:
-		return terminal(fmt.Errorf("%w: a later epoch holds the pointer after %s", errLeaseLost, name))
+		return terminal(fmt.Errorf("%w: a later epoch holds the pointer, seen at %s", errLeaseLost, seenAt))
 	case verdictForeign:
-		return terminal(fmt.Errorf("%w: after %s", errPointerForeign, name))
+		return terminal(fmt.Errorf("%w: seen at %s", errPointerForeign, seenAt))
 	default:
 		return nil
 	}
