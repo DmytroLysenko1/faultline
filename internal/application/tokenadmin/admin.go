@@ -186,13 +186,14 @@ func (a *Admin) missingDependency() error {
 }
 
 func provesNoRecord(err error) bool {
-	if errors.Is(err, ErrOutcomeUnknown) {
-		return false
-	}
-	return errors.Is(err, ErrIDTaken) || WriteRefused(err)
+	idTaken := errors.Is(err, ErrIDTaken) && !errors.Is(err, ErrOutcomeUnknown)
+	return idTaken || WriteRefused(err)
 }
 
 func WriteRefused(err error) bool {
+	if errors.Is(err, ErrOutcomeUnknown) {
+		return false
+	}
 	return errors.Is(err, ErrTokenLimit) || errors.Is(err, ErrStoreUnavailable)
 }
 

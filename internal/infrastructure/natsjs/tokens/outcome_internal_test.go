@@ -445,7 +445,7 @@ func TestAProofOfNoRecordAfterASentAttemptIsUnknown(t *testing.T) {
 		{name: "a taken id stays taken", step: fail(tokenadmin.ErrIDTaken), sentBefore: true, want: tokenadmin.ErrIDTaken},
 		{name: "a success stays a success", step: done(), sentBefore: true},
 		{
-			name:       "an unknown outcome joined with a refusal is only unknown",
+			name:       "an unknown outcome joined with a refusal stays unknown",
 			step:       fail(errors.Join(tokenadmin.ErrOutcomeUnknown, tokenadmin.ErrStoreUnavailable)),
 			sentBefore: true,
 			want:       tokenadmin.ErrOutcomeUnknown,

@@ -158,7 +158,7 @@ func registerSettled(state keyState, ifAbsent move) next {
 }
 
 func provenAfterSending(step next, sentBefore bool) next {
-	if step.move != moveFail || !sentBefore || !tokenadmin.WriteRefused(step.err) {
+	if !sentBefore || !tokenadmin.WriteRefused(step.err) {
 		return step
 	}
 	if errors.Is(step.err, ErrUnacceptedGrant) {

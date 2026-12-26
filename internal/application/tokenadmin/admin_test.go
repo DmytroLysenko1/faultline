@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -372,6 +371,15 @@ func TestAnUnknownOutcomeIsReportedAsPossiblyLive(t *testing.T) {
 			want:    nil,
 			wantErr: tokenadmin.ErrLiveTokenNotShown,
 		},
+		{
+			name: "unknown outcome next to a taken id",
+			args: args{
+				fault: registerFault{
+					err: errors.Join(tokenadmin.ErrOutcomeUnknown, tokenadmin.ErrIDTaken),
+				}},
+			want:    nil,
+			wantErr: tokenadmin.ErrLiveTokenNotShown,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -513,19 +521,57 @@ func TestCompensationGetsItsWholeBudgetAfterARegisterThatSpentTheCallersTime(t *
 	})
 }
 
-func TestOnlyARefusedWriteIsAPlainRefusal(t *testing.T) {
-	want := map[error]bool{
-		tokenadmin.ErrTokenLimit:       true,
-		tokenadmin.ErrStoreUnavailable: true,
-		tokenadmin.ErrIDTaken:          false,
-		tokenadmin.ErrOutcomeUnknown:   false,
-		tokenadmin.ErrRevokeBlocked:    false,
-		errDisconnect:                  false,
+func TestWriteRefusedNamesOnlyAWriteThatStoredNothing(t *testing.T) {
+	tests := []struct {
+		name string
+		args error
+		want bool
+	}{
+		{
+			name: "the token limit",
+			args: tokenadmin.ErrTokenLimit,
+			want: true,
+		},
+		{
+			name: "the store unavailable",
+			args: tokenadmin.ErrStoreUnavailable,
+			want: true,
+		},
+		{
+			name: "a taken id",
+			args: tokenadmin.ErrIDTaken,
+		},
+		{
+			name: "an unknown outcome",
+			args: tokenadmin.ErrOutcomeUnknown,
+		},
+		{
+			name: "an unknown outcome joined with the store unavailable",
+			args: errors.Join(tokenadmin.ErrOutcomeUnknown, tokenadmin.ErrStoreUnavailable),
+		},
+		{
+			name: "the token limit joined with an unknown outcome",
+			args: errors.Join(tokenadmin.ErrTokenLimit, tokenadmin.ErrOutcomeUnknown),
+		},
+		{
+			name: "a blocked revocation",
+			args: tokenadmin.ErrRevokeBlocked,
+		},
+		{
+			name: "an error without a meaning",
+			args: errDisconnect,
+		},
+		{
+			name: "no error",
+			args: nil,
+		},
 	}
-	for err, refused := range want {
-		if got := tokenadmin.WriteRefused(fmt.Errorf("token bucket: %w", err)); got != refused {
-			t.Errorf("WriteRefused(%v) = %v, want %v", err, got, refused)
-		}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tokenadmin.WriteRefused(tt.args); got != tt.want {
+				t.Errorf("WriteRefused(%v) = %v, want %v", tt.args, got, tt.want)
+			}
+		})
 	}
 }
 
