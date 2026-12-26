@@ -824,6 +824,10 @@ type timedSink struct {
 	onStop   int
 }
 
+func (s *timedSink) CommittedThrough() uint64 {
+	return s.store.CommittedThrough()
+}
+
 func (s *timedSink) Begin(ctx context.Context, meta *processing.CheckpointMeta) (processing.CheckpointWriter, error) {
 	s.periodic++
 	return s.store.Begin(ctx, meta)

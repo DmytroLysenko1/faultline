@@ -218,8 +218,8 @@ func TestCheckpointsFollowTheInterval(t *testing.T) {
 		t.Errorf("first retained = %d, want %d: the final checkpoint of the drain leaves retention alone", got,
 			lastPeriodic+1)
 	}
-	if got := p.pipeline.CheckpointStats(); got != (processing.CheckpointStats{}) {
-		t.Errorf("stats = %+v, want no failure", got)
+	if got := p.pipeline.CheckpointStats().Failed; got != ([processing.CheckpointSteps]uint64{}) {
+		t.Errorf("failed = %v, want no failure", got)
 	}
 }
 
@@ -234,8 +234,8 @@ func TestCheckpointIsSkippedWhileThePreviousUploads(t *testing.T) {
 	p.run(t)
 
 	assertCommitted(t, store, []uint64{6, 9, tenBatches})
-	if got := p.pipeline.CheckpointStats(); got != (processing.CheckpointStats{}) {
-		t.Errorf("stats = %+v, want no failure: a busy store only skips", got)
+	if got := p.pipeline.CheckpointStats().Failed; got != ([processing.CheckpointSteps]uint64{}) {
+		t.Errorf("failed = %v, want no failure: a busy store only skips", got)
 	}
 	if got := totalCalls(p); got != tenBatches*callsPerBatch {
 		t.Errorf("published %d calls, want %d: a skipped checkpoint must not stop processing", got,
@@ -377,8 +377,8 @@ func TestAStopWithNothingNewWritesNoCheckpoint(t *testing.T) {
 	if got := store.Committed(); len(got) != 0 {
 		t.Errorf("committed %+v with nothing applied", got)
 	}
-	if got := p.pipeline.CheckpointStats(); got != (processing.CheckpointStats{}) {
-		t.Errorf("stats = %+v, want none", got)
+	if got := p.pipeline.CheckpointStats().Failed; got != ([processing.CheckpointSteps]uint64{}) {
+		t.Errorf("failed = %v, want none", got)
 	}
 }
 
@@ -607,8 +607,8 @@ func TestABusyStoreAtTheStopOnlySkipsTheFinalCheckpoint(t *testing.T) {
 	if got := store.Committed(); len(got) != 0 {
 		t.Errorf("committed %+v, want nothing: the store was busy", got)
 	}
-	if got := p.pipeline.CheckpointStats(); got != (processing.CheckpointStats{}) {
-		t.Errorf("stats = %+v, want no failure", got)
+	if got := p.pipeline.CheckpointStats().Failed; got != ([processing.CheckpointSteps]uint64{}) {
+		t.Errorf("failed = %v, want no failure", got)
 	}
 	if got := log.FirstRetained(); got != 1 {
 		t.Errorf("first retained = %d, want 1", got)
@@ -629,8 +629,8 @@ func TestACheckpointCutByTheCallerStopsWithoutAFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run = %v, want a quiet stop", err)
 	}
-	if got := p.pipeline.CheckpointStats(); got != (processing.CheckpointStats{}) {
-		t.Errorf("stats = %+v, want nothing counted", got)
+	if got := p.pipeline.CheckpointStats().Failed; got != ([processing.CheckpointSteps]uint64{}) {
+		t.Errorf("failed = %v, want nothing counted", got)
 	}
 	if got := len(p.reader.HandedOut()); got != 3 {
 		t.Errorf("handed out %d batches, want 3: Run must stop at the cut checkpoint", got)
@@ -663,6 +663,11 @@ type straySink struct {
 	writer  *abortCounter
 	err     error
 	nothing bool
+	secured uint64
+}
+
+func (s *straySink) CommittedThrough() uint64 {
+	return s.secured
 }
 
 type abortCounter struct {
@@ -812,8 +817,8 @@ func TestTheFinalCheckpointOfTheDrainGetsPastOneStillInFlight(t *testing.T) {
 	release()
 
 	assertCommitted(t, store, []uint64{3, tenBatches})
-	if got := p.pipeline.CheckpointStats(); got != (processing.CheckpointStats{}) {
-		t.Errorf("stats = %+v, want no failure", got)
+	if got := p.pipeline.CheckpointStats().Failed; got != ([processing.CheckpointSteps]uint64{}) {
+		t.Errorf("failed = %v, want no failure", got)
 	}
 	if got := log.FirstRetained(); got != 3+1 {
 		t.Errorf("first retained = %d, want 4: only the periodic checkpoint moves retention", got)

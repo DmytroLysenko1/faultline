@@ -99,7 +99,7 @@ func (o *Options) validateWindow(window time.Duration) error {
 		return fmt.Errorf("%w: a dedup window of %s does not outlive one chunk attempt and the upload slack",
 			ErrInvalidOptions, window)
 	}
-	if cycle := o.worstCycle(); cycle >= window {
+	if cycle := o.WorstCycle(); cycle >= window {
 		return fmt.Errorf("%w: worst upload and verify cycle %s is not under the %s dedup window",
 			ErrInvalidOptions, cycle, window)
 	}
@@ -136,7 +136,7 @@ func (o *Options) validateCapacity() error {
 	return nil
 }
 
-func (o *Options) worstCycle() time.Duration {
+func (o *Options) WorstCycle() time.Duration {
 	return transfer(o.WorstImage, o.UploadRate) + transfer(o.WorstImage, o.verifyRate()) + uploadSlack
 }
 

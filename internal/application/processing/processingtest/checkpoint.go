@@ -241,6 +241,15 @@ func (s *CheckpointStore) Committed() []processing.CheckpointMeta {
 	return append([]processing.CheckpointMeta(nil), s.committed...)
 }
 
+func (s *CheckpointStore) CommittedThrough() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.committed) == 0 {
+		return 0
+	}
+	return s.committed[len(s.committed)-1].Position.Sequence
+}
+
 func (s *CheckpointStore) LatestBytes(partition uint16) []byte {
 	s.mu.Lock()
 	defer s.mu.Unlock()

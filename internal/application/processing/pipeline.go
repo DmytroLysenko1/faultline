@@ -40,7 +40,7 @@ type Pipeline struct {
 	held        []Delivery
 	heldBytes   int64
 	nextFire    time.Time
-	checkpoints checkpointer
+	checkpoints *checkpointer
 	started     atomic.Bool
 	measured    Timings
 	timings     timings
@@ -60,15 +60,12 @@ func NewPipeline(feed spanFeed, builder *topology.Builder, publisher graphPublis
 			cadence.CheckpointInterval)
 	}
 	return &Pipeline{
-		feed:      feed,
-		builder:   builder,
-		publisher: publisher,
-		clock:     clock,
-		cadence:   cadence,
-		checkpoints: checkpointer{
-			sink:     sink,
-			interval: cadence.CheckpointInterval,
-		},
+		feed:        feed,
+		builder:     builder,
+		publisher:   publisher,
+		clock:       clock,
+		cadence:     cadence,
+		checkpoints: newCheckpointer(sink, cadence.CheckpointInterval),
 	}, nil
 }
 
@@ -91,7 +88,7 @@ func (p *Pipeline) TakeTimings() Timings {
 }
 
 func (p *Pipeline) CheckpointStats() CheckpointStats {
-	return p.checkpoints.counters.read()
+	return p.checkpoints.stats()
 }
 
 func (p *Pipeline) iterate(ctx context.Context) error {
@@ -142,7 +139,7 @@ func (p *Pipeline) apply(deliveries []Delivery) {
 		p.measured.Apply = max(p.measured.Apply, p.since(started))
 		p.held = append(p.held, delivery)
 		p.heldBytes += delivery.Bytes()
-		p.checkpoints.applied(delivery)
+		p.checkpoints.applied(delivery, started)
 	}
 }
 

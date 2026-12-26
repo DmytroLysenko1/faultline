@@ -320,6 +320,7 @@ func TestStakingSweepsOnlyWhatNoHolderCanStillNeed(t *testing.T) {
 				t.Errorf("subjects after the sweep, %s swept (-want +got):\n%s", stale.Name, diff)
 			}
 			wantStats := idleStats()
+			wantStats.CommittedThrough = restoredAt
 			wantStats.SweptObjects = 1
 			wantStats.SweptBytes = stale.Size
 			wantStats.SweptOrphans = tt.sweptOrphan

@@ -42,6 +42,7 @@ func (s *Store) restake(ctx context.Context, known *address) (processing.Staked,
 	if err := s.write(ctx, s.restakeOf(known.current)); err != nil {
 		return processing.Staked{}, err
 	}
+	s.stats.secured.Store(known.meta.Position.Sequence)
 	return processing.Staked{
 		After:      known.meta.Position,
 		ReceivedAt: known.meta.ReceivedAt,
