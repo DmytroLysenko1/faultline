@@ -32,15 +32,9 @@ const (
 	probeNodes         = 10_000
 	probeEdges         = 50_000
 	probeRequests      = 3
-	jsonContentType    = "application/json"
-	emptyJSONRequest   = "{}"
 	printableFirst     = '!'
 	printableLast      = '~'
 	randomSeed         = 7
-	encodingGzip       = "gzip"
-	encodingIdentity   = "identity"
-	headerContentType  = "Content-Type"
-	headerAccept       = "Accept-Encoding"
 	randomSuffixDigits = 7
 	mebibyte           = 1 << 20
 )

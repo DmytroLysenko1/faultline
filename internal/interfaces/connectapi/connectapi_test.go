@@ -204,11 +204,11 @@ func transports() []transport {
 	}
 }
 
-func newMux(t *testing.T, graphs reader, options *connectapi.Options) *http.ServeMux {
-	t.Helper()
+func newMux(tb testing.TB, graphs reader, options *connectapi.Options) *http.ServeMux {
+	tb.Helper()
 	mux, err := connectapi.NewMux(graphservice.NewHandler(query.NewGetGraph(graphs), options.Logger), options)
 	if err != nil {
-		t.Fatalf("NewMux: %v", err)
+		tb.Fatalf("NewMux: %v", err)
 	}
 	return mux
 }

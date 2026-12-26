@@ -107,6 +107,7 @@ func graphOptions(options *Options) []connect.HandlerOption {
 			tracing.Interceptor(options.TracerProvider.Tracer(tracerName)),
 			timeout.Interceptor(options.Timeout),
 		),
+		zippedAnswers(),
 		connect.WithSendMaxBytes(options.SendMaxBytes),
 		connect.WithReadMaxBytes(options.ReadMaxBytes),
 		connect.WithRecover(recovery.Handler(options.Logger)),
