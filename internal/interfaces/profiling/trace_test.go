@@ -18,9 +18,10 @@ import (
 )
 
 const (
-	traceRequest = "GET /debug/pprof/trace HTTP/1.1\r\nHost: pprof\r\n\r\n"
-	chunkBytes   = 1 << 20
-	aMinute      = time.Minute
+	traceRequest  = "GET /debug/pprof/trace HTTP/1.1\r\nHost: pprof\r\n\r\n"
+	chunkBytes    = 1 << 20
+	endlessChunks = 100
+	aMinute       = time.Minute
 )
 
 type deadlineRecorder struct {
@@ -44,7 +45,10 @@ func writeChunks(writer io.Writer, count int) {
 }
 
 func recordsUntilEnded(writer http.ResponseWriter, request *http.Request) {
-	for request.Context().Err() == nil {
+	for range endlessChunks {
+		if request.Context().Err() != nil {
+			break
+		}
 		writeChunks(writer, 1)
 	}
 	writeChunks(writer, 1)
