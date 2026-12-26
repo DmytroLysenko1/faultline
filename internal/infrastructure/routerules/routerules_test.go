@@ -119,7 +119,11 @@ func FuzzParse(f *testing.F) {
 }
 
 func TestLineErrorWithoutALineKeepsTheCause(t *testing.T) {
-	cause := &operation.RuleError{Service: 0, Route: -1, Reason: "service is listed twice"}
+	cause := &operation.RuleError{
+		Service: 0,
+		Route:   -1,
+		Reason:  "service is listed twice",
+	}
 
 	got := (&routerules.LineError{Err: cause}).Error()
 
