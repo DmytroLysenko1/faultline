@@ -1,8 +1,6 @@
 package checkpoint
 
 import (
-	"context"
-	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -29,7 +27,7 @@ func TestAFailedSweepLeavesTheStakeStanding(t *testing.T) {
 	if got, _ := w.pointer(t); err != nil || got.Epoch != testEpoch {
 		t.Fatalf("Stake: err = %v, epoch %d; want a standing stake", err, got.Epoch)
 	}
-	if got := w.store.Stats(); got.SweepFailures != 1 || !errors.Is(got.LastSweepError, context.DeadlineExceeded) {
+	if got := w.store.Stats(); got.SweepFailures != 1 || got.LastSweepError != "timeout" {
 		t.Errorf("stats %+v, want the sweep failure counted", got)
 	}
 }
@@ -60,7 +58,7 @@ func TestAnUnreadableMetaKeepsEveryChunkWithoutAMeta(t *testing.T) {
 		t.Error("an old chunk was swept although a meta could not be read")
 	}
 	got := w.store.Stats()
-	if got.UnreadableMeta != 1 || !errors.Is(got.LastSweepError, errUnreadableMeta) {
+	if got.UnreadableMeta != 1 || got.LastSweepError != "unreadable_meta" {
 		t.Errorf("stats %+v, want one unreadable meta reported", got)
 	}
 }

@@ -200,19 +200,55 @@ func TestOnlyOneStopCandidateHoldsASlotAndTheFinalWins(t *testing.T) {
 	}
 }
 
-func TestAFinalThePlanSkipsFreesItsSlotAndSpool(t *testing.T) {
-	up := &uploader{store: spoolStore(t), stopping: closedStopping(), slots: 1,
-		queued: &spool{
-			name:  spoolName,
-			final: true,
-			size:  mebibyte,
-		}, stopAt: time.Now()}
-	up.store.options.UploadRate = oneMiBPerSec
+func TestASpoolThePlanSkipsFreesItsSlotAndIsCounted(t *testing.T) {
+	type want struct {
+		Slots      int
+		NotStarted uint64
+		OnDisk     bool
+	}
+	tests := []struct {
+		name string
+		args bool
+		want want
+	}{
+		{
+			name: "a final is counted where the stop ends",
+			args: true,
+		},
+		{
+			name: "an ordinary spool is counted as not started",
+			want: want{
+				NotStarted: 1,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			up := &uploader{
+				store:    spoolStore(t),
+				stopping: closedStopping(),
+				slots:    1,
+				queued: &spool{
+					name:  spoolName,
+					final: tt.args,
+					size:  mebibyte,
+				},
+				stopAt: time.Now(),
+			}
+			up.store.options.UploadRate = oneMiBPerSec
 
-	up.startQueued(t.Context(), t.Context())
+			up.startQueued(t.Context(), t.Context())
 
-	if _, err := os.Stat(filepath.Join(up.store.options.SpoolDir, spoolName)); up.slots != 0 || err == nil {
-		t.Errorf("slots %d, spool on disk %t; want both freed", up.slots, err == nil)
+			_, statErr := os.Stat(filepath.Join(up.store.options.SpoolDir, spoolName))
+			got := want{
+				Slots:      up.slots,
+				NotStarted: up.store.stats.skipped[skipNotStarted].Load(),
+				OnDisk:     statErr == nil,
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("skipped by the plan (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 
@@ -537,8 +573,8 @@ func TestAPacePauseCutByTheStopIsAStopNotAFailure(t *testing.T) {
 	w.closeAfter(t, pausedStop)
 
 	stats := w.store.Stats()
-	if stats.Skipped["stopped"] != 1 || stats.Failed["upload"] != 0 || stats.LastFailure != nil {
-		t.Errorf("stopped %d, failed uploads %d, last failure %v; want a stop", stats.Skipped["stopped"],
+	if stats.Skipped["stopped"] != 1 || stats.Failed["upload"] != 0 || stats.LastFailure != "" {
+		t.Errorf("stopped %d, failed uploads %d, last failure %q; want a stop", stats.Skipped["stopped"],
 			stats.Failed["upload"], stats.LastFailure)
 	}
 	w.assertInvariants(t, retention, 0)
@@ -612,8 +648,8 @@ func TestACutInsideARetryPauseIsAStopNotAFailure(t *testing.T) {
 	w.closeAfter(t, pausedStop)
 
 	stats := w.store.Stats()
-	if stats.Skipped["stopped"] != 1 || stats.Failed["upload"] != 0 || stats.LastFailure != nil {
-		t.Errorf("stopped %d, failed uploads %d, last failure %v; want a stop", stats.Skipped["stopped"],
+	if stats.Skipped["stopped"] != 1 || stats.Failed["upload"] != 0 || stats.LastFailure != "" {
+		t.Errorf("stopped %d, failed uploads %d, last failure %q; want a stop", stats.Skipped["stopped"],
 			stats.Failed["upload"], stats.LastFailure)
 	}
 	w.assertInvariants(t, retention, 0)

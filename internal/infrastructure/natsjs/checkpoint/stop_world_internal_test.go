@@ -255,8 +255,8 @@ func TestAVerifyCutWhilePacedIsAStopNotAFailure(t *testing.T) {
 	w.closeWithin(t, newGate(t), cutInsidePace)
 
 	stats := w.store.Stats()
-	if stats.Skipped["stopped"] != 1 || stats.Failed["verify"] != 0 || stats.LastFailure != nil {
-		t.Errorf("stopped %d, failed verifies %d, last failure %v; want a stop", stats.Skipped["stopped"],
+	if stats.Skipped["stopped"] != 1 || stats.Failed["verify"] != 0 || stats.LastFailure != "" {
+		t.Errorf("stopped %d, failed verifies %d, last failure %q; want a stop", stats.Skipped["stopped"],
 			stats.Failed["verify"], stats.LastFailure)
 	}
 	if objects := w.ownObjects(t); len(objects) != 0 {
@@ -367,7 +367,7 @@ func TestARefusedUploadIsExplainedWhenTheContractFails(t *testing.T) {
 	stats := w.spoolAndSettle(t, sink, firstPosition, failedFor("upload"))
 
 	want := "skipped map[], failed map[upload:1], upload failed map[foreign_stream:1], last failure: " +
-		stats.LastFailure.Error()
+		"upload/foreign_stream"
 	if diff := cmp.Diff(want, droppedText(stats)); diff != "" {
 		t.Errorf("dropped (-want +got):\n%s", diff)
 	}

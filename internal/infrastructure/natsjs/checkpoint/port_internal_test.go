@@ -169,7 +169,7 @@ func TestASweepStopsWithoutAValidLeaseAndIsNoFailure(t *testing.T) {
 		t.Errorf("a sweep without a valid lease purged %s (-before +after):\n%s", stale.Name, diff)
 	}
 	got := w.store.Stats()
-	if got.LastSweepError != nil || got.SweptObjects != 0 || got.SweepFailures != 0 {
+	if got.LastSweepError != "" || got.SweptObjects != 0 || got.SweepFailures != 0 {
 		t.Errorf("stats %+v, want a sweep the suspended lease stopped before purging %s, no failure counted", got, stale.Name)
 	}
 }

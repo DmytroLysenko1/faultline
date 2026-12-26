@@ -24,7 +24,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
-	framed "github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
@@ -267,27 +266,37 @@ type refusedUploadArgs struct {
 type refusedUploadWant struct {
 	Failed  uint64
 	Class   string
+	Name    string
 	Objects int
 }
 
 func TestARefusedChunkFailsTheUploadAndLeavesNothing(t *testing.T) {
 	tests := []struct {
-		name    string
-		args    refusedUploadArgs
-		want    refusedUploadWant
-		wantErr error
+		name string
+		args refusedUploadArgs
+		want refusedUploadWant
 	}{
 		{
-			name:    "acknowledged by another stream",
-			args:    refusedUploadArgs{answer: natsjstest.AlterReply("stream")},
-			want:    refusedUploadWant{Failed: 1, Class: "foreign_stream"},
-			wantErr: errForeignAck,
+			name: "acknowledged by another stream",
+			args: refusedUploadArgs{
+				answer: natsjstest.AlterReply("stream"),
+			},
+			want: refusedUploadWant{
+				Failed: 1,
+				Class:  "foreign_stream",
+				Name:   "upload/foreign_stream",
+			},
 		},
 		{
-			name:    "a full bucket",
-			args:    refusedUploadArgs{answer: natsjstest.Answer([]byte(storeFullAnswer))},
-			want:    refusedUploadWant{Failed: 1, Class: "bucket_full"},
-			wantErr: &jetstream.APIError{ErrorCode: storeFailedCode},
+			name: "a full bucket",
+			args: refusedUploadArgs{
+				answer: natsjstest.Answer([]byte(storeFullAnswer)),
+			},
+			want: refusedUploadWant{
+				Failed: 1,
+				Class:  "bucket_full",
+				Name:   "upload/bucket_full",
+			},
 		},
 	}
 	for _, tt := range tests {
@@ -297,11 +306,12 @@ func TestARefusedChunkFailsTheUploadAndLeavesNothing(t *testing.T) {
 			w.once(isChunk, tt.args.answer)
 
 			stats := w.spoolAndSettle(t, sink, firstPosition, failedFor("upload"))
-			if !errors.Is(stats.LastFailure, tt.wantErr) {
-				t.Errorf("last failure = %v, want %v", stats.LastFailure, tt.wantErr)
+			got := refusedUploadWant{
+				Failed:  stats.Failed["upload"],
+				Class:   classOf(stats.UploadFailed),
+				Name:    stats.LastFailure,
+				Objects: len(w.ownObjects(t)),
 			}
-			got := refusedUploadWant{Failed: stats.Failed["upload"], Class: classOf(stats.UploadFailed),
-				Objects: len(w.ownObjects(t))}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("outcome mismatch (-want +got):\n%s", diff)
 			}
@@ -337,9 +347,8 @@ func TestAChunkTheUploadDidNotSendFailsTheCount(t *testing.T) {
 	})
 
 	stats := w.spoolAndSettle(t, sink, firstPosition, failedFor("chunk_count"))
-	if !errors.Is(stats.LastFailure, errChunkCount) || len(w.ownObjects(t)) != 0 {
-		t.Errorf("last failure %v, objects %v; want a chunk count failure and nothing left", stats.LastFailure,
-			w.ownObjects(t))
+	if stats.LastFailure != "chunk_count" || len(w.ownObjects(t)) != 0 {
+		t.Errorf("last failure %q, objects %v; want a chunk count failure and nothing left", stats.LastFailure, w.ownObjects(t))
 	}
 	w.assertInvariants(t, retention, 0)
 }
@@ -350,8 +359,8 @@ func TestAnObjectOfTheSameNameIsACollisionThatLeavesItAlone(t *testing.T) {
 	foreign := w.putObject(t, testEpoch, firstPosition, imageOf(imageBytes))
 
 	stats := w.spoolAndSettle(t, sink, firstPosition, failedFor("name_collision"))
-	if !errors.Is(stats.LastFailure, errNameCollision) {
-		t.Errorf("last failure = %v, want a name collision", stats.LastFailure)
+	if stats.LastFailure != "name_collision" {
+		t.Errorf("last failure = %q, want a name collision", stats.LastFailure)
 	}
 	if info := w.objectInfo(t, foreign.Name); info.NUID != foreign.NUID {
 		t.Errorf("the object of that name is %s, want the one already there, %s", info.NUID, foreign.NUID)
@@ -721,8 +730,8 @@ func TestAChunkAckThatDidNotGrowFailsTheUpload(t *testing.T) {
 	})
 
 	stats := w.spoolAndSettle(t, sink, firstPosition, failedFor("upload"))
-	if !errors.Is(stats.LastFailure, errForeignAck) || len(w.ownObjects(t)) != 0 {
-		t.Errorf("last failure %v, objects %v; want a stale ack and nothing left", stats.LastFailure, w.ownObjects(t))
+	if stats.LastFailure != "upload/foreign_stream" || len(w.ownObjects(t)) != 0 {
+		t.Errorf("last failure %q, objects %v; want a stale ack and nothing left", stats.LastFailure, w.ownObjects(t))
 	}
 	w.assertInvariants(t, retention, 0)
 }
@@ -739,9 +748,8 @@ func TestAChunkChangedOnItsWayFailsTheVerify(t *testing.T) {
 	})
 
 	stats := w.spoolAndSettle(t, sink, firstPosition, failedFor("verify"))
-	if !errors.Is(stats.LastFailure, framed.ErrCorrupt) || len(w.ownObjects(t)) != 0 {
-		t.Errorf("last failure %v, objects %v; want a corrupt read and nothing left", stats.LastFailure,
-			w.ownObjects(t))
+	if stats.LastFailure != "verify" || len(w.ownObjects(t)) != 0 {
+		t.Errorf("last failure %q, objects %v; want a corrupt read and nothing left", stats.LastFailure, w.ownObjects(t))
 	}
 	w.assertInvariants(t, retention, 0)
 }
@@ -754,8 +762,8 @@ func TestAPointerPastThisCheckpointOnTheSameStreamRefusesIt(t *testing.T) {
 		StreamCreated: formatCreated(retention.created), Current: ahead})
 
 	stats := w.spoolAndSettle(t, sink, firstPosition, failedFor("position_regressed"))
-	if !errors.Is(stats.LastFailure, errPositionRegressed) {
-		t.Errorf("last failure = %v, want a regressed position", stats.LastFailure)
+	if stats.LastFailure != "position_regressed" {
+		t.Errorf("last failure = %q, want a regressed position", stats.LastFailure)
 	}
 	if diff := cmp.Diff([]string{ahead.NUID}, w.ownObjects(t)); diff != "" {
 		t.Errorf("objects mismatch (-want +got):\n%s", diff)

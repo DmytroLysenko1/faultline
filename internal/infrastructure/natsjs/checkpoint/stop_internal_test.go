@@ -353,8 +353,8 @@ func TestAFeedCommitCutByTheStopIsNoFailure(t *testing.T) {
 	}
 	up.retainFailed(fmt.Errorf("commit: %w", errors.Join(context.Canceled, errStopControl)))
 	if stats := up.store.stats.snapshot(testEpoch, testMaxBytes); stats.Failed["commit"] != 0 ||
-		stats.LastFailure != nil {
-		t.Errorf("failed commits %d, last failure %v; want neither", stats.Failed["commit"], stats.LastFailure)
+		stats.LastFailure != "" {
+		t.Errorf("failed commits %d, last failure %q; want neither", stats.Failed["commit"], stats.LastFailure)
 	}
 }
 
