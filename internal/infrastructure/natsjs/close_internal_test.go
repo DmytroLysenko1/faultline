@@ -92,7 +92,7 @@ func TestCloseGivesUpAtItsBudgetOnLinksThatNeverReportClosed(t *testing.T) {
 }
 
 func isOpen(link *Link) bool {
-	return !isClosed(link)
+	return !link.reportedClosed()
 }
 
 func cutLinks(t *testing.T, closing error) []CutLink {
@@ -227,17 +227,16 @@ func TestCloseCutsALinkThatHoldsTheLibraryLock(t *testing.T) {
 		})
 	}
 	tests := []struct {
-		name    string
-		network *pipeNetwork
-		args    func(t *testing.T, link *Link, network *pipeNetwork)
-		want    CutReason
+		name  string
+		first pipeDial
+		later pipeDial
+		args  func(t *testing.T, link *Link, network *pipeNetwork)
+		want  CutReason
 	}{
 		{
-			name: "a write that never ends",
-			network: &pipeNetwork{
-				first: servedBy(greetThenReadNothing),
-				later: dialUntilAbandoned,
-			},
+			name:  "a write that never ends",
+			first: servedBy(greetThenReadNothing),
+			later: dialUntilAbandoned,
 			args: func(t *testing.T, link *Link, _ *pipeNetwork) {
 				t.Helper()
 				if err := link.NATS.Publish(fullSubject, nil); err != nil {
@@ -250,39 +249,57 @@ func TestCloseCutsALinkThatHoldsTheLibraryLock(t *testing.T) {
 			want: "a write was stuck in the socket",
 		},
 		{
-			name: "a dial that never ends",
-			network: &pipeNetwork{
-				first: servedBy(greetThenAnswerNothing),
-				later: dialUntilAbandoned,
-			},
-			args: loseTheSocket,
-			want: "a dial was under way",
+			name:  "a dial that never ends",
+			first: servedBy(greetThenAnswerNothing),
+			later: dialUntilAbandoned,
+			args:  loseTheSocket,
+			want:  "a dial was under way",
 		},
 		{
-			name: "a server that accepts and never greets",
-			network: &pipeNetwork{
-				first: servedBy(greetThenAnswerNothing),
-				later: servedBy(acceptAndNeverGreet),
-			},
-			args: loseTheSocket,
-			want: "nats did not end the connection in time",
+			name:  "a server that accepts and never greets",
+			first: servedBy(greetThenAnswerNothing),
+			later: servedBy(acceptAndNeverGreet),
+			args:  loseTheSocket,
+			want:  "nats did not end the connection in time",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			conn := pipeConn(t, tt.network)
-			tt.args(t, conn.Publish, tt.network)
+			for name, closing := range closings() {
+				t.Run(name, func(t *testing.T) {
+					network := &pipeNetwork{
+						first: tt.first,
+						later: tt.later,
+					}
+					conn := pipeConn(t, network)
+					tt.args(t, conn.Publish, network)
+					closed := make(chan error, 1)
 
-			closing := conn.Close(t.Context())
+					go func() {
+						closed <- closing(t.Context(), conn)
+					}()
 
-			waittest.Eventually(t, "every link closes", func() bool {
-				return !slices.ContainsFunc(conn.Links(), isOpen)
-			})
-			difftest.Assert(t, "first link closed by force", CutLink{
-				Role:   rolePublish,
-				Reason: tt.want,
-			}, cutLinks(t, closing)[0])
+					waittest.Eventually(t, "the close returns and every link is closed", func() bool {
+						return len(closed) > 0 && !slices.ContainsFunc(conn.Links(), isOpen)
+					})
+					difftest.Assert(t, "first link closed by force", CutLink{
+						Role:   rolePublish,
+						Reason: tt.want,
+					}, cutLinks(t, <-closed)[0])
+				})
+			}
 		})
+	}
+}
+
+func closings() map[string]func(ctx context.Context, conn *Conn) error {
+	return map[string]func(ctx context.Context, conn *Conn) error{
+		"at_a_stop": func(ctx context.Context, conn *Conn) error {
+			return conn.Close(ctx)
+		},
+		"after_a_failed_start": func(ctx context.Context, conn *Conn) error {
+			return discard(ctx, conn.Links())
+		},
 	}
 }
 
@@ -333,12 +350,17 @@ func TestAWireNamesWhatItCut(t *testing.T) {
 
 func TestAWireCutDuringADialKeepsNoSocket(t *testing.T) {
 	held := &wire{}
+	var closes atomic.Int64
 	network := &pipeNetwork{
-		first: func(ctx context.Context) (net.Conn, error) {
-			if _, err := held.cut(); err != nil {
-				return nil, err
-			}
-			return servedBy(greetThenReadNothing)(ctx)
+		first: func(context.Context) (net.Conn, error) {
+			_, err := held.cut()
+			client, _ := net.Pipe()
+			return &reportedConn{
+				Conn: client,
+				closed: func() {
+					closes.Add(1)
+				},
+			}, err
 		},
 		later: servedBy(greetThenReadNothing),
 	}
@@ -355,7 +377,13 @@ func TestAWireCutDuringADialKeepsNoSocket(t *testing.T) {
 		errors.Is(after, errWireCut),
 	})
 	difftest.Assert(t, "dials that reached the network", int64(1), network.dials.Load())
-	if _, err := held.conn.Write([]byte("late")); !errors.Is(err, io.ErrClosedPipe) {
-		t.Errorf("a write after the cut = %v, want the closed socket", err)
-	}
+	difftest.Assert(t, "sockets closed", int64(1), closes.Load())
+}
+
+func TestALinkThatClosedBeforeItsEventsWereReadIsClosed(t *testing.T) {
+	link, closed := newLink(rolePublish, "")
+	open := link.IsClosed()
+	close(closed)
+
+	difftest.Assert(t, "closed before and after the report", []bool{false, true}, []bool{open, link.IsClosed()})
 }

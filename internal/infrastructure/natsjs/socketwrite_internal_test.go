@@ -254,19 +254,10 @@ func TestARoleClosesItsLinksAfterAFullSocketWasCut(t *testing.T) {
 
 	for _, link := range conn.Links() {
 		waittest.Eventually(t, "the link closes", func() bool {
-			return isClosed(link)
+			return link.reportedClosed()
 		})
 	}
 	difftest.Assert(t, "writes ended by the deadline, one before the stop and none in it", int64(1), publish.cuts.Load())
-}
-
-func isClosed(link *Link) bool {
-	select {
-	case <-link.Closed:
-		return true
-	default:
-		return false
-	}
 }
 
 type brokenConn struct {

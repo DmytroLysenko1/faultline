@@ -21,11 +21,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 )
 
-var (
-	errLinksUnsettled = errors.New("nats links did not report closed within the settle wait")
-	errDialUnsettled  = errors.New("an abandoned nats dial did not end within the settle wait")
-)
-
 const (
 	rolePublish = "publish"
 	roleFeed    = "feed"
@@ -79,7 +74,7 @@ func Dial(ctx context.Context, settings ConnSettings) (*Conn, error) {
 	for _, role := range roles {
 		link, err := connect(budget, options, role)
 		if err != nil {
-			return nil, errors.Join(err, closeAll(ctx, links))
+			return nil, errors.Join(err, discard(ctx, links))
 		}
 		links = append(links, link)
 	}
@@ -89,7 +84,7 @@ func Dial(ctx context.Context, settings ConnSettings) (*Conn, error) {
 		Control: links[2],
 	}
 	if err := payloadsFit(links); err != nil {
-		return nil, errors.Join(err, closeAll(ctx, links))
+		return nil, errors.Join(err, discard(ctx, links))
 	}
 	return conn, nil
 }
@@ -139,15 +134,16 @@ func probe(ctx context.Context, options *settled, raw string) (URLFailure, error
 }
 
 func connectOnce(ctx context.Context, options *settled, raw string, extra ...nats.Option) error {
+	held := &wire{}
 	settings := slices.Concat(
-		baseOptions(options, roleProbe, options.ConnectTimeout, &wire{}),
+		baseOptions(options, roleProbe, options.ConnectTimeout, held),
 		[]nats.Option{
 			nats.IgnoreDiscoveredServers(),
 			nats.ErrorHandler(ignoreAsyncError),
 		},
 		extra,
 	)
-	nc, err := connectWith(ctx, raw, settings, nil)
+	nc, err := connectWith(ctx, held, raw, settings, nil)
 	if err != nil {
 		return err
 	}
@@ -191,7 +187,7 @@ func (l *Link) Connected() bool {
 }
 
 func (l *Link) IsClosed() bool {
-	return len(l.ended) > 0
+	return len(l.ended) > 0 || l.reportedClosed()
 }
 
 func (c *Conn) Links() []*Link {
@@ -202,20 +198,6 @@ func (c *Conn) Links() []*Link {
 	}
 }
 
-func awaitClosed(ctx context.Context, link *Link) error {
-	select {
-	case <-link.Closed:
-		return nil
-	default:
-	}
-	select {
-	case <-link.Closed:
-		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("close nats connections: %w", ctx.Err())
-	}
-}
-
 func connect(ctx context.Context, options *settled, role string) (*Link, error) {
 	timeout, err := serveTimeout(ctx, options)
 	if err != nil {
@@ -223,7 +205,7 @@ func connect(ctx context.Context, options *settled, role string) (*Link, error) 
 	}
 	link, closed := newLink(role, options.InboxPrefix)
 	settings := append(baseOptions(options, role, timeout, &link.wire), handlers(options, link, closed)...)
-	nc, err := connectWith(ctx, strings.Join(options.URLs, ","), settings, closed)
+	nc, err := connectWith(ctx, &link.wire, strings.Join(options.URLs, ","), settings, closed)
 	if err != nil {
 		return nil, fmt.Errorf("connect %s: %w", role, err)
 	}
@@ -249,7 +231,13 @@ type dialed struct {
 	err error
 }
 
-func connectWith(ctx context.Context, urls string, settings []nats.Option, closed <-chan struct{}) (*nats.Conn, error) {
+func connectWith(
+	ctx context.Context,
+	held *wire,
+	urls string,
+	settings []nats.Option,
+	closed <-chan struct{},
+) (*nats.Conn, error) {
 	result := make(chan dialed)
 	abandoned := make(chan struct{})
 	settled := make(chan struct{})
@@ -270,18 +258,9 @@ func connectWith(ctx context.Context, urls string, settings []nats.Option, close
 		return got.nc, got.err
 	case <-ctx.Done():
 		close(abandoned)
-		return nil, awaitAbandoned(ctx, settled)
-	}
-}
-
-func awaitAbandoned(ctx context.Context, settled <-chan struct{}) error {
-	wait := time.NewTimer(closedCallbackWait)
-	defer wait.Stop()
-	select {
-	case <-settled:
-		return ctx.Err()
-	case <-wait.C:
-		return errors.Join(ctx.Err(), errDialUnsettled)
+		_, cutErr := held.cut()
+		<-settled
+		return nil, errors.Join(ctx.Err(), cutErr)
 	}
 }
 
@@ -508,20 +487,6 @@ func asyncErrorClasses() []error {
 }
 
 func ignoreAsyncError(*nats.Conn, *nats.Subscription, error) {}
-
-func closeAll(ctx context.Context, links []*Link) error {
-	for _, link := range links {
-		link.NATS.Close()
-	}
-	settle, cancel := context.WithTimeout(context.WithoutCancel(ctx), closedCallbackWait)
-	defer cancel()
-	for _, link := range links {
-		if err := awaitClosed(settle, link); err != nil {
-			return errLinksUnsettled
-		}
-	}
-	return nil
-}
 
 func payloadFits(maxPayload int64) bool {
 	return maxPayload >= PayloadNeed()

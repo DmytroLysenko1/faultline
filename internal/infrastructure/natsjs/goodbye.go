@@ -41,12 +41,23 @@ func (e *CutError) Error() string {
 }
 
 func (c *Conn) Close(ctx context.Context) error {
-	bounded, cancel := ctxtime.Detached(ctx, CloseBudget)
-	defer cancel()
 	go c.Publish.drain()
 	go c.Feed.NATS.Close()
 	go c.Control.NATS.Close()
-	open := unclosedAtTheCut(bounded, c.Links())
+	return endLinks(ctx, c.Links())
+}
+
+func discard(ctx context.Context, links []*Link) error {
+	for _, link := range links {
+		go link.NATS.Close()
+	}
+	return endLinks(context.WithoutCancel(ctx), links)
+}
+
+func endLinks(ctx context.Context, links []*Link) error {
+	bounded, cancel := ctxtime.Detached(ctx, CloseBudget)
+	defer cancel()
+	open := openAtTheCut(bounded, links)
 	if len(open) == 0 {
 		return nil
 	}
@@ -54,7 +65,7 @@ func (c *Conn) Close(ctx context.Context) error {
 	for _, link := range open {
 		cut = append(cut, link.cut())
 	}
-	unclosed(bounded, open)
+	awaitClosed(bounded, open)
 	return &CutError{
 		Links: cut,
 	}
@@ -75,15 +86,29 @@ func (l *Link) cut() CutLink {
 	}
 }
 
-func unclosedAtTheCut(ctx context.Context, links []*Link) []*Link {
+func openAtTheCut(ctx context.Context, links []*Link) []*Link {
 	end, _ := ctx.Deadline()
 	graceful, cancel := context.WithDeadline(ctx, end.Add(-cutLead))
 	defer cancel()
-	return unclosed(graceful, links)
+	awaitClosed(graceful, links)
+	return slices.DeleteFunc(slices.Clone(links), (*Link).reportedClosed)
 }
 
-func unclosed(ctx context.Context, links []*Link) []*Link {
-	return slices.DeleteFunc(slices.Clone(links), func(link *Link) bool {
-		return awaitClosed(ctx, link) == nil
-	})
+func awaitClosed(ctx context.Context, links []*Link) {
+	for _, link := range links {
+		select {
+		case <-link.Closed:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+func (l *Link) reportedClosed() bool {
+	select {
+	case <-l.Closed:
+		return true
+	default:
+		return false
+	}
 }
