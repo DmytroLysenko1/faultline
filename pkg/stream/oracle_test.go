@@ -90,7 +90,7 @@ func (o *oracle) add(key cellKey, latency int64) {
 	o.cells[key].values = append(o.cells[key].values, latency)
 }
 
-func (o oracle) sketchOf(arena *sketch.Arena, key cellKey) *sketch.Sketch {
+func (o *oracle) sketchOf(arena *sketch.Arena, key cellKey) *sketch.Sketch {
 	s := new(sketch.Sketch)
 	for _, value := range o.cells[key].values {
 		arena.Add(s, value)
