@@ -3,11 +3,13 @@ package natsunittest
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
 const (
@@ -73,5 +75,13 @@ func Close(tb testing.TB, conn *natsjs.Conn) {
 	}
 	if err != nil {
 		tb.Errorf("Close: %v", err)
+	}
+}
+
+func AssertPublishCut(t *testing.T, logs *logtest.Buffer) {
+	t.Helper()
+	warned := logs.All(t, "nats.closed_by_force")
+	if !slices.Contains(logtest.Values(warned, "connection"), any("publish")) {
+		t.Errorf("nats.closed_by_force lines = %v, want the publish link named", warned)
 	}
 }

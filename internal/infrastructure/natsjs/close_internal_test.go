@@ -1,14 +1,12 @@
 package natsjs
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"io"
 	"log/slog"
 	"net"
 	"slices"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -106,12 +104,7 @@ func cutLinks(t *testing.T, closing error) []CutLink {
 	return forced.Links
 }
 
-const (
-	pipeGreeting = `INFO {"server_id":"pipe","version":"2.12.0","proto":1,"headers":true,"max_payload":1048576}` + "\r\n"
-	pipeAnswer   = "PONG\r\n"
-	pipePing     = "PING"
-	neverTimesUp = time.Hour
-)
+const neverTimesUp = time.Hour
 
 type pipeDial func(ctx context.Context) (net.Conn, error)
 
@@ -150,29 +143,12 @@ func servedBy(serve func(server net.Conn)) pipeDial {
 	}
 }
 
-func greet(server net.Conn) *bufio.Reader {
-	lines := bufio.NewReader(server)
-	if _, err := io.WriteString(server, pipeGreeting); err != nil {
-		return lines
-	}
-	for {
-		line, err := lines.ReadString('\n')
-		if err != nil {
-			return lines
-		}
-		if strings.HasPrefix(line, pipePing) {
-			_, _ = io.WriteString(server, pipeAnswer)
-			return lines
-		}
-	}
-}
-
 func greetThenReadNothing(server net.Conn) {
-	greet(server)
+	natsjstest.Greet(server)
 }
 
 func greetThenAnswerNothing(server net.Conn) {
-	_, _ = io.Copy(io.Discard, greet(server))
+	_, _ = io.Copy(io.Discard, natsjstest.Greet(server))
 }
 
 func acceptAndNeverGreet(net.Conn) {}

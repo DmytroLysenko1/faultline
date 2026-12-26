@@ -23,6 +23,8 @@ import (
 
 const CodeStreamUnreadable jetstream.ErrorCode = 10049
 
+const NoRoomAnswer = `{"error":{"code":503,"err_code":10047,"description":"insufficient storage resources available"}}`
+
 const (
 	streamMissingAnswer    = `{"error":{"code":404,"err_code":10059,"description":"stream not found"}}`
 	streamUnreadableAnswer = `{"error":{"code":500,"err_code":10049,"description":"stream info failed"}}`

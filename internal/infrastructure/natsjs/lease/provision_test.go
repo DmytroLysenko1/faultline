@@ -21,7 +21,7 @@ const (
 	longerRatio     = 1.5
 	fullVolumeBytes = 1 << 20
 	fillingStream   = "FILLS_THE_VOLUME"
-	leaseStream     = "KV_leases"
+	leaseStream     = natsjs.KVStreamPrefix + lease.Bucket
 	readsPastALook  = 5
 )
 

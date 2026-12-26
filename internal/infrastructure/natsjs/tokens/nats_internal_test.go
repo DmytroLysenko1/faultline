@@ -46,8 +46,6 @@ const (
 	metaLeaderless = 40 * time.Second
 
 	codeReplicasNeedACluster jetstream.ErrorCode = 10074
-
-	noRoomAnswer = `{"error":{"code":503,"err_code":10047,"description":"insufficient storage resources available"}}`
 )
 
 func TestMain(m *testing.M) {
@@ -394,7 +392,7 @@ func TestAnInitJudgesTheBucketThatAppearedBeforeItsCreate(t *testing.T) {
 		c.DenyPurge = true
 	}
 	noRoom := func() natsjstest.Verdict {
-		return natsjstest.Answer([]byte(noRoomAnswer))
+		return natsjstest.Answer([]byte(natsjstest.NoRoomAnswer))
 	}
 	tests := []struct {
 		name    string

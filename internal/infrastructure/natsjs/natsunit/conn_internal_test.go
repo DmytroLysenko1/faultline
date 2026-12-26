@@ -230,14 +230,6 @@ func unansweredConns(t *testing.T, logs *logtest.Buffer) *Conns {
 	}
 }
 
-func assertPublishCut(t *testing.T, logs *logtest.Buffer) {
-	t.Helper()
-	warned := logs.All(t, "nats.closed_by_force")
-	if !slices.Contains(logtest.Values(warned, "connection"), any("publish")) {
-		t.Errorf("nats.closed_by_force lines = %v, want the publish link named", warned)
-	}
-}
-
 func TestAGoodbyeOutOfTimeIsAWarningNotAFailure(t *testing.T) {
 	tests := []struct {
 		name string
@@ -262,7 +254,7 @@ func TestAGoodbyeOutOfTimeIsAWarningNotAFailure(t *testing.T) {
 				t.Errorf("the conn layer ended with %v, want nil", err)
 			}
 
-			assertPublishCut(t, logs)
+			natsunittest.AssertPublishCut(t, logs)
 			for _, link := range conns.conn.Links() {
 				<-link.Closed
 			}
@@ -292,7 +284,7 @@ func TestAProbeThatEndsOnlyWithTheLinksDoesNotFailTheStop(t *testing.T) {
 		t.Errorf("Stop = %v, want nil", err)
 	}
 
-	assertPublishCut(t, logs)
+	natsunittest.AssertPublishCut(t, logs)
 	if len(budgets) != 2 || budgets[0] > natsjs.CloseBudget/2 {
 		t.Errorf("waits for the probe = %v, want a short one before the close and one after it", budgets)
 	}
@@ -317,7 +309,7 @@ func TestAFailedSaveWithAnUnclosedLinkStaysAFailure(t *testing.T) {
 	notify.Send()
 
 	rolestacktest.AssertCode(t, <-done, rolestack.ExitFailure, logs)
-	assertPublishCut(t, logs)
+	natsunittest.AssertPublishCut(t, logs)
 	failed := logs.Event(t, "lifecycle.stop_failed")
 	if layers, _ := failed["layers"].([]any); !slices.Contains(layers, any("saving")) {
 		t.Errorf("failed layers = %v, want the one that did not save", layers)

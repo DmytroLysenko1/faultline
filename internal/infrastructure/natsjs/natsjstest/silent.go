@@ -3,6 +3,7 @@ package natsjstest
 import (
 	"bufio"
 	"errors"
+	"io"
 	"net"
 	"runtime"
 	"slices"
@@ -94,24 +95,31 @@ func (d silentDialer) Dial(string, string) (net.Conn, error) {
 }
 
 func answerOnlyPings(conn net.Conn) {
-	if _, err := conn.Write([]byte(silentInfo)); err != nil {
-		return
-	}
-	lines := bufio.NewReader(conn)
+	lines := Greet(conn)
 	var gone error
 	for gone == nil {
-		gone = answerNextLine(conn, lines)
+		_, gone = answerNextLine(conn, lines)
 	}
 }
 
-func answerNextLine(conn net.Conn, lines *bufio.Reader) error {
+func Greet(server net.Conn) *bufio.Reader {
+	lines := bufio.NewReader(server)
+	_, gone := io.WriteString(server, silentInfo)
+	greeted := false
+	for gone == nil && !greeted {
+		greeted, gone = answerNextLine(server, lines)
+	}
+	return lines
+}
+
+func answerNextLine(conn net.Conn, lines *bufio.Reader) (bool, error) {
 	line, err := lines.ReadString(lineEnd)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !strings.HasPrefix(line, silentPing) {
-		return nil
+		return false, nil
 	}
-	_, err = conn.Write([]byte(silentPong))
-	return err
+	_, err = io.WriteString(conn, silentPong)
+	return true, err
 }

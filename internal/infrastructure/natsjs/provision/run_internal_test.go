@@ -3,7 +3,6 @@ package provision
 import (
 	"fmt"
 	"log/slog"
-	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -48,7 +47,6 @@ const (
 	oversizedObjectBytes  = 4 << 30
 	fieldMaxAge           = "max_age"
 	fieldUsed             = "used"
-	probedStream          = "zz-probe"
 	runbookSection        = "runbook streams: changing partitions or replicas"
 	fittingBucketBytes    = checkpointBucketBytes + checkpointBucketBytes/4
 	unfittingBucketBytes  = 2 * checkpointBucketBytes
@@ -181,14 +179,6 @@ func goodbyeUnansweredAfter(t *testing.T, url, stream string) string {
 	return proxy.URL()
 }
 
-func assertPublishCut(t *testing.T, logs *logtest.Buffer) {
-	t.Helper()
-	warned := logs.All(t, "nats.closed_by_force")
-	if !slices.Contains(logtest.Values(warned, "connection"), any("publish")) {
-		t.Errorf("nats.closed_by_force lines = %v, want the publish link named", warned)
-	}
-}
-
 func TestAProvisionWithAnUnansweredGoodbyeReportsDoneOnlyWhatIsThere(t *testing.T) {
 	url := rightstest.StartNATS(t, singleNode).URLs()[0]
 	logs := &logtest.Buffer{}
@@ -197,7 +187,7 @@ func TestAProvisionWithAnUnansweredGoodbyeReportsDoneOnlyWhatIsThere(t *testing.
 
 	mustProvision(t, config, logs)
 
-	assertPublishCut(t, logs)
+	natsunittest.AssertPublishCut(t, logs)
 	clean := strictView{
 		CheckpointNotes: [][]natsjs.Drift{nil},
 	}
@@ -213,7 +203,7 @@ func TestARefusedProvisionWithAnUnansweredGoodbyeStaysRefused(t *testing.T) {
 
 	got := provisionOnce(t, fullConfig(t, rights.ProvisionerName, proxied, logtest.Logger(logs), onePartition))
 
-	assertPublishCut(t, logs)
+	natsunittest.AssertPublishCut(t, logs)
 	difftest.Assert(t, "code", rolestack.ExitConfig, got.Code)
 }
 
@@ -255,7 +245,8 @@ func TestProvisionWarnsWhenACheckpointBucketHoldsMoreThanItWants(t *testing.T) {
 func TestProvisionWithRoleCredsExitsWithTwoAndCreatesNothing(t *testing.T) {
 	url := rightstest.StartNATS(t, singleNode).URLs()[0]
 	proxy := natsjstest.StartProxy(t, url)
-	creates := countCreates(proxy, probedStream, forwarded)
+	probed := natsjs.StreamCreateGuard(natsjs.ProbeScope{})[0].Subject
+	creates := countCreates(proxy, strings.TrimPrefix(probed, natsjstest.StreamCreateAPIPrefix), forwarded)
 	config := fullConfig(t, rights.ProcessorName, proxy.URL(), logtest.Logger(&logtest.Buffer{}), onePartition)
 
 	got := provisionOnce(t, config)
