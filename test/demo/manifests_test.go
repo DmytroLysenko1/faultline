@@ -384,6 +384,7 @@ func TestSkeletonDeploymentIsHardenedAndFitsTheMemoryBudget(t *testing.T) {
 			"OTLP_TLS_CERT_FILE":  "/otlp-tls/tls.crt",
 			"OTLP_TLS_KEY_FILE":   "/otlp-tls/tls.key",
 			"API_ADDR":            "0.0.0.0:8080",
+			"PPROF_ADDR":          "127.0.0.1:6060",
 			memoryLimitEnv:        "1632MiB",
 			"NATS_URL":            "tls://nats:4222",
 			"NATS_TLS_CA_FILE":    "/nats-ca/ca.crt",

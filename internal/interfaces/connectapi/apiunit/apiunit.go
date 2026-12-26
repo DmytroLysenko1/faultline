@@ -146,12 +146,7 @@ func (c *Config) newServer(routes Routes) (*http.Server, error) {
 }
 
 func (u *unit) listening() []rolestack.Listening {
-	return []rolestack.Listening{
-		{
-			Component: Component,
-			Address:   u.listener.Addr().String(),
-		},
-	}
+	return rolestack.ListeningOn(Component, u.listener)
 }
 
 func (u *unit) serve(sup rolestack.Supervisor, server httpServer, listener net.Listener) {

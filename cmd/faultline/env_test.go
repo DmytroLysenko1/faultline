@@ -23,6 +23,10 @@ func invalidEnvRows() []envtabletest.Row {
 			Invalid: "nope",
 		},
 		{
+			Name:    envPprofAddr,
+			Invalid: "nope",
+		},
+		{
 			Name:    envOTLPTLSCertFile,
 			Invalid: "",
 		},

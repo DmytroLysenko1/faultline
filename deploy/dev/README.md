@@ -126,7 +126,8 @@ The skeleton runs one `faultline all` pod (the image entrypoint) and one NATS po
 |---|---|---|
 | a variable is wrong or missing (`NATS_URL`, `CHECKPOINT_DIR`, sizes, durations) | one line on stderr naming the variable, the pod restarts | code 2 |
 | `OTLP_GRPC_ADDR` or `OTLP_HTTP_ADDR` is not an IP literal of loopback (`127.0.0.1`, `[::1]`; `localhost`, `:4317`, `0.0.0.0` and `[::]` are not) and `OTLP_TLS_CERT_FILE`/`OTLP_TLS_KEY_FILE` are not set | one line on stderr naming the variable, no socket is opened | code 2 |
-| two of `OTLP_GRPC_ADDR`, `OTLP_HTTP_ADDR` and `API_ADDR` name one port (port 0 is never shared) | one line on stderr naming both variables: `OTLP_HTTP_ADDR: "127.0.0.1:4317" shares port 4317 and must differ from OTLP_GRPC_ADDR ("127.0.0.1:4317")` | code 2 |
+| `PPROF_ADDR` is set and is not an IP literal of loopback | one line on stderr: `PPROF_ADDR: "0.0.0.0:6060" is not a loopback IP literal, profiles are served inside the pod only` | code 2 |
+| two of `OTLP_GRPC_ADDR`, `OTLP_HTTP_ADDR`, `API_ADDR` and `PPROF_ADDR` name one port (port 0 is never shared) | one line on stderr naming both variables: `OTLP_HTTP_ADDR: "127.0.0.1:4317" shares port 4317 and must differ from OTLP_GRPC_ADDR ("127.0.0.1:4317")` | code 2 |
 | only one of `OTLP_TLS_CERT_FILE`/`OTLP_TLS_KEY_FILE`, or only one of `NATS_TLS_CERT_FILE`/`NATS_TLS_KEY_FILE` | one line on stderr naming the missing variable | code 2 |
 | `OTLP_TLS_CERT_FILE`/`OTLP_TLS_KEY_FILE` do not hold a certificate and a matching key in PEM | one line on stderr naming the variable, before the socket is opened | code 2 |
 | with `NATS_CREDS_FILE`: `TOKENS_API_PREFIX` or `NATS_INBOX_PREFIX` is not set (a role or the provision Job; `faultline tokens` needs neither) | one line on stderr naming the variable: `NATS_INBOX_PREFIX: required` | code 2 |
@@ -143,7 +144,7 @@ The skeleton runs one `faultline all` pod (the image entrypoint) and one NATS po
 | a link of the role may write the token bucket: a stream or account JetStream API call on `KV_ingest_tokens` (in a cluster also `ACCOUNT.STREAM.MOVE` / `CANCEL_MOVE`) or a token key is not denied | Error `nats.write_not_denied{stage=conn/write_probe, link, open, hint}`: `link` names the first such link, `open` the subjects its permissions let through | code 2 |
 | the write probe got no answer within 2 s for some subject of a link, or could not read the user's account in a cluster | Error `nats.write_probe_unresolved{stage=conn/write_probe, link, unresolved, hint}`: `link` names the link, `unresolved` the subjects without an answer; the start is held up to 2 s per link | code 1 |
 | the checkpoint cannot be restored | Error `checkpoint.restore_failed{hint="CHECKPOINT_RECOVERY=discard:p0:…"}` | code 1 |
-| a port is open | Info `lifecycle.listening{layer, component, address}`, one line per listener at every `LOG_LEVEL`: `component` is `api` or `otlp`, `address` is the address the socket holds, also when the variable names port 0 | — |
+| a port is open | Info `lifecycle.listening{layer, component, address}`, one line per listener at every `LOG_LEVEL`: `component` is `pprof`, `api`, `otlp` or `otlp-http`, `address` is the address the socket holds, also when the variable names port 0 | — |
 | everything is up | Info `lifecycle.state{state=serving}`, `/readyz` 200 | — |
 
 `/healthz` is the liveness probe and answers 200 while the process runs, including while it waits for NATS, the token bucket, the lease or the streams; `/readyz` is the readiness probe and answers 200 only while serving. Never put `/readyz` on a liveness or startup probe: a standby waits for the lease without a limit. If you add a startup probe on `/readyz` anyway, give it at least 80 s, the restore budget at the defaults.
@@ -228,7 +229,7 @@ There is no ticket rule for Warn `lifecycle.component_exit{followup=true}`: it i
 
 ### Stop: grace 25 s and no preStop
 
-SIGTERM stops the layers in reverse: OTLP, journal, the partition (drain, final checkpoint, lease release), stats, token directory, NATS connection, HTTP, tracing. Their budgets add up to 22.4 s at `PUBLISH_TIMEOUT=3s` (21.4 s at the default 2 s); with 2 s for the kubelet that is 24.4 s within `terminationGracePeriodSeconds: 25`. `TestStopBudgetOfEveryRoleFitsItsGracePeriod` reads the grace from `deployment.yaml` and fails if they stop fitting. There is no `preStop`: with `Recreate` and one replica nothing routes traffic to a terminating pod, and every second of `preStop` comes out of the same 25 s, so a `sleep 5` would need 28.5 s. When the ingester and the processor get their own Deployments, each gets grace 20.
+SIGTERM stops the layers in reverse: OTLP, journal, the partition (drain, final checkpoint, lease release), stats, token directory, NATS connection, HTTP, tracing, pprof. Their budgets add up to 22.9 s at `PUBLISH_TIMEOUT=3s` (21.9 s at the default 2 s; without pprof 0.5 s less each); with 2 s for the kubelet that is 24.9 s within `terminationGracePeriodSeconds: 25`. `TestStopBudgetOfEveryRoleFitsItsGracePeriod` reads the grace from `deployment.yaml` and fails if they stop fitting. There is no `preStop`: with `Recreate` and one replica nothing routes traffic to a terminating pod, and every second of `preStop` comes out of the same 25 s, so a `sleep 5` would need 28.9 s even at the default. When the ingester and the processor get their own Deployments, each gets grace 20.
 
 ### Full stream, restarts and what is lost
 
@@ -243,6 +244,24 @@ SIGTERM stops the layers in reverse: OTLP, journal, the partition (drain, final 
 The process refuses to start (code 2) when its worst case does not fit 0.85 × `GOMEMLIMIT` (1 632 MiB by default); the refusal lists every contribution in MiB. The parts of `all` are OTLP requests, pairing, graph and traffic (sketch arena 2 Mi entries), API responses, feed credit and pull, records waiting for PubAck, `Apply`, snapshots, OTLP gRPC connections (4, the flood of refused requests measured on them included), OTLP/HTTP connections (4), NATS connections, checkpoint, token directory (two snapshots of 1 024 grants) and admission tokens. `TestTheAllDefaultsKeepTheHeadroomFloorThatALargerArenaSpends` keeps at least 36 MiB of headroom at the defaults, the room self-tracing (`SELF_TRACING_ENDPOINT`) and the next ingest slices take theirs from. An `ingester` at its defaults (64 gRPC and 64 HTTP connections) has a worst case of 712.7 MiB and fits the same `GOMEMLIMIT`; its smallest one is 839 MiB. Limits of OTLP ingest: [OTLP ingest limits](#otlp-ingest-limits).
 
 Raising `SKETCH_MAX_ENTRIES` or `PAIRING_MAX_PENDING` needs a larger `GOMEMLIMIT` (and the pod memory limit with it). A subject (a service or an edge) takes arena entries in proportion to its call rate: about 700 at 4 calls/s, 2 082 at 16 calls/s and 3 584 at saturation (64 calls/s and above: 7 live windows of a 512-entry block). The 2 Mi arena holds about 2 900 subjects at 4 calls/s and about 585 at saturation without losing a sample; beyond that the arena collapses buckets and then drops samples (`sketch.dropped_samples` in `pipeline.stats`). The graph limits (10 000 services, 50 000 edges) are not an arena size: at saturation they need about 1.6 GiB of arena. Step 11 sizes the processor arena from the measured entries per subject. The hint printed for a wrong `SKETCH_MAX_ENTRIES` names the processor default 8388608, not the `all` default 2097152 (known).
+
+### Profiles
+
+`PPROF_ADDR` opens a port for the Go profiler in `all`, `ingester` and `processor`. It is empty by default and the port is then closed. The skeleton sets it to `127.0.0.1:6060`: only programs inside the pod and `kubectl port-forward` reach it, and the Service does not publish it.
+
+```sh
+kubectl --context kind-faultline-demo -n faultline port-forward deploy/faultline 6060:6060 &
+go tool pprof -http=: 'http://127.0.0.1:6060/debug/pprof/profile?seconds=30'   # what uses the CPU
+go tool pprof -http=: 'http://127.0.0.1:6060/debug/pprof/heap'                 # what holds the memory
+curl -s 'http://127.0.0.1:6060/debug/pprof/goroutine?debug=2'                  # what every goroutine does
+curl -so trace.out 'http://127.0.0.1:6060/debug/pprof/trace?seconds=5' && go tool trace trace.out
+```
+
+- The port opens first and closes last, so a start that waits for NATS or the lease can be looked at too.
+- One request runs at a time. Any other gets `503` with `another profile is running`, and the first goes on.
+- A profile runs for the `seconds` you ask for, until the client leaves or the program stops. A stop ends it at once and the client gets what was recorded so far.
+- The command line and the symbol table are not served, and the block and mutex profiles are empty: the program does not record them.
+- A profile is not part of the memory budget: it lives in the 15 % of `GOMEMLIMIT` that the budget leaves free.
 
 ### Settings that depend on each other
 

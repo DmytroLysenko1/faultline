@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -289,16 +290,9 @@ func (p ports) close() error {
 
 func (p ports) listening() []rolestack.Listening {
 	if p.HTTP == nil {
-		return []rolestack.Listening{listeningOn(Component, p.GRPC)}
+		return rolestack.ListeningOn(Component, p.GRPC)
 	}
-	return []rolestack.Listening{listeningOn(Component, p.GRPC), listeningOn(ComponentHTTP, p.HTTP)}
-}
-
-func listeningOn(component string, listener net.Listener) rolestack.Listening {
-	return rolestack.Listening{
-		Component: component,
-		Address:   listener.Addr().String(),
-	}
+	return slices.Concat(rolestack.ListeningOn(Component, p.GRPC), rolestack.ListeningOn(ComponentHTTP, p.HTTP))
 }
 
 func (u *receiver) serve(

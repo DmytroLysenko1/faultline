@@ -20,6 +20,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/profiling"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/tokenscli"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
@@ -33,6 +34,7 @@ const (
 	envOTLPAddr          = "OTLP_GRPC_ADDR"
 	envOTLPHTTPAddr      = "OTLP_HTTP_ADDR"
 	envAPIAddr           = "API_ADDR"
+	envPprofAddr         = "PPROF_ADDR"
 	envJournalMaxBytes   = "JOURNAL_MAX_BYTES"
 	envJournalMaxBatches = "JOURNAL_MAX_BATCHES"
 	envNATSWriteProbe    = "NATS_WRITE_PROBE"
@@ -84,6 +86,7 @@ type Config struct {
 	OTLPAddr            netaddr.ListenAddress
 	OTLPHTTPAddr        netaddr.ListenAddress
 	APIAddr             netaddr.ListenAddress
+	PprofAddr           netaddr.ListenAddress
 	RouteRulesFile      string
 	RouteRules          *operation.Rules
 	LogLevel            slog.Level
@@ -159,6 +162,7 @@ func sharedConfig(reader *envReader) Config {
 		OTLPAddr:            reader.requiredAddress(envOTLPAddr, otlp.DefaultAddress),
 		OTLPHTTPAddr:        reader.optionalAddress(envOTLPHTTPAddr, otlp.DefaultHTTPAddress),
 		APIAddr:             reader.requiredAddress(envAPIAddr, apiunit.DefaultAddress),
+		PprofAddr:           reader.optionalAddress(envPprofAddr, ""),
 		RouteRulesFile:      reader.path(envRouteRulesFile),
 		LogLevel:            reader.level(envLogLevel, slog.LevelInfo),
 		SelfTracingEndpoint: reader.endpoint(envSelfTracing),
@@ -190,6 +194,7 @@ func graphFieldEnv() fieldNames {
 		sketch.FieldMaxEntries:            envSketchEntries,
 		graphservice.FieldResponseBudget:  envAPIResponseBudget,
 		apiunit.FieldAddress:              envAPIAddr,
+		profiling.FieldAddress:            envPprofAddr,
 		partition.FieldIdleAfter:          envIdleAdvanceAfter,
 		partition.FieldCheckpointDir:      envCheckpointDir,
 		partition.FieldFeedMaxBytes:       envFeedMaxBytes,
