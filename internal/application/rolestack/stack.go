@@ -53,7 +53,7 @@ type Layer struct {
 	StopBudget    time.Duration
 	Contributions func() []membudget.Contribution
 	Rules         []Rule
-	Thresholds    selfalert.Thresholds
+	Alerts        []selfalert.Rule
 	StatsGroups   func(ctx context.Context) []slog.Attr
 	Sample        func(ctx context.Context, sample *selfalert.Sample)
 	Ready         func() bool

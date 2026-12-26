@@ -100,6 +100,7 @@ func TestIngesterExitsOnABucketThatInjectsGrants(t *testing.T) {
 		t.Fatalf("the ingester kept waiting %s on a bucket that injects grants", driftExitWithin)
 	}
 	difftest.Assert(t, "failed stage", tokensunit.StageAwaitTokens, logs.Event(t, rolestack.EventStartFailed)["stage"])
+	logtest.AssertErrors(t, logs, rolestack.EventStartFailed)
 }
 
 func TestOnlyAGrantedTokenIsAcceptedByTheIngester(t *testing.T) {

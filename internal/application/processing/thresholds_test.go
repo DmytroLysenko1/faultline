@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
-	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
@@ -15,8 +14,5 @@ func TestTheLagThresholdAllowsTheDelayTheIdleGapAndOneFire(t *testing.T) {
 		EarlyFirePeriod: 30 * time.Second,
 	}
 	limits.Windows.Delay = 31 * time.Second
-	want := selfalert.Thresholds{
-		WatermarkLag: 96 * time.Second,
-	}
-	difftest.Assert(t, "thresholds", want, processing.Thresholds(&limits, 5*time.Second))
+	difftest.Assert(t, "longest watermark lag", 96*time.Second, processing.LongestWatermarkLag(&limits, 5*time.Second))
 }

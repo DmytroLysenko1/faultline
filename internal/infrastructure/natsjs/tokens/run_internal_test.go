@@ -14,6 +14,8 @@ import (
 	"time"
 
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 
 	gocmp "github.com/google/go-cmp/cmp"
@@ -358,6 +360,97 @@ func TestASingleLostCheckDoesNotMakeTheDirectoryStale(t *testing.T) {
 	})
 }
 
+type questions struct {
+	Config time.Duration
+	State  time.Duration
+}
+
+func TestTheStateIsAsOldAsItsQuestion(t *testing.T) {
+	const answered = time.Second
+	tests := []struct {
+		name string
+		args func(w *world)
+		want questions
+	}{
+		{
+			name: "the same bucket",
+			args: func(*world) {},
+		},
+		{
+			name: "another bucket read again",
+			args: func(w *world) {
+				w.created = w.created.Add(time.Minute)
+			},
+			want: questions{
+				Config: answered,
+			},
+		},
+		{
+			name: "a drifted bucket answers about its config only",
+			args: func(w *world) {
+				w.config.Retention = jetstream.WorkQueuePolicy
+			},
+			want: questions{
+				State: -reload,
+			},
+		},
+		{
+			name: "no answer",
+			args: func(w *world) {
+				w.stateFault = []error{errLostCheck}
+			},
+			want: questions{
+				Config: -reload,
+				State:  -reload,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w, _ := seeded(t, 1)
+				w.stateDelay, w.rereadDelay = answered, answered
+				directory, err := newDirectory(w.readState, w.readEntries, testOptions())
+				if err != nil {
+					t.Fatalf("newDirectory: %v", err)
+				}
+				asked := time.Now()
+				if err := directory.load(t.Context()); err != nil {
+					t.Fatalf("load: %v", err)
+				}
+				if diff := gocmp.Diff(questions{}, askedSince(directory, asked)); diff != "" {
+					t.Errorf("read times against the question of the first load (-want +got):\n%s", diff)
+				}
+				tt.args(w)
+				time.Sleep(time.Until(asked.Add(reload)))
+				directory.check(t.Context())
+				if diff := gocmp.Diff(tt.want, askedSince(directory, asked.Add(reload))); diff != "" {
+					t.Errorf("read times against the question of the check (-want +got):\n%s", diff)
+				}
+			})
+		})
+	}
+}
+
+func askedSince(directory *Directory, asked time.Time) questions {
+	stats := directory.Stats()
+	return questions{
+		Config: stats.ConfigReadAt.Sub(asked),
+		State:  stats.StateReadAt.Sub(asked),
+	}
+}
+
+func TestADirectoryThatNeverAnsweredHasNoReadTimes(t *testing.T) {
+	w := newWorld()
+	directory, err := newDirectory(w.readState, w.readEntries, testOptions())
+	if err != nil {
+		t.Fatalf("newDirectory: %v", err)
+	}
+	if stats := directory.Stats(); !stats.ConfigReadAt.IsZero() || !stats.StateReadAt.IsZero() {
+		t.Errorf("stats %+v, want zero read times before the first answer", stats)
+	}
+}
+
 func TestALeaderlessAnswerDoesNotRefreshTheDirectory(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -445,6 +538,49 @@ func TestANewIssueDoesNotHealARegression(t *testing.T) {
 		time.Sleep(3 * reload)
 		if stats := r.directory.Stats(); !stats.Regressed || r.age() <= 3*reload || !r.has(grants[0].ID) {
 			t.Errorf("stats %+v, age %s; want a sticky regression", stats, r.age())
+		}
+	})
+}
+
+func TestARegressedBucketIsNeitherReadAgainNorTrustedWhenItLooksWellAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w, _ := seeded(t, 2)
+		r := start(t, w)
+		w.change(func(w *world) { w.lastSeq-- })
+		time.Sleep(reload + time.Second)
+		w.change(func(w *world) { w.lastSeq++ })
+		time.Sleep(2 * reload)
+		stats := r.directory.Stats()
+		if !stats.Regressed || r.age() <= 3*reload || time.Since(stats.StateReadAt) > reload {
+			t.Errorf("stats %+v, age %s; want a regression that stays, read again by every check, and no refresh", stats, r.age())
+		}
+		r.stop(t)
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if diff := gocmp.Diff([]time.Duration{rereadTime}, w.readCalls); diff != "" {
+			t.Errorf("reads of the whole bucket, only the first load is wanted (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func TestARestoreSeenOnlyByTheRereadIsARegression(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w, _ := seeded(t, 2)
+		r := start(t, w)
+		fresh := testGrant(t, 9)
+		w.issue(&fresh)
+		w.change(func(w *world) {
+			w.rereadOverride = &bucketState{
+				LastSeq:  1,
+				FirstSeq: 1,
+				Msgs:     1,
+				Created:  w.created,
+			}
+		})
+		time.Sleep(reload + time.Second)
+		if stats := r.directory.Stats(); !stats.Regressed || r.has(fresh.ID) || r.age() <= reload {
+			t.Errorf("stats %+v, age %s, the restored list in use %v; want a regression and the old list kept",
+				stats, r.age(), r.has(fresh.ID))
 		}
 	})
 }
@@ -662,16 +798,180 @@ func TestADriftedBucketDoesNotRefreshTheDirectory(t *testing.T) {
 	}
 }
 
-func TestAnUnknownFieldDifferenceDoesNotStopIngest(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		w, _ := seeded(t, 1)
-		r := start(t, w)
-		w.change(func(w *world) { w.config.NoAck = true })
-		time.Sleep(staleAfter + time.Second)
-		if stats := r.directory.Stats(); r.age() > reload || !stats.ConfigDrift || stats.CheckFailures != 0 {
-			t.Errorf("age %s, stats %+v; want fresh and the drift alerted", r.age(), stats)
-		}
-	})
+type driftOutcome struct {
+	Drift    bool
+	Reported int
+	Fresh    bool
+}
+
+func TestADriftOfEitherClassIsReportedAndOnlyOneStopsIngest(t *testing.T) {
+	tests := []struct {
+		name string
+		args func(config *jetstream.StreamConfig)
+		want driftOutcome
+	}{
+		{
+			name: "the reference config",
+			args: func(*jetstream.StreamConfig) {},
+			want: driftOutcome{
+				Fresh: true,
+			},
+		},
+		{
+			name: "a field of the write contract",
+			args: func(config *jetstream.StreamConfig) {
+				config.NoAck = true
+			},
+			want: driftOutcome{
+				Drift:    true,
+				Reported: 1,
+				Fresh:    true,
+			},
+		},
+		{
+			name: "a field that decides which tokens exist",
+			args: func(config *jetstream.StreamConfig) {
+				config.Retention = jetstream.WorkQueuePolicy
+			},
+			want: driftOutcome{
+				Drift:    true,
+				Reported: 1,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w, _ := seeded(t, 1)
+				logs := &logtest.Buffer{}
+				options := testOptions()
+				options.Logger = logtest.Logger(logs)
+				directory, err := newDirectory(w.readState, w.readEntries, options)
+				if err != nil {
+					t.Fatalf("newDirectory: %v", err)
+				}
+				if err := directory.load(t.Context()); err != nil {
+					t.Fatalf("load: %v", err)
+				}
+				tt.args(&w.config)
+				for range 2 {
+					time.Sleep(reload)
+					directory.check(t.Context())
+				}
+				got := driftOutcome{
+					Drift:    directory.Stats().ConfigDrift,
+					Reported: len(logs.All(t, "tokens.bucket_drift")),
+					Fresh:    directory.Snapshot(t.Context()).CheckedAt.Equal(time.Now()),
+				}
+				if diff := gocmp.Diff(tt.want, got); diff != "" {
+					t.Errorf("outcome (-want +got):\n%s", diff)
+				}
+			})
+		})
+	}
+}
+
+func TestAReadThatFailsTheStartNamesTheDriftBehindIt(t *testing.T) {
+	tests := []struct {
+		name string
+		args error
+		want []any
+	}{
+		{
+			name: "more keys than the drifted limit lets in",
+			args: ErrTooManyKeys,
+			want: []any{[]any{"MaxMsgs"}},
+		},
+		{
+			name: "a failure the start waits out says nothing at every attempt",
+			args: nats.ErrNoResponders,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w, _ := seeded(t, 1)
+				w.config.MaxMsgs = -1
+				logs := &logtest.Buffer{}
+				options := testOptions()
+				options.Logger = logtest.Logger(logs)
+				directory, err := newDirectory(w.readState, func(context.Context) (bucketEntries, configVerdict, error) {
+					return bucketEntries{}, verdictOf(&w.config), tt.args
+				}, options)
+				if err != nil {
+					t.Fatalf("newDirectory: %v", err)
+				}
+
+				err = directory.load(t.Context())
+
+				if !errors.Is(err, tt.args) {
+					t.Fatalf("load = %v, want %v", err, tt.args)
+				}
+				var noted []any
+				for _, line := range logs.All(t, "tokens.bucket_config_differs") {
+					noted = append(noted, line["fields"])
+				}
+				difftest.Assert(t, "fields noted", tt.want, noted)
+			})
+		})
+	}
+}
+
+func TestADriftThatFailsTheStartIsReportedOnlyByTheReturnedError(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    func(config *jetstream.StreamConfig)
+		want    driftOutcome
+		wantErr error
+	}{
+		{
+			name: "a start that goes on logs the drift",
+			args: func(config *jetstream.StreamConfig) {
+				config.NoAck = true
+			},
+			want: driftOutcome{
+				Drift:    true,
+				Reported: 1,
+				Fresh:    true,
+			},
+		},
+		{
+			name: "a refused start leaves the line to its caller",
+			args: func(config *jetstream.StreamConfig) {
+				config.Retention = jetstream.WorkQueuePolicy
+			},
+			want: driftOutcome{
+				Drift: true,
+			},
+			wantErr: ErrBucketDrift,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w, _ := seeded(t, 1)
+				tt.args(&w.config)
+				logs := &logtest.Buffer{}
+				options := testOptions()
+				options.Logger = logtest.Logger(logs)
+				directory, err := newDirectory(w.readState, w.readEntries, options)
+				if err != nil {
+					t.Fatalf("newDirectory: %v", err)
+				}
+
+				err = directory.load(t.Context())
+
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("load = %v, want %v", err, tt.wantErr)
+				}
+				difftest.Assert(t, "outcome", tt.want, driftOutcome{
+					Drift:    directory.Stats().ConfigDrift,
+					Reported: len(logs.All(t, "tokens.bucket_drift")),
+					Fresh:    directory.Snapshot(t.Context()).CheckedAt.Equal(time.Now()),
+				})
+			})
+		})
+	}
 }
 
 func TestADirectoryRunsOnAnIrreversibleBucket(t *testing.T) {

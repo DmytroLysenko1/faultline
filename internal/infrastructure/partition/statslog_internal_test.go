@@ -33,6 +33,7 @@ import (
 
 const (
 	statsRevision     = 7
+	statsMaxPending   = 50
 	statsWindow       = 10 * time.Second
 	watermarkBehind   = 45 * time.Second
 	epochWatermark    = "2023-11-14T22:13:20Z"
@@ -165,7 +166,7 @@ func TestTheSnapshotStatsLogTheWatermarkLagBehindTheStatsClockOnlyWhenTheWaterma
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			now := telemetrytest.Epoch().Add(watermarkBehind)
-			attrs := statsAttrs(statsSnapshot(tt.args.watermarkKnown), processing.Timings{}, now)
+			attrs := statsAttrs(statsSnapshot(tt.args.watermarkKnown), statsMaxPending, processing.Timings{}, now)
 			if diff := cmp.Diff(tt.want, logtest.AttrValues(attrs)["windows"]); diff != "" {
 				t.Errorf("windows (-want +got):\n%s", diff)
 			}
@@ -174,7 +175,7 @@ func TestTheSnapshotStatsLogTheWatermarkLagBehindTheStatsClockOnlyWhenTheWaterma
 }
 
 func TestTheSnapshotStatsCountTheGraphAndTotalItsCallsAndServedRequestsInAFixedOrder(t *testing.T) {
-	attrs := statsAttrs(statsSnapshot(true), processing.Timings{}, telemetrytest.Epoch())
+	attrs := statsAttrs(statsSnapshot(true), statsMaxPending, processing.Timings{}, telemetrytest.Epoch())
 	var keys []string
 	for _, attr := range attrs {
 		keys = append(keys, attr.Key)
@@ -259,6 +260,22 @@ func TestTheSketchGroupNamesTheArenaUseAndWhatItCollapsedOrDropped(t *testing.T)
 	}
 }
 
+func TestTheStatsLinePrintsThePairingOfItsSnapshotNextToTheLimit(t *testing.T) {
+	snapshot := statsSnapshot(true)
+	snapshot.PairingStats.Pending = 7
+
+	attrs := statsAttrs(snapshot, statsMaxPending, processing.Timings{}, telemetrytest.Epoch())
+
+	pairing, _ := logtest.AttrValues(attrs)["pairing"].(map[string]any)
+	want := map[string]any{
+		"pending":     uint64(7),
+		"max_pending": int64(50),
+	}
+	if diff := cmp.Diff(want, logtest.PickedValues(pairing, "pending", "max_pending")); diff != "" {
+		t.Errorf("pairing (-want +got):\n%s", diff)
+	}
+}
+
 func TestThePairingStatsLogEveryCounterUnderItsName(t *testing.T) {
 	stats := &matcher.Stats{
 		Observed:         21,
@@ -280,11 +297,12 @@ func TestThePairingStatsLogEveryCounterUnderItsName(t *testing.T) {
 		"evicted":           uint64(3),
 		"expired":           uint64(4),
 		"pending":           uint64(7),
+		"max_pending":       int64(50),
 		"expired_caller":    uint64(8),
 		"evicted_caller":    uint64(9),
 		"tombstone_evicted": uint64(6),
 	}
-	if diff := cmp.Diff(want, logtest.AttrValues(pairingValue(stats).Group())); diff != "" {
+	if diff := cmp.Diff(want, logtest.AttrValues(pairingValue(stats, statsMaxPending).Group())); diff != "" {
 		t.Errorf("pairing (-want +got):\n%s", diff)
 	}
 }
@@ -360,7 +378,7 @@ func statsLine(t *testing.T, snapshot *topology.Snapshot, timings processing.Tim
 	t.Helper()
 	var raw bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&raw, nil))
-	groups := statsAttrs(snapshot, timings, snapshot.Watermark.Add(watermarkBehind))
+	groups := statsAttrs(snapshot, statsMaxPending, timings, snapshot.Watermark.Add(watermarkBehind))
 	logger.LogAttrs(t.Context(), slog.LevelInfo, statsEvent, groups...)
 	line := map[string]any{}
 	if err := json.Unmarshal(raw.Bytes(), &line); err != nil {
@@ -430,7 +448,7 @@ func TestTheStatsGroupsEndWithThePipelineTimingsInMicroseconds(t *testing.T) {
 		Publish:    time.Second,
 		Checkpoint: time.Minute,
 	}
-	groups := statsAttrs(&topology.Snapshot{}, timings, telemetrytest.Epoch())
+	groups := statsAttrs(&topology.Snapshot{}, statsMaxPending, timings, telemetrytest.Epoch())
 	last := groups[len(groups)-1]
 	got := map[string]any{
 		last.Key: logtest.AttrValues(last.Value.Group()),

@@ -22,13 +22,11 @@ const (
 	writeStaleAlert     = "nats.write_probe_stale"
 )
 
-func flagged(set func(sample *selfalert.Sample), pattern ...bool) []selfalert.Sample {
+func flagged(set func(sample *selfalert.Sample, on bool), pattern ...bool) []selfalert.Sample {
 	samples := make([]selfalert.Sample, 0, len(pattern))
 	for _, on := range pattern {
 		sample := selfalert.Sample{}
-		if on {
-			set(&sample)
-		}
+		set(&sample, on)
 		samples = append(samples, sample)
 	}
 	return samples
@@ -37,48 +35,60 @@ func flagged(set func(sample *selfalert.Sample), pattern ...bool) []selfalert.Sa
 func TestAuthStateAlertsRaiseAtOnceAndClearAfterTwoQuietReports(t *testing.T) {
 	tests := []struct {
 		name string
-		args func(sample *selfalert.Sample)
+		args func(sample *selfalert.Sample, on bool)
 		want string
 	}{
 		{
 			name: "a stale directory",
-			args: func(sample *selfalert.Sample) {
-				sample.TokensStale = true
+			args: func(sample *selfalert.Sample, on bool) {
+				sample.Tokens = &selfalert.Tokens{
+					Stale: on,
+				}
 			},
 			want: staleAlert,
 		},
 		{
 			name: "a bucket that went back in its epoch",
-			args: func(sample *selfalert.Sample) {
-				sample.TokensRegressed = true
+			args: func(sample *selfalert.Sample, on bool) {
+				sample.TokenEpoch = &selfalert.TokenEpoch{
+					Regressed: on,
+				}
 			},
 			want: regressedAlert,
 		},
 		{
 			name: "a bucket that refuses revocation",
-			args: func(sample *selfalert.Sample) {
-				sample.RevokeBlocked = true
+			args: func(sample *selfalert.Sample, on bool) {
+				sample.TokenBucket = &selfalert.TokenBucket{
+					RevokeBlocked: on,
+				}
 			},
 			want: blockedAlert,
 		},
 		{
 			name: "a bucket whose config drifted",
-			args: func(sample *selfalert.Sample) {
-				sample.BucketDrift = true
+			args: func(sample *selfalert.Sample, on bool) {
+				sample.TokenBucket = &selfalert.TokenBucket{
+					Drifted: on,
+				}
 			},
 			want: driftAlert,
 		},
 		{
 			name: "a guarded write the server let through",
-			args: func(sample *selfalert.Sample) {
-				sample.WriteNotDenied = true
+			args: func(sample *selfalert.Sample, on bool) {
+				sample.WriteRights = &selfalert.WriteRights{
+					NotDenied: on,
+				}
 			},
 			want: writeNotDeniedAlert,
 		},
 		{
 			name: "a write probe unresolved three times running",
-			args: func(sample *selfalert.Sample) {
-				sample.WriteProbeStale = true
+			args: func(sample *selfalert.Sample, on bool) {
+				sample.Writes = &selfalert.Writes{
+					ProbeStale: on,
+				}
 			},
 			want: writeStaleAlert,
 		},
@@ -110,8 +120,10 @@ type paced struct {
 }
 
 func TestAStateAlertClearsAfterAClockStepBack(t *testing.T) {
-	samples := flagged(func(sample *selfalert.Sample) {
-		sample.TokensStale = true
+	samples := flagged(func(sample *selfalert.Sample, on bool) {
+		sample.Tokens = &selfalert.Tokens{
+			Stale: on,
+		}
 	}, true, false, false)
 	samples[0].Now = start.Add(time.Hour)
 	samples[1].Now = start
@@ -129,7 +141,7 @@ func TestAStateAlertClearsAfterAClockStepBack(t *testing.T) {
 	}
 }
 
-func counted(set func(sample *selfalert.Sample, count uint64), pace paced) []selfalert.Sample {
+func paces(set func(sample *selfalert.Sample, count uint64), pace paced) []selfalert.Sample {
 	samples := make([]selfalert.Sample, 0, pace.reports)
 	var total uint64
 	for report := range pace.reports {
@@ -164,10 +176,14 @@ func TestAuthCountAlertsHoldForAnHourAfterTheLastIncrease(t *testing.T) {
 		pace paced
 	}
 	epochs := func(sample *selfalert.Sample, count uint64) {
-		sample.EpochChanges = count
+		sample.TokenEpoch = &selfalert.TokenEpoch{
+			Changes: count,
+		}
 	}
 	revokes := func(sample *selfalert.Sample, count uint64) {
-		sample.MassRevokes = count
+		sample.TokenGrants = &selfalert.TokenGrants{
+			MassRevokes: count,
+		}
 	}
 	hourAt30s := reportsIn(time.Hour, specReportInterval)
 	hourAt10s := reportsIn(time.Hour, quickReportInterval)
@@ -298,7 +314,7 @@ func TestAuthCountAlertsHoldForAnHourAfterTheLastIncrease(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := replay(counted(tt.args.set, tt.args.pace))
+			got := replay(paces(tt.args.set, tt.args.pace))
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("transitions per report (-want +got):\n%s", diff)
 			}

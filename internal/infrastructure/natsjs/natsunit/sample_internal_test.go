@@ -12,6 +12,7 @@ import (
 type linkCounters struct {
 	streak         uint64
 	writeNotDenied uint64
+	silentPublish  uint64
 }
 
 func countedConn(feed linkCounters) *natsjs.Conn {
@@ -22,6 +23,7 @@ func countedConn(feed linkCounters) *natsjs.Conn {
 	}
 	conn.Feed.UnresolvedStreak.Store(feed.streak)
 	conn.Feed.WriteNotDenied.Store(feed.writeNotDenied)
+	conn.Publish.UnresolvedStreak.Store(feed.silentPublish)
 	return conn
 }
 
@@ -33,6 +35,10 @@ func TestTheConnSampleFlagsAnOpenWriteAndAStaleProbe(t *testing.T) {
 	}{
 		{
 			name: "a quiet link",
+			want: selfalert.Sample{
+				Writes:      &selfalert.Writes{},
+				WriteRights: &selfalert.WriteRights{},
+			},
 		},
 		{
 			name: "one unanswered probe short of stale",
@@ -46,7 +52,9 @@ func TestTheConnSampleFlagsAnOpenWriteAndAStaleProbe(t *testing.T) {
 				streak: natsjs.StaleStreak,
 			},
 			want: selfalert.Sample{
-				WriteProbeStale: true,
+				Writes: &selfalert.Writes{
+					ProbeStale: true,
+				},
 			},
 		},
 		{
@@ -55,7 +63,9 @@ func TestTheConnSampleFlagsAnOpenWriteAndAStaleProbe(t *testing.T) {
 				streak: natsjs.StaleStreak + 1,
 			},
 			want: selfalert.Sample{
-				WriteProbeStale: true,
+				Writes: &selfalert.Writes{
+					ProbeStale: true,
+				},
 			},
 		},
 		{
@@ -64,7 +74,22 @@ func TestTheConnSampleFlagsAnOpenWriteAndAStaleProbe(t *testing.T) {
 				writeNotDenied: 1,
 			},
 			want: selfalert.Sample{
-				WriteNotDenied: true,
+				Writes: &selfalert.Writes{},
+				WriteRights: &selfalert.WriteRights{
+					NotDenied: true,
+				},
+			},
+		},
+		{
+			name: "one open write while another link does not answer",
+			args: linkCounters{
+				writeNotDenied: 1,
+				silentPublish:  1,
+			},
+			want: selfalert.Sample{
+				WriteRights: &selfalert.WriteRights{
+					NotDenied: true,
+				},
 			},
 		},
 	}

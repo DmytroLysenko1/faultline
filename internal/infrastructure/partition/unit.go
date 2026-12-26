@@ -78,6 +78,7 @@ type unit struct {
 	lease         *lease.Lease
 	store         *checkpoint.Store
 	resumed       processing.Resumed
+	restored      selfalert.Totals
 	feed          *feed.Feed
 	sink          *checkpoint.Sink
 	pipeline      *processing.Pipeline
@@ -132,7 +133,7 @@ func (u *unit) layer() rolestack.Layer {
 		StopBudget:    processing.StopBudget(stopBudgets()),
 		Contributions: u.config.Contributions,
 		Rules:         Rules(),
-		Thresholds:    processing.Thresholds(&u.config.Options.Limits, u.config.Options.IdleAfter),
+		Alerts:        u.config.alerts(),
 		StatsGroups:   u.statsGroups,
 		Sample:        u.sample,
 		Ready:         u.ready,
@@ -324,7 +325,9 @@ func (u *unit) resume(ctx context.Context) error {
 }
 
 func (u *unit) publishGraph(ctx context.Context) error {
-	return u.graph.Publish(ctx, u.resumed.Builder.Snapshot())
+	snapshot := u.resumed.Builder.Snapshot()
+	u.restored = selfalert.TotalsOf(snapshot)
+	return u.graph.Publish(ctx, snapshot)
 }
 
 func (u *unit) openFeed(ctx context.Context) error {
@@ -414,20 +417,27 @@ func (u *unit) logRemainder(ctx context.Context) {
 }
 
 func (u *unit) sample(ctx context.Context, sample *selfalert.Sample) {
+	sample.Feed = feedSample(new(u.feed.Stats()))
+	u.sampleGraph(ctx, sample)
+}
+
+func (u *unit) sampleGraph(ctx context.Context, sample *selfalert.Sample) {
 	snapshot, err := u.graph.Latest(ctx)
 	if err != nil {
 		return
 	}
-	sample.Observe(snapshot)
+	sample.Observe(snapshot, u.restored)
 }
 
 func (u *unit) statsGroups(ctx context.Context) []slog.Attr {
 	snapshot, err := u.graph.Latest(ctx)
 	if err != nil {
 		u.logger.WarnContext(ctx, eventStatsFailed, "error", err)
-		return nil
+		return u.progressGroups(nil)
 	}
-	return statsAttrs(snapshot, u.pipeline.TakeTimings(), u.clock.Now())
+	timings := u.pipeline.TakeTimings()
+	graph := statsAttrs(snapshot, u.config.Options.Limits.MaxPending, timings, u.clock.Now())
+	return append(u.progressGroups(&timings), graph...)
 }
 
 type RestoreError struct {

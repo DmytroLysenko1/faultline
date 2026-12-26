@@ -276,6 +276,48 @@ func TestFreshFollowsTheDirectory(t *testing.T) {
 	}
 }
 
+func TestAnAnswerIsRecentUpToTheStalenessLimit(t *testing.T) {
+	now := checkedAt.Add(time.Hour)
+	tests := []struct {
+		name string
+		args time.Time
+		want bool
+	}{
+		{
+			name: "never answered",
+		},
+		{
+			name: "answered now",
+			args: now,
+			want: true,
+		},
+		{
+			name: "exactly as old as the limit",
+			args: now.Add(-45 * time.Second),
+			want: true,
+		},
+		{
+			name: "one nanosecond past the limit",
+			args: now.Add(-45*time.Second - time.Nanosecond),
+		},
+		{
+			name: "an answer from the future",
+			args: now.Add(time.Nanosecond),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			authenticator, err := ingestauth.NewAuthenticator(&fakeDirectory{}, clocktest.NewManual(now), policy())
+			if err != nil {
+				t.Fatalf("NewAuthenticator: %v", err)
+			}
+			if got := authenticator.Recent(tt.args); got != tt.want {
+				t.Errorf("Recent = %t, want %t", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestPolicyMustCoverTheCheckHorizon(t *testing.T) {
 	tests := []struct {
 		name    string

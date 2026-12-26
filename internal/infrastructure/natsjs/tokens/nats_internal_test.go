@@ -532,9 +532,11 @@ func TestMoreKeysThanTheLimitAreRefused(t *testing.T) {
 		api:    natsjs.LocalAPIPrefix,
 		stream: StreamName,
 	}
-	if _, _, err := reader.readEntries(t.Context()); !errors.Is(err, ErrTooManyKeys) {
-		t.Errorf("readEntries = %v, want ErrTooManyKeys", err)
+	_, verdict, err := reader.readEntries(t.Context())
+	if !errors.Is(err, ErrTooManyKeys) {
+		t.Fatalf("readEntries = %v, want ErrTooManyKeys", err)
 	}
+	difftest.Assert(t, "drifted fields", []string{"MaxMsgs", "MaxBytes"}, verdict.notes())
 }
 
 func TestAnUnknownTopLevelSubjectIsNotAGrant(t *testing.T) {
@@ -733,6 +735,36 @@ func TestWritesDuringAReconnectEndUnavailable(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestAFailedKeyReadStillReturnsTheDriftOfTheBucket(t *testing.T) {
+	l := startLossy(t)
+	if err := l.store(t).Register(settleContext(t, settleBudget), new(testGrant(t, 18))); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	drifted := l.config(t)
+	drifted.MaxMsgs = -1
+	if _, err := l.js.UpdateStream(t.Context(), drifted); err != nil {
+		t.Fatalf("UpdateStream: %v", err)
+	}
+	l.proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
+		if strings.HasPrefix(f.Subject, natsjstest.StreamMsgGetAPIPrefix) {
+			return natsjstest.Answer([]byte(`{}`))
+		}
+		return natsjstest.Forward()
+	})
+	reader := bucketReader{
+		nc:     l.conn.Control.NATS,
+		api:    natsjs.LocalAPIPrefix,
+		stream: StreamName,
+	}
+
+	_, verdict, err := reader.readEntries(t.Context())
+
+	if !errors.Is(err, errMalformedAnswer) || WaitsFor(err) {
+		t.Fatalf("readEntries = %v, want %v that ends the start", err, errMalformedAnswer)
+	}
+	difftest.Assert(t, "drifted fields", []string{"MaxMsgs"}, verdict.notes())
 }
 
 func TestAFailedKeyReadFailsTheRereadInsteadOfDroppingTheGrant(t *testing.T) {

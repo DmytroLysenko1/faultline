@@ -20,6 +20,11 @@ const (
 	AuthMassRevoke          = "auth.token_mass_revoke"
 	NATSWriteNotDenied      = "nats.write_not_denied"
 	NATSWriteProbeStale     = "nats.write_probe_stale"
+	SequenceGap             = "journal.sequence_gap"
+	PoisonRecords           = "journal.poison_records"
+	ConflictUnread          = "journal.heartbeat_conflict_unread"
+	PairingSaturated        = "pairing.saturated"
+	TombstonesEvicting      = "pairing.tombstones_evicting"
 
 	minOffered      = 1_000
 	raiseRatio      = 0.01
@@ -38,7 +43,12 @@ const (
 	verdictHigh
 	verdictLow
 	verdictInsufficient
+	verdictNoData
 )
+
+func (v verdict) notAbove() bool {
+	return v == verdictLow || v == verdictSteady
+}
 
 type Reading struct {
 	Value     float64
@@ -46,9 +56,25 @@ type Reading struct {
 	Volume    uint64
 }
 
-type reader func(previous, current *Sample, thresholds Thresholds) (Reading, verdict)
+type reader func(previous, current *Sample) (Reading, verdict)
 
-type rule struct {
+type sourceReader[T any] func(previous, current *T, now time.Time) (Reading, verdict)
+
+func sourced[T any](source func(*Sample) *T, read sourceReader[T]) reader {
+	return func(previous, current *Sample) (Reading, verdict) {
+		answered := source(current)
+		if answered == nil {
+			return Reading{}, verdictNoData
+		}
+		last := source(previous)
+		if last == nil {
+			last = new(T)
+		}
+		return read(last, answered, current.Now)
+	}
+}
+
+type Rule struct {
 	event      string
 	raiseAfter int
 	clearAfter int
@@ -58,38 +84,42 @@ type rule struct {
 	read       reader
 }
 
-func rules() []rule {
-	return slices.Concat(ratioRules(), stateRules(), authRules(), natsRules())
+func GraphRules(watermarkLag time.Duration) []Rule {
+	return slices.Concat(ratioRules(), stateRules(watermarkLag), pairingRules())
 }
 
-func ratioRules() []rule {
-	return []rule{
+func graphOf(sample *Sample) *Graph {
+	return sample.Graph
+}
+
+func ratioRules() []Rule {
+	return []Rule{
 		{
 			event:      ClockSkewRatioHigh,
 			raiseAfter: oneReport,
 			clearAfter: clearReports,
-			read: ratioOf(func(sample *Sample) uint64 {
-				return sample.Reassigned
+			read: ratioOf(func(counted *Totals) uint64 {
+				return counted.Reassigned
 			}),
 		},
 		{
 			event:      LateDropRatioHigh,
 			raiseAfter: oneReport,
 			clearAfter: clearReports,
-			read: ratioOf(func(sample *Sample) uint64 {
-				return sample.LateDropped
+			read: ratioOf(func(counted *Totals) uint64 {
+				return counted.LateDropped
 			}),
 		},
 	}
 }
 
-func stateRules() []rule {
-	return []rule{
+func stateRules(watermarkLag time.Duration) []Rule {
+	return []Rule{
 		{
 			event:      WatermarkLagHigh,
 			raiseAfter: lagRaiseReports,
 			clearAfter: clearReports,
-			read:       watermarkLag,
+			read:       sourced(graphOf, watermarkBehind(watermarkLag)),
 		},
 		{
 			event:      CardinalityLimitReached,
@@ -97,20 +127,31 @@ func stateRules() []rule {
 			clearAfter: clearReports,
 			escalates:  true,
 			listOwners: true,
-			read:       ownersOverLimit,
+			read:       sourced(graphOf, ownersOverLimit),
 		},
-		flagRule(SeriesLimitReached, func(sample *Sample) bool {
-			return sample.SeriesLimitReached
+		flagRule(SeriesLimitReached, graphOf, func(graph *Graph) bool {
+			return graph.SeriesLimitReached
 		}),
-		countRule(SketchBudgetExhausted, clearReports, func(sample *Sample) uint64 {
-			return sample.DroppedSamples
+		countRule(SketchBudgetExhausted, clearReports, graphOf, func(graph *Graph) uint64 {
+			return graph.Counted.DroppedSamples
 		}),
 	}
 }
 
-func ratioOf(part func(*Sample) uint64) reader {
-	return func(previous, current *Sample, _ Thresholds) (Reading, verdict) {
-		offered := grown(current.Offered, previous.Offered)
+func pairingRules() []Rule {
+	return []Rule{
+		countRule(PairingSaturated, clearReports, graphOf, func(graph *Graph) uint64 {
+			return graph.Counted.PairingEvicted
+		}),
+		countRule(TombstonesEvicting, clearReports, graphOf, func(graph *Graph) uint64 {
+			return graph.Counted.TombstonesEvicted
+		}),
+	}
+}
+
+func ratioOf(part func(*Totals) uint64) reader {
+	return sourced(graphOf, func(previous, current *Graph, _ time.Time) (Reading, verdict) {
+		offered := grown(current.Counted.Offered, previous.Counted.Offered)
 		reading := Reading{
 			Threshold: raiseRatio,
 			Volume:    offered,
@@ -118,12 +159,12 @@ func ratioOf(part func(*Sample) uint64) reader {
 		if offered == 0 {
 			return reading, verdictInsufficient
 		}
-		reading.Value = float64(grown(part(current), part(previous))) / float64(offered)
+		reading.Value = float64(grown(part(&current.Counted), part(&previous.Counted))) / float64(offered)
 		if offered < minOffered {
 			return reading, verdictInsufficient
 		}
 		return reading, ratioVerdict(reading.Value)
-	}
+	})
 }
 
 func ratioVerdict(ratio float64) verdict {
@@ -136,66 +177,67 @@ func ratioVerdict(ratio float64) verdict {
 	return verdictSteady
 }
 
-func watermarkLag(_, current *Sample, thresholds Thresholds) (Reading, verdict) {
-	reading := Reading{
-		Threshold: thresholds.WatermarkLag.Seconds(),
+func watermarkBehind(limit time.Duration) sourceReader[Graph] {
+	return func(_, current *Graph, now time.Time) (Reading, verdict) {
+		if !current.WatermarkKnown {
+			return Reading{}, verdictNoData
+		}
+		lag := now.Sub(current.Watermark)
+		return Reading{
+			Value:     lag.Seconds(),
+			Threshold: limit.Seconds(),
+		}, highWhen(lag > limit)
 	}
-	if !current.WatermarkKnown {
-		return reading, verdictLow
-	}
-	lag := current.Now.Sub(current.Watermark)
-	reading.Value = lag.Seconds()
-	return reading, highWhen(lag > thresholds.WatermarkLag)
 }
 
-func ownersOverLimit(_, current *Sample, _ Thresholds) (Reading, verdict) {
+func ownersOverLimit(_, current *Graph, _ time.Time) (Reading, verdict) {
 	return Reading{
 		Value: float64(current.OwnersOverLimit),
 	}, highWhen(current.OwnersOverLimit > 0)
 }
 
-func flagRule(event string, flag func(*Sample) bool) rule {
-	return rule{
+func flagRule[T any](event string, source func(*Sample) *T, flag func(*T) bool) Rule {
+	return Rule{
 		event:      event,
 		raiseAfter: oneReport,
 		clearAfter: clearReports,
-		read:       flagOf(flag),
+		read:       flagOf(source, flag),
 	}
 }
 
-func countRule(event string, clearAfter int, count func(*Sample) uint64) rule {
-	return rule{
+func countRule[T any](event string, clearAfter int, source func(*Sample) *T, count func(*T) uint64) Rule {
+	return Rule{
 		event:      event,
 		raiseAfter: oneReport,
 		clearAfter: clearAfter,
-		read:       grownOf(count),
+		read:       grownOf(source, count),
 	}
 }
 
-func heldCountRule(event string, hold time.Duration, count func(*Sample) uint64) rule {
-	held := countRule(event, oneReport, count)
+func heldCountRule[T any](event string, hold time.Duration, source func(*Sample) *T, count func(*T) uint64) Rule {
+	held := countRule(event, oneReport, source, count)
 	held.holdFor = hold
 	return held
 }
 
-func flagOf(flag func(*Sample) bool) reader {
-	return func(_, current *Sample, _ Thresholds) (Reading, verdict) {
+func flagOf[T any](source func(*Sample) *T, flag func(*T) bool) reader {
+	return sourced(source, func(_, current *T, _ time.Time) (Reading, verdict) {
 		if !flag(current) {
 			return Reading{}, verdictLow
 		}
 		return Reading{
 			Value: limitReached,
 		}, verdictHigh
-	}
+	})
 }
 
-func grownOf(count func(*Sample) uint64) reader {
-	return func(previous, current *Sample, _ Thresholds) (Reading, verdict) {
+func grownOf[T any](source func(*Sample) *T, count func(*T) uint64) reader {
+	return sourced(source, func(previous, current *T, _ time.Time) (Reading, verdict) {
 		increase := grown(count(current), count(previous))
 		return Reading{
 			Value: float64(increase),
 		}, highWhen(increase > 0)
-	}
+	})
 }
 
 func highWhen(high bool) verdict {

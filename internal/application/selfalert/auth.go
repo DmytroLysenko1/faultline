@@ -1,24 +1,40 @@
 package selfalert
 
-func authRules() []rule {
-	return []rule{
-		flagRule(AuthDirectoryStale, func(sample *Sample) bool {
-			return sample.TokensStale
+func TokenRules() []Rule {
+	return []Rule{
+		flagRule(AuthDirectoryStale, tokensOf, func(tokens *Tokens) bool {
+			return tokens.Stale
 		}),
-		flagRule(AuthSequenceRegressed, func(sample *Sample) bool {
-			return sample.TokensRegressed
+		flagRule(AuthSequenceRegressed, tokenEpochOf, func(epoch *TokenEpoch) bool {
+			return epoch.Regressed
 		}),
-		flagRule(AuthRevokeBlocked, func(sample *Sample) bool {
-			return sample.RevokeBlocked
+		flagRule(AuthRevokeBlocked, tokenBucketOf, func(bucket *TokenBucket) bool {
+			return bucket.RevokeBlocked
 		}),
-		flagRule(AuthBucketDrift, func(sample *Sample) bool {
-			return sample.BucketDrift
+		flagRule(AuthBucketDrift, tokenBucketOf, func(bucket *TokenBucket) bool {
+			return bucket.Drifted
 		}),
-		heldCountRule(AuthEpochChanged, countHold, func(sample *Sample) uint64 {
-			return sample.EpochChanges
+		heldCountRule(AuthEpochChanged, countHold, tokenEpochOf, func(epoch *TokenEpoch) uint64 {
+			return epoch.Changes
 		}),
-		heldCountRule(AuthMassRevoke, countHold, func(sample *Sample) uint64 {
-			return sample.MassRevokes
+		heldCountRule(AuthMassRevoke, countHold, tokenGrantsOf, func(grants *TokenGrants) uint64 {
+			return grants.MassRevokes
 		}),
 	}
+}
+
+func tokensOf(sample *Sample) *Tokens {
+	return sample.Tokens
+}
+
+func tokenBucketOf(sample *Sample) *TokenBucket {
+	return sample.TokenBucket
+}
+
+func tokenEpochOf(sample *Sample) *TokenEpoch {
+	return sample.TokenEpoch
+}
+
+func tokenGrantsOf(sample *Sample) *TokenGrants {
+	return sample.TokenGrants
 }

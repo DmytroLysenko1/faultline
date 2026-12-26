@@ -104,6 +104,7 @@ func (u *Conns) asLayer() rolestack.Layer {
 			componentWriteProbe,
 		},
 		StopBudget:    natsjs.CloseBudget,
+		Alerts:        selfalert.WriteRules(),
 		Sample:        u.sample,
 		Ready:         u.ready,
 		Contributions: u.contributions,
@@ -192,8 +193,21 @@ func (u *Conns) guardLink(ctx context.Context, link *natsjs.Link) {
 }
 
 func (u *Conns) sample(_ context.Context, sample *selfalert.Sample) {
-	sample.WriteNotDenied = u.writesOpen()
-	sample.WriteProbeStale = slices.ContainsFunc(u.conn.Links(), func(link *natsjs.Link) bool {
+	answered, open, stale := u.probesAnswered(), u.writesOpen(), u.probesStale()
+	if answered || stale {
+		sample.Writes = &selfalert.Writes{
+			ProbeStale: stale,
+		}
+	}
+	if answered || open {
+		sample.WriteRights = &selfalert.WriteRights{
+			NotDenied: open,
+		}
+	}
+}
+
+func (u *Conns) probesStale() bool {
+	return slices.ContainsFunc(u.conn.Links(), func(link *natsjs.Link) bool {
 		return link.UnresolvedStreak.Load() >= natsjs.StaleStreak
 	})
 }
