@@ -604,38 +604,37 @@ func TestACancelledDialEndsTheLookupANameServerNeverAnswers(t *testing.T) {
 }
 
 func TestOnlyACancelClosesTheSocketOfALookup(t *testing.T) {
+	leave := func(cancel context.CancelFunc) {
+		cancel()
+	}
+	stay := func(context.CancelFunc) {}
 	tests := []struct {
 		name string
-		args func(ctx context.Context) (context.Context, context.CancelFunc)
+		args func(cancel context.CancelFunc)
 		want bool
 	}{
 		{
 			name: "a lookup that is given up",
-			args: func(ctx context.Context) (context.Context, context.CancelFunc) {
-				given, cancel := context.WithCancel(ctx)
-				time.AfterFunc(leaveAfter, cancel)
-				return given, cancel
-			},
+			args: leave,
 			want: true,
 		},
 		{
 			name: "a lookup whose time is up keeps its timeout error",
-			args: func(ctx context.Context) (context.Context, context.CancelFunc) {
-				return context.WithTimeout(ctx, leaveAfter)
-			},
+			args: stay,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			server := porttest.ListenPacket(t).LocalAddr().String()
 			synctest.Test(t, func(t *testing.T) {
-				ctx, cancel := tt.args(t.Context())
+				ctx, cancel := context.WithTimeout(t.Context(), leaveAfter)
 				defer cancel()
 				conn, err := dialNameServer(ctx, porttest.PacketNetwork, server)
 				if err != nil {
 					t.Fatalf("dialNameServer: %v", err)
 				}
 
+				tt.args(cancel)
 				<-ctx.Done()
 				synctest.Wait()
 
