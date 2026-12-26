@@ -83,7 +83,11 @@ func newAcceptor(tb testing.TB, journal *countingJournal) *ingest.AcceptBatch {
 	if err != nil {
 		tb.Fatalf("NewRules: %v", err)
 	}
-	return ingest.NewAcceptBatch(journal, operation.NewNormalizer(rules))
+	accept, err := ingest.NewAcceptBatch(journal, operation.NewNormalizer(rules))
+	if err != nil {
+		tb.Fatalf("NewAcceptBatch: %v", err)
+	}
+	return accept
 }
 
 func benchIngest(b *testing.B, acceptor *ingest.AcceptBatch, listening otlp.Guards) *otlp.Ingest {
@@ -91,7 +95,11 @@ func benchIngest(b *testing.B, acceptor *ingest.AcceptBatch, listening otlp.Guar
 	settings := otlp.DefaultOptions(slog.New(slog.DiscardHandler), clocktest.NewManual(time.Unix(0, 0)))
 	listening.Tap = otlp.NewTap(otlptest.Admitting(), settings)
 	listening.Admission = otlptest.Gate(b, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond))
-	return otlp.NewIngest(b.Context(), acceptor, listening, settings)
+	received, err := otlp.NewIngest(b.Context(), acceptor, listening, settings)
+	if err != nil {
+		b.Fatalf("NewIngest: %v", err)
+	}
+	return received
 }
 
 func serveBench(b *testing.B, received *otlp.Ingest, serve func() error) {

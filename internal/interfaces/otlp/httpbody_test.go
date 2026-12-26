@@ -493,7 +493,7 @@ func clientGone() failingReader {
 
 func heldHTTPHeapPerRequest(t *testing.T, wire []byte) int64 {
 	t.Helper()
-	holding := otlptest.NewHolding(heldHTTPRequests)
+	holding := otlptest.NewHolding(t, heldHTTPRequests)
 	receiver := &traceReceiver{
 		acceptor: holding,
 	}

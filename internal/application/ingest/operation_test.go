@@ -1,6 +1,7 @@
 package ingest_test
 
 import (
+	"errors"
 	"iter"
 	"testing"
 	"unsafe"
@@ -45,7 +46,7 @@ func cartRecord(id byte, spanKind kind.Kind) ingest.Record {
 
 func acceptedOperations(t *testing.T, records ...ingest.Record) []operation.Operation {
 	t.Helper()
-	h := newHarness(nil)
+	h := newHarness(t, nil)
 	if _, err := h.Accept.Execute(t.Context(), recordSource(records).Command()); err != nil {
 		t.Fatal(err)
 	}
@@ -88,13 +89,12 @@ func TestAcceptBatchSharesOneStringPerOperationNameInARequest(t *testing.T) {
 	}
 }
 
-func TestNewAcceptBatchWithoutANormalizerPanics(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("NewAcceptBatch without a normalizer did not panic")
-		}
-	}()
-	ingest.NewAcceptBatch(&fakeJournal{}, nil)
+func TestAnAcceptBatchWithoutANormalizerIsRefused(t *testing.T) {
+	accept, err := ingest.NewAcceptBatch(&fakeJournal{}, nil)
+
+	if accept != nil || !errors.Is(err, ingest.ErrNoNormalizer) {
+		t.Errorf("NewAcceptBatch without a normalizer = %v, %v; want none and %v", accept, err, ingest.ErrNoNormalizer)
+	}
 }
 
 func TestAcceptBatchAllocatesOneNamePerDistinctOperation(t *testing.T) {
@@ -102,7 +102,7 @@ func TestAcceptBatchAllocatesOneNamePerDistinctOperation(t *testing.T) {
 	for i := range cap(records) {
 		records = append(records, cartRecord(byte(i+1), kind.Server))
 	}
-	h := newHarness(nil)
+	h := newHarness(t, nil)
 	baseline := testing.AllocsPerRun(20, func() { executeOrFail(t, h.Accept, records[:1]) })
 
 	perRequest := testing.AllocsPerRun(20, func() { executeOrFail(t, h.Accept, records) })
@@ -130,7 +130,7 @@ func TestJournalDoesNotKeepTheCapacityOfRejectedSpans(t *testing.T) {
 		rejected.Fields.TraceID = ids.TraceID{}
 		records = append(records, rejected)
 	}
-	h := newHarness(nil)
+	h := newHarness(t, nil)
 
 	if _, err := h.Accept.Execute(t.Context(), records.Command()); err != nil {
 		t.Fatal(err)

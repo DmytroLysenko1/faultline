@@ -1100,7 +1100,7 @@ func (b *Batch) Candidate() (time.Time, bool) // min(ReceivedAt, max t со вр
 
 ```go
 // ingest
-func NewAcceptBatch(journal spanJournal, normalizer *operation.Normalizer) *AcceptBatch // nil normalizer — паника
+func NewAcceptBatch(journal spanJournal, normalizer *operation.Normalizer) (*AcceptBatch, error) // nil normalizer — ErrNoNormalizer
 type spanJournal interface {
 	Append(ctx context.Context, spans []span.Span) error // забирает срез во владение
 }

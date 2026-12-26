@@ -417,7 +417,7 @@ func TestRoutedSpansKeepAnOperationNamePerSpan(t *testing.T) {
 			journal := &namingJournal{
 				names: make(map[string]struct{}),
 			}
-			accept := ingest.NewAcceptBatch(journal, operation.NewNormalizer(nil))
+			accept := otlptest.AcceptBatch(t, journal)
 			h := start(t, accept.Execute)
 			traces := otlptest.RoutedSpans(t, tt.Args)
 			if err := sendRaw(t.Context(), h.Conn, otlptest.Encode(t, traces)); err != nil {
@@ -433,7 +433,7 @@ func TestRoutedSpansKeepAnOperationNamePerSpan(t *testing.T) {
 
 func heldHeapPerRequest(t *testing.T, wire []byte) int64 {
 	t.Helper()
-	holding := otlptest.NewHolding(heldRequests)
+	holding := otlptest.NewHolding(t, heldRequests)
 	h := start(t, holding.Execute)
 	before := heaptest.InUse()
 	var senders sync.WaitGroup

@@ -50,11 +50,12 @@ type Holding struct {
 	accept  *ingest.AcceptBatch
 }
 
-func NewHolding(requests int) Holding {
+func NewHolding(tb testing.TB, requests int) Holding {
+	tb.Helper()
 	return Holding{
 		Arrived: make(chan struct{}, requests),
 		Release: make(chan struct{}),
-		accept:  ingest.NewAcceptBatch(DiscardJournal{}, operation.NewNormalizer(nil)),
+		accept:  AcceptBatch(tb, DiscardJournal{}),
 	}
 }
 

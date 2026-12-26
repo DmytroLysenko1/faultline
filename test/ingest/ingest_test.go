@@ -20,8 +20,6 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
-	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/journaltest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
@@ -60,13 +58,16 @@ func startPipeline(t *testing.T, limits journaltest.Limits) pipeline {
 		t.Fatalf("journaltest.NewMemory: %v", err)
 	}
 	settings := otlp.DefaultOptions(slog.New(slog.DiscardHandler), clock)
-	accept := ingest.NewAcceptBatch(journal, operation.NewNormalizer(nil))
+	accept := otlptest.AcceptBatch(t, journal)
 	listener := otlptest.ListenInMemory(bufferBytes)
-	received := otlp.NewIngest(t.Context(), accept, otlp.Guards{
+	received, err := otlp.NewIngest(t.Context(), accept, otlp.Guards{
 		Tap:       otlp.NewTap(otlptest.Admitting(), settings),
 		Admission: otlptest.Gate(t, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond)),
 		GRPC:      otlptest.Limited(t, listener, otlp.ConnectionLimits(otlp.DefaultMaxConnections), clock),
 	}, settings)
+	if err != nil {
+		t.Fatalf("NewIngest: %v", err)
+	}
 	var serving sync.WaitGroup
 	serving.Go(func() {
 		if err := received.ServeGRPC(); err != nil {

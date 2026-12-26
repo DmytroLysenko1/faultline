@@ -101,13 +101,14 @@ type harness struct {
 	Accept  *ingest.AcceptBatch
 }
 
-func newHarness(journalErr error) harness {
+func newHarness(tb testing.TB, journalErr error) harness {
+	tb.Helper()
 	journal := &fakeJournal{
 		Err: journalErr,
 	}
 	return harness{
 		Journal: journal,
-		Accept:  newAcceptBatch(journal),
+		Accept:  newAcceptBatch(tb, journal),
 	}
 }
 
@@ -193,7 +194,7 @@ func TestNotAttemptedIsUnavailableInOneLineAndKeepsItsCause(t *testing.T) {
 }
 
 func TestExecuteAppendsValidSpansAsOneBatchInInputOrder(t *testing.T) {
-	h := newHarness(nil)
+	h := newHarness(t, nil)
 	first := validInput(firstSpanID)
 	invalid := serviceNameOfLength(0)
 	second := validInput(secondSpanID)
@@ -346,7 +347,7 @@ func TestExecuteAppliesEveryValidationRule(t *testing.T) {
 	cases = append(cases, spanFieldCases()...)
 	for _, tc := range cases {
 		t.Run(tc.Name, func(t *testing.T) {
-			h := newHarness(nil)
+			h := newHarness(t, nil)
 			got, err := execute(t, h, tc.Args)
 			if err != nil {
 				t.Fatalf("Execute: %v", err)
@@ -396,7 +397,7 @@ func TestExecuteWithoutValidSpansDoesNotTouchJournal(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
-			h := newHarness(nil)
+			h := newHarness(t, nil)
 			got, err := execute(t, h, tt.Args...)
 			if err != nil {
 				t.Fatalf("Execute: %v", err)
@@ -428,7 +429,7 @@ func TestExecuteReasonsAreDistinctInFirstSeenOrder(t *testing.T) {
 		missing,
 		tooLong,
 	}
-	got, err := execute(t, newHarness(nil), inputs...)
+	got, err := execute(t, newHarness(t, nil), inputs...)
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
@@ -457,7 +458,7 @@ func TestExecuteKeepsAtMostMaxReasonsButCountsEveryRejection(t *testing.T) {
 	if len(slices.Compact(slices.Sorted(slices.Values(want)))) != len(inputs) {
 		t.Fatalf("test inputs must produce %d distinct reasons, got %q", len(inputs), want)
 	}
-	got, err := execute(t, newHarness(nil), inputs...)
+	got, err := execute(t, newHarness(t, nil), inputs...)
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
@@ -480,7 +481,7 @@ func TestExecuteReasonsCarryNoRawValues(t *testing.T) {
 		tooLong,
 		brokenUTF8,
 	}
-	got, err := execute(t, newHarness(nil), inputs...)
+	got, err := execute(t, newHarness(t, nil), inputs...)
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
@@ -543,7 +544,7 @@ func journalFailureCases() []journalFailureCase {
 func TestExecuteJournalFailureAcceptsNothing(t *testing.T) {
 	for _, tt := range journalFailureCases() {
 		t.Run(tt.Name, func(t *testing.T) {
-			h := newHarness(tt.Args)
+			h := newHarness(t, tt.Args)
 			got, err := execute(t, h, validInput(firstSpanID), serviceNameOfLength(0))
 			if !errors.Is(err, tt.WantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.WantErr)
@@ -559,7 +560,7 @@ func TestExecuteJournalFailureAcceptsNothing(t *testing.T) {
 }
 
 func TestExecuteNeverReusesASliceItGaveTheJournal(t *testing.T) {
-	h := newHarness(nil)
+	h := newHarness(t, nil)
 	first, second := validInput(firstSpanID), validInput(secondSpanID)
 
 	for _, input := range []spanInput{first, second} {
@@ -577,7 +578,7 @@ func TestExecuteNeverReusesASliceItGaveTheJournal(t *testing.T) {
 func TestExecutePassesTheCallerContext(t *testing.T) {
 	type ctxKey struct{}
 	ctx := context.WithValue(t.Context(), ctxKey{}, "request")
-	h := newHarness(nil)
+	h := newHarness(t, nil)
 	if _, err := h.Accept.Execute(ctx, sourceOf([]spanInput{
 		validInput(firstSpanID),
 	}).Command()); err != nil {
@@ -612,7 +613,7 @@ func executeConcurrently(t *testing.T, accept *ingest.AcceptBatch, inputs []span
 }
 
 func TestStatsSumConcurrentRequestsExactly(t *testing.T) {
-	accept := newAcceptBatch(&sizeGatedJournal{})
+	accept := newAcceptBatch(t, &sizeGatedJournal{})
 	accepted := []spanInput{
 		validInput(firstSpanID),
 		validInput(secondSpanID),
@@ -648,7 +649,7 @@ func TestExecuteWalksTheSourceExactlyOnce(t *testing.T) {
 		serviceNameOfLength(0),
 		validInput(secondSpanID),
 	})
-	if _, err := newHarness(nil).Accept.Execute(t.Context(), source.Command()); err != nil {
+	if _, err := newHarness(t, nil).Accept.Execute(t.Context(), source.Command()); err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
 	if source.Passes != 1 {
@@ -673,7 +674,7 @@ func TestACommandWithoutRecordsLeavesTheJournalAlone(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := newHarness(nil)
+			h := newHarness(t, nil)
 
 			got, err := h.Accept.Execute(t.Context(), tt.args)
 
@@ -699,7 +700,7 @@ func TestExecuteResultDoesNotDependOnTheLengthHint(t *testing.T) {
 		serviceNameOfLength(0),
 		validInput(secondSpanID),
 	}
-	want, err := execute(t, newHarness(nil), inputs...)
+	want, err := execute(t, newHarness(t, nil), inputs...)
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
@@ -709,7 +710,7 @@ func TestExecuteResultDoesNotDependOnTheLengthHint(t *testing.T) {
 		1,
 		len(inputs) * lengthHintOvershoot,
 	} {
-		h := newHarness(nil)
+		h := newHarness(t, nil)
 		source := sourceOf(inputs)
 		source.Reported = hint
 		got, err := h.Accept.Execute(t.Context(), source.Command())
@@ -738,7 +739,7 @@ func panickingAfterFirst(source ingest.AcceptCommand) ingest.AcceptCommand {
 }
 
 func TestAPanickingNormalisationIsARefusedBatch(t *testing.T) {
-	h := newHarness(nil)
+	h := newHarness(t, nil)
 	poisoned := panickingAfterFirst(sourceOf([]spanInput{validInput(firstSpanID), validInput(secondSpanID)}).Command())
 
 	got, err := h.Accept.Execute(t.Context(), poisoned)
@@ -767,9 +768,14 @@ func TestAPanickingNormalisationIsARefusedBatch(t *testing.T) {
 	}
 }
 
-func newAcceptBatch(journal interface {
+func newAcceptBatch(tb testing.TB, journal interface {
 	Append(ctx context.Context, received []span.Span) error
 },
 ) *ingest.AcceptBatch {
-	return ingest.NewAcceptBatch(journal, operation.NewNormalizer(nil))
+	tb.Helper()
+	accept, err := ingest.NewAcceptBatch(journal, operation.NewNormalizer(nil))
+	if err != nil {
+		tb.Fatalf("NewAcceptBatch: %v", err)
+	}
+	return accept
 }

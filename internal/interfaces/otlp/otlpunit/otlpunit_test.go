@@ -30,6 +30,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/signaltest"
 )
 
@@ -61,6 +62,57 @@ func layerOf(tb testing.TB, config *Config, auth authSource) rolestack.Layer {
 		tb.Fatalf("Layer: %v", err)
 	}
 	return current
+}
+
+func TestAnIngestThatCannotBeBuiltClosesItsListeners(t *testing.T) {
+	tests := []struct {
+		name string
+		args func(config *Config) *Config
+		want int
+	}{
+		{
+			name: "the grpc port alone",
+			args: func(config *Config) *Config {
+				return config
+			},
+			want: 1,
+		},
+		{
+			name: "both ports",
+			args: withHTTP,
+			want: 2,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs, listens := &logtest.Buffer{}, &porttest.Listens{}
+			config := tt.args(servingConfig(porttest.LoopbackAddress(), maxConnections, logs))
+			unit := layerOf(t, config, otlptest.AdmittingSource(t)).Unit.(*receiver)
+			unit.openListener = listens.Listen
+			open, err := unit.listen(t.Context())
+			if err != nil {
+				t.Fatalf("listen: %v", err)
+			}
+			unit.config.Logger = nil
+
+			err = unit.serve(t.Context(), open, nil, otlptest.Gate(t, otlp.AdmissionLimits(requestsPerSecond)))
+
+			failed, staged := errors.AsType[*rolestack.StageError](err)
+			if !staged || failed.Stage != "otlp/ingest" {
+				t.Errorf("serve = %v, want a failure of the stage otlp/ingest", err)
+			}
+			difftest.Assert(t, "listens", listenCounts{
+				Started: tt.want,
+				Open:    []string{},
+			}, listenCounts{
+				Started: listens.Count(),
+				Open:    listens.Open(),
+			})
+			if err := unit.Stop(t.Context()); err != nil {
+				t.Errorf("Stop after the refused start: %v", err)
+			}
+		})
+	}
 }
 
 type servedIngest interface {

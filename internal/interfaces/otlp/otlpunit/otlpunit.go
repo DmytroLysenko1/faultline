@@ -38,6 +38,7 @@ const (
 	stageListenHTTP = "otlp/listen_http"
 	stageTap        = "otlp/tap"
 	stageAdmission  = "otlp/admission"
+	stageIngest     = "otlp/ingest"
 	network         = "tcp"
 
 	contributionConnections     = "otlp connections"
@@ -214,8 +215,7 @@ func (u *receiver) Start(ctx context.Context, sup rolestack.Supervisor) error {
 	if err != nil {
 		return err
 	}
-	u.serve(ctx, open, authenticator, books)
-	return nil
+	return u.serve(ctx, open, authenticator, books)
 }
 
 func (u *receiver) authenticator() (*ingestauth.Authenticator, error) {
@@ -280,6 +280,13 @@ func (u *receiver) listening() []rolestack.Listening {
 	return u.published.Load().open.listening()
 }
 
+func (p ports) close() error {
+	if p.HTTP == nil {
+		return p.GRPC.Close()
+	}
+	return errors.Join(p.GRPC.Close(), p.HTTP.Close())
+}
+
 func (p ports) listening() []rolestack.Listening {
 	if p.HTTP == nil {
 		return []rolestack.Listening{listeningOn(Component, p.GRPC)}
@@ -299,11 +306,16 @@ func (u *receiver) serve(
 	open ports,
 	authenticator *ingestauth.Authenticator,
 	books *admission.Admission,
-) {
+) error {
 	options := u.options()
 	guards := u.guards(open, authenticator, books, options)
-	accept := ingest.NewAcceptBatch(u.config.Journal(), operation.NewNormalizer(u.config.Rules))
-	received := otlp.NewIngest(ctx, accept, guards, options)
+	accept, received, err := u.ingest(ctx, guards, options)
+	if err != nil {
+		return &rolestack.StageError{
+			Stage: stageIngest,
+			Err:   errors.Join(err, open.close()),
+		}
+	}
 	u.published.Store(&published{
 		gate:     guards.Tap,
 		checked:  authenticator,
@@ -312,6 +324,27 @@ func (u *receiver) serve(
 		open:     open,
 		received: received,
 	})
+	u.spawn(open, received)
+	return nil
+}
+
+func (u *receiver) ingest(
+	ctx context.Context,
+	guards otlp.Guards,
+	options otlp.Options,
+) (*ingest.AcceptBatch, *otlp.Ingest, error) {
+	accept, err := ingest.NewAcceptBatch(u.config.Journal(), operation.NewNormalizer(u.config.Rules))
+	if err != nil {
+		return nil, nil, err
+	}
+	received, err := otlp.NewIngest(ctx, accept, guards, options)
+	if err != nil {
+		return nil, nil, err
+	}
+	return accept, received, nil
+}
+
+func (u *receiver) spawn(open ports, received *otlp.Ingest) {
 	u.sup.Spawn(Component, received.ServeGRPC)
 	if open.HTTP != nil {
 		u.sup.Spawn(ComponentHTTP, received.ServeHTTP)
