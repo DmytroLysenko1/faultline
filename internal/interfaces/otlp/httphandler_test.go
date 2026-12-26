@@ -77,6 +77,7 @@ func handlerOf(fixture runFixture) *httpHandler {
 		export:   fixture.export,
 		events:   newHTTPEvents(fixture.export.events, options),
 		inFlight: newHandlersInFlight(),
+		buffers:  mem.DefaultBufferPool(),
 		codec:    decodeCodec(fixture.export.events),
 	}
 }
