@@ -54,3 +54,56 @@ func BenchmarkHeapPerGraphEdge(b *testing.B) {
 		b.ReportMetric(float64(edges), "edges")
 	}
 }
+
+func benchCalls(names []string, from, count int) []call.Call {
+	return lo.Times(count, func(i int) call.Call {
+		index := from + i
+		return call.Call{
+			Caller: telemetrytest.Service(names[index%len(names)]),
+			Callee: telemetrytest.Service(names[(index/len(names)+index+1)%len(names)]),
+		}
+	})
+}
+
+func BenchmarkCurrentView(b *testing.B) {
+	tests := []struct {
+		name     string
+		newEdges int
+	}{
+		{
+			name: "only counters moved",
+		},
+		{
+			name:     "every view brings new edges",
+			newEdges: 10,
+		},
+	}
+	names := lo.Times(benchNodes, func(i int) string {
+		return fmt.Sprintf("service-%05d", i)
+	})
+	for _, tt := range tests {
+		b.Run(tt.name, func(b *testing.B) {
+			services, err := graph.New(graph.Limits{
+				MaxNodes: benchNodes,
+				MaxEdges: 2 * benchEdges,
+			}, telemetrytest.Epoch())
+			if err != nil {
+				b.Fatalf("graph.New: %v", err)
+			}
+			services.Apply(&graph.Change{
+				Services: lo.Map(names, func(name string, _ int) resource.ServiceRef {
+					return telemetrytest.Service(name)
+				}),
+				Calls: benchCalls(names, 0, benchEdges),
+			})
+			services.CurrentView()
+			b.ReportAllocs()
+			for b.Loop() {
+				services.Apply(&graph.Change{
+					Calls: benchCalls(names, len(services.Edges)-1, tt.newEdges+1),
+				})
+				services.CurrentView()
+			}
+		})
+	}
+}

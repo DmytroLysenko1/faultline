@@ -64,6 +64,8 @@ type Graph struct {
 	ChangedAt time.Time
 	Observed  clock.Observed
 	View      View
+	nodeOrder []*Node
+	edgeOrder []*Edge
 	applied   Applied
 	nextNode  handle.Node
 	nextEdge  handle.Edge
@@ -133,11 +135,17 @@ func (g *Graph) CurrentView() View {
 	g.View = View{
 		Revision:    g.View.Revision + 1,
 		GeneratedAt: g.ChangedAt,
-		Nodes:       sortedCopies(g.Nodes, CompareNodes),
-		Edges:       sortedCopies(g.Edges, CompareEdges),
 	}
+	g.copyIntoView()
 	g.Dirty = false
 	return g.View
+}
+
+func (g *Graph) copyIntoView() {
+	g.nodeOrder = inViewOrder(g.nodeOrder, g.Nodes, CompareNodes)
+	g.edgeOrder = inViewOrder(g.edgeOrder, g.Edges, CompareEdges)
+	g.View.Nodes = copiesOf(g.nodeOrder)
+	g.View.Edges = copiesOf(g.edgeOrder)
 }
 
 func (g *Graph) addNodes(services []resource.ServiceRef) (changed bool) {
@@ -253,9 +261,17 @@ func (g *Graph) connect(key edgeKey, caller, callee *Node) *Edge {
 	return edge
 }
 
-func sortedCopies[K comparable, V any](items map[K]*V, compare func(a, b *V) int) []V {
-	sorted := slices.SortedFunc(maps.Values(items), compare)
-	return lo.Map(sorted, func(item *V, _ int) V {
+func inViewOrder[K comparable, V any](kept []*V, items map[K]*V, compare func(a, b *V) int) []*V {
+	if len(kept) == len(items) {
+		return kept
+	}
+	order := slices.AppendSeq(make([]*V, 0, len(items)), maps.Values(items))
+	slices.SortFunc(order, compare)
+	return order
+}
+
+func copiesOf[V any](order []*V) []V {
+	return lo.Map(order, func(item *V, _ int) V {
 		return *item
 	})
 }
