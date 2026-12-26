@@ -31,7 +31,7 @@ const (
 	programMode     = 0o700
 	printsItsWords  = "#!/bin/sh\nprintf '%s\\n' \"$@\"\n"
 	doesNothing     = "#!/bin/sh\n"
-	signsAnything   = "#!/bin/sh\nprintf '\\n[GNUPG:] SIG_CREATED \\n' >&2\necho '-----BEGIN PGP SIGNATURE-----'\n"
+	signsAnything   = "#!/bin/sh\ncat >/dev/null\nprintf '\\n[GNUPG:] SIG_CREATED \\n' >&2\necho '-----BEGIN PGP SIGNATURE-----'\n"
 	commitDate      = "2026-12-01T03:04:05+05:00"
 )
 
