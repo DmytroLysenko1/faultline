@@ -14,7 +14,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/signaltest"
 )
 
-func TestEveryRoleLogsItsVersionOnceAtEveryLogLevel(t *testing.T) {
+func TestEveryRoleLogsTheVersionOfItsImageOnceAtEveryLogLevel(t *testing.T) {
 	url := rightstest.StartOpened(t, nil).URLs()[0]
 	tests := []struct {
 		name   string
@@ -53,10 +53,13 @@ func TestEveryRoleLogsItsVersionOnceAtEveryLogLevel(t *testing.T) {
 			code := realMain(&process{
 				Args: []string{tt.args},
 				Lookup: environment(credsValues(t, url, tt.user, map[string]string{
-					envLogLevel:     "error",
-					envOTLPAddr:     porttest.Loopback,
-					envOTLPHTTPAddr: porttest.Loopback,
-					envAPIAddr:      porttest.Loopback,
+					envBuildCommit:     "aaaa",
+					envBuildCommitTime: "2026-12-01T00:00:00Z",
+					envBuildModified:   "false",
+					envLogLevel:        "error",
+					envOTLPAddr:        porttest.Loopback,
+					envOTLPHTTPAddr:    porttest.Loopback,
+					envAPIAddr:         porttest.Loopback,
 				})),
 				ReadCgroup:     membudgettest.NoCgroup,
 				SetMemoryLimit: (&recordedLimit{}).setLimit,
@@ -68,9 +71,9 @@ func TestEveryRoleLogsItsVersionOnceAtEveryLogLevel(t *testing.T) {
 			difftest.Assert(t, "exit code", exitOK, code)
 			want := []map[string]any{{
 				"level":       "INFO",
-				"commit":      "unknown",
-				"commit_time": "unknown",
-				"modified":    "unknown",
+				"commit":      "aaaa",
+				"commit_time": "2026-12-01T00:00:00Z",
+				"modified":    "false",
 				"go_version":  runtime.Version(),
 			}}
 			got := logtest.Picked(logs.All(t, "lifecycle.version"), "level", "commit", "commit_time", "modified", "go_version")

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"log/slog"
-	"runtime/debug"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/provision"
@@ -22,7 +21,7 @@ func provisionCommand(current *process) int {
 	signalCtx, stopSignals := current.Notify(context.Background())
 	defer stopSignals()
 	logger := roleLogger(current.Stderr, slog.LevelInfo)
-	rolestack.LogVersion(signalCtx, logger, commandClock, rolestack.VersionOf(debug.ReadBuildInfo))
+	rolestack.LogVersion(signalCtx, logger, commandClock, loadVersion(current.Lookup))
 	code, refusal := provision.Run(signalCtx, provisionConfig(&setup.NATS, &setup.Partition, logger))
 	return exitWith(current.Stderr, code, refusal)
 }

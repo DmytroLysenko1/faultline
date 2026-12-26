@@ -329,13 +329,21 @@ kind-down: ## Delete local kind cluster
 dev-nats: ## Local nats-server on 127.0.0.1 with fresh accounts, provisioned; role env files in tmp/dev (DEV_NATS_PORT=4222)
 	./hack/devnats.sh
 
+BUILD_COMMIT = $(shell git rev-parse --verify HEAD 2>/dev/null)
+BUILD_COMMIT_TIME = $(shell TZ=UTC git show --no-patch --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd HEAD 2>/dev/null)
+BUILD_MODIFIED = $(shell changes=$$(git status --porcelain 2>/dev/null) && if [ -n "$$changes" ]; then echo true; else echo false; fi)
+IMAGE_BUILD = docker build -f deploy/dev/Dockerfile \
+	--build-arg BUILD_COMMIT=$(BUILD_COMMIT) \
+	--build-arg BUILD_COMMIT_TIME=$(BUILD_COMMIT_TIME) \
+	--build-arg BUILD_MODIFIED=$(BUILD_MODIFIED)
+
 .PHONY: image
 image: ## Build the faultline server image faultline:dev
-	docker build -f deploy/dev/Dockerfile -t faultline:dev .
+	$(IMAGE_BUILD) -t faultline:dev .
 
 .PHONY: vuln-image
 vuln-image: ## Scan the program inside the server image for known vulnerabilities, those of its Go version included
-	docker build -f deploy/dev/Dockerfile --output type=local,dest=tmp/image .
+	$(IMAGE_BUILD) --output type=local,dest=tmp/image .
 	go tool govulncheck -mode=binary tmp/image/faultline
 
 .PHONY: kind-load

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/envtabletest"
 )
 
 const (
@@ -23,6 +26,11 @@ const (
 	allowPrefix    = "!"
 	dirSuffix      = "/"
 	goBinary       = "go"
+	makeBinary     = "make"
+	argPrefix      = "ARG "
+	buildArgFlag   = "--build-arg"
+	envAssignment  = "%[1]s=${%[1]s}"
+	serverAccepted = "cmd/faultline/testdata/env-accepted"
 )
 
 func serverSourceDirs(t *testing.T, root string) []string {
@@ -112,6 +120,39 @@ func TestTheImageBuildSeesEveryPackageOfTheServer(t *testing.T) {
 		}
 		if !allowed[dir] {
 			t.Errorf("%s imports %s/, but %s does not let it into the build context", serverPackage, dir, dockerignore)
+		}
+	}
+}
+
+func imageBuildArgs(t *testing.T, root string) []string {
+	t.Helper()
+	dryRun := exec.CommandContext(t.Context(), makeBinary, "-n", "image")
+	dryRun.Dir = root
+	out, err := dryRun.Output()
+	if err != nil {
+		t.Fatalf("make -n image: %v", err)
+	}
+	fields := strings.Fields(string(out))
+	var names []string
+	for index, field := range fields[:len(fields)-1] {
+		if field == buildArgFlag {
+			name, _, _ := strings.Cut(fields[index+1], "=")
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+func TestTheImageHandsTheServerTheVersionItWasBuiltFrom(t *testing.T) {
+	root := otlptest.ModuleRoot(t)
+	names := envtabletest.Accepted(t, filepath.Join(root, serverAccepted))
+	difftest.Assert(t, "build arguments of make image", names, imageBuildArgs(t, root))
+	dockerfile := linesOf(t, filepath.Join(root, dockerfilePath))
+	runtime := strings.Join(dockerfile[slices.Index(dockerfile, "FROM ${RUNTIME_IMAGE} AS runtime"):], "\n")
+	for _, name := range names {
+		if !strings.Contains(runtime, argPrefix+name+"\n") || !strings.Contains(runtime, fmt.Sprintf(envAssignment, name)) {
+			t.Errorf("the runtime stage of %s does not put the build argument %s into the environment", dockerfilePath, name)
 		}
 	}
 }

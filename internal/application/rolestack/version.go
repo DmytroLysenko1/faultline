@@ -23,20 +23,28 @@ type Version struct {
 	GoVersion  string
 }
 
-func VersionOf(readBuild func() (*debug.BuildInfo, bool)) Version {
+func VersionOf(readBuild func() (*debug.BuildInfo, bool), stamped Version) Version {
 	build, found := readBuild()
 	if !found {
-		return Version{}
+		return stamped
 	}
-	recorded := make(map[string]string, len(build.Settings))
-	for _, setting := range build.Settings {
+	version := recordedVersion(build.Settings)
+	if version.Commit == "" {
+		version = stamped
+	}
+	version.GoVersion = build.GoVersion
+	return version
+}
+
+func recordedVersion(settings []debug.BuildSetting) Version {
+	recorded := make(map[string]string, len(settings))
+	for _, setting := range settings {
 		recorded[setting.Key] = setting.Value
 	}
 	return Version{
 		Commit:     recorded[settingCommit],
 		CommitTime: recorded[settingCommitTime],
 		Modified:   recorded[settingModified],
-		GoVersion:  build.GoVersion,
 	}
 }
 

@@ -21,32 +21,40 @@ func buildWith(settings ...debug.BuildSetting) *debug.BuildInfo {
 	}
 }
 
-func TestVersionOfTakesOnlyWhatTheGoCommandRecorded(t *testing.T) {
+func TestVersionOfPrefersTheRecordedCommitAndNeverMixesTwoSources(t *testing.T) {
+	stamped := rolestack.Version{
+		Commit:     "aaaa",
+		CommitTime: "2026-12-01T00:00:00Z",
+		Modified:   "false",
+	}
+	type args struct {
+		Build   *debug.BuildInfo
+		Stamped rolestack.Version
+	}
 	tests := []struct {
 		name string
-		args *debug.BuildInfo
+		args args
 		want rolestack.Version
 	}{
 		{
-			name: "built in a git tree",
-			args: buildWith(
-				debug.BuildSetting{
-					Key:   "vcs",
-					Value: "git",
-				},
-				debug.BuildSetting{
-					Key:   "vcs.revision",
-					Value: "bbbb",
-				},
-				debug.BuildSetting{
-					Key:   "vcs.time",
-					Value: "2026-12-26T10:00:00Z",
-				},
-				debug.BuildSetting{
-					Key:   "vcs.modified",
-					Value: "true",
-				},
-			),
+			name: "recorded by the go command",
+			args: args{
+				Build: buildWith(
+					debug.BuildSetting{
+						Key:   "vcs.revision",
+						Value: "bbbb",
+					},
+					debug.BuildSetting{
+						Key:   "vcs.time",
+						Value: "2026-12-26T10:00:00Z",
+					},
+					debug.BuildSetting{
+						Key:   "vcs.modified",
+						Value: "true",
+					},
+				),
+				Stamped: stamped,
+			},
 			want: rolestack.Version{
 				Commit:     "bbbb",
 				CommitTime: "2026-12-26T10:00:00Z",
@@ -55,21 +63,58 @@ func TestVersionOfTakesOnlyWhatTheGoCommandRecorded(t *testing.T) {
 			},
 		},
 		{
-			name: "built without git",
-			args: buildWith(),
+			name: "recorded in part",
+			args: args{
+				Build: buildWith(debug.BuildSetting{
+					Key:   "vcs.revision",
+					Value: "bbbb",
+				}),
+				Stamped: stamped,
+			},
+			want: rolestack.Version{
+				Commit:    "bbbb",
+				GoVersion: "go1.27.5",
+			},
+		},
+		{
+			name: "stamped into the image",
+			args: args{
+				Build:   buildWith(),
+				Stamped: stamped,
+			},
+			want: rolestack.Version{
+				Commit:     "aaaa",
+				CommitTime: "2026-12-01T00:00:00Z",
+				Modified:   "false",
+				GoVersion:  "go1.27.5",
+			},
+		},
+		{
+			name: "no source of the commit",
+			args: args{
+				Build: buildWith(),
+			},
 			want: rolestack.Version{
 				GoVersion: "go1.27.5",
 			},
 		},
 		{
 			name: "no build information",
+			args: args{
+				Stamped: stamped,
+			},
+			want: rolestack.Version{
+				Commit:     "aaaa",
+				CommitTime: "2026-12-01T00:00:00Z",
+				Modified:   "false",
+			},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := rolestack.VersionOf(func() (*debug.BuildInfo, bool) {
-				return tt.args, tt.args != nil
-			})
+				return tt.args.Build, tt.args.Build != nil
+			}, tt.args.Stamped)
 			difftest.Assert(t, "version", tt.want, got)
 		})
 	}
