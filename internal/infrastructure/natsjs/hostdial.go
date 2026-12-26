@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"time"
 
 	"github.com/samber/lo"
-	"github.com/samber/lo/mutable"
 
 	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 )
@@ -82,7 +82,9 @@ func (d hostDialer) shuffledAddresses(ctx context.Context, address string) ([]st
 	addresses := lo.Map(found, func(ip string, _ int) string {
 		return net.JoinHostPort(ip, port)
 	})
-	mutable.Shuffle(addresses)
+	rand.Shuffle(len(addresses), func(i, j int) { //nolint:gosec // G404: the order of the addresses is not a secret
+		addresses[i], addresses[j] = addresses[j], addresses[i]
+	})
 	return addresses, nil
 }
 
