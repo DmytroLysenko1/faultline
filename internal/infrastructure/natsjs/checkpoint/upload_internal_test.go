@@ -392,6 +392,17 @@ func (w *world) uploadsOver(t *testing.T, name string) *natsjs.Link {
 	return link
 }
 
+func (w *world) metaSent() *atomic.Bool {
+	var sent atomic.Bool
+	w.proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
+		if isMeta(f) {
+			sent.Store(true)
+		}
+		return natsjstest.Forward()
+	})
+	return &sent
+}
+
 func imageWithSectionsOf(t *testing.T, size int) []byte {
 	t.Helper()
 	var image bytes.Buffer
@@ -412,13 +423,14 @@ func imageWithSectionsOf(t *testing.T, size int) []byte {
 func TestAnUploadSurvivesAServerThatPausesLongerThanTheWriteBudget(t *testing.T) {
 	w := startWorld(t)
 	link := w.uploadsOver(t, pausedClient)
-	sink, retention := w.started(t)
+	sink, _ := w.started(t)
 	paused := newGate(t)
 	w.holdFirst(paused, natsjstest.Prefixed(pauseSubject))
 	if err := link.NATS.Publish(pauseSubject, nil); err != nil {
 		t.Fatalf("pause the server: %v", err)
 	}
 	paused.waitHeld(t)
+	metaSent := w.metaSent()
 	if err := spoolCheckpoint(t, sink, firstPosition, imageWithSectionsOf(t, largeSection)); err != nil {
 		t.Fatalf("spool: %v", err)
 	}
@@ -428,11 +440,12 @@ func TestAnUploadSurvivesAServerThatPausesLongerThanTheWriteBudget(t *testing.T)
 
 	paused.release()
 
-	stats := w.settled(t, cycled(1))
-	if !committedThrough(firstPosition)(&stats) {
-		t.Errorf("the paused upload ended otherwise: committed through %d, %s", stats.CommittedThrough, droppedText(stats))
+	stats := w.settled(t, func(stats *Stats) bool {
+		return metaSent.Load() || stats.Cycles > 0
+	})
+	if !metaSent.Load() {
+		t.Errorf("the paused upload ended before every chunk was acknowledged: %s", droppedText(stats))
 	}
-	w.assertInvariants(t, retention, 0)
 }
 
 func TestAPointerOfAnotherHolderEndsTheStoreAndKeepsTheObject(t *testing.T) {

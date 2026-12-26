@@ -3,9 +3,7 @@ package natsjs_test
 import (
 	"context"
 	"runtime"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/nats-io/nats.go"
 
@@ -106,31 +104,25 @@ func stalledOnce(t *testing.T) string {
 
 func writeUntilCut(t *testing.T, link *natsjs.Link, payload []byte) {
 	t.Helper()
-	var writer sync.WaitGroup
-	t.Cleanup(writer.Wait)
-	ctx := t.Context()
-	writer.Go(func() {
-		for ctx.Err() == nil && link.Disconnects.Load() == 0 {
-			if err := link.NATS.Publish(stalledSubject, payload); err != nil {
-				t.Logf("write cut: %v", err)
-			}
-			awaitWritten(link.NATS)
+	for link.Disconnects.Load() == 0 {
+		if err := link.NATS.Publish(stalledSubject, payload); err != nil {
+			t.Logf("write cut: %v", err)
 		}
-	})
+		awaitWritten(t, link)
+	}
 }
 
-func awaitWritten(nc *nats.Conn) {
+func awaitWritten(t *testing.T, link *natsjs.Link) {
+	t.Helper()
 	for range quickLooks {
-		if written(nc) {
+		if written(link.NATS) {
 			return
 		}
 		runtime.Gosched()
 	}
-	looks := time.NewTicker(waittest.Poll)
-	defer looks.Stop()
-	for !written(nc) {
-		<-looks.C
-	}
+	waittest.Eventually(t, "the write leaves the client or is cut", func() bool {
+		return written(link.NATS) || link.Disconnects.Load() > 0
+	})
 }
 
 func written(nc *nats.Conn) bool {
