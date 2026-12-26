@@ -189,7 +189,7 @@ OK на `Export` отдаётся **только** после того, как `
 | ctx клиента | отмена / дедлайн | `classify`: причина `canceled` / `timeout` с `ingest.ErrUnavailable`; ответ запроса выбирает `journal.outcome` (см. «Сделано в 2b» ниже) |
 | прочее | неизвестно | `ingest.ErrUnavailable` (причина `unexpected`) |
 
-**Сделано в 2b — где лог.** Путь публикации журнала и `natsjs.classify` не логируют (соединения `natsjs` пишут только `nats.disconnected` / `nats.reconnected` / `nats.closed`): ошибка с причиной в тексте уходит наверх, а журнал считает её в `Stats` — `Failed[причина]` и отдельно `Closing`, `Doomed`, `Interrupted`, `EncodeTooLarge`. Логирует обработчик OTLP — финальное место обработки:
+**Сделано в 2b — где лог.** Путь публикации журнала и `natsjs.classify` не логируют (соединения `natsjs` пишут только `nats.disconnected` / `nats.reconnected` / `nats.closed`; `nats.closed_by_force` пишет слой связи при останове): ошибка с причиной в тексте уходит наверх, а журнал считает её в `Stats` — `Failed[причина]` и отдельно `Closing`, `Doomed`, `Interrupted`, `EncodeTooLarge`. Логирует обработчик OTLP — финальное место обработки:
 - запись, которую журнал пытался сделать и потерял, — Error `otlp.export.unavailable` с ошибкой (причина в тексте), дросселирован раз в `LogInterval` с числом подавленных запросов;
 - отказ без попытки записи (`ingest.ErrNotAttempted` вместе с `ErrUnavailable`: журнал закрывается или у клиента не осталось времени) и отмена или дедлайн клиента — Debug `otlp.export.interrupted`;
 - `journal.Stats` доходит до `pipeline.stats` в срезе 5 (решение 16 шага 4: до среза 5 в `pipeline.stats` нет NATS-групп).
