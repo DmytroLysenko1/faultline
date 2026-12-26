@@ -250,7 +250,7 @@ Raising `SKETCH_MAX_ENTRIES` or `PAIRING_MAX_PENDING` needs a larger `GOMEMLIMIT
 `PPROF_ADDR` opens a port for the Go profiler in `all`, `ingester` and `processor`. It is empty by default and the port is then closed. The skeleton sets it to `127.0.0.1:6060`: only programs inside the pod and `kubectl port-forward` reach it, and the Service does not publish it.
 
 ```sh
-kubectl --context kind-faultline-demo -n faultline port-forward deploy/faultline 6060:6060 &
+kubectl --context kind-faultline-demo -n faultline port-forward deployment/faultline 6060:6060 &
 go tool pprof -http=: 'http://127.0.0.1:6060/debug/pprof/profile?seconds=30'   # what uses the CPU
 go tool pprof -http=: 'http://127.0.0.1:6060/debug/pprof/heap'                 # what holds the memory
 curl -s 'http://127.0.0.1:6060/debug/pprof/goroutine?debug=2'                  # what every goroutine does
