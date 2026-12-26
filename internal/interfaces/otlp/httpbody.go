@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
+	"google.golang.org/grpc/mem"
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/decodelimit"
 )
@@ -36,6 +37,7 @@ type httpBody struct {
 	transport  *transportReader
 	negotiated negotiatedBody
 	gzip       *gzipReaders
+	buffers    mem.BufferPool
 	request    *http.Request
 	codec      *decodelimit.Codec
 	holdLimit  time.Duration
@@ -48,10 +50,20 @@ func (b *httpBody) read() (ptraceotlp.ExportRequest, error) {
 	if err != nil {
 		return request, err
 	}
-	return request, b.codec.Decode(wire, request)
+	defer wire.Free()
+	return request, b.codec.Decode(wire.ReadOnlyData(), request)
 }
 
-func (b *httpBody) wire() ([]byte, error) {
+func (b *httpBody) wire() (mem.Buffer, error) {
+	chunks, err := b.chunks()
+	defer chunks.Free()
+	if err != nil {
+		return nil, err
+	}
+	return chunks.MaterializeToBuffer(b.buffers), nil
+}
+
+func (b *httpBody) chunks() (mem.BufferSlice, error) {
 	if b.negotiated.Encoding != gzipEncoding {
 		return b.limited(b.transport)
 	}
@@ -59,19 +71,19 @@ func (b *httpBody) wire() ([]byte, error) {
 	if err != nil {
 		return nil, b.classify(fmt.Errorf("open the gzip stream: %w", err))
 	}
-	wire, err := b.limited(unzipped)
-	return wire, errors.Join(err, unzipped.Close())
+	chunks, err := b.limited(unzipped)
+	return chunks, errors.Join(err, unzipped.Close())
 }
 
-func (b *httpBody) limited(source io.Reader) ([]byte, error) {
-	wire, err := io.ReadAll(io.LimitReader(source, MaxRecvMsgBytes+1))
+func (b *httpBody) limited(source io.Reader) (mem.BufferSlice, error) {
+	chunks, err := mem.ReadAll(io.LimitReader(source, MaxRecvMsgBytes+1), b.buffers)
 	if err != nil {
-		return nil, b.classify(err)
+		return chunks, b.classify(err)
 	}
-	if len(wire) > MaxRecvMsgBytes {
-		return nil, fmt.Errorf("decoded body over %d bytes: %w", MaxRecvMsgBytes, errBodyTooLarge)
+	if chunks.Len() > MaxRecvMsgBytes {
+		return chunks, fmt.Errorf("decoded body over %d bytes: %w", MaxRecvMsgBytes, errBodyTooLarge)
 	}
-	return wire, nil
+	return chunks, nil
 }
 
 func (b *httpBody) classify(err error) error {
