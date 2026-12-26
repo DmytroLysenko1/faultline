@@ -363,6 +363,16 @@ func TestAnIdleGzipReaderHoldsNoRequest(t *testing.T) {
 	t.Fatalf("no reader came back to the pool in %d streams", pooledAttempts)
 }
 
+func TestGRPCGetsNoReaderForAStreamThatIsNotGzip(t *testing.T) {
+	compressor := &gzipCompressor{}
+
+	source, err := compressor.Decompress(bytes.NewReader([]byte("not gzip at all")))
+
+	if source != nil || !errors.Is(err, stdgzip.ErrHeader) {
+		t.Errorf("Decompress = %T, %v; want no reader and %v", source, err, stdgzip.ErrHeader)
+	}
+}
+
 func TestGRPCUnzipsWithThePooledReaderAndZipsAsBefore(t *testing.T) {
 	registered, replaced := encoding.GetCompressor(grpcgzip.Name).(*gzipCompressor)
 	if !replaced {

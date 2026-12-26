@@ -337,6 +337,30 @@ func TestHTTPGzipBombIsTooLarge(t *testing.T) {
 	})
 }
 
+func TestATooLargeHTTPBodyIsReadOneByteOverTheLimit(t *testing.T) {
+	source := &countingReader{
+		reader: bytes.NewReader(make([]byte, 3*MaxRecvMsgBytes)),
+	}
+	buffers := newStrictBuffers(t)
+	body := &httpBody{
+		buffers: buffers,
+	}
+
+	chunks, err := body.limited(source)
+	chunks.Free()
+
+	buffers.assertAllReturned()
+	if !errors.Is(err, errBodyTooLarge) {
+		t.Fatalf("err = %v, want %v", err, errBodyTooLarge)
+	}
+	if diff := cmp.Diff("decoded body over 4194304 bytes: "+tooLargeText, err.Error()); diff != "" {
+		t.Errorf("another refusal (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(int64(4_194_305), source.read.Load()); diff != "" {
+		t.Errorf("bytes read of a body of 12 MiB (-want +got):\n%s", diff)
+	}
+}
+
 func requestOfExactlyTheLimit(t *testing.T) []byte {
 	t.Helper()
 	schemaURL := bytes.Repeat([]byte{schemaURLFiller}, MaxRecvMsgBytes-boundaryFramingBytes)
