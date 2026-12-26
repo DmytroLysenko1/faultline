@@ -19,7 +19,6 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
-	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
@@ -34,20 +33,6 @@ const (
 	longerIdleAdvance = "5m"
 	longerIdleAfter   = 5 * time.Minute
 )
-
-var finalStatsKeys = []string{
-	"final",
-	"revision",
-	"nodes",
-	"edges",
-	"pairing",
-	"graph",
-	"windows",
-	"cardinality",
-	"sketch",
-	"pipeline",
-	"alerts",
-}
 
 func processorEnvironment(t *testing.T, extra map[string]string) map[string]string {
 	t.Helper()
@@ -270,10 +255,6 @@ func TestProcessorStopOrderAndReadiness(t *testing.T) {
 	difftest.Assert(t, "stop order", []any{"p0", "stats", "conn", "http", "tracing"}, stopped)
 	final := logs.All(t, rolestack.EventPipelineStats)
 	last := final[len(final)-1]
-	missing := lo.Reject(finalStatsKeys, func(key string, _ int) bool {
-		return lo.HasKey(last, key)
-	})
-	difftest.Assert(t, "keys missing from the final pipeline.stats", []string{}, missing)
 	difftest.Assert(t, "final", true, last["final"])
 	logtest.AssertErrors(t, logs)
 }

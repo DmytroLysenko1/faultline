@@ -4,13 +4,16 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -18,9 +21,11 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition/partitiontest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/routerules/routerulestest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
@@ -483,4 +488,139 @@ func TestARoleBuildFailureExitsByItsOwnersMark(t *testing.T) {
 			})
 		})
 	}
+}
+
+func builtRoles(t *testing.T, urls ...string) map[string]*partitiontest.Run {
+	t.Helper()
+	builds := map[string]func(*rolestack.Lifecycle, *slog.Logger) (*rolestack.Stack, error){
+		rights.IngesterName: func(life *rolestack.Lifecycle, logger *slog.Logger) (*rolestack.Stack, error) {
+			return ingesterStack(ingesterOn(t, urls), life, logger)
+		},
+		rights.ProcessorName: func(life *rolestack.Lifecycle, logger *slog.Logger) (*rolestack.Stack, error) {
+			setup, err := loadProcessor(processOf(allEnvironment(t, urls)), clock.System{})
+			if err != nil {
+				t.Fatalf("loadProcessor: %v", err)
+			}
+			return processorStack(&setup, life, logger)
+		},
+		rights.AllName: func(life *rolestack.Lifecycle, logger *slog.Logger) (*rolestack.Stack, error) {
+			setup, err := loadAll(processOf(allEnvironment(t, urls)), clock.System{})
+			if err != nil {
+				t.Fatalf("loadAll: %v", err)
+			}
+			return allStack(&setup, life, logger)
+		},
+	}
+	runs := map[string]*partitiontest.Run{}
+	for name, build := range builds {
+		run := partitiontest.NewRun()
+		run.Stack = stackOf(t)(build(run.Life, logtest.Logger(run.Logs)))
+		runs[name] = run
+	}
+	return runs
+}
+
+func alertsOf(role *rolestack.Stack) []string {
+	var rules []selfalert.Rule
+	for index := range role.Layers {
+		rules = append(rules, role.Layers[index].Alerts...)
+	}
+	var events []string
+	for _, alert := range selfalert.NewEvaluator(rules).Alerts() {
+		events = append(events, alert.Event)
+	}
+	return events
+}
+
+func TestEveryRolePrintsExactlyItsAlerts(t *testing.T) {
+	writes := []string{
+		"nats.write_not_denied",
+		"nats.write_probe_stale",
+	}
+	directory := []string{
+		"auth.token_directory_stale",
+		"auth.token_sequence_regressed",
+		"auth.token_revoke_blocked",
+		"auth.token_bucket_drift",
+		"auth.token_epoch_changed",
+		"auth.token_mass_revoke",
+	}
+	partitions := []string{
+		"windows.clock_skew_ratio_high",
+		"windows.late_drop_ratio_high",
+		"windows.watermark_lag_high",
+		"windows.cardinality_limit_reached",
+		"windows.series_limit_reached",
+		"windows.sketch_budget_exhausted",
+		"pairing.saturated",
+		"pairing.tombstones_evicting",
+		"journal.sequence_gap",
+		"journal.poison_records",
+		"journal.heartbeat_conflict_unread",
+	}
+	want := map[string][]string{
+		rights.IngesterName:  slices.Concat(writes, directory),
+		rights.ProcessorName: slices.Concat(writes, partitions),
+		rights.AllName:       slices.Concat(writes, directory, partitions),
+	}
+	got := map[string][]string{}
+	for name, run := range builtRoles(t, testNATSURL) {
+		got[name] = alertsOf(run.Stack)
+	}
+
+	difftest.Assert(t, "alerts by role", want, got)
+}
+
+func printedKeys(t *testing.T, logs *logtest.Buffer) []string {
+	t.Helper()
+	lines := slices.DeleteFunc(strings.Split(logs.String(), "\n"), func(line string) bool {
+		return !strings.Contains(line, `"`+rolestack.EventPipelineStats+`"`)
+	})
+	if len(lines) == 0 {
+		t.Fatalf("no report among the lines:\n%s", logs.String())
+	}
+	decoder := jsontext.NewDecoder(strings.NewReader(lines[len(lines)-1]), jsontext.AllowDuplicateNames(true))
+	if _, err := decoder.ReadToken(); err != nil {
+		t.Fatalf("open the report: %v", err)
+	}
+	var keys []string
+	for decoder.PeekKind() != jsontext.KindEndObject {
+		name, err := decoder.ReadToken()
+		if err != nil {
+			t.Fatalf("read a key of the report: %v", err)
+		}
+		keys = append(keys, name.String())
+		if err := decoder.SkipValue(); err != nil {
+			t.Fatalf("skip the value of %s: %v", name, err)
+		}
+	}
+	return keys
+}
+
+func TestNoTwoLayersPrintOneGroup(t *testing.T) {
+	cluster := provisionedNATS(t)
+	grantTestToken(t, defaultTenant, cluster.URLs()...)
+	head := []string{"time", "level", "msg", "final"}
+	intake := []string{
+		"journal", "auth", "ingest", "failures", "admission", "connections", "otlp_http", "http_connections",
+	}
+	partitions := []string{
+		"feed", "checkpoint", "lease", "revision", "nodes", "edges", "pairing", "graph", "windows", "cardinality", "sketch", "pipeline",
+	}
+	want := map[string][]string{
+		rights.IngesterName:  slices.Concat(head, intake, []string{"alerts"}),
+		rights.ProcessorName: slices.Concat(head, partitions, []string{"alerts"}),
+		rights.AllName:       slices.Concat(head, intake, partitions, []string{"alerts"}),
+	}
+	got := map[string][]string{}
+	roles := builtRoles(t, cluster.URLs()...)
+	for _, name := range slices.Sorted(maps.Keys(roles)) {
+		run := roles[name]
+		run.Launch(t, run.Stack)
+		waittest.EventuallyLogged(t, name+" serving", run.Life.Served, run.Logs)
+		run.StopCleanly(t)
+		got[name] = printedKeys(t, run.Logs)
+	}
+
+	difftest.Assert(t, "keys of the final report by role", want, got)
 }
