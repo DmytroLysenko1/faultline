@@ -18,7 +18,8 @@ const (
 		"take the value from the generator output"
 	hintWriteNotDenied = "the NATS user of this link may call the listed subjects; its rights must deny them " +
 		"(JetStream API calls that change or destroy streams, consumers, messages or the token bucket, " +
-		"and server monitoring); take the rights from the generator output (hack/natsaccounts)"
+		"and server monitoring); take the rights from the generator output (hack/natsaccounts); " +
+		"new accounts hide the journal, the checkpoints and the tokens until the previous files are put back"
 	hintSilentProbe = "NATS did not answer the write probe on this link within "
 	hintProbeAccess = "the user needs publish on $SYS.REQ.USER.INFO and a subscription on its own inbox; " +
 		"a pod restart repeats the probe"

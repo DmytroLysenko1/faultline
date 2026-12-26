@@ -19,6 +19,7 @@ const (
 	lastRetryWait  = time.Second
 	attemptTimeout = time.Second
 	appearWithin   = 5 * time.Second
+	refusedWithin  = 500 * time.Millisecond
 	missingStream  = "missing"
 	presentStream  = "present"
 	fieldStream    = "stream"
@@ -262,11 +263,10 @@ func planStream(ctx context.Context, js jetstream.JetStream, want *jetstream.Str
 type configReader func(ctx context.Context, js jetstream.JetStream, name string) (*jetstream.StreamInfo, error)
 
 func (w writer) apply(ctx context.Context, next plan) error {
-	read := next.reader()
-	if err := w.createOrUpdate(ctx, next, read); err != nil {
+	if err := w.createOrUpdate(ctx, next); err != nil {
 		return wrapStream("ensure", next.want.Name, err)
 	}
-	return readBack(ctx, w.js, next.want, read)
+	return readBack(ctx, w.js, next.want, next.reader())
 }
 
 func (p plan) reader() configReader {
@@ -276,32 +276,29 @@ func (p plan) reader() configReader {
 	return StreamInfo
 }
 
-func (w writer) createOrUpdate(ctx context.Context, next plan, read configReader) error {
+func (w writer) createOrUpdate(ctx context.Context, next plan) error {
+	got, err := w.found(ctx, next)
+	if got == nil {
+		return err
+	}
+	if drifts := olderOrDrift(next.want, &got.Config); len(drifts) > 0 {
+		return driftError(drifts)
+	}
+	return retrying(ctx, func(attempt context.Context) error {
+		_, err := w.js.UpdateStream(attempt, *next.want)
+		return err
+	})
+}
+
+func (w writer) found(ctx context.Context, next plan) (*jetstream.StreamInfo, error) {
 	if !next.create {
-		return w.update(ctx, next.want, read)
+		return StreamInfo(ctx, w.js, next.want.Name)
 	}
 	err := retrying(ctx, func(attempt context.Context) error {
 		_, err := w.js.CreateStream(attempt, *next.want)
 		return err
 	})
-	if errors.Is(err, jetstream.ErrStreamNameAlreadyInUse) {
-		return w.update(ctx, next.want, read)
-	}
-	return err
-}
-
-func (w writer) update(ctx context.Context, want *jetstream.StreamConfig, read configReader) error {
-	got, err := read(ctx, w.js, want.Name)
-	if err != nil {
-		return err
-	}
-	if drifts := olderOrDrift(want, &got.Config); len(drifts) > 0 {
-		return driftError(drifts)
-	}
-	return retrying(ctx, func(attempt context.Context) error {
-		_, err := w.js.UpdateStream(attempt, *want)
-		return err
-	})
+	return FoundAfterCreate(ctx, w.js, next.want.Name, err)
 }
 
 func readBack(ctx context.Context, js jetstream.JetStream, want *jetstream.StreamConfig, read configReader) error {
@@ -375,15 +372,47 @@ func StreamInfo(ctx context.Context, js jetstream.JetStream, name string) (*jets
 	return readStreamInfo(ctx, js, name, Temporary)
 }
 
+func FoundAfterCreate(
+	ctx context.Context,
+	js jetstream.JetStream,
+	name string,
+	refusal error,
+) (*jetstream.StreamInfo, error) {
+	if refusal == nil {
+		return nil, nil
+	}
+	if nameTaken(refusal) {
+		return visibleStreamInfo(ctx, js, name)
+	}
+	info, err := streamInfoWithin(ctx, js, name, refusedWithin)
+	if err != nil {
+		return nil, refusal
+	}
+	return info, nil
+}
+
+func nameTaken(refusal error) bool {
+	return errors.Is(refusal, jetstream.ErrStreamNameAlreadyInUse) || errors.Is(refusal, jetstream.ErrBucketExists)
+}
+
 func visibleStreamInfo(ctx context.Context, js jetstream.JetStream, name string) (*jetstream.StreamInfo, error) {
-	appearing, cancel := context.WithTimeout(ctx, appearWithin)
+	return streamInfoWithin(ctx, js, name, appearWithin)
+}
+
+func streamInfoWithin(
+	ctx context.Context,
+	js jetstream.JetStream,
+	name string,
+	within time.Duration,
+) (*jetstream.StreamInfo, error) {
+	appearing, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
 	answers := lastAnswer{
 		err: errNoAnswer,
 	}
 	info, err := readStreamInfo(appearing, js, name, answers.stillAppearing)
 	if err != nil && ctx.Err() == nil && appearing.Err() != nil {
-		return nil, fmt.Errorf("%w: %s within %s: %s", errStreamNotVisible, name, appearWithin, answers.err.Error())
+		return nil, fmt.Errorf("%w: %s within %s: %s", errStreamNotVisible, name, within, answers.err.Error())
 	}
 	return info, err
 }

@@ -2,7 +2,6 @@ package lease
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -13,6 +12,7 @@ import (
 )
 
 const (
+	bucketStream   = "KV_" + Bucket
 	keyHistory     = 1
 	bucketAttempt  = time.Second
 	bucketRetryGap = time.Second
@@ -85,11 +85,12 @@ func createOrOpen(
 		})
 		return err
 	})
-	if errors.Is(err, jetstream.ErrBucketExists) {
-		return openExisting(ctx, js)
-	}
+	found, err := natsjs.FoundAfterCreate(ctx, js, bucketStream, err)
 	if err != nil {
 		return nil, fmt.Errorf("create lease bucket: %w", err)
+	}
+	if found != nil {
+		return openExisting(ctx, js)
 	}
 	return kv, nil
 }

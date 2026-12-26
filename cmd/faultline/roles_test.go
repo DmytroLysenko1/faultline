@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"io"
 	"log/slog"
@@ -12,12 +13,18 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/samber/lo"
+	"go.opentelemetry.io/collector/pdata/ptrace"
+	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
+
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
@@ -39,7 +46,12 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
-const ingesterTightLimit = 512 * size.MiB
+const (
+	ingesterTightLimit = 512 * size.MiB
+	stuckRequestSpans  = 6000
+	stuckServiceParts  = 3
+	eventDisconnected  = "nats.disconnected"
+)
 
 func ingesterOn(t *testing.T, urls []string) *ingesterSetup {
 	t.Helper()
@@ -483,4 +495,85 @@ func TestARoleBuildFailureExitsByItsOwnersMark(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestOldCredentialsKeepServing(t *testing.T) {
+	cluster := natsjstest.Start(t, singleNATSNode, natsjstest.WithAuth(natsjstest.NamedAuth{
+		RightsOf: rightsPinnedAtIssue,
+	}))
+	values := lo.Assign(skeletonShared(t), allEnvironment(t, cluster.URLs()))
+	provisioned(t, values)
+	exportOneCall(t, values)
+
+	serveEveryRole(t, values)
+	provisioned(t, values)
+	serveEveryRole(t, values)
+
+	restarted := startAll(t, withIdentity(t, values, rights.AllName))
+	graphs := graphsOf(t, restarted.logs)
+	waittest.Eventually(t, "the call exported before the second provision", func() bool {
+		return calls(t, graphs) == 1
+	})
+	restarted.sig.Send()
+	rolestacktest.AssertCode(t, <-restarted.done, rolestack.ExitOK, restarted.logs)
+}
+
+func exportOneCall(t *testing.T, values map[string]string) {
+	t.Helper()
+	ingester := startRole(t, commandIngester, withIdentity(t, values, rights.IngesterName))
+	ingester.serving(t)
+	exporter := ptraceotlp.NewGRPCClient(otlptest.Dial(t, otlpAddressOf(t, ingester.logs)))
+	if _, err := exporter.Export(t.Context(), callRequest(1)); err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	ingester.stop(t)
+}
+
+func serveEveryRole(t *testing.T, values map[string]string) {
+	t.Helper()
+	for _, role := range []string{commandIngester, commandProcessor, commandAll} {
+		life := startRole(t, role, withIdentity(t, values, role))
+		life.serving(t)
+		life.stop(t)
+	}
+}
+
+func TestAnIngesterStopsCleanlyWhileNATSStopsReading(t *testing.T) {
+	world := newKillWorld(t, true)
+	ingester := startRole(t, commandIngester, world.ingesterValues(t))
+	ingester.serving(t)
+	exporter := ptraceotlp.NewGRPCClient(otlptest.Dial(t, otlpAddressOf(t, ingester.logs)))
+	world.proxy.StallFirstOn(world.topology(t).Subject(0))
+	exportUntilExited(t, ingester, exporter)
+	ingester.reach(t, "a write the stalled NATS cut", func() bool {
+		return len(ingester.logs.All(t, eventDisconnected)) > 0
+	})
+
+	ingester.stop(t)
+}
+
+func exportUntilExited(t *testing.T, ingester *processorLife, exporter ptraceotlp.GRPCClient) {
+	t.Helper()
+	var exporters sync.WaitGroup
+	t.Cleanup(exporters.Wait)
+	request := incompressibleRequest()
+	for range killExporters {
+		exporters.Go(func() {
+			for ingester.running() {
+				_, _ = exporter.Export(t.Context(), request)
+			}
+		})
+	}
+}
+
+func incompressibleRequest() ptraceotlp.ExportRequest {
+	traces := ptrace.NewTraces()
+	for trace := range uint32(stuckRequestSpans) {
+		var service strings.Builder
+		for range stuckServiceParts {
+			service.WriteString(rand.Text())
+		}
+		appendSpan(traces, service.String(), ptrace.SpanKindServer, trace, calleeSpan, 0)
+	}
+	return ptraceotlp.NewExportRequestFromTraces(traces)
 }

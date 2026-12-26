@@ -1,0 +1,422 @@
+package natsjs
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"slices"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/nats-io/nats.go"
+	"github.com/samber/lo"
+
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
+)
+
+const (
+	namedHost       = "nats.test:4222"
+	shortestTimeout = MinConnectTimeout
+	farAnswer       = 50 * time.Millisecond
+	lateLookup      = 700 * time.Millisecond
+	shuffledDials   = 200
+	silentTimeout   = 200 * time.Millisecond
+)
+
+var errResolverBroken = errors.New("the resolver is broken")
+
+type namedAddresses struct {
+	found []string
+	err   error
+	after time.Duration
+}
+
+func (n namedAddresses) LookupHost(ctx context.Context, host string) ([]string, error) {
+	if err := answerAfter(ctx, n.after); err != nil {
+		return nil, &net.DNSError{
+			Err:       err.Error(),
+			Name:      host,
+			IsTimeout: true,
+		}
+	}
+	return slices.Clone(n.found), n.err
+}
+
+type answeringAddresses struct {
+	live  []string
+	tried []string
+}
+
+func (a *answeringAddresses) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	a.tried = append(a.tried, address)
+	if !slices.Contains(a.live, address) {
+		<-ctx.Done()
+		return nil, dialTimedOut(network)
+	}
+	if err := answerAfter(ctx, farAnswer); err != nil {
+		return nil, dialTimedOut(network)
+	}
+	near, _ := net.Pipe()
+	return near, nil
+}
+
+func dialTimedOut(network string) error {
+	return &net.OpError{
+		Op:  opDial,
+		Net: network,
+		Err: os.ErrDeadlineExceeded,
+	}
+}
+
+type dialOutcome struct {
+	failed  int
+	slowest time.Duration
+}
+
+type namedNetwork struct {
+	namedAddresses
+	*answeringAddresses
+}
+
+func dialShuffled(network namedNetwork) dialOutcome {
+	dialer := hostDialer{
+		network: network,
+		clock:   wallclock.System{},
+		timeout: shortestTimeout,
+	}
+	var outcome dialOutcome
+	for range shuffledDials {
+		began := time.Now()
+		if _, err := dialer.Dial("tcp", namedHost); err != nil {
+			outcome.failed++
+		}
+		outcome.slowest = max(outcome.slowest, time.Since(began))
+	}
+	return outcome
+}
+
+func addressesUpTo(count int) []string {
+	return lo.Times(count, func(index int) string {
+		return fmt.Sprintf("192.0.2.%d", index+1)
+	})
+}
+
+func TestAHostIsReachedWhileOneOfItsAddressesAnswers(t *testing.T) {
+	tests := []struct {
+		name string
+		args namedAddresses
+		live string
+		want dialOutcome
+	}{
+		{
+			name: "one address keeps the whole timeout and waits for nothing",
+			args: namedAddresses{
+				found: addressesUpTo(1),
+			},
+			live: "192.0.2.1:4222",
+			want: dialOutcome{
+				slowest: farAnswer,
+			},
+		},
+		{
+			name: "one of two addresses is dead",
+			args: namedAddresses{
+				found: addressesUpTo(2),
+			},
+			live: "192.0.2.2:4222",
+			want: dialOutcome{
+				slowest: shortestTimeout/2 + farAnswer,
+			},
+		},
+		{
+			name: "nine of ten addresses are dead",
+			args: namedAddresses{
+				found: addressesUpTo(10),
+			},
+			live: "192.0.2.10:4222",
+			want: dialOutcome{
+				slowest: shortestTimeout*9/10 + farAnswer,
+			},
+		},
+		{
+			name: "the IPv6 address is dead and the IPv4 one answers",
+			args: namedAddresses{
+				found: []string{"2001:db8::1", "192.0.2.1"},
+			},
+			live: "192.0.2.1:4222",
+			want: dialOutcome{
+				slowest: shortestTimeout/2 + farAnswer,
+			},
+		},
+		{
+			name: "the IPv4 address is dead and the IPv6 one answers",
+			args: namedAddresses{
+				found: []string{"192.0.2.1", "2001:db8::1"},
+			},
+			live: "[2001:db8::1]:4222",
+			want: dialOutcome{
+				slowest: shortestTimeout/2 + farAnswer,
+			},
+		},
+		{
+			name: "the resolver answers late and the addresses share what it left",
+			args: namedAddresses{
+				found: addressesUpTo(2),
+				after: lateLookup,
+			},
+			live: "192.0.2.2:4222",
+			want: dialOutcome{
+				slowest: lateLookup + (shortestTimeout-lateLookup)/2 + farAnswer,
+			},
+		},
+		{
+			name: "no address answers and the dial ends with its timeout",
+			args: namedAddresses{
+				found: addressesUpTo(3),
+			},
+			want: dialOutcome{
+				failed:  shuffledDials,
+				slowest: shortestTimeout,
+			},
+		},
+		{
+			name: "the resolver answers after the timeout",
+			args: namedAddresses{
+				found: addressesUpTo(1),
+				after: 2 * shortestTimeout,
+			},
+			live: "192.0.2.1:4222",
+			want: dialOutcome{
+				failed:  shuffledDials,
+				slowest: shortestTimeout,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				got := dialShuffled(namedNetwork{
+					namedAddresses: tt.args,
+					answeringAddresses: &answeringAddresses{
+						live: []string{tt.live},
+					},
+				})
+
+				if got.failed != tt.want.failed || got.slowest > tt.want.slowest {
+					t.Errorf("failed %d of %d dials, the slowest took %v; want %d failed within %v",
+						got.failed, shuffledDials, got.slowest, tt.want.failed, tt.want.slowest)
+				}
+			})
+		})
+	}
+}
+
+func TestALookupThatFindsNoAddressIsADNSFailure(t *testing.T) {
+	dialer := cuttingDialer{
+		dialer: hostDialer{
+			network: namedNetwork{},
+			clock:   wallclock.System{},
+			timeout: shortestTimeout,
+		},
+	}
+
+	conn, err := dialer.Dial("tcp", namedHost)
+
+	reason, _ := Unreachable(err)
+	if conn != nil || reason != DialDNS {
+		t.Errorf("Dial = %v, %v with reason %q, want no connection and %q", conn, err, reason, DialDNS)
+	}
+	difftest.Assert(t, "the failure names the host",
+		"dial a nats server: look a nats host up: lookup nats.test: the lookup found no address", difftest.ErrText(err))
+}
+
+func TestAFailedLookupIsReportedInTheWordsOfTheResolver(t *testing.T) {
+	dialer := hostDialer{
+		network: namedNetwork{
+			namedAddresses: namedAddresses{
+				err: errResolverBroken,
+			},
+		},
+		clock:   wallclock.System{},
+		timeout: shortestTimeout,
+	}
+
+	conn, err := dialer.Dial("tcp", namedHost)
+
+	if conn != nil || !errors.Is(err, errResolverBroken) {
+		t.Errorf("Dial = %v, %v, want no connection and %v", conn, err, errResolverBroken)
+	}
+}
+
+func TestAnAddressWithoutAPortIsRefusedBeforeTheLookup(t *testing.T) {
+	names := natsjstest.UnresolvedName()
+	dialer := hostDialer{
+		network: names,
+		clock:   wallclock.System{},
+		timeout: shortestTimeout,
+	}
+
+	conn, err := dialer.Dial("tcp", "nats.test")
+
+	if _, refused := errors.AsType[*net.AddrError](err); conn != nil || !refused {
+		t.Errorf("Dial = %v, %v, want no connection and a refused address", conn, err)
+	}
+	difftest.Assert(t, "lookups", int64(0), names.Asked())
+}
+
+type refusingNetwork struct {
+	lookup <-chan struct{}
+	shares []<-chan struct{}
+	held   int
+}
+
+func (r *refusingNetwork) LookupHost(ctx context.Context, _ string) ([]string, error) {
+	r.lookup = ctx.Done()
+	return addressesUpTo(3), nil
+}
+
+func (r *refusingNetwork) DialContext(ctx context.Context, network, _ string) (net.Conn, error) {
+	r.held += held(r.shares...)
+	r.shares = append(r.shares, ctx.Done())
+	return nil, dialTimedOut(network)
+}
+
+func held(limits ...<-chan struct{}) int {
+	return lo.CountBy(limits, func(limit <-chan struct{}) bool {
+		select {
+		case <-limit:
+			return false
+		default:
+			return true
+		}
+	})
+}
+
+func TestADialReleasesTheTimeLimitsItSet(t *testing.T) {
+	network := &refusingNetwork{}
+	dialer := hostDialer{
+		network: network,
+		clock:   wallclock.System{},
+		timeout: time.Hour,
+	}
+
+	if conn, err := dialer.Dial("tcp", namedHost); conn != nil || err == nil {
+		t.Fatalf("Dial = %v, %v, want no connection and an error", conn, err)
+	}
+
+	difftest.Assert(t, "addresses tried", 3, len(network.shares))
+	difftest.Assert(t, "limits of a tried address still held at the next one", 0, network.held)
+	difftest.Assert(t, "limit of the whole dial still held after it", 0, held(network.lookup))
+}
+
+func TestEveryAddressOfAHostIsTriedFirstNowAndThen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		network := &answeringAddresses{
+			live: []string{"192.0.2.1:4222", "192.0.2.2:4222", "192.0.2.3:4222"},
+		}
+
+		dialShuffled(namedNetwork{
+			namedAddresses: namedAddresses{
+				found: addressesUpTo(3),
+			},
+			answeringAddresses: network,
+		})
+
+		slices.Sort(network.tried)
+		difftest.Assert(t, "addresses dialed first", network.live, slices.Compact(network.tried))
+	})
+}
+
+type countedNetwork struct {
+	*net.Resolver
+	*answeringAddresses
+}
+
+func TestAnAddressLiteralIsNeverLookedUp(t *testing.T) {
+	names := natsjstest.UnresolvedName()
+	for _, address := range []string{"127.0.0.1:4222", "[::1]:4222"} {
+		network := &answeringAddresses{
+			live: []string{address},
+		}
+		dialer := hostDialer{
+			network: countedNetwork{
+				Resolver:           names.Resolver,
+				answeringAddresses: network,
+			},
+			clock:   wallclock.System{},
+			timeout: shortestTimeout,
+		}
+
+		_, err := dialer.Dial("tcp", address)
+
+		difftest.Assert(t, "dial of "+address, "", difftest.ErrText(err))
+		difftest.Assert(t, "dialed", []string{address}, network.tried)
+	}
+	difftest.Assert(t, "lookups", int64(0), names.Asked())
+}
+
+type mappedAddresses struct {
+	real   net.Dialer
+	target map[string]string
+}
+
+func (m *mappedAddresses) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	return m.real.DialContext(ctx, network, m.target[address])
+}
+
+type mappedNetwork struct {
+	namedAddresses
+	*mappedAddresses
+}
+
+func connectByName(t *testing.T, live, silent string) (*Link, error) {
+	t.Helper()
+	options := quietOptions()
+	options.Network = mappedNetwork{
+		namedAddresses: namedAddresses{
+			found: addressesUpTo(2),
+		},
+		mappedAddresses: &mappedAddresses{
+			target: map[string]string{
+				"192.0.2.1:4222": natsjstest.HostPort(t, live),
+				"192.0.2.2:4222": natsjstest.HostPort(t, silent),
+			},
+		},
+	}
+	link, closed := newLink(rolePublish, "")
+	settings := append(baseOptions(options, rolePublish, silentTimeout), handlers(options, link, closed)...)
+	settings = append(settings, nats.ReconnectWait(waittest.Poll))
+	nc, err := connectWith(t.Context(), "nats://"+namedHost, settings, closed)
+	link.NATS = nc
+	return link, err
+}
+
+func TestAHostWithASilentAddressIsConnectedAndReconnected(t *testing.T) {
+	cluster := natsjstest.Start(t, 1)
+	silent := natsjstest.SilentEndpoint(t)
+	var link *Link
+	waittest.Settle(t, "a connection past the silent address", waittest.Within, func() error {
+		connected, err := connectByName(t, cluster.URLs()[0], silent.URL)
+		link = connected
+		return err
+	})
+	t.Cleanup(link.NATS.Close)
+	met := silent.Accepted()
+
+	for reconnects := uint64(1); silent.Accepted() == met; reconnects++ {
+		if err := link.NATS.ForceReconnect(); err != nil {
+			t.Fatalf("drop the live connection: %v", err)
+		}
+		waittest.Eventually(t, "the link comes back", func() bool {
+			return link.Reconnects.Load() == reconnects
+		})
+	}
+
+	difftest.Assert(t, "round trip after the silent address was met", "", difftest.ErrText(link.NATS.Flush()))
+}

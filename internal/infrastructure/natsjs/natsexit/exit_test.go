@@ -11,6 +11,7 @@ import (
 	"go.uber.org/goleak"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
@@ -21,11 +22,8 @@ import (
 
 const (
 	stage                    = "provision"
-	inboxPrefixEnv           = "INBOX_VARIABLE"
 	eventAuthNotRequired     = "nats.auth_not_required"
 	eventAuthProbeUnresolved = "nats.auth_probe_unresolved"
-	eventWriteNotDenied      = "nats.write_not_denied"
-	eventProbeUnresolved     = "nats.write_probe_unresolved"
 	unresolvedSubject        = "$JS.API.STREAM.CREATE.x"
 	eventPayloadLimit        = "nats.payload_limit"
 	eventTopologyDrift       = "nats.topology_drift"
@@ -65,7 +63,7 @@ func renderedVerdict(t *testing.T, stage string, err error) verdict {
 	logs := &logtest.Buffer{}
 	rendering := &natsexit.Rendering{
 		Stage:          stage,
-		InboxPrefixEnv: inboxPrefixEnv,
+		InboxPrefixEnv: rolestacktest.InboxPrefixVariable,
 		Logger:         logtest.Logger(logs),
 	}
 
@@ -154,7 +152,7 @@ func TestAScopeReadWithoutASystemAccountNamesTheSystemAccount(t *testing.T) {
 		Found: true,
 		Code:  rolestack.ExitConfig,
 		Level: slog.LevelError,
-		Event: eventProbeUnresolved,
+		Event: rolestacktest.EventWriteProbeUnresolved,
 		Hint:  hintSystemAccountMissing,
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
@@ -189,7 +187,7 @@ func TestTheAuthProofDecidesBeforeTheWriteProbeWhenBothLackTheSystemAccount(t *t
 }
 
 func TestACallerChangingTheRulesItGotLeavesTheNextOutcomeAlone(t *testing.T) {
-	clear(natsexit.Rules(inboxPrefixEnv))
+	clear(natsexit.Rules(rolestacktest.InboxPrefixVariable))
 	refused := &natsjs.AuthError{
 		At:  "publish",
 		Err: natsjs.ErrNoSystemAccount,
@@ -229,7 +227,7 @@ func TestAGuardProbeThatCouldNotDecideOnlyWarns(t *testing.T) {
 				Found: true,
 				Code:  rolestack.ExitFailure,
 				Level: slog.LevelWarn,
-				Event: eventProbeUnresolved,
+				Event: rolestacktest.EventWriteProbeUnresolved,
 				Hint:  hintProbeUnresolved,
 			},
 		},
@@ -244,16 +242,17 @@ func TestAGuardProbeThatCouldNotDecideOnlyWarns(t *testing.T) {
 				Found: true,
 				Code:  rolestack.ExitConfig,
 				Level: slog.LevelError,
-				Event: eventWriteNotDenied,
+				Event: rolestacktest.EventWriteNotDenied,
 				Hint: "the NATS user of this link may call the listed subjects; its rights must deny them " +
 					"(JetStream API calls that change or destroy streams, consumers, messages or the token bucket, " +
-					"and server monitoring); take the rights from the generator output (hack/natsaccounts)",
+					"and server monitoring); take the rights from the generator output (hack/natsaccounts); " +
+					"new accounts hide the journal, the checkpoints and the tokens until the previous files are put back",
 			},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := verdictOf(natsexit.GuardOutcome(tt.args, inboxPrefixEnv))
+			got := verdictOf(natsexit.GuardOutcome(tt.args, rolestacktest.InboxPrefixVariable))
 
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("guard outcome (-want +got):\n%s", diff)
@@ -330,7 +329,7 @@ func TestADriftFailsTheStartOnlyWhenNoSignalStoppedIt(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := verdictOf(rolestack.RuleOutcome(natsexit.Rules(inboxPrefixEnv), tt.args))
+			got := verdictOf(rolestack.RuleOutcome(natsexit.Rules(rolestacktest.InboxPrefixVariable), tt.args))
 
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("outcome (-want +got):\n%s", diff)
@@ -353,7 +352,7 @@ func TestADriftLogsItsStageAndOnlyItsDiff(t *testing.T) {
 	logs := &logtest.Buffer{}
 	rendering := &natsexit.Rendering{
 		Stage:          stage,
-		InboxPrefixEnv: inboxPrefixEnv,
+		InboxPrefixEnv: rolestacktest.InboxPrefixVariable,
 		Logger:         logtest.Logger(logs),
 	}
 
@@ -390,13 +389,13 @@ func TestAnUnansweredProbeLogsTheSubjectsItCouldNotResolve(t *testing.T) {
 	logs := &logtest.Buffer{}
 	rendering := &natsexit.Rendering{
 		Stage:          stage,
-		InboxPrefixEnv: inboxPrefixEnv,
+		InboxPrefixEnv: rolestacktest.InboxPrefixVariable,
 		Logger:         logtest.Logger(logs),
 	}
 
 	code, refusal := natsexit.Render(t.Context(), fmt.Errorf("probe: %w", failure), rendering)
 
-	record := logs.Event(t, eventProbeUnresolved)
+	record := logs.Event(t, rolestacktest.EventWriteProbeUnresolved)
 	got := unresolvedRender{
 		Code:       code,
 		Refusal:    difftest.ErrText(refusal),
@@ -468,7 +467,7 @@ func TestAnInboxPrefixOutsideTheRightsExitsAsAConfigErrorNamingWhere(t *testing.
 			logs := &logtest.Buffer{}
 			rendering := &natsexit.Rendering{
 				Stage:          stage,
-				InboxPrefixEnv: inboxPrefixEnv,
+				InboxPrefixEnv: rolestacktest.InboxPrefixVariable,
 				Logger:         logtest.Logger(logs),
 			}
 
@@ -565,7 +564,7 @@ func TestEachAuthProofVerdictNamesItsReasonHintAndStep(t *testing.T) {
 			logs := &logtest.Buffer{}
 			rendering := &natsexit.Rendering{
 				Stage:          stage,
-				InboxPrefixEnv: inboxPrefixEnv,
+				InboxPrefixEnv: rolestacktest.InboxPrefixVariable,
 				Logger:         logtest.Logger(logs),
 			}
 			failure := &natsjs.AuthError{

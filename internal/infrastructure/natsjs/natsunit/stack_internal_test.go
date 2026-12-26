@@ -57,7 +57,7 @@ func connLayerOf(
 	tb.Helper()
 	layer, conns, err := ConnLayer(&ConnConfig{
 		NATS:           natsunittest.Settings(tb, options),
-		InboxPrefixEnv: inboxPrefixEnv,
+		InboxPrefixEnv: rolestacktest.InboxPrefixVariable,
 		Clock:          options.Clock,
 		Role:           role,
 		Writes:         JournalWrites(),

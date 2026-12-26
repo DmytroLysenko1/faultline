@@ -29,7 +29,6 @@ const (
 	testInstance   = "natsunit-test"
 	linksPerConn   = 3
 	stopRaceRounds = 200
-	connectWithin  = time.Second
 )
 
 func TestMain(m *testing.M) {
@@ -38,25 +37,14 @@ func TestMain(m *testing.M) {
 
 func dialTest(t *testing.T, url string) *natsjs.Conn {
 	t.Helper()
-	return natsunittest.Dial(t, &natsjs.ConnOptions{
-		URLs:           []string{url},
-		CredsFile:      natsjstest.WriteCreds(t),
-		Name:           testInstance,
-		ConnectTimeout: connectWithin,
-		Clock:          clock.System{},
-	})
+	return natsunittest.DialAs(t, url, natsjstest.WriteCreds(t), testInstance)
 }
 
 func refusedConns(t *testing.T) *Conns {
 	t.Helper()
 	logger := logtest.Logger(&logtest.Buffer{})
-	_, conns := connLayerOf(t, &natsjs.ConnOptions{
-		URLs:           []string{natsjstest.RefusedURL},
-		CredsFile:      natsjstest.WriteCreds(t),
-		Name:           testInstance,
-		ConnectTimeout: connectWithin,
-		Clock:          clock.System{},
-	}, rights.IngesterName, rolestack.NewLifecycle(logger), logger)
+	options := natsunittest.OptionsOf(natsjstest.RefusedURL, natsjstest.WriteCreds(t), testInstance)
+	_, conns := connLayerOf(t, options, rights.IngesterName, rolestack.NewLifecycle(logger), logger)
 	return conns
 }
 
@@ -333,7 +321,6 @@ func TestTheRetryJitterSpreadsBothWaysWithinAFifth(t *testing.T) {
 
 const (
 	guardSubject = "guard.write"
-	guardEvent   = "nats.write_not_denied"
 	guardUser    = "guarded"
 )
 
@@ -406,7 +393,7 @@ func TestTheLastWriteProbeSetsReadinessAndReportsAnOpenWrite(t *testing.T) {
 
 			got := guardWant{
 				Ready:  unit.ready(),
-				Events: len(logs.All(t, guardEvent)),
+				Events: len(logs.All(t, rolestacktest.EventWriteNotDenied)),
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("after the probe (-want +got):\n%s", diff)

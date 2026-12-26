@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 )
@@ -397,7 +398,7 @@ func TestAlertsReportTheCurrentStateOfEveryRule(t *testing.T) {
 			Event: massAlert,
 		},
 		{
-			Event: writeNotDeniedAlert,
+			Event: rolestacktest.EventWriteNotDenied,
 		},
 		{
 			Event: writeStaleAlert,

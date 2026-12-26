@@ -63,10 +63,7 @@ func create(ctx context.Context, js jetstream.JetStream, replicas int) error {
 		_, err := js.CreateStream(attempt, desiredConfig(replicas))
 		return err
 	})
-	if natsjs.HasCode(err, jetstream.JSErrCodeStreamNameInUse) {
-		return nil
-	}
-	if err != nil {
+	if _, err := natsjs.FoundAfterCreate(ctx, js, StreamName, err); err != nil {
 		return fmt.Errorf("create stream %s: %w", StreamName, err)
 	}
 	return nil

@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats-server/v2/conf"
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
@@ -48,6 +51,10 @@ const (
 	natsMaxPayloadKey  = "max_payload"
 	natsStoreDirKey    = "store_dir"
 	manifestEnvMissing = "the manifest does not set it"
+	devNATSScript      = "devnats.sh"
+	devNATSConfOpens   = "<<CONF\n"
+	devNATSConfCloses  = "\nCONF\n"
+	devNATSPortHolder  = "${port}"
 )
 
 var errUnpricedPreStop = errors.New("preStop is neither a sleep action nor an exec of sleep")
@@ -181,6 +188,15 @@ func skeletonConfigMaps(t *testing.T) manifesttest.ConfigMaps {
 	return configMaps
 }
 
+func skeletonShared(t *testing.T) map[string]string {
+	t.Helper()
+	shared := map[string]string{}
+	for _, configMap := range skeletonConfigMaps(t) {
+		maps.Copy(shared, configMap)
+	}
+	return shared
+}
+
 func (p *manifestPod) env() manifesttest.Env {
 	return p.Containers[0].Resolve(p.configMaps)
 }
@@ -262,6 +278,15 @@ func execSleepBudget(command []string) (time.Duration, error) {
 		return 0, errors.Join(errUnpricedPreStop, err)
 	}
 	return time.Duration(seconds) * time.Second, nil
+}
+
+func natsSettings(t *testing.T, name, text string) map[string]any {
+	t.Helper()
+	settings, err := conf.Parse(strings.ReplaceAll(text, natsIncludeLine, ""))
+	if err != nil {
+		t.Fatalf("parse %s: %v", name, err)
+	}
+	return settings
 }
 
 func natsSetting[T any](t *testing.T, settings map[string]any, path ...string) T {
@@ -354,10 +379,7 @@ func TestTheSkeletonNATSHoldsWhatTheAllRoleWrites(t *testing.T) {
 	setup := manifestAll(t, &pod, manifesttest.Env{
 		envCheckpointDir: t.TempDir(),
 	})
-	settings, err := conf.Parse(strings.ReplaceAll(string(skeletonFile(t, natsConfigFile)), natsIncludeLine, ""))
-	if err != nil {
-		t.Fatalf("parse %s: %v", natsConfigFile, err)
-	}
+	settings := skeletonNATSSettings(t)
 	fileStore := natsSetting[int64](t, settings, natsJetStreamKey, natsFileStoreKey)
 	storeDir := natsSetting[string](t, settings, natsJetStreamKey, natsStoreDirKey)
 	streams := setup.Partition.Streams
@@ -397,6 +419,62 @@ func TestTheSkeletonNATSHoldsWhatTheAllRoleWrites(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEveryDevVolumeTakesASecondProvision(t *testing.T) {
+	tests := []struct {
+		name   string
+		args   func(t *testing.T) map[string]any
+		shared func(t *testing.T) map[string]string
+	}{
+		{
+			name: "devnats with the default sizes",
+			args: devNATSSettings,
+			shared: func(*testing.T) map[string]string {
+				return nil
+			},
+		},
+		{
+			name:   "the skeleton with its own sizes",
+			args:   skeletonNATSSettings,
+			shared: skeletonShared,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fileStore := natsSetting[int64](t, tt.args(t), natsJetStreamKey, natsFileStoreKey)
+			cluster := startNATS(t, singleNATSNode, func(options *server.Options) {
+				options.JetStreamMaxStore = fileStore
+			})
+			values := processorEnvironment(t, lo.Assign(tt.shared(t), map[string]string{
+				envNATSURL:       cluster.URLs()[0],
+				envCheckpointDir: t.TempDir(),
+			}))
+
+			provisioned(t, values)
+			provisioned(t, values)
+		})
+	}
+}
+
+func skeletonNATSSettings(t *testing.T) map[string]any {
+	t.Helper()
+	return natsSettings(t, natsConfigFile, string(skeletonFile(t, natsConfigFile)))
+}
+
+func devNATSSettings(t *testing.T) map[string]any {
+	t.Helper()
+	path := filepath.Join(otlptest.ModuleRoot(t), "hack", devNATSScript)
+	script, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	_, opened, found := strings.Cut(string(script), devNATSConfOpens)
+	text, _, closed := strings.Cut(opened, devNATSConfCloses)
+	if !found || !closed {
+		t.Fatalf("no nats-server conf in %s", path)
+	}
+	return natsSettings(t, devNATSScript, strings.ReplaceAll(text, devNATSPortHolder, strconv.Itoa(server.DEFAULT_PORT)))
 }
 
 func TestTheSkeletonNATSServiceIsHeadless(t *testing.T) {

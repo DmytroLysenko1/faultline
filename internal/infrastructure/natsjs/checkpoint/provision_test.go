@@ -19,7 +19,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
-	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
 )
 
@@ -149,6 +148,39 @@ func TestProvisionKeepsCheckpointUsedAboveWant(t *testing.T) {
 	}
 	if got := l.shape(t, objectStream).MaxBytes; got != oversizeFactor*bucketBytes {
 		t.Errorf("max bytes = %d, want %d kept above the %d used", got, oversizeFactor*bucketBytes, used)
+	}
+}
+
+func TestProvisionFitsABucketAnotherProvisionCreatedInBetween(t *testing.T) {
+	l := startLive(t, singleNode)
+	l.provision(t)
+	proxy := natsjstest.StartProxy(t, l.cluster.URLs()[0])
+	proxy.Intercept(natsjstest.StreamMissing(objectStream, 1))
+	l.conn = natsunittest.DialAs(t, proxy.URL(), natsjstest.WriteCreds(t), provisionerUser)
+	l.options.MaxBytes = oversizeFactor * bucketBytes
+
+	l.provision(t)
+
+	if got := l.shape(t, objectStream).MaxBytes; got != oversizeFactor*bucketBytes {
+		t.Errorf("max bytes = %d, want a missed bucket raised to %d", got, oversizeFactor*bucketBytes)
+	}
+}
+
+func TestProvisionThatCannotReadABucketCreatesNothing(t *testing.T) {
+	for _, stream := range []string{pointerStream, objectStream} {
+		t.Run(stream, func(t *testing.T) {
+			l := startLive(t, singleNode)
+			proxy := natsjstest.StartProxy(t, l.cluster.URLs()[0])
+			proxy.Intercept(natsjstest.StreamUnreadable(stream))
+			l.conn = natsunittest.DialAs(t, proxy.URL(), natsjstest.WriteCreds(t), provisionerUser)
+
+			_, err := checkpoint.Provision(t.Context(), l.conn, l.options)
+
+			_, created := natsjstest.StreamInfo(t, l.cluster.URLs()[0], stream)
+			if created || !natsjs.HasCode(err, natsjstest.CodeStreamUnreadable) {
+				t.Errorf("Provision = %v, bucket created %t, want the failed read and no bucket", err, created)
+			}
+		})
 	}
 }
 
@@ -498,11 +530,5 @@ func noUpdateRights(clientName string) (natsjstest.Rights, bool) {
 
 func dialAs(t *testing.T, cluster *natsjstest.Cluster, user string) *natsjs.Conn {
 	t.Helper()
-	return natsunittest.Dial(t, &natsjs.ConnOptions{
-		URLs:           cluster.URLs(),
-		CredsFile:      natsjstest.WriteCreds(t),
-		Name:           user,
-		ConnectTimeout: connectTimeout,
-		Clock:          clock.System{},
-	})
+	return natsunittest.DialAs(t, cluster.URLs()[0], natsjstest.WriteCreds(t), user)
 }

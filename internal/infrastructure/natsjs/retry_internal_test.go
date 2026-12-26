@@ -3,6 +3,7 @@ package natsjs
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 	"time"
 
@@ -54,6 +55,11 @@ func TestEnsureRetriesOnlyWhatPassesOnItsOwn(t *testing.T) {
 	}{
 		{name: "nothing failed", args: nil, want: false},
 		{name: "reconnecting", args: nats.ErrReconnectBufExceeded, want: true},
+		{
+			name: "a cut write",
+			args: cutWrite(os.ErrDeadlineExceeded),
+			want: true,
+		},
 		{name: "no responders", args: nats.ErrNoResponders, want: true},
 		{name: "no metadata leader", args: apiError(codeClusterUnavailable, "JetStream system temporarily unavailable"),
 			want: true},

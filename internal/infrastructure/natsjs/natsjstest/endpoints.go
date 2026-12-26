@@ -1,7 +1,6 @@
 package natsjstest
 
 import (
-	"context"
 	"errors"
 	"net"
 	"sync"
@@ -18,10 +17,7 @@ const (
 	RefusedURL      = natsScheme + porttest.Refused
 	RefusedOtherURL = natsScheme + porttest.RefusedOther
 	resetLinger     = 0
-	unresolvedURL   = natsScheme + "faultline-missing.invalid:4222"
 )
-
-var errNoNameServer = errors.New("this test has no name server")
 
 type answer func(conn net.Conn) bool
 
@@ -42,23 +38,6 @@ func SilentEndpoint(tb testing.TB) *Endpoint {
 func ClosingEndpoint(tb testing.TB) *Endpoint {
 	tb.Helper()
 	return answer(closeAtOnce).serve(tb)
-}
-
-func UnresolvedURL(tb testing.TB) string {
-	tb.Helper()
-	machine := net.DefaultResolver
-	net.DefaultResolver = &net.Resolver{
-		PreferGo: true,
-		Dial:     dialNoNameServer,
-	}
-	tb.Cleanup(func() {
-		net.DefaultResolver = machine
-	})
-	return unresolvedURL
-}
-
-func dialNoNameServer(context.Context, string, string) (net.Conn, error) {
-	return nil, errNoNameServer
 }
 
 func ResettingEndpoint(tb testing.TB) *Endpoint {
