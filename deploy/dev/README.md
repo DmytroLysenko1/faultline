@@ -259,7 +259,7 @@ curl -so trace.out 'http://127.0.0.1:6060/debug/pprof/trace?seconds=5' && go too
 
 - The port opens first and closes last, so a start that waits for NATS or the lease can be looked at too.
 - One request runs at a time. Any other gets `503` with `another profile is running`, and the first goes on.
-- A profile runs for the `seconds` you ask for, until the client leaves or the program stops. A stop ends it at once and the client gets what was recorded so far.
+- A profile runs for the `seconds` you ask for, until the client leaves or the program stops. A stop ends it at once: the client gets the CPU profile or the trace recorded so far, and `500` for any other profile asked for with `seconds`.
 - The command line and the symbol table are not served, and the block and mutex profiles are empty: the program does not record them.
 - A profile is not part of the memory budget: it lives in the 15 % of `GOMEMLIMIT` that the budget leaves free.
 
