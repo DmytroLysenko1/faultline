@@ -288,6 +288,15 @@ func judgedBy(t *testing.T, run *partitionRun, now time.Time) map[string]string 
 	return rolestacktest.AlertStates(t, evaluator, selfalert.CheckpointStale, selfalert.FeedLagHigh)
 }
 
+func (r *partitionRun) followedLater(t *testing.T, url string, waited time.Duration) {
+	t.Helper()
+	reading := r.readTail(t, url)
+	reading.ServerTime = reading.ServerTime.Add(waited)
+	if err := r.unit.follow(reading); err != nil {
+		t.Fatalf("follow: %v", err)
+	}
+}
+
 func TestAnIdleHealthyRestartIsOKAtOnce(t *testing.T) {
 	t.Run("everything secured by the past life", func(t *testing.T) {
 		cluster := rightstest.StartNATS(t, singleNode)
@@ -298,6 +307,7 @@ func TestAnIdleHealthyRestartIsOKAtOnce(t *testing.T) {
 
 		second := startPartition(t, config, cluster.URLs())
 		second.followed(t)
+		second.followedLater(t, cluster.URLs()[0], time.Hour)
 
 		difftest.Assert(t, "states of the first report", map[string]string{
 			selfalert.CheckpointStale: "ok",
@@ -322,11 +332,7 @@ func TestAnIdleHealthyRestartIsOKAtOnce(t *testing.T) {
 			"just written": 0,
 			"after 70 s":   70 * time.Second,
 		} {
-			reading := run.readTail(t, cluster.URLs()[0])
-			reading.ServerTime = reading.ServerTime.Add(waited)
-			if err := run.unit.follow(reading); err != nil {
-				t.Fatalf("follow: %v", err)
-			}
+			run.followedLater(t, cluster.URLs()[0], waited)
 			states[name] = judgedBy(t, run, time.Now())
 		}
 
