@@ -3,7 +3,9 @@ package profiling
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"runtime"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
@@ -28,10 +31,12 @@ const (
 	dayLongProfile = "/debug/pprof/profile?seconds=86400"
 	heapProfile    = "/debug/pprof/heap"
 	stacksSize     = 1 << 20
-	patientGrace   = 20 * time.Second
+	patience       = 5 * time.Second
 
 	fieldOther fielderr.Name = "other.Address"
 )
+
+var errServe = errors.New("serve failed on stop")
 
 func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m)
@@ -44,8 +49,17 @@ type answer struct {
 }
 
 type client struct {
-	base string
-	http *http.Client
+	address string
+	http    *http.Client
+}
+
+func serve(t *testing.T, logs *logtest.Buffer, layer rolestack.Layer) (*rolestacktest.Running, *client) {
+	t.Helper()
+	running := rolestacktest.Run(t, logs, layer)
+	if running.Ended {
+		t.Fatalf("the stack ended with code %d instead of serving:\n%s", running.Code, logs)
+	}
+	return running, newClient(t, logs)
 }
 
 func newClient(t *testing.T, logs *logtest.Buffer) *client {
@@ -53,7 +67,7 @@ func newClient(t *testing.T, logs *logtest.Buffer) *client {
 	transport := &http.Transport{}
 	t.Cleanup(transport.CloseIdleConnections)
 	return &client{
-		base: "http://" + rolestacktest.ListeningAddress(t, logs.Records(t), Component),
+		address: rolestacktest.ListeningAddress(t, logs.Records(t), Component),
 		http: &http.Client{
 			Transport: transport,
 		},
@@ -61,7 +75,7 @@ func newClient(t *testing.T, logs *logtest.Buffer) *client {
 }
 
 func (c *client) get(ctx context.Context, path string) answer {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, http.NoBody)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+c.address+path, http.NoBody)
 	if err != nil {
 		return answer{
 			Err: err,
@@ -88,7 +102,12 @@ func (c *client) startDayLongProfile(ctx context.Context, t *testing.T) <-chan a
 	go func() {
 		profiled <- c.get(ctx, dayLongProfile)
 	}()
-	waittest.Eventually(t, "the profile runs", profileRuns)
+	waittest.EventuallyWithin(t, "the profile runs or is answered", patience, func() bool {
+		return profileRuns() || len(profiled) > 0
+	})
+	if len(profiled) > 0 {
+		t.Fatalf("the day-long profile was answered at once: %+v", <-profiled)
+	}
 	return profiled
 }
 
@@ -99,7 +118,7 @@ func profileRuns() bool {
 
 func (c *client) awaitHeapStatus(t *testing.T, what string, status int) {
 	t.Helper()
-	waittest.Eventually(t, what, func() bool {
+	waittest.EventuallyWithin(t, what, patience, func() bool {
 		return c.get(t.Context(), heapProfile).Status == status
 	})
 }
@@ -122,15 +141,90 @@ func enabledLayer(t *testing.T, address netaddr.ListenAddress, logs *logtest.Buf
 func patientLayer(t *testing.T, logs *logtest.Buffer) rolestack.Layer {
 	t.Helper()
 	layer := enabledLayer(t, porttest.LoopbackAddress(), logs)
-	layer.Unit.(*unit).grace = patientGrace
-	layer.StopBudget = httpstop.StopBudget(patientGrace)
+	layer.Unit.(*unit).grace = patience
+	layer.StopBudget = httpstop.StopBudget(patience)
 	return layer
+}
+
+func TestTheServerBoundsASlowClient(t *testing.T) {
+	server := newServer(t.Context(), http.NotFoundHandler())
+
+	difftest.Assert(t, "read header, write and idle timeouts", []time.Duration{
+		5 * time.Second,
+		10 * time.Second,
+		30 * time.Second,
+	}, []time.Duration{
+		server.ReadHeaderTimeout,
+		server.WriteTimeout,
+		server.IdleTimeout,
+	})
+}
+
+func TestTheLayerBudgetCoversTheGraceAndTheCloseWait(t *testing.T) {
+	layer := enabledLayer(t, porttest.LoopbackAddress(), &logtest.Buffer{})
+
+	difftest.Assert(t, "stop budget", 200*time.Millisecond+httpstop.CloseWait, layer.StopBudget)
+}
+
+func TestTheLayerReturnsItsServersStopError(t *testing.T) {
+	served := enabledLayer(t, porttest.LoopbackAddress(), &logtest.Buffer{}).Unit
+	if err := served.Start(t.Context(), rolestacktest.Returns(true, errServe)); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	err := served.Stop(t.Context())
+
+	if !errors.Is(err, errServe) {
+		t.Errorf("Stop = %v, want %v", err, errServe)
+	}
+}
+
+func TestAServerThatDiesEndsTheRoleWithItsError(t *testing.T) {
+	logs := &logtest.Buffer{}
+	layer := enabledLayer(t, porttest.LoopbackAddress(), logs)
+	running, _ := serve(t, logs, layer)
+
+	if err := layer.Unit.(*unit).listener.Close(); err != nil {
+		t.Fatalf("close the listener: %v", err)
+	}
+
+	stopped := logtest.LineWith(t, logs, rolestack.EventState, "state", string(rolestack.StateStopped))
+	waittest.EventuallyWithin(t, "the role ends without a signal", patience, stopped)
+	rolestacktest.AssertCode(t, running.Stop(), rolestack.ExitFailure, logs)
+	exit := logs.Event(t, rolestack.EventComponentExit)
+	difftest.Assert(t, "component", any("pprof"), exit["component"])
+	if !strings.Contains(exit["error"].(string), net.ErrClosed.Error()) {
+		t.Errorf("component exit %v, want it to contain %q", exit["error"], net.ErrClosed)
+	}
+}
+
+func TestAStopCutsAConnectionThatOutlivesTheGraceAndSaysSo(t *testing.T) {
+	logs := &logtest.Buffer{}
+	layer := enabledLayer(t, porttest.LoopbackAddress(), logs)
+	layer.StopBudget = patience
+	running, profiles := serve(t, logs, layer)
+	silent := otlptest.DialRaw(t, profiles.address)
+	difftest.Assert(t, "status after the silent connection was accepted", http.StatusOK,
+		profiles.get(t.Context(), heapProfile).Status)
+
+	code := running.Stop()
+
+	rolestacktest.AssertCode(t, code, rolestack.ExitOK, logs)
+	difftest.Assert(t, "forced_stop lines", []map[string]any{
+		{
+			"level": logtest.LevelWarn,
+			"layer": "pprof",
+		},
+	}, logtest.Picked(logs.All(t, rolestack.EventForcedStop), "level", "layer"))
+	if !otlptest.ClosedByThePeer(t, silent) {
+		t.Error("the silent connection is still open after the stop")
+	}
 }
 
 func TestAStopEndsARunningProfileAndItsClientGetsWhatWasRecorded(t *testing.T) {
 	logs := &logtest.Buffer{}
-	running := rolestacktest.Run(t, logs, patientLayer(t, logs))
-	profiled := newClient(t, logs).startDayLongProfile(t.Context(), t)
+	running, profiles := serve(t, logs, patientLayer(t, logs))
+	profiled := profiles.startDayLongProfile(t.Context(), t)
 
 	code := running.Stop()
 
@@ -144,8 +238,7 @@ func TestAStopEndsARunningProfileAndItsClientGetsWhatWasRecorded(t *testing.T) {
 
 func TestASecondProfileIsRefusedAndTheFirstGoesOn(t *testing.T) {
 	logs := &logtest.Buffer{}
-	running := rolestacktest.Run(t, logs, patientLayer(t, logs))
-	profiles := newClient(t, logs)
+	running, profiles := serve(t, logs, patientLayer(t, logs))
 	first := profiles.startDayLongProfile(t.Context(), t)
 
 	second := profiles.get(t.Context(), "/debug/pprof/profile?seconds=1")
@@ -161,8 +254,7 @@ func TestASecondProfileIsRefusedAndTheFirstGoesOn(t *testing.T) {
 
 func TestAProfileEndsWhenItsClientLeaves(t *testing.T) {
 	logs := &logtest.Buffer{}
-	running := rolestacktest.Run(t, logs, patientLayer(t, logs))
-	profiles := newClient(t, logs)
+	running, profiles := serve(t, logs, patientLayer(t, logs))
 	ctx, leave := context.WithCancel(t.Context())
 	defer leave()
 	profiled := profiles.startDayLongProfile(ctx, t)

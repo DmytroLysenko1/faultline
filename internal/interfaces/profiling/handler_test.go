@@ -1,9 +1,12 @@
 package profiling
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
@@ -31,6 +34,12 @@ func TestOnlyTheProfilesAreServed(t *testing.T) {
 			name:   "the goroutines",
 			method: http.MethodGet,
 			path:   "/debug/pprof/goroutine?debug=2",
+			want:   http.StatusOK,
+		},
+		{
+			name:   "a trace",
+			method: http.MethodGet,
+			path:   "/debug/pprof/trace?seconds=0.001",
 			want:   http.StatusOK,
 		},
 		{
@@ -66,12 +75,44 @@ func TestOnlyTheProfilesAreServed(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			recorder := httptest.NewRecorder()
-			request := httptest.NewRequestWithContext(t.Context(), tt.method, tt.path, http.NoBody)
-
-			newHandler().ServeHTTP(recorder, request)
-
-			difftest.Assert(t, tt.path, tt.want, recorder.Code)
+			difftest.Assert(t, tt.path, tt.want, statusOf(t, newHandler(), tt.method, tt.path))
 		})
 	}
+}
+
+func statusOf(t *testing.T, handler http.Handler, method, path string) int {
+	t.Helper()
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), method, path, http.NoBody))
+	return recorder.Code
+}
+
+func TestAProfileIsServedAfterAnotherEnded(t *testing.T) {
+	handler := newHandler()
+
+	first := statusOf(t, handler, http.MethodGet, heapProfile)
+	second := statusOf(t, handler, http.MethodGet, heapProfile)
+
+	difftest.Assert(t, "one after the other", []int{http.StatusOK, http.StatusOK}, []int{first, second})
+}
+
+func TestACloseGivesUpOnAProfileThatOutlivesItsContext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ended := make(chan struct{})
+		handler := newHandler()
+		handler.next = http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			<-ended
+		})
+		go statusOf(t, handler, http.MethodGet, heapProfile)
+		synctest.Wait()
+		ctx, cancel := context.WithTimeout(t.Context(), stopGrace)
+		defer cancel()
+
+		err := handler.close(ctx)
+
+		close(ended)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("close = %v, want %v", err, context.DeadlineExceeded)
+		}
+	})
 }
