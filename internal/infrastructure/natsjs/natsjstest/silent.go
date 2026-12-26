@@ -23,8 +23,6 @@ const (
 	silentInfo = `INFO {"server_id":"silent","version":"2.12.0","proto":1,"headers":true,"max_payload":1048576}` + "\r\n"
 	silentPong = "PONG\r\n"
 	silentPing = "PING"
-	silentPub  = "PUB "
-	lineEnd    = '\n'
 )
 
 const (
@@ -45,8 +43,8 @@ type SilentServer struct {
 	dialed atomic.Bool
 	served sync.WaitGroup
 
-	mu    sync.Mutex
-	heard []string
+	mu       sync.Mutex
+	subjects []string
 }
 
 func ConnectSilent(tb testing.TB, options ...nats.Option) *SilentServer {
@@ -105,21 +103,18 @@ func (s *SilentServer) Requests(subjectPrefix string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	requests := 0
-	for _, line := range s.heard {
-		if strings.HasPrefix(line, silentPub+subjectPrefix) {
+	for _, subject := range s.subjects {
+		if strings.HasPrefix(subject, subjectPrefix) {
 			requests++
 		}
 	}
 	return requests
 }
 
-func (s *SilentServer) hear(line string) {
-	if !strings.HasPrefix(line, silentPub) {
-		return
-	}
+func (s *SilentServer) hear(subject string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.heard = append(s.heard, line)
+	s.subjects = append(s.subjects, subject)
 }
 
 type silentDialer struct {
@@ -149,11 +144,14 @@ func (s *SilentServer) answerOnlyPings(conn net.Conn) {
 }
 
 func (s *SilentServer) answerNext(conn net.Conn, sent *bufio.Reader) error {
-	line, err := sent.ReadString(lineEnd)
+	line, _, frame, err := readFrame(sent)
 	if err != nil {
 		return err
 	}
-	s.hear(line)
+	if frame != nil {
+		s.hear(frame.Subject)
+		return nil
+	}
 	_, err = answerPing(conn, line)
 	return err
 }
@@ -164,7 +162,7 @@ func Greet(server net.Conn) *bufio.Reader {
 	greeted := false
 	for gone == nil && !greeted {
 		var line string
-		line, gone = lines.ReadString(lineEnd)
+		line, _, _, gone = readFrame(lines)
 		if gone == nil {
 			greeted, gone = answerPing(server, line)
 		}
