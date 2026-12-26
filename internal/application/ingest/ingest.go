@@ -23,7 +23,6 @@ var (
 	ErrNotAttempted  = errors.New("span journal did not attempt the write")
 	ErrNoRecords     = errors.New("accept command counts spans but carries no records")
 	ErrBatchPanicked = errors.New("normalising the batch panicked")
-	ErrNoNormalizer  = errors.New("accepting batches needs an operation normalizer")
 )
 
 const MaxReasons = 16
@@ -97,14 +96,11 @@ type AcceptBatch struct {
 	empty      atomic.Int64
 }
 
-func NewAcceptBatch(journal SpanJournal, normalizer *operation.Normalizer) (*AcceptBatch, error) {
-	if normalizer == nil {
-		return nil, ErrNoNormalizer
-	}
+func NewAcceptBatch(journal SpanJournal, rules *operation.Rules) *AcceptBatch {
 	return &AcceptBatch{
 		journal:    journal,
-		normalizer: normalizer,
-	}, nil
+		normalizer: operation.NewNormalizer(rules),
+	}
 }
 
 func (a *AcceptBatch) Execute(ctx context.Context, command AcceptCommand) (AcceptResult, error) {

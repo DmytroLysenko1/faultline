@@ -99,7 +99,7 @@ topology.Builder.Snapshot() = graph.View + traffic.View (по хэндлу) + с
 | `internal/domain/topology/red` | `Cell`, `Counts`, `WindowStats` (VO), `PaneKind`, `Summarize` | `pkg/sketch`, `pkg/stream` |
 | `internal/domain/topology/traffic` | `Traffic`, `Limits`, `View`, `SubjectRED`, `SeriesKey`, `Final`, `FinalSink`, `Stats` | `pkg/*`, `red`, `cardinality`, `handle`, `call`, `telemetry/*` |
 | `internal/domain/topology` | `Builder` (+ `Fire`, `WithFinalSink`, ревизия снимка), `Snapshot`, `NodeView`, `EdgeView`, `Limits` | + `traffic`, `red` |
-| `internal/application/ingest` | `AcceptBatch` получает `*operation.Normalizer`; порт `clock` **удалён** (время ставит журнал) | `telemetry` |
+| `internal/application/ingest` | `AcceptBatch` получает `*operation.Rules` и сам строит `Normalizer`; порт `clock` **удалён** (время ставит журнал) | `telemetry` |
 | `internal/application/processing` | `Pipeline` (+ каденс), порты `spanFeed`, `graphPublisher`, `clock`; `Cadence` | `topology` |
 | `internal/infrastructure/journaltest` (в шаге 2 — `memjournal`) | `Append` ставит `ReceivedAt`; `Receive(ctx, limit, maxWait)` с пульсом | как в шаге 1 |
 | `internal/interfaces/connectapi/*` | маппинг RED; `graphservice.Admission` — обёртка и хэндлер `GetGraph` в одном пакете, держатель резерва неэкспортируем | как в шаге 1 + `topology/red`; `pkg/*` запрещён |
@@ -107,7 +107,7 @@ topology.Builder.Snapshot() = graph.View + traffic.View (по хэндлу) + с
 
 Направление (по импортам): `handle`, `eventtime`, `telemetry/operation` — листья; `span` → `eventtime`, `operation`; `batch` → `span`; `cardinality` → `operation`, `handle`; `call` → `operation`, `eventtime`; `graph` → `handle`, `call`; `red` → `pkg/*`; `traffic` → `red`, `cardinality`, `call`, `batch`, `handle`; `topology` → `traffic`, `red`, `graph`, `matcher`. `red`, `call`, `cardinality` не импортируют `graph` и `traffic`; `pkg/` не импортирует `internal/`. `application` не импортирует `traffic`, `cardinality`, `red`, `handle`, `pkg/*`; forbidigo запрещает вне `topology` обращаться к полю `Builder.Traffic`, как к `Builder.Matcher` и `Builder.Graph` в шаге 1.
 
-**Почему нормализация — при приёме, а не в `Builder`** (ред. 3, ревью osmani). Спан хранит готовую операцию (протокол + имя ≤ 256 B: 24 B заголовка), а не сырые факты (5 строк по ≤ 4 KiB: 80 B заголовков + байты). Иначе каждый спан в журнале и в декодируемых запросах вырос бы ещё на ≈ 56 B, и строка бюджета «OTLP-запросы в полёте» — на ≈ 100 MiB. Нормализатор без состояния (правила только читаются), поэтому 10 хэндлеров приёма работают с ним параллельно без блокировок, а CPU нормализации уходит с единственной горячей горутины Pipeline. Вызывает его `AcceptBatch` (не `span.New`): конструктор VO остаётся чистым и не зависит от конфигурации, а нормализатор — обязательный параметр `NewAcceptBatch` (nil — паника wiring). В пределах одного запроса `AcceptBatch` интернирует имена в локальной карте вызова, поэтому 1 000 спанов одной операции делят одну строку. **`Footprint` учитывает различные имена операций** наравне со строками идентичности: иначе журнал недооценивал бы кучу спана до ≈ 50 % (ревью pocock). Нормализация — канонизация факта (как вывод `Failed` из кодов ответа в шаге 1), поэтому она в `telemetry`; лимиты кардинальности — политика окон и остаются в `topology`. FR-ING-006 («усекать значения атрибутов до 4 KiB») для фактов операции выполняется построением: сырые значения не хранятся, хранится имя ≤ 256 B.
+**Почему нормализация — при приёме, а не в `Builder`** (ред. 3, ревью osmani). Спан хранит готовую операцию (протокол + имя ≤ 256 B: 24 B заголовка), а не сырые факты (5 строк по ≤ 4 KiB: 80 B заголовков + байты). Иначе каждый спан в журнале и в декодируемых запросах вырос бы ещё на ≈ 56 B, и строка бюджета «OTLP-запросы в полёте» — на ≈ 100 MiB. Нормализатор без состояния (правила только читаются), поэтому 10 хэндлеров приёма работают с ним параллельно без блокировок, а CPU нормализации уходит с единственной горячей горутины Pipeline. Вызывает его `AcceptBatch` (не `span.New`): конструктор VO остаётся чистым и не зависит от конфигурации, а нормализатор `NewAcceptBatch` строит сам из правил (nil — без правил). В пределах одного запроса `AcceptBatch` интернирует имена в локальной карте вызова, поэтому 1 000 спанов одной операции делят одну строку. **`Footprint` учитывает различные имена операций** наравне со строками идентичности: иначе журнал недооценивал бы кучу спана до ≈ 50 % (ревью pocock). Нормализация — канонизация факта (как вывод `Failed` из кодов ответа в шаге 1), поэтому она в `telemetry`; лимиты кардинальности — политика окон и остаются в `topology`. FR-ING-006 («усекать значения атрибутов до 4 KiB») для фактов операции выполняется построением: сырые значения не хранятся, хранится имя ≤ 256 B.
 
 ---
 
@@ -1100,8 +1100,8 @@ func (b *Batch) Candidate() (time.Time, bool) // min(ReceivedAt, max t со вр
 
 ```go
 // ingest
-func NewAcceptBatch(journal spanJournal, normalizer *operation.Normalizer) (*AcceptBatch, error) // nil normalizer — ErrNoNormalizer
-type spanJournal interface {
+func NewAcceptBatch(journal SpanJournal, rules *operation.Rules) *AcceptBatch // нормализатор строит сам; nil rules — без правил
+type SpanJournal interface {
 	Append(ctx context.Context, spans []span.Span) error // забирает срез во владение
 }
 type Record struct {

@@ -21,6 +21,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest"
 	"github.com/DmytroLysenko1/faultline/internal/application/query"
 	faultlinev1 "github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1"
@@ -124,7 +125,7 @@ func (s *system) startOTLP(t *testing.T) ptraceotlp.GRPCClient {
 		At: time.Unix(0, 0),
 	}
 	settings := otlp.DefaultOptions(slog.New(slog.DiscardHandler), clock)
-	accept := otlptest.AcceptBatch(t, s.journal, nil)
+	accept := ingest.NewAcceptBatch(s.journal, nil)
 	listener := otlptest.ListenInMemory(bufferBytes)
 	received, err := otlp.NewIngest(t.Context(), accept, otlp.Guards{
 		Tap:       otlp.NewTap(otlptest.Admitting(), settings),

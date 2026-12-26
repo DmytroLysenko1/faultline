@@ -59,7 +59,7 @@ func BenchmarkMapping512(b *testing.B) {
 
 func BenchmarkAcceptBatch512(b *testing.B) {
 	traces := demoTraces()
-	accept := newAcceptBatch(b)
+	accept := newAcceptBatch()
 	b.ReportAllocs()
 	for b.Loop() {
 		if _, err := accept.Execute(b.Context(), spanmap.AcceptCommand(traces)); err != nil {

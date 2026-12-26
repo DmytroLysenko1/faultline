@@ -309,7 +309,8 @@ func (u *receiver) serve(
 ) error {
 	options := u.options()
 	guards := u.guards(open, authenticator, books, options)
-	accept, received, err := u.ingest(ctx, guards, options)
+	accept := ingest.NewAcceptBatch(u.config.Journal(), u.config.Rules)
+	received, err := otlp.NewIngest(ctx, accept, guards, options)
 	if err != nil {
 		return &rolestack.StageError{
 			Stage: stageIngest,
@@ -326,16 +327,6 @@ func (u *receiver) serve(
 	})
 	u.spawn(open, received)
 	return nil
-}
-
-func (u *receiver) ingest(
-	ctx context.Context,
-	guards otlp.Guards,
-	options otlp.Options,
-) (*ingest.AcceptBatch, *otlp.Ingest, error) {
-	accept, acceptErr := ingest.NewAcceptBatch(u.config.Journal(), operation.NewNormalizer(u.config.Rules))
-	received, receivedErr := otlp.NewIngest(ctx, accept, guards, options)
-	return accept, received, errors.Join(acceptErr, receivedErr)
 }
 
 func (u *receiver) spawn(open ports, received *otlp.Ingest) {

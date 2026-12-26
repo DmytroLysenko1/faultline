@@ -83,7 +83,7 @@ func newAcceptor(tb testing.TB, journal *countingJournal) *ingest.AcceptBatch {
 	if err != nil {
 		tb.Fatalf("NewRules: %v", err)
 	}
-	return otlptest.AcceptBatch(tb, journal, rules)
+	return ingest.NewAcceptBatch(journal, rules)
 }
 
 func benchIngest(b *testing.B, acceptor *ingest.AcceptBatch, listening otlp.Guards) *otlp.Ingest {

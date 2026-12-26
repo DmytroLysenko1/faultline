@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/journaltest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
@@ -58,7 +59,7 @@ func startPipeline(t *testing.T, limits journaltest.Limits) pipeline {
 		t.Fatalf("journaltest.NewMemory: %v", err)
 	}
 	settings := otlp.DefaultOptions(slog.New(slog.DiscardHandler), clock)
-	accept := otlptest.AcceptBatch(t, journal, nil)
+	accept := ingest.NewAcceptBatch(journal, nil)
 	listener := otlptest.ListenInMemory(bufferBytes)
 	received, err := otlp.NewIngest(t.Context(), accept, otlp.Guards{
 		Tap:       otlp.NewTap(otlptest.Admitting(), settings),
