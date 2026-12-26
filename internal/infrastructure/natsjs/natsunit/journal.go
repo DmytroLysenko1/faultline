@@ -34,6 +34,7 @@ type Journals struct {
 	logger   *slog.Logger
 	publish  atomic.Pointer[natsjs.Link]
 	journal  *journal.Journal
+	reported journal.Histogram
 }
 
 func JournalLayer(conns *Conns, config *JournalConfig, phases rolestack.PhaseLog) (rolestack.Layer, *Journals, error) {
@@ -53,6 +54,7 @@ func JournalLayer(conns *Conns, config *JournalConfig, phases rolestack.PhaseLog
 		Unit:          writer,
 		StopBudget:    config.Options.PublishTimeout,
 		Contributions: writer.contributions,
+		StatsGroups:   writer.statsGroups,
 		Ready:         writer.ready,
 	}, writer, nil
 }

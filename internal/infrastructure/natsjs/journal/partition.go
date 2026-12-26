@@ -2,7 +2,6 @@ package journal
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 
@@ -93,7 +92,7 @@ func (j *Journal) publishPartition(ctx context.Context, group *partitionSpans) e
 	if reached {
 		return fmt.Errorf("publish partition %d: %w", group.partition, err)
 	}
-	return j.encodeFailure(group.partition, err)
+	return fmt.Errorf("encode partition %d: %w", group.partition, toIngest(err))
 }
 
 func (j *Journal) publishRecord(ctx context.Context, partition uint16, data []byte, msgID string) error {
@@ -104,11 +103,4 @@ func (j *Journal) publishRecord(ctx context.Context, partition uint16, data []by
 		return nil
 	}
 	return toIngest(err)
-}
-
-func (j *Journal) encodeFailure(partition uint16, err error) error {
-	if errors.Is(err, record.ErrTooLarge) {
-		j.counters.encodeTooLarge.Add(1)
-	}
-	return fmt.Errorf("encode partition %d: %w", partition, toIngest(err))
 }

@@ -250,19 +250,19 @@ func TestEveryPartitionGetsOneRecordOfItsOwnSpansInRequestOrder(t *testing.T) {
 		t.Fatalf("Append: %v", err)
 	}
 
-	calls := publisher.published()
-	if diff := cmp.Diff([]uint16{0, 1, 2, 3}, publisher.partitions()); diff != "" {
+	calls := publisher.Calls()
+	if diff := cmp.Diff([]uint16{0, 1, 2, 3}, partitionsOf(publisher.Calls())); diff != "" {
 		t.Fatalf("published partitions (-want +got):\n%s", diff)
 	}
 	for _, made := range calls {
 		header, got := decode(t, made)
 		want := record.Header{Version: record.Version, Kind: record.KindBatch, Tenant: testTenant,
-			Partition: made.partition, RulesVersion: rulesVersion}
+			Partition: made.Partition, RulesVersion: rulesVersion}
 		if diff := cmp.Diff(want, header, cmpopts.IgnoreFields(record.Header{}, "Weight", "WrittenAt")); diff != "" {
-			t.Errorf("partition %d header (-want +got):\n%s", made.partition, diff)
+			t.Errorf("partition %d header (-want +got):\n%s", made.Partition, diff)
 		}
-		if diff := cmp.Diff(spansOfPartition(spans, made.partition, fourPartitions), got); diff != "" {
-			t.Errorf("partition %d spans (-want +got):\n%s", made.partition, diff)
+		if diff := cmp.Diff(spansOfPartition(spans, made.Partition, fourPartitions), got); diff != "" {
+			t.Errorf("partition %d spans (-want +got):\n%s", made.Partition, diff)
 		}
 	}
 }
@@ -275,9 +275,9 @@ func TestARequestOnOnePartitionOfManyMakesOneRecordThere(t *testing.T) {
 		t.Fatalf("Append: %v", err)
 	}
 
-	calls := publisher.published()
-	if len(calls) != 1 || calls[0].partition != lastOfFour {
-		t.Fatalf("published partitions %v, want only %d", publisher.partitions(), lastOfFour)
+	calls := publisher.Calls()
+	if len(calls) != 1 || calls[0].Partition != lastOfFour {
+		t.Fatalf("published partitions %v, want only %d", partitionsOf(publisher.Calls()), lastOfFour)
 	}
 	if _, got := decode(t, calls[0]); !cmp.Equal(spans, got) {
 		t.Errorf("partition %d spans (-want +got):\n%s", lastOfFour, cmp.Diff(spans, got))
@@ -298,7 +298,7 @@ func TestTheSameRequestMakesTheSameMessageIDs(t *testing.T) {
 		if err := errors.Join(first, again, other); err != nil {
 			t.Fatalf("Append: %v", err)
 		}
-		ids := idsByPartition(publisher.published())
+		ids := idsByPartition(publisher.Calls())
 		for partition, got := range ids {
 			if len(got) != 3 || got[0] != got[1] || got[0] == got[2] {
 				t.Errorf("partition %d message ids %q, want the retry's equal and another request's different",
@@ -308,10 +308,10 @@ func TestTheSameRequestMakesTheSameMessageIDs(t *testing.T) {
 	})
 }
 
-func idsByPartition(calls []call) map[uint16][]string {
+func idsByPartition(calls []natsjournaltest.Call) map[uint16][]string {
 	ids := make(map[uint16][]string)
 	for _, made := range calls {
-		ids[made.partition] = append(ids[made.partition], made.msgID)
+		ids[made.Partition] = append(ids[made.Partition], made.MsgID)
 	}
 	return ids
 }
@@ -323,8 +323,8 @@ func TestAnEmptyRequestPublishesNothing(t *testing.T) {
 
 	err := newJournal(t, publisher, fourPartitions).Append(ctx, nil)
 
-	if err != nil || len(publisher.published()) != 0 {
-		t.Errorf("Append(nil) = %v after %d publishes, want nil after none", err, len(publisher.published()))
+	if err != nil || len(publisher.Calls()) != 0 {
+		t.Errorf("Append(nil) = %v after %d publishes, want nil after none", err, len(publisher.Calls()))
 	}
 }
 
@@ -492,9 +492,8 @@ func TestACallerAlreadyGoneIsAnsweredWithItsOwnErrorWithoutAPublish(t *testing.T
 
 			err := journalOf.Append(ctx, spansAcross(requestSpans, 1))
 
-			if !errors.Is(err, tt.wantErr) || errors.Is(err, ingest.ErrUnavailable) || len(publisher.published()) != 0 {
-				t.Errorf("Append = %v after %d publishes, want %v after none", err, len(publisher.published()),
-					tt.wantErr)
+			if !errors.Is(err, tt.wantErr) || errors.Is(err, ingest.ErrUnavailable) || len(publisher.Calls()) != 0 {
+				t.Errorf("Append = %v after %d publishes, want %v after none", err, len(publisher.Calls()), tt.wantErr)
 			}
 		})
 	}
@@ -531,8 +530,8 @@ func TestThePublishDeadlineLeavesTheCallerTimeToHearTheAnswer(t *testing.T) {
 					t.Fatalf("Append: %v", err)
 				}
 
-				if made := publisher.published()[0]; !made.bounded || made.budget != tt.want {
-					t.Errorf("publish budget %s (bounded %t), want %s", made.budget, made.bounded, tt.want)
+				if budget := time.Until(publisher.Calls()[0].Deadline); budget != tt.want {
+					t.Errorf("publish budget %s, want %s", budget, tt.want)
 				}
 			})
 		})
@@ -611,9 +610,9 @@ func TestTooLittleTimeLeftIsRefusedBeforeAnythingIsPublished(t *testing.T) {
 		err := appendWithin(t, journalOf, doomedAt, spansAcross(1, 1))
 
 		if !errors.Is(err, ingest.ErrUnavailable) || !errors.Is(err, ingest.ErrNotAttempted) ||
-			len(publisher.published()) != 0 || strings.Contains(err.Error(), "\n") {
+			len(publisher.Calls()) != 0 || strings.Contains(err.Error(), "\n") {
 			t.Errorf("Append = %q after %d publishes, want ErrUnavailable, not attempted, one line, after none",
-				err, len(publisher.published()))
+				err, len(publisher.Calls()))
 		}
 		if stats := journalOf.Stats(); stats.Doomed != 1 || stats.Append != (journal.Histogram{}) {
 			t.Errorf("doomed %d, append latencies %v; want 1 and none: a refused request is not a fast one",
@@ -651,7 +650,7 @@ func TestABatchTooLargeForOneRecordIsRefusedWithoutItsPublish(t *testing.T) {
 	if !errors.Is(err, ingest.ErrBatchTooLarge) || !errors.Is(err, record.ErrTooLarge) || strings.Contains(err.Error(), "\n") {
 		t.Errorf("Append = %q, want ErrBatchTooLarge in one line", err)
 	}
-	if diff := cmp.Diff([]uint16{0}, publisher.partitions()); diff != "" {
+	if diff := cmp.Diff([]uint16{0}, partitionsOf(publisher.Calls())); diff != "" {
 		t.Errorf("published partitions (-want +got):\n%s", diff)
 	}
 	if got := journalOf.Stats().EncodeTooLarge; got != 1 {
@@ -682,9 +681,9 @@ func TestCloseWaitsForAppendsInFlightAndRefusesNewOnes(t *testing.T) {
 		}
 		late := appendWithin(t, journalOf, callerBudget, spansAcross(1, 2))
 		if !errors.Is(late, ingest.ErrUnavailable) || !errors.Is(late, ingest.ErrNotAttempted) ||
-			len(publisher.published()) != 1 || journalOf.Stats().Closing != 1 {
+			len(publisher.Calls()) != 1 || journalOf.Stats().Closing != 1 {
 			t.Errorf("Append after Close = %v after %d publishes, want ErrUnavailable and no publish", late,
-				len(publisher.published()))
+				len(publisher.Calls()))
 		}
 	})
 }
@@ -731,12 +730,127 @@ func TestStatsCountEveryPublishAndAppend(t *testing.T) {
 		want.PubAck[bucketOf(t, 0)] = 1
 		want.PubAck[bucketOf(t, 3*time.Millisecond)] = 1
 		want.PubAck[bucketOf(t, 30*time.Millisecond)] = 1
-		want.PubAck[bucketOf(t, 300*time.Millisecond)] = 1
 		want.Append[bucketOf(t, 300*time.Millisecond)] = 1
 		if diff := cmp.Diff(want, journalOf.Stats()); diff != "" {
 			t.Errorf("stats (-want +got):\n%s", diff)
 		}
 	})
+}
+
+func TestEveryRequestIsCountedOnce(t *testing.T) {
+	const giveUpAfter = 30 * time.Millisecond
+	tooLarge := spanOn(0)
+	tooLarge.Operation.Name = strings.Repeat("x", record.MaxRecordBytes)
+	type args struct {
+		answer answer
+		within time.Duration
+		cancel bool
+		span   span.Span
+	}
+	tests := []struct {
+		name string
+		args args
+		want func(stats *journal.Stats)
+	}{
+		{
+			name: "acknowledged",
+			args: args{
+				within: callerBudget,
+				span:   spanOn(0),
+			},
+			want: func(stats *journal.Stats) {
+				stats.Published = 1
+				stats.PubAck[bucketOf(t, 0)] = 1
+			},
+		},
+		{
+			name: "refused fast",
+			args: args{
+				answer: answer{
+					fails:  true,
+					reason: natsjs.ReasonNoResponders,
+				},
+				within: callerBudget,
+				span:   spanOn(0),
+			},
+			want: func(stats *journal.Stats) {
+				stats.Failed[natsjs.ReasonNoResponders] = 1
+			},
+		},
+		{
+			name: "cancelled while publishing",
+			args: args{
+				answer: answer{
+					hang: true,
+				},
+				within: callerBudget,
+				cancel: true,
+				span:   spanOn(0),
+			},
+			want: func(stats *journal.Stats) {
+				stats.Interrupted = 1
+			},
+		},
+		{
+			name: "timed out",
+			args: args{
+				answer: answer{
+					hang: true,
+				},
+				within: callerBudget,
+				span:   spanOn(0),
+			},
+			want: func(stats *journal.Stats) {
+				stats.Failed[natsjs.ReasonTimeout] = 1
+				stats.PubAck[bucketOf(t, publishTimeout)] = 1
+			},
+		},
+		{
+			name: "too large to encode",
+			args: args{
+				within: callerBudget,
+				span:   tooLarge,
+			},
+			want: func(stats *journal.Stats) {
+				stats.EncodeTooLarge = 1
+			},
+		},
+		{
+			name: "too little time left",
+			args: args{
+				within: doomedAt,
+				span:   spanOn(0),
+			},
+			want: func(stats *journal.Stats) {
+				stats.Doomed = 1
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				journalOf := newJournal(t, answering(map[uint16]answer{
+					0: tt.args.answer,
+				}), onePartition)
+				ctx, cancel := context.WithTimeout(t.Context(), tt.args.within)
+				defer cancel()
+				if tt.args.cancel {
+					defer time.AfterFunc(giveUpAfter, cancel).Stop()
+				}
+
+				err := journalOf.Append(ctx, []span.Span{tt.args.span})
+
+				var want journal.Stats
+				tt.want(&want)
+				if accepted := err == nil; accepted != (want.Published == 1) {
+					t.Errorf("Append = %v, want an error exactly when nothing is acknowledged", err)
+				}
+				if diff := cmp.Diff(want, journalOf.Stats(), cmpopts.IgnoreFields(journal.Stats{}, "Append")); diff != "" {
+					t.Errorf("stats (-want +got):\n%s", diff)
+				}
+			})
+		})
+	}
 }
 
 func TestAFailureThePublisherDidNotClassifyIsCountedAsUnexpected(t *testing.T) {
@@ -866,13 +980,13 @@ func TestConcurrentAppendsAreEachAnsweredOnTheirOwn(t *testing.T) {
 	if err := errors.Join(errs...); err != nil {
 		t.Fatalf("Append: %v", err)
 	}
-	calls := publisher.published()
+	calls := publisher.Calls()
 	if got := journalOf.Stats().Published; got != uint64(len(calls)) {
 		t.Errorf("published = %d, the stream got %d", got, len(calls))
 	}
 	for _, made := range calls {
 		if _, spans := decode(t, made); len(spans) == 0 {
-			t.Errorf("partition %d got an empty record", made.partition)
+			t.Errorf("partition %d got an empty record", made.Partition)
 		}
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 
@@ -64,7 +63,7 @@ func optionsOf(topology natsjs.Topology) *journal.Options {
 	}
 }
 
-func newJournal(t *testing.T, publisher *fakePublisher, partitions int) *journal.Journal {
+func newJournal(t *testing.T, publisher *natsjournaltest.Publisher, partitions int) *journal.Journal {
 	t.Helper()
 	return natsjournaltest.Open(t, publisher, optionsOf(topologyOf(partitions, oneReplica)))
 }
@@ -125,57 +124,32 @@ func (a answer) failure() error {
 	return &natsjs.PublishError{Reason: a.reason, Cause: errFake}
 }
 
-type call struct {
-	partition uint16
-	msgID     string
-	data      []byte
-	budget    time.Duration
-	bounded   bool
-}
-
-type fakePublisher struct {
-	lock    sync.Mutex
-	answers map[uint16]answer
-	calls   []call
-}
-
-func acking() *fakePublisher {
+func acking() *natsjournaltest.Publisher {
 	return answering(map[uint16]answer{})
 }
 
-func answering(answers map[uint16]answer) *fakePublisher {
-	return &fakePublisher{answers: answers}
+func answering(answers map[uint16]answer) *natsjournaltest.Publisher {
+	return &natsjournaltest.Publisher{
+		Answer: func(ctx context.Context, partition uint16) (bool, error) {
+			return answers[partition].given(ctx)
+		},
+	}
 }
 
-func (f *fakePublisher) Publish(ctx context.Context, partition uint16, data []byte, msgID string) (bool, error) {
-	reply := f.note(ctx, partition, data, msgID)
-	if err := wait(ctx, reply); err != nil {
+func (a answer) given(ctx context.Context) (bool, error) {
+	if err := wait(ctx, a); err != nil {
 		return false, err
 	}
-	if reply.then != nil {
-		reply.then()
+	if a.then != nil {
+		a.then()
 	}
-	if reply.plain {
-		return false, errors.Join(reply.meaning, reply.failure())
+	if a.plain {
+		return false, errors.Join(a.meaning, a.failure())
 	}
-	if reply.fails {
-		return false, reply.failure()
+	if a.fails {
+		return false, a.failure()
 	}
-	return reply.duplicate, nil
-}
-
-func (f *fakePublisher) note(ctx context.Context, partition uint16, data []byte, msgID string) answer {
-	deadline, bounded := ctx.Deadline()
-	f.lock.Lock()
-	defer f.lock.Unlock()
-	f.calls = append(f.calls, call{
-		partition: partition,
-		msgID:     msgID,
-		data:      slices.Clone(data),
-		budget:    time.Until(deadline),
-		bounded:   bounded,
-	})
-	return f.answers[partition]
+	return a.duplicate, nil
 }
 
 func wait(ctx context.Context, reply answer) error {
@@ -203,27 +177,24 @@ func interrupted(err error) error {
 	return &natsjs.PublishError{Reason: natsjs.ReasonTimeout, Cause: err}
 }
 
-func (f *fakePublisher) published() []call {
-	f.lock.Lock()
-	defer f.lock.Unlock()
-	return slices.Clone(f.calls)
-}
-
-func (f *fakePublisher) partitions() []uint16 {
-	return slices.Sorted(slices.Values(lo.Map(f.published(), func(made call, _ int) uint16 {
-		return made.partition
-	})))
-}
-
-func decode(t *testing.T, made call) (record.Header, []span.Span) {
-	t.Helper()
-	header, err := record.ReadHeader(made.data, made.partition, maxFootprint)
-	if err != nil {
-		t.Fatalf("partition %d: ReadHeader: %v", made.partition, err)
+func partitionsOf(calls []natsjournaltest.Call) []uint16 {
+	var partitions []uint16
+	for _, made := range calls {
+		partitions = append(partitions, made.Partition)
 	}
-	spans, err := record.Decode(made.data, header)
+	slices.Sort(partitions)
+	return partitions
+}
+
+func decode(t *testing.T, made natsjournaltest.Call) (record.Header, []span.Span) {
+	t.Helper()
+	header, err := record.ReadHeader(made.Data, made.Partition, maxFootprint)
 	if err != nil {
-		t.Fatalf("partition %d: Decode: %v", made.partition, err)
+		t.Fatalf("partition %d: ReadHeader: %v", made.Partition, err)
+	}
+	spans, err := record.Decode(made.Data, header)
+	if err != nil {
+		t.Fatalf("partition %d: Decode: %v", made.Partition, err)
 	}
 	return header, spans
 }
