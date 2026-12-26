@@ -229,7 +229,7 @@ func TestAnAbandonedDialEndsWithItsConnectTimeouts(t *testing.T) {
 		want time.Duration
 	}{
 		{
-			name: "the url pass, the lookup never answers",
+			name: "the url pass while the lookup never answers",
 			args: passURLs,
 			urls: twoURLs,
 			step: stuckLookup,
@@ -237,7 +237,7 @@ func TestAnAbandonedDialEndsWithItsConnectTimeouts(t *testing.T) {
 			want: connectFor,
 		},
 		{
-			name: "the url pass, the address never answers",
+			name: "the url pass while the address never answers",
 			args: passURLs,
 			urls: twoURLs,
 			step: stuckDial,
@@ -245,7 +245,7 @@ func TestAnAbandonedDialEndsWithItsConnectTimeouts(t *testing.T) {
 			want: connectFor,
 		},
 		{
-			name: "the url pass, the server accepts late and never greets",
+			name: "the url pass while the server accepts late and never greets",
 			args: passURLs,
 			urls: twoURLs,
 			step: stuckGreeting,
@@ -253,7 +253,7 @@ func TestAnAbandonedDialEndsWithItsConnectTimeouts(t *testing.T) {
 			want: lateAccept + connectFor,
 		},
 		{
-			name: "the dial of the roles, the lookup never answers",
+			name: "the dial of the roles while the lookup never answers",
 			args: dialRoles,
 			urls: oneURL,
 			step: stuckLookup,
