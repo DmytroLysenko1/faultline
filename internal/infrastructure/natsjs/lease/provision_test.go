@@ -13,12 +13,16 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
 
 const (
 	longerRatio     = 1.5
 	fullVolumeBytes = 1 << 20
 	fillingStream   = "FILLS_THE_VOLUME"
+	leaseStream     = "KV_leases"
+	readsPastALook  = 5
 )
 
 func provisionLease(t *testing.T, conn *natsjs.Conn, options *lease.Options) {
@@ -267,6 +271,25 @@ func TestAStandbyWaitingOnALongerBucketReportsNoNotes(t *testing.T) {
 	if notes != nil {
 		t.Errorf("a standby that holds nothing reported notes %v", notes)
 	}
+}
+
+func TestProvisionWaitsForALeaseBucketWhoseNameIsTakenBeforeItIsVisible(t *testing.T) {
+	cluster := natsjstest.Start(t, singleNode)
+	js := natsjstest.JetStream(t, cluster.URLs()[0])
+	if _, err := js.CreateKeyValue(t.Context(), jetstream.KeyValueConfig{
+		Bucket:  lease.Bucket,
+		TTL:     longBucket,
+		History: keyHistory,
+		Storage: jetstream.FileStorage,
+	}); err != nil {
+		t.Fatalf("prepare the bucket: %v", err)
+	}
+	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
+	proxy.Intercept(natsjstest.StreamMissing(leaseStream, readsPastALook))
+
+	provisionLease(t, natsunittest.DialAs(t, proxy.URL(), natsjstest.WriteCreds(t), first), fastOptions(first, oneReplica))
+
+	difftest.Assert(t, "max age", fastTTL, shapeOf(t, js).MaxAge)
 }
 
 func TestProvisionTwiceOnAVolumeWithoutRoomLeft(t *testing.T) {

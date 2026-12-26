@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 )
 
 const (
@@ -19,7 +21,7 @@ const (
 )
 
 const (
-	StreamName    = "KV_" + Bucket
+	StreamName    = natsjs.KVStreamPrefix + Bucket
 	subjectPrefix = "$KV." + Bucket + "."
 	allSubjects   = subjectPrefix + ">"
 )

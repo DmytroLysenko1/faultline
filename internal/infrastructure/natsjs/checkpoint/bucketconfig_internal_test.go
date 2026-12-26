@@ -8,6 +8,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 )
 
@@ -73,8 +74,8 @@ func TestTheBucketsAreWhatNATSWouldCreateButReadAtTheLeader(t *testing.T) {
 	}{
 		{
 			name: "pointers",
-			args: streamConfigOf(t, js, kvStreamPrefix+PointerBucket),
-			want: streamConfigOf(t, js, kvStreamPrefix+referenceKV),
+			args: streamConfigOf(t, js, natsjs.KVStreamPrefix+PointerBucket),
+			want: streamConfigOf(t, js, natsjs.KVStreamPrefix+referenceKV),
 		},
 		{
 			name: "objects",

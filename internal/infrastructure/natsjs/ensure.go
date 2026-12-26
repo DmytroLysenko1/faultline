@@ -277,28 +277,39 @@ func (p plan) reader() configReader {
 }
 
 func (w writer) createOrUpdate(ctx context.Context, next plan) error {
-	got, err := w.found(ctx, next)
-	if got == nil {
+	if next.create {
+		return w.create(ctx, next.want)
+	}
+	got, err := StreamInfo(ctx, w.js, next.want.Name)
+	if err != nil {
 		return err
 	}
-	if drifts := olderOrDrift(next.want, &got.Config); len(drifts) > 0 {
+	return w.update(ctx, next.want, got)
+}
+
+func (w writer) create(ctx context.Context, want *jetstream.StreamConfig) error {
+	refusal := retrying(ctx, func(attempt context.Context) error {
+		_, err := w.js.CreateStream(attempt, *want)
+		return err
+	})
+	if refusal == nil {
+		return nil
+	}
+	got, err := FoundAfterRefusal(ctx, w.js, want.Name, refusal)
+	if err != nil {
+		return err
+	}
+	return w.update(ctx, want, got)
+}
+
+func (w writer) update(ctx context.Context, want *jetstream.StreamConfig, got *jetstream.StreamInfo) error {
+	if drifts := olderOrDrift(want, &got.Config); len(drifts) > 0 {
 		return driftError(drifts)
 	}
 	return retrying(ctx, func(attempt context.Context) error {
-		_, err := w.js.UpdateStream(attempt, *next.want)
+		_, err := w.js.UpdateStream(attempt, *want)
 		return err
 	})
-}
-
-func (w writer) found(ctx context.Context, next plan) (*jetstream.StreamInfo, error) {
-	if !next.create {
-		return StreamInfo(ctx, w.js, next.want.Name)
-	}
-	err := retrying(ctx, func(attempt context.Context) error {
-		_, err := w.js.CreateStream(attempt, *next.want)
-		return err
-	})
-	return FoundAfterCreate(ctx, w.js, next.want.Name, err)
 }
 
 func readBack(ctx context.Context, js jetstream.JetStream, want *jetstream.StreamConfig, read configReader) error {
@@ -372,16 +383,13 @@ func StreamInfo(ctx context.Context, js jetstream.JetStream, name string) (*jets
 	return readStreamInfo(ctx, js, name, Temporary)
 }
 
-func FoundAfterCreate(
+func FoundAfterRefusal(
 	ctx context.Context,
 	js jetstream.JetStream,
 	name string,
 	refusal error,
 ) (*jetstream.StreamInfo, error) {
-	if refusal == nil {
-		return nil, nil
-	}
-	if nameTaken(refusal) {
+	if errors.Is(refusal, jetstream.ErrStreamNameAlreadyInUse) {
 		return visibleStreamInfo(ctx, js, name)
 	}
 	info, err := streamInfoWithin(ctx, js, name, refusedWithin)
@@ -389,10 +397,6 @@ func FoundAfterCreate(
 		return nil, refusal
 	}
 	return info, nil
-}
-
-func nameTaken(refusal error) bool {
-	return errors.Is(refusal, jetstream.ErrStreamNameAlreadyInUse) || errors.Is(refusal, jetstream.ErrBucketExists)
 }
 
 func visibleStreamInfo(ctx context.Context, js jetstream.JetStream, name string) (*jetstream.StreamInfo, error) {

@@ -24,7 +24,7 @@ import (
 const (
 	spansStreamP0        = "SPANS_P0"
 	objectStreamP0       = "OBJ_checkpoints_p0"
-	leaseStream          = natsjstest.KVStreamPrefix + lease.Bucket
+	leaseStream          = natsjs.KVStreamPrefix + lease.Bucket
 	configVersionKey     = "config_version"
 	runbookSection       = "runbook streams: changing partitions or replicas"
 	topologyDriftEvent   = "nats.topology_drift"

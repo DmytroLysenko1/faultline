@@ -35,7 +35,12 @@ func CreateBucket(ctx context.Context, conn *natsjs.Conn, replicas int) error {
 	if err != nil {
 		return fmt.Errorf("jetstream on the control connection: %w", err)
 	}
-	return create(ctx, js, replicas)
+	refusal := create(ctx, js, replicas)
+	if refusal == nil {
+		return nil
+	}
+	_, err = foundAfterRefusal(ctx, js, refusal)
+	return err
 }
 
 func reconcileBucket(ctx context.Context, conn *natsjs.Conn, replicas int) error {
@@ -50,7 +55,7 @@ func reconcileBucket(ctx context.Context, conn *natsjs.Conn, replicas int) error
 	}
 	actual, err := readConfig(ctx, js)
 	if errors.Is(err, ErrBucketMissing) {
-		return create(ctx, js, replicas)
+		return createReconciled(ctx, js, replicas)
 	}
 	if err != nil {
 		return err
@@ -58,15 +63,35 @@ func reconcileBucket(ctx context.Context, conn *natsjs.Conn, replicas int) error
 	return reconcile(ctx, js, actual, replicas)
 }
 
+func createReconciled(ctx context.Context, js jetstream.JetStream, replicas int) error {
+	refusal := create(ctx, js, replicas)
+	if refusal == nil {
+		return nil
+	}
+	found, err := foundAfterRefusal(ctx, js, refusal)
+	if err != nil {
+		return err
+	}
+	return reconcile(ctx, js, found, replicas)
+}
+
 func create(ctx context.Context, js jetstream.JetStream, replicas int) error {
-	err := retrying(ctx, func(attempt context.Context) error {
+	return retrying(ctx, func(attempt context.Context) error {
 		_, err := js.CreateStream(attempt, desiredConfig(replicas))
 		return err
 	})
-	if _, err := natsjs.FoundAfterCreate(ctx, js, StreamName, err); err != nil {
-		return fmt.Errorf("create stream %s: %w", StreamName, err)
+}
+
+func foundAfterRefusal(
+	ctx context.Context,
+	js jetstream.JetStream,
+	refusal error,
+) (*jetstream.StreamConfig, error) {
+	info, err := natsjs.FoundAfterRefusal(ctx, js, StreamName, refusal)
+	if err != nil {
+		return nil, fmt.Errorf("create stream %s: %w", StreamName, err)
 	}
-	return nil
+	return &info.Config, nil
 }
 
 func reconcile(ctx context.Context, js jetstream.JetStream, actual *jetstream.StreamConfig, replicas int) error {
