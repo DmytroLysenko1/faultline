@@ -47,8 +47,8 @@ const (
 	oversizedObjectBytes  = 4 << 30
 	fieldMaxAge           = "max_age"
 	fieldUsed             = "used"
+	probedStream          = "zz-probe"
 	runbookSection        = "runbook streams: changing partitions or replicas"
-	roleCredsDeadline     = time.Second
 	fittingBucketBytes    = checkpointBucketBytes + checkpointBucketBytes/4
 	unfittingBucketBytes  = 2 * checkpointBucketBytes
 	tightStoreBytes       = rightstest.StreamBytes + natsjs.DeadLetterMaxBytes + checkpointBucketBytes*3/2
@@ -205,23 +205,22 @@ func TestProvisionWarnsWhenACheckpointBucketHoldsMoreThanItWants(t *testing.T) {
 
 func TestProvisionWithRoleCredsExitsWithTwoAndCreatesNothing(t *testing.T) {
 	url := rightstest.StartNATS(t, singleNode).URLs()[0]
-	logs := &logtest.Buffer{}
-	config := fullConfig(t, rights.ProcessorName, url, logtest.Logger(logs), onePartition)
+	proxy := natsjstest.StartProxy(t, url)
+	creates := countCreates(proxy, probedStream, forwarded)
+	config := fullConfig(t, rights.ProcessorName, proxy.URL(), logtest.Logger(&logtest.Buffer{}), onePartition)
 
-	began := time.Now()
 	got := provisionOnce(t, config)
-	elapsed := time.Since(began)
 
-	difftest.Assert(t, "code, refusal, quick and streams", []any{
+	difftest.Assert(t, "code, refusal, creates asked and streams", []any{
 		provisioned{
 			Code:    rolestack.ExitConfig,
 			Refusal: streamCreateDenied,
 		},
-		true,
+		int64(1),
 		[]string(nil),
 	}, []any{
 		got,
-		elapsed < roleCredsDeadline,
+		creates.Load(),
 		natsjstest.StreamNames(t, url),
 	})
 }
@@ -335,7 +334,7 @@ func TestProvisionAcceptsABucketThatIsAlreadyThereOnATightVolume(t *testing.T) {
 				mustProvision(t, fullConfig(t, rights.ProvisionerName, url, logtest.Logger(logs), onePartition), logs)
 			}
 			proxy := natsjstest.StartProxy(t, url)
-			creates := countCreates(proxy, tt.args)
+			creates := countCreates(proxy, objectStreamP0, tt.args)
 			config := fullConfig(t, rights.ProvisionerName, proxy.URL(), logtest.Logger(logs), onePartition)
 			config.Checkpoint.MaxBytes = fittingBucketBytes
 
@@ -353,10 +352,18 @@ func onATightVolume(options *server.Options) {
 	options.JetStreamMaxStore = tightStoreBytes
 }
 
-func countCreates(proxy *natsjstest.Proxy, judge func(*natsjstest.Frame) natsjstest.Verdict) *atomic.Int64 {
+func forwarded(*natsjstest.Frame) natsjstest.Verdict {
+	return natsjstest.Forward()
+}
+
+func countCreates(
+	proxy *natsjstest.Proxy,
+	stream string,
+	judge func(*natsjstest.Frame) natsjstest.Verdict,
+) *atomic.Int64 {
 	var creates atomic.Int64
 	proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
-		if f.Subject == natsjstest.StreamCreateAPIPrefix+objectStreamP0 {
+		if f.Subject == natsjstest.StreamCreateAPIPrefix+stream {
 			creates.Add(1)
 		}
 		return judge(f)
