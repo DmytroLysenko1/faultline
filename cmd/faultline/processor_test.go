@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"maps"
 	"strings"
 	"sync/atomic"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition/partitiontest"
@@ -217,6 +219,21 @@ func TestTheIdleAdvanceReachesThePartitionOptions(t *testing.T) {
 			}
 			difftest.Assert(t, "idle after", tt.want, setup.Partition.IdleAfter)
 		})
+	}
+}
+
+func TestAProcessingRoleWithoutAPartitionIsNotBuilt(t *testing.T) {
+	setup := processorAtDefaults(t)
+	logger := logtest.Logger(&logtest.Buffer{})
+
+	stack, err := processingStack(&setup, &processingRole{
+		Name:   rights.IngesterName,
+		Writes: natsunit.PartitionWrites(),
+		Ingest: noIngest,
+	}, rolestack.NewLifecycle(logger), logger)
+
+	if stack != nil || !errors.Is(err, natsunit.ErrFollowMismatch) {
+		t.Errorf("a stack is built: %t, err = %v, want none and %v", stack != nil, err, natsunit.ErrFollowMismatch)
 	}
 }
 
