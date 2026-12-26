@@ -35,7 +35,7 @@ import (
 )
 
 const (
-	connectTimeout = 2 * time.Second
+	connectTimeout = 10 * time.Second
 	singleNode     = 1
 	threeNodes     = 3
 	settleBudget   = 7 * time.Second

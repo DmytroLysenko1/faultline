@@ -309,7 +309,8 @@ func TestAFailedSaveWithAnUnclosedLinkStaysAFailure(t *testing.T) {
 	notify.Send()
 
 	rolestacktest.AssertCode(t, <-done, rolestack.ExitFailure, logs)
-	natsunittest.AssertPublishCut(t, logs)
+	waittest.Eventually(t, "the publish link is closed by force",
+		logtest.LineWith(t, logs, "nats.closed_by_force", "connection", "publish"))
 	failed := logs.Event(t, "lifecycle.stop_failed")
 	if layers, _ := failed["layers"].([]any); !slices.Contains(layers, any("saving")) {
 		t.Errorf("failed layers = %v, want the one that did not save", layers)
