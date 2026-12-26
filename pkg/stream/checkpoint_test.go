@@ -63,7 +63,9 @@ func restoreRun(t *testing.T, data []byte, options stream.Options) (*run, error)
 		return nil, err
 	}
 	recorder := newRecorder(t)
-	windows, err := stream.Restore(config, options, recorder, reader, cellFormat{capacity: options.Capacity})
+	windows, err := stream.Restore(config, options, recorder, reader, cellFormat{
+		capacity: options.Capacity,
+	})
 	if err != nil {
 		return nil, err
 	}

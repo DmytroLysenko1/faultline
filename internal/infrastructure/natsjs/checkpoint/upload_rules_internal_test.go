@@ -91,48 +91,82 @@ func TestJudgeAfterDecidesWhatFollowsAWriteWithoutASuccess(t *testing.T) {
 	}{
 		{
 			name: "the update landed",
-			args: afterArgs{found: pointerAt(ownEpoch, ownNext(), created), step: stepUpdate},
+			args: afterArgs{
+				found: pointerAt(ownEpoch, ownNext(), created),
+				step:  stepUpdate,
+			},
 			want: verdictAccepted,
 		},
 		{
 			name: "the fence lost to the update that landed",
-			args: afterArgs{found: pointerAt(ownEpoch, ownNext(), created), step: stepFence},
+			args: afterArgs{
+				found: pointerAt(ownEpoch, ownNext(), created),
+				step:  stepFence,
+			},
 			want: verdictAccepted,
 		},
 		{
 			name: "a later epoch took the object over",
-			args: afterArgs{found: pointerAt(ownEpoch+1, ownNext(), created), step: stepUpdate},
+			args: afterArgs{
+				found: pointerAt(ownEpoch+1, ownNext(), created),
+				step:  stepUpdate,
+			},
 			want: verdictLeaseLost,
 		},
 		{
 			name: "after a step that was never set, the old current",
-			args: afterArgs{found: pointerAt(ownEpoch, old, created)},
+			args: afterArgs{
+				found: pointerAt(ownEpoch, old, created),
+			},
 			want: verdictNone,
 		},
 		{
 			name: "after the update, the old current",
-			args: afterArgs{found: pointerAt(ownEpoch, old, created), step: stepUpdate},
+			args: afterArgs{
+				found: pointerAt(ownEpoch, old, created),
+				step:  stepUpdate,
+			},
 			want: verdictRetry,
 		},
 		{
 			name: "after the retry, the old current",
-			args: afterArgs{found: pointerAt(ownEpoch, old, created), step: stepRetry},
+			args: afterArgs{
+				found: pointerAt(ownEpoch, old, created),
+				step:  stepRetry,
+			},
 			want: verdictFence,
 		},
 		{
 			name: "after the fence, the old current",
-			args: afterArgs{found: pointerAt(ownEpoch, old, created), step: stepFence},
+			args: afterArgs{
+				found: pointerAt(ownEpoch, old, created),
+				step:  stepFence,
+			},
 			want: verdictPending,
 		},
-		{name: "no key", args: afterArgs{step: stepUpdate}, want: verdictForeign},
+		{
+			name: "no key",
+			args: afterArgs{
+				step: stepUpdate,
+			},
+			want: verdictForeign,
+		},
 		{
 			name: "a pointer that does not parse",
-			args: afterArgs{found: &pointer{corrupt: true}, step: stepUpdate},
+			args: afterArgs{
+				found: &pointer{
+					corrupt: true,
+				},
+				step: stepUpdate,
+			},
 			want: verdictForeign,
 		},
 		{
 			name: "an earlier epoch",
-			args: afterArgs{found: pointerAt(ownEpoch-1, nil, created), step: stepUpdate},
+			args: afterArgs{
+				found: pointerAt(ownEpoch-1, nil, created),
+				step:  stepUpdate,
+			},
 			want: verdictForeign,
 		},
 	}
