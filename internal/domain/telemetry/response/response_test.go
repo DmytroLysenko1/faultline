@@ -775,6 +775,12 @@ func TestFailedDoesNotAllocate(t *testing.T) {
 			},
 		},
 		{
+			Name: "the longest number of an integer in the deprecated attribute",
+			Args: map[string]string{
+				"rpc.grpc.status_code": "-9223372036854775808",
+			},
+		},
+		{
 			Name: "numeric HTTP code",
 			Args: map[string]string{
 				"http.response.status_code": "503",
