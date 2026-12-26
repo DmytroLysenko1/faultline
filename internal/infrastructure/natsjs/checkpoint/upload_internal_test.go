@@ -186,8 +186,14 @@ func (w *world) assertLatest(t *testing.T, image []byte, created time.Time) {
 		t.Errorf("the latest image is %d bytes, not the %d spooled", len(read), len(image))
 	}
 	value, _ := w.pointer(t)
-	headers := w.objectInfo(t, value.Current.Name).Headers
-	if got := headers.Get(headerStreamCreated); got != strconv.FormatInt(created.UnixNano(), decimal) {
+	info := w.objectInfo(t, value.Current.Name)
+	wantOptions := &jetstream.ObjectMetaOptions{
+		ChunkSize: uploadChunk,
+	}
+	if diff := cmp.Diff(wantOptions, info.Opts); diff != "" {
+		t.Errorf("object options mismatch (-want +got):\n%s", diff)
+	}
+	if got := info.Headers.Get(headerStreamCreated); got != strconv.FormatInt(created.UnixNano(), decimal) {
 		t.Errorf("object header %s = %q, want the stream's creation %d", headerStreamCreated, got, created.UnixNano())
 	}
 }
