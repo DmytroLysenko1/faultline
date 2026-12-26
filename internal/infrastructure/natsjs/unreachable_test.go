@@ -187,7 +187,7 @@ type unsentConn struct {
 }
 
 func (c *unsentConn) Write(data []byte) (int, error) {
-	return len(data), nil
+	return io.Discard.Write(data)
 }
 
 func TestUnreachableClassifiesWhatDialMeets(t *testing.T) {

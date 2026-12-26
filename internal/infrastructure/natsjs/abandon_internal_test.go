@@ -30,6 +30,7 @@ const (
 
 type stuckNetwork struct {
 	step      stuckStep
+	lingers   time.Duration
 	lastEnded atomic.Pointer[time.Time]
 }
 
@@ -41,8 +42,9 @@ func (n *stuckNetwork) end() {
 func (n *stuckNetwork) LookupHost(ctx context.Context, host string) ([]string, error) {
 	if n.step == stuckLookup {
 		<-ctx.Done()
+		lingered := answerAfter(context.WithoutCancel(ctx), n.lingers)
 		n.end()
-		return nil, ctx.Err()
+		return nil, errors.Join(ctx.Err(), lingered)
 	}
 	return []string{host}, nil
 }
@@ -172,6 +174,26 @@ func TestAnAbandonedDialEndsAtOnce(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestTheCallerLeavesAnAbandonedDialOnlyWhenItHasEnded(t *testing.T) {
+	creds := natsjstest.WriteCreds(t)
+	synctest.Test(t, func(t *testing.T) {
+		network := &stuckNetwork{
+			step:    stuckLookup,
+			lingers: leaveAfter,
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), leaveAfter)
+		defer cancel()
+		started := time.Now()
+
+		err := dialRoles(ctx, stuckSettings(t, network, creds, firstURL))
+
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Dial = %v, want its deadline", err)
+		}
+		difftest.Assert(t, "the caller waited", 2*leaveAfter, time.Since(started))
+	})
 }
 
 func TestAServerThatNeverGreetsIsWaitedForOneConnectTimeoutAfterItsAccept(t *testing.T) {
