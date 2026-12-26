@@ -30,9 +30,16 @@ type RuleError struct {
 
 func (e *RuleError) Error() string {
 	if e.Route == noRoute {
-		return fmt.Sprintf("%s: service %d: %s", ErrInvalidRules, e.Service, e.Reason)
+		return fmt.Sprintf("%s: services[%d]: %s", ErrInvalidRules, e.Service, e.reason())
 	}
-	return fmt.Sprintf("%s: service %d, route %d: %s", ErrInvalidRules, e.Service, e.Route, e.Reason)
+	return fmt.Sprintf("%s: services[%d].routes[%d]: %s", ErrInvalidRules, e.Service, e.Route, e.reason())
+}
+
+func (e *RuleError) reason() string {
+	if e.Cause != nil {
+		return e.Cause.Error()
+	}
+	return e.Reason
 }
 
 func (e *RuleError) Unwrap() error {
@@ -100,7 +107,6 @@ func (r *Rules) checkService(index int, service ServiceRoutes) error {
 		return &RuleError{
 			Service: index,
 			Route:   noRoute,
-			Reason:  err.Error(),
 			Cause:   err,
 		}
 	}

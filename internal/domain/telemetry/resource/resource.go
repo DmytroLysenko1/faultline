@@ -15,7 +15,8 @@ const (
 	MaxServiceNamespaceBytes = 255
 	maxK8sNamespaceBytes     = 63
 	maxK8sPodNameBytes       = 253
-	identityFieldCount       = 4
+	serviceFieldCount        = 2
+	k8sFieldCount            = 2
 
 	asciiLastControl = 0x1F
 	asciiDelete      = 0x7F
@@ -37,18 +38,19 @@ type identity struct {
 	Field    string
 	Value    string
 	MaxBytes int
+	Required bool
 }
 
 func (r Resource) Validate() error {
-	if r.ServiceName == "" {
-		return fmt.Errorf("%w: service.name: missing", ErrInvalid)
+	service := ServiceRef{
+		Namespace: r.ServiceNamespace,
+		Name:      r.ServiceName,
+	}.identities("service.name", "service.namespace")
+	if err := validateAll(service[:]); err != nil {
+		return err
 	}
-	for _, attribute := range r.identities() {
-		if err := attribute.validate(); err != nil {
-			return err
-		}
-	}
-	return nil
+	k8s := r.k8sIdentities()
+	return validateAll(k8s[:])
 }
 
 func (r Resource) ServiceRef() ServiceRef {
@@ -59,24 +61,28 @@ func (r Resource) ServiceRef() ServiceRef {
 }
 
 func (s ServiceRef) Validate() error {
-	return Resource{
-		ServiceName:      s.Name,
-		ServiceNamespace: s.Namespace,
-	}.Validate()
+	service := s.identities("name", "namespace")
+	return validateAll(service[:])
 }
 
-func (r Resource) identities() [identityFieldCount]identity {
+func (s ServiceRef) identities(nameField, namespaceField string) [serviceFieldCount]identity {
 	return [...]identity{
 		{
-			Field:    "service.name",
-			Value:    r.ServiceName,
+			Field:    nameField,
+			Value:    s.Name,
 			MaxBytes: MaxServiceNameBytes,
+			Required: true,
 		},
 		{
-			Field:    "service.namespace",
-			Value:    r.ServiceNamespace,
+			Field:    namespaceField,
+			Value:    s.Namespace,
 			MaxBytes: MaxServiceNamespaceBytes,
 		},
+	}
+}
+
+func (r Resource) k8sIdentities() [k8sFieldCount]identity {
+	return [...]identity{
 		{
 			Field:    "k8s.namespace.name",
 			Value:    r.K8sNamespaceName,
@@ -90,7 +96,23 @@ func (r Resource) identities() [identityFieldCount]identity {
 	}
 }
 
+func validateAll(identities []identity) error {
+	for i := range identities {
+		if err := identities[i].validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (i identity) validate() error {
+	if i.Required && i.Value == "" {
+		return fmt.Errorf("%w: %s: missing", ErrInvalid, i.Field)
+	}
+	return i.validateText()
+}
+
+func (i identity) validateText() error {
 	if len(i.Value) > i.MaxBytes {
 		return fmt.Errorf("%w: %s: %d bytes > %d", ErrInvalid, i.Field, len(i.Value), i.MaxBytes)
 	}

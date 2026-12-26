@@ -56,17 +56,15 @@ func TestParseRejectsInvalidFiles(t *testing.T) {
 			want: want{Line: 8, RuleReason: "has an empty segment"}, wantErr: operation.ErrInvalidRules},
 		{name: "service without a name", args: "version: 1\nservices:\n  - namespace: shop\n    routes: [/a]\n",
 			want: want{
-				Line:       3,
-				RuleReason: "invalid resource: service.name: missing",
-			}, wantErr: operation.ErrInvalidRules},
+				Line: 3,
+			}, wantErr: resource.ErrInvalid},
 		{
 			name: "a service name no trace can have",
 			args: valid + "  - name: \"cart\\n\"\n    routes: [/a]\n",
 			want: want{
-				Line:       8,
-				RuleReason: "invalid resource: service.name: control character",
+				Line: 8,
 			},
-			wantErr: operation.ErrInvalidRules,
+			wantErr: resource.ErrInvalid,
 		},
 		{name: "service repeated through an alias",
 			args: "version: 1\nservices:\n  - &a {name: a, routes: [/x]}\n  - *a\n",
@@ -89,8 +87,8 @@ func TestParseRejectsInvalidFiles(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := routerules.Parse([]byte(tt.args))
-			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("Parse() = %v, want %v", err, tt.wantErr)
+			if !errors.Is(err, tt.wantErr) || !errors.Is(err, operation.ErrInvalidRules) {
+				t.Fatalf("Parse() = %v, want %v and ErrInvalidRules", err, tt.wantErr)
 			}
 			var got want
 			if lineErr, ok := errors.AsType[*routerules.LineError](err); ok {
@@ -121,7 +119,7 @@ func FuzzParse(f *testing.F) {
 }
 
 func TestLineErrorWithoutALineKeepsTheCause(t *testing.T) {
-	cause := &operation.RuleError{Service: 0, Route: -1, Reason: "service name is missing"}
+	cause := &operation.RuleError{Service: 0, Route: -1, Reason: "service is listed twice"}
 
 	got := (&routerules.LineError{Err: cause}).Error()
 
