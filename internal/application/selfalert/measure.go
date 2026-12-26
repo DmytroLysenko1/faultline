@@ -64,13 +64,11 @@ func (m Measure) Known() bool {
 }
 
 func (m Measure) Attrs(name string) []slog.Attr {
-	attrs := []slog.Attr{
-		slog.Float64(name+suffixAtLeast, m.AtLeast),
-	}
+	atLeast := slog.Float64(name+suffixAtLeast, m.AtLeast)
 	if !m.Known() {
-		return attrs
+		return []slog.Attr{atLeast}
 	}
-	return append(attrs, slog.Float64(name+suffixAtMost, m.AtMost))
+	return []slog.Attr{atLeast, slog.Float64(name+suffixAtMost, m.AtMost)}
 }
 
 func (m Measure) against(threshold float64) verdict {
@@ -100,35 +98,41 @@ func measureRule[T any](
 }
 
 func judged(measures []Measure, threshold float64) (Reading, verdict) {
-	reading := worstOf(measures)
-	reading.Threshold = threshold
+	above, unknown := 0, 0
 	for _, measure := range measures {
 		switch measure.against(threshold) {
 		case verdictHigh:
-			reading.Above++
+			above++
 		case verdictNoData:
-			reading.Unknown++
+			unknown++
 		case verdictLow, verdictSteady, verdictInsufficient:
 		}
 	}
-	return reading, reading.verdictOf(len(measures))
+	worst := worstOf(measures)
+	return Reading{
+		Value:     worst.AtLeast,
+		Threshold: threshold,
+		Partition: worst.Partition,
+		Above:     above,
+		Unknown:   unknown,
+	}, measured(len(measures), above, unknown)
 }
 
-func worstOf(measures []Measure) Reading {
-	var worst Reading
+func worstOf(measures []Measure) Measure {
+	var worst Measure
 	for index, measure := range measures {
-		if index == 0 || measure.AtLeast > worst.Value {
-			worst.Value, worst.Partition = measure.AtLeast, measure.Partition
+		if index == 0 || measure.AtLeast > worst.AtLeast {
+			worst = measure
 		}
 	}
 	return worst
 }
 
-func (r *Reading) verdictOf(measured int) verdict {
+func measured(partitions, above, unknown int) verdict {
 	switch {
-	case r.Above > 0:
+	case above > 0:
 		return verdictHigh
-	case measured == 0 || r.Unknown > 0:
+	case partitions == 0 || unknown > 0:
 		return verdictNoData
 	}
 	return verdictLow
