@@ -13,7 +13,7 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
-	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
@@ -85,7 +85,7 @@ func TestARoleThatCanDeleteTheTokenBucketExitsWithTwo(t *testing.T) {
 	run := runIngesterChild(t, envNATSURL+"="+cluster.URLs()[0])
 
 	refused := lo.Filter(run.lines, func(line map[string]any, _ int) bool {
-		return line["msg"] == rolestacktest.EventWriteNotDenied
+		return line["msg"] == selfalert.NATSWriteNotDenied
 	})
 	difftest.Assert(t, "outcome", commandOutcome{
 		Code:    exitConfig,

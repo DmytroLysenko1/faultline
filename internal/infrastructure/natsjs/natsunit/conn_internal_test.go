@@ -16,6 +16,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
@@ -393,7 +394,7 @@ func TestTheLastWriteProbeSetsReadinessAndReportsAnOpenWrite(t *testing.T) {
 
 			got := guardWant{
 				Ready:  unit.ready(),
-				Events: len(logs.All(t, rolestacktest.EventWriteNotDenied)),
+				Events: len(logs.All(t, selfalert.NATSWriteNotDenied)),
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("after the probe (-want +got):\n%s", diff)

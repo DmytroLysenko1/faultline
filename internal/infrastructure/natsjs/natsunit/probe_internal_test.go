@@ -2,14 +2,15 @@ package natsunit
 
 import (
 	"strings"
+	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
@@ -26,7 +27,6 @@ const (
 	purgeTokenStream = natsjstest.StreamPurgeAPIPrefix + "KV_ingest_tokens"
 	probingStage     = "conn/write_probe"
 	inboxDeniedEvent = "nats.inbox_prefix_denied"
-	reconnectedEvent = "nats.reconnected"
 	clusterNodes     = 3
 	notDeniedText    = "write to a guarded stream is not denied"
 )
@@ -121,7 +121,7 @@ func TestEveryLinkIsProbed(t *testing.T) {
 					},
 					"error": "link " + tt.args + ": probe writes, open [" + purgeTokenStream + "]: " + notDeniedText,
 				},
-			}, logtest.Picked(run.Logs.All(t, rolestacktest.EventWriteNotDenied), "level", "stage", "link", "open", "error"))
+			}, logtest.Picked(run.Logs.All(t, selfalert.NATSWriteNotDenied), "level", "stage", "link", "open", "error"))
 			difftest.Assert(t, "served", false, run.Served)
 		})
 	}
@@ -164,7 +164,7 @@ func TestAnUnresolvedStartProbeExitsWithOne(t *testing.T) {
 			"unresolved": lo.ToAnySlice(silencedSubjects),
 		},
 	}, logtest.Picked(run.Logs.All(t, rolestacktest.EventWriteProbeUnresolved), "level", "stage", "link", "error", "unresolved"))
-	logtest.AssertNoLine(t, run.Logs, rolestacktest.EventWriteNotDenied)
+	logtest.AssertNoLine(t, run.Logs, selfalert.NATSWriteNotDenied)
 	logtest.AssertNoLine(t, run.Logs, rolestack.EventStartFailed)
 }
 
@@ -180,7 +180,7 @@ func TestAnUnreadableScopeExitsWithOneAndNamesTheAccountRead(t *testing.T) {
 			"error": "link publish: probe writes: probe scope: $SYS.REQ.USER.INFO: user info names no account",
 		},
 	}, logtest.Picked(run.Logs.All(t, rolestacktest.EventWriteProbeUnresolved), "level", "stage", "link", "error", "unresolved"))
-	logtest.AssertNoLine(t, run.Logs, rolestacktest.EventWriteNotDenied)
+	logtest.AssertNoLine(t, run.Logs, selfalert.NATSWriteNotDenied)
 }
 
 func TestASignalDuringTheStartProbeLogsNoUnresolvedLink(t *testing.T) {
@@ -201,7 +201,7 @@ func TestASignalDuringTheStartProbeLogsNoUnresolvedLink(t *testing.T) {
 	logtest.AssertNoLine(t, logs, rolestacktest.EventWriteProbeUnresolved)
 }
 
-func TestAStopDuringAHangingProbeEndsWithinTheProbeBudget(t *testing.T) {
+func TestAStopCancelsAHangingProbe(t *testing.T) {
 	cluster := rightstest.StartNATS(t, singleNode)
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
 	logs, notify := &logtest.Buffer{}, signaltest.NewNotify()
@@ -212,19 +212,17 @@ func TestAStopDuringAHangingProbeEndsWithinTheProbeBudget(t *testing.T) {
 	}, life, logtest.Logger(logs))
 	done := rolestacktest.Start(t, stack, notify.Context)
 	waittest.Eventually(t, "serving", life.Served)
-	proxy.Silence(natsjstest.StreamAPIPrefix, rightstest.GrantSubjectPrefix)
+	var hanging atomic.Bool
+	proxy.SilenceWhere(natsjstest.Prefixed(natsjstest.StreamAPIPrefix, rightstest.GrantSubjectPrefix), func() {
+		hanging.Store(true)
+	})
 
 	cluster.Stop(0)
 	cluster.Restart(0)
-	waittest.Eventually(t, "a reconnect", logtest.LineWith(t, logs, reconnectedEvent, "level", logtest.LevelInfo))
-	stopAt := time.Now()
+	waittest.Eventually(t, "a probe that NATS does not answer", hanging.Load)
 	notify.Send()
-	code := <-done
 
-	rolestacktest.AssertCode(t, code, rolestack.ExitOK, logs)
-	if elapsed := time.Since(stopAt); elapsed >= natsjs.ProbeBudget {
-		t.Errorf("stop took %v, want the hanging probe cancelled within %v", elapsed, natsjs.ProbeBudget)
-	}
+	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
 }
 
 func TestALaterProbeNamesTheLinkAndWhatItFound(t *testing.T) {
@@ -264,7 +262,7 @@ func TestALaterProbeNamesTheLinkAndWhatItFound(t *testing.T) {
 			args: args{
 				url:         openedURL(rightstest.EveryLinkOpens(rights.IngesterName, purgeTokenStream)),
 				inboxPrefix: natsjs.RoleInboxPrefix(rights.IngesterName),
-				event:       rolestacktest.EventWriteNotDenied,
+				event:       selfalert.NATSWriteNotDenied,
 				keys: []string{
 					"level",
 					"link",

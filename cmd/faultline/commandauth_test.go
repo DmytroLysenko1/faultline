@@ -10,6 +10,7 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
@@ -227,7 +228,7 @@ func TestEveryNATSCommandRefusesWritesItsRightsShouldDeny(t *testing.T) {
 					provisionerClient: {tokenProbeSubject},
 				}),
 				user:    rights.ProvisionerName,
-				command: provisionReported(rolestacktest.EventWriteNotDenied),
+				command: provisionReported(selfalert.NATSWriteNotDenied),
 			},
 			want: commandOutcome{
 				Code:    exitConfig,
@@ -239,7 +240,7 @@ func TestEveryNATSCommandRefusesWritesItsRightsShouldDeny(t *testing.T) {
 			args: args{
 				rightsOf: subscribing(provisionerClient, isolatedTokenRead),
 				user:     rights.ProvisionerName,
-				command:  provisionReported(rolestacktest.EventWriteNotDenied),
+				command:  provisionReported(selfalert.NATSWriteNotDenied),
 			},
 			want: commandOutcome{
 				Code:    exitConfig,

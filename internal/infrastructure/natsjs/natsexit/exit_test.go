@@ -12,6 +12,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
@@ -242,7 +243,7 @@ func TestAGuardProbeThatCouldNotDecideOnlyWarns(t *testing.T) {
 				Found: true,
 				Code:  rolestack.ExitConfig,
 				Level: slog.LevelError,
-				Event: rolestacktest.EventWriteNotDenied,
+				Event: selfalert.NATSWriteNotDenied,
 				Hint: "the NATS user of this link may call the listed subjects; its rights must deny them " +
 					"(JetStream API calls that change or destroy streams, consumers, messages or the token bucket, " +
 					"and server monitoring); take the rights from the generator output (hack/natsaccounts); " +
