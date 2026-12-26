@@ -3,12 +3,16 @@ package natsjstest
 import (
 	"bufio"
 	"errors"
+	"io"
 	"net"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/nats-io/nats.go"
 
@@ -27,7 +31,10 @@ const (
 	reconnectForever  = -1
 )
 
-const collectionsToEmptyAPool = 2
+const (
+	collectionsToEmptyAPool = 2
+	yearOfSynctest          = 2025
+)
 
 var errSilentServerGone = errors.New("the silent server is gone")
 
@@ -40,15 +47,17 @@ type SilentServer struct {
 
 func ConnectSilent(tb testing.TB, options ...nats.Option) *SilentServer {
 	tb.Helper()
+	KeepPooledTimersInTheirBubble(tb)
 	silent := &SilentServer{}
-	client, err := nats.Connect(natsScheme+porttest.Refused, append([]nats.Option{
-		nats.SetCustomDialer(silentDialer{
-			tb:     tb,
-			silent: silent,
-		}),
+	defaults := []nats.Option{
 		nats.ReconnectBufSize(noReconnectBuffer),
 		nats.MaxReconnects(reconnectForever),
-	}, options...)...)
+	}
+	dialer := nats.SetCustomDialer(silentDialer{
+		tb:     tb,
+		silent: silent,
+	})
+	client, err := nats.Connect(natsScheme+porttest.Refused, append(slices.Concat(defaults, options), dialer)...)
 	if err != nil {
 		tb.Fatalf("connect to the silent server: %v", err)
 	}
@@ -56,12 +65,27 @@ func ConnectSilent(tb testing.TB, options ...nats.Option) *SilentServer {
 	tb.Cleanup(func() {
 		client.Close()
 		silent.served.Wait()
-		dropTimersPooledInABubble()
 	})
 	return silent
 }
 
-func dropTimersPooledInABubble() {
+func KeepPooledTimersInTheirBubble(tb testing.TB) {
+	tb.Helper()
+	if !insideABubble() {
+		return
+	}
+	dropPooledTimers()
+	tb.Cleanup(func() {
+		synctest.Wait()
+		dropPooledTimers()
+	})
+}
+
+func insideABubble() bool {
+	return time.Now().Year() < yearOfSynctest
+}
+
+func dropPooledTimers() {
 	for range collectionsToEmptyAPool {
 		runtime.GC()
 	}
@@ -92,24 +116,31 @@ func (d silentDialer) Dial(string, string) (net.Conn, error) {
 }
 
 func answerOnlyPings(conn net.Conn) {
-	if _, err := conn.Write([]byte(silentInfo)); err != nil {
-		return
-	}
-	lines := bufio.NewReader(conn)
+	lines := Greet(conn)
 	var gone error
 	for gone == nil {
-		gone = answerNextLine(conn, lines)
+		_, gone = answerNextLine(conn, lines)
 	}
 }
 
-func answerNextLine(conn net.Conn, lines *bufio.Reader) error {
+func Greet(server net.Conn) *bufio.Reader {
+	lines := bufio.NewReader(server)
+	_, gone := io.WriteString(server, silentInfo)
+	greeted := false
+	for gone == nil && !greeted {
+		greeted, gone = answerNextLine(server, lines)
+	}
+	return lines
+}
+
+func answerNextLine(conn net.Conn, lines *bufio.Reader) (bool, error) {
 	line, err := lines.ReadString(lineEnd)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !strings.HasPrefix(line, silentPing) {
-		return nil
+		return false, nil
 	}
-	_, err = conn.Write([]byte(silentPong))
-	return err
+	_, err = io.WriteString(conn, silentPong)
+	return true, err
 }

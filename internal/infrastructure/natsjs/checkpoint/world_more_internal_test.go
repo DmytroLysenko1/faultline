@@ -10,6 +10,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 )
 
@@ -112,7 +113,7 @@ func (w *world) count(match func(f *natsjstest.Frame) bool) *atomic.Int32 {
 }
 
 func isPointerRead(f *natsjstest.Frame) bool {
-	return strings.HasPrefix(f.Subject, "$JS.API.STREAM.MSG.GET."+kvStreamPrefix+PointerBucket)
+	return strings.HasPrefix(f.Subject, "$JS.API.STREAM.MSG.GET."+natsjs.KVStreamPrefix+PointerBucket)
 }
 
 func isRequest(f *natsjstest.Frame) bool {

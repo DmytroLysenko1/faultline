@@ -58,7 +58,7 @@ func provisionAll(ctx context.Context, config *Config, within time.Duration) err
 		return timedOut(budgeted, err)
 	}
 	err = timedOut(budgeted, provisionOver(budgeted, conn, config))
-	return errors.Join(err, conn.Close(ctx))
+	return errors.Join(err, natsexit.WarnCut(ctx, config.Logger, conn.Close(ctx)))
 }
 
 func timedOut(ctx context.Context, err error) error {

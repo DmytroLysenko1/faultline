@@ -27,7 +27,6 @@ const (
 	sentAgain           = 2
 	unavailableAnswer   = `{"error":{"code":503,"err_code":10008,"description":"JetStream system temporarily unavailable"}}`
 	accountLimitsAnswer = `{"error":{"code":400,"err_code":10002,"description":"resource limits exceeded for account"}}`
-	resourcesAnswer     = `{"error":{"code":503,"err_code":10047,"description":"insufficient storage resources available"}}`
 	stopAtTheFits       = 3 * time.Second
 	keptObjects         = 4
 	heldPosition        = 5
@@ -194,7 +193,13 @@ func TestEachRefusalOfSpaceHasItsClassAndOnlyAFullBucketSweepsTheNextCycleOnce(t
 	}{
 		{name: "maximum bytes exceeded", args: storeFullAnswer, want: sweptClass{Class: "bucket_full", Sweeps: 1}},
 		{name: "account limits", args: accountLimitsAnswer, want: sweptClass{Class: "account_full"}},
-		{name: "insufficient resources", args: resourcesAnswer, want: sweptClass{Class: "insufficient_resources"}},
+		{
+			name: "insufficient resources",
+			args: natsjstest.NoRoomAnswer,
+			want: sweptClass{
+				Class: "insufficient_resources",
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 )
@@ -26,6 +27,8 @@ const (
 var (
 	errNoOutput       = errors.New("-out is required")
 	errLooseOutputDir = errors.New("exists and is not a directory only its owner can open, pass a new -out")
+	errIssuedBefore   = errors.New("holds issued accounts, and new ones would hide the journal, the checkpoints " +
+		"and the tokens: keep these files or pass a new -out")
 )
 
 func main() {
@@ -79,6 +82,9 @@ func writeConf(dir string, set *accounts) error {
 	if err := writeDirectory(dir); err != nil {
 		return err
 	}
+	if err := refuseIssued(dir); err != nil {
+		return err
+	}
 	return writeFile(filepath.Join(dir, confFile), []byte(conf))
 }
 
@@ -124,12 +130,26 @@ func checkDirectory(dir string) error {
 	return nil
 }
 
-func writeFile(path string, data []byte) error {
-	if err := os.WriteFile(path, data, fileMode); err != nil {
+func refuseIssued(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
 		return err
 	}
-	if err := os.Chmod(path, fileMode); err != nil {
-		return err
+	if slices.ContainsFunc(entries, isIssued) {
+		return fmt.Errorf("%s %w", dir, errIssuedBefore)
 	}
 	return nil
+}
+
+func isIssued(entry fs.DirEntry) bool {
+	return entry.Name() == confFile || filepath.Ext(entry.Name()) == credsExtension
+}
+
+func writeFile(path string, data []byte) error {
+	file, err := os.OpenFile(filepath.Clean(path), os.O_WRONLY|os.O_CREATE|os.O_EXCL, fileMode)
+	if err != nil {
+		return err
+	}
+	_, writeErr := file.Write(data)
+	return errors.Join(writeErr, file.Close())
 }

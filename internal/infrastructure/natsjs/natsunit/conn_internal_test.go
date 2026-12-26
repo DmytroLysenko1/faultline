@@ -3,6 +3,7 @@ package natsunit
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -16,20 +17,23 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/signaltest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
 const (
 	testInstance   = "natsunit-test"
 	linksPerConn   = 3
 	stopRaceRounds = 200
-	connectWithin  = time.Second
 )
 
 func TestMain(m *testing.M) {
@@ -38,25 +42,14 @@ func TestMain(m *testing.M) {
 
 func dialTest(t *testing.T, url string) *natsjs.Conn {
 	t.Helper()
-	return natsunittest.Dial(t, &natsjs.ConnOptions{
-		URLs:           []string{url},
-		CredsFile:      natsjstest.WriteCreds(t),
-		Name:           testInstance,
-		ConnectTimeout: connectWithin,
-		Clock:          clock.System{},
-	})
+	return natsunittest.DialAs(t, url, natsjstest.WriteCreds(t), testInstance)
 }
 
 func refusedConns(t *testing.T) *Conns {
 	t.Helper()
 	logger := logtest.Logger(&logtest.Buffer{})
-	_, conns := connLayerOf(t, &natsjs.ConnOptions{
-		URLs:           []string{natsjstest.RefusedURL},
-		CredsFile:      natsjstest.WriteCreds(t),
-		Name:           testInstance,
-		ConnectTimeout: connectWithin,
-		Clock:          clock.System{},
-	}, rights.IngesterName, rolestack.NewLifecycle(logger), logger)
+	options := natsunittest.OptionsOf(natsjstest.RefusedURL, natsjstest.WriteCreds(t), testInstance)
+	_, conns := connLayerOf(t, options, rights.IngesterName, rolestack.NewLifecycle(logger), logger)
 	return conns
 }
 
@@ -221,6 +214,139 @@ func TestTheStopReportsTheCauseOfALinkClosedBeforeIt(t *testing.T) {
 		t.Errorf("stop = %v, want the closed feed link named", err)
 	}
 }
+
+func unansweredConns(t *testing.T, logs *logtest.Buffer) *Conns {
+	t.Helper()
+	proxy := natsjstest.StartProxy(t, natsjstest.StartWithoutJetStream(t))
+	settings := natsunittest.Settings(t, natsunittest.OptionsOf(proxy.URL(), natsjstest.WriteCreds(t), testInstance))
+	conn := natsunittest.DialOnce(t, settings)
+	proxy.AnswerNoFlushFromNow()
+	return &Conns{
+		conn:        conn,
+		stopping:    make(chan struct{}),
+		cancelProbe: func() {},
+		sup:         rolestacktest.Idle(),
+		logger:      logtest.Logger(logs),
+	}
+}
+
+func TestAGoodbyeOutOfTimeIsAWarningNotAFailure(t *testing.T) {
+	tests := []struct {
+		name string
+		args func(conns *Conns, ctx context.Context) error
+	}{
+		{
+			name: "at the stop",
+			args: (*Conns).Stop,
+		},
+		{
+			name: "at the sever",
+			args: (*Conns).Sever,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs := &logtest.Buffer{}
+			conns := unansweredConns(t, logs)
+
+			err := tt.args(conns, t.Context())
+			if err != nil {
+				t.Errorf("the conn layer ended with %v, want nil", err)
+			}
+
+			natsunittest.AssertPublishCut(t, logs)
+			for _, link := range conns.conn.Links() {
+				<-link.Closed
+			}
+		})
+	}
+}
+
+func quietConns(t *testing.T, waits func(ctx context.Context, name string) (bool, error)) *Conns {
+	t.Helper()
+	link := func(role string) *natsjs.Link {
+		closed := make(chan struct{})
+		return &natsjs.Link{
+			Role: role,
+			NATS: natsjstest.ConnectSilent(t, nats.ClosedHandler(func(*nats.Conn) {
+				close(closed)
+			})).NATS,
+			Closed: closed,
+		}
+	}
+	return &Conns{
+		conn: &natsjs.Conn{
+			Publish: link("publish"),
+			Feed:    link("feed"),
+			Control: link("control"),
+		},
+		stopping:    make(chan struct{}),
+		cancelProbe: func() {},
+		sup: &rolestacktest.Supervised{
+			Waits: waits,
+		},
+		logger: logtest.Logger(&logtest.Buffer{}),
+	}
+}
+
+func TestTheStopWaitsForTheProbeShortlyBeforeTheCloseAndFullyAfterIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var budgets []time.Duration
+		conns := quietConns(t, func(ctx context.Context, _ string) (bool, error) {
+			deadline, _ := ctx.Deadline()
+			budgets = append(budgets, time.Until(deadline))
+			return false, nil
+		})
+
+		err := conns.Stop(t.Context())
+		if err != nil {
+			t.Errorf("Stop = %v, want nil", err)
+		}
+
+		difftest.Assert(t, "waits", []time.Duration{100 * time.Millisecond, 500 * time.Millisecond}, budgets)
+	})
+}
+
+func TestTheStopReportsTheErrorOfTheProbe(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		probeFailed := errors.New("the probe failed")
+		conns := quietConns(t, func(context.Context, string) (bool, error) {
+			return true, probeFailed
+		})
+
+		if err := conns.Stop(t.Context()); !errors.Is(err, probeFailed) {
+			t.Errorf("Stop = %v, want the error of the probe", err)
+		}
+	})
+}
+
+func TestAFailedSaveWithAnUnclosedLinkStaysAFailure(t *testing.T) {
+	logs, notify := &logtest.Buffer{}, signaltest.NewNotify()
+	proxy := natsjstest.StartProxy(t, rightstest.StartNATS(t, singleNode).URLs()[0])
+	life := rolestack.NewLifecycle(logtest.Logger(logs))
+	conn, _ := connLayerOf(t, probedOptions(t, proxy.URL()), rights.ProcessorName, life, logtest.Logger(logs))
+	saving := &rolestacktest.Layer{
+		Name:    "saving",
+		StopErr: errors.New("the save failed"),
+	}
+	stack := rolestacktest.With(&rolestack.Stack{
+		Layers: []rolestack.Layer{conn, saving.Build(&logtest.EventLog{})},
+	}, life, logtest.Logger(logs))
+	done := rolestacktest.Start(t, stack, notify.Context)
+	waittest.Eventually(t, "serving", life.Served)
+	proxy.AnswerNoFlushFromNow()
+
+	notify.Send()
+
+	rolestacktest.AssertCode(t, <-done, rolestack.ExitFailure, logs)
+	waittest.Eventually(t, "the publish link is closed by force",
+		logtest.LineWith(t, logs, natsjs.EventClosedByForce, "connection", "publish"))
+	failed := logs.Event(t, "lifecycle.stop_failed")
+	if layers, _ := failed["layers"].([]any); !slices.Contains(layers, any("saving")) {
+		t.Errorf("failed layers = %v, want the one that did not save", layers)
+	}
+}
+
 func TestASeveredConnectionWaitsForItsStopInsteadOfExiting(t *testing.T) {
 	url := natsjstest.StartWithoutJetStream(t)
 	severed := &Conns{
@@ -333,7 +459,6 @@ func TestTheRetryJitterSpreadsBothWaysWithinAFifth(t *testing.T) {
 
 const (
 	guardSubject = "guard.write"
-	guardEvent   = "nats.write_not_denied"
 	guardUser    = "guarded"
 )
 
@@ -406,7 +531,7 @@ func TestTheLastWriteProbeSetsReadinessAndReportsAnOpenWrite(t *testing.T) {
 
 			got := guardWant{
 				Ready:  unit.ready(),
-				Events: len(logs.All(t, guardEvent)),
+				Events: len(logs.All(t, selfalert.NATSWriteNotDenied)),
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("after the probe (-want +got):\n%s", diff)

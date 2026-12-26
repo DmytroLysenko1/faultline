@@ -162,7 +162,7 @@ func DialChecked(ctx context.Context, settings ConnSettings, guards func(ProbeSc
 		return nil, fmt.Errorf("connect to NATS: %w", cmp.Or(ctx.Err(), err))
 	}
 	if _, err := Admit(ctx, conn, settings, guards, []*Link{conn.Control}); err != nil {
-		return nil, errors.Join(err, closeAll(ctx, conn.Links()))
+		return nil, errors.Join(err, discard(ctx, conn.Links()))
 	}
 	return conn, nil
 }

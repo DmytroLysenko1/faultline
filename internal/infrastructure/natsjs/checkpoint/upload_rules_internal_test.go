@@ -2,6 +2,7 @@ package checkpoint
 
 import (
 	"context"
+	"net"
 	"testing"
 	"time"
 
@@ -225,6 +226,11 @@ func TestChunkRetryableKeepsOnlyWhatTheBucketRecoversFrom(t *testing.T) {
 		{name: "a timeout", args: context.DeadlineExceeded, want: true},
 		{name: "no responders", args: nats.ErrNoResponders, want: true},
 		{name: "disconnected", args: nats.ErrDisconnected, want: true},
+		{
+			name: "a write into a connection that was cut",
+			args: net.ErrClosed,
+			want: true,
+		},
 		{name: "in process", args: &jetstream.APIError{ErrorCode: 10158}, want: true},
 		{name: "not the leader", args: &jetstream.APIError{ErrorCode: 10009}, want: true},
 		{name: "too many requests", args: &jetstream.APIError{ErrorCode: 10167}, want: true},

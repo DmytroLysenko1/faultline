@@ -456,6 +456,38 @@ func (r *recordedStop) Stop(ctx context.Context) error {
 	return r.err
 }
 
+type lingeringSupervisor struct {
+	rolestack.Supervisor
+	component string
+	until     <-chan struct{}
+}
+
+func (l lingeringSupervisor) Spawn(component string, run func() error) {
+	if component != l.component {
+		l.Supervisor.Spawn(component, run)
+		return
+	}
+	l.Supervisor.Spawn(component, func() error {
+		err := run()
+		<-l.until
+		return err
+	})
+}
+
+type lingeringUnit struct {
+	rolestack.Unit
+	component string
+	until     <-chan struct{}
+}
+
+func (l lingeringUnit) Start(ctx context.Context, sup rolestack.Supervisor) error {
+	return l.Unit.Start(ctx, lingeringSupervisor{
+		Supervisor: sup,
+		component:  l.component,
+		until:      l.until,
+	})
+}
+
 func TestAnAbandonedPartitionStopToleratesTheClosedConnection(t *testing.T) {
 	cluster := rightstest.StartNATS(t, singleNode)
 	config := finalOnlyConfig(t)
@@ -475,12 +507,17 @@ func TestAnAbandonedPartitionStopToleratesTheClosedConnection(t *testing.T) {
 		done:   make(chan struct{}),
 	}
 	conn.Unit = closed
+	partitionStopped := make(chan struct{})
 	abandoned := &recordedStop{
-		Unit:   partition.Unit,
+		Unit: lingeringUnit{
+			Unit:      partition.Unit,
+			component: run.unit.component(componentCheckpoint),
+			until:     partitionStopped,
+		},
 		events: events,
 		name:   "p0",
 		hold:   closed.done,
-		done:   make(chan struct{}),
+		done:   partitionStopped,
 	}
 	partition.Unit = abandoned
 	partition.StopBudget = abandonedStopBudget

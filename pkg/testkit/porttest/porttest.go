@@ -17,6 +17,7 @@ import (
 
 const (
 	Network       = "tcp"
+	PacketNetwork = "udp"
 	Loopback      = "127.0.0.1:0"
 	LoopbackHost  = "127.0.0.1"
 	Refused       = "127.0.0.1:1"
@@ -45,6 +46,21 @@ func Listen(tb testing.TB) net.Listener {
 		Listener: listener,
 		tb:       tb,
 	}
+}
+
+func ListenPacket(tb testing.TB) net.PacketConn {
+	tb.Helper()
+	var config net.ListenConfig
+	socket, err := config.ListenPacket(tb.Context(), PacketNetwork, Loopback)
+	if err != nil {
+		tb.Fatalf("ListenPacket: %v", err)
+	}
+	tb.Cleanup(func() {
+		if err := socket.Close(); err != nil {
+			tb.Errorf("close packet socket %s: %v", socket.LocalAddr(), err)
+		}
+	})
+	return socket
 }
 
 func (h *heldListener) Close() error {

@@ -27,6 +27,8 @@ const (
 	opRead = "read"
 )
 
+var errAuthTimeout = errors.New("nats: authentication timeout")
+
 type Reason uint8
 
 const (
@@ -140,6 +142,14 @@ var clientRules = []clientRule{
 	{target: nats.ErrConnectionDraining, reason: ReasonClosed},
 	{target: nats.ErrConnectionReconnecting, reason: ReasonDisconnected},
 	{target: nats.ErrDisconnected, reason: ReasonDisconnected},
+	{
+		target: errSocketWrite,
+		reason: ReasonDisconnected,
+	},
+	{
+		target: net.ErrClosed,
+		reason: ReasonDisconnected,
+	},
 }
 
 type PublishError struct {
@@ -275,9 +285,19 @@ func noServers(err error) bool {
 	return errors.Is(err, nats.ErrNoServers)
 }
 
+type joinedErrors interface {
+	error
+	Unwrap() []error
+}
+
 func timedOut(err error, op string) bool {
-	failure, found := errors.AsType[*net.OpError](err)
-	return found && failure.Op == op && failure.Timeout()
+	if failure, found := errors.AsType[*net.OpError](err); found && failure.Op == op && failure.Timeout() {
+		return true
+	}
+	several, found := errors.AsType[joinedErrors](err)
+	return found && slices.ContainsFunc(several.Unwrap(), func(one error) bool {
+		return timedOut(one, op)
+	})
 }
 
 func networkErrors() []error {
@@ -287,7 +307,9 @@ func networkErrors() []error {
 		syscall.EHOSTUNREACH,
 		syscall.ENETUNREACH,
 		nats.ErrTimeout,
+		errAuthTimeout,
 		context.DeadlineExceeded,
+		errSocketWrite,
 	}
 }
 

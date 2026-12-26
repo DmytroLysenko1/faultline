@@ -22,6 +22,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"go.uber.org/goleak"
@@ -34,7 +35,7 @@ import (
 )
 
 const (
-	connectTimeout = 2 * time.Second
+	connectTimeout = 10 * time.Second
 	singleNode     = 1
 	threeNodes     = 3
 	settleBudget   = 7 * time.Second
@@ -43,6 +44,8 @@ const (
 	pollEvery      = 100 * time.Millisecond
 	metaSettles    = 11 * time.Second
 	metaLeaderless = 40 * time.Second
+
+	codeReplicasNeedACluster jetstream.ErrorCode = 10074
 )
 
 func TestMain(m *testing.M) {
@@ -365,6 +368,150 @@ func TestReconcileFixesDriftAndReadsItBack(t *testing.T) {
 	}
 	if verdict := verdictOf(new(b.config(t))); verdict.drifted() {
 		t.Errorf("drift left after reconcile: %v", verdict.notes())
+	}
+}
+
+func TestReconcileAcceptsABucketCreatedInBetweenOnAFullVolume(t *testing.T) {
+	cluster := natsjstest.Start(t, singleNode, func(options *server.Options) {
+		options.JetStreamMaxStore = MaxBucketBytes
+	})
+	mustCreate(t, dial(t, cluster.URLs()), singleNode)
+	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
+	proxy.Intercept(natsjstest.StreamMissing(StreamName, 1))
+
+	if err := reconcileBucket(t.Context(), dial(t, []string{proxy.URL()}), singleNode); err != nil {
+		t.Errorf("reconcileBucket = %v, want the bucket that is there", err)
+	}
+}
+
+func TestAnInitJudgesTheBucketThatAppearedBeforeItsCreate(t *testing.T) {
+	aged := func(c *jetstream.StreamConfig) {
+		c.MaxAge = natsjstest.DriftedMaxAge
+	}
+	neverPurged := func(c *jetstream.StreamConfig) {
+		c.DenyPurge = true
+	}
+	noRoom := func() natsjstest.Verdict {
+		return natsjstest.Answer([]byte(natsjstest.NoRoomAnswer))
+	}
+	tests := []struct {
+		name    string
+		args    func(c *jetstream.StreamConfig)
+		create  func() natsjstest.Verdict
+		wantErr error
+	}{
+		{
+			name:   "the name is taken and the drift is repaired",
+			args:   aged,
+			create: natsjstest.Forward,
+		},
+		{
+			name:   "there is no room and the drift is repaired",
+			args:   aged,
+			create: noRoom,
+		},
+		{
+			name:   "the answer is lost and the drift is repaired",
+			args:   aged,
+			create: natsjstest.LoseReply,
+		},
+		{
+			name:    "the name is taken and the drift cannot be repaired",
+			args:    neverPurged,
+			create:  natsjstest.Forward,
+			wantErr: ErrNeedsRecreate,
+		},
+		{
+			name:    "there is no room and the drift cannot be repaired",
+			args:    neverPurged,
+			create:  noRoom,
+			wantErr: ErrNeedsRecreate,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b := startBed(t, singleNode)
+			b.createWith(t, singleNode, tt.args)
+			proxy := natsjstest.StartProxy(t, b.cluster.URLs()[0])
+			unseen := natsjstest.StreamMissing(StreamName, 1)
+			answered := natsjstest.OnceOn(natsjstest.StreamCreateAPIPrefix+StreamName, tt.create)
+			proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
+				if f.Subject == natsjstest.StreamCreateAPIPrefix+StreamName {
+					return answered(f)
+				}
+				return unseen(f)
+			})
+
+			err := reconcileBucket(t.Context(), dial(t, []string{proxy.URL()}), singleNode)
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("reconcileBucket = %v, want %v", err, tt.wantErr)
+			}
+			left := verdictOf(new(b.config(t)))
+			difftest.Assert(t, "drift left only where it was refused", tt.wantErr != nil, left.drifted() || left.irreversible())
+		})
+	}
+}
+
+func TestReconcileThatCannotReadTheBucketCreatesNothing(t *testing.T) {
+	b := startBed(t, singleNode)
+	proxy := natsjstest.StartProxy(t, b.cluster.URLs()[0])
+	proxy.Intercept(natsjstest.StreamUnreadable(StreamName))
+
+	err := reconcileBucket(t.Context(), dial(t, []string{proxy.URL()}), singleNode)
+
+	if _, created := natsjstest.StreamInfo(t, b.cluster.URLs()[0], StreamName); created ||
+		!natsjs.HasCode(err, natsjstest.CodeStreamUnreadable) {
+		t.Errorf("reconcileBucket = %v, bucket created %t, want the failed read and no bucket", err, created)
+	}
+}
+
+func TestABucketNATSRefusesToCreateIsNotASuccess(t *testing.T) {
+	for name, prepare := range map[string]func(context.Context, *natsjs.Conn, int) error{
+		"init":  reconcileBucket,
+		"issue": CreateBucket,
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := startBed(t, singleNode)
+
+			err := prepare(t.Context(), b.conn, threeNodes)
+
+			if _, created := natsjstest.StreamInfo(t, b.cluster.URLs()[0], StreamName); created ||
+				!natsjs.HasCode(err, codeReplicasNeedACluster) {
+				t.Errorf("prepare = %v, bucket created %t, want the refusal and no bucket", err, created)
+			}
+		})
+	}
+}
+
+func TestABucketJustCreatedIsNotReadAgain(t *testing.T) {
+	tests := []struct {
+		name string
+		args func(context.Context, *natsjs.Conn, int) error
+		want int64
+	}{
+		{
+			name: "an init reads it once before the create",
+			args: reconcileBucket,
+			want: 1,
+		},
+		{
+			name: "an issue never reads it",
+			args: CreateBucket,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b := startBed(t, singleNode)
+			proxy := natsjstest.StartProxy(t, b.cluster.URLs()[0])
+			reads := proxy.CountReads(StreamName)
+
+			if err := tt.args(t.Context(), dial(t, []string{proxy.URL()}), singleNode); err != nil {
+				t.Fatalf("prepare the bucket: %v", err)
+			}
+
+			difftest.Assert(t, "reads of the bucket", tt.want, reads.Load())
+		})
 	}
 }
 

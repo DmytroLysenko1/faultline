@@ -22,7 +22,6 @@ import (
 
 const (
 	looseMode     = 0o755
-	looseFileMode = 0o644
 	preloadOpen   = "resolver_preload: {"
 	preloadClose  = "}"
 	preloadSplit  = ": "
@@ -107,14 +106,11 @@ func TestOnlyTheOwnerCanReadTheGeneratedFiles(t *testing.T) {
 			},
 		},
 		{
-			name: "a conf others could read",
+			name: "an empty directory only its owner can open",
 			prepare: func(t *testing.T, dir string) {
 				t.Helper()
 				if err := os.Mkdir(dir, directoryMode); err != nil {
 					t.Fatalf("Mkdir: %v", err)
-				}
-				if err := os.WriteFile(filepath.Join(dir, confFile), nil, looseFileMode); err != nil {
-					t.Fatalf("WriteFile: %v", err)
 				}
 			},
 		},

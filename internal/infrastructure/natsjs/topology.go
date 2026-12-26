@@ -55,6 +55,8 @@ const (
 	DeadLetterMaxBytes      = 1 << 30
 	deadLetterMinDuplicates = 5 * time.Minute
 
+	KVStreamPrefix = "KV_"
+
 	metaVersion    = "config_version"
 	metaPartitions = "partitions"
 
