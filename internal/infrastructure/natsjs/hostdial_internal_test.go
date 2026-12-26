@@ -7,11 +7,11 @@ import (
 	"net"
 	"os"
 	"slices"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"github.com/nats-io/nats.go"
 	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
@@ -254,6 +254,85 @@ func TestAFailedLookupIsReportedInTheWordsOfTheResolver(t *testing.T) {
 	}
 }
 
+type failingAddresses map[string]error
+
+func (f failingAddresses) DialContext(_ context.Context, _, address string) (net.Conn, error) {
+	return nil, f[address]
+}
+
+type failingNetwork struct {
+	namedAddresses
+	failingAddresses
+}
+
+func dialFailed(cause syscall.Errno) error {
+	return &net.OpError{
+		Op:  opDial,
+		Net: "tcp",
+		Err: os.NewSyscallError("connect", cause),
+	}
+}
+
+func TestTheReasonOfAFailedDialDoesNotDependOnTheOrderOfTheAddresses(t *testing.T) {
+	tests := []struct {
+		name string
+		args [2]error
+		want DialReason
+	}{
+		{
+			name: "one times out and the host of the other is down",
+			args: [2]error{dialTimedOut("tcp"), dialFailed(syscall.EHOSTDOWN)},
+			want: DialNetwork,
+		},
+		{
+			name: "one times out and the other is not permitted",
+			args: [2]error{dialTimedOut("tcp"), dialFailed(syscall.EACCES)},
+			want: DialNetwork,
+		},
+		{
+			name: "one times out and the other refuses",
+			args: [2]error{dialTimedOut("tcp"), dialFailed(syscall.ECONNREFUSED)},
+			want: DialNoServers,
+		},
+		{
+			name: "one is not permitted and the other refuses",
+			args: [2]error{dialFailed(syscall.EACCES), dialFailed(syscall.ECONNREFUSED)},
+			want: DialNoServers,
+		},
+		{
+			name: "neither failure can be waited out",
+			args: [2]error{dialFailed(syscall.EHOSTDOWN), dialFailed(syscall.EACCES)},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			options := quietOptions()
+			options.URLs = []string{"nats://" + namedHost}
+			options.ConnectTimeout = shortestTimeout
+			options.Network = failingNetwork{
+				namedAddresses: namedAddresses{
+					found: addressesUpTo(2),
+				},
+				failingAddresses: failingAddresses{
+					"192.0.2.1:4222": tt.args[0],
+					"192.0.2.2:4222": tt.args[1],
+				},
+			}
+
+			met := map[DialReason]int{}
+			for range shuffledDials {
+				_, err := connect(t.Context(), options, rolePublish)
+				reason, _ := Unreachable(err)
+				met[reason]++
+			}
+
+			difftest.Assert(t, "reasons", map[DialReason]int{
+				tt.want: shuffledDials,
+			}, met)
+		})
+	}
+}
+
 func TestAnAddressWithoutAPortIsRefusedBeforeTheLookup(t *testing.T) {
 	names := natsjstest.UnresolvedName()
 	dialer := hostDialer{
@@ -378,6 +457,8 @@ type mappedNetwork struct {
 func connectByName(t *testing.T, live, silent string) (*Link, error) {
 	t.Helper()
 	options := quietOptions()
+	options.URLs = []string{"nats://" + namedHost}
+	options.ConnectTimeout = silentTimeout
 	options.Network = mappedNetwork{
 		namedAddresses: namedAddresses{
 			found: addressesUpTo(2),
@@ -389,12 +470,7 @@ func connectByName(t *testing.T, live, silent string) (*Link, error) {
 			},
 		},
 	}
-	link, closed := newLink(rolePublish, "")
-	settings := append(baseOptions(options, rolePublish, silentTimeout), handlers(options, link, closed)...)
-	settings = append(settings, nats.ReconnectWait(waittest.Poll))
-	nc, err := connectWith(t.Context(), "nats://"+namedHost, settings, closed)
-	link.NATS = nc
-	return link, err
+	return connect(t.Context(), options, rolePublish)
 }
 
 func TestAHostWithASilentAddressIsConnectedAndReconnected(t *testing.T) {

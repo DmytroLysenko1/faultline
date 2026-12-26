@@ -283,9 +283,19 @@ func noServers(err error) bool {
 	return errors.Is(err, nats.ErrNoServers)
 }
 
+type joinedErrors interface {
+	error
+	Unwrap() []error
+}
+
 func timedOut(err error, op string) bool {
-	failure, found := errors.AsType[*net.OpError](err)
-	return found && failure.Op == op && failure.Timeout()
+	if failure, found := errors.AsType[*net.OpError](err); found && failure.Op == op && failure.Timeout() {
+		return true
+	}
+	several, found := errors.AsType[joinedErrors](err)
+	return found && slices.ContainsFunc(several.Unwrap(), func(one error) bool {
+		return timedOut(one, op)
+	})
 }
 
 func networkErrors() []error {
