@@ -50,7 +50,7 @@ const (
 	unboundedPublish   = time.Minute
 	pauseSubject       = "pause.before.upload"
 	pausedClient       = "paused-upload"
-	patientReadBack    = 1 << 20
+	patientReadBack    = 32 << 10
 	overSocketBuffers  = 6 << 20
 	largeSection       = overSocketBuffers / 4
 	replicatedConflict = `{"error":{"code":400,"err_code":10164,"description":"wrong last sequence"}}`
