@@ -86,3 +86,7 @@ d94 tool hack/fuzz.sh a046f44dc173 d105a14e3310
 d95 allow hack/clock-twins.allow internal/domain/topology/clock/clock.go Stopwatch - 1
 d97 tool hack/mutateowner/gotest.go 92c10bc1c567 ebbfa9db50cf
 d98 tool hack/twins/census.go 2ba0c2c1fcb5 cb6ba91cf62c
+d99 ci .github/workflows/ci.yml a176300c80fd 5d9698437a75
+d100 make Makefile 67312ef4595d 9cba0cb4d878
+d101 make deploy/dev/Dockerfile e06c1eae0dc3 d7fd25af7103
+d105 make go.mod 47b4c553fd5c e7d926ad9015
