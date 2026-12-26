@@ -243,6 +243,7 @@ func TestUnreachableClassifiesWhatDialMeets(t *testing.T) {
 					options.AuthTimeout = 0.05
 				})
 				options := quickOptions(t, impatient.URLs()[0])
+				options.ConnectTimeout = natsjs.MaxConnectTimeout
 				options.Network = &unsentNetwork{}
 				return options
 			},
