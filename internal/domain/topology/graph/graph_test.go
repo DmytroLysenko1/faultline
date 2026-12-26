@@ -1,7 +1,6 @@
 package graph_test
 
 import (
-	"cmp"
 	"errors"
 	"math/rand/v2"
 	"slices"
@@ -9,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	gocmp "github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
@@ -77,7 +76,7 @@ func TestNewRejectsInvalidLimits(t *testing.T) {
 			if !errors.Is(err, tt.WantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.WantErr)
 			}
-			if diff := gocmp.Diff(tt.Want, err.Error()); diff != "" {
+			if diff := cmp.Diff(tt.Want, err.Error()); diff != "" {
 				t.Errorf("message mismatch (-want +got):\n%s", diff)
 			}
 		})
@@ -260,7 +259,7 @@ func TestGraphApply(t *testing.T) {
 				View:  services.CurrentView(),
 				Stats: services.Stats,
 			}
-			if diff := gocmp.Diff(tt.Want, got, cmpopts.EquateEmpty(), shapeOnly()); diff != "" {
+			if diff := cmp.Diff(tt.Want, got, cmpopts.EquateEmpty(), shapeOnly()); diff != "" {
 				t.Errorf("graph mismatch (-want +got):\n%s", diff)
 			}
 		})
@@ -284,7 +283,7 @@ func TestCurrentViewRebuildsOnlyAfterChange(t *testing.T) {
 	services.Apply(&graph.Change{
 		Services: frontend,
 	})
-	if diff := gocmp.Diff(first, services.CurrentView()); diff != "" {
+	if diff := cmp.Diff(first, services.CurrentView()); diff != "" {
 		t.Errorf("view changed without new graph data (-first +second):\n%s", diff)
 	}
 }
@@ -346,7 +345,7 @@ func TestOneBatchBehindDoesNotMoveGeneratedAtBack(t *testing.T) {
 			node("frontend"),
 		},
 	}
-	if diff := gocmp.Diff(want, got, cmpopts.EquateEmpty(), shapeOnly()); diff != "" {
+	if diff := cmp.Diff(want, got, cmpopts.EquateEmpty(), shapeOnly()); diff != "" {
 		t.Errorf("view mismatch (-want +got):\n%s", diff)
 	}
 }
@@ -378,7 +377,10 @@ func rowsSortedAnew(services *graph.Graph) viewRows {
 		return strings.Compare(a.ID, b.ID)
 	})
 	slices.SortFunc(rows.Edges, func(a, b graph.Edge) int {
-		return cmp.Or(strings.Compare(a.Source, b.Source), strings.Compare(a.Target, b.Target))
+		if bySource := strings.Compare(a.Source, b.Source); bySource != 0 {
+			return bySource
+		}
+		return strings.Compare(a.Target, b.Target)
 	})
 	return rows
 }
@@ -404,7 +406,7 @@ func TestEveryViewHoldsTheWholeGraphSortedAnew(t *testing.T) {
 				continue
 			}
 			view := services.CurrentView()
-			if diff := gocmp.Diff(rowsSortedAnew(services), rowsOf(&view), cmpopts.EquateEmpty()); diff != "" {
+			if diff := cmp.Diff(rowsSortedAnew(services), rowsOf(&view), cmpopts.EquateEmpty()); diff != "" {
 				t.Fatalf("scenario %d, step %d (-graph +view):\n%s", scenario, step, diff)
 			}
 			if rng.IntN(4) != 0 {
@@ -412,7 +414,7 @@ func TestEveryViewHoldsTheWholeGraphSortedAnew(t *testing.T) {
 			}
 			services = restoredCopy(t, services)
 			view = services.CurrentView()
-			if diff := gocmp.Diff(rowsSortedAnew(services), rowsOf(&view), cmpopts.EquateEmpty()); diff != "" {
+			if diff := cmp.Diff(rowsSortedAnew(services), rowsOf(&view), cmpopts.EquateEmpty()); diff != "" {
 				t.Fatalf("scenario %d, step %d after a restore (-graph +view):\n%s", scenario, step, diff)
 			}
 		}
@@ -449,7 +451,7 @@ func TestAViewHandedOutStaysAsItWas(t *testing.T) {
 	services.Apply(namedChange("cart", "auth"))
 	services.CurrentView()
 
-	if diff := gocmp.Diff(before, rowsOf(&held)); diff != "" {
+	if diff := cmp.Diff(before, rowsOf(&held)); diff != "" {
 		t.Errorf("a held view moved (-before +after):\n%s", diff)
 	}
 }
@@ -476,8 +478,8 @@ func TestAViewWithoutNewNodesOrEdgesTakesOnlyItsOwnTwoSlices(t *testing.T) {
 	}
 }
 
-func shapeOnly() gocmp.Option {
-	return gocmp.Options{
+func shapeOnly() cmp.Option {
+	return cmp.Options{
 		cmpopts.IgnoreFields(graph.Node{}, "Handle", "Served"),
 		cmpopts.IgnoreFields(graph.Edge{}, "Handle"),
 	}
