@@ -23,7 +23,8 @@ func (g *gzipReaders) open(source io.Reader) (*gzipStream, error) {
 		reader = new(gzip.Reader)
 	}
 	stream := &gzipStream{
-		reader: reader,
+		Reader: reader,
+		opened: reader,
 		idle:   &g.idle,
 	}
 	if err := reader.Reset(source); err != nil {
@@ -32,24 +33,25 @@ func (g *gzipReaders) open(source io.Reader) (*gzipStream, error) {
 	return stream, nil
 }
 
+type closedGzipStream struct{}
+
+func (closedGzipStream) Read([]byte) (int, error) {
+	return 0, errGzipStreamClosed
+}
+
 type gzipStream struct {
-	reader *gzip.Reader
+	io.Reader
+	opened *gzip.Reader
 	idle   *sync.Pool
 }
 
-func (s *gzipStream) Read(p []byte) (int, error) {
-	if s.reader == nil {
-		return 0, errGzipStreamClosed
-	}
-	return s.reader.Read(p) //nolint:wrapcheck // callers compare the read error with io.EOF
-}
-
 func (s *gzipStream) Close() error {
-	if s.reader == nil {
+	if s.opened == nil {
 		return nil
 	}
-	reader := s.reader
-	s.reader = nil
+	reader := s.opened
+	s.opened = nil
+	s.Reader = closedGzipStream{}
 	if err := reader.Reset(nil); err != nil {
 		return fmt.Errorf("release the gzip reader: %w", err)
 	}
