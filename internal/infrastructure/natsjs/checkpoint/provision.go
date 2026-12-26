@@ -20,7 +20,7 @@ func Provision(ctx context.Context, conn *natsjs.Conn, options *Options) ([]nats
 	if err := options.validateBuckets(dedupWindow); err != nil {
 		return nil, err
 	}
-	control, err := controlJetStream(conn)
+	control, err := conn.ControlJetStream()
 	if err != nil {
 		return nil, translate(err)
 	}

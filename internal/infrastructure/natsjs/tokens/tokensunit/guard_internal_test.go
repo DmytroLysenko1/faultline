@@ -144,12 +144,12 @@ func TestEveryTokenWaitNamesItsReason(t *testing.T) {
 		},
 		{
 			name: "no leader",
-			args: fmt.Errorf("open: %w", tokens.ErrNoLeader),
+			args: fmt.Errorf("open: %w", natsjs.ErrNoLeader),
 			want: []any{"bucket_leaderless", true},
 		},
 		{
 			name: "no quorum",
-			args: fmt.Errorf("open: %w", tokens.ErrNoQuorum),
+			args: fmt.Errorf("open: %w", natsjs.ErrNoQuorum),
 			want: []any{"bucket_quorumless", true},
 		},
 		{

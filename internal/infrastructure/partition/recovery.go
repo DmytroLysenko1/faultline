@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
@@ -43,7 +44,7 @@ func parseRecovery(raw string, partition uint16) (*processing.DiscardTarget, err
 	if len(parts) != recoveryParts || parts[0] != recoveryDiscard {
 		return nil, errRecoveryShape
 	}
-	if parts[1] != partitionLabel(partition) {
+	if parts[1] != natsjs.PartitionLabel(partition) {
 		return nil, fmt.Errorf("%s %w", parts[1], errRecoveryPartition)
 	}
 	return recoveredTarget(partition, parts[2])
@@ -71,7 +72,7 @@ func recoveredTarget(partition uint16, name string) (*processing.DiscardTarget, 
 }
 
 func formatRecovery(target processing.DiscardTarget) string {
-	return recoveryDiscard + recoverySeparator + partitionLabel(target.Partition) + recoverySeparator +
+	return recoveryDiscard + recoverySeparator + natsjs.PartitionLabel(target.Partition) + recoverySeparator +
 		recoveredCheckpoint(target)
 }
 

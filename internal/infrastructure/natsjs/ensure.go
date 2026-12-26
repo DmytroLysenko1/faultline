@@ -224,6 +224,10 @@ func (c *Conn) control(topology Topology) (jetstream.JetStream, error) {
 	if err := topology.Validate(); err != nil {
 		return nil, err
 	}
+	return c.ControlJetStream()
+}
+
+func (c *Conn) ControlJetStream() (jetstream.JetStream, error) {
 	js, err := jetstream.New(c.Control.NATS)
 	if err != nil {
 		return nil, fmt.Errorf("jetstream on the control connection: %w", err)

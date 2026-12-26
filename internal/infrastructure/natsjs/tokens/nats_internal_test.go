@@ -840,11 +840,11 @@ func TestTheCompensationBudgetFitsTwoAttempts(t *testing.T) {
 
 func storeOn(t *testing.T, client *nats.Conn) *Store {
 	t.Helper()
-	store, err := newStore(client, wallclock.System{})
+	js, err := jetstream.New(client)
 	if err != nil {
-		t.Fatalf("newStore: %v", err)
+		t.Fatalf("jetstream.New: %v", err)
 	}
-	return store
+	return newStore(client, js, wallclock.System{})
 }
 
 func TestRevokeSettlesALostReply(t *testing.T) {

@@ -40,10 +40,11 @@ type Store struct {
 type tryFunc func(ctx context.Context, sentBefore bool) (step next, sent bool, cause error)
 
 func OpenStore(ctx context.Context, conn *natsjs.Conn, storeClock clock) (*Store, error) {
-	store, err := newStore(conn.Control.NATS, storeClock)
+	js, err := conn.ControlJetStream()
 	if err != nil {
 		return nil, err
 	}
+	store := newStore(conn.Control.NATS, js, storeClock)
 	ctx, cancel := bounded(ctx)
 	defer cancel()
 	info, err := store.reader.info(ctx, "")
@@ -54,11 +55,7 @@ func OpenStore(ctx context.Context, conn *natsjs.Conn, storeClock clock) (*Store
 	return store, nil
 }
 
-func newStore(nc *nats.Conn, storeClock clock) (*Store, error) {
-	js, err := jetstream.New(nc)
-	if err != nil {
-		return nil, fmt.Errorf("jetstream on the control connection: %w", err)
-	}
+func newStore(nc *nats.Conn, js jetstream.JetStream, storeClock clock) *Store {
 	return &Store{
 		reader: bucketReader{
 			nc:     nc,
@@ -67,7 +64,7 @@ func newStore(nc *nats.Conn, storeClock clock) (*Store, error) {
 		},
 		js:    js,
 		clock: storeClock,
-	}, nil
+	}
 }
 
 func (s *Store) ConfigNotes() []string {

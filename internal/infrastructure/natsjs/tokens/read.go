@@ -17,16 +17,9 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 )
 
-const (
-	peerFreshness = 3 * time.Second
-	quorumDivisor = 2
-)
-
 var (
 	ErrBucketMissing = errors.New("token bucket missing")
 	ErrBucketDrift   = errors.New("token bucket configuration drifted")
-	ErrNoLeader      = errors.New("token bucket answered without a group leader")
-	ErrNoQuorum      = errors.New("token bucket leader does not see a quorum")
 	ErrTooManyKeys   = errors.New("token bucket holds more keys than the directory reads")
 )
 
@@ -159,7 +152,7 @@ func (r bucketReader) leaderInfo(ctx context.Context, subjects string) (*jetstre
 	if err != nil {
 		return nil, configVerdict{}, err
 	}
-	if err := leaderWithQuorum(info); err != nil {
+	if err := natsjs.LeaderWithQuorum(info); err != nil {
 		return nil, configVerdict{}, err
 	}
 	return info, verdictOf(&info.Config), nil
@@ -190,35 +183,6 @@ func (r bucketReader) info(ctx context.Context, subjects string) (*jetstream.Str
 		return nil, fmt.Errorf("stream %s: %w", r.stream, ErrBucketMissing)
 	}
 	return nil, fmt.Errorf("info of %s: %w", r.stream, response.Error.asError())
-}
-
-func leaderWithQuorum(info *jetstream.StreamInfo) error {
-	if info.Cluster == nil || info.Cluster.Leader == "" {
-		return fmt.Errorf("stream %s: %w", info.Config.Name, ErrNoLeader)
-	}
-	seen := 1 + currentPeers(info.Cluster.Replicas)
-	if need := info.Config.Replicas/quorumDivisor + 1; seen < need {
-		return fmt.Errorf("stream %s leader sees %d of %d needed: %w", info.Config.Name, seen, need, ErrNoQuorum)
-	}
-	return nil
-}
-
-func currentPeers(peers []*jetstream.PeerInfo) int {
-	current := 0
-	for _, peer := range peers {
-		if peerCurrent(peer) {
-			current++
-		}
-	}
-	return current
-}
-
-func peerCurrent(peer *jetstream.PeerInfo) bool {
-	return peer != nil &&
-		!peer.Offline &&
-		!peer.Pending &&
-		peer.Active > 0 &&
-		peer.Active <= peerFreshness
 }
 
 func stateOf(info *jetstream.StreamInfo) bucketState {

@@ -61,6 +61,9 @@ const (
 	metaPartitions = "partitions"
 
 	choiceBreak = " or "
+
+	partitionPrefix = "p"
+	decimalBase     = 10
 )
 
 type Compression uint8
@@ -217,6 +220,10 @@ func streamSize() fielderr.Limit[int64] {
 
 func duplicateWindow() fielderr.Limit[time.Duration] {
 	return fielderr.Durations(FieldDuplicateWindow).Within(ErrInvalidTopology)
+}
+
+func PartitionLabel(partition uint16) string {
+	return partitionPrefix + strconv.FormatUint(uint64(partition), decimalBase)
 }
 
 func (t Topology) Stream(partition uint16) string {

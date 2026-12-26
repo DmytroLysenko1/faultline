@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strconv"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
@@ -24,7 +23,6 @@ type timeSource interface {
 }
 
 const (
-	labelPrefix         = "p"
 	componentLease      = "lease"
 	componentPipeline   = "pipeline"
 	componentCheckpoint = "checkpoint"
@@ -84,10 +82,6 @@ type unit struct {
 	pipeline      *processing.Pipeline
 }
 
-func partitionLabel(partition uint16) string {
-	return labelPrefix + strconv.FormatUint(uint64(partition), decimalBase)
-}
-
 func ObservedLayer(
 	config *Config,
 	source connSource,
@@ -109,7 +103,7 @@ func newUnit(config *Config, source connSource, graph *memgraph.Store, phases ro
 		logger:        config.Logger,
 		clock:         config.Clock,
 		runtime:       config.Clock,
-		label:         partitionLabel(config.Options.Partition),
+		label:         natsjs.PartitionLabel(config.Options.Partition),
 		restoreBudget: restoreBudget(config.Options.Limits.WorstCheckpointBytes()),
 		leaseAttempt:  leaseAttemptBudget,
 	}

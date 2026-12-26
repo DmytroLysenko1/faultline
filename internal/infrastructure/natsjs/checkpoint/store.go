@@ -110,16 +110,8 @@ func ready(options *Options) error {
 	return removeSpools(options.SpoolDir)
 }
 
-func controlJetStream(conn *natsjs.Conn) (jetstream.JetStream, error) {
-	control, err := jetstream.New(conn.Control.NATS)
-	if err != nil {
-		return nil, fmt.Errorf("checkpoint control jetstream: %w", err)
-	}
-	return control, nil
-}
-
 func jetStreams(conn *natsjs.Conn) (jetstream.JetStream, jetstream.JetStream, error) {
-	control, err := controlJetStream(conn)
+	control, err := conn.ControlJetStream()
 	if err != nil {
 		return nil, nil, err
 	}

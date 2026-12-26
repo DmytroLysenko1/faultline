@@ -33,7 +33,6 @@ var (
 const (
 	PointerBucket      = "checkpoint_pointers"
 	objectBucketFormat = "checkpoints_p%d"
-	pointerKeyFormat   = "p%d"
 	dedupWindow        = 2 * time.Minute
 	uploadSlack        = 10 * time.Second
 	clockMargin        = 30 * time.Second
@@ -157,7 +156,7 @@ func (o *Options) objectBucket() string {
 }
 
 func (o *Options) pointerKey() string {
-	return fmt.Sprintf(pointerKeyFormat, o.Partition)
+	return natsjs.PartitionLabel(o.Partition)
 }
 
 func lessProduct(a, aFactor, b, bFactor int64) bool {
