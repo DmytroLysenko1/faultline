@@ -23,6 +23,9 @@ const (
 	fillingStream   = "FILLS_THE_VOLUME"
 	leaseStream     = natsjs.KVStreamPrefix + lease.Bucket
 	readsPastALook  = 5
+
+	replicasOfACluster       = 3
+	codeReplicasNeedACluster = jetstream.ErrorCode(10074)
 )
 
 func provisionLease(t *testing.T, conn *natsjs.Conn, options *lease.Options) {
@@ -290,6 +293,26 @@ func TestProvisionWaitsForALeaseBucketWhoseNameIsTakenBeforeItIsVisible(t *testi
 	provisionLease(t, natsunittest.DialAs(t, proxy.URL(), natsjstest.WriteCreds(t), first), fastOptions(first, oneReplica))
 
 	difftest.Assert(t, "max age", fastTTL, shapeOf(t, js).MaxAge)
+}
+
+func TestAProvisionThatCreatedTheLeaseBucketDoesNotOpenItAgain(t *testing.T) {
+	proxy := natsjstest.StartProxy(t, natsjstest.Start(t, singleNode).URLs()[0])
+	reads := proxy.CountReads(leaseStream)
+
+	provisionLease(t, natsunittest.DialAs(t, proxy.URL(), natsjstest.WriteCreds(t), first), fastOptions(first, oneReplica))
+
+	difftest.Assert(t, "reads of the bucket", int64(1), reads.Load())
+}
+
+func TestALeaseBucketNATSRefusesToCreateIsNotProvisioned(t *testing.T) {
+	cluster := natsjstest.Start(t, singleNode)
+
+	err := lease.Provision(t.Context(), dial(t, cluster), fastOptions(first, replicasOfACluster))
+
+	if _, created := natsjstest.StreamInfo(t, cluster.URLs()[0], leaseStream); created ||
+		!natsjs.HasCode(err, codeReplicasNeedACluster) {
+		t.Errorf("Provision = %v, bucket created %t, want the refusal and no bucket", err, created)
+	}
 }
 
 func TestProvisionTwiceOnAVolumeWithoutRoomLeft(t *testing.T) {

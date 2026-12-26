@@ -259,6 +259,17 @@ func (p *Proxy) StallFirstOn(subject string) {
 	})
 }
 
+func (p *Proxy) CountReads(stream string) *atomic.Int64 {
+	var reads atomic.Int64
+	p.Intercept(func(f *Frame) Verdict {
+		if f.Subject == StreamInfoAPIPrefix+stream {
+			reads.Add(1)
+		}
+		return Forward()
+	})
+	return &reads
+}
+
 func Prefixed(prefixes ...string) func(f *Frame) bool {
 	return func(f *Frame) bool {
 		return slices.ContainsFunc(prefixes, func(prefix string) bool {

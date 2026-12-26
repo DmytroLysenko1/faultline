@@ -189,6 +189,10 @@ func pipeConn(t *testing.T, publish *pipeNetwork) *Conn {
 
 func TestCloseCutsALinkWhoseServerNeverAnswersTheDrain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		t.Cleanup(func() {
+			synctest.Wait()
+			natsjstest.DropTimersPooledInABubble()
+		})
 		conn := pipeConn(t, &pipeNetwork{
 			first: servedBy(greetThenAnswerNothing),
 			later: dialUntilAbandoned,
@@ -278,6 +282,51 @@ func TestCloseCutsALinkThatHoldsTheLibraryLock(t *testing.T) {
 				Role:   rolePublish,
 				Reason: tt.want,
 			}, cutLinks(t, closing)[0])
+		})
+	}
+}
+
+func TestAWireNamesWhatItCut(t *testing.T) {
+	tests := []struct {
+		name string
+		args pipeDial
+		want error
+	}{
+		{
+			name: "a dial that failed is over",
+			args: func(context.Context) (net.Conn, error) {
+				return nil, net.ErrClosed
+			},
+		},
+		{
+			name: "a socket that cannot be closed",
+			args: func(context.Context) (net.Conn, error) {
+				return &brokenConn{
+					closeErr: errCloseBroken,
+				}, nil
+			},
+			want: errCloseBroken,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			held := &wire{}
+			dialer := cuttingDialer{
+				wire: held,
+				dialer: &pipeNetwork{
+					first: tt.args,
+				},
+			}
+			if conn, err := dialer.Dial("tcp", "cut:4222"); (conn == nil) != (err != nil) {
+				t.Fatalf("Dial = %v, %v", conn, err)
+			}
+
+			reason, err := held.cut()
+
+			difftest.Assert(t, "reason", CutUnanswered, reason)
+			if !errors.Is(err, tt.want) {
+				t.Errorf("cut = %v, want %v", err, tt.want)
+			}
 		})
 	}
 }

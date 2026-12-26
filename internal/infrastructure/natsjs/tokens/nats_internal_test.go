@@ -484,6 +484,37 @@ func TestABucketNATSRefusesToCreateIsNotASuccess(t *testing.T) {
 	}
 }
 
+func TestABucketJustCreatedIsNotReadAgain(t *testing.T) {
+	tests := []struct {
+		name string
+		args func(context.Context, *natsjs.Conn, int) error
+		want int64
+	}{
+		{
+			name: "an init reads it once before the create",
+			args: reconcileBucket,
+			want: 1,
+		},
+		{
+			name: "an issue never reads it",
+			args: CreateBucket,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b := startBed(t, singleNode)
+			proxy := natsjstest.StartProxy(t, b.cluster.URLs()[0])
+			reads := proxy.CountReads(StreamName)
+
+			if err := tt.args(t.Context(), dial(t, []string{proxy.URL()}), singleNode); err != nil {
+				t.Fatalf("prepare the bucket: %v", err)
+			}
+
+			difftest.Assert(t, "reads of the bucket", tt.want, reads.Load())
+		})
+	}
+}
+
 func TestReconcileCreatesAMissingBucket(t *testing.T) {
 	b := startBed(t, singleNode)
 	if err := reconcileBucket(t.Context(), b.conn, singleNode); err != nil {

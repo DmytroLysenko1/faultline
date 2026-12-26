@@ -68,7 +68,6 @@ func (l *Link) drain() {
 
 func (l *Link) cut() CutLink {
 	reason, err := l.wire.cut()
-	go l.NATS.Close()
 	return CutLink{
 		Role:   l.Role,
 		Reason: reason,

@@ -166,6 +166,19 @@ func TestProvisionFitsABucketAnotherProvisionCreatedInBetween(t *testing.T) {
 	}
 }
 
+func TestAProvisionThatCreatedABucketDoesNotReadItAgain(t *testing.T) {
+	l := startLive(t, singleNode)
+	proxy := natsjstest.StartProxy(t, l.cluster.URLs()[0])
+	reads := proxy.CountReads(objectStream)
+	l.conn = natsunittest.DialAs(t, proxy.URL(), natsjstest.WriteCreds(t), provisionerUser)
+
+	l.provision(t)
+
+	if got := reads.Load(); got != 1 {
+		t.Errorf("reads of the bucket = %d, want the one before its create", got)
+	}
+}
+
 func TestProvisionThatCannotReadABucketCreatesNothing(t *testing.T) {
 	for _, stream := range []string{pointerStream, objectStream} {
 		t.Run(stream, func(t *testing.T) {

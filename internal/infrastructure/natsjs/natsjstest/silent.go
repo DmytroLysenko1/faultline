@@ -59,12 +59,12 @@ func ConnectSilent(tb testing.TB, options ...nats.Option) *SilentServer {
 	tb.Cleanup(func() {
 		client.Close()
 		silent.served.Wait()
-		dropTimersPooledInABubble()
+		DropTimersPooledInABubble()
 	})
 	return silent
 }
 
-func dropTimersPooledInABubble() {
+func DropTimersPooledInABubble() {
 	for range collectionsToEmptyAPool {
 		runtime.GC()
 	}

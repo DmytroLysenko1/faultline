@@ -262,32 +262,61 @@ func TestAGoodbyeOutOfTimeIsAWarningNotAFailure(t *testing.T) {
 	}
 }
 
-func TestAProbeThatEndsOnlyWithTheLinksDoesNotFailTheStop(t *testing.T) {
-	logs := &logtest.Buffer{}
-	conns := unansweredConns(t, logs)
-	var budgets []time.Duration
-	conns.sup = &rolestacktest.Supervised{
-		Waits: func(ctx context.Context, _ string) (bool, error) {
+func endedConns(t *testing.T, waits func(ctx context.Context, name string) (bool, error)) *Conns {
+	t.Helper()
+	ended := make(chan struct{})
+	close(ended)
+	link := func(role string) *natsjs.Link {
+		return &natsjs.Link{
+			Role:   role,
+			NATS:   natsjstest.ConnectSilent(t).NATS,
+			Closed: ended,
+		}
+	}
+	return &Conns{
+		conn: &natsjs.Conn{
+			Publish: link("publish"),
+			Feed:    link("feed"),
+			Control: link("control"),
+		},
+		stopping:    make(chan struct{}),
+		cancelProbe: func() {},
+		sup: &rolestacktest.Supervised{
+			Waits: waits,
+		},
+		logger: logtest.Logger(&logtest.Buffer{}),
+	}
+}
+
+func TestTheStopWaitsForTheProbeShortlyBeforeTheCloseAndFullyAfterIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var budgets []time.Duration
+		conns := endedConns(t, func(ctx context.Context, _ string) (bool, error) {
 			deadline, _ := ctx.Deadline()
 			budgets = append(budgets, time.Until(deadline))
-			select {
-			case <-conns.conn.Publish.Closed:
-				return true, nil
-			case <-ctx.Done():
-				return false, nil
-			}
-		},
-	}
+			return false, nil
+		})
 
-	err := conns.Stop(t.Context())
-	if err != nil {
-		t.Errorf("Stop = %v, want nil", err)
-	}
+		err := conns.Stop(t.Context())
+		if err != nil {
+			t.Errorf("Stop = %v, want nil", err)
+		}
 
-	natsunittest.AssertPublishCut(t, logs)
-	if len(budgets) != 2 || budgets[0] > natsjs.CloseBudget/2 {
-		t.Errorf("waits for the probe = %v, want a short one before the close and one after it", budgets)
-	}
+		difftest.Assert(t, "waits", []time.Duration{100 * time.Millisecond, 500 * time.Millisecond}, budgets)
+	})
+}
+
+func TestTheStopReportsTheErrorOfTheProbe(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		probeFailed := errors.New("the probe failed")
+		conns := endedConns(t, func(context.Context, string) (bool, error) {
+			return true, probeFailed
+		})
+
+		if err := conns.Stop(t.Context()); !errors.Is(err, probeFailed) {
+			t.Errorf("Stop = %v, want the error of the probe", err)
+		}
+	})
 }
 
 func TestAFailedSaveWithAnUnclosedLinkStaysAFailure(t *testing.T) {
