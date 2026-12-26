@@ -39,6 +39,7 @@ type pump struct {
 	credit       *semaphore.Weighted
 	out          chan<- *delivery
 	counters     *counters
+	progress     *progress
 	checked      string
 	last         uint64
 	receivedAt   time.Time
@@ -62,6 +63,7 @@ func newPump(source *source, start *Start, options *Options, feed *Feed) *pump {
 		credit:       semaphore.NewWeighted(options.MaxBytes),
 		out:          feed.deliveries,
 		counters:     feed.counters,
+		progress:     feed.progress,
 		checked:      source.reader.Consumer(),
 		last:         start.After.Sequence,
 		receivedAt:   start.ReceivedAt,
@@ -103,7 +105,8 @@ func (p *pump) take(ctx context.Context, next *message, found bool) error {
 func (p *pump) next(ctx context.Context) (message, bool, error) {
 	next, err := p.reader.Next(nextWait)
 	if err == nil {
-		p.counters.read(&next)
+		p.progress.reading(&next)
+		p.counters.read()
 		return next, true, nil
 	}
 	if ctx.Err() != nil {
@@ -203,6 +206,7 @@ func (p *pump) deliver(ctx context.Context, next *message) error {
 		return p.reject(ctx, next, err)
 	}
 	p.idle.delivered(&made.batch)
+	made.mark = p.progress.queued(next)
 	return p.send(ctx, made)
 }
 

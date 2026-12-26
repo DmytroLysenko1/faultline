@@ -13,6 +13,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tail"
 	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 )
@@ -130,6 +131,7 @@ type Start struct {
 
 type Feed struct {
 	created    time.Time
+	replays    uint64
 	partition  uint16
 	stream     partitionStream
 	lease      partitionLease
@@ -145,6 +147,7 @@ type Feed struct {
 	watched    chan struct{}
 	done       chan struct{}
 	counters   *counters
+	progress   *progress
 }
 
 func Open(
@@ -181,6 +184,7 @@ func newFeed(
 	pumping, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	feed := &Feed{
 		created:    source.identity.Created,
+		replays:    source.identity.replays(start),
 		partition:  options.Partition,
 		stream:     source.stream,
 		lease:      lease,
@@ -191,12 +195,10 @@ func newFeed(
 		pumped:     make(chan struct{}),
 		watched:    make(chan struct{}),
 		done:       make(chan struct{}),
-		counters: &counters{
-			clock: options.Clock,
-		},
-		timer: stoppedTimer(),
+		counters:   startedCounters(options.Clock, source.identity.First),
+		progress:   progressAfter(start.After.Sequence),
+		timer:      stoppedTimer(),
 	}
-	feed.counters.purged.Store(purgedBefore(source.identity.First))
 	run := newPump(source, start, options, feed)
 	go feed.pump(pumping, run)
 	go feed.watch()
@@ -205,6 +207,14 @@ func newFeed(
 
 func (f *Feed) Created() time.Time {
 	return f.created
+}
+
+func (f *Feed) Progress() tail.Progress {
+	return f.progress.snapshot()
+}
+
+func (f *Feed) Replayed() (uint64, bool) {
+	return f.replays, f.Progress().FinishedThrough >= f.replays
 }
 
 func (f *Feed) Stats() Stats {

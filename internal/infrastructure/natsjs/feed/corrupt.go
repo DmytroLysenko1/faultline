@@ -99,6 +99,7 @@ func (p *pump) deadLetter(ctx context.Context, next *message, cause error) error
 		return err
 	}
 	p.window = letter.window
+	p.progress.rejected(next.sequence)
 	p.counters.deadLettered()
 	return nil
 }

@@ -254,13 +254,23 @@ func appendBroken(t *testing.T, urls ...string) {
 func servedWithRecords(t *testing.T, run *partitionRun, trace byte, urls ...string) {
 	t.Helper()
 	waittest.Eventually(t, "serving", run.Life.Served)
-	appendSpan(t, trace, urls...)
+	finishesOneMore(t, run, trace, urls...)
 	waittest.EventuallyWithin(
 		t,
-		"caught up",
+		"replayed",
 		checkpointDeadline,
-		logtest.LineWith(t, run.Logs, eventFeedCaughtUp, "partition", partitionP0),
+		logtest.LineWith(t, run.Logs, eventFeedReplayed, "partition", partitionP0),
 	)
+}
+
+func finishesOneMore(t *testing.T, run *partitionRun, trace byte, urls ...string) {
+	t.Helper()
+	before := run.unit.feed.Stats().DeliveredBatches
+	appendSpan(t, trace, urls...)
+	waittest.EventuallyWithin(t, "the record is finished", checkpointDeadline, func() bool {
+		stats := run.unit.feed.Stats()
+		return stats.DeliveredBatches > before && stats.Unreleased() == 0
+	})
 }
 
 func holderInstance(line map[string]any) string {

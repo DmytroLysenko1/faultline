@@ -15,6 +15,7 @@ type delivery struct {
 	position processing.Position
 	credit   *semaphore.Weighted
 	counters *counters
+	mark     *mark
 	released atomic.Bool
 }
 
@@ -36,4 +37,5 @@ func (d *delivery) Release() {
 	}
 	d.credit.Release(d.bytes)
 	d.counters.released.Add(1)
+	d.mark.finished.Store(true)
 }

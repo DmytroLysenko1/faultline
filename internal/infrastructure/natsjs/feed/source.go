@@ -46,6 +46,13 @@ func (i identity) matches(start *Start) error {
 	return nil
 }
 
+func (i identity) replays(start *Start) uint64 {
+	if i.Msgs == 0 {
+		return start.After.Sequence
+	}
+	return i.Last
+}
+
 func (i identity) holds(after uint64) bool {
 	return after+1 >= i.First && after <= i.Last
 }

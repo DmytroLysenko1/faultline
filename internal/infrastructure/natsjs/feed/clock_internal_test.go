@@ -11,62 +11,9 @@ import (
 )
 
 const (
-	clockSkew  = 5 * time.Second
 	pulseAfter = 10 * time.Second
 	stallStep  = time.Minute
 )
-
-func TestFeedLagIsTheAgeOfTheLastStampedMessage(t *testing.T) {
-	type args struct {
-		stamped time.Time
-		pending uint64
-	}
-	tests := []struct {
-		name string
-		args args
-		want time.Duration
-	}{
-		{
-			name: "a message stamped earlier is as old as the clock says",
-			args: args{
-				stamped: at(-clockSkew),
-				pending: 1,
-			},
-			want: clockSkew,
-		},
-		{
-			name: "a message stamped ahead of the clock has no lag",
-			args: args{
-				stamped: at(clockSkew),
-				pending: 1,
-			},
-			want: 0,
-		},
-		{
-			name: "a caught up feed has no lag",
-			args: args{
-				stamped: at(-clockSkew),
-				pending: 0,
-			},
-			want: 0,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			stats := &counters{
-				clock: clocktest.Fixed{
-					At: at(0),
-				},
-			}
-			stats.stamped.Store(tt.args.stamped.UnixNano())
-			stats.pending.Store(tt.args.pending)
-
-			if diff := cmp.Diff(tt.want, stats.snapshot().Lag); diff != "" {
-				t.Errorf("lag mismatch (-want +got):\n%s", diff)
-			}
-		})
-	}
-}
 
 func TestTheStallStartIsRecordedOnceUntilDeliveryResumes(t *testing.T) {
 	manual := clocktest.NewManual(at(0))

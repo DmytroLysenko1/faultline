@@ -85,43 +85,16 @@ func TestStatsKeepEveryReadRecordAccountedFor(t *testing.T) {
 			t.Errorf("read %d != delivered %d + heartbeats %d + held %d", stats.Read, stats.DeliveredBatches,
 				stats.Heartbeats, stats.Held)
 		}
-		want := Stats{Read: 2, DeliveredBatches: 1, Heartbeats: 1, Released: 2, Lag: stats.Lag}
+		want := Stats{
+			Read:             2,
+			DeliveredBatches: 1,
+			Heartbeats:       1,
+			Released:         2,
+		}
 		if diff := cmp.Diff(want, stats); diff != "" {
 			t.Errorf("stats mismatch (-want +got):\n%s", diff)
 		}
 	})
-}
-
-func TestPendingAndLagFollowTheLastRecordRead(t *testing.T) {
-	tests := []struct {
-		name    string
-		pending uint64
-		wantLag time.Duration
-	}{
-		{name: "records wait behind the last one read", pending: 41, wantLag: 3 * time.Second},
-		{name: "a partition read to its end has no lag", pending: 0, wantLag: 0},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				h := openPlain(t)
-				stamped := time.Now().Add(-3 * time.Second)
-				next := batchAt(t, 1, spansOf(t, 0), stamped, stamped)
-				next.pending = tt.pending
-				h.reader.push(step{next: next})
-				if _, err := receiveNow(t, h.feed); err != nil {
-					t.Fatalf("Receive: %v", err)
-				}
-
-				stats := h.feed.Stats()
-
-				if stats.PendingRecords != tt.pending || stats.Lag != tt.wantLag {
-					t.Errorf("pending %d and lag %s, want %d and %s", stats.PendingRecords, stats.Lag, tt.pending,
-						tt.wantLag)
-				}
-			})
-		})
-	}
 }
 
 func TestReceivedAtTakesTheEarlierClockAndNeverGoesBack(t *testing.T) {

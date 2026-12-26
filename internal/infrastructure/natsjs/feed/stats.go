@@ -95,8 +95,6 @@ type Stats struct {
 	SequenceGapRecords       uint64
 	ReceivedAtClamped        uint64
 	ClockSkewMax             time.Duration
-	PendingRecords           uint64
-	Lag                      time.Duration
 	Stop                     StopReason
 	DeadLettered             uint64
 	DeadLetterStalled        time.Time
@@ -115,10 +113,6 @@ func (s *Stats) Unreleased() uint64 {
 	return handed - min(s.Released, handed)
 }
 
-func (s *Stats) CaughtUp() bool {
-	return s.Read > 0 && s.PendingRecords == 0 && s.Held == 0
-}
-
 type counters struct {
 	clock            clock
 	reads            atomic.Uint64
@@ -131,8 +125,6 @@ type counters struct {
 	gaps             atomic.Uint64
 	clamped          atomic.Uint64
 	skew             atomic.Int64
-	pending          atomic.Uint64
-	stamped          atomic.Int64
 	stop             atomic.Uint32
 	dead             atomic.Uint64
 	stalledSince     atomic.Int64
@@ -146,6 +138,14 @@ type counters struct {
 
 	purged        atomic.Uint64
 	purgeFailures atomic.Uint64
+}
+
+func startedCounters(clock clock, first uint64) *counters {
+	started := &counters{
+		clock: clock,
+	}
+	started.purged.Store(purgedBefore(first))
+	return started
 }
 
 func (c *counters) deadLettered() {
@@ -166,11 +166,9 @@ func (c *counters) noteDeadLetterError(class DeadLetterClass) {
 	c.deadLetterError.Store(&class)
 }
 
-func (c *counters) read(next *message) {
+func (c *counters) read() {
 	c.reads.Add(1)
 	c.held.Store(1)
-	c.pending.Store(next.pending)
-	c.stamped.Store(next.stamped.UnixNano())
 }
 
 func (c *counters) handed(heartbeat bool) {
@@ -195,8 +193,6 @@ func (c *counters) snapshot() Stats {
 		SequenceGapRecords:       c.gaps.Load(),
 		ReceivedAtClamped:        c.clamped.Load(),
 		ClockSkewMax:             time.Duration(c.skew.Load()),
-		PendingRecords:           c.pending.Load(),
-		Lag:                      c.lag(),
 		Stop:                     StopReason(c.stop.Load()),
 		DeadLettered:             c.dead.Load(),
 		DeadLetterStalled:        c.stalledAt(),
@@ -224,12 +220,4 @@ func (c *counters) lastDeadLetterError() DeadLetterClass {
 		return *class
 	}
 	return ""
-}
-
-func (c *counters) lag() time.Duration {
-	stamped := c.stamped.Load()
-	if stamped == 0 || c.pending.Load() == 0 && c.held.Load() == 0 {
-		return 0
-	}
-	return max(c.clock.Now().Sub(time.Unix(0, stamped)), 0)
 }
