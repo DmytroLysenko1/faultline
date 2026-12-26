@@ -3,11 +3,15 @@ package tokensunit
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go/jetstream"
+
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
@@ -15,6 +19,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/tenanttest"
@@ -51,7 +56,7 @@ type started struct {
 func TestTheDirectoryWaitsForTheBucketThenServesAndStopsItsRefresh(t *testing.T) {
 	url := rightstest.StartNATS(t, singleNode).URLs()[0]
 	logs := &logtest.Buffer{}
-	layer, guard := ingesterGuard(t, url, logs)
+	_, guard := ingesterGuard(t, url, logs)
 	sup := rolestacktest.Idle()
 	t.Cleanup(func() {
 		t.Log(logs.String())
@@ -73,15 +78,13 @@ func TestTheDirectoryWaitsForTheBucketThenServesAndStopsItsRefresh(t *testing.T)
 
 	authenticator, authErr := guard.Authenticator()
 	group := guard.TokensGroup(t.Context())
-	stopCtx, cancel := context.WithTimeout(t.Context(), layer.StopBudget)
-	defer cancel()
 	got := started{
 		BucketMissingWarns: len(logs.All(t, bucketMissingLog)),
 		StartErr:           startErr,
 		Authenticated:      authenticator != nil && authErr == nil,
 		Group:              group.Key,
 		Grants:             logtest.AttrValue(group.Value.Group(), grantsKey),
-		StopErr:            guard.Stop(stopCtx),
+		StopErr:            guard.Stop(t.Context()),
 	}
 
 	difftest.Assert(t, "start, serve and stop", started{
@@ -90,6 +93,98 @@ func TestTheDirectoryWaitsForTheBucketThenServesAndStopsItsRefresh(t *testing.T)
 		Group:              tokensGroupKey,
 		Grants:             "0",
 	}, got)
+}
+
+func TestTheReportShowsTheLiveBucket(t *testing.T) {
+	url := rightstest.StartNATS(t, singleNode).URLs()[0]
+	initBucket(t, url)
+	natsjstest.EditStream(t, url, tokens.StreamName, func(config *jetstream.StreamConfig) {
+		config.DenyPurge = true
+		config.Duplicates = time.Minute
+	})
+	layer, guard := ingesterGuard(t, url, &logtest.Buffer{})
+	startGuard(t, guard)
+	var sample selfalert.Sample
+
+	layer.Sample(t.Context(), &sample)
+
+	difftest.Assert(t, "sample", selfalert.Sample{
+		Tokens: &selfalert.Tokens{},
+		TokenBucket: &selfalert.TokenBucket{
+			RevokeBlocked: true,
+			Drifted:       true,
+		},
+		TokenEpoch:  &selfalert.TokenEpoch{},
+		TokenGrants: &selfalert.TokenGrants{},
+	}, sample)
+	printed := logtest.AttrValues(guard.TokensGroup(t.Context()).Value.Group())
+	difftest.Assert(t, "tokens group", map[string]any{
+		"revoke_blocked": true,
+		"config_drift":   true,
+	}, logtest.PickedValues(printed, "revoke_blocked", "config_drift"))
+	stopGuard(t, guard)
+	guard.Options.Clock = clocktest.Fixed{
+		At: guard.started.Load().directory.Stats().ConfigReadAt.Add(3 * time.Second),
+	}
+	dated := logtest.AttrValues(guard.TokensGroup(t.Context()).Value.Group())
+	difftest.Assert(t, "age of the config", any(float64(3)), dated["config_age_seconds"])
+}
+
+func TestAnOldCheckOfTheLiveBucketProvesNothing(t *testing.T) {
+	url := rightstest.StartNATS(t, singleNode).URLs()[0]
+	initBucket(t, url)
+	layer, guard := ingesterGuard(t, url, &logtest.Buffer{})
+	stopped := clocktest.NewManual(time.Now())
+	guard.Options.Clock = stopped
+	startGuard(t, guard)
+	stopGuard(t, guard)
+	stopped.Advance(45*time.Second + time.Nanosecond)
+	var sample selfalert.Sample
+
+	layer.Sample(t.Context(), &sample)
+
+	difftest.Assert(t, "sample", selfalert.Sample{
+		Tokens: &selfalert.Tokens{
+			Stale: true,
+		},
+	}, sample)
+}
+
+func TestAChangeDuringTheFreshnessCheckIsInTheSameSample(t *testing.T) {
+	url := rightstest.StartNATS(t, singleNode).URLs()[0]
+	initBucket(t, url)
+	layer, guard := ingesterGuard(t, url, &logtest.Buffer{})
+	guard.Options.ReloadInterval = time.Second
+	guard.Options.CheckTime = 400 * time.Millisecond
+	guard.Options.RereadTime = 500 * time.Millisecond
+	startGuard(t, guard)
+	directory := guard.started.Load().directory
+	asked := clocktest.NewManual(directory.Stats().ConfigReadAt)
+	guard.Options.Clock = &clocktest.Hooked{
+		Manual: asked,
+		AfterRead: sync.OnceFunc(func() {
+			natsjstest.EditStream(t, url, tokens.StreamName, func(config *jetstream.StreamConfig) {
+				config.DenyPurge = true
+			})
+			waittest.Eventually(t, "the refresh reads the change", func() bool {
+				return directory.Stats().RevokeBlocked
+			})
+			asked.Set(directory.Stats().ConfigReadAt.Add(30 * time.Second))
+		}),
+	}
+	hooked, err := guard.build(directory)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	guard.started.Store(hooked)
+	var sample selfalert.Sample
+
+	layer.Sample(t.Context(), &sample)
+
+	difftest.Assert(t, "bucket flags", &selfalert.TokenBucket{
+		RevokeBlocked: true,
+	}, sample.TokenBucket)
+	stopGuard(t, guard)
 }
 
 func TestTheDirectoryStartFailsItsAwaitStage(t *testing.T) {
@@ -170,6 +265,20 @@ func ingesterGuard(t *testing.T, url string, logs *logtest.Buffer) (rolestack.La
 	}, rolestack.NewLifecycle(logger))
 	guard.Options.RetryEvery = shortRetry
 	return layer, guard
+}
+
+func startGuard(t *testing.T, guard *Guard) {
+	t.Helper()
+	if err := guard.Start(t.Context(), rolestacktest.Idle()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+}
+
+func stopGuard(t *testing.T, guard *Guard) {
+	t.Helper()
+	if err := guard.Stop(t.Context()); err != nil {
+		t.Errorf("Stop: %v", err)
+	}
 }
 
 func initBucket(t *testing.T, url string) {

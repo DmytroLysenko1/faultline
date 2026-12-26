@@ -2,8 +2,10 @@ package partition
 
 import (
 	"log/slog"
+	"slices"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
@@ -67,6 +69,13 @@ func (c *Config) cadence() processing.Cadence {
 		MaxHeldBytes:       c.Options.FeedMaxBytes - c.MaxFootprint,
 		CheckpointInterval: c.Options.CheckpointInterval,
 	}
+}
+
+func (c *Config) alerts() []selfalert.Rule {
+	return slices.Concat(
+		selfalert.GraphRules(processing.LongestWatermarkLag(&c.Options.Limits, c.Options.IdleAfter)),
+		selfalert.FeedRules(),
+	)
 }
 
 func stopBudgets() processing.Budgets {

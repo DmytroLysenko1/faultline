@@ -10,33 +10,87 @@ import (
 const listedOwners = 16
 
 type Sample struct {
-	Now                time.Time
+	Now         time.Time
+	Graph       *Graph
+	Tokens      *Tokens
+	TokenBucket *TokenBucket
+	TokenEpoch  *TokenEpoch
+	TokenGrants *TokenGrants
+	Writes      *Writes
+	WriteRights *WriteRights
+	Feed        *Feed
+}
+
+type Graph struct {
 	Watermark          time.Time
 	WatermarkKnown     bool
-	Offered            uint64
-	Reassigned         uint64
-	LateDropped        uint64
 	OwnersOverLimit    int
 	Owners             []resource.ServiceRef
 	SeriesLimitReached bool
-	DroppedSamples     uint64
-	TokensStale        bool
-	TokensRegressed    bool
-	RevokeBlocked      bool
-	BucketDrift        bool
-	EpochChanges       uint64
-	MassRevokes        uint64
-	WriteNotDenied     bool
-	WriteProbeStale    bool
+	Counted            Totals
 }
 
-type Thresholds struct {
-	WatermarkLag time.Duration
+type Totals struct {
+	Offered           uint64
+	Reassigned        uint64
+	LateDropped       uint64
+	DroppedSamples    uint64
+	PairingEvicted    uint64
+	TombstonesEvicted uint64
 }
 
-func (t Thresholds) Merge(other Thresholds) Thresholds {
-	return Thresholds{
-		WatermarkLag: max(t.WatermarkLag, other.WatermarkLag),
+type Tokens struct {
+	Stale bool
+}
+
+type TokenBucket struct {
+	RevokeBlocked bool
+	Drifted       bool
+}
+
+type TokenEpoch struct {
+	Regressed bool
+	Changes   uint64
+}
+
+type TokenGrants struct {
+	MassRevokes uint64
+}
+
+type Writes struct {
+	ProbeStale bool
+}
+
+type WriteRights struct {
+	NotDenied bool
+}
+
+type Feed struct {
+	GapRecords      uint64
+	PoisonRecords   uint64
+	ConflictsUnread uint64
+}
+
+func TotalsOf(snapshot *topology.Snapshot) Totals {
+	traffic, pairing := &snapshot.TrafficStats, &snapshot.PairingStats
+	return Totals{
+		Offered:           traffic.Subjects.Offered,
+		Reassigned:        traffic.Subjects.Reassigned,
+		LateDropped:       traffic.Subjects.LateDropped,
+		DroppedSamples:    traffic.Sketch.DroppedSamples,
+		PairingEvicted:    pairing.Evicted,
+		TombstonesEvicted: pairing.TombstoneEvicted,
+	}
+}
+
+func (t Totals) since(restored Totals) Totals {
+	return Totals{
+		Offered:           grown(t.Offered, restored.Offered),
+		Reassigned:        grown(t.Reassigned, restored.Reassigned),
+		LateDropped:       grown(t.LateDropped, restored.LateDropped),
+		DroppedSamples:    grown(t.DroppedSamples, restored.DroppedSamples),
+		PairingEvicted:    grown(t.PairingEvicted, restored.PairingEvicted),
+		TombstonesEvicted: grown(t.TombstonesEvicted, restored.TombstonesEvicted),
 	}
 }
 
@@ -47,15 +101,14 @@ func grown(current, previous uint64) uint64 {
 	return current - previous
 }
 
-func (s *Sample) Observe(snapshot *topology.Snapshot) {
+func (s *Sample) Observe(snapshot *topology.Snapshot, restored Totals) {
 	stats := &snapshot.TrafficStats
-	s.Watermark = snapshot.Watermark
-	s.WatermarkKnown = snapshot.WatermarkKnown
-	s.Offered = stats.Subjects.Offered
-	s.Reassigned = stats.Subjects.Reassigned
-	s.LateDropped = stats.Subjects.LateDropped
-	s.OwnersOverLimit = stats.Cardinality.OwnersOverLimit
-	s.Owners = stats.OwnersOverLimit[:min(len(stats.OwnersOverLimit), listedOwners)]
-	s.SeriesLimitReached = stats.SeriesLimitReached
-	s.DroppedSamples = stats.Sketch.DroppedSamples
+	s.Graph = &Graph{
+		Watermark:          snapshot.Watermark,
+		WatermarkKnown:     snapshot.WatermarkKnown,
+		OwnersOverLimit:    stats.Cardinality.OwnersOverLimit,
+		Owners:             stats.OwnersOverLimit[:min(len(stats.OwnersOverLimit), listedOwners)],
+		SeriesLimitReached: stats.SeriesLimitReached,
+		Counted:            TotalsOf(snapshot).since(restored),
+	}
 }

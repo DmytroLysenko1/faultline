@@ -24,7 +24,7 @@ import (
 const (
 	quietTicks       = 3
 	emptyTicks       = 10
-	droppedSamples   = 5
+	missingRecords   = 5
 	tickSlack        = time.Millisecond
 	tickWatermarkLag = 2 * time.Minute
 	lagRaiseTicks    = 3
@@ -91,11 +91,11 @@ func neverServed() bool {
 	return false
 }
 
-func windowsLines(t *testing.T, logs *logtest.Buffer) []string {
+func alertLines(t *testing.T, logs *logtest.Buffer) []string {
 	t.Helper()
 	var events []string
 	for _, message := range logtest.Messages(logs.Records(t)) {
-		if strings.HasPrefix(message, "windows.") {
+		if strings.HasPrefix(message, "windows.") || strings.HasPrefix(message, "journal.") {
 			events = append(events, message)
 		}
 	}
@@ -104,9 +104,12 @@ func windowsLines(t *testing.T, logs *logtest.Buffer) []string {
 
 func seriesLimitLayer() Layer {
 	return Layer{
-		Name: "a",
+		Name:   "a",
+		Alerts: selfalert.GraphRules(tickWatermarkLag),
 		Sample: func(_ context.Context, sample *selfalert.Sample) {
-			sample.SeriesLimitReached = true
+			sample.Graph = &selfalert.Graph{
+				SeriesLimitReached: true,
+			}
 		},
 	}
 }
@@ -123,7 +126,7 @@ func TestStatsDoesNotReportBeforeServing(t *testing.T) {
 		time.Sleep(statsInterval)
 		synctest.Wait()
 		difftest.Assert(t, "stats lines", 1, len(logs.All(t, EventPipelineStats)))
-		difftest.Assert(t, "alert lines", []string{selfalert.SeriesLimitReached}, windowsLines(t, logs))
+		difftest.Assert(t, "alert lines", []string{selfalert.SeriesLimitReached}, alertLines(t, logs))
 		served.Store(false)
 		if _, err := running.Stop(t); err != nil {
 			t.Fatalf("stop: %v", err)
@@ -159,7 +162,7 @@ func TestTheFinalReportNeedsServing(t *testing.T) {
 					t.Fatalf("stop: %v", err)
 				}
 				difftest.Assert(t, "final reports", tt.Want, logtest.Picked(logs.All(t, EventPipelineStats), "final"))
-				difftest.Assert(t, "alert lines", []string(nil), windowsLines(t, logs))
+				difftest.Assert(t, "alert lines", []string(nil), alertLines(t, logs))
 			})
 		})
 	}
@@ -173,9 +176,12 @@ func TestLayersFillOneSampleForTheAlerts(t *testing.T) {
 			return []slog.Attr{slog.Group("first", slog.Int("value", 1))}
 		}
 		second := Layer{
-			Name: "b",
+			Name:   "b",
+			Alerts: selfalert.FeedRules(),
 			Sample: func(_ context.Context, sample *selfalert.Sample) {
-				sample.DroppedSamples = droppedSamples
+				sample.Feed = &selfalert.Feed{
+					GapRecords: missingRecords,
+				}
 			},
 			StatsGroups: func(context.Context) []slog.Attr {
 				return []slog.Attr{slog.Group("second", slog.Int("value", 2))}
@@ -184,8 +190,8 @@ func TestLayersFillOneSampleForTheAlerts(t *testing.T) {
 		running := startStats(t, logs, alwaysServed, first, second)
 		time.Sleep(statsInterval + tickSlack)
 		synctest.Wait()
-		want := []string{selfalert.SeriesLimitReached, selfalert.SketchBudgetExhausted}
-		difftest.Assert(t, "alert lines", want, windowsLines(t, logs))
+		want := []string{selfalert.SeriesLimitReached, selfalert.SequenceGap}
+		difftest.Assert(t, "alert lines", want, alertLines(t, logs))
 		line := statsLine(t, logs)
 		firstAt, secondAt, alertsAt := strings.Index(line, `"first"`), strings.Index(line, `"second"`),
 			strings.Index(line, `"alerts"`)
@@ -193,10 +199,35 @@ func TestLayersFillOneSampleForTheAlerts(t *testing.T) {
 			t.Errorf("groups out of order in %s", line)
 		}
 		raised := map[string]any{
-			selfalert.SeriesLimitReached:    true,
-			selfalert.SketchBudgetExhausted: true,
+			selfalert.SeriesLimitReached: "raised",
+			selfalert.SequenceGap:        "raised",
 		}
 		difftest.Assert(t, "alerts of the first tick", raised, firstAlerts(t, logs, slices.Collect(maps.Keys(raised))))
+		if _, err := running.Stop(t); err != nil {
+			t.Fatalf("stop: %v", err)
+		}
+	})
+}
+
+func TestTheReportPrintsThreeStates(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := &logtest.Buffer{}
+		tokens := Layer{
+			Name:   "tokens",
+			Alerts: selfalert.WriteRules(),
+			Sample: func(_ context.Context, sample *selfalert.Sample) {
+				sample.Writes = &selfalert.Writes{}
+			},
+		}
+		running := startStats(t, logs, alwaysServed, seriesLimitLayer(), tokens)
+		time.Sleep(statsInterval + tickSlack)
+		synctest.Wait()
+		want := map[string]any{
+			"windows.series_limit_reached": "raised",
+			"nats.write_probe_stale":       "ok",
+			"nats.write_not_denied":        "unknown",
+		}
+		difftest.Assert(t, "states of the first report", want, firstAlerts(t, logs, slices.Collect(maps.Keys(want))))
 		if _, err := running.Stop(t); err != nil {
 			t.Fatalf("stop: %v", err)
 		}
@@ -217,10 +248,13 @@ func TestTheSampleCarriesTheTimeOfItsTick(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := &logtest.Buffer{}
 		behind := Layer{
-			Name: "behind",
+			Name:   "behind",
+			Alerts: selfalert.GraphRules(tickWatermarkLag - time.Nanosecond),
 			Sample: func(_ context.Context, sample *selfalert.Sample) {
-				sample.Watermark = time.Now().Add(-tickWatermarkLag)
-				sample.WatermarkKnown = true
+				sample.Graph = &selfalert.Graph{
+					Watermark:      time.Now().Add(-tickWatermarkLag),
+					WatermarkKnown: true,
+				}
 			},
 		}
 		running := startStats(t, logs, alwaysServed, behind)
@@ -272,7 +306,7 @@ func TestNilHooksAreSkipped(t *testing.T) {
 		if _, err := running.Stop(t); err != nil {
 			t.Fatalf("stop: %v", err)
 		}
-		difftest.Assert(t, "alert lines", []string{selfalert.SeriesLimitReached}, windowsLines(t, logs))
+		difftest.Assert(t, "alert lines", []string{selfalert.SeriesLimitReached}, alertLines(t, logs))
 		want := []string{"alerts", "final", "level", "msg", "time"}
 		for _, record := range logs.All(t, EventPipelineStats) {
 			difftest.Assert(t, "stats line keys", want, slices.Sorted(maps.Keys(record)))
@@ -283,18 +317,22 @@ func TestNilHooksAreSkipped(t *testing.T) {
 func TestAnEmptySampleRaisesNoAlert(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := &logtest.Buffer{}
-		running := startStats(t, logs, alwaysServed)
+		running := startStats(t, logs, alwaysServed, Layer{
+			Name:   "silent",
+			Alerts: slices.Concat(selfalert.GraphRules(tickWatermarkLag), selfalert.FeedRules()),
+		})
 		time.Sleep(emptyTicks*statsInterval + tickSlack)
 		synctest.Wait()
 		if _, err := running.Stop(t); err != nil {
 			t.Fatalf("stop: %v", err)
 		}
-		difftest.Assert(t, "alert lines", []string(nil), windowsLines(t, logs))
+		difftest.Assert(t, "alert lines", []string(nil), alertLines(t, logs))
 		for _, record := range logs.All(t, EventPipelineStats) {
 			alerts, _ := record["alerts"].(map[string]any)
-			for event, raised := range alerts {
-				if raised != false {
-					t.Errorf("alert %s raised on an empty sample", event)
+			difftest.Assert(t, "printed alerts", len(selfalert.GraphRules(0))+len(selfalert.FeedRules()), len(alerts))
+			for event, state := range alerts {
+				if state != "unknown" {
+					t.Errorf("alert %s is %v on an empty sample, want unknown", event, state)
 				}
 			}
 		}
@@ -357,9 +395,13 @@ func TestAnAbandonedReporterCallsNoHookAfterItsStop(t *testing.T) {
 		release := make(chan struct{})
 		var reported atomic.Int32
 		hanging := Layer{
-			Name: "hanging",
-			Sample: func(context.Context, *selfalert.Sample) {
+			Name:   "hanging",
+			Alerts: selfalert.GraphRules(tickWatermarkLag),
+			Sample: func(_ context.Context, sample *selfalert.Sample) {
 				<-release
+				sample.Graph = &selfalert.Graph{
+					SeriesLimitReached: true,
+				}
 			},
 			StatsGroups: func(context.Context) []slog.Attr {
 				reported.Add(1)
@@ -377,7 +419,109 @@ func TestAnAbandonedReporterCallsNoHookAfterItsStop(t *testing.T) {
 		}
 		difftest.Assert(t, "stats lines", []map[string]any(nil), logs.All(t, EventPipelineStats))
 		difftest.Assert(t, "statsGroups calls", int32(0), reported.Load())
+		difftest.Assert(t, "alert lines", []string(nil), alertLines(t, logs))
 	})
+}
+
+type gate chan struct{}
+
+func (g gate) passed(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-g:
+		return true
+	}
+}
+
+func gatedLayer(printed *uint64, sampling, reading gate) Layer {
+	return Layer{
+		Name:   "gated",
+		Alerts: selfalert.GraphRules(tickWatermarkLag),
+		Sample: func(ctx context.Context, sample *selfalert.Sample) {
+			if sampling.passed(ctx) {
+				sample.Graph = &selfalert.Graph{}
+			}
+		},
+		StatsGroups: func(ctx context.Context) []slog.Attr {
+			fresh := uint64(time.Now().Unix()) - *printed
+			*printed += fresh
+			return []slog.Attr{
+				slog.Uint64("fresh", fresh),
+				slog.Bool("whole", reading.passed(ctx)),
+			}
+		},
+	}
+}
+
+func TestAReportCaughtByTheStopIsPrintedWhole(t *testing.T) {
+	tests := []struct {
+		name string
+		args func(sampling, reading gate) (open, held gate)
+	}{
+		{
+			name: "caught while it samples",
+			args: func(sampling, reading gate) (open, held gate) {
+				return reading, sampling
+			},
+		},
+		{
+			name: "caught while it reads the groups",
+			args: func(sampling, reading gate) (open, held gate) {
+				return sampling, reading
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				logs := &logtest.Buffer{}
+				sampling, reading := make(gate), make(gate)
+				open, held := tt.args(sampling, reading)
+				close(open)
+				printed := uint64(time.Now().Unix())
+				running := startStats(t, logs, alwaysServed, gatedLayer(&printed, sampling, reading))
+				time.Sleep(statsInterval)
+				synctest.Wait()
+				stopped := make(chan error, 1)
+				go func() {
+					_, err := running.Stop(t)
+					stopped <- err
+				}()
+				synctest.Wait()
+				close(held)
+
+				if err := <-stopped; err != nil {
+					t.Fatalf("stop: %v", err)
+				}
+
+				var got []map[string]any
+				for _, line := range logs.All(t, EventPipelineStats) {
+					alerts, _ := line["alerts"].(map[string]any)
+					got = append(got, map[string]any{
+						"final":        line["final"],
+						"fresh":        line["fresh"],
+						"whole":        line["whole"],
+						"series limit": alerts[selfalert.SeriesLimitReached],
+					})
+				}
+				difftest.Assert(t, "reports", []map[string]any{
+					{
+						"final":        false,
+						"fresh":        float64(30),
+						"whole":        true,
+						"series limit": "ok",
+					},
+					{
+						"final":        true,
+						"fresh":        float64(0),
+						"whole":        true,
+						"series limit": "ok",
+					},
+				}, got)
+			})
+		})
+	}
 }
 
 func TestAnUnstartedStatsUnitStopsCleanly(t *testing.T) {
@@ -396,10 +540,13 @@ func TestAnAbandonedReporterCallsNoLaterLayersHook(t *testing.T) {
 			Name: "a sample that returns after the abandon",
 			Blocking: func(release <-chan struct{}) Layer {
 				return Layer{
-					Name: "blocking",
+					Name:   "blocking",
+					Alerts: selfalert.GraphRules(tickWatermarkLag),
 					Sample: func(_ context.Context, sample *selfalert.Sample) {
 						<-release
-						sample.SeriesLimitReached = true
+						sample.Graph = &selfalert.Graph{
+							SeriesLimitReached: true,
+						}
 					},
 				}
 			},
@@ -463,7 +610,7 @@ func assertNoHookAfterTheAbandon(
 	}
 	difftest.Assert(t, "stats lines", []map[string]any(nil), logs.All(t, EventPipelineStats))
 	difftest.Assert(t, "later layer's hook calls", int32(0), calls.Load())
-	difftest.Assert(t, "alert lines", []string(nil), windowsLines(t, logs))
+	difftest.Assert(t, "alert lines", []string(nil), alertLines(t, logs))
 }
 
 func TestTheReportIntervalFallsBackToTheDefault(t *testing.T) {

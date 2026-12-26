@@ -38,12 +38,14 @@ func rejectedGroup(rejected []uint64) slog.Attr {
 	return slog.Group("rejected", attrs...)
 }
 
-func ingestGroup(stats ingest.Stats) slog.Attr {
+func ingestGroup(stats ingest.Stats, received otlp.IngestStats) slog.Attr {
 	return slog.Group("ingest",
 		slog.Int64("accepted_spans", stats.AcceptedSpans),
 		slog.Int64("rejected_spans", stats.RejectedSpans),
 		slog.Int64("overloaded_responses", stats.OverloadedResponses),
 		slog.Int64("too_large_responses", stats.TooLargeResponses),
+		slog.Int64("empty_requests", stats.EmptyRequests),
+		slog.Uint64("undecodable_requests", received.Undecodable),
 	)
 }
 

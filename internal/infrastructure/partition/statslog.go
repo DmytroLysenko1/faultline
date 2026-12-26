@@ -12,14 +12,14 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/stream"
 )
 
-func statsAttrs(snapshot *topology.Snapshot, timings processing.Timings, now time.Time) []slog.Attr {
+func statsAttrs(snapshot *topology.Snapshot, maxPending int, timings processing.Timings, now time.Time) []slog.Attr {
 	return []slog.Attr{
 		slog.Uint64("revision", snapshot.Revision),
 		slog.Int("nodes", len(snapshot.Nodes)),
 		slog.Int("edges", len(snapshot.Edges)),
 		{
 			Key:   "pairing",
-			Value: pairingValue(&snapshot.PairingStats),
+			Value: pairingValue(&snapshot.PairingStats, maxPending),
 		},
 		{
 			Key:   "graph",
@@ -95,7 +95,7 @@ func watermarkAttrs(snapshot *topology.Snapshot, now time.Time) []slog.Attr {
 	}
 }
 
-func pairingValue(stats *matcher.Stats) slog.Value {
+func pairingValue(stats *matcher.Stats, maxPending int) slog.Value {
 	return slog.GroupValue(
 		slog.Uint64("observed", stats.Observed),
 		slog.Uint64("matched", stats.Matched),
@@ -104,6 +104,7 @@ func pairingValue(stats *matcher.Stats) slog.Value {
 		slog.Uint64("evicted", stats.Evicted),
 		slog.Uint64("expired", stats.Expired),
 		slog.Uint64("pending", stats.Pending),
+		slog.Int("max_pending", maxPending),
 		slog.Uint64("expired_caller", stats.ExpiredCaller),
 		slog.Uint64("evicted_caller", stats.EvictedCaller),
 		slog.Uint64("tombstone_evicted", stats.TombstoneEvicted),

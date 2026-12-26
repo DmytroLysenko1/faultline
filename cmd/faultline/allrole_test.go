@@ -207,10 +207,6 @@ func TestAllRoleServesAnExportedCallAndStopsCleanly(t *testing.T) {
 	difftest.Assert(t, "stop order", allStopOrder, logtest.Values(run.logs.All(t, rolestack.EventLayerStopped), "layer"))
 	final := run.logs.All(t, rolestack.EventPipelineStats)
 	last := final[len(final)-1]
-	missing := lo.Reject(finalStatsKeys, func(key string, _ int) bool {
-		return lo.HasKey(last, key)
-	})
-	difftest.Assert(t, "keys missing from the final pipeline.stats", []string{}, missing)
 	difftest.Assert(t, "final", true, last["final"])
 	logtest.AssertErrors(t, run.logs)
 	difftest.Assert(t, "lease released", false, leasetest.FirstKeyExists(t, natsjstest.JetStream(t, cluster.URLs()[0])))

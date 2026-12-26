@@ -1013,6 +1013,45 @@ func TestIngestStatsCountWhatTheHTTPPortRefused(t *testing.T) {
 	})
 }
 
+func TestAMalformedBodyIsUndecodableAndABadGzipIsNot(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    func(request *rawRequest)
+		want    uint64
+		badGzip uint64
+	}{
+		{
+			name: "a malformed body",
+			args: func(request *rawRequest) {
+				request.body = otlptest.Message(resourceSpansField, []byte{truncatedTag})
+			},
+			want: 1,
+		},
+		{
+			name: "a body that is not gzip",
+			args: func(request *rawRequest) {
+				request.headers = append(request.headers, "Content-Encoding: gzip")
+			},
+			badGzip: 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				served := serveIngest(t, portFor(MaxMaxConnections, acceptingAll))
+				request := exportOf(t)
+				tt.args(&request)
+				served.dialHTTP(t).ask(request)
+				synctest.Wait()
+				stats := served.Stats()
+				if diff := cmp.Diff([]uint64{tt.want, tt.badGzip}, []uint64{stats.Undecodable, stats.Refused["bad_gzip"]}); diff != "" {
+					t.Errorf("undecodable and bad gzip (-want +got):\n%s", diff)
+				}
+			})
+		})
+	}
+}
+
 func TestIngestStatsCountWhatTheHTTPPortCouldNotServe(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		served := serveIngest(t, portFor(MaxMaxConnections, acceptingAll))

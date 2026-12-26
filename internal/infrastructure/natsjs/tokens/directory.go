@@ -92,6 +92,8 @@ type DirectoryStats struct {
 	Regressed        bool
 	RevokeBlocked    bool
 	ConfigDrift      bool
+	ConfigReadAt     time.Time
+	StateReadAt      time.Time
 }
 
 type snapshot struct {
@@ -116,6 +118,15 @@ type counters struct {
 	regressed        atomic.Bool
 	revokeBlocked    atomic.Bool
 	configDrift      atomic.Bool
+	configReadAt     atomic.Pointer[time.Time]
+	stateReadAt      atomic.Pointer[time.Time]
+}
+
+func readAt(mark *atomic.Pointer[time.Time]) time.Time {
+	if at := mark.Load(); at != nil {
+		return *at
+	}
+	return time.Time{}
 }
 
 type Directory struct {
@@ -159,6 +170,7 @@ func (d *Directory) Snapshot(_ context.Context) ingestauth.Snapshot {
 }
 
 func (d *Directory) Stats() DirectoryStats {
+	configReadAt, stateReadAt := readAt(&d.stats.configReadAt), readAt(&d.stats.stateReadAt)
 	return DirectoryStats{
 		Tokens:           len(d.current.Load().grants),
 		Checks:           d.stats.checks.Load(),
@@ -177,6 +189,8 @@ func (d *Directory) Stats() DirectoryStats {
 		Regressed:        d.stats.regressed.Load(),
 		RevokeBlocked:    d.stats.revokeBlocked.Load(),
 		ConfigDrift:      d.stats.configDrift.Load(),
+		ConfigReadAt:     configReadAt,
+		StateReadAt:      stateReadAt,
 	}
 }
 

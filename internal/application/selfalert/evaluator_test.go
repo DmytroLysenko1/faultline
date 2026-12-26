@@ -1,11 +1,13 @@
 package selfalert_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 )
@@ -26,14 +28,14 @@ type outcome struct {
 	LowTraffic bool
 }
 
-func thresholds() selfalert.Thresholds {
-	return selfalert.Thresholds{
-		WatermarkLag: lagThreshold,
-	}
+func everyRule() []selfalert.Rule {
+	return slices.Concat(
+		selfalert.GraphRules(lagThreshold), selfalert.TokenRules(), selfalert.WriteRules(), selfalert.FeedRules(),
+	)
 }
 
 func replay(samples []selfalert.Sample) [][]outcome {
-	evaluator := selfalert.NewEvaluator(thresholds())
+	evaluator := selfalert.NewEvaluator(everyRule())
 	steps := make([][]outcome, 0, len(samples))
 	for index := range samples {
 		var step []outcome
@@ -49,24 +51,36 @@ func replay(samples []selfalert.Sample) [][]outcome {
 	return steps
 }
 
-func skew(offered, reassigned uint64) selfalert.Sample {
+func counted(totals selfalert.Totals) selfalert.Sample {
 	return selfalert.Sample{
+		Graph: &selfalert.Graph{
+			Counted: totals,
+		},
+	}
+}
+
+func skew(offered, reassigned uint64) selfalert.Sample {
+	return counted(selfalert.Totals{
 		Offered:    offered,
 		Reassigned: reassigned,
-	}
+	})
 }
 
 func lagged(lag time.Duration) selfalert.Sample {
 	return selfalert.Sample{
-		Now:            start.Add(lag),
-		Watermark:      start,
-		WatermarkKnown: true,
+		Now: start.Add(lag),
+		Graph: &selfalert.Graph{
+			Watermark:      start,
+			WatermarkKnown: true,
+		},
 	}
 }
 
 func owners(count int) selfalert.Sample {
 	return selfalert.Sample{
-		OwnersOverLimit: count,
+		Graph: &selfalert.Graph{
+			OwnersOverLimit: count,
+		},
 	}
 }
 
@@ -217,10 +231,10 @@ func TestRatioAlertsNeedAThousandEventsAndClearAfterTwoQuietReports(t *testing.T
 
 func TestLateDropsRaiseTheirOwnAlert(t *testing.T) {
 	got := replay([]selfalert.Sample{
-		{
+		counted(selfalert.Totals{
 			Offered:     2_000,
 			LateDropped: 30,
-		},
+		}),
 	})
 	if diff := cmp.Diff([][]outcome{raised(selfalert.LateDropRatioHigh)}, got); diff != "" {
 		t.Errorf("transitions per report (-want +got):\n%s", diff)
@@ -233,7 +247,7 @@ func TestWatermarkLagRaisesAfterThreeReportsAndClearsAfterTwo(t *testing.T) {
 		lagged(behind),
 		lagged(behind),
 		lagged(time.Second),
-		{},
+		lagged(time.Second),
 	})
 	want := [][]outcome{
 		nil,
@@ -284,7 +298,9 @@ func TestAFlappingGaugeWarnsOnce(t *testing.T) {
 	samples := make([]selfalert.Sample, 0, 6)
 	for report := range 6 {
 		samples = append(samples, selfalert.Sample{
-			SeriesLimitReached: report%2 == 0,
+			Graph: &selfalert.Graph{
+				SeriesLimitReached: report%2 == 0,
+			},
 		})
 	}
 	want := [][]outcome{raised(selfalert.SeriesLimitReached), nil, nil, nil, nil, nil}
@@ -294,17 +310,10 @@ func TestAFlappingGaugeWarnsOnce(t *testing.T) {
 }
 
 func TestDroppedSamplesRaiseOnGrowthOnly(t *testing.T) {
-	got := replay([]selfalert.Sample{
-		{
-			DroppedSamples: 3,
-		},
-		{
-			DroppedSamples: 3,
-		},
-		{
-			DroppedSamples: 3,
-		},
+	dropped := counted(selfalert.Totals{
+		DroppedSamples: 3,
 	})
+	got := replay([]selfalert.Sample{dropped, dropped, dropped})
 	want := [][]outcome{
 		raised(selfalert.SketchBudgetExhausted),
 		nil,
@@ -322,12 +331,16 @@ func TestTransitionsCarryTheDecidingValuesAndOwners(t *testing.T) {
 			Name:      "cart",
 		},
 	}
-	evaluator := selfalert.NewEvaluator(thresholds())
+	evaluator := selfalert.NewEvaluator(everyRule())
 	got := evaluator.Evaluate(&selfalert.Sample{
-		Offered:         4_000,
-		Reassigned:      80,
-		OwnersOverLimit: 1,
-		Owners:          listed,
+		Graph: &selfalert.Graph{
+			OwnersOverLimit: 1,
+			Owners:          listed,
+			Counted: selfalert.Totals{
+				Offered:    4_000,
+				Reassigned: 80,
+			},
+		},
 	})
 	want := []selfalert.Transition{
 		{
@@ -354,56 +367,317 @@ func TestTransitionsCarryTheDecidingValuesAndOwners(t *testing.T) {
 }
 
 func TestAlertsReportTheCurrentStateOfEveryRule(t *testing.T) {
-	evaluator := selfalert.NewEvaluator(thresholds())
+	evaluator := selfalert.NewEvaluator(everyRule())
 	evaluator.Evaluate(&selfalert.Sample{
-		SeriesLimitReached: true,
+		Graph: &selfalert.Graph{
+			SeriesLimitReached: true,
+		},
+		Writes: &selfalert.Writes{},
 	})
-	want := []selfalert.Alert{
-		{
-			Event: selfalert.ClockSkewRatioHigh,
-		},
-		{
-			Event: selfalert.LateDropRatioHigh,
-		},
-		{
-			Event: selfalert.WatermarkLagHigh,
-		},
-		{
-			Event: selfalert.CardinalityLimitReached,
-		},
-		{
-			Event:  selfalert.SeriesLimitReached,
-			Raised: true,
-		},
-		{
-			Event: selfalert.SketchBudgetExhausted,
-		},
-		{
-			Event: staleAlert,
-		},
-		{
-			Event: regressedAlert,
-		},
-		{
-			Event: blockedAlert,
-		},
-		{
-			Event: driftAlert,
-		},
-		{
-			Event: epochAlert,
-		},
-		{
-			Event: massAlert,
-		},
-		{
-			Event: writeNotDeniedAlert,
-		},
-		{
-			Event: writeStaleAlert,
+	want := []string{
+		"windows.clock_skew_ratio_high unknown",
+		"windows.late_drop_ratio_high unknown",
+		"windows.watermark_lag_high unknown",
+		"windows.cardinality_limit_reached ok",
+		"windows.series_limit_reached raised",
+		"windows.sketch_budget_exhausted ok",
+		"pairing.saturated ok",
+		"pairing.tombstones_evicting ok",
+		"auth.token_directory_stale unknown",
+		"auth.token_sequence_regressed unknown",
+		"auth.token_revoke_blocked unknown",
+		"auth.token_bucket_drift unknown",
+		"auth.token_epoch_changed unknown",
+		"auth.token_mass_revoke unknown",
+		"nats.write_not_denied unknown",
+		"nats.write_probe_stale ok",
+		"journal.sequence_gap unknown",
+		"journal.poison_records unknown",
+		"journal.heartbeat_conflict_unread unknown",
+	}
+	var got []string
+	for _, alert := range evaluator.Alerts() {
+		got = append(got, alert.Event+" "+alert.State.String())
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("alerts (-want +got):\n%s", diff)
+	}
+}
+
+type followed struct {
+	States []string
+	Lines  int
+}
+
+func follow(t *testing.T, event string, samples []selfalert.Sample) followed {
+	t.Helper()
+	evaluator := selfalert.NewEvaluator(everyRule())
+	var seen followed
+	for index := range samples {
+		for _, transition := range evaluator.Evaluate(&samples[index]) {
+			if transition.Event == event {
+				seen.Lines++
+			}
+		}
+		seen.States = append(seen.States, rolestacktest.AlertStates(t, evaluator, event)[event])
+	}
+	return seen
+}
+
+func gaps(records uint64) selfalert.Sample {
+	return selfalert.Sample{
+		Feed: &selfalert.Feed{
+			GapRecords: records,
 		},
 	}
-	if diff := cmp.Diff(want, evaluator.Alerts()); diff != "" {
-		t.Errorf("alerts (-want +got):\n%s", diff)
+}
+
+func TestMissingReadingsNeverChangeAnAlert(t *testing.T) {
+	missing := selfalert.Sample{}
+	unknownWatermark := selfalert.Sample{
+		Graph: &selfalert.Graph{},
+	}
+	type args struct {
+		event   string
+		samples []selfalert.Sample
+	}
+	tests := []struct {
+		name string
+		args args
+		want followed
+	}{
+		{
+			name: "no reading yet",
+			args: args{
+				event:   selfalert.CardinalityLimitReached,
+				samples: []selfalert.Sample{missing, missing},
+			},
+			want: followed{
+				States: []string{"unknown", "unknown"},
+			},
+		},
+		{
+			name: "at threshold",
+			args: args{
+				event:   selfalert.WatermarkLagHigh,
+				samples: []selfalert.Sample{lagged(lagThreshold), lagged(lagThreshold), lagged(lagThreshold)},
+			},
+			want: followed{
+				States: []string{"ok", "ok", "ok"},
+			},
+		},
+		{
+			name: "just over threshold",
+			args: args{
+				event: selfalert.WatermarkLagHigh,
+				samples: []selfalert.Sample{
+					lagged(lagThreshold + time.Nanosecond),
+					lagged(lagThreshold + time.Nanosecond),
+					lagged(lagThreshold + time.Nanosecond),
+				},
+			},
+			want: followed{
+				States: []string{"unknown", "unknown", "raised"},
+				Lines:  1,
+			},
+		},
+		{
+			name: "no data keeps raised",
+			args: args{
+				event:   selfalert.CardinalityLimitReached,
+				samples: []selfalert.Sample{owners(1), missing, missing, missing, missing},
+			},
+			want: followed{
+				States: []string{"raised", "raised", "raised", "raised", "raised"},
+				Lines:  1,
+			},
+		},
+		{
+			name: "no data keeps the clear run",
+			args: args{
+				event:   selfalert.CardinalityLimitReached,
+				samples: []selfalert.Sample{owners(1), owners(0), missing, owners(0)},
+			},
+			want: followed{
+				States: []string{"raised", "raised", "raised", "ok"},
+				Lines:  2,
+			},
+		},
+		{
+			name: "ok then no data",
+			args: args{
+				event:   selfalert.CardinalityLimitReached,
+				samples: []selfalert.Sample{owners(0), missing, owners(0)},
+			},
+			want: followed{
+				States: []string{"ok", "unknown", "ok"},
+			},
+		},
+		{
+			name: "every other report missing",
+			args: args{
+				event:   selfalert.WatermarkLagHigh,
+				samples: []selfalert.Sample{lagged(behind), missing, lagged(behind), missing, lagged(behind)},
+			},
+			want: followed{
+				States: []string{"unknown", "unknown", "unknown", "unknown", "raised"},
+				Lines:  1,
+			},
+		},
+		{
+			name: "graph failure keeps raised",
+			args: args{
+				event:   selfalert.WatermarkLagHigh,
+				samples: []selfalert.Sample{lagged(behind), lagged(behind), lagged(behind), missing, missing, missing},
+			},
+			want: followed{
+				States: []string{"unknown", "unknown", "raised", "raised", "raised", "raised"},
+				Lines:  1,
+			},
+		},
+		{
+			name: "an unknown watermark is a missing reading",
+			args: args{
+				event: selfalert.WatermarkLagHigh,
+				samples: []selfalert.Sample{
+					lagged(behind), lagged(behind), lagged(behind), unknownWatermark, unknownWatermark, unknownWatermark,
+				},
+			},
+			want: followed{
+				States: []string{"unknown", "unknown", "raised", "raised", "raised", "raised"},
+				Lines:  1,
+			},
+		},
+		{
+			name: "a counter carried over no data does not grow",
+			args: args{
+				event:   selfalert.SequenceGap,
+				samples: []selfalert.Sample{gaps(0), gaps(5), gaps(5), gaps(5), missing, gaps(5)},
+			},
+			want: followed{
+				States: []string{"ok", "raised", "raised", "ok", "unknown", "ok"},
+				Lines:  2,
+			},
+		},
+		{
+			name: "near full holds",
+			args: args{
+				event:   selfalert.CardinalityLimitReached,
+				samples: []selfalert.Sample{owners(0), owners(1), owners(1), owners(0), owners(1), owners(0), owners(0)},
+			},
+			want: followed{
+				States: []string{"ok", "raised", "raised", "raised", "raised", "raised", "ok"},
+				Lines:  2,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if diff := cmp.Diff(tt.want, follow(t, tt.args.event, tt.args.samples)); diff != "" {
+				t.Errorf("states and lines (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestLittleTrafficClearsButProvesNothing(t *testing.T) {
+	late := func(offered, dropped uint64) selfalert.Sample {
+		return counted(selfalert.Totals{
+			Offered:     offered,
+			LateDropped: dropped,
+		})
+	}
+	got := follow(t, selfalert.LateDropRatioHigh, []selfalert.Sample{
+		late(0, 0),
+		late(999, 999),
+		late(1_999, 1_004),
+		late(2_999, 1_014),
+		late(3_999, 1_025),
+		late(3_999, 1_025),
+		late(4_998, 2_024),
+	})
+	want := followed{
+		States: []string{"unknown", "unknown", "ok", "ok", "raised", "raised", "unknown"},
+		Lines:  2,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("states and lines (-want +got):\n%s", diff)
+	}
+}
+
+func counting(count uint64) *selfalert.Sample {
+	return &selfalert.Sample{
+		Now: start.Add(time.Duration(count) * time.Hour),
+		Graph: &selfalert.Graph{
+			Counted: selfalert.Totals{
+				DroppedSamples: count,
+			},
+		},
+		TokenEpoch: &selfalert.TokenEpoch{
+			Changes: count,
+		},
+		TokenGrants: &selfalert.TokenGrants{
+			MassRevokes: count,
+		},
+		Feed: &selfalert.Feed{
+			GapRecords: count,
+		},
+	}
+}
+
+func TestEveryRuleKeepsItsOwnLastSample(t *testing.T) {
+	tests := []struct {
+		name string
+		args func(sample *selfalert.Sample)
+		want string
+	}{
+		{
+			name: "the graph",
+			args: func(sample *selfalert.Sample) {
+				sample.Graph = nil
+			},
+			want: selfalert.SketchBudgetExhausted,
+		},
+		{
+			name: "the token epoch",
+			args: func(sample *selfalert.Sample) {
+				sample.TokenEpoch = nil
+			},
+			want: selfalert.AuthEpochChanged,
+		},
+		{
+			name: "the token list",
+			args: func(sample *selfalert.Sample) {
+				sample.TokenGrants = nil
+			},
+			want: selfalert.AuthMassRevoke,
+		},
+		{
+			name: "the feed",
+			args: func(sample *selfalert.Sample) {
+				sample.Feed = nil
+			},
+			want: selfalert.SequenceGap,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			evaluator := selfalert.NewEvaluator(everyRule())
+			skipped := counting(1)
+			tt.args(skipped)
+			settled := counting(1)
+			settled.Now = settled.Now.Add(time.Hour)
+			raises := 0
+			for _, sample := range []*selfalert.Sample{counting(1), settled, settled, skipped, settled, counting(3)} {
+				for _, transition := range evaluator.Evaluate(sample) {
+					if transition.Event == tt.want && transition.Raised {
+						raises++
+					}
+				}
+			}
+			if raises != 2 {
+				t.Errorf("%s raised %d times, want 2: one per growth and none for the skipped report", tt.want, raises)
+			}
+		})
 	}
 }

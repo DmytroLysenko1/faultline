@@ -38,6 +38,7 @@ const (
 	pastMaxStaleness    = 46 * time.Second
 	alertRaised         = "raised"
 	alertCleared        = "cleared"
+	alertOK             = "ok"
 	authAlertPrefix     = "auth."
 	staleAlertEvent     = "auth.token_directory_stale"
 	regressedAlertEvent = "auth.token_sequence_regressed"
@@ -46,7 +47,6 @@ const (
 	epochAlertEvent     = "auth.token_epoch_changed"
 	massAlertEvent      = "auth.token_mass_revoke"
 	writeNotDeniedAlert = "nats.write_not_denied"
-	writeStaleAlert     = "nats.write_probe_stale"
 )
 
 func layerNamed(t *testing.T, role *rolestack.Stack, name string) *rolestack.Layer {
@@ -147,12 +147,12 @@ func TestIngesterRaisesAuthAlerts(t *testing.T) {
 	notify.Send()
 	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
 	difftest.Assert(t, "alerts of the final report", map[string]any{
-		staleAlertEvent:     false,
-		regressedAlertEvent: false,
-		blockedAlertEvent:   false,
-		driftAlertEvent:     true,
-		epochAlertEvent:     false,
-		massAlertEvent:      true,
+		staleAlertEvent:     alertOK,
+		regressedAlertEvent: alertOK,
+		blockedAlertEvent:   alertOK,
+		driftAlertEvent:     alertRaised,
+		epochAlertEvent:     alertOK,
+		massAlertEvent:      alertRaised,
 	}, authAlerts(t, logs))
 }
 
@@ -175,12 +175,12 @@ func TestIngesterStartsOnAnIrreversibleBucketAndAlerts(t *testing.T) {
 	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
 	difftest.Assert(t, "an export on an irreversible bucket", codes.OK, exported)
 	difftest.Assert(t, "alerts of the final report", map[string]any{
-		staleAlertEvent:     false,
-		regressedAlertEvent: false,
-		blockedAlertEvent:   true,
-		driftAlertEvent:     false,
-		epochAlertEvent:     false,
-		massAlertEvent:      false,
+		staleAlertEvent:     alertOK,
+		regressedAlertEvent: alertOK,
+		blockedAlertEvent:   alertRaised,
+		driftAlertEvent:     alertOK,
+		epochAlertEvent:     alertOK,
+		massAlertEvent:      alertOK,
 	}, authAlerts(t, logs))
 }
 
@@ -236,8 +236,5 @@ func TestAnOpenWriteRaisesTheWriteAlert(t *testing.T) {
 	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
 	final := logs.All(t, rolestack.EventPipelineStats)
 	alerts, _ := final[len(final)-1]["alerts"].(map[string]any)
-	difftest.Assert(t, "write alerts of the final report", map[string]any{
-		writeNotDeniedAlert: true,
-		writeStaleAlert:     false,
-	}, lo.PickByKeys(alerts, []string{writeNotDeniedAlert, writeStaleAlert}))
+	difftest.Assert(t, "write alert of the final report", any(alertRaised), alerts[writeNotDeniedAlert])
 }

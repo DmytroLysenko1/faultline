@@ -203,6 +203,7 @@ func (j *Journal) outcome(ctx context.Context, errs []error) error {
 		j.counters.interrupted.Add(1)
 		return fmt.Errorf("append: %w", err)
 	}
+	j.counters.refuse(errs)
 	if final := finalFailure(errs); final != nil {
 		return fmt.Errorf("append: %w", final)
 	}

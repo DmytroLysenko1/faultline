@@ -9,7 +9,6 @@ import (
 )
 
 const (
-	stateRaised      = "raised"
 	stateCleared     = "cleared"
 	reasonLowTraffic = "low_traffic"
 )
@@ -39,7 +38,7 @@ func transitionAttrs(transition *selfalert.Transition) []slog.Attr {
 
 func stateOf(transition *selfalert.Transition) string {
 	if transition.Raised {
-		return stateRaised
+		return selfalert.StateRaised.String()
 	}
 	return stateCleared
 }
@@ -62,7 +61,7 @@ func logTransitions(ctx context.Context, logger *slog.Logger, transitions []self
 func alertsGroup(alerts []selfalert.Alert) slog.Attr {
 	attrs := make([]any, 0, len(alerts))
 	for _, alert := range alerts {
-		attrs = append(attrs, slog.Bool(alert.Event, alert.Raised))
+		attrs = append(attrs, slog.String(alert.Event, alert.State.String()))
 	}
 	return slog.Group("alerts", attrs...)
 }

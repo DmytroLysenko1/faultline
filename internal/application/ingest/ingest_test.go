@@ -409,6 +409,7 @@ func TestExecuteWithoutValidSpansDoesNotTouchJournal(t *testing.T) {
 			}
 			wantStats := ingest.Stats{
 				RejectedSpans: int64(tt.Want.Rejected),
+				EmptyRequests: 1,
 			}
 			if diff := cmp.Diff(wantStats, h.Accept.Stats()); diff != "" {
 				t.Errorf("a request without valid spans is still a successful response (-want +got):\n%s", diff)
@@ -661,8 +662,13 @@ func TestACommandWithoutRecordsLeavesTheJournalAlone(t *testing.T) {
 		args    ingest.AcceptCommand
 		want    ingest.AcceptResult
 		wantErr error
+		empty   int64
 	}{
-		{name: "the zero command is an empty request", args: ingest.AcceptCommand{}},
+		{
+			name:  "the zero command is an empty request",
+			args:  ingest.AcceptCommand{},
+			empty: 1,
+		},
 		{name: "spans counted but not carried", args: ingest.AcceptCommand{SpanCount: 1}, wantErr: ingest.ErrNoRecords},
 	}
 	for _, tt := range tests {
@@ -679,6 +685,9 @@ func TestACommandWithoutRecordsLeavesTheJournalAlone(t *testing.T) {
 			}
 			if len(h.Journal.Batches) != 0 {
 				t.Errorf("the journal got %d batches, want none", len(h.Journal.Batches))
+			}
+			if got := h.Accept.Stats().EmptyRequests; got != tt.empty {
+				t.Errorf("empty requests = %d, want %d", got, tt.empty)
 			}
 		})
 	}

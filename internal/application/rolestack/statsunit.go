@@ -35,7 +35,8 @@ type statsUnit struct {
 	logger   *slog.Logger
 	interval time.Duration
 	sup      Supervisor
-	cancel   context.CancelFunc
+	halt     context.CancelFunc
+	abandon  context.CancelFunc
 }
 
 func statsLayer(config statsConfig) Layer {
@@ -63,32 +64,35 @@ func (s *Stack) StatsLayer() Layer {
 	})
 }
 
-func mergedThresholds(layers []Layer) selfalert.Thresholds {
-	var merged selfalert.Thresholds
+func alertRules(layers []Layer) []selfalert.Rule {
+	var rules []selfalert.Rule
 	for index := range layers {
-		merged = merged.Merge(layers[index].Thresholds)
+		rules = append(rules, layers[index].Alerts...)
 	}
-	return merged
+	return rules
 }
 
 func (u *statsUnit) Start(ctx context.Context, sup Supervisor) error {
-	u.alerts = selfalert.NewEvaluator(mergedThresholds(u.layers()))
-	reportCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	u.alerts = selfalert.NewEvaluator(alertRules(u.layers()))
+	reportCtx, abandon := context.WithCancel(context.WithoutCancel(ctx))
+	halted, halt := context.WithCancel(reportCtx)
 	u.sup = sup
-	u.cancel = cancel
+	u.halt = halt
+	u.abandon = abandon
 	sup.Spawn(componentStats, func() error {
-		return u.run(reportCtx)
+		u.run(reportCtx, halted.Done())
+		return nil
 	})
 	return nil
 }
 
-func (u *statsUnit) run(ctx context.Context) error {
+func (u *statsUnit) run(ctx context.Context, halted <-chan struct{}) {
 	ticker := time.NewTicker(u.interval)
 	defer ticker.Stop()
 	for {
 		select {
-		case <-ctx.Done():
-			return nil
+		case <-halted:
+			return
 		case <-ticker.C:
 			u.tick(ctx)
 		}
@@ -99,19 +103,23 @@ func (u *statsUnit) tick(ctx context.Context) {
 	if !u.served() {
 		return
 	}
-	u.evaluate(ctx)
-	if ctx.Err() != nil {
+	sample := selfalert.Sample{
+		Now: u.clock.Now(),
+	}
+	if !u.filled(ctx, &sample) {
 		return
 	}
+	logTransitions(ctx, u.logger, u.alerts.Evaluate(&sample))
 	u.report(ctx, false)
 }
 
 func (u *statsUnit) Stop(ctx context.Context) error {
-	if u.cancel == nil {
+	if u.halt == nil {
 		return nil
 	}
-	u.cancel()
+	u.halt()
 	exited, err := u.awaitReporter(ctx)
+	u.abandon()
 	if !exited {
 		return err
 	}
@@ -127,22 +135,17 @@ func (u *statsUnit) awaitReporter(ctx context.Context) (bool, error) {
 	return ctxtime.AwaitExited(waitCtx, u.sup, componentStats)
 }
 
-func (u *statsUnit) evaluate(ctx context.Context) {
-	sample := selfalert.Sample{
-		Now: u.clock.Now(),
-	}
+func (u *statsUnit) filled(ctx context.Context, sample *selfalert.Sample) bool {
 	layers := u.layers()
 	for index := range layers {
+		if fill := layers[index].Sample; fill != nil {
+			fill(ctx, sample)
+		}
 		if ctx.Err() != nil {
-			return
+			return false
 		}
-		fill := layers[index].Sample
-		if fill == nil {
-			continue
-		}
-		fill(ctx, &sample)
 	}
-	logTransitions(ctx, u.logger, u.alerts.Evaluate(&sample))
+	return true
 }
 
 func (u *statsUnit) report(ctx context.Context, final bool) {

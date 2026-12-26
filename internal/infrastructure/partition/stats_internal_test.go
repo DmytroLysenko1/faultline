@@ -1,71 +1,110 @@
 package partition
 
 import (
-	"context"
-	"log/slog"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
-	"github.com/DmytroLysenko1/faultline/pkg/clock"
-	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
-	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
-const missingGraph = "no graph"
+const (
+	maxPendingCalls = 100_000
+	maxTombstones   = 100
+)
 
-type droppedSnapshots struct{}
-
-func (droppedSnapshots) Publish(context.Context, *topology.Snapshot) error {
-	return nil
-}
-
-func statsUnit(logs *logtest.Buffer, wall timeSource) *unit {
-	return newUnit(&Config{
-		Options: Options{
-			Limits: topologytest.Limits(),
+func restoredLife(t *testing.T, builder *topology.Builder) *unit {
+	t.Helper()
+	builder.Fire()
+	life := &unit{
+		graph: &memgraph.Store{},
+		resumed: processing.Resumed{
+			Builder: builder,
 		},
-		Clock:  wall,
-		Logger: logtest.Logger(logs),
-	}, nil, &memgraph.Store{}, nil)
+	}
+	if err := life.publishGraph(t.Context()); err != nil {
+		t.Fatalf("publish the restored graph: %v", err)
+	}
+	return life
 }
 
-func TestAPartitionWithoutAGraphWarnsThatItsStatsFailed(t *testing.T) {
-	logs := &logtest.Buffer{}
-	empty := statsUnit(logs, clock.System{})
-
-	groups := empty.statsGroups(t.Context())
-
-	difftest.Assert(t, "groups", []slog.Attr(nil), groups)
-	failed := logs.All(t, eventStatsFailed)
-	difftest.Assert(t, "warnings", 1, len(failed))
-	if len(failed) == 1 && !strings.Contains(failed[0]["error"].(string), missingGraph) {
-		t.Errorf("pipeline.stats_failed = %v, want the missing graph as its error", failed[0])
+func fewTombstones(t *testing.T) *topology.Builder {
+	t.Helper()
+	limits := processingtest.Limits()
+	limits.MaxPending, limits.MaxTombstones = maxPendingCalls, maxTombstones
+	builder, err := topology.NewBuilder(&limits, telemetrytest.Epoch())
+	if err != nil {
+		t.Fatalf("NewBuilder: %v", err)
 	}
+	return builder
 }
 
-func TestAStatsLineWithoutAGraphKeepsThePipelineTimingsForTheNextLine(t *testing.T) {
-	feed := processingtest.NewIterationFeed([]processing.Delivery{processingtest.NewDelivery(processingtest.Pairs(t, 1, 1))})
-	ticking := &clocktest.Ticking{
-		At:   telemetrytest.Epoch(),
-		Step: time.Millisecond,
-	}
-	pipeline := processingtest.NewPipeline(t, feed, processingtest.NewBuilder(t), droppedSnapshots{}, ticking)
-	if err := pipeline.Run(t.Context()); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	unit := statsUnit(&logtest.Buffer{}, ticking)
-	unit.pipeline = pipeline
+func applyCalls(t *testing.T, builder *topology.Builder, firstTrace uint64, count int, end time.Time) {
+	t.Helper()
+	builder.Apply(new(processingtest.TimedCalls(t, firstTrace, count, "a", "b", end)))
+}
 
-	difftest.Assert(t, "groups", []slog.Attr(nil), unit.statsGroups(t.Context()))
-	if kept := pipeline.TakeTimings(); kept.Iteration <= 0 {
-		t.Errorf("timings after a stats line without a graph = %+v, want the iteration kept for the next line", kept)
+func TestTheFirstReportOfARestoredLifeStartsFromItsTotals(t *testing.T) {
+	now := telemetrytest.Epoch().Add(24 * time.Hour)
+	judged := []string{selfalert.LateDropRatioHigh, selfalert.TombstonesEvicting}
+	tests := []struct {
+		name    string
+		past    func(t *testing.T, builder *topology.Builder)
+		present func(t *testing.T, builder *topology.Builder)
+		want    map[string]string
+	}{
+		{
+			name: "evictions and late calls of the past life",
+			past: func(t *testing.T, builder *topology.Builder) {
+				t.Helper()
+				applyCalls(t, builder, 1, 2000, now)
+				applyCalls(t, builder, 10_000, 100, telemetrytest.Epoch())
+			},
+			present: func(*testing.T, *topology.Builder) {},
+			want: map[string]string{
+				selfalert.LateDropRatioHigh:  "unknown",
+				selfalert.TombstonesEvicting: "ok",
+			},
+		},
+		{
+			name: "a clean past and evictions and late calls of this life",
+			past: func(*testing.T, *topology.Builder) {},
+			present: func(t *testing.T, builder *topology.Builder) {
+				t.Helper()
+				applyCalls(t, builder, 1, 2000, now)
+				applyCalls(t, builder, 10_000, 100, telemetrytest.Epoch())
+			},
+			want: map[string]string{
+				selfalert.LateDropRatioHigh:  "raised",
+				selfalert.TombstonesEvicting: "raised",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			builder := fewTombstones(t)
+			tt.past(t, builder)
+			life := restoredLife(t, builder)
+			tt.present(t, builder)
+			builder.Fire()
+			if err := life.graph.Publish(t.Context(), builder.Snapshot()); err != nil {
+				t.Fatalf("Publish: %v", err)
+			}
+			evaluator := selfalert.NewEvaluator(selfalert.GraphRules(time.Hour))
+			sample := &selfalert.Sample{
+				Now: now,
+			}
+
+			life.sampleGraph(t.Context(), sample)
+			evaluator.Evaluate(sample)
+
+			difftest.Assert(t, "states", tt.want, rolestacktest.AlertStates(t, evaluator, judged...))
+		})
 	}
 }

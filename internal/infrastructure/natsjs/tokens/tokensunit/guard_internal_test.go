@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -76,16 +75,12 @@ func TestTheDirectoryLayerKeepsItsNamesAndBudget(t *testing.T) {
 	difftest.Assert(t, "name, components and stop budget", want, []any{layer.Name, layer.Components, layer.StopBudget})
 }
 
-func TestTheDirectoryReportsNothingBeforeItStarts(t *testing.T) {
+func TestTheDirectoryHandsOutNoAuthenticatorBeforeItStarts(t *testing.T) {
 	layer, guard := testGuard()
 
-	sample := selfalert.Sample{}
-	layer.Sample(t.Context(), &sample)
 	authenticator, err := guard.Authenticator()
 
 	difftest.Assert(t, "no groups of its own", true, layer.StatsGroups == nil)
-	difftest.Assert(t, "tokens group before the start", slog.Attr{}, guard.TokensGroup(t.Context()))
-	difftest.Assert(t, "sample before the start", selfalert.Sample{}, sample)
 	difftest.Assert(t, "authenticator before the start", []any{true, true}, []any{
 		authenticator == nil,
 		errors.Is(err, ErrNotStarted),
@@ -177,7 +172,109 @@ func TestEveryTokenWaitNamesItsReason(t *testing.T) {
 	}
 }
 
+func answeredJustNow(now time.Time) func(time.Time) bool {
+	return func(at time.Time) bool {
+		return at.Equal(now)
+	}
+}
+
+func answeredAt(at time.Time, stats tokens.DirectoryStats) tokens.DirectoryStats {
+	stats.ConfigReadAt, stats.StateReadAt = at, at
+	return stats
+}
+
 func TestTheDirectoryStatsFillTheAuthSample(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	tests := []struct {
+		name string
+		args tokens.DirectoryStats
+		want selfalert.Sample
+	}{
+		{
+			name: "a fresh directory without trouble",
+			args: tokens.DirectoryStats{
+				Checks: 9,
+			},
+			want: selfalert.Sample{
+				TokenBucket: &selfalert.TokenBucket{},
+				TokenEpoch:  &selfalert.TokenEpoch{},
+				TokenGrants: &selfalert.TokenGrants{},
+			},
+		},
+		{
+			name: "a regressed bucket alone",
+			args: tokens.DirectoryStats{
+				Regressed: true,
+			},
+			want: selfalert.Sample{
+				TokenBucket: &selfalert.TokenBucket{},
+				TokenEpoch: &selfalert.TokenEpoch{
+					Regressed: true,
+				},
+				TokenGrants: &selfalert.TokenGrants{},
+			},
+		},
+		{
+			name: "a bucket that blocks revocation alone",
+			args: tokens.DirectoryStats{
+				RevokeBlocked: true,
+			},
+			want: selfalert.Sample{
+				TokenBucket: &selfalert.TokenBucket{
+					RevokeBlocked: true,
+				},
+				TokenEpoch:  &selfalert.TokenEpoch{},
+				TokenGrants: &selfalert.TokenGrants{},
+			},
+		},
+		{
+			name: "a drifted bucket alone",
+			args: tokens.DirectoryStats{
+				ConfigDrift: true,
+			},
+			want: selfalert.Sample{
+				TokenBucket: &selfalert.TokenBucket{
+					Drifted: true,
+				},
+				TokenEpoch:  &selfalert.TokenEpoch{},
+				TokenGrants: &selfalert.TokenGrants{},
+			},
+		},
+		{
+			name: "epoch changes and mass revokes counted apart",
+			args: tokens.DirectoryStats{
+				EpochChanges: 3,
+				MassRevokes:  2,
+			},
+			want: selfalert.Sample{
+				TokenBucket: &selfalert.TokenBucket{},
+				TokenEpoch: &selfalert.TokenEpoch{
+					Changes: 3,
+				},
+				TokenGrants: &selfalert.TokenGrants{
+					MassRevokes: 2,
+				},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := selfalert.Sample{
+				Now: now,
+			}
+			tt.want.Now = now
+			tt.want.Tokens = &selfalert.Tokens{}
+			fillSample(&got, new(answeredAt(now, tt.args)), true, answeredJustNow(now))
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestEachTokenAlertNeedsItsOwnCheck(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	tooOld := now.Add(-time.Nanosecond)
 	type args struct {
 		stats tokens.DirectoryStats
 		fresh bool
@@ -188,79 +285,131 @@ func TestTheDirectoryStatsFillTheAuthSample(t *testing.T) {
 		want selfalert.Sample
 	}{
 		{
-			name: "a fresh directory without trouble",
+			name: "everything answered recently",
 			args: args{
-				stats: tokens.DirectoryStats{
-					Checks: 9,
-				},
+				stats: answeredAt(now, tokens.DirectoryStats{}),
 				fresh: true,
 			},
-			want: selfalert.Sample{},
-		},
-		{
-			name: "a stale directory alone",
-			args: args{},
 			want: selfalert.Sample{
-				TokensStale: true,
+				Tokens:      &selfalert.Tokens{},
+				TokenBucket: &selfalert.TokenBucket{},
+				TokenEpoch:  &selfalert.TokenEpoch{},
+				TokenGrants: &selfalert.TokenGrants{},
 			},
 		},
 		{
-			name: "a regressed bucket alone",
+			name: "nothing answered recently",
+			args: args{
+				stats: answeredAt(tooOld, tokens.DirectoryStats{
+					Regressed:     true,
+					RevokeBlocked: true,
+					ConfigDrift:   true,
+					EpochChanges:  1,
+					MassRevokes:   1,
+				}),
+			},
+			want: selfalert.Sample{
+				Tokens: &selfalert.Tokens{
+					Stale: true,
+				},
+			},
+		},
+		{
+			name: "nothing ever answered",
+			want: selfalert.Sample{
+				Tokens: &selfalert.Tokens{
+					Stale: true,
+				},
+			},
+		},
+		{
+			name: "only the config answered",
 			args: args{
 				stats: tokens.DirectoryStats{
+					ConfigReadAt: now,
+					StateReadAt:  tooOld,
+					ConfigDrift:  true,
+				},
+			},
+			want: selfalert.Sample{
+				Tokens: &selfalert.Tokens{
+					Stale: true,
+				},
+				TokenBucket: &selfalert.TokenBucket{
+					Drifted: true,
+				},
+			},
+		},
+		{
+			name: "the config and the state answered but not the list",
+			args: args{
+				stats: answeredAt(now, tokens.DirectoryStats{
+					Regressed: true,
+				}),
+			},
+			want: selfalert.Sample{
+				Tokens: &selfalert.Tokens{
+					Stale: true,
+				},
+				TokenBucket: &selfalert.TokenBucket{},
+				TokenEpoch: &selfalert.TokenEpoch{
 					Regressed: true,
 				},
-				fresh: true,
-			},
-			want: selfalert.Sample{
-				TokensRegressed: true,
-			},
-		},
-		{
-			name: "a bucket that blocks revocation alone",
-			args: args{
-				stats: tokens.DirectoryStats{
-					RevokeBlocked: true,
-				},
-				fresh: true,
-			},
-			want: selfalert.Sample{
-				RevokeBlocked: true,
-			},
-		},
-		{
-			name: "a drifted bucket alone",
-			args: args{
-				stats: tokens.DirectoryStats{
-					ConfigDrift: true,
-				},
-				fresh: true,
-			},
-			want: selfalert.Sample{
-				BucketDrift: true,
-			},
-		},
-		{
-			name: "epoch changes and mass revokes counted apart",
-			args: args{
-				stats: tokens.DirectoryStats{
-					EpochChanges: 3,
-					MassRevokes:  2,
-				},
-				fresh: true,
-			},
-			want: selfalert.Sample{
-				EpochChanges: 3,
-				MassRevokes:  2,
 			},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := selfalert.Sample{}
-			fillSample(&got, &tt.args.stats, tt.args.fresh)
+			got := selfalert.Sample{
+				Now: now,
+			}
+			tt.want.Now = now
+			fillSample(&got, &tt.args.stats, tt.args.fresh, answeredJustNow(now))
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestTheTokensGroupPrintsTheAgeOfEachAnsweredCheck(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	tests := []struct {
+		name string
+		args tokens.DirectoryStats
+		want map[string]any
+	}{
+		{
+			name: "nothing answered yet",
+			want: map[string]any{},
+		},
+		{
+			name: "the config alone",
+			args: tokens.DirectoryStats{
+				ConfigReadAt: now.Add(-1500 * time.Millisecond),
+			},
+			want: map[string]any{
+				"config_age_seconds": 1.5,
+			},
+		},
+		{
+			name: "the config and the state",
+			args: tokens.DirectoryStats{
+				ConfigReadAt: now.Add(-time.Second),
+				StateReadAt:  now.Add(-2 * time.Second),
+			},
+			want: map[string]any{
+				"config_age_seconds": float64(1),
+				"state_age_seconds":  float64(2),
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			printed := logtest.AttrValues(tokensGroup(&tt.args, now).Value.Group())
+			got := logtest.PickedValues(printed, "config_age_seconds", "state_age_seconds")
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("ages (-want +got):\n%s", diff)
 			}
 		})
 	}

@@ -11,7 +11,10 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/streamwait"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
@@ -300,6 +303,35 @@ func TestTheResumeLineWarnsAboutADiscardOrAnUnusedRecovery(t *testing.T) {
 			got := picked(t, logs, "level", "msg", "partition", "after", "epoch", "found", "attempts", "cause", "target")
 			difftest.Assert(t, "lines", tt.want, got)
 		})
+	}
+}
+
+func TestTheRestoredGraphIsServedBeforeTheFirstRecord(t *testing.T) {
+	builder := processingtest.NewBuilder(t)
+	applyCalls(t, builder, 1, 1, telemetrytest.Epoch())
+
+	served, err := restoredLife(t, builder).graph.Latest(t.Context())
+
+	if err != nil {
+		t.Fatalf("Latest: %v", err)
+	}
+	difftest.Assert(t, "nodes and edges served", []int{2, 1}, []int{len(served.Nodes), len(served.Edges)})
+}
+
+func TestARestoreFailsWhenItsGraphIsNotPublished(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	restoring := &unit{
+		graph: &memgraph.Store{},
+		resumed: processing.Resumed{
+			Builder: processingtest.NewBuilder(t),
+		},
+	}
+
+	err := restoring.publishGraph(ctx)
+
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("publish the restored graph = %v, want %v", err, context.Canceled)
 	}
 }
 

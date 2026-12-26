@@ -6,23 +6,69 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 )
 
-const latencyBoundCount = 11
+const (
+	latencyBoundCount = 12
+	latencyBuckets    = latencyBoundCount + 1
 
-const latencyBuckets = latencyBoundCount + 1
+	wholePercent = 100
+	p99Percent   = 99
+)
 
 type Bounds [latencyBoundCount]time.Duration
 
 func LatencyBounds() Bounds {
 	return Bounds{
 		time.Millisecond, 2 * time.Millisecond, 5 * time.Millisecond, 10 * time.Millisecond,
-		25 * time.Millisecond, 50 * time.Millisecond, 100 * time.Millisecond, 250 * time.Millisecond,
-		500 * time.Millisecond, time.Second, 2 * time.Second,
+		25 * time.Millisecond, 50 * time.Millisecond, 100 * time.Millisecond, 200 * time.Millisecond,
+		250 * time.Millisecond, 500 * time.Millisecond, time.Second, 2 * time.Second,
 	}
 }
 
+type P99 struct {
+	Bound time.Duration
+	Over  bool
+}
+
 type Histogram [latencyBuckets]uint64
+
+func (h *Histogram) Since(previous *Histogram) Histogram {
+	counted := *h
+	for bucket := range counted {
+		counted[bucket] -= previous[bucket]
+	}
+	return counted
+}
+
+func (h *Histogram) Cumulative() Histogram {
+	total := *h
+	for bucket := 1; bucket < latencyBuckets; bucket++ {
+		total[bucket] += total[bucket-1]
+	}
+	return total
+}
+
+func (h *Histogram) P99() (P99, bool) {
+	cumulative := h.Cumulative()
+	total := cumulative[latencyBoundCount]
+	if total == 0 {
+		return P99{}, false
+	}
+	bounds := LatencyBounds()
+	for bucket, bound := range bounds {
+		if cumulative[bucket]*wholePercent >= total*p99Percent {
+			return P99{
+				Bound: bound,
+			}, true
+		}
+	}
+	return P99{
+		Bound: bounds[latencyBoundCount-1],
+		Over:  true,
+	}, true
+}
 
 type Stats struct {
 	Published      uint64
@@ -69,9 +115,10 @@ type counters struct {
 }
 
 func (c *counters) record(took time.Duration, duplicate bool, err error) {
-	c.pubAck.observe(took)
+	if err == nil || reasonOf(err) == natsjs.ReasonTimeout {
+		c.pubAck.observe(took)
+	}
 	if err != nil {
-		c.failed[reasonOf(err)].Add(1)
 		return
 	}
 	if duplicate {
@@ -79,6 +126,22 @@ func (c *counters) record(took time.Duration, duplicate bool, err error) {
 		return
 	}
 	c.published.Add(1)
+}
+
+func (c *counters) refuse(errs []error) {
+	for _, err := range errs {
+		if err != nil {
+			c.refuseRecord(err)
+		}
+	}
+}
+
+func (c *counters) refuseRecord(err error) {
+	if errors.Is(err, record.ErrTooLarge) {
+		c.encodeTooLarge.Add(1)
+		return
+	}
+	c.failed[reasonOf(err)].Add(1)
 }
 
 func reasonOf(err error) natsjs.Reason {

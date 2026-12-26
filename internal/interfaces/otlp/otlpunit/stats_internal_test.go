@@ -182,14 +182,20 @@ func TestTheIngestGroupNamesEveryCounter(t *testing.T) {
 		RejectedSpans:       2,
 		OverloadedResponses: 3,
 		TooLargeResponses:   4,
+		EmptyRequests:       5,
+	}
+	received := otlp.IngestStats{
+		Undecodable: 6,
 	}
 	want := map[string]any{
 		"accepted_spans":       int64(1),
 		"rejected_spans":       int64(2),
 		"overloaded_responses": int64(3),
 		"too_large_responses":  int64(4),
+		"empty_requests":       int64(5),
+		"undecodable_requests": uint64(6),
 	}
-	difftest.Assert(t, "ingest group", want, logtest.AttrValues(ingestGroup(stats).Value.Group()))
+	difftest.Assert(t, "ingest group", want, logtest.AttrValues(ingestGroup(stats, received).Value.Group()))
 }
 
 func TestTheFailuresGroupNamesEveryCounter(t *testing.T) {

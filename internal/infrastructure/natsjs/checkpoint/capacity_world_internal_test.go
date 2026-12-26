@@ -314,8 +314,8 @@ func TestAStopDuringASpaceSweepIsNoFailureAndTheFinalLands(t *testing.T) {
 	w.closeWithin(t, newGate(t), bothFitStop)
 
 	stats := w.store.Stats()
-	if stats.Finals != 1 || stats.SweepFailures != 0 || stats.LastSweepError != nil || stats.SpaceSweeps != 1 {
-		t.Errorf("finals %d, sweeps %d, sweep failures %d (%v); want the final landed after a sweep cut without "+
+	if stats.Finals != 1 || stats.SweepFailures != 0 || stats.LastSweepError != "" || stats.SpaceSweeps != 1 {
+		t.Errorf("finals %d, sweeps %d, sweep failures %d (%q); want the final landed after a sweep cut without "+
 			"a failure", stats.Finals, stats.SpaceSweeps, stats.SweepFailures, stats.LastSweepError)
 	}
 	w.assertInvariants(t, retention, 1)
@@ -324,6 +324,58 @@ func TestAStopDuringASpaceSweepIsNoFailureAndTheFinalLands(t *testing.T) {
 
 func isBucketUsage(f *natsjstest.Frame) bool {
 	return f.Subject == bucketInfo && !strings.Contains(string(f.Payload), "subjects_filter")
+}
+
+func TestAFailureBeforeTheFirstChunkIsNamed(t *testing.T) {
+	tests := []struct {
+		name   string
+		args   func(t *testing.T, w *world)
+		reason string
+		want   string
+	}{
+		{
+			name: "the bucket does not say how full it is",
+			args: func(_ *testing.T, w *world) {
+				w.once(isBucketUsage, natsjstest.Answer([]byte(accountLimitsAnswer)))
+			},
+			reason: "bucket_read",
+			want:   "bucket_read/account_full",
+		},
+		{
+			name: "the spool file is gone",
+			args: func(t *testing.T, w *world) {
+				w.proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
+					if isBucketUsage(f) {
+						removeSpooled(t, w.store.options.SpoolDir)
+					}
+					return natsjstest.Forward()
+				})
+			},
+			reason: "upload",
+			want:   "upload",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := startWorld(t)
+			sink, retention := w.started(t)
+			tt.args(t, w)
+
+			stats := w.spoolAndSettle(t, sink, firstPosition, failedFor(tt.reason))
+
+			if diff := cmp.Diff(tt.want, stats.LastFailure); diff != "" {
+				t.Errorf("last failure (-want +got):\n%s", diff)
+			}
+			w.assertInvariants(t, retention, 0)
+		})
+	}
+}
+
+func removeSpooled(t *testing.T, dir string) {
+	t.Helper()
+	if err := removeSpools(dir); err != nil {
+		t.Errorf("remove the spools: %v", err)
+	}
 }
 
 func TestABucketReadCutByTheStopIsAStopNotAFailure(t *testing.T) {
@@ -351,14 +403,21 @@ func TestASpaceSweepEndsAtAForeignOrLaterPointerAndRemovesNothing(t *testing.T) 
 	tests := []struct {
 		name    string
 		args    uint64
+		want    string
 		wantErr error
 	}{
 		{
 			name:    "a later epoch holds the pointer",
 			args:    testEpoch + 1,
+			want:    "lease_lost",
 			wantErr: ownership.ErrLeaseLost,
 		},
-		{name: "an earlier epoch wrote the pointer", args: testEpoch - 1, wantErr: processing.ErrCheckpointRefused},
+		{
+			name:    "an earlier epoch wrote the pointer",
+			args:    testEpoch - 1,
+			want:    "pointer_foreign",
+			wantErr: processing.ErrCheckpointRefused,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -375,6 +434,9 @@ func TestASpaceSweepEndsAtAForeignOrLaterPointerAndRemovesNothing(t *testing.T) 
 
 			if err := w.ended(t); !errors.Is(err, tt.wantErr) {
 				t.Errorf("Err() = %v, want %v", err, tt.wantErr)
+			}
+			if got := w.store.Stats().LastFailure; got != tt.want {
+				t.Errorf("last failure named %q, want %q", got, tt.want)
 			}
 			if !slices.Contains(w.subjects(t), w.metaSubject(stale.Name)) {
 				t.Errorf("%s was swept under a pointer this holder does not own", stale.Name)
@@ -417,9 +479,8 @@ func TestACloseDuringTheStakeSweepIsNoSweepFailure(t *testing.T) {
 		t.Fatalf("Wait: %v", err)
 	}
 
-	if stats := w.store.Stats(); stats.SweepFailures != 0 || stats.LastSweepError != nil {
-		t.Errorf("sweep failures %d (%v), want none for a sweep the close cut", stats.SweepFailures,
-			stats.LastSweepError)
+	if stats := w.store.Stats(); stats.SweepFailures != 0 || stats.LastSweepError != "" {
+		t.Errorf("sweep failures %d (%q), want none for a sweep the close cut", stats.SweepFailures, stats.LastSweepError)
 	}
 }
 

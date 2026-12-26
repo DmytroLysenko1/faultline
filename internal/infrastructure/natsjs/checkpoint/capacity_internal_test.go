@@ -184,17 +184,45 @@ func TestASweepGoesOnOnlyWithTheLeaseAndWithoutAStop(t *testing.T) {
 	}
 }
 
+type countedSweeps struct {
+	Failures uint64
+	Name     string
+}
+
 func TestOnlyASweepNotCutByTheStopCountsAsAFailure(t *testing.T) {
 	tests := []struct {
 		name string
 		args error
-		want uint64
+		want countedSweeps
 	}{
 		{name: "no error"},
 		{name: "the goroutine sweep cut by the stop", args: fmt.Errorf("read meta: %w", errStopSweep)},
 		{name: "the stake sweep cut by the stop", args: fmt.Errorf("purge: %w", errStopStake)},
 		{name: "a suspended lease", args: fmt.Errorf("purge: %w", errSweepLeaseLost)},
-		{name: "an unreadable meta", args: errUnreadableMeta, want: 1},
+		{
+			name: "an unreadable meta",
+			args: errUnreadableMeta,
+			want: countedSweeps{
+				Failures: 1,
+				Name:     "unreadable_meta",
+			},
+		},
+		{
+			name: "a purge without an answer",
+			args: fmt.Errorf("purge: %w", context.DeadlineExceeded),
+			want: countedSweeps{
+				Failures: 1,
+				Name:     "timeout",
+			},
+		},
+		{
+			name: "a failure of no known class",
+			args: errFromServer,
+			want: countedSweeps{
+				Failures: 1,
+				Name:     "other",
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -202,8 +230,13 @@ func TestOnlyASweepNotCutByTheStopCountsAsAFailure(t *testing.T) {
 
 			stats.sweepEnded(tt.args)
 
-			if got := stats.sweepFailures.Load(); got != tt.want {
-				t.Errorf("sweep failures %d, want %d", got, tt.want)
+			ended := stats.snapshot(testEpoch, 0)
+			got := countedSweeps{
+				Failures: ended.SweepFailures,
+				Name:     ended.LastSweepError,
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("sweep failures (-want +got):\n%s", diff)
 			}
 		})
 	}

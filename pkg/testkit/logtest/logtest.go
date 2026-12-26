@@ -132,6 +132,10 @@ func Picked(records []map[string]any, keys ...string) []map[string]any {
 	})
 }
 
+func PickedValues(values map[string]any, keys ...string) map[string]any {
+	return Picked([]map[string]any{values}, keys...)[0]
+}
+
 func ErrorLines(t *testing.T, logs *Buffer) []map[string]any {
 	t.Helper()
 	return lo.Filter(logs.Records(t), func(record map[string]any, _ int) bool {

@@ -1,13 +1,17 @@
 package partition
 
 import (
+	"context"
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
@@ -132,6 +136,44 @@ func launchPartition(t *testing.T, config *Config, urls []string, tunings ...tun
 	return run
 }
 
+func countPanic(panicked *atomic.Int64) {
+	if recover() != nil {
+		panicked.Add(1)
+	}
+}
+
+func reportsCountingPanics(layer rolestack.Layer, panicked *atomic.Int64) rolestack.Layer {
+	sample, groups := layer.Sample, layer.StatsGroups
+	layer.Sample = func(ctx context.Context, into *selfalert.Sample) {
+		defer countPanic(panicked)
+		sample(ctx, into)
+	}
+	layer.StatsGroups = func(ctx context.Context) []slog.Attr {
+		defer countPanic(panicked)
+		return groups(ctx)
+	}
+	return layer
+}
+
+func launchReportingPartition(
+	t *testing.T,
+	config *Config,
+	every time.Duration,
+	panicked *atomic.Int64,
+	urls ...string,
+) *partitionRun {
+	t.Helper()
+	run := newRun()
+	conn, conns := connLayer(t, run, urls...)
+	run.unit = run.newUnit(config, conns)
+	role := rolestacktest.With(&rolestack.Stack{
+		StatsInterval: every,
+	}, run.Life, logtest.Logger(run.Logs))
+	role.Layers = []rolestack.Layer{conn, role.StatsLayer(), reportsCountingPanics(run.unit.layer(), panicked)}
+	run.Launch(t, role)
+	return run
+}
+
 func connLayer(t *testing.T, run *partitionRun, urls ...string) (rolestack.Layer, *natsunit.Conns) {
 	t.Helper()
 	logger := logtest.Logger(run.Logs)
@@ -194,6 +236,18 @@ func appendSpan(t *testing.T, trace byte, urls ...string) {
 	}
 	if err := written.Close(t.Context()); err != nil {
 		t.Fatalf("close journal: %v", err)
+	}
+}
+
+func appendBroken(t *testing.T, urls ...string) {
+	t.Helper()
+	conn := natsunittest.Dial(t, rightstest.ConnOptions(t, rights.ProvisionerName, urls...))
+	publisher, err := conn.Publisher(rightstest.Topology())
+	if err != nil {
+		t.Fatalf("publisher: %v", err)
+	}
+	if _, err := publisher.Publish(t.Context(), 0, []byte("no record"), "broken"); err != nil {
+		t.Fatalf("publish a broken record: %v", err)
 	}
 }
 

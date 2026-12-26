@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -91,6 +92,7 @@ func (g *Guard) layer() rolestack.Layer {
 		Unit:          g,
 		Components:    []string{componentDirectory},
 		StopBudget:    stopGrace,
+		Alerts:        selfalert.TokenRules(),
 		Sample:        g.sample,
 		Contributions: contributions,
 	}
@@ -213,15 +215,11 @@ func (g *Guard) Authenticator() (*ingestauth.Authenticator, error) {
 }
 
 func (g *Guard) TokensGroup(_ context.Context) slog.Attr {
-	built := g.started.Load()
-	if built == nil {
-		return slog.Attr{}
-	}
-	return tokensGroup(new(built.directory.Stats()))
+	return tokensGroup(new(g.started.Load().directory.Stats()), g.Options.Clock.Now())
 }
 
-func tokensGroup(stats *tokens.DirectoryStats) slog.Attr {
-	return slog.Group("tokens",
+func tokensGroup(stats *tokens.DirectoryStats, now time.Time) slog.Attr {
+	counters := []slog.Attr{
 		slog.Int("grants", stats.Tokens),
 		slog.Uint64("checks", stats.Checks),
 		slog.Uint64("check_failures", stats.CheckFailures),
@@ -239,22 +237,51 @@ func tokensGroup(stats *tokens.DirectoryStats) slog.Attr {
 		slog.Bool("regressed", stats.Regressed),
 		slog.Bool("revoke_blocked", stats.RevokeBlocked),
 		slog.Bool("config_drift", stats.ConfigDrift),
+	}
+	ages := slices.Concat(
+		ageAttr("config_age_seconds", stats.ConfigReadAt, now),
+		ageAttr("state_age_seconds", stats.StateReadAt, now),
 	)
+	return slog.Attr{
+		Key:   "tokens",
+		Value: slog.GroupValue(slices.Concat(counters, ages)...),
+	}
+}
+
+func ageAttr(name string, checkedAt, now time.Time) []slog.Attr {
+	if checkedAt.IsZero() {
+		return nil
+	}
+	return []slog.Attr{
+		slog.Float64(name, now.Sub(checkedAt).Seconds()),
+	}
 }
 
 func (g *Guard) sample(ctx context.Context, sample *selfalert.Sample) {
 	built := g.started.Load()
-	if built == nil {
-		return
-	}
-	fillSample(sample, new(built.directory.Stats()), built.authenticator.Fresh(ctx))
+	fresh := built.authenticator.Fresh(ctx)
+	fillSample(sample, new(built.directory.Stats()), fresh, built.authenticator.Recent)
 }
 
-func fillSample(sample *selfalert.Sample, stats *tokens.DirectoryStats, fresh bool) {
-	sample.TokensStale = !fresh
-	sample.TokensRegressed = stats.Regressed
-	sample.RevokeBlocked = stats.RevokeBlocked
-	sample.BucketDrift = stats.ConfigDrift
-	sample.EpochChanges = stats.EpochChanges
-	sample.MassRevokes = stats.MassRevokes
+func fillSample(sample *selfalert.Sample, stats *tokens.DirectoryStats, fresh bool, recent func(at time.Time) bool) {
+	sample.Tokens = &selfalert.Tokens{
+		Stale: !fresh,
+	}
+	if fresh {
+		sample.TokenGrants = &selfalert.TokenGrants{
+			MassRevokes: stats.MassRevokes,
+		}
+	}
+	if recent(stats.ConfigReadAt) {
+		sample.TokenBucket = &selfalert.TokenBucket{
+			RevokeBlocked: stats.RevokeBlocked,
+			Drifted:       stats.ConfigDrift,
+		}
+	}
+	if recent(stats.StateReadAt) {
+		sample.TokenEpoch = &selfalert.TokenEpoch{
+			Regressed: stats.Regressed,
+			Changes:   stats.EpochChanges,
+		}
+	}
 }

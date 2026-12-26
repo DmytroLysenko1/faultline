@@ -83,6 +83,7 @@ type Stats struct {
 	RejectedSpans       int64
 	OverloadedResponses int64
 	TooLargeResponses   int64
+	EmptyRequests       int64
 }
 
 type AcceptBatch struct {
@@ -92,6 +93,7 @@ type AcceptBatch struct {
 	rejected   atomic.Int64
 	overloaded atomic.Int64
 	tooLarge   atomic.Int64
+	empty      atomic.Int64
 }
 
 func NewAcceptBatch(journal SpanJournal, normalizer *operation.Normalizer) *AcceptBatch {
@@ -106,7 +108,7 @@ func NewAcceptBatch(journal SpanJournal, normalizer *operation.Normalizer) *Acce
 
 func (a *AcceptBatch) Execute(ctx context.Context, command AcceptCommand) (AcceptResult, error) {
 	if command.Records == nil {
-		return AcceptResult{}, command.missingRecords()
+		return AcceptResult{}, a.acceptMissing(command)
 	}
 	valid, result, err := a.partitionGuarded(command)
 	if err != nil {
@@ -120,15 +122,17 @@ func (a *AcceptBatch) Execute(ctx context.Context, command AcceptCommand) (Accep
 	return result, nil
 }
 
-func (c AcceptCommand) missingRecords() error {
-	if c.SpanCount != 0 {
-		return fmt.Errorf("%w: %d counted", ErrNoRecords, c.SpanCount)
+func (a *AcceptBatch) acceptMissing(command AcceptCommand) error {
+	if command.SpanCount != 0 {
+		return fmt.Errorf("%w: %d counted", ErrNoRecords, command.SpanCount)
 	}
+	a.empty.Add(1)
 	return nil
 }
 
 func (a *AcceptBatch) enqueue(ctx context.Context, valid []span.Span) error {
 	if len(valid) == 0 {
+		a.empty.Add(1)
 		return nil
 	}
 	if err := a.journal.Append(ctx, fitted(valid)); err != nil {
@@ -153,6 +157,7 @@ func (a *AcceptBatch) Stats() Stats {
 		RejectedSpans:       a.rejected.Load(),
 		OverloadedResponses: a.overloaded.Load(),
 		TooLargeResponses:   a.tooLarge.Load(),
+		EmptyRequests:       a.empty.Load(),
 	}
 }
 

@@ -44,26 +44,25 @@ type writerOpener func(ctx context.Context, meta *CheckpointMeta) (CheckpointWri
 
 type checkpointSave func(ctx context.Context, builder *topology.Builder, now time.Time) error
 
-type CheckpointStats struct {
-	Spooled        uint64
-	Skipped        uint64
-	Failed         uint64
-	SpooledThrough Position
-	LastFailure    error
+type CheckpointStep uint8
+
+const (
+	CheckpointBegin CheckpointStep = iota
+	CheckpointWrite
+	CheckpointClose
+	CheckpointSteps
+)
+
+func (s CheckpointStep) String() string {
+	return [CheckpointSteps]string{
+		CheckpointBegin: "begin",
+		CheckpointWrite: "write",
+		CheckpointClose: "close",
+	}[s]
 }
 
-func (s CheckpointStats) after(through Position, err error) CheckpointStats {
-	switch {
-	case err == nil:
-		s.Spooled++
-		s.SpooledThrough = through
-	case errors.Is(err, ErrCheckpointBusy):
-		s.Skipped++
-	default:
-		s.Failed++
-		s.LastFailure = err
-	}
-	return s
+type CheckpointStats struct {
+	Failed [CheckpointSteps]uint64
 }
 
 type checkpointCounters struct {
@@ -71,10 +70,13 @@ type checkpointCounters struct {
 	stats CheckpointStats
 }
 
-func (c *checkpointCounters) record(through Position, err error) {
+func (c *checkpointCounters) record(step CheckpointStep, err error) {
+	if err == nil || errors.Is(err, ErrCheckpointBusy) {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.stats = c.stats.after(through, err)
+	c.stats.Failed[step]++
 }
 
 func (c *checkpointCounters) read() CheckpointStats {
@@ -132,11 +134,11 @@ func (c *checkpointer) write(
 	open writerOpener,
 ) error {
 	c.next = now.Add(c.interval)
-	err := c.save(ctx, builder, open)
+	step, err := c.save(ctx, builder, open)
 	if canceledByCaller(ctx, err) && !errors.Is(err, errSpoolLeft) {
 		return err
 	}
-	c.counters.record(c.through, err)
+	c.counters.record(step, err)
 	if err == nil {
 		c.unwritten = false
 	}
@@ -147,18 +149,21 @@ func (c *checkpointer) save(
 	ctx context.Context,
 	builder *topology.Builder,
 	open writerOpener,
-) error {
+) (CheckpointStep, error) {
 	writer, err := c.writer(ctx, open)
 	if err != nil {
-		return err
+		return CheckpointBegin, err
 	}
 	if err := builder.WriteCheckpoint(writer); err != nil {
-		return errors.Join(fmt.Errorf("write checkpoint through %d: %w", c.through.Sequence, err), leftSpool(writer.Abort()))
+		return CheckpointWrite, errors.Join(
+			fmt.Errorf("write checkpoint through %d: %w", c.through.Sequence, err),
+			leftSpool(writer.Abort()),
+		)
 	}
 	if err := writer.Close(); err != nil {
-		return fmt.Errorf("close checkpoint through %d: %w", c.through.Sequence, err)
+		return CheckpointClose, fmt.Errorf("close checkpoint through %d: %w", c.through.Sequence, err)
 	}
-	return nil
+	return CheckpointClose, nil
 }
 
 func (c *checkpointer) writer(ctx context.Context, open writerOpener) (CheckpointWriter, error) {

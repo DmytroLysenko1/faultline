@@ -91,7 +91,7 @@ func NewAuthenticator(directory tokenDirectory, clock clock, policy Policy) (*Au
 
 func (a *Authenticator) Authenticate(ctx context.Context, token string) (Principal, error) {
 	snapshot := a.directory.Snapshot(ctx)
-	if a.stale(snapshot) {
+	if !a.Recent(snapshot.CheckedAt) {
 		a.staleRejections.Add(1)
 		return Principal{}, ErrDirectoryStale
 	}
@@ -113,20 +113,12 @@ func (a *Authenticator) Stats(ctx context.Context) Stats {
 	stats := Stats{
 		Accepted:        a.accepted.Load(),
 		StaleRejections: a.staleRejections.Load(),
-		Age:             a.age(a.directory.Snapshot(ctx)),
+		Age:             a.age(a.directory.Snapshot(ctx).CheckedAt),
 	}
 	for reason := range reasonCount {
 		stats.Rejected[reason] = a.rejected[reason].Load()
 	}
 	return stats
-}
-
-func (a *Authenticator) stale(snapshot Snapshot) bool {
-	if snapshot.CheckedAt.IsZero() {
-		return true
-	}
-	age := a.age(snapshot)
-	return age < 0 || age > a.policy.MaxStaleness
 }
 
 func (a *Authenticator) reject(reason Reason, id credential.ID) error {
@@ -138,9 +130,17 @@ func (a *Authenticator) reject(reason Reason, id credential.ID) error {
 }
 
 func (a *Authenticator) Fresh(ctx context.Context) bool {
-	return !a.stale(a.directory.Snapshot(ctx))
+	return a.Recent(a.directory.Snapshot(ctx).CheckedAt)
 }
 
-func (a *Authenticator) age(snapshot Snapshot) time.Duration {
-	return a.clock.Now().Sub(snapshot.CheckedAt)
+func (a *Authenticator) Recent(checkedAt time.Time) bool {
+	if checkedAt.IsZero() {
+		return false
+	}
+	age := a.age(checkedAt)
+	return age >= 0 && age <= a.policy.MaxStaleness
+}
+
+func (a *Authenticator) age(checkedAt time.Time) time.Duration {
+	return a.clock.Now().Sub(checkedAt)
 }

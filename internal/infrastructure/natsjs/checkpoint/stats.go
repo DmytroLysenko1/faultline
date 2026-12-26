@@ -104,6 +104,12 @@ var failNames = [failReasons]string{
 	failBucketUnresolved: "bucket_unresolved",
 }
 
+const (
+	failureLeaseLost      = "lease_lost"
+	failurePointerForeign = "pointer_foreign"
+	failureUnreadableMeta = "unreadable_meta"
+)
+
 type Stats struct {
 	Epoch              uint64
 	Committed          uint64
@@ -119,7 +125,7 @@ type Stats struct {
 	Skipped            map[string]uint64
 	Failed             map[string]uint64
 	UploadFailed       map[string]uint64
-	LastFailure        error
+	LastFailure        string
 	SpoolLeft          uint64
 	LeftAtStop         uint64
 	Pending            uint64
@@ -137,7 +143,7 @@ type Stats struct {
 	SweptOrphans       uint64
 	SweepFailures      uint64
 	UnreadableMeta     uint64
-	LastSweepError     error
+	LastSweepError     string
 }
 
 type commitRecord struct {
@@ -155,6 +161,21 @@ type measurement struct {
 	verifyBs int64
 }
 
+type lastName struct {
+	stored atomic.Pointer[string]
+}
+
+func (n *lastName) store(name string) {
+	n.stored.Store(&name)
+}
+
+func (n *lastName) load() string {
+	if name := n.stored.Load(); name != nil {
+		return *name
+	}
+	return ""
+}
+
 type counters struct {
 	sweptObjects  atomic.Uint64
 	sweptOrphans  atomic.Uint64
@@ -164,7 +185,7 @@ type counters struct {
 	lastImage     atomic.Int64
 	sweepFailures atomic.Uint64
 	unreadable    atomic.Uint64
-	lastSweep     atomic.Pointer[error]
+	lastSweep     lastName
 	committed     atomic.Uint64
 	lastCommit    atomic.Pointer[commitRecord]
 	lastMeasure   atomic.Pointer[measurement]
@@ -172,7 +193,7 @@ type counters struct {
 	skipped       [skipReasons]atomic.Uint64
 	failed        [failReasons]atomic.Uint64
 	uploadFailed  [uploadClasses]atomic.Uint64
-	lastFailure   atomic.Pointer[error]
+	lastFailure   lastName
 	spoolLeft     atomic.Uint64
 	leftAtStop    atomic.Uint64
 	pending       atomic.Uint64
@@ -193,7 +214,6 @@ func (c *counters) snapshot(epoch uint64, maxBytes int64) Stats {
 		Skipped:        reasonCounts(skipNames[:], c.skipped[:]),
 		Failed:         reasonCounts(failNames[:], c.failed[:]),
 		UploadFailed:   reasonCounts(uploadClassNames[classOther:], c.uploadFailed[classOther:]),
-		LastFailure:    loaded(c.lastFailure.Load()),
 		SpoolLeft:      c.spoolLeft.Load(),
 		LeftAtStop:     c.leftAtStop.Load(),
 		Pending:        c.pending.Load(),
@@ -206,7 +226,8 @@ func (c *counters) snapshot(epoch uint64, maxBytes int64) Stats {
 		SweptBytes:     c.sweptBytes.Load(),
 		SweepFailures:  c.sweepFailures.Load(),
 		UnreadableMeta: c.unreadable.Load(),
-		LastSweepError: loaded(c.lastSweep.Load()),
+		LastFailure:    c.lastFailure.load(),
+		LastSweepError: c.lastSweep.load(),
 	}
 	c.withCommits(&stats)
 	c.withCapacity(&stats)
@@ -245,11 +266,36 @@ func reasonCounts(names []string, counts []atomic.Uint64) map[string]uint64 {
 	})
 }
 
-func loaded(err *error) error {
-	if err == nil {
-		return nil
+func failureName(reason failReason, err error) string {
+	class := classOfCause(err)
+	if class == classOther {
+		return failNames[reason]
 	}
-	return *err
+	return failNames[reason] + "/" + uploadClassNames[class]
+}
+
+func terminalName(cause error) string {
+	if errors.Is(cause, errLeaseLost) {
+		return failureLeaseLost
+	}
+	return failurePointerForeign
+}
+
+func sweepErrorName(err error) string {
+	if errors.Is(err, errUnreadableMeta) {
+		return failureUnreadableMeta
+	}
+	return uploadClassNames[classOfCause(err)]
+}
+
+func classOfCause(err error) uploadClass {
+	if errors.Is(err, errForeignAck) {
+		return classForeignStream
+	}
+	if class, listed := reasonClasses[natsjs.Classify(err).Reason]; listed {
+		return class
+	}
+	return classOther
 }
 
 func (c *counters) sweepEnded(err error) {
@@ -257,7 +303,7 @@ func (c *counters) sweepEnded(err error) {
 		return
 	}
 	c.sweepFailures.Add(1)
-	c.lastSweep.Store(new(translate(err)))
+	c.lastSweep.store(sweepErrorName(err))
 }
 
 func (c *counters) skip(reason skipReason) {
@@ -266,7 +312,11 @@ func (c *counters) skip(reason skipReason) {
 
 func (c *counters) fail(reason failReason, err error) {
 	c.failed[reason].Add(1)
-	c.lastFailure.Store(new(translate(err)))
+	c.lastFailure.store(failureName(reason, err))
+}
+
+func (c *counters) terminate(cause error) {
+	c.lastFailure.store(terminalName(cause))
 }
 
 func (c *counters) failUpload(class uploadClass) {

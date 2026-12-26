@@ -1,10 +1,6 @@
 package checkpoint
 
-import (
-	"errors"
-
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
-)
+import "errors"
 
 type cycleKind uint8
 
@@ -83,7 +79,7 @@ func (e *cycleError) apply(u *uploader) bool {
 		u.store.stats.fail(e.fail, e.cause)
 		u.uploadFailed(e.uploadClass())
 	case kindTerminal:
-		u.store.stats.lastFailure.Store(new(translate(e.cause)))
+		u.store.stats.terminate(e.cause)
 		u.terminate(e.cause)
 		return true
 	case kindStopped:
@@ -96,11 +92,5 @@ func (e *cycleError) uploadClass() uploadClass {
 	if e.fail != failUpload {
 		return noUploadClass
 	}
-	if errors.Is(e.cause, errForeignAck) {
-		return classForeignStream
-	}
-	if class, listed := reasonClasses[natsjs.Classify(e.cause).Reason]; listed {
-		return class
-	}
-	return classOther
+	return classOfCause(e.cause)
 }

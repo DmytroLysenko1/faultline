@@ -79,6 +79,7 @@ func (d *Directory) load(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	d.stats.stateReadAt.Store(&sent)
 	d.publish(&entries, sent)
 	d.logger.Info("tokens.bucket_epoch", "created", entries.State.Created, "last_sequence", entries.State.LastSeq)
 	d.epoch.next = sent.Add(d.options.ReloadInterval)
@@ -97,13 +98,12 @@ func (d *Directory) noteDifferences(verdict *configVerdict) {
 func (d *Directory) check(ctx context.Context) time.Time {
 	sent := d.clock.Now()
 	d.stats.checks.Add(1)
-	state, err := d.readState(ctx)
+	state, err := d.readState(ctx, sent)
 	if err != nil {
 		d.failed(ctx, err)
 		return d.retryAt()
 	}
-	d.followEpoch(state)
-	if d.regressedBy(state) {
+	if d.regressedAt(state, sent) {
 		return d.retryAt()
 	}
 	if d.epoch.covered.equal(state) {
@@ -119,22 +119,21 @@ func (d *Directory) renew(ctx context.Context, sent time.Time) time.Time {
 		d.failedReread(ctx, err)
 		return d.retryAt()
 	}
-	d.followEpoch(entries.State)
-	if d.regressedBy(entries.State) {
+	if d.regressedAt(entries.State, sent) {
 		return d.retryAt()
 	}
 	d.publish(&entries, sent)
 	return sent.Add(d.options.ReloadInterval)
 }
 
-func (d *Directory) readState(ctx context.Context) (bucketState, error) {
+func (d *Directory) readState(ctx context.Context, asked time.Time) (bucketState, error) {
 	checkCtx, cancel := context.WithTimeout(ctx, d.options.CheckTime)
 	defer cancel()
 	state, verdict, err := d.state(checkCtx)
 	if err != nil {
 		return bucketState{}, err
 	}
-	return state, d.accept(&verdict)
+	return state, d.accept(&verdict, asked)
 }
 
 func (d *Directory) reread(ctx context.Context) (bucketEntries, error) {
@@ -144,12 +143,15 @@ func (d *Directory) reread(ctx context.Context) (bucketEntries, error) {
 	entries, verdict, err := d.entries(rereadCtx)
 	d.timeReread(d.clock.Now().Sub(started))
 	if err != nil {
+		if d.failsStart(err) {
+			d.noteDifferences(&verdict)
+		}
 		return bucketEntries{}, err
 	}
 	if d.epoch.covered.Created.IsZero() {
 		d.noteDifferences(&verdict)
 	}
-	return entries, d.accept(&verdict)
+	return entries, d.accept(&verdict, started)
 }
 
 func (d *Directory) timeReread(took time.Duration) {
@@ -159,13 +161,23 @@ func (d *Directory) timeReread(took time.Duration) {
 	}
 }
 
-func (d *Directory) accept(verdict *configVerdict) error {
+func (d *Directory) accept(verdict *configVerdict, asked time.Time) error {
 	d.stats.revokeBlocked.Store(verdict.irreversible())
-	drifted := len(verdict.byClass[classStrict]) > 0
-	if d.stats.configDrift.Swap(drifted) != drifted && drifted {
+	refusal := refuseDrift(verdict)
+	if d.driftBegan(verdict) && !d.failsStart(refusal) {
 		d.logger.Error("tokens.bucket_drift", "fields", verdict.notes())
 	}
-	return refuseDrift(verdict)
+	d.stats.configReadAt.Store(&asked)
+	return refusal
+}
+
+func (d *Directory) driftBegan(verdict *configVerdict) bool {
+	drifted := verdict.drifted()
+	return d.stats.configDrift.Swap(drifted) != drifted && drifted
+}
+
+func (d *Directory) failsStart(err error) bool {
+	return err != nil && !WaitsFor(err) && d.current.Load().checkedAt.IsZero()
 }
 
 func (d *Directory) failed(ctx context.Context, err error) {
@@ -200,6 +212,13 @@ func (d *Directory) failedReread(ctx context.Context, err error) {
 		d.stats.rereadFailures.Add(1)
 	}
 	d.failed(ctx, err)
+}
+
+func (d *Directory) regressedAt(state bucketState, asked time.Time) bool {
+	d.followEpoch(state)
+	regressed := d.regressedBy(state)
+	d.stats.stateReadAt.Store(&asked)
+	return regressed
 }
 
 func (d *Directory) followEpoch(state bucketState) {

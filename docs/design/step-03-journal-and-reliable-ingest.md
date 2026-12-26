@@ -515,7 +515,7 @@ OK на `Export` отдаётся **только** после того, как `
 | Лимит tombstones | **1,5 млн** (+≈ 60 MiB) — **D-* на апрув** | при P = 8 модель даёт 98 % лимита 1 млн на горячей партиции — без запаса |
 | `max_pending` / `tombstoneTTL` | **200 000 / 15 s** | вместимость при 125 000 подтверждена (0 вытеснений, пик 66 %); на горячей партиции — 83 % (модель); двойной счёт 6 ppm и завышение «неотвеченных» — свойства сопоставления, не лимитов (H6) |
 | Ёмкость партиции (цель) | **157 500 спанов/с на горячей партиции** при 1 млн / P = 8 | ограничивает сопоставление (модель); запись — 1,9–3,8× запаса (H1, открытая нагрузка), процессор — ≤ 383 000 (H5, верхняя граница) |
-| `STREAM_MAX_BYTES` | **32 GiB на партицию**; `max_file_store` узла **≥ P × MaxBytes + 1 GiB DLQ** на реплику (≥ 257 GiB при P = 8; индекс дедупа ≈ 0,4 GiB — в памяти сервера, не в файлах) | горячая партиция 157 500 × 80 B ≈ 12 MiB/s → 32 GiB ≈ 45 min простоя процессора (средняя ≈ 57 min) ≥ 30 min FMEA 8; NATS резервирует `MaxBytes` (ошибка 10005 на стенде) |
+| `STREAM_MAX_BYTES` | **32 GiB на партицию** в проде, 2 GiB на стенде (`deploy/dev`); `max_file_store` узла **≥ P × MaxBytes + 1 GiB DLQ** на реплику (≥ 257 GiB при P = 8; индекс дедупа ≈ 0,4 GiB — в памяти сервера, не в файлах) | горячая партиция 157 500 × 80 B ≈ 12 MiB/s → 32 GiB ≈ 45 min простоя процессора (средняя ≈ 57 min) ≥ 30 min FMEA 8; NATS резервирует `MaxBytes` (ошибка 10005 на стенде) |
 | Размер пода процессора | **1 ядро, `GOMEMLIMIT` 1 600 MiB, лимит 2 GiB** — без D-* | H5: куча пик 675 MiB при 125 000; горячая партиция 157 500 — ≈ 850 MiB (модель) |
 | Режим публикации | **синхронный** (подтверждение — когда подтверждены все записи запроса), **записи запроса по партициям — параллельно** (срез 2) | H7 не решена; последовательная публикация 8 записей умножает задержку запроса (стенд `journal.go:226–236`) |
 | Число ингестеров на 1 млн | **не решено**; ≥ 10 по замеру при P = 1 | H8: при P = 8 не мерилось — повтор E0.4 после среза 2 |
@@ -667,7 +667,7 @@ waitCtx := WithTimeout(ctx, min(publish_timeout (2 s), remaining − publish_res
 
 #### Справочник: проверка `LastSeq` KV, перечитывание только при изменении (D-10)
 
-- **3b-1 (как сделано, пункты ниже до «Ротации» уточняются этим):** KV `ingest_tokens` (стрим `KV_ingest_tokens`), значение — JSON `{"v":1,"tenant":…,"digest":"<hex>","issued_at":…}`; конфиг потока сверяется с эталоном по классам полей: «вводит или прячет гранты» (`Sources`, `MaxMsgs = -1`, `MaxAge`, `Retention` …) блокирует чтение, `DenyPurge`/`Sealed` — необратимо (алерт, отзыв невозможен), прочие — Error + алерт `auth.token_bucket_drift`, приём живёт; отзыв — сырой `STREAM.PURGE` по субъекту без предварительного чтения. Проверка — `STREAM.INFO` у лидера (лидер + кворум по `Active`), значения — сырым `MSG.GET` у лидера последовательно; свежесть — момент отправки проверки с покрытым кортежем `(LastSeq, FirstSeq, Msgs, Created)`. Отзыв и выпуск видны ≤ 22 s (`reload 15 + check 2 + reread 5`), ≤ 45 s при недоступном NATS, ≤ 49 s при разделении; откат бакета в эпохе ⇒ fail-closed (липкий) + алерт `auth.token_sequence_regressed`, смена эпохи ⇒ алерт `auth.token_epoch_changed`. Старт: ингестер ждёт бакет в `waiting_tokens` (бакет создаёт `faultline tokens init`), `ErrBucketDrift` ⇒ exit 1 с подсказкой runbook; `issue` бакет не правит. **Бакет не бэкапится**: восстановление — пересоздание с перевыпуском (runbook «Tokens / recreate the bucket» в `deploy/dev/README.md`). Переменных `AUTH`, `TOKEN_RELOAD_INTERVAL`, `TOKEN_MAX_STALENESS` нет: интервалы — константы.
+- **3b-1 (как сделано, пункты ниже до «Ротации» уточняются этим):** KV `ingest_tokens` (стрим `KV_ingest_tokens`), значение — JSON `{"v":1,"tenant":…,"digest":"<hex>","issued_at":…}`; конфиг потока сверяется с эталоном по классам полей: «вводит или прячет гранты» (`Sources`, `MaxMsgs = -1`, `MaxAge`, `Retention` …) блокирует чтение и тоже поднимает `auth.token_bucket_drift` (срез 5), `DenyPurge`/`Sealed` — необратимо (алерт, отзыв невозможен), прочие — Error + алерт `auth.token_bucket_drift`, приём живёт; отзыв — сырой `STREAM.PURGE` по субъекту без предварительного чтения. Проверка — `STREAM.INFO` у лидера (лидер + кворум по `Active`), значения — сырым `MSG.GET` у лидера последовательно; свежесть — момент отправки проверки с покрытым кортежем `(LastSeq, FirstSeq, Msgs, Created)`. Отзыв и выпуск видны ≤ 22 s (`reload 15 + check 2 + reread 5`), ≤ 45 s при недоступном NATS, ≤ 49 s при разделении; откат бакета в эпохе ⇒ fail-closed (липкий) + алерт `auth.token_sequence_regressed`, смена эпохи ⇒ алерт `auth.token_epoch_changed`. Старт: ингестер ждёт бакет в `waiting_tokens` (бакет создаёт `faultline tokens init`), `ErrBucketDrift` ⇒ exit 1 с подсказкой runbook; `issue` бакет не правит. **Бакет не бэкапится**: восстановление — пересоздание с перевыпуском (runbook «Tokens / recreate the bucket» в `deploy/dev/README.md`). Переменных `AUTH`, `TOKEN_RELOAD_INTERVAL`, `TOKEN_MAX_STALENESS` нет: интервалы — константы.
 - (ред. 2) KV bucket `ingest_tokens`: ключ — id, значение — JSON `{"tenant":…, "digest":"<hex>", "created_at":…}`; история 1, R = R стрима, `MaxValueSize` 1 KiB, не больше 1 024 **живых** ключей; маркеры удаления чистятся `PurgeDeletes` командой `faultline tokens revoke` (иначе копились бы к лимиту — ревью pstack);
 - раз в `token_reload_interval` (15 s) — `Stream.Info` потока KV (один запрос к лидеру KV, без создания консьюмера; ред. 1 создавала эфемерный консьюмер `WatchAll` каждые 15 s, то есть зависела от meta-лидера JetStream и создавала N × 4 консьюмеров в минуту; ревью osmani и pstack). Если `LastSeq` вырос (новый ключ или удаление — тоже сообщение), снимок перечитывается `WatchAll(IgnoreDeletes)` до маркера конца и `Stop`; иначе снимок остаётся;
 - **свежесть** = время последнего успешного `Info`. Старше `token_max_staleness` (45 s) — все запросы получают **`UNAVAILABLE`** (fail-closed, ретраемо), не OK по старому снимку и не `UNAUTHENTICATED`. Отозванный токен перестаёт приниматься не позже 15 s при живом NATS и не позже 45 s при мёртвом — оба ≤ 60 s (FR-SEC-002);
@@ -708,8 +708,8 @@ waitCtx := WithTimeout(ctx, min(publish_timeout (2 s), remaining − publish_res
 - **I14 — финалы — функция журнала, в том числе через рестарт.** (а) Два прочтения партиции с одной позиции в новых процессах дают байт-в-байт одинаковые финалы; (б) **восстановление из чекпоинта на позиции k + повтор с k + 1 даёт те же финалы, что непрерывный прогон** (kill-тест `TestKilledProcessorProducesTheSameFinalsAsAnUninterruptedRun`: `SIGKILL` в случайный момент 100 раз, включая момент записи spool и загрузки). **Сделано в 3c/3c-app:** домен — `topology.TestKilledProcessorProducesTheSameFinalsAsAnUninterruptedRun` (300 сценариев); через `Pipeline` и `Restore` — `test/restart.TestARestartedPipelinePublishesTheSameFinalsAsAnUninterruptedOne` (100 сценариев: убит на случайном `Receive` или посреди записи spool, ранние панели в половине; финалы привязаны к числу выданных записей, а не к позиции из meta); момент загрузки и CAS — в срезе natsjs/checkpoint на настоящем Object Store. Golden шага 2 — тест ядра на синтетических часах.
 - **I15 — нет потери подтверждённого из-за удержания.** Запись удаляется из стрима только после фиксации чекпоинта (CAS указателя) с позицией ≥ её позиции; `MaxAge = 0`, `DiscardNew`; смена личности стрима — стоп без удержания. Тесты: `TestAFullStreamRejectsNewRecordsAndKeepsEveryAcknowledgedOne`, `TestRetentionNeverPassesTheCommittedCheckpoint` (property), `TestAStaleLeaseHolderCannotMoveTheCheckpointPointer`, `TestARecreatedStreamStopsTheFeedWithoutRetention`.
 - **I16 — изоляция типов и честный счёт правок ядра.** Типы NATS — только `natsjs/**`, `cmd/`, тесты NATS (depguard). **Правки ядра из-за замены журнала = 0 строк** (проверялось скриптом core-diff-check до закрытия шага 3; инвариант выполнен, проверка удалена — раскладку по слоям держат depguard и проверки размещения). Правки ядра как новые возможности перечислены поимённо: D-26 (чекпоинт домена, `Delivery.Position`, порты `checkpointSink`/`checkpointSource`, `Restore`, каденс), D-10 (3b: `credential`, `ingestauth`), D-12 (строки `selfalert`), D-30 (дефолты `tombstoneTTL`, `max_pending` — `cmd`). Метрика-заместитель, а не цель (ревью pstack): шаги 4, 5, 18 тоже правят порты.
-- **I17 — учёт приёма.** `RPC/запросов, прошедших тап = подтверждено + дубли + пустые + отказано(стрим полон / бюджет ожидания) + отказано(недоступно, по причинам) + отказано(слишком велик) + прервано(ctx) + отказано(декодирование)`; [3b] `проверено тапом = пропущено + отказано(слоты, доля токена, скорость, аутентификация по причинам)`.
-- **I18 — учёт чтения и чекпоинтов.** `прочитано = доставлено пакетов + пульсов + завершено через DLQ + удерживается до стопа`; `доставлено = освобождено + удерживается Pipeline`; `зафиксированная позиция чекпоинта ≤ последняя применённая ≤ последняя прочитанная`; пропущенное пробелом — отдельно.
+- **I17 — учёт приёма.** `RPC/запросов, прошедших тап = подтверждено + дубли + пустые + отказано(стрим полон / бюджет ожидания) + отказано(недоступно, по причинам) + отказано(слишком велик) + прервано(ctx) + отказано(декодирование)`; каждый запрос стоит ровно в одном слагаемом, пока партиция одна (`ServedPartitions = 1`): `published`, `duplicates`, `failed`, `encode_too_large` считают записи, по одной на партицию запроса, а `interrupted`, `doomed`, `closing` — запросы; при нескольких партициях слагаемые надо привести к одной единице; запись, которую клиент отменил, — только `journal.interrupted`, а не ещё и отказ по причине; пустые — `ingest.empty_requests`, отказ декодирования — `ingest.undecodable_requests`; [3b] `проверено тапом = пропущено + отказано(слоты, доля токена, скорость, аутентификация по причинам)`.
+- **I18 — учёт чтения и чекпоинтов.** `прочитано = доставлено пакетов + пульсов + завершено через DLQ + удерживается до стопа`; `доставлено = освобождено + удерживается Pipeline`; `зафиксированная позиция чекпоинта ≤ последняя применённая ≤ последняя прочитанная`; пропущенное пробелом — отдельно (`feed.sequence_gap_records`). Поля: `feed.read`, `feed.delivered_batches`, `feed.heartbeats`, `feed.dead_lettered`, `feed.held`, `feed.released`; три позиции — `feed.read_through`, `checkpoint.applied_through`, `checkpoint.committed_through` (второй PR среза 5).
 
 ## 2. Владелец каждого мутируемого состояния
 
@@ -740,7 +740,7 @@ waitCtx := WithTimeout(ctx, min(publish_timeout (2 s), remaining − publish_res
 | `spanFeed` (processing, `pipeline.go:18`) | `Receive(ctx, limit, maxWait)` | без изменений; `natsjs/feed` (насос) и `memjournal`; один контрактный тест `journaltest.RunFeedContract` (срез natsjs/feed) |
 | `retention` (natsjs/checkpoint, **новый**, на стороне хранилища) | `Created() time.Time`; `Commit(ctx, through Position) error` | удержание журнала до позиции включительно (ADR-4); реализует `natsjs/feed`; монотонен (старый `Commit` после нового — no-op), безопасен параллельно с `Receive`/`Release`, свой ctx хранилища. **Уточнено 3c-app (ревью трёх ревьюеров):** не в порту Pipeline — I15 «Pipeline не двигает удержание» держит система типов, а не тест; `memjournal` его не реализует (удерживать нечего) |
 | `Delivery` (`processing.go:14`) | `Batch()`, `Bytes()`, `Release()` **+ `Position() Position`** | `Release` — только кредит (смысл шага 1); `Position` — `{Partition uint16; Sequence uint64}`, у `memjournal` — порядковый номер в очереди. Обещано шагом 1: «порт расширится методом позиции» |
-| `checkpointSink` (processing, **новый**, Pipeline) | `Begin(ctx, meta *CheckpointMeta) (CheckpointWriter, error)` | `CheckpointWriter{io.Writer; Close() error; Abort() error}` пишет только в локальный spool (Pipeline стоит, пока пишет; загрузки, CAS и `Commit` — в `Store` после `Close`); `Close` и `Abort` завершают writer при любом исходе; meta хранилище не удерживает; `ErrCheckpointBusy` — предыдущая загрузка идёт (пропуск) |
+| `checkpointSink` (processing, **новый**, Pipeline) | `Begin(ctx, meta *CheckpointMeta) (CheckpointWriter, error)`; `BeginOnStop` с той же сигнатурой — финальный на остановке | `CheckpointWriter{io.Writer; Close() error; Abort() error}` пишет только в локальный spool (Pipeline стоит, пока пишет; загрузки, CAS и `Commit` — в `Store` после `Close`); `Close` и `Abort` завершают writer при любом исходе; meta хранилище не удерживает; `ErrCheckpointBusy` — предыдущая загрузка идёт (пропуск) |
 | `checkpointSource` (processing, **новый**, `Restore`) | `Latest(ctx, partition) (CheckpointMeta, io.ReadCloser, error)` | по указателю; `ErrNoCheckpoint` при первом старте; reader при ошибке не возвращается (`Restore` всё равно закроет, если вернули; данные без reader — `ErrCheckpointCorrupt`) |
 | `Builder` (topology, домен) | **+ `WriteCheckpoint(w io.Writer) error`**, **`RestoreBuilder(limits, r io.Reader) (*Builder, error)`** | детерминированный байт-в-байт образ; `ErrCheckpointIncompatible`; не I/O-порт — пишет в переданный `io.Writer` |
 | `graphPublisher`, `graphReader`, `clock` | как в шаге 2 | без изменений |
@@ -748,7 +748,7 @@ waitCtx := WithTimeout(ctx, min(publish_timeout (2 s), remaining − publish_res
 
 `CheckpointMeta{Position, ReceivedAt, StreamCreated, Epoch, CheckpointVersion, RecordVersion, LimitsHash, RulesHash}` — значение с публичными полями (правило проекта); партиция — `Position.Partition` (отдельное поле дублировало его, 3c-app). Pipeline заполняет `Position` и `ReceivedAt`, остальное — `Store`.
 
-**Каденс чекпоинта (3c-app).** Чекпоинт — после успешного `Publish` итерации, когда с прошлого есть применённые записи и прошёл `CheckpointInterval` (минимум, не обещание; 0 — выключено, > 0 без хранилища — ошибка `NewPipeline`). Сбой периодического чекпоинта учитывается (`CheckpointStats.Failed`, `LastFailure`) и не останавливает обработку; `ErrCheckpointBusy` — `Skipped`. Чекпоинт, прерванный отменой ctx вызывающим, не считается сбоем и останавливает `Run`. При дренаже (cmd закрывает журнал при мягкой остановке) пишется финальный чекпоинт (срез 3.4c: `checkpointer.final` зовёт `checkpointSink.BeginOnStop` — один финальный за жизнь store принимается и при идущей загрузке; фид для него не коммитится); финальный, потерянный насовсем (не busy, не отмена), возвращается ошибкой из `Run`. `CheckpointStats` считают отданное в spool, а не зафиксированное — фиксацию отчитывает `Store`. Уточнено финальным ревью 3c-app: после busy следующая попытка — через полный интервал (худший возраст ≈ 2 × интервал + загрузка, под порогом `checkpoint.stale` 60 s); `LastFailure` держит последний сбой до следующего (возраст — по `checkpoint.age_seconds` хранилища); тихая остановка — только `context.Canceled` ctx вызывающего, `DeadlineExceeded` — сбой; spool, который не удалось убрать (`Abort` упал), считается сбоем даже при отмене; `CheckpointWriter` после неудачного `Close` мёртв — `Abort` не нужен, уборку spool делает `Store` (и при старте — сирот в `CHECKPOINT_DIR`).
+**Каденс чекпоинта (3c-app).** Чекпоинт — после успешного `Publish` итерации, когда с прошлого есть применённые записи и прошёл `CheckpointInterval` (минимум, не обещание; 0 — выключено, > 0 без хранилища — ошибка `NewPipeline`). Сбой периодического чекпоинта учитывается по шагу (`CheckpointStats.Failed`: begin, write, close) и не останавливает обработку; `ErrCheckpointBusy` — не сбой, его считает `Store`. Чекпоинт, прерванный отменой ctx вызывающим, не считается сбоем и останавливает `Run`. При дренаже (cmd закрывает журнал при мягкой остановке) пишется финальный чекпоинт (срез 3.4c: `checkpointer.onStop` зовёт `checkpointSink.BeginOnStop` — один финальный за жизнь store принимается и при идущей загрузке; фид для него не коммитится); финальный, потерянный насовсем (не busy, не отмена), возвращается ошибкой из `Run`. `CheckpointStats` считают только сбои до загрузки — загрузку и фиксацию отчитывает `Store`. Уточнено финальным ревью 3c-app: после busy следующая попытка — через полный интервал (худший возраст ≈ 2 × интервал + загрузка, под порогом `checkpoint.stale` 60 s); тихая остановка — только `context.Canceled` ctx вызывающего, `DeadlineExceeded` — сбой; spool, который не удалось убрать (`Abort` упал), считается сбоем даже при отмене; `CheckpointWriter` после неудачного `Close` мёртв — `Abort` не нужен, уборку spool делает `Store` (и при старте — сирот в `CHECKPOINT_DIR`).
 
 **`Restore(ctx, source, partition, limits, startedAt, options...) (Restored{Builder, Through, ReceivedAt, Found}, error)`** — fail-closed: любая ошибка возвращается, пустой старт — только `ErrNoCheckpoint` (`Through = {partition, 0}`, фид открывается с первой оставшейся записи); чужая партиция — `ErrForeignCheckpoint`; совместимость лимитов и версий решает `RestoreBuilder`. Личность стрима и «позиция ∈ [первая − 1, последняя]» проверяет `Store`/фид (срез natsjs/checkpoint) — `processing` стрима не видит. `ErrNoCheckpoint` значит только «указателя нет»: указатель на пропавший объект — ошибка, иначе пустой старт после удержания молча потерял бы состояние. Контракт фида (`journaltest`, срез natsjs/feed): позиции внутри партиции строго растут, пропуски допустимы (DLQ), повтор старой позиции — ошибка фида, а не новая запись.
 
@@ -1267,7 +1267,7 @@ func (f *Feed) Commit(ctx context.Context, through processing.Position) error //
 - **`Close`:** закрыть `closing`, отменить ctx насоса, `iter.Stop()` в отдельной горутине. `Stop` ставит `closed`
   до захвата мьютекса, а сброс проверяет `closed` перед каждой попыткой (`ordered.go:363–369`, `:563–566`,
   `:773–785`), поэтому `Stop` ждёт не больше текущей попытки и текущего сна — ≤ 20 s (весь сброс ≈ 105 s — только
-  без `Close`). **`Wait(ctx)`** — в бюджете остановки 0,5 s → `ctx.Err()` + Warn `feed.stop_abandoned`. В тестах
+  без `Close`). **`Wait(ctx)`** — в бюджете остановки 0,5 s → `ctx.Err()`, о незаконченной остановке говорит Warn `lifecycle.stop_failed`. В тестах
   (goleak): без сброса — `Wait` с обычным ctx; тесты со сбросом ждут `Stop` и фоновый `DeleteConsumer` до 30 s.
 - **`idlerule` после восстановления:** `Started = true`, `Candidate` нулевой, `Since = start.ReceivedAt`;
   `now = последний ReceivedAt + (монотонное сейчас − монотонное в момент его доставки)`.
@@ -1368,14 +1368,14 @@ func (f *Feed) Commit(ctx context.Context, through processing.Position) error //
 
 ### Наблюдаемость
 
-Аренда (пакет `lease`): `lease.held`, `lease.renew_failures`, `lease.renew_age_seconds`, `lease.lost_writes`
-(таймаут, а в `Get` своя более новая ревизия — при продлении и в `Acquire`), Warn `lease.suspended` + self-alert (> 0 два отчёта подряд), Error
+Аренда (группа `lease`): `lease.held`, `lease.renew_failures`, `lease.renew_age_seconds`, `lease.lost_writes`
+(таймаут, а в `Get` своя более новая ревизия — при продлении и в `Acquire`), Warn `lease.suspended`, Error
 `lease.lost`. Фид: `feed.stops{reason=identity|range|corrupt|consumer_lost|lease_lost}`, `feed.read`, `feed.delivered_batches`,
 `feed.heartbeats`, `feed.held`, `feed.released` (I18); `feed.consumer_resets`, `feed.identity_check_failures`,
 `feed.received_at_clamped`, `feed.clock_skew_max_ms`, `feed.pending_records` (из `NumPending`), `feed.lag_seconds`,
 `feed.sequence_gap_records`, `feed.dead_lettered`, `feed.dead_letter_stalled` (с классом последней ошибки),
 `feed.heartbeats_written`, `feed.heartbeat_conflicts`, `feed.heartbeat_conflicts_unread`, `feed.heartbeat_failures`,
-`feed.heartbeats_unconditional`, `feed.purged_through`, `feed.purge_failures`, Warn `feed.stop_abandoned`; Info
+`feed.heartbeats_unconditional`, `feed.purged_through`, `feed.purge_failures`; Info
 `lifecycle.feed_resumed`, `lifecycle.feed_caught_up`.
 
 ### Требования к срезу natsjs/checkpoint и cmd
@@ -1465,9 +1465,9 @@ pocock, osmani, pstack, эксперт — **«ИТОГ: всё APPROVE»** по
 | 3c | Чекпоинт: сериализация агрегатов домена (D-26), `Builder.WriteCheckpoint`/`RestoreBuilder`, `natsjs/checkpoint` (spool, Object Store, CAS, удержание), каденс в `Pipeline`, восстановление в `cmd` | I14 через рестарт (kill-тест 100 сценариев), FMEA 7, 16b, 34–37; пробы паузы и восстановления | **concurrency-reviewer**, pocock |
 | **КТ-1** | **I14 через рестарт на дампе OTel Demo и синтетике E0** | иначе — стоп, разбор до продолжения | |
 | 4 | `cmd`: роли, восстановление, шов `drainSource`, бюджеты ролей по КТ-0 | e2e ролей, остановка по бюджету | **concurrency-reviewer** |
-| 5 | `pipeline.stats` (`journal`, `feed`, `checkpoint`, `pairing`), self-alert | I17, I18 по строке | osmani |
+| 5 | `pipeline.stats` (`journal`, `feed`, `checkpoint`, `lease`, `pairing`), self-alert. Три PR: (1) группы, три состояния тревоги, тревоги пробелов, DLQ и сопоставления; (2) чтение хвоста: лаг, незакреплённая работа, заполнение стрима; (3) взгляд `ingester` на процессор | I17, I18 по строке | osmani |
 | 6 | `make demo-3`, README (профили RPO, runbook, Collector-gateway, размеры NATS) | демо в kind | — |
-| 7 | Сквозной замер R3 по целевым числам КТ-0 (testcontainers, 30 min × 3) + kill лидера и процессора под нагрузкой | p99 ≤ 200 ms; подтверждено ⊆ стрим ∪ чекпоинт; лаг не растёт | osmani |
+| 7 | Сквозной замер R3 по целевым числам КТ-0 (testcontainers, 30 min × 3; интервал чекпоинта 10 s, пока открыт B50) + kill лидера и процессора под нагрузкой | p99 ≤ 200 ms; подтверждено ⊆ стрим ∪ чекпоинт; лаг не растёт | osmani |
 | 3b-1…3b-4 | Шаг 3b: токены; слоты, справедливая доля и бюджет запросов/с; OTLP/HTTP; mTLS к NATS (как срезы 4, 4b, 4c, 2b ред. 2) | FMEA 13, 26–33 | concurrency, security |
 | 3b-5 | Глоссарий, уточнения FR, 9.3, перенос D-25/D-28 в `development-plan.md`, теги `v0.1.3` (шаг 3) и `v0.1.4` (3b) | — | — |
 
@@ -1517,6 +1517,7 @@ type CheckpointWriter interface {
 
 type checkpointSink interface {
 	Begin(ctx context.Context, meta *CheckpointMeta) (CheckpointWriter, error)
+	BeginOnStop(ctx context.Context, meta *CheckpointMeta) (CheckpointWriter, error)
 }
 
 type checkpointSource interface {
@@ -1524,11 +1525,7 @@ type checkpointSource interface {
 }
 
 type CheckpointStats struct {
-	Spooled        uint64
-	Skipped        uint64
-	Failed         uint64
-	SpooledThrough Position
-	LastFailure    error
+	Failed [CheckpointSteps]uint64
 }
 
 func Restore(ctx context.Context, source checkpointSource, partition uint16, limits *topology.Limits,
@@ -1689,7 +1686,7 @@ pocock — approve after MEDIUM (2 HIGH); osmani — approve after MEDIUM (1 HIG
 | [HIGH] pocock: отсечка, пробелы и защита от второго процессора — по всему стриму `spans.>`; процессор тенанта `b` удалил бы подтверждённые записи тенанта `a` | стрим на тенанта (D-17); `WithPurgeSubject`; позиция стрима = позиция subject; путь шага 11 — по subject |
 | [HIGH] pocock: отставание насоса принималось за простой; безусловный пульс срабатывал при обратном давлении → досылка в `late_dropped` | простой только когда насос догнал стрим и не заблокирован; конфликт CAS в серию — только с прочитанными записями; тесты `TestALaggingFeedWritesNoHeartbeat`, `TestAStalledFeedWritesNoHeartbeat` |
 | [HIGH] osmani + pstack: хвост задан только временем — при 200 000/с он сам заполнял стрим (отказ приёма при нулевом лаге); дефолт `MaxBytes` не проходил свой валидатор | хвост `min(2 min, ¼ MaxBytes)`; `MaxBytes` 2 GiB (`dev`) / 8 GiB (`ha`); валидатор от `DESIGN_EVENTS_PER_SEC`; время до заполнения пересчитано (11,6 / 52 min) (D-23) |
-| [HIGH] pstack PROVEN P4: пересозданный стрим — ordered consumer молча продолжает с `последняя + 1`, пробел не виден, отсечка удаляет необработанное | личность стрима (`Created`, диапазон позиций) перед каждой отсечкой и раз в 30 s → стоп без отсечки, код 1; `MaxResetAttempts` 5; FMEA 22 |
+| [HIGH] pstack PROVEN P4: пересозданный стрим — ordered consumer молча продолжает с `последняя + 1`, пробел не виден, отсечка удаляет необработанное | личность стрима (`Created`, диапазон позиций) перед каждой отсечкой, при открытии и при сбросе консьюмера → стоп без отсечки, код 1; `MaxResetAttempts` 5; FMEA 22 |
 | [HIGH] pstack: лидер со сбитыми часами замораживал `ReceivedAt` → отсечка встаёт, пульсы молчат, пульс этого лидера двигает watermark в будущее | метка писателя в заголовке, `ReceivedAt = max(prev, min(лидер, писатель))` (D-20); `journal.clock_skew`; FMEA 23 |
 | [MEDIUM] pstack PROVEN P1: константный префикс консьюмера — общий консьюмер на два процессора, защита слепа; `reset` даёт ложные срабатывания | аренда процессора в KV (D-19, ADR-6), уникальный префикс; отсечка и пульс только при свежей аренде; FMEA 24 |
 | [MEDIUM] pstack PROVEN P2: CAS-конфликт в R3 — 10164, дубль в полёте — 10158, 10077 — общий код | `natsjs.classify` по `ErrorCode` + описанию; тест на ответах живого R3 |
@@ -1888,10 +1885,10 @@ stateDiagram-v2
 | подбор токена | 256 бит энтропии, константное сравнение | `auth.rejected_mismatch` |
 | утечка токена в логах / базы токенов | `[redacted]`; в KV только SHA-256 | тест-маркер |
 | повреждённая или чужая запись в стриме | CRC всей записи, вес, инварианты спана; одиночная → DLQ, серия → стоп; доступ к NATS — учётка (D-16) | `feed.dead_lettered`, `journal.systemic_corruption` |
-| пересоздание стрима | личность `Created` + диапазон позиций → стоп без отсечки | `journal.stream_identity_changed` |
+| пересоздание стрима | личность `Created` + диапазон позиций → стоп без отсечки | Error `lifecycle.component_exit` |
 | два процессора | аренда KV | `feed.lease_*` |
 | часы лидера или писателя сбиты | `ReceivedAt = max(prev, min(лидер, писатель))` | `journal.clock_skew` |
-| новая версия формата у старого процессора | объявления версий, ингестер не стартует; процессор на неизвестной версии — стоп | `journal.unknown_record_version` |
+| новая версия формата у старого процессора | объявления версий, ингестер не стартует; процессор на неизвестной версии — стоп | Error `lifecycle.component_exit` |
 | паника на кривом входе декодера | fuzz декодера и парсера токена; `recover` в Pipeline нет (шаг 1) | рестарт k8s, повтор хвоста |
 | удержание соединений клиентом без токена (3b-1: лимит соединений 1) | 3b-2 (решение 6 дизайна 3b-1): `connlimit`, `OTLP_GRPC_MAX_CONNECTIONS`; 3b-3 — `OTLP_HTTP_MAX_CONNECTIONS` | `connections{…}`, `http_connections{…}` |
 | запись в бакет токенов клиентом NATS; bearer по h2c | 3b-4: учётки по ролям с `deny` на бакет, TLS 1.3 (решения 1, 2) | — |
@@ -1903,36 +1900,36 @@ stateDiagram-v2
 
 #### Наблюдаемость
 
-Без Prometheus (шаг 6): группы `journal`, `feed`, `auth`, `ingest` в `pipeline.stats` (Info раз в 30 s) и self-alert с гистерезисом в таблице `internal/application/selfalert` (D-12). Сигнал простоя NATS в логах и метриках не появляется.
+Без Prometheus (шаг 6): группы `journal`, `feed`, `checkpoint`, `lease`, `auth`, `ingest` в `pipeline.stats` (Info раз в 30 s) и self-alert с гистерезисом в таблице `internal/application/selfalert` (D-12). Сигнал простоя NATS в логах и метриках не появляется.
 
 | Вопрос дежурного | Сигнал (группа.поле) |
 |---|---|
-| Подтверждаем ли и как быстро? | `journal.published`, `journal.duplicates`, гистограмма `journal.puback_le_ms` (1 … 2 000, +Inf; публикация, упёршаяся в под-дедлайн 2 s, ложится в +Inf (фактическое время чуть больше границы), под-дедлайн короче 2 s — в корзину своего времени, поэтому p99 при остановке диска не «слепнет» — ревью osmani), `journal.append_le_ms` (весь запрос, только начатые), `journal.puback_p99_ms` |
-| Почему отказываем? | `journal.failed_{причина}` по всем причинам `natsjs.Reason` (`no_responders`, `timeout`, `disconnected`, `store_failed`, `in_process`, `insufficient_resources`, `stream_mismatch`, `sealed`, `account_limits`, `stream_full`, `too_large`, `canceled`, `closed`, `unexpected`), `journal.encode_too_large`, `journal.doomed`, `journal.closing`, `journal.interrupted` (имена полей — из `journal.Stats`, перенос в `pipeline.stats` — срез 5, решение 16 шага 4), `admission.rejected{share, slots, rate}`, `admission.too_slow`, `connections.refused`, `http_connections.refused`, `otlp_http.refused{path_not_found, method_not_allowed, unsupported_media_type, unsupported_encoding, body_too_large, bad_gzip}`, `failures{server_errors, panics, interrupted}` (**отступление**: имена; в плане были `ingest.slot_rejections`, `ingest.rate_rejections`) |
+| Подтверждаем ли и как быстро? | `journal.published`, `journal.duplicates`, гистограмма `journal.puback_le_ms` (1 … 2 000, +Inf, накопительная, с начала процесса; считаются подтверждения и таймауты, отказ без ожидания в неё не попадает; публикация, упёршаяся в под-дедлайн 2 s, ложится в +Inf (фактическое время чуть больше границы), под-дедлайн короче 2 s — в корзину своего времени, поэтому p99 при остановке диска не «слепнет» — ревью osmani), `journal.append_le_ms` (весь запрос, только начатые), `journal.puback_p99_ms` — граница корзины за интервал между отчётами, хуже последней границы — вместо него `journal.puback_p99_over_ms`, без подтверждений — ни одного; читать вместе с `journal.interrupted` |
+| Почему отказываем? | `journal.failed{причина}` по всем причинам `natsjs.Reason` (`no_responders`, `timeout`, `disconnected`, `store_failed`, `in_process`, `insufficient_resources`, `stream_mismatch`, `sealed`, `account_limits`, `stream_full`, `too_large`, `canceled`, `closed`, `unexpected`), `journal.encode_too_large`, `journal.doomed`, `journal.closing`, `journal.interrupted` (имена полей — из `journal.Stats`), `ingest.undecodable_requests`, `admission.rejected{share, slots, rate}`, `admission.too_slow`, `connections.refused`, `http_connections.refused`, `otlp_http.refused{path_not_found, method_not_allowed, unsupported_media_type, unsupported_encoding, body_too_large, bad_gzip}`, `failures{server_errors, panics, interrupted}` (**отступление**: имена; в плане были `ingest.slot_rejections`, `ingest.rate_rejections`) |
 | Хватает ли слотов? | группа `admission{in_use, active_tokens, admitted, rejected{share, slots, rate}, too_slow}`, группа `connections{open, accepted, evicted_unauthenticated, evicted_lapsed, evicted_over_share, refused, refused_unreleased, unreleased}` порта 4317 и такая же `http_connections` порта 4318 (**отступление**: имена; занятости во времени и закрытий по возрасту в коде нет) |
-| Аутентификация | `auth.accepted`, `auth.rejected_{missing,malformed,unknown,mismatch,tenant}`, `auth.stale_rejections`, `auth.directory_age_seconds`, `auth.tokens` |
+| Аутентификация | `auth.accepted`, `auth.rejected_{missing,malformed,unknown,mismatch,tenant}`, `auth.stale_rejections`, `auth.directory_age_seconds`, `auth.tokens` с `config_age_seconds` и `state_age_seconds` |
 | Отстаёт ли обработка? | **`feed.lag_seconds`** = время процессора − `ReceivedAt` последней завершённой записи; **`feed.pending_records`** = `LastSeq` стрима − позиция насоса (из `Stream.Info` раз в 30 s — у ред. 1 значение из `NumPending` последней записи замерзало, когда процессор стоял); `journal.stream_bytes`, **`journal.time_to_full_seconds`** = свободно / Δбайт за интервал |
-| Сходится ли учёт чтения (I18)? | `feed.read`, `feed.delivered_batches`, `feed.heartbeats`, `feed.poison_skipped`, `feed.released`, `feed.held`, `feed.sequence_gap_records` |
-| Пульс, отсечка, аренда, часы | `feed.heartbeat_conflicts`, `feed.heartbeat_unconditional`, `feed.purged_below`, `feed.replay_tail_truncated`, `feed.received_at_clamped`, `feed.clock_skew_max_ms`, `feed.consumer_resets`, `feed.lease_held`, `feed.lease_renew_failures` |
+| Сходится ли учёт чтения (I18)? | `feed.read`, `feed.delivered_batches`, `feed.heartbeats`, `feed.dead_lettered`, `feed.released`, `feed.held`, `feed.sequence_gap_records`; у приёма (I17) — `ingest.empty_requests`, `ingest.undecodable_requests` |
+| Пульс, отсечка, аренда, часы | `feed.heartbeat_conflicts`, `feed.heartbeats_unconditional`, `feed.purged_through`, `feed.received_at_clamped`, `feed.clock_skew_max_ms` (с начала процесса), `feed.consumer_resets`, `lease.held`, `lease.renew_failures`, `lease.renew_age_seconds`, `lease.lost_writes` |
+| Пишутся ли чекпоинты? | `checkpoint.committed_age_seconds`, `checkpoint.bytes`, `checkpoint.upload_seconds`, `checkpoint.pause_max_ms`, `checkpoint.skipped{причина}`, `checkpoint.spool_failed{begin, write, close}` (сбои до выгрузки, по шагам), `checkpoint.last_failure` (сбой выгрузки: шаг и через косую черту класс причины: `upload/bucket_full`), `checkpoint.last_sweep_error` (класс причины) — оба последних только именами, без текста ошибки |
 | Смена лидера стрима | Info `journal.leader_changed` (старый/новый лидер из `Stream.Info` раз в 30 s) |
 | Восстановление после рестарта | Info `lifecycle.feed_resumed` (первая позиция, объём хвоста), Info `lifecycle.feed_caught_up` (длительность, переиграно) |
 
-**Self-alert (новые строки таблицы, D-12):**
+**Self-alert (новые строки таблицы, D-12).** Первый PR среза 5 ввёл `journal.sequence_gap`, `journal.poison_records`, `journal.heartbeat_conflict_unread`, `pairing.saturated`, `pairing.tombstones_evicting`; `feed.lag_high` — второй PR. Отложены: `journal.time_to_full_low`, `journal.puback_slow`, `journal.dlq_stalled`, `journal.clock_skew`, событие смены лидера. Сняты: `journal.systemic_corruption`, `journal.unknown_record_version`, `journal.stream_identity_changed`, `feed.lease_lost` — процесс завершается раньше ближайшего отчёта, о причине говорит Error `lifecycle.component_exit`, об аренде — Error `lease.lost`.
 
 | Событие | Возникает | Снимается |
 |---|---|---|
 | `feed.lag_high` | `feed.lag_seconds` > 30 s два отчёта подряд (NFR-SELF-003: «отставание обработки > 30 s» не позже 2 min) | два отчёта подряд ≤ 30 s |
-| `journal.time_to_full_low` | время до заполнения стрима < 10 min | два отчёта подряд ≥ 20 min |
-| `journal.puback_slow` | p99 PubAck (таймауты — в корзине под-дедлайна) > 200 ms **два** отчёта подряд (ред. 1 — три, до 120 s; ревью osmani) | два отчёта подряд ≤ 200 ms |
+| `journal.time_to_full_low` (отложена) | время до заполнения стрима < 10 min | два отчёта подряд ≥ 20 min |
+| `journal.puback_slow` (отложена) | p99 PubAck (таймауты — в корзине под-дедлайна) > 200 ms **два** отчёта подряд (ред. 1 — три, до 120 s; ревью osmani) | два отчёта подряд ≤ 200 ms |
 | `ingest.slots_saturated` (**отступление**: в 3b-2 self-alert нет, код его не порождает; запланирован на шаг 6) | занятость слотов ≥ 8 из 10 весь интервал два отчёта подряд | два отчёта подряд < 6 |
 | `journal.sequence_gap` | Δ`feed.sequence_gap_records` > 0 | два отчёта подряд без новых |
 | `journal.poison_records` | Δ`feed.dead_lettered` > 0 | два отчёта подряд без новых |
 | `journal.heartbeat_conflict_unread` | Δ`feed.heartbeat_conflicts_unread` > 0 (Warn с дросселем: пульса не будет, простой не закроется) | два отчёта подряд без новых |
-| `journal.dlq_stalled` | DLQ не принимает > 30 s | DLQ принял |
-| `journal.systemic_corruption` / `journal.unknown_record_version` | насос в «стопе» | только перезапуском |
-| `journal.stream_identity_changed` | смена `Created` / позиция вне диапазона | (процесс выходит; событие пишет старт следующего) |
-| `journal.clock_skew` | `feed.clock_skew_max_ms` > 5 000 | два отчёта подряд ≤ 1 000 |
-| `feed.lease_lost` | аренда потеряна | (процесс выходит) |
+| `pairing.saturated` | Δ`pairing.evicted` > 0 | два отчёта подряд без новых |
+| `pairing.tombstones_evicting` | Δ`pairing.tombstone_evicted` > 0 | два отчёта подряд без новых |
+| `journal.dlq_stalled` (отложена) | DLQ не принимает > 30 s | DLQ принял |
+| `journal.clock_skew` (отложена) | `feed.clock_skew_max_ms` > 5 000 | два отчёта подряд ≤ 1 000 |
 | `auth.token_directory_stale` | возраст справочника > `token_max_staleness` | два отчёта подряд свежий |
 
 Логи — `slog` на границах (тап, насос, обслуживание, репортёр, `run`); Error `journal.poison_record`, `journal.sequence_gap`, `otlp.export.unavailable` (отказ записи, причина в тексте ошибки; срез 2b), `journal.stream_identity_changed`; Warn `otlp.auth.rejected`, `feed.replay_tail_truncated` — дросселированы; ни одного лога на запись или на запрос в штатном режиме.
@@ -2008,7 +2005,7 @@ stateDiagram-v2
 
 1. Как `make demo-2`, на манифесте шага 3. Он в репозиторий не внесён; его преемник — `deploy/dev/skeleton/`: NATS R1 как Deployment (`nats:2.15.3`, `max_payload: 8MB`, PVC 6Gi), один Deployment `faultline` в роли `all` (`replicas: 1`, `strategy: Recreate`), один Service с портами 4317 и 8080.
 2. `faultline tokens init`, затем `kubectl exec … -- /faultline tokens issue --stdout` без `-t` → Secret `otel-demo/ingest-token` (ключ `token`; 3b-1 делает это в `make demo-1`); overlay Collector: `headers: {authorization: "Bearer ${env:INGEST_TOKEN}"}`, `extraEnvs` из Secret, `send_batch_max_size: 2048`.
-3. `hack/democheck -red -journal`: проверки шага 2 + I17 и I18 по `pipeline.stats` обеих ролей; `journal.published > 0`; `auth.rejected_* = 0`; `feed.poison_skipped = 0`; `feed.sequence_gap_records = 0`; `feed.lag_seconds < 30`.
+3. `hack/democheck -red -journal`: проверки шага 2 + I17 и I18 по `pipeline.stats` обеих ролей; `journal.published > 0`; `auth.rejected_* = 0`; `feed.dead_lettered = 0`; `feed.sequence_gap_records = 0`; `feed.lag_seconds < 30`.
 4. Отрицательные проверки: `telemetrygen` без токена → `UNAUTHENTICATED`; отозванный токен через 20 s → `UNAUTHENTICATED`.
 5. `kubectl delete pod` процессора → новый под получает аренду ≤ 15 s; `lifecycle.feed_caught_up` ≤ 60 s; все required-рёбра снова с `final`.
 6. `deploy/dev/README.md` — раздел «Шаг 3» (формула размера NATS, runbook отката формата); токены — раздел «Tokens» и runbook «Tokens / recreate the bucket» (3b-1; бакет не бэкапится).

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/grpc/codes"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/journaltest"
@@ -92,7 +93,7 @@ func TestLargestRequestFitsTheJournalLowerBound(t *testing.T) {
 		MaxBatches: journalBatchesUsed,
 	})
 	traces := otlptest.MinimalSpans(t)
-	if _, err := p.Client.Export(t.Context(), ptraceotlpRequest(traces)); err != nil {
+	if _, err := p.Client.Export(t.Context(), ptraceotlp.NewExportRequestFromTraces(traces)); err != nil {
 		t.Fatalf("largest request of minimal spans rejected by a %d-byte journal: %v", journalLowerBound, err)
 	}
 	stats := p.Journal.Stats()
@@ -107,7 +108,7 @@ func TestQueuedBatchDoesNotPinTheRequest(t *testing.T) {
 		MaxBytes:   roomyBytes,
 		MaxBatches: roomyBatches,
 	})
-	request := ptraceotlpRequest(otlptest.DemoSpans(t))
+	request := ptraceotlp.NewExportRequestFromTraces(otlptest.DemoSpans(t))
 	before := heaptest.InUse()
 	if _, err := p.Client.Export(t.Context(), request); err != nil {
 		t.Fatalf("Export: %v", err)
