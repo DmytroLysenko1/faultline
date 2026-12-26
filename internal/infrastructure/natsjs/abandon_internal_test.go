@@ -4,12 +4,17 @@ import (
 	"context"
 	"errors"
 	"net"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats.go"
+
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
 
 const (
@@ -17,6 +22,8 @@ const (
 	leaveAfter    = 50 * time.Millisecond
 	shortHold     = 550 * time.Millisecond
 	pastTheSettle = 2050 * time.Millisecond
+	connectFor    = 5 * time.Second
+	lateAccept    = 4 * time.Second
 )
 
 var errHeldDial = errors.New("held dial released")
@@ -137,5 +144,159 @@ func endedBy(ended <-chan struct{}) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+type stuckStep int
+
+const (
+	stuckLookup stuckStep = iota
+	stuckDial
+	stuckGreeting
+)
+
+type stuckNetwork struct {
+	step  stuckStep
+	ended atomic.Pointer[time.Time]
+}
+
+func (n *stuckNetwork) end() {
+	now := time.Now()
+	n.ended.Store(&now)
+}
+
+func (n *stuckNetwork) LookupHost(ctx context.Context, host string) ([]string, error) {
+	if n.step == stuckLookup {
+		<-ctx.Done()
+		n.end()
+		return nil, ctx.Err()
+	}
+	return []string{host}, nil
+}
+
+func (n *stuckNetwork) DialContext(ctx context.Context, _, _ string) (net.Conn, error) {
+	if n.step == stuckDial {
+		<-ctx.Done()
+		n.end()
+		return nil, ctx.Err()
+	}
+	if err := answerAfter(ctx, lateAccept); err != nil {
+		return nil, err
+	}
+	near, _ := net.Pipe()
+	return &reportedConn{
+		Conn:   near,
+		closed: n.end,
+	}, nil
+}
+
+type reportedConn struct {
+	net.Conn
+	closed func()
+}
+
+func (c *reportedConn) Write(data []byte) (int, error) {
+	if len(data) == 0 {
+		return 0, nil
+	}
+	return c.Conn.Write(data)
+}
+
+func (c *reportedConn) Close() error {
+	c.closed()
+	return c.Conn.Close()
+}
+
+func TestAnAbandonedDialEndsWithItsConnectTimeouts(t *testing.T) {
+	oneURL, twoURLs := []string{firstURL}, []string{firstURL, rewrittenURL}
+	dialRoles := func(ctx context.Context, settings ConnSettings) error {
+		_, err := Dial(ctx, settings)
+		return err
+	}
+	passURLs := func(ctx context.Context, settings ConnSettings) error {
+		_, err := DialEach(ctx, settings)
+		return err
+	}
+	tests := []struct {
+		name string
+		args func(ctx context.Context, settings ConnSettings) error
+		urls []string
+		step stuckStep
+		want time.Duration
+	}{
+		{
+			name: "the url pass, the lookup never answers",
+			args: passURLs,
+			urls: twoURLs,
+			step: stuckLookup,
+			want: connectFor,
+		},
+		{
+			name: "the url pass, the address never answers",
+			args: passURLs,
+			urls: twoURLs,
+			step: stuckDial,
+			want: connectFor,
+		},
+		{
+			name: "the url pass, the server accepts late and never greets",
+			args: passURLs,
+			urls: twoURLs,
+			step: stuckGreeting,
+			want: lateAccept + connectFor,
+		},
+		{
+			name: "the dial of the roles, the lookup never answers",
+			args: dialRoles,
+			urls: oneURL,
+			step: stuckLookup,
+			want: connectFor,
+		},
+		{
+			name: "the dial of the roles goes through both urls",
+			args: dialRoles,
+			urls: twoURLs,
+			step: stuckLookup,
+			want: 2 * connectFor,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			creds := natsjstest.WriteCreds(t)
+			synctest.Test(t, func(t *testing.T) {
+				network := &stuckNetwork{
+					step: tt.step,
+				}
+				settings, err := NewConnSettings(&ConnOptions{
+					Name:           "abandoned-dial",
+					URLs:           tt.urls,
+					CredsFile:      creds,
+					Clock:          wallclock.System{},
+					ConnectTimeout: connectFor,
+					Network:        network,
+				})
+				if err != nil {
+					t.Fatalf("NewConnSettings: %v", err)
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				stop := time.AfterFunc(leaveAfter, cancel)
+				defer stop.Stop()
+				started := time.Now()
+
+				dialErr := tt.args(ctx, settings)
+
+				returned := time.Since(started)
+				if !errors.Is(dialErr, context.Canceled) || returned != leaveAfter+closedCallbackWait {
+					t.Errorf("the caller got %v after %s, want its cancel after the settle wait", dialErr, returned)
+				}
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				ended := network.ended.Load()
+				if ended == nil {
+					t.Fatal("the abandoned dial never ended")
+				}
+				difftest.Assert(t, "the abandoned dial ended after", tt.want, ended.Sub(started))
+			})
+		})
 	}
 }

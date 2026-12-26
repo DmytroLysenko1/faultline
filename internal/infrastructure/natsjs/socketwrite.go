@@ -15,12 +15,12 @@ const socketWriteBudget = 2 * time.Second
 
 var errSocketWrite = errors.New("write to the nats socket")
 
-func socketWriteOptions(clock clock, dialTimeout time.Duration) []nats.Option {
+func socketWriteOptions(options *settled, dialTimeout time.Duration) []nats.Option {
 	return []nats.Option{
 		nats.FlusherTimeout(socketWriteBudget),
 		nats.SkipHostLookup(),
 		nats.SetCustomDialer(cuttingDialer{
-			dialer: newHostDialer(clock, dialTimeout),
+			dialer: newHostDialer(options, dialTimeout),
 		}),
 	}
 }

@@ -173,52 +173,57 @@ func quickOptions(tb testing.TB, urls ...string) *natsjs.ConnOptions {
 func TestUnreachableClassifiesWhatDialMeets(t *testing.T) {
 	tests := []struct {
 		name string
-		args func(t *testing.T) string
+		args func(t *testing.T) *natsjs.ConnOptions
 		want classified
 	}{
 		{
 			name: "a refused port",
-			args: func(t *testing.T) string {
-				return natsjstest.RefusedURL
+			args: func(t *testing.T) *natsjs.ConnOptions {
+				return quickOptions(t, natsjstest.RefusedURL)
 			},
 			want: reachableAs(natsjs.DialNoServers),
 		},
 		{
 			name: "a silent port",
-			args: func(t *testing.T) string {
-				return natsjstest.SilentEndpoint(t).URL
+			args: func(t *testing.T) *natsjs.ConnOptions {
+				return quickOptions(t, natsjstest.SilentEndpoint(t).URL)
 			},
 			want: reachableAs(natsjs.DialNoNATSGreeting),
 		},
 		{
 			name: "a port that closes at once",
-			args: func(t *testing.T) string {
-				return natsjstest.ClosingEndpoint(t).URL
+			args: func(t *testing.T) *natsjs.ConnOptions {
+				return quickOptions(t, natsjstest.ClosingEndpoint(t).URL)
 			},
 			want: reachableAs(natsjs.DialNoNATSGreeting),
 		},
 		{
 			name: "a port that resets at once",
-			args: func(t *testing.T) string {
-				return natsjstest.ResettingEndpoint(t).URL
+			args: func(t *testing.T) *natsjs.ConnOptions {
+				return quickOptions(t, natsjstest.ResettingEndpoint(t).URL)
 			},
 			want: reachableAs(natsjs.DialNetwork),
 		},
 		{
 			name: "a name that does not resolve",
-			args: func(t *testing.T) string {
-				return "tls://" + natsjstest.HostPort(t, natsjstest.UnresolvedURL(t))
+			args: func(t *testing.T) *natsjs.ConnOptions {
+				unresolved := natsjstest.UnresolvedName()
+				options := quickOptions(t, "tls://"+natsjstest.HostPort(t, unresolved.URL))
+				options.Network = unresolved
+				return options
 			},
 			want: reachableAs(natsjs.DialDNS),
 		},
 		{
 			name: "a server that refuses our credentials",
-			args: authServer,
+			args: func(t *testing.T) *natsjs.ConnOptions {
+				return quickOptions(t, authServer(t))
+			},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, quickOptions(t, tt.args(t))))
+			_, err := natsjs.Dial(t.Context(), natsunittest.Settings(t, tt.args(t)))
 			if err == nil {
 				t.Fatal("Dial succeeded")
 			}
