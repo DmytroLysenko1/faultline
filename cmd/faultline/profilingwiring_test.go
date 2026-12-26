@@ -9,6 +9,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlpunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/profiling"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
@@ -223,4 +224,23 @@ func TestAllWithPprofOnStopsItLast(t *testing.T) {
 	want := append(append([]any{}, allStopOrder...), pprofLayer)
 	difftest.Assert(t, "stop order", want, logtest.Values(run.logs.All(t, rolestack.EventLayerStopped), "layer"))
 	logtest.AssertErrors(t, run.logs)
+}
+
+func TestAForcedPprofStopReachesTheLogOfTheRole(t *testing.T) {
+	logs := &logtest.Buffer{}
+	layers, err := profilingLayers(&Config{
+		PprofAddr: porttest.LoopbackAddress(),
+	}, nil, logtest.Logger(logs))
+	if err != nil {
+		t.Fatalf("profilingLayers: %v", err)
+	}
+	running := rolestacktest.Run(t, logs, layers...)
+	address := rolestacktest.ListeningAddress(t, logs.Records(t), profiling.Component)
+	otlptest.DialRaw(t, address)
+	difftest.Assert(t, "status after the silent connection was accepted", http.StatusOK, statusOf(t, address, pprofIndexPath))
+
+	running.Stop()
+
+	forced := logtest.Values(logs.All(t, rolestack.EventForcedStop), "layer")
+	difftest.Assert(t, "forced layers", []any{pprofLayer}, forced)
 }
