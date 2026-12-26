@@ -2,10 +2,9 @@ package natsjs
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
-
-	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 )
@@ -34,9 +33,10 @@ type CutError struct {
 }
 
 func (e *CutError) Error() string {
-	named := lo.Map(e.Links, func(link CutLink, _ int) string {
-		return link.Role + ": " + link.Cause()
-	})
+	named := make([]string, 0, len(e.Links))
+	for _, link := range e.Links {
+		named = append(named, link.Role+": "+link.Cause())
+	}
 	return "nats links closed by force: " + strings.Join(named, ", ")
 }
 
@@ -50,9 +50,10 @@ func (c *Conn) Close(ctx context.Context) error {
 	if len(open) == 0 {
 		return nil
 	}
-	cut := lo.Map(open, func(link *Link, _ int) CutLink {
-		return link.cut()
-	})
+	cut := make([]CutLink, 0, len(open))
+	for _, link := range open {
+		cut = append(cut, link.cut())
+	}
 	unclosed(bounded, open)
 	return &CutError{
 		Links: cut,
@@ -83,7 +84,7 @@ func unclosedAtTheCut(ctx context.Context, links []*Link) []*Link {
 }
 
 func unclosed(ctx context.Context, links []*Link) []*Link {
-	return lo.Filter(links, func(link *Link, _ int) bool {
-		return awaitClosed(ctx, link) != nil
+	return slices.DeleteFunc(slices.Clone(links), func(link *Link) bool {
+		return awaitClosed(ctx, link) == nil
 	})
 }

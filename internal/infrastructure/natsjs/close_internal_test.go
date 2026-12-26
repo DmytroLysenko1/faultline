@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
-	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
@@ -92,6 +91,10 @@ func TestCloseGivesUpAtItsBudgetOnLinksThatNeverReportClosed(t *testing.T) {
 		difftest.Assert(t, "links closed by force", want, cutLinks(t, err))
 		difftest.Assert(t, "time Close waits for its links", 500*time.Millisecond, took)
 	})
+}
+
+func isOpen(link *Link) bool {
+	return !isClosed(link)
 }
 
 func cutLinks(t *testing.T, closing error) []CutLink {
@@ -293,12 +296,12 @@ func TestCloseCutsALinkThatHoldsTheLibraryLock(t *testing.T) {
 			closing := conn.Close(t.Context())
 
 			waittest.Eventually(t, "every link closes", func() bool {
-				return lo.EveryBy(conn.Links(), isClosed)
+				return !slices.ContainsFunc(conn.Links(), isOpen)
 			})
-			reasons := lo.SliceToMap(cutLinks(t, closing), func(link CutLink) (string, CutReason) {
-				return link.Role, link.Reason
-			})
-			difftest.Assert(t, "reason of the publish link", tt.want, reasons[rolePublish])
+			difftest.Assert(t, "first link closed by force", CutLink{
+				Role:   rolePublish,
+				Reason: tt.want,
+			}, cutLinks(t, closing)[0])
 		})
 	}
 }

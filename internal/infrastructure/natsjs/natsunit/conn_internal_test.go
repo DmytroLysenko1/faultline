@@ -270,6 +270,34 @@ func TestAGoodbyeOutOfTimeIsAWarningNotAFailure(t *testing.T) {
 	}
 }
 
+func TestAProbeThatEndsOnlyWithTheLinksDoesNotFailTheStop(t *testing.T) {
+	logs := &logtest.Buffer{}
+	conns := unansweredConns(t, logs)
+	var budgets []time.Duration
+	conns.sup = &rolestacktest.Supervised{
+		Waits: func(ctx context.Context, _ string) (bool, error) {
+			deadline, _ := ctx.Deadline()
+			budgets = append(budgets, time.Until(deadline))
+			select {
+			case <-conns.conn.Publish.Closed:
+				return true, nil
+			case <-ctx.Done():
+				return false, nil
+			}
+		},
+	}
+
+	err := conns.Stop(t.Context())
+	if err != nil {
+		t.Errorf("Stop = %v, want nil", err)
+	}
+
+	assertPublishCut(t, logs)
+	if len(budgets) != 2 || budgets[0] > natsjs.CloseBudget/2 {
+		t.Errorf("waits for the probe = %v, want a short one before the close and one after it", budgets)
+	}
+}
+
 func TestAFailedSaveWithAnUnclosedLinkStaysAFailure(t *testing.T) {
 	logs, notify := &logtest.Buffer{}, signaltest.NewNotify()
 	proxy := natsjstest.StartProxy(t, rightstest.StartNATS(t, singleNode).URLs()[0])

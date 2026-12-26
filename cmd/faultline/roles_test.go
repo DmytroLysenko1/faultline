@@ -29,7 +29,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
@@ -747,10 +746,14 @@ func (a *exportAnswers) assertAcceptedAreStored(t *testing.T, world *killWorld) 
 	if a.failed == 0 {
 		t.Error("no export was answered as failed, want the ones in flight at the stop")
 	}
-	stored := lo.Map(streamSpans(t, world.cluster.URLs()[0], world.topology(t)), func(stored span.Span, _ int) string {
-		return stored.Service.Name
+	stored := map[string]bool{}
+	for _, found := range streamSpans(t, world.cluster.URLs()[0], world.topology(t)) {
+		stored[found.Service.Name] = true
+	}
+	lost := slices.DeleteFunc(slices.Clone(a.acked), func(mark string) bool {
+		return stored[mark]
 	})
-	if lost := lo.Without(a.acked, stored...); len(lost) > 0 {
+	if len(lost) > 0 {
 		t.Errorf("%d of %d accepted exports are not in the stream: %v", len(lost), len(a.acked), lost)
 	}
 }

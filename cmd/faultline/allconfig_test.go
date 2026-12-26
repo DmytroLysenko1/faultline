@@ -264,9 +264,10 @@ func TestAllNamesOperationsWithItsRouteRules(t *testing.T) {
 	}
 
 	difftest.Assert(t, "rejected spans", int64(0), response.PartialSuccess().RejectedSpans())
-	got := lo.Map(streamSpans(t, cluster.URLs()[0], run.setup.Journal.Topology), func(stored span.Span, _ int) string {
-		return stored.Operation.Name
-	})
+	var got []string
+	for _, stored := range streamSpans(t, cluster.URLs()[0], run.setup.Journal.Topology) {
+		got = append(got, stored.Operation.Name)
+	}
 	difftest.Assert(t, "operations in the stream the graph reads", []string{routedTemplate}, got)
 	run.sig.Send()
 	rolestacktest.AssertCode(t, <-run.done, rolestack.ExitOK, run.logs)
