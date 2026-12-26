@@ -127,7 +127,7 @@ The skeleton runs one `faultline all` pod (the image entrypoint) and one NATS po
 | a variable is wrong or missing (`NATS_URL`, `CHECKPOINT_DIR`, sizes, durations) | one line on stderr naming the variable, the pod restarts | code 2 |
 | `OTLP_GRPC_ADDR` or `OTLP_HTTP_ADDR` is not an IP literal of loopback (`127.0.0.1`, `[::1]`; `localhost`, `:4317`, `0.0.0.0` and `[::]` are not) and `OTLP_TLS_CERT_FILE`/`OTLP_TLS_KEY_FILE` are not set | one line on stderr naming the variable, no socket is opened | code 2 |
 | `PPROF_ADDR` is set and is not an IP literal of loopback | one line on stderr: `PPROF_ADDR: "0.0.0.0:6060" is not a loopback IP literal, profiles are served inside the pod only` | code 2 |
-| two of `OTLP_GRPC_ADDR`, `OTLP_HTTP_ADDR`, `API_ADDR` and `PPROF_ADDR` name one port (port 0 is never shared) | one line on stderr naming both variables: `OTLP_HTTP_ADDR: "127.0.0.1:4317" shares port 4317 and must differ from OTLP_GRPC_ADDR ("127.0.0.1:4317")` | code 2 |
+| two of `OTLP_GRPC_ADDR`, `OTLP_HTTP_ADDR`, `API_ADDR` and `PPROF_ADDR` name one port (port 0 is never shared; `processor` opens no OTLP port and compares only `API_ADDR` and `PPROF_ADDR`) | one line on stderr naming both variables: `OTLP_HTTP_ADDR: "127.0.0.1:4317" shares port 4317 and must differ from OTLP_GRPC_ADDR ("127.0.0.1:4317")` | code 2 |
 | only one of `OTLP_TLS_CERT_FILE`/`OTLP_TLS_KEY_FILE`, or only one of `NATS_TLS_CERT_FILE`/`NATS_TLS_KEY_FILE` | one line on stderr naming the missing variable | code 2 |
 | `OTLP_TLS_CERT_FILE`/`OTLP_TLS_KEY_FILE` do not hold a certificate and a matching key in PEM | one line on stderr naming the variable, before the socket is opened | code 2 |
 | with `NATS_CREDS_FILE`: `TOKENS_API_PREFIX` or `NATS_INBOX_PREFIX` is not set (a role or the provision Job; `faultline tokens` needs neither) | one line on stderr naming the variable: `NATS_INBOX_PREFIX: required` | code 2 |
@@ -144,6 +144,7 @@ The skeleton runs one `faultline all` pod (the image entrypoint) and one NATS po
 | a link of the role may write the token bucket: a stream or account JetStream API call on `KV_ingest_tokens` (in a cluster also `ACCOUNT.STREAM.MOVE` / `CANCEL_MOVE`) or a token key is not denied | Error `nats.write_not_denied{stage=conn/write_probe, link, open, hint}`: `link` names the first such link, `open` the subjects its permissions let through | code 2 |
 | the write probe got no answer within 2 s for some subject of a link, or could not read the user's account in a cluster | Error `nats.write_probe_unresolved{stage=conn/write_probe, link, unresolved, hint}`: `link` names the link, `unresolved` the subjects without an answer; the start is held up to 2 s per link | code 1 |
 | the checkpoint cannot be restored | Error `checkpoint.restore_failed{hint="CHECKPOINT_RECOVERY=discard:p0:…"}` | code 1 |
+| another program holds the port of `PPROF_ADDR` | Error `lifecycle.start_failed{stage=pprof/listen}`, `error` names the address; the role does not start without this port, set `PPROF_ADDR` to a free one or leave it empty | code 1 |
 | a port is open | Info `lifecycle.listening{layer, component, address}`, one line per listener at every `LOG_LEVEL`: `component` is `pprof`, `api`, `otlp` or `otlp-http`, `address` is the address the socket holds, also when the variable names port 0 | — |
 | everything is up | Info `lifecycle.state{state=serving}`, `/readyz` 200 | — |
 
@@ -250,18 +251,27 @@ Raising `SKETCH_MAX_ENTRIES` or `PAIRING_MAX_PENDING` needs a larger `GOMEMLIMIT
 `PPROF_ADDR` opens a port for the Go profiler in `all`, `ingester` and `processor`. It is empty by default and the port is then closed. The skeleton sets it to `127.0.0.1:6060`: only programs inside the pod and `kubectl port-forward` reach it, and the Service does not publish it.
 
 ```sh
-kubectl --context kind-faultline-demo -n faultline port-forward deployment/faultline 6060:6060 &
+kubectl --context kind-faultline-demo -n faultline port-forward deployment/faultline 6060:6060
+```
+
+It holds the terminal. When it prints `Forwarding from 127.0.0.1:6060`, run one of these in another terminal:
+
+```sh
 go tool pprof -http=: 'http://127.0.0.1:6060/debug/pprof/profile?seconds=30'   # what uses the CPU
 go tool pprof -http=: 'http://127.0.0.1:6060/debug/pprof/heap'                 # what holds the memory
 curl -s 'http://127.0.0.1:6060/debug/pprof/goroutine?debug=2'                  # what every goroutine does
-curl -so trace.out 'http://127.0.0.1:6060/debug/pprof/trace?seconds=5' && go tool trace trace.out
+curl -sSD - -o trace.out 'http://127.0.0.1:6060/debug/pprof/trace?seconds=5'     # what ran when
+go tool trace trace.out
 ```
 
 - The port opens first and closes last, so a start that waits for NATS or the lease can be looked at too.
 - One request runs at a time. Any other gets `503` with `another profile is running`, and the first goes on.
-- A profile runs for the `seconds` you ask for, until the client leaves or the program stops. A stop ends it at once: the client gets the CPU profile or the trace recorded so far, and `500` for any other profile asked for with `seconds`.
+- A profile runs for the `seconds` you ask for, 300 at most, until the client leaves or the program stops. A larger number, zero, a negative one, text or a request with a body gets `400` with the reason.
+- A stop ends it at once: the client gets the CPU profile or the trace recorded so far, and `500` for any other profile asked for with `seconds`. The stop waits 0.2 s for that. On a busy node a CPU profile may not be ready in time, and a client that is behind in reading does not get the rest: its download breaks off and the log has Warn `lifecycle.forced_stop{layer=pprof}`.
+- A trace is recorded in memory first and sent when it ended. It ends at 32 MiB even if its time is not over; the answer then has the header `X-Trace-Cut` (`curl -D -` prints it), and the file opens as usual. If events come so fast that even the 16 MiB kept for the last of them are not enough, the answer is `500` and asks for fewer seconds.
+- The client has 10 s to take a finished trace. A slower one gets a file that breaks off (`curl` reports it), and the next request is served.
 - The command line and the symbol table are not served, and the block and mutex profiles are empty: the program does not record them.
-- A profile is not part of the memory budget: it lives in the 15 % of `GOMEMLIMIT` that the budget leaves free.
+- Profiles are not part of the memory budget, they use the 15 % of `GOMEMLIMIT` that the budget leaves free (about 245 MiB in the skeleton). A trace holds about 50 MiB, whatever the load and the client do. `goroutine?debug=2` may take a buffer of up to 64 MiB and, while it grows, the smaller ones before it. The others grow with the number of different stacks, not with time or with the client.
 
 ### Settings that depend on each other
 
