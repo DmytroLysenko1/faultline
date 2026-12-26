@@ -91,6 +91,21 @@ func TestCloseGivesUpAtItsBudgetOnLinksThatNeverReportClosed(t *testing.T) {
 	})
 }
 
+func TestAStartThatFailedPastItsBudgetEndsItsLinksWithoutForce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conn := silentLinks(t)
+		ctx, cancel := context.WithDeadline(t.Context(), time.Now())
+		defer cancel()
+
+		err := discard(ctx, conn.Links())
+
+		difftest.Assert(t, "links closed by force", "", difftest.ErrText(err))
+		if slices.ContainsFunc(conn.Links(), isOpen) {
+			t.Error("a link of the failed start is still open")
+		}
+	})
+}
+
 func isOpen(link *Link) bool {
 	return !link.reportedClosed()
 }
