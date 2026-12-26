@@ -2003,7 +2003,7 @@ stateDiagram-v2
 
 #### Демо `make demo-3`
 
-1. Как `make demo-2`, на манифесте шага 3. Он в репозиторий не внесён; его преемник — `deploy/dev/skeleton/`: NATS R1 как Deployment (`nats:2.15.3`, `max_payload: 8MB`, PVC 6Gi), один Deployment `faultline` в роли `all` (`replicas: 1`, `strategy: Recreate`), один Service с портами 4317 и 8080.
+1. Как `make demo-2`, на манифесте шага 3. Он в репозиторий не внесён; его преемник — `deploy/dev/skeleton/`: NATS R1 как Deployment (`nats:2.15.4`, `max_payload: 8MB`, PVC 6Gi), один Deployment `faultline` в роли `all` (`replicas: 1`, `strategy: Recreate`), один Service с портами 4317 и 8080.
 2. `faultline tokens init`, затем `kubectl exec … -- /faultline tokens issue --stdout` без `-t` → Secret `otel-demo/ingest-token` (ключ `token`; 3b-1 делает это в `make demo-1`); overlay Collector: `headers: {authorization: "Bearer ${env:INGEST_TOKEN}"}`, `extraEnvs` из Secret, `send_batch_max_size: 2048`.
 3. `hack/democheck -red -journal`: проверки шага 2 + I17 и I18 по `pipeline.stats` обеих ролей; `journal.published > 0`; `auth.rejected_* = 0`; `feed.dead_lettered = 0`; `feed.sequence_gap_records = 0`; `feed.lag_seconds < 30`.
 4. Отрицательные проверки: `telemetrygen` без токена → `UNAUTHENTICATED`; отозванный токен через 20 s → `UNAUTHENTICATED`.
