@@ -175,13 +175,6 @@ func (s *Store) afterPublish(ctx context.Context, grant *credential.Grant, attem
 	return registerSettled(state, attempt.step.ifAbsent)
 }
 
-func freshSettled(state keyState) next {
-	if state == keyForeign {
-		return fail(tokenadmin.ErrIDTaken)
-	}
-	return done()
-}
-
 func (s *Store) refuse(ctx context.Context, id credential.ID, inFlight bool) error {
 	withdrawn := s.withdraw(ctx, id)
 	if inFlight {
