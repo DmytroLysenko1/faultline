@@ -8,6 +8,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/ids"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/kind"
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/response"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
@@ -225,6 +226,39 @@ func TestNewSpanAccepts(t *testing.T) {
 				},
 				SpanID: ids.SpanID{
 					2,
+				},
+				Kind:   kind.Client,
+				Failed: true,
+			},
+		},
+		{
+			Name: "a number of another RPC system is no gRPC code",
+			Args: spanArgs{
+				Resource: telemetrytest.ValidResource(),
+				Fields: telemetrytest.FieldsWith(func(f *span.Fields) {
+					f.Operation = operation.Operation{
+						Protocol: operation.ProtocolRPC,
+						Name:     "add",
+					}
+					f.Attributes = response.Attributes{
+						RPCResponseStatusCode: "5",
+					}
+				}),
+			},
+			Want: span.Span{
+				Service: resource.ServiceRef{
+					Namespace: "otel-demo",
+					Name:      "checkout",
+				},
+				TraceID: ids.TraceID{
+					1,
+				},
+				SpanID: ids.SpanID{
+					2,
+				},
+				Operation: operation.Operation{
+					Protocol: operation.ProtocolRPC,
+					Name:     "add",
 				},
 				Kind:   kind.Client,
 				Failed: true,

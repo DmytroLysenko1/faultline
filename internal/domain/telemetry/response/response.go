@@ -1,6 +1,10 @@
 package response
 
-import "strconv"
+import (
+	"strconv"
+
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
+)
 
 const (
 	attrRPCResponseStatusCode  = "rpc.response.status_code"
@@ -15,22 +19,33 @@ const (
 	minHTTPServerErrorCode = 500
 )
 
-type grpcCodeName string
+type grpcCode string
 
 const (
-	grpcCodeNameOK            grpcCodeName = "OK"
-	grpcCodeNameCancelled     grpcCodeName = "CANCELLED"
-	grpcCodeNameNotFound      grpcCodeName = "NOT_FOUND"
-	grpcCodeNameAlreadyExists grpcCodeName = "ALREADY_EXISTS"
+	grpcOK                 grpcCode = "OK"
+	grpcCancelled          grpcCode = "CANCELLED"
+	grpcNotFound           grpcCode = "NOT_FOUND"
+	grpcAlreadyExists      grpcCode = "ALREADY_EXISTS"
+	grpcUnknown            grpcCode = "UNKNOWN"
+	grpcInvalidArgument    grpcCode = "INVALID_ARGUMENT"
+	grpcDeadlineExceeded   grpcCode = "DEADLINE_EXCEEDED"
+	grpcPermissionDenied   grpcCode = "PERMISSION_DENIED"
+	grpcResourceExhausted  grpcCode = "RESOURCE_EXHAUSTED"
+	grpcFailedPrecondition grpcCode = "FAILED_PRECONDITION"
+	grpcAborted            grpcCode = "ABORTED"
+	grpcOutOfRange         grpcCode = "OUT_OF_RANGE"
+	grpcUnimplemented      grpcCode = "UNIMPLEMENTED"
+	grpcInternal           grpcCode = "INTERNAL"
+	grpcUnavailable        grpcCode = "UNAVAILABLE"
+	grpcDataLoss           grpcCode = "DATA_LOSS"
+	grpcUnauthenticated    grpcCode = "UNAUTHENTICATED"
 )
 
-type grpcCode int
-
 const (
-	grpcCodeOK            grpcCode = 0
-	grpcCodeCancelled     grpcCode = 1
-	grpcCodeNotFound      grpcCode = 5
-	grpcCodeAlreadyExists grpcCode = 6
+	grpcNumberOK            = "0"
+	grpcNumberCancelled     = "1"
+	grpcNumberNotFound      = "5"
+	grpcNumberAlreadyExists = "6"
 )
 
 type Attributes struct {
@@ -81,8 +96,8 @@ func (a *Attributes) contextField(key string) *string {
 	return nil
 }
 
-func (a *Attributes) Failed(statusError bool) bool {
-	if failed, found := a.rpcFailed(); found {
+func (a *Attributes) Failed(protocol operation.Protocol, statusError bool) bool {
+	if failed, found := a.rpcFailed(protocol); found {
 		return failed
 	}
 	if failed, found := a.httpFailed(); found {
@@ -94,19 +109,27 @@ func (a *Attributes) Failed(statusError bool) bool {
 	return statusError
 }
 
-func (a *Attributes) rpcFailed() (failed, found bool) {
-	if a.RPCResponseStatusCode != "" {
-		return !isBenignGRPCCodeName(grpcCodeName(a.RPCResponseStatusCode)), true
+func (a *Attributes) rpcFailed(protocol operation.Protocol) (failed, found bool) {
+	switch {
+	case a.RPCResponseStatusCode != "" && protocol == operation.ProtocolRPC:
+		return grpcCode(a.RPCResponseStatusCode).failed(), true
+	case a.RPCResponseStatusCode != "":
+		return grpcCodeOf(a.RPCResponseStatusCode).failed(), true
+	case a.RPCGRPCStatusCode != "":
+		return deprecatedGRPCFailed(a.RPCGRPCStatusCode)
 	}
-	raw := a.RPCGRPCStatusCode
-	if raw == "" {
-		return false, false
+	return false, false
+}
+
+func deprecatedGRPCFailed(raw string) (failed, found bool) {
+	if failed, known := grpcCodeOf(raw).verdict(); known {
+		return failed, true
 	}
-	code, err := strconv.Atoi(raw)
+	number, err := strconv.Atoi(raw)
 	if err != nil {
 		return false, false
 	}
-	return !isBenignGRPCCode(grpcCode(code)), true
+	return grpcCodeOf(strconv.Itoa(number)).failed(), true
 }
 
 func (a *Attributes) httpFailed() (failed, found bool) {
@@ -125,20 +148,36 @@ func (a *Attributes) httpFailed() (failed, found bool) {
 	return false, false
 }
 
-func isBenignGRPCCodeName(name grpcCodeName) bool {
-	switch name {
-	case grpcCodeNameOK, grpcCodeNameCancelled, grpcCodeNameNotFound, grpcCodeNameAlreadyExists:
-		return true
+func grpcCodeOf(raw string) grpcCode {
+	switch raw {
+	case grpcNumberOK:
+		return grpcOK
+	case grpcNumberCancelled:
+		return grpcCancelled
+	case grpcNumberNotFound:
+		return grpcNotFound
+	case grpcNumberAlreadyExists:
+		return grpcAlreadyExists
 	}
-	return false
+	return grpcCode(raw)
 }
 
-func isBenignGRPCCode(code grpcCode) bool {
-	switch code {
-	case grpcCodeOK, grpcCodeCancelled, grpcCodeNotFound, grpcCodeAlreadyExists:
-		return true
+func (c grpcCode) failed() bool {
+	failed, _ := c.verdict()
+	return failed
+}
+
+func (c grpcCode) verdict() (failed, known bool) {
+	switch c {
+	case grpcOK, grpcCancelled, grpcNotFound, grpcAlreadyExists:
+		return false, true
+	case grpcUnknown, grpcInvalidArgument, grpcDeadlineExceeded, grpcPermissionDenied,
+		grpcResourceExhausted, grpcFailedPrecondition, grpcAborted, grpcOutOfRange,
+		grpcUnimplemented, grpcInternal, grpcUnavailable, grpcDataLoss,
+		grpcUnauthenticated:
+		return true, true
 	}
-	return false
+	return true, false
 }
 
 func (a *Attributes) CallsExternalSystem() bool {

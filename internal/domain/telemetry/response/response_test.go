@@ -5,6 +5,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/response"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 )
@@ -256,6 +257,326 @@ func TestFailed(t *testing.T) {
 	}
 }
 
+func TestAGRPCCodeMeansTheSameAsANumberAndAsAWord(t *testing.T) {
+	type want struct {
+		Response bool
+		Legacy   bool
+	}
+	tests := []struct {
+		Name string
+		Args []string
+		Want want
+	}{
+		{
+			Name: "OK",
+			Args: []string{"OK", "0"},
+		},
+		{
+			Name: "CANCELLED",
+			Args: []string{"CANCELLED", "1"},
+		},
+		{
+			Name: "NOT_FOUND",
+			Args: []string{"NOT_FOUND", "5"},
+		},
+		{
+			Name: "ALREADY_EXISTS",
+			Args: []string{"ALREADY_EXISTS", "6"},
+		},
+		{
+			Name: "UNKNOWN",
+			Args: []string{"UNKNOWN", "2"},
+			Want: want{
+				Response: true,
+				Legacy:   true,
+			},
+		},
+		{
+			Name: "INVALID_ARGUMENT",
+			Args: []string{"INVALID_ARGUMENT", "3"},
+			Want: want{
+				Response: true,
+				Legacy:   true,
+			},
+		},
+		{
+			Name: "DEADLINE_EXCEEDED",
+			Args: []string{"DEADLINE_EXCEEDED", "4"},
+			Want: want{
+				Response: true,
+				Legacy:   true,
+			},
+		},
+		{
+			Name: "PERMISSION_DENIED",
+			Args: []string{"PERMISSION_DENIED", "7"},
+			Want: want{
+				Response: true,
+				Legacy:   true,
+			},
+		},
+		{
+			Name: "RESOURCE_EXHAUSTED",
+			Args: []string{"RESOURCE_EXHAUSTED", "8"},
+			Want: want{
+				Response: true,
+				Legacy:   true,
+			},
+		},
+		{
+			Name: "FAILED_PRECONDITION",
+			Args: []string{"FAILED_PRECONDITION", "9"},
+			Want: want{
+				Response: true,
+				Legacy:   true,
+			},
+		},
+		{
+			Name: "ABORTED",
+			Args: []string{"ABORTED", "10"},
+			Want: want{
+				Response: true,
+				Legacy:   true,
+			},
+		},
+		{
+			Name: "OUT_OF_RANGE",
+			Args: []string{"OUT_OF_RANGE", "11"},
+			Want: want{
+				Response: true,
+				Legacy:   true,
+			},
+		},
+		{
+			Name: "UNIMPLEMENTED",
+			Args: []string{"UNIMPLEMENTED", "12"},
+			Want: want{
+				Response: true,
+				Legacy:   true,
+			},
+		},
+		{
+			Name: "INTERNAL",
+			Args: []string{"INTERNAL", "13"},
+			Want: want{
+				Response: true,
+				Legacy:   true,
+			},
+		},
+		{
+			Name: "UNAVAILABLE",
+			Args: []string{"UNAVAILABLE", "14"},
+			Want: want{
+				Response: true,
+				Legacy:   true,
+			},
+		},
+		{
+			Name: "DATA_LOSS",
+			Args: []string{"DATA_LOSS", "15"},
+			Want: want{
+				Response: true,
+				Legacy:   true,
+			},
+		},
+		{
+			Name: "UNAUTHENTICATED",
+			Args: []string{"UNAUTHENTICATED", "16"},
+			Want: want{
+				Response: true,
+				Legacy:   true,
+			},
+		},
+		{
+			Name: "a number gRPC does not have",
+			Args: []string{"17", "-1", "-32602"},
+			Want: want{
+				Response: true,
+				Legacy:   true,
+			},
+		},
+		{
+			Name: "text that is no code",
+			Args: []string{"BANANA", "not_found", "5.5", "99999999999999999999", "true"},
+			Want: want{
+				Response: true,
+			},
+		},
+		{
+			Name: "a number with a sign or a leading zero",
+			Args: []string{"00", "+5", "05", "-0"},
+			Want: want{
+				Response: true,
+			},
+		},
+		{
+			Name: "an error number with a sign or a leading zero",
+			Args: []string{"+14", "014"},
+			Want: want{
+				Response: true,
+				Legacy:   true,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.Name, func(t *testing.T) {
+			for _, code := range tt.Args {
+				got := want{
+					Response: failedWith("rpc.response.status_code", code, operation.ProtocolUnspecified),
+					Legacy:   failedWith("rpc.grpc.status_code", code, operation.ProtocolUnspecified),
+				}
+				if diff := cmp.Diff(tt.Want, got); diff != "" {
+					t.Errorf("code %q failed (-want +got):\n%s", code, diff)
+				}
+			}
+		})
+	}
+}
+
+func TestTextThatIsNoCodeInTheDeprecatedAttributeLeavesTheDecisionToTheRest(t *testing.T) {
+	type args struct {
+		Code        string
+		HTTP        string
+		ErrorType   string
+		StatusError bool
+	}
+	tests := []struct {
+		Name string
+		Args args
+		Want bool
+	}{
+		{
+			Name: "a good HTTP code",
+			Args: args{
+				Code:        "n/a",
+				HTTP:        "200",
+				StatusError: true,
+			},
+		},
+		{
+			Name: "a bad HTTP code",
+			Args: args{
+				Code: "n/a",
+				HTTP: "503",
+			},
+			Want: true,
+		},
+		{
+			Name: "an error type",
+			Args: args{
+				Code:      "n/a",
+				ErrorType: "timeout",
+			},
+			Want: true,
+		},
+		{
+			Name: "a span status of error",
+			Args: args{
+				Code:        "n/a",
+				StatusError: true,
+			},
+			Want: true,
+		},
+		{
+			Name: "nothing else",
+			Args: args{
+				Code: "n/a",
+			},
+		},
+		{
+			Name: "a known word decides before the rest",
+			Args: args{
+				Code:        "NOT_FOUND",
+				HTTP:        "503",
+				ErrorType:   "timeout",
+				StatusError: true,
+			},
+		},
+		{
+			Name: "a known error word decides before the rest",
+			Args: args{
+				Code: "UNAVAILABLE",
+				HTTP: "200",
+			},
+			Want: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.Name, func(t *testing.T) {
+			attributes := response.Attributes{
+				RPCGRPCStatusCode:      tt.Args.Code,
+				HTTPResponseStatusCode: tt.Args.HTTP,
+				ErrorType:              tt.Args.ErrorType,
+			}
+			if diff := cmp.Diff(tt.Want, attributes.Failed(operation.ProtocolGRPC, tt.Args.StatusError)); diff != "" {
+				t.Errorf("Failed mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestANumberIsAGRPCCodeOnlyWhereTheCallCanBeGRPC(t *testing.T) {
+	type args struct {
+		Protocol operation.Protocol
+		Key      string
+		Code     string
+	}
+	tests := []struct {
+		Name string
+		Args args
+		Want bool
+	}{
+		{
+			Name: "a gRPC call",
+			Args: args{
+				Protocol: operation.ProtocolGRPC,
+				Key:      "rpc.response.status_code",
+				Code:     "5",
+			},
+		},
+		{
+			Name: "a call of an unnamed protocol",
+			Args: args{
+				Protocol: operation.ProtocolUnspecified,
+				Key:      "rpc.response.status_code",
+				Code:     "5",
+			},
+		},
+		{
+			Name: "a JSON-RPC error code",
+			Args: args{
+				Protocol: operation.ProtocolRPC,
+				Key:      "rpc.response.status_code",
+				Code:     "5",
+			},
+			Want: true,
+		},
+		{
+			Name: "a word of another RPC system",
+			Args: args{
+				Protocol: operation.ProtocolRPC,
+				Key:      "rpc.response.status_code",
+				Code:     "OK",
+			},
+		},
+		{
+			Name: "the deprecated attribute is always gRPC",
+			Args: args{
+				Protocol: operation.ProtocolRPC,
+				Key:      "rpc.grpc.status_code",
+				Code:     "5",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.Name, func(t *testing.T) {
+			if diff := cmp.Diff(tt.Want, failedWith(tt.Args.Key, tt.Args.Code, tt.Args.Protocol)); diff != "" {
+				t.Errorf("Failed mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 func TestCallsExternalSystem(t *testing.T) {
 	tests := []struct {
 		Name    string
@@ -325,6 +646,18 @@ func TestFailedDoesNotAllocate(t *testing.T) {
 			},
 		},
 		{
+			Name: "numeric gRPC code in the current attribute",
+			Args: map[string]string{
+				"rpc.response.status_code": "14",
+			},
+		},
+		{
+			Name: "gRPC code word",
+			Args: map[string]string{
+				"rpc.response.status_code": "UNAVAILABLE",
+			},
+		},
+		{
 			Name: "numeric HTTP code",
 			Args: map[string]string{
 				"http.response.status_code": "503",
@@ -335,7 +668,7 @@ func TestFailedDoesNotAllocate(t *testing.T) {
 		t.Run(tt.Name, func(t *testing.T) {
 			attributes := telemetrytest.Attributes(tt.Args)
 			allocations := testing.AllocsPerRun(runs, func() {
-				attributes.Failed(false)
+				attributes.Failed(operation.ProtocolUnspecified, false)
 			})
 			if allocations != 0 {
 				t.Errorf("Failed allocates %.0f times per span, want 0 on the ingest hot path", allocations)
@@ -427,7 +760,13 @@ func TestEveryRelevantAttributeChangesTheDecision(t *testing.T) {
 
 func failed(values map[string]string, statusError bool) bool {
 	attributes := telemetrytest.Attributes(values)
-	return attributes.Failed(statusError)
+	return attributes.Failed(operation.ProtocolUnspecified, statusError)
+}
+
+func failedWith(key, code string, protocol operation.Protocol) bool {
+	var attributes response.Attributes
+	attributes.Set(key, code)
+	return attributes.Failed(protocol, false)
 }
 
 func callsExternalSystem(values map[string]string) bool {
