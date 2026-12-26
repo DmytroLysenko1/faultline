@@ -65,12 +65,21 @@ func TestAPartitionServesAndReleasesItsLeaseOnSigterm(t *testing.T) {
 	difftest.Assert(t, "feed_resumed", map[string]any{
 		"partition": "p0",
 		"found":     false,
-	}, lo.PickByKeys(run.Logs.Event(t, eventFeedResumed), []string{"partition", "found"}))
+		"after":     float64(0),
+		"epoch":     float64(1),
+		"attempts":  float64(1),
+	}, lo.PickByKeys(run.Logs.Event(t, eventFeedResumed), []string{"partition", "found", "after", "epoch", "attempts"}))
 	difftest.Assert(t, "feed_unprocessed", map[string]any{
 		"partition": "p0",
 		"batches":   float64(0),
 	}, lo.PickByKeys(run.Logs.Event(t, eventFeedUnprocessed), []string{"partition", "batches"}))
-	difftest.Assert(t, "checkpoint.stopped", "p0", run.Logs.Event(t, eventCheckpointStopped)["partition"])
+	difftest.Assert(t, "checkpoint.stopped", map[string]any{
+		"partition":         "p0",
+		"committed_through": float64(0),
+		"finals":            float64(0),
+		"left_at_stop":      float64(0),
+	}, lo.PickByKeys(run.Logs.Event(t, eventCheckpointStopped),
+		[]string{"partition", "committed_through", "finals", "left_at_stop"}))
 	logtest.AssertErrors(t, run.Logs)
 	if leasetest.FirstKeyExists(t, natsjstest.JetStream(t, cluster.URLs()[0])) {
 		t.Errorf("lease key %s still held after a clean stop", leasetest.FirstPartitionKey)

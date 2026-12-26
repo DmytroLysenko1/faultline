@@ -65,7 +65,7 @@ func (w *catchUpWatch) awaitCatchUp(ctx context.Context, ticker *time.Ticker, be
 	ticker.Stop()
 	w.Logger.InfoContext(ctx, eventFeedCaughtUp,
 		"partition", w.Label,
-		slog.Float64("elapsed_seconds", w.Clock.Now().Sub(began).Seconds()),
+		"elapsed_seconds", w.Clock.Now().Sub(began).Seconds(),
 	)
 	return nil
 }

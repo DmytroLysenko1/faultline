@@ -365,8 +365,8 @@ func (u *unit) logResumed(ctx context.Context) {
 	resumed := &u.resumed
 	u.logger.InfoContext(ctx, eventFeedResumed,
 		"partition", u.label,
-		slog.Uint64("after", resumed.Staked.After.Sequence),
-		slog.Uint64("epoch", u.lease.Epoch),
+		"after", resumed.Staked.After.Sequence,
+		"epoch", u.lease.Epoch,
 		"found", resumed.Found,
 		"attempts", resumed.Attempts,
 	)
@@ -403,15 +403,15 @@ func (u *unit) ready() bool {
 func (u *unit) logRemainder(ctx context.Context) {
 	if u.feed != nil {
 		stats := u.feed.Stats()
-		u.logger.InfoContext(ctx, eventFeedUnprocessed, "partition", u.label, slog.Uint64("batches", stats.Unreleased()))
+		u.logger.InfoContext(ctx, eventFeedUnprocessed, "partition", u.label, "batches", stats.Unreleased())
 	}
 	if u.store != nil {
 		stats := u.store.Stats()
 		u.logger.InfoContext(ctx, eventCheckpointStopped,
 			"partition", u.label,
-			slog.Uint64("committed_through", stats.CommittedThrough),
-			slog.Uint64("finals", stats.Finals),
-			slog.Uint64("left_at_stop", stats.LeftAtStop),
+			"committed_through", stats.CommittedThrough,
+			"finals", stats.Finals,
+			"left_at_stop", stats.LeftAtStop,
 		)
 	}
 }

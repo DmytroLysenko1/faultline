@@ -79,12 +79,12 @@ func (l *Layer) stopLogged(base context.Context, sup *supervisor, logger *slog.L
 	if err != nil {
 		logger.WarnContext(base, EventLayerStopFailed,
 			"layer", l.Name,
-			slog.Float64("elapsed_seconds", elapsed.Seconds()),
+			"elapsed_seconds", elapsed.Seconds(),
 			"error", err,
 		)
 		return err
 	}
-	logger.InfoContext(base, EventLayerStopped, "layer", l.Name, slog.Float64("elapsed_seconds", elapsed.Seconds()))
+	logger.InfoContext(base, EventLayerStopped, "layer", l.Name, "elapsed_seconds", elapsed.Seconds())
 	return nil
 }
 
