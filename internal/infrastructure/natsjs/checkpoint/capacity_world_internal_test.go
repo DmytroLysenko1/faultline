@@ -193,7 +193,13 @@ func TestEachRefusalOfSpaceHasItsClassAndOnlyAFullBucketSweepsTheNextCycleOnce(t
 	}{
 		{name: "maximum bytes exceeded", args: storeFullAnswer, want: sweptClass{Class: "bucket_full", Sweeps: 1}},
 		{name: "account limits", args: accountLimitsAnswer, want: sweptClass{Class: "account_full"}},
-		{name: "insufficient resources", args: natsjstest.NoRoomAnswer, want: sweptClass{Class: "insufficient_resources"}},
+		{
+			name: "insufficient resources",
+			args: natsjstest.NoRoomAnswer,
+			want: sweptClass{
+				Class: "insufficient_resources",
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
