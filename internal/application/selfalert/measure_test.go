@@ -223,6 +223,28 @@ func TestManyPartitionsGiveOneLineThatNamesTheWorst(t *testing.T) {
 	}
 }
 
+func TestAClearedAlertNamesAPartitionAlsoWhenEveryLagIsZero(t *testing.T) {
+	evaluator := selfalert.NewEvaluator(selfalert.FeedRules())
+	evaluator.Evaluate(new(lag(selfalert.Exactly(40).Of("p0"), selfalert.Exactly(0).Of("p1"))))
+	quiet := lag(selfalert.Exactly(0).Of("p0"), selfalert.Exactly(0).Of("p1"))
+	evaluator.Evaluate(&quiet)
+
+	cleared := evaluator.Evaluate(&quiet)
+
+	want := []selfalert.Transition{
+		{
+			Event: selfalert.FeedLagHigh,
+			Reading: selfalert.Reading{
+				Threshold: 30,
+				Partition: "p0",
+			},
+		},
+	}
+	if diff := cmp.Diff(want, cleared); diff != "" {
+		t.Errorf("cleared line (-want +got):\n%s", diff)
+	}
+}
+
 func TestAMeasurePrintsOnlyTheBoundsItKnows(t *testing.T) {
 	tests := []struct {
 		name string

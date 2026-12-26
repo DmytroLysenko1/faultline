@@ -446,3 +446,11 @@ func TestAnUnknownCompressionNamesTheKnownOnes(t *testing.T) {
 		t.Errorf("refusal (-want +got):\n%s", diff)
 	}
 }
+
+func TestAPartitionIsLabelledWithItsDecimalNumber(t *testing.T) {
+	want := []string{"p0", "p10", "p255"}
+	got := []string{natsjs.PartitionLabel(0), natsjs.PartitionLabel(10), natsjs.PartitionLabel(255)}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("labels (-want +got):\n%s", diff)
+	}
+}

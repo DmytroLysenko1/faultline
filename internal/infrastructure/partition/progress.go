@@ -52,9 +52,6 @@ func (u *unit) journalProgress() *journalProgress {
 }
 
 func (p *journalProgress) lag(now time.Time) selfalert.Measure {
-	if p.standing == nil {
-		return selfalert.AtLeast(0)
-	}
 	return p.standing.Lag(now, p.reading, &p.feed)
 }
 

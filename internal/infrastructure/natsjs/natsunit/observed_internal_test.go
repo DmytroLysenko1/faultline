@@ -1,6 +1,7 @@
 package natsunit
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -35,6 +36,7 @@ func TestTheStreamGroupSaysOnlyWhatWasRead(t *testing.T) {
 		name    string
 		reading tail.Reading
 		lost    int
+		unswept time.Duration
 		want    map[string]any
 		state   selfalert.State
 	}{
@@ -81,6 +83,15 @@ func TestTheStreamGroupSaysOnlyWhatWasRead(t *testing.T) {
 			want: map[string]any{
 				"partition":     "p0",
 				"stream_unread": "missing",
+			},
+			state: selfalert.StateRaised,
+		},
+		{
+			name:    "no sweep for over a minute",
+			reading: limited,
+			unswept: time.Minute,
+			want: map[string]any{
+				"partition": "p0",
 			},
 			state: selfalert.StateRaised,
 		},
@@ -137,9 +148,26 @@ func TestTheStreamGroupSaysOnlyWhatWasRead(t *testing.T) {
 				watch.sweep(t.Context())
 				evaluator.Evaluate(sampledBy(t, watch, watchClock.Now()))
 			}
+			watchClock.Advance(tt.unswept)
 
 			difftest.Assert(t, "the stream group", tt.want, groupValues(t, watch.statsGroups(t.Context())))
 			difftest.Assert(t, "the state of "+selfalert.StreamNearFull, tt.state, evaluator.Alerts()[0].State)
 		})
 	}
+}
+
+func TestAStreamNeverReadIsUnreadSinceTheStart(t *testing.T) {
+	watchClock := clocktest.NewManual(time.Unix(1_000_000, 0))
+	watch, _ := tailsOf(rights.IngesterName, 1, watchClock, neverAnswers)
+	watchClock.Advance(10 * time.Second)
+
+	unread := sampledBy(t, watch, watchClock.Now()).Reads.Unread
+
+	difftest.Assert(t, "unread", []selfalert.Measure{
+		{
+			Partition: "p0/stream/not_read_yet",
+			AtLeast:   10,
+			AtMost:    math.Inf(1),
+		},
+	}, unread)
 }

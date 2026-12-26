@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sync/semaphore"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tail"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
 const (
@@ -23,6 +24,7 @@ const (
 	edgeRounds      = 60_000
 	edgeRecords     = 2*marksPerBlock + 2
 	edgeHeld        = marksPerBlock - 5
+	snapshotWithin  = 5 * time.Second
 )
 
 var errBrokenProgress = errors.New("progress broke its promise")
@@ -31,6 +33,88 @@ func stampedAs(sequence uint64) *message {
 	return &message{
 		sequence: sequence,
 		stamped:  time.Unix(int64(sequence), 0),
+	}
+}
+
+func finishBlocks(made *progress, blocks int) {
+	for sequence := range uint64(blocks * marksPerBlock) {
+		made.queued(stampedAs(sequence + 1)).finished.Store(true)
+	}
+}
+
+func heldBlocks(made *progress, atMost int) int {
+	held := 0
+	for block := made.oldest.Load(); block != nil && held <= atMost; block = block.next.Load() {
+		held++
+	}
+	return held
+}
+
+func TestASnapshotEndsWhenNoBlockIsRetired(t *testing.T) {
+	made := progressAfter(1)
+	taken := make(chan tail.Progress, 1)
+	go func() {
+		taken <- made.snapshot()
+	}()
+
+	waittest.EventuallyWithin(t, "the snapshot of a feed at rest", snapshotWithin, func() bool {
+		return len(taken) == 1
+	})
+}
+
+func TestFinishedRecordsGiveTheirBlocksBack(t *testing.T) {
+	const written = 10
+	tests := []struct {
+		name string
+		args func(first *mark)
+		want int
+	}{
+		{
+			name: "every record finished",
+			args: func(first *mark) {
+				first.finished.Store(true)
+			},
+			want: 2,
+		},
+		{
+			name: "the first record is held",
+			args: func(*mark) {},
+			want: written + 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			made := progressAfter(0)
+			tt.args(made.queued(stampedAs(1)))
+
+			finishBlocks(made, written)
+
+			if got := heldBlocks(made, written+1); got != tt.want {
+				t.Errorf("%d blocks are held, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestAReusedBlockSaysNothingOfItsPast(t *testing.T) {
+	made := progressAfter(0)
+	finishBlocks(made, 2)
+	first := made.oldest.Load()
+
+	made.grow()
+
+	if made.newest != first {
+		t.Fatal("the finished block is not used again")
+	}
+	if made.newest.next.Load() != nil {
+		t.Fatal("the newest block has a block behind it, so a reader never ends")
+	}
+	want := tail.Progress{
+		ReadThrough:     2 * marksPerBlock,
+		FinishedThrough: 2 * marksPerBlock,
+	}
+	if diff := cmp.Diff(want, made.snapshot()); diff != "" {
+		t.Errorf("progress before the block has a record (-want +got):\n%s", diff)
 	}
 }
 

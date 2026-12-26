@@ -505,6 +505,29 @@ func TestTailsReadAtStartAndOnEveryAsk(t *testing.T) {
 	}
 }
 
+func TestAsksDuringASweepMakeOneMoreSweep(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		answered := make(chan struct{})
+		watch, reads := tailsOf(rights.IngesterName, 1, clock.System{}, func(context.Context, uint16) (*tail.Reading, error) {
+			<-answered
+			return quietReading(clock.System{}), nil
+		})
+		watch.watch(t.Context(), rolestacktest.Idle(), reads)
+		synctest.Wait()
+
+		for range 3 {
+			watch.refresh()
+		}
+		close(answered)
+		synctest.Wait()
+
+		difftest.Assert(t, "reads", []uint16{0, 0}, reads.asked)
+		if err := watch.Stop(t.Context()); err != nil {
+			t.Errorf("Stop = %v, want nil", err)
+		}
+	})
+}
+
 type doubtSeen struct {
 	Labels []string
 	State  selfalert.State

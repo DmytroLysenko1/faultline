@@ -59,11 +59,11 @@ func TestLeaderWithQuorum(t *testing.T) {
 		},
 		{
 			name: "peers silent past the freshness", replicas: 3, wantErr: natsjs.ErrNoQuorum,
-			cluster: led(peer(natsjs.PeerFreshness+time.Nanosecond, false, false), nil),
+			cluster: led(peer(3*time.Second+time.Nanosecond, false, false), nil),
 		},
 		{
 			name: "a peer exactly at the freshness counts", replicas: 3,
-			cluster: led(peer(natsjs.PeerFreshness, false, false)),
+			cluster: led(peer(3*time.Second, false, false)),
 		},
 		{
 			name: "a peer never heard from", replicas: 3, wantErr: natsjs.ErrNoQuorum,

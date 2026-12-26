@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	PeerFreshness = 3 * time.Second
+	peerFreshness = 3 * time.Second
 	quorumDivisor = 2
 )
 
@@ -57,5 +57,5 @@ func peerCurrent(peer *jetstream.PeerInfo) bool {
 		!peer.Offline &&
 		!peer.Pending &&
 		peer.Active > 0 &&
-		peer.Active <= PeerFreshness
+		peer.Active <= peerFreshness
 }

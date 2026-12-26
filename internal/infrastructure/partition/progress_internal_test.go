@@ -277,6 +277,35 @@ func TestFollowReturnsTheDoubtOfItsPosition(t *testing.T) {
 	}
 }
 
+func TestTheLagIsUnknownBeforeTheFirstReading(t *testing.T) {
+	difftest.Assert(t, "lag", selfalert.Measure{
+		AtMost: math.Inf(1),
+	}, (&journalProgress{}).lag(reportedAt()))
+}
+
+func TestAPositionThatStandsAgesFromTheFirstReading(t *testing.T) {
+	const sweep = 30 * time.Second
+	cluster := rightstest.StartNATS(t, singleNode)
+	run := startPartition(t, integrationConfig(t), cluster.URLs())
+	servedWithRecords(t, run, firstTrace, cluster.URLs()...)
+	run.StopCleanly(t)
+	reading := run.readTail(t, cluster.URLs()[0])
+	reading.Last += 5
+	follower := reporterOf(run.unit, clock.System{})
+	var stood []float64
+	for range 3 {
+		if err := follower.follow(reading); err != nil {
+			t.Fatalf("follow: %v", err)
+		}
+		stood = append(stood, follower.journalProgress().lag(reading.TakenAt).AtLeast)
+		later := *reading
+		later.TakenAt, later.ServerTime = later.TakenAt.Add(sweep), later.ServerTime.Add(sweep)
+		reading = &later
+	}
+
+	difftest.Assert(t, "seconds the lag has at least", []float64{0, 30, 60}, stood)
+}
+
 func judgedBy(t *testing.T, run *partitionRun, now time.Time) map[string]string {
 	t.Helper()
 	evaluator := selfalert.NewEvaluator(run.unit.config.alerts())

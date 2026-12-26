@@ -14,6 +14,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tail"
 )
 
 const (
@@ -93,6 +94,40 @@ func TestStatsKeepEveryReadRecordAccountedFor(t *testing.T) {
 		}
 		if diff := cmp.Diff(want, stats); diff != "" {
 			t.Errorf("stats mismatch (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func TestARecordThatWaitsForTheDLQIsReadAndNotFinished(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := openPlain(t)
+		h.letters.refusals = []error{context.DeadlineExceeded}
+		h.reader.push(step{
+			next: withCorruptBody(batchAt(t, 1, spansOf(t, 0), at(0), at(5*time.Second))),
+		})
+		synctest.Wait()
+
+		waiting := h.feed.Progress()
+		got, err := h.feed.Receive(t.Context(), receiveLimit, 2*deadLetterRetryGap)
+		if err != nil || len(got) != 0 {
+			t.Fatalf("Receive = %d deliveries, %v, want none", len(got), err)
+		}
+		stored := h.feed.Progress()
+
+		want := []tail.Progress{
+			{
+				ReadThrough:  1,
+				ReadStamp:    at(5 * time.Second),
+				WaitingSince: at(5 * time.Second),
+			},
+			{
+				ReadThrough:     1,
+				ReadStamp:       at(5 * time.Second),
+				FinishedThrough: 1,
+			},
+		}
+		if diff := cmp.Diff(want, []tail.Progress{waiting, stored}); diff != "" {
+			t.Errorf("progress before and after the DLQ took the record (-want +got):\n%s", diff)
 		}
 	})
 }
