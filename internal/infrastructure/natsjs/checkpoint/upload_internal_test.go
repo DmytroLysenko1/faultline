@@ -411,7 +411,7 @@ func (w *world) uploadsOver(t *testing.T, name string) *natsjs.Link {
 	w.store.buckets.data = data
 	w.store.buckets.read = read
 	w.store.chunkBytes = overSocketBuffers
-	w.options.VerifyRate = patientReadBack
+	w.store.options.VerifyRate = patientReadBack
 	return link
 }
 
