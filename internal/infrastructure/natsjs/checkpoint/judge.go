@@ -5,7 +5,7 @@ import "time"
 type verdict uint8
 
 const (
-	verdictProceed verdict = iota
+	verdictProceed verdict = iota + 1
 	verdictAccepted
 	verdictLeaseLost
 	verdictForeign
@@ -76,7 +76,7 @@ func judgeEpoch(found *pointer, own uint64) (verdict, bool) {
 	case found.value.Epoch > own:
 		return verdictLeaseLost, true
 	default:
-		return verdictProceed, false
+		return 0, false
 	}
 }
 

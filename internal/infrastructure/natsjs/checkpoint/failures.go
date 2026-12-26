@@ -50,6 +50,10 @@ func translations() []translation {
 		{cause: errCASUnknown, layer: processing.ErrCheckpointRefused},
 		{cause: errUnresolved, layer: processing.ErrCheckpointRefused},
 		{cause: errPositionRegressed, layer: processing.ErrCheckpointRefused},
+		{
+			cause: errUnjudged,
+			layer: processing.ErrCheckpointRefused,
+		},
 		{cause: errNameCollision, layer: processing.ErrCheckpointRefused},
 	}
 }

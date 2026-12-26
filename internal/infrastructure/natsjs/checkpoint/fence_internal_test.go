@@ -610,6 +610,39 @@ func TestAWaitingObjectNamedAsPreviousLeavesItsLeftObjectsAndTheList(t *testing.
 	w.assertInvariants(t, retention, 0)
 }
 
+func TestAWriteWithoutAVerdictLeavesThePointerAndTakesTheObjectBack(t *testing.T) {
+	w := startWorld(t)
+	_, retention := w.started(t)
+	w.stop(t)
+	_, before := w.pointer(t)
+	ref := w.putObject(t, testEpoch, firstPosition, checkpointImage(t))
+	idle := &uploader{
+		store: w.store,
+		feed:  retention,
+	}
+	found, err := idle.pointerNow(t.Context())
+	if err != nil {
+		t.Fatalf("read the pointer: %v", err)
+	}
+	var unset verdict
+
+	err = idle.judged(t.Context(), &object{
+		name:     ref.Name,
+		nuid:     ref.NUID,
+		metaSent: true,
+	}, found, unset)
+
+	if !errors.Is(err, errUnjudged) {
+		t.Errorf("judged without a verdict = %v, want %v", err, errUnjudged)
+	}
+	if _, after := w.pointer(t); after != before {
+		t.Errorf("pointer revision %d, want it untouched at %d", after, before)
+	}
+	if held := w.ownMetas(t); len(held) != 0 {
+		t.Errorf("objects %v stay, want none", held)
+	}
+}
+
 type retentionWant struct {
 	Commits   []uint64
 	Calls     int
