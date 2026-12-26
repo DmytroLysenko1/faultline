@@ -518,25 +518,49 @@ func TestAFirstAttemptRunsEvenOnAShortBudget(t *testing.T) {
 	})
 }
 
-func TestACompensationBudgetFitsTwoAttempts(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		const compensation = 6 * time.Second
-		ctx, cancel := context.WithTimeout(t.Context(), compensation)
-		defer cancel()
-		var started []time.Duration
-		begin := time.Now()
-		err := untilSettled(ctx, wallclock.System{}, func(ctx context.Context, _ bool) (next, bool, error) {
-			started = append(started, time.Since(begin))
-			attempt, cancelAttempt := context.WithTimeout(ctx, writeAttempt+settleRead+attemptOverhead)
-			defer cancelAttempt()
-			<-attempt.Done()
-			return retryLater(), true, nil
+func TestTheCompensationBudgetFitsTwoAttempts(t *testing.T) {
+	secondStart := writeAttempt + settleRead + attemptOverhead + deliveryPause
+	tests := []struct {
+		name string
+		args time.Duration
+		want []time.Duration
+	}{
+		{
+			name: "the budget of the program",
+			args: compensation,
+			want: []time.Duration{0, secondStart},
+		},
+		{
+			name: "five seconds",
+			args: 5 * time.Second,
+			want: []time.Duration{0},
+		},
+		{
+			name: "one attempt",
+			args: writeAttempt,
+			want: []time.Duration{0},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), tt.args)
+				defer cancel()
+				var started []time.Duration
+				begin := time.Now()
+				err := untilSettled(ctx, wallclock.System{}, func(ctx context.Context, _ bool) (next, bool, error) {
+					started = append(started, time.Since(begin))
+					attempt, cancelAttempt := context.WithTimeout(ctx, writeAttempt+settleRead+attemptOverhead)
+					defer cancelAttempt()
+					<-attempt.Done()
+					return retryLater(), true, nil
+				})
+				if diff := cmp.Diff(tt.want, started); diff != "" || !errors.Is(err, tokenadmin.ErrOutcomeUnknown) {
+					t.Errorf("attempts (-want +got):\n%s; err %v", diff, err)
+				}
+			})
 		})
-		want := []time.Duration{0, writeAttempt + settleRead + attemptOverhead + deliveryPause}
-		if diff := cmp.Diff(want, started); diff != "" || !errors.Is(err, tokenadmin.ErrOutcomeUnknown) {
-			t.Errorf("attempts (-want +got):\n%s; err %v", diff, err)
-		}
-	})
+	}
 }
 
 func TestOnlyAStoredAttemptCountsAsSent(t *testing.T) {
