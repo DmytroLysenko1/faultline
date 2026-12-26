@@ -55,14 +55,16 @@ func TestAHeaderValueCostsNoMoreThanItsShareOfTheBudget(t *testing.T) {
 	request.headers = numbered(maxHeaderValues, shortNameBytes, shortValueBytes)
 	text := request.encoded()
 	reader := bufio.NewReader(bytes.NewReader(text))
-	grown := heaptest.Growth(func() any {
-		parsed, err := http.ReadRequest(reader)
-		if err != nil {
-			t.Fatalf("parse a header of %d values: %v", maxHeaderValues, err)
-		}
-		return parsed.Header
-	})
-	perValue := (int64(grown) - growthFactor*int64(len(text))) / maxHeaderValues
+	before := heaptest.Allocated()
+	parsed, err := http.ReadRequest(reader)
+	allocated := heaptest.Allocated() - before
+	if err != nil {
+		t.Fatalf("parse a header of %d values: %v", maxHeaderValues, err)
+	}
+	if len(parsed.Header) < maxHeaderValues {
+		t.Fatalf("parsed %d header values, want at least %d", len(parsed.Header), maxHeaderValues)
+	}
+	perValue := (allocated - growthFactor*int64(len(text))) / maxHeaderValues
 	t.Logf("%d bytes a value over its text", perValue)
 	if perValue <= 0 || perValue > httpHeaderValueBytes {
 		t.Errorf("a header value costs %d bytes over its text, want a cost the budget of %d covers", perValue, httpHeaderValueBytes)
