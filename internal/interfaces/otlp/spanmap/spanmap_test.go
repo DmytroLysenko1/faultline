@@ -280,7 +280,7 @@ func TestNonScalarRelevantAttributeIsIgnoredWithoutAllocation(t *testing.T) {
 	assertWalkAllocations(t, nonScalar)
 }
 
-func TestEveryScalarFormOfAGRPCCodeReachesTheOutcomeRule(t *testing.T) {
+func TestEveryNumericFormOfAGRPCCodeIsMappedToItsDigits(t *testing.T) {
 	const notFound = 5
 	tests := []struct {
 		name string

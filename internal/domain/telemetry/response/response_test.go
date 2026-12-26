@@ -389,7 +389,7 @@ func TestAGRPCCodeMeansTheSameAsANumberAndAsAWord(t *testing.T) {
 		},
 		{
 			Name: "a number gRPC does not have",
-			Args: []string{"17", "-1", "-32602"},
+			Args: []string{"17", "-1", "-32602", "99999"},
 			Want: want{
 				Response: true,
 				Legacy:   true,
@@ -422,8 +422,8 @@ func TestAGRPCCodeMeansTheSameAsANumberAndAsAWord(t *testing.T) {
 		t.Run(tt.Name, func(t *testing.T) {
 			for _, code := range tt.Args {
 				got := want{
-					Response: failedWith("rpc.response.status_code", code, operation.ProtocolUnspecified),
-					Legacy:   failedWith("rpc.grpc.status_code", code, operation.ProtocolUnspecified),
+					Response: failedWith("rpc.response.status_code", code, operation.ProtocolGRPC),
+					Legacy:   failedWith("rpc.grpc.status_code", code, operation.ProtocolGRPC),
 				}
 				if diff := cmp.Diff(tt.Want, got); diff != "" {
 					t.Errorf("code %q failed (-want +got):\n%s", code, diff)
@@ -515,65 +515,80 @@ func TestTextThatIsNoCodeInTheDeprecatedAttributeLeavesTheDecisionToTheRest(t *t
 	}
 }
 
-func TestANumberIsAGRPCCodeOnlyWhereTheCallCanBeGRPC(t *testing.T) {
-	type args struct {
-		Protocol operation.Protocol
-		Key      string
-		Code     string
+func TestANumberIsAGRPCCodeOnlyInAGRPCCall(t *testing.T) {
+	type want struct {
+		NumberFailed bool
+		WordFailed   bool
+		LegacyFailed bool
 	}
 	tests := []struct {
 		Name string
-		Args args
-		Want bool
+		Args operation.Protocol
+		Want want
 	}{
 		{
 			Name: "a gRPC call",
-			Args: args{
-				Protocol: operation.ProtocolGRPC,
-				Key:      "rpc.response.status_code",
-				Code:     "5",
+			Args: operation.ProtocolGRPC,
+		},
+		{
+			Name: "a call of another RPC system",
+			Args: operation.ProtocolRPC,
+			Want: want{
+				NumberFailed: true,
 			},
 		},
 		{
-			Name: "a call of an unnamed protocol",
-			Args: args{
-				Protocol: operation.ProtocolUnspecified,
-				Key:      "rpc.response.status_code",
-				Code:     "5",
+			Name: "a call named by its HTTP route",
+			Args: operation.ProtocolHTTP,
+			Want: want{
+				NumberFailed: true,
 			},
 		},
 		{
-			Name: "a JSON-RPC error code",
-			Args: args{
-				Protocol: operation.ProtocolRPC,
-				Key:      "rpc.response.status_code",
-				Code:     "5",
-			},
-			Want: true,
-		},
-		{
-			Name: "a word of another RPC system",
-			Args: args{
-				Protocol: operation.ProtocolRPC,
-				Key:      "rpc.response.status_code",
-				Code:     "OK",
-			},
-		},
-		{
-			Name: "the deprecated attribute is always gRPC",
-			Args: args{
-				Protocol: operation.ProtocolRPC,
-				Key:      "rpc.grpc.status_code",
-				Code:     "5",
+			Name: "a call without a name",
+			Args: operation.ProtocolUnspecified,
+			Want: want{
+				NumberFailed: true,
 			},
 		},
 	}
+	benign := map[string]string{
+		"0": "OK",
+		"1": "CANCELLED",
+		"5": "NOT_FOUND",
+		"6": "ALREADY_EXISTS",
+	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
-			if diff := cmp.Diff(tt.Want, failedWith(tt.Args.Key, tt.Args.Code, tt.Args.Protocol)); diff != "" {
-				t.Errorf("Failed mismatch (-want +got):\n%s", diff)
+			for number, word := range benign {
+				got := want{
+					NumberFailed: failedWith("rpc.response.status_code", number, tt.Args),
+					WordFailed:   failedWith("rpc.response.status_code", word, tt.Args),
+					LegacyFailed: failedWith("rpc.grpc.status_code", number, tt.Args),
+				}
+				if diff := cmp.Diff(tt.Want, got); diff != "" {
+					t.Errorf("code %s, %s (-want +got):\n%s", number, word, diff)
+				}
 			}
 		})
+	}
+}
+
+func TestACallWithoutACodeIsJudgedByTheRest(t *testing.T) {
+	for _, protocol := range []operation.Protocol{
+		operation.ProtocolUnspecified,
+		operation.ProtocolHTTP,
+		operation.ProtocolGRPC,
+		operation.ProtocolRPC,
+	} {
+		var attributes response.Attributes
+		got := []bool{
+			attributes.Failed(protocol, false),
+			attributes.Failed(protocol, true),
+		}
+		if diff := cmp.Diff([]bool{false, true}, got); diff != "" {
+			t.Errorf("protocol %d: failed without and with a span status of error (-want +got):\n%s", protocol, diff)
+		}
 	}
 }
 
@@ -640,21 +655,123 @@ func TestFailedDoesNotAllocate(t *testing.T) {
 			},
 		},
 		{
-			Name: "numeric gRPC code",
+			Name: "the first gRPC number in the current attribute",
 			Args: map[string]string{
-				"rpc.grpc.status_code": "14",
+				"rpc.response.status_code": "0",
 			},
 		},
 		{
-			Name: "numeric gRPC code in the current attribute",
+			Name: "the first gRPC number in the deprecated attribute",
 			Args: map[string]string{
-				"rpc.response.status_code": "14",
+				"rpc.grpc.status_code": "0",
 			},
 		},
 		{
-			Name: "gRPC code word",
+			Name: "the last gRPC number in the current attribute",
+			Args: map[string]string{
+				"rpc.response.status_code": "16",
+			},
+		},
+		{
+			Name: "the last gRPC number in the deprecated attribute",
+			Args: map[string]string{
+				"rpc.grpc.status_code": "16",
+			},
+		},
+		{
+			Name: "a number gRPC does not have in the current attribute",
+			Args: map[string]string{
+				"rpc.response.status_code": "17",
+			},
+		},
+		{
+			Name: "a number gRPC does not have in the deprecated attribute",
+			Args: map[string]string{
+				"rpc.grpc.status_code": "17",
+			},
+		},
+		{
+			Name: "a number of three digits in the current attribute",
+			Args: map[string]string{
+				"rpc.response.status_code": "100",
+			},
+		},
+		{
+			Name: "a number of three digits in the deprecated attribute",
+			Args: map[string]string{
+				"rpc.grpc.status_code": "100",
+			},
+		},
+		{
+			Name: "a long number in the current attribute",
+			Args: map[string]string{
+				"rpc.response.status_code": "99999",
+			},
+		},
+		{
+			Name: "a long number in the deprecated attribute",
+			Args: map[string]string{
+				"rpc.grpc.status_code": "99999",
+			},
+		},
+		{
+			Name: "a negative number in the current attribute",
+			Args: map[string]string{
+				"rpc.response.status_code": "-32602",
+			},
+		},
+		{
+			Name: "a negative number in the deprecated attribute",
+			Args: map[string]string{
+				"rpc.grpc.status_code": "-32602",
+			},
+		},
+		{
+			Name: "a number with a sign in the current attribute",
+			Args: map[string]string{
+				"rpc.response.status_code": "+5",
+			},
+		},
+		{
+			Name: "a number with a sign in the deprecated attribute",
+			Args: map[string]string{
+				"rpc.grpc.status_code": "+5",
+			},
+		},
+		{
+			Name: "a number with leading zeros in the current attribute",
+			Args: map[string]string{
+				"rpc.response.status_code": "00014",
+			},
+		},
+		{
+			Name: "a number with leading zeros in the deprecated attribute",
+			Args: map[string]string{
+				"rpc.grpc.status_code": "00014",
+			},
+		},
+		{
+			Name: "gRPC code word in the current attribute",
 			Args: map[string]string{
 				"rpc.response.status_code": "UNAVAILABLE",
+			},
+		},
+		{
+			Name: "gRPC code word in the deprecated attribute",
+			Args: map[string]string{
+				"rpc.grpc.status_code": "UNAVAILABLE",
+			},
+		},
+		{
+			Name: "text that is no code in the current attribute",
+			Args: map[string]string{
+				"rpc.response.status_code": "BANANA",
+			},
+		},
+		{
+			Name: "a number too large for an integer in the current attribute",
+			Args: map[string]string{
+				"rpc.response.status_code": "99999999999999999999",
 			},
 		},
 		{
@@ -667,11 +784,14 @@ func TestFailedDoesNotAllocate(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
 			attributes := telemetrytest.Attributes(tt.Args)
-			allocations := testing.AllocsPerRun(runs, func() {
-				attributes.Failed(operation.ProtocolUnspecified, false)
-			})
-			if allocations != 0 {
-				t.Errorf("Failed allocates %.0f times per span, want 0 on the ingest hot path", allocations)
+			for protocol := operation.ProtocolUnspecified; protocol <= operation.ProtocolRPC; protocol++ {
+				allocations := testing.AllocsPerRun(runs, func() {
+					attributes.Failed(protocol, false)
+				})
+				if allocations != 0 {
+					t.Errorf("protocol %d: Failed allocates %.0f times per span, want 0 on the ingest hot path",
+						protocol, allocations)
+				}
 			}
 		})
 	}
@@ -764,8 +884,9 @@ func failed(values map[string]string, statusError bool) bool {
 }
 
 func failedWith(key, code string, protocol operation.Protocol) bool {
-	var attributes response.Attributes
-	attributes.Set(key, code)
+	attributes := telemetrytest.Attributes(map[string]string{
+		key: code,
+	})
 	return attributes.Failed(protocol, false)
 }
 
