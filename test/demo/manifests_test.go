@@ -197,10 +197,7 @@ func renderSkeleton(t *testing.T) skeleton {
 		t.Skipf("%s is not installed", kubectlBinary)
 	}
 	path := filepath.Join(otlptest.ModuleRoot(t), "deploy", "dev", "skeleton")
-	rendered, err := exec.CommandContext(t.Context(), kubectlBinary, "kustomize", path).Output()
-	if err != nil {
-		t.Fatalf("kubectl kustomize %s: %v", path, err)
-	}
+	rendered := outputOf(t, "", nil, kubectlBinary, "kustomize", path)
 	found := skeleton{
 		ConfigMaps:  manifesttest.ConfigMaps{},
 		Deployments: map[string]document{},
@@ -208,7 +205,7 @@ func renderSkeleton(t *testing.T) skeleton {
 		Ports:       map[string][]servicePort{},
 		Claims:      map[string]claim{},
 	}
-	documents := manifesttest.Decode[document](t, path, rendered)
+	documents := manifesttest.Decode[document](t, path, []byte(rendered))
 	for i := range documents {
 		found.add(&documents[i])
 	}

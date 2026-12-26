@@ -17,22 +17,17 @@ import (
 )
 
 const (
-	makeBinary      = "make"
-	gitBinary       = "git"
-	dockerBinary    = "docker"
-	imageTarget     = "image"
-	buildArgFlag    = "--build-arg"
-	versionPrefix   = "BUILD_"
-	commentPrefix   = "#"
-	continuation    = "\\"
-	fromInstruction = "FROM "
-	argInstruction  = "ARG "
-	envInstruction  = "ENV "
-	programMode     = 0o700
-	printsItsWords  = "#!/bin/sh\nprintf '%s\\n' \"$@\"\n"
-	doesNothing     = "#!/bin/sh\n"
-	signsAnything   = "#!/bin/sh\ncat >/dev/null\nprintf '\\n[GNUPG:] SIG_CREATED \\n' >&2\necho '-----BEGIN PGP SIGNATURE-----'\n"
-	commitDate      = "2026-12-01T03:04:05+05:00"
+	makeBinary     = "make"
+	gitBinary      = "git"
+	dockerBinary   = "docker"
+	imageTarget    = "image"
+	buildArgFlag   = "--build-arg"
+	versionPrefix  = "BUILD_"
+	printsItsWords = "#!/bin/sh\nprintf '%s\\n' \"$@\"\n"
+	doesNothing    = "#!/bin/sh\n"
+	signsAnything  = "#!/bin/sh\ncat >/dev/null\nprintf '\\n[GNUPG:] SIG_CREATED \\n' >&2\necho '-----BEGIN PGP SIGNATURE-----'\n"
+	trackedFile    = "tracked.go"
+	commitDate     = "2026-12-01T03:04:05+05:00"
 )
 
 func versionNames(t *testing.T, root string) []string {
@@ -43,19 +38,12 @@ func versionNames(t *testing.T, root string) []string {
 	})
 }
 
-func writeProgram(t *testing.T, path, script string) {
-	t.Helper()
-	if err := os.Chmod(filetest.WriteAt(t, path, []byte(script)), programMode); err != nil {
-		t.Fatalf("chmod %s: %v", path, err)
-	}
-}
-
 func isolatedEnviron(t *testing.T, gitConfig string) []string {
 	t.Helper()
 	dir := t.TempDir()
-	writeProgram(t, filepath.Join(dir, dockerBinary), printsItsWords)
-	writeProgram(t, filepath.Join(dir, goBinary), doesNothing)
-	writeProgram(t, filepath.Join(dir, "gpg"), signsAnything)
+	filetest.ExecutableAt(t, filepath.Join(dir, dockerBinary), []byte(printsItsWords))
+	filetest.ExecutableAt(t, filepath.Join(dir, goBinary), []byte(doesNothing))
+	filetest.ExecutableAt(t, filepath.Join(dir, "gpg"), []byte(signsAnything))
 	inherited := slices.DeleteFunc(os.Environ(), func(variable string) bool {
 		return slices.ContainsFunc([]string{"GIT_", "MAKE", "MFLAGS", "GNUMAKEFLAGS"}, func(prefix string) bool {
 			return strings.HasPrefix(variable, prefix)
@@ -65,7 +53,7 @@ func isolatedEnviron(t *testing.T, gitConfig string) []string {
 		"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"GIT_CONFIG_GLOBAL="+filetest.Write(t, "gitconfig", []byte(gitConfig)),
 		"GIT_CONFIG_NOSYSTEM=1",
-		"GIT_CEILING_DIRECTORIES="+os.TempDir(),
+		"TZ=XYZ-05:30",
 		"GIT_AUTHOR_DATE="+commitDate,
 		"GIT_COMMITTER_DATE="+commitDate,
 	)
@@ -85,13 +73,17 @@ func outputOf(t *testing.T, dir string, environ []string, name string, args ...s
 	return string(out)
 }
 
-func buildArgsOf(t *testing.T, dir string, environ []string, args ...string) []string {
+func dockerWordsOf(t *testing.T, dir string, environ []string, args ...string) []string {
 	t.Helper()
-	words := strings.Split(outputOf(t, dir, environ, makeBinary, append([]string{"--silent"}, args...)...), "\n")
+	printed := outputOf(t, dir, environ, makeBinary, append([]string{"--silent"}, args...)...)
+	return strings.Split(strings.TrimSuffix(printed, "\n"), "\n")
+}
+
+func buildArgsOf(words []string) []string {
 	var pairs []string
-	for index, word := range words {
-		if word == buildArgFlag {
-			pairs = append(pairs, words[index+1])
+	for index, word := range words[1:] {
+		if words[index] == buildArgFlag {
+			pairs = append(pairs, word)
 		}
 	}
 	return pairs
@@ -99,29 +91,59 @@ func buildArgsOf(t *testing.T, dir string, environ []string, args ...string) []s
 
 func TestBothImageTargetsPassEachVersionVariableItsOwnValue(t *testing.T) {
 	root := otlptest.ModuleRoot(t)
-	var want []string
+	var values, flags []string
 	for _, name := range versionNames(t, root) {
-		want = append(want, name+"=the value of "+name)
+		value := name + "=the value of " + name
+		values = append(values, value)
+		flags = append(flags, buildArgFlag, value)
 	}
-	for _, target := range []string{imageTarget, "vuln-image"} {
-		t.Run(target, func(t *testing.T) {
-			got := buildArgsOf(t, root, isolatedEnviron(t, ""), append([]string{target}, want...)...)
-			difftest.Assert(t, "build arguments", want, got)
+	tests := []struct {
+		name string
+		want []string
+	}{
+		{
+			name: imageTarget,
+			want: []string{"-t", "faultline:dev", "."},
+		},
+		{
+			name: "vuln-image",
+			want: []string{"--output", "type=local,dest=tmp/image", "."},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := dockerWordsOf(t, root, isolatedEnviron(t, ""), append([]string{tt.name}, values...)...)
+			want := slices.Concat([]string{"build", "-f", dockerfilePath}, flags, tt.want)
+			difftest.Assert(t, "words of the docker command", want, got)
 		})
 	}
 }
 
 func commitIn(t *testing.T, dir string, environ []string) {
 	t.Helper()
+	filetest.WriteAt(t, filepath.Join(dir, trackedFile), []byte("one"))
 	outputOf(t, dir, environ, gitBinary, "init", "--quiet", "--object-format=sha1")
+	outputOf(t, dir, environ, gitBinary, "add", trackedFile)
 	outputOf(t, dir, environ, gitBinary, "-c", "user.name=t", "-c", "user.email=t@example.com",
-		"commit", "--quiet", "--allow-empty", "--message=first")
+		"commit", "--quiet", "--message=first")
 }
 
 func commitWithAnUntrackedFile(t *testing.T, dir string, environ []string) {
 	t.Helper()
 	commitIn(t, dir, environ)
 	filetest.WriteAt(t, filepath.Join(dir, "new.go"), nil)
+}
+
+func commitThenEdit(t *testing.T, dir string, environ []string) {
+	t.Helper()
+	commitIn(t, dir, environ)
+	filetest.WriteAt(t, filepath.Join(dir, trackedFile), []byte("edited"))
+}
+
+func commitThenStage(t *testing.T, dir string, environ []string) {
+	t.Helper()
+	commitThenEdit(t, dir, environ)
+	outputOf(t, dir, environ, gitBinary, "add", trackedFile)
 }
 
 func TestTheImageIsStampedWithTheCommitOfTheCheckout(t *testing.T) {
@@ -140,7 +162,7 @@ func TestTheImageIsStampedWithTheCommitOfTheCheckout(t *testing.T) {
 				prepare: commitIn,
 			},
 			want: []string{
-				"BUILD_COMMIT=ea9055ddb36238da58563ddd724777c9138b93f2",
+				"BUILD_COMMIT=eecd3376fad850ca716d36eced6ab412981188b7",
 				"BUILD_COMMIT_TIME=2026-11-30T22:04:05Z",
 				"BUILD_MODIFIED=false",
 			},
@@ -151,7 +173,29 @@ func TestTheImageIsStampedWithTheCommitOfTheCheckout(t *testing.T) {
 				prepare: commitWithAnUntrackedFile,
 			},
 			want: []string{
-				"BUILD_COMMIT=ea9055ddb36238da58563ddd724777c9138b93f2",
+				"BUILD_COMMIT=eecd3376fad850ca716d36eced6ab412981188b7",
+				"BUILD_COMMIT_TIME=2026-11-30T22:04:05Z",
+				"BUILD_MODIFIED=true",
+			},
+		},
+		{
+			name: "an edited tracked file",
+			args: args{
+				prepare: commitThenEdit,
+			},
+			want: []string{
+				"BUILD_COMMIT=eecd3376fad850ca716d36eced6ab412981188b7",
+				"BUILD_COMMIT_TIME=2026-11-30T22:04:05Z",
+				"BUILD_MODIFIED=true",
+			},
+		},
+		{
+			name: "a staged edit",
+			args: args{
+				prepare: commitThenStage,
+			},
+			want: []string{
+				"BUILD_COMMIT=eecd3376fad850ca716d36eced6ab412981188b7",
 				"BUILD_COMMIT_TIME=2026-11-30T22:04:05Z",
 				"BUILD_MODIFIED=true",
 			},
@@ -163,7 +207,7 @@ func TestTheImageIsStampedWithTheCommitOfTheCheckout(t *testing.T) {
 				prepare:   commitWithAnUntrackedFile,
 			},
 			want: []string{
-				"BUILD_COMMIT=8e54c63c058e6d5e00aa0b7ca13ad07f437d0d3d",
+				"BUILD_COMMIT=66659411ac22d6ee6baaeffa7327eee3e28c0203",
 				"BUILD_COMMIT_TIME=2026-11-30T22:04:05Z",
 				"BUILD_MODIFIED=true",
 			},
@@ -184,47 +228,30 @@ func TestTheImageIsStampedWithTheCommitOfTheCheckout(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			checkout := t.TempDir()
-			environ := isolatedEnviron(t, tt.args.gitConfig)
+			environ := append(isolatedEnviron(t, tt.args.gitConfig), "GIT_CEILING_DIRECTORIES="+filepath.Dir(checkout))
 			tt.args.prepare(t, checkout, environ)
-			got := buildArgsOf(t, checkout, environ, "--file="+makefile, imageTarget)
+			got := buildArgsOf(dockerWordsOf(t, checkout, environ, "--file="+makefile, imageTarget))
 			difftest.Assert(t, "build arguments", tt.want, got)
 		})
 	}
 }
 
-func lastStageOf(t *testing.T, path string) []string {
-	t.Helper()
-	var stage []string
-	instruction := ""
-	for _, line := range linesOf(t, path) {
-		if line == "" || strings.HasPrefix(line, commentPrefix) {
-			continue
-		}
-		part, continues := strings.CutSuffix(line, continuation)
-		instruction += part
-		if continues {
-			continue
-		}
-		if strings.HasPrefix(instruction, fromInstruction) {
-			stage = nil
-		}
-		stage = append(stage, instruction)
-		instruction = ""
-	}
-	return stage
-}
-
 func TestTheLastStageOfTheImagePutsEachVersionArgumentIntoTheEnvironment(t *testing.T) {
 	root := otlptest.ModuleRoot(t)
 	want := []string{"FROM ${RUNTIME_IMAGE} AS runtime"}
-	var assignments []string
+	assignments := envInstruction
 	for _, name := range versionNames(t, root) {
-		want = append(want, argInstruction+name)
-		assignments = append(assignments, name+"=${"+name+"}")
+		want = append(want, argInstruction+" "+name)
+		assignments += " " + name + "=${" + name + "}"
 	}
-	want = append(want, envInstruction+strings.Join(assignments, " "))
-	got := slices.DeleteFunc(lastStageOf(t, filepath.Join(root, dockerfilePath)), func(instruction string) bool {
-		return !strings.HasPrefix(instruction, fromInstruction) && !strings.Contains(instruction, versionPrefix)
-	})
+	want = append(want, assignments)
+	stages := stagesOf(t, filepath.Join(root, dockerfilePath))
+	var got []string
+	for _, words := range stages[len(stages)-1] {
+		text := words.String()
+		if words[0] == fromInstruction || strings.Contains(text, versionPrefix) {
+			got = append(got, text)
+		}
+	}
 	difftest.Assert(t, "version instructions of the last stage", want, got)
 }
