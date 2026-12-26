@@ -402,18 +402,24 @@ func (u *unit) ready() bool {
 
 func (u *unit) logRemainder(ctx context.Context) {
 	if u.feed != nil {
-		stats := u.feed.Stats()
-		u.logger.InfoContext(ctx, eventFeedUnprocessed, "partition", u.label, "batches", stats.Unreleased())
+		u.logUnprocessed(ctx, new(u.feed.Stats()))
 	}
 	if u.store != nil {
-		stats := u.store.Stats()
-		u.logger.InfoContext(ctx, eventCheckpointStopped,
-			"partition", u.label,
-			"committed_through", stats.CommittedThrough,
-			"finals", stats.Finals,
-			"left_at_stop", stats.LeftAtStop,
-		)
+		u.logStoreStopped(ctx, new(u.store.Stats()))
 	}
+}
+
+func (u *unit) logUnprocessed(ctx context.Context, stats *feed.Stats) {
+	u.logger.InfoContext(ctx, eventFeedUnprocessed, "partition", u.label, "batches", stats.Unreleased())
+}
+
+func (u *unit) logStoreStopped(ctx context.Context, stats *checkpoint.Stats) {
+	u.logger.InfoContext(ctx, eventCheckpointStopped,
+		"partition", u.label,
+		"committed_through", stats.CommittedThrough,
+		"finals", stats.Finals,
+		"left_at_stop", stats.LeftAtStop,
+	)
 }
 
 func (u *unit) sample(ctx context.Context, sample *selfalert.Sample) {

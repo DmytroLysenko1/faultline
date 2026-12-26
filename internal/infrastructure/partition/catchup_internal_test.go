@@ -10,6 +10,8 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
@@ -133,6 +135,31 @@ func TestTheCatchUpWatchEndsWithTheStore(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestTheCaughtUpLineSaysHowLongTheFeedTook(t *testing.T) {
+	logs := &logtest.Buffer{}
+	watch := &catchUpWatch{
+		Feed: &fixedFeed{
+			stats: feed.Stats{
+				Read: feedCaughtUpRead,
+			},
+		},
+		Clock:  clocktest.NewManual(startedAt.Add(42500 * time.Millisecond)),
+		Logger: logtest.Logger(logs),
+		Label:  partitionP0,
+	}
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+
+	watch.awaitCatchUp(t.Context(), ticker, startedAt)
+
+	difftest.Assert(t, "lines", []map[string]any{
+		{
+			"partition":       "p0",
+			"elapsed_seconds": 42.5,
+		},
+	}, logtest.Picked(logs.All(t, eventFeedCaughtUp), "partition", "elapsed_seconds"))
 }
 
 func TestAStoreEndedTogetherWithTheStopIsNotAFailure(t *testing.T) {

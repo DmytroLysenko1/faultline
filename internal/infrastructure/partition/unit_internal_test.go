@@ -15,6 +15,8 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/streamwait"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
@@ -304,6 +306,36 @@ func TestTheResumeLineWarnsAboutADiscardOrAnUnusedRecovery(t *testing.T) {
 			difftest.Assert(t, "lines", tt.want, got)
 		})
 	}
+}
+
+func TestTheStopLinesNameWhatWasLeft(t *testing.T) {
+	logs := &logtest.Buffer{}
+	partition := loggedUnit(t, logs)
+
+	partition.logUnprocessed(t.Context(), &feed.Stats{
+		DeliveredBatches: 9,
+		Released:         4,
+	})
+	partition.logStoreStopped(t.Context(), &checkpoint.Stats{
+		CommittedThrough: 7,
+		Finals:           2,
+		LeftAtStop:       3,
+	})
+
+	difftest.Assert(t, "lines", []map[string]any{
+		{
+			"msg":       "lifecycle.feed_unprocessed",
+			"partition": "p0",
+			"batches":   float64(5),
+		},
+		{
+			"msg":               "checkpoint.stopped",
+			"partition":         "p0",
+			"committed_through": float64(7),
+			"finals":            float64(2),
+			"left_at_stop":      float64(3),
+		},
+	}, picked(t, logs, "msg", "partition", "batches", "committed_through", "finals", "left_at_stop"))
 }
 
 func TestTheRestoredGraphIsServedBeforeTheFirstRecord(t *testing.T) {
