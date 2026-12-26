@@ -63,3 +63,14 @@ func TestTheIndexModelCoversTheBackingArraysOfItsTwoSlices(t *testing.T) {
 		})
 	}
 }
+
+func TestTheWorstHeapCoversTheKeptOrderBesideTheNodesAndEdges(t *testing.T) {
+	for _, tt := range modelledCases() {
+		t.Run(tt.name, func(t *testing.T) {
+			kept := allocatedBytes[*Node](tt.limits.MaxNodes) + allocatedBytes[*Edge](tt.limits.MaxEdges)
+			if room := tt.limits.WorstCaseHeapBytes() - tt.limits.nodesAndEdgesHeapBytes(); kept > room {
+				t.Errorf("the kept order takes %d bytes, the model leaves %d", kept, room)
+			}
+		})
+	}
+}

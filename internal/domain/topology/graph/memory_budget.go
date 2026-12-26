@@ -25,11 +25,15 @@ const (
 )
 
 func (l Limits) WorstCaseHeapBytes() int64 {
+	return l.nodesAndEdgesHeapBytes() + l.pointersHeapBytes()
+}
+
+func (l Limits) nodesAndEdgesHeapBytes() int64 {
 	return int64(l.MaxEdges)*edgeHeapBytes + int64(l.MaxNodes)*(nodeHeapBytes+nodeStringBytes+evidenceBytes) + graphFixedBytes
 }
 
 func (l Limits) WorstCheckpointBytes() int64 {
-	return nodesAndEdgesInCheckpoint.Of(l.WorstCaseHeapBytes() + l.ViewBytes())
+	return nodesAndEdgesInCheckpoint.Of(l.nodesAndEdgesHeapBytes() + l.ViewBytes())
 }
 
 func (l Limits) ViewBytes() int64 {
@@ -41,5 +45,9 @@ func (l Limits) ViewHeapBytes() int64 {
 }
 
 func (l Limits) CheckpointIndexBytes() int64 {
+	return l.pointersHeapBytes()
+}
+
+func (l Limits) pointersHeapBytes() int64 {
 	return int64(l.MaxNodes)*indexNodeBytes + int64(l.MaxEdges)*indexEdgeBytes + roundingBytes
 }

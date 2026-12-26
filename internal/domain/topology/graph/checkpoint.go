@@ -188,6 +188,5 @@ func (g *Graph) restoreView() {
 	if g.Dirty || g.View.Revision == 0 {
 		return
 	}
-	g.View.Nodes = sortedCopies(g.Nodes, CompareNodes)
-	g.View.Edges = sortedCopies(g.Edges, CompareEdges)
+	g.copyIntoView()
 }
