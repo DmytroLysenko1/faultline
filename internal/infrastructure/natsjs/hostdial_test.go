@@ -12,8 +12,10 @@ import (
 )
 
 func TestADialOfANameTheResolverNeverAnswersEndsAsDNS(t *testing.T) {
-	unanswered := natsjstest.UnansweredLookup(t)
-	settings := natsunittest.Settings(t, quickOptions(t, unanswered.URL))
+	unanswered := natsjstest.UnansweredName(t)
+	options := quickOptions(t, unanswered.URL)
+	options.Network = unanswered
+	settings := natsunittest.Settings(t, options)
 
 	waittest.Eventually(t, "a dial that ends with the failed lookup", func() bool {
 		_, err := natsjs.Dial(t.Context(), settings)
@@ -23,9 +25,11 @@ func TestADialOfANameTheResolverNeverAnswersEndsAsDNS(t *testing.T) {
 }
 
 func TestDialEachPassesANameTheResolverNeverAnswers(t *testing.T) {
-	unanswered := natsjstest.UnansweredLookup(t)
+	unanswered := natsjstest.UnansweredName(t)
 	cluster := natsjstest.Start(t, singleNode)
-	settings := natsunittest.Settings(t, quickOptions(t, unanswered.URL, cluster.URLs()[0]))
+	options := quickOptions(t, unanswered.URL, cluster.URLs()[0])
+	options.Network = unanswered
+	settings := natsunittest.Settings(t, options)
 	ctx, cancel := context.WithTimeout(t.Context(), waittest.Within)
 	defer cancel()
 
@@ -44,17 +48,18 @@ func TestDialEachPassesANameTheResolverNeverAnswers(t *testing.T) {
 }
 
 func TestALiveLinkReconnectsPastANameTheResolverNeverAnswers(t *testing.T) {
-	unanswered := natsjstest.UnansweredLookup(t)
+	unanswered := natsjstest.UnansweredName(t)
 	mapped := natsjstest.NewMapped(t)
 	cluster := natsjstest.Start(t, singleNode, natsjstest.ServeTLS(t, mapped.Authority, mapped.Server, false))
 	options := quickOptions(t, cluster.URLs()[0], unanswered.URL)
 	options.TLSCAFile = mapped.Authority.CAFile
+	options.Network = unanswered
 	link := natsunittest.Dial(t, options).Publish
-	asked := unanswered.Accepted()
+	asked := unanswered.Asked()
 
 	cluster.Stop(0)
 	waittest.Eventually(t, "the hung name is looked up", func() bool {
-		return unanswered.Accepted() > asked
+		return unanswered.Asked() > asked
 	})
 	cluster.Restart(0)
 

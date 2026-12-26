@@ -15,27 +15,37 @@ import (
 
 const noAddressFound = "the lookup found no address"
 
-type hostResolver interface {
+type hostNetwork interface {
 	LookupHost(ctx context.Context, host string) ([]string, error)
-}
-
-type addressDialer interface {
 	DialContext(ctx context.Context, network, address string) (net.Conn, error)
 }
 
-type hostDialer struct {
-	resolver hostResolver
-	dialer   addressDialer
-	clock    clock
-	timeout  time.Duration
+type machineNetwork struct {
+	*net.Resolver
+	*net.Dialer
 }
 
-func newHostDialer(clock clock, timeout time.Duration) hostDialer {
+type hostDialer struct {
+	network hostNetwork
+	clock   clock
+	timeout time.Duration
+}
+
+func newHostDialer(options *settled, timeout time.Duration) hostDialer {
 	return hostDialer{
-		resolver: net.DefaultResolver,
-		dialer:   &net.Dialer{},
-		clock:    clock,
-		timeout:  timeout,
+		network: options.hostNetwork(),
+		clock:   options.Clock,
+		timeout: timeout,
+	}
+}
+
+func (o *settled) hostNetwork() hostNetwork {
+	if o.Network != nil {
+		return o.Network
+	}
+	return machineNetwork{
+		Resolver: net.DefaultResolver,
+		Dialer:   &net.Dialer{},
 	}
 }
 
@@ -62,7 +72,7 @@ func (d hostDialer) shuffledAddresses(ctx context.Context, address string) ([]st
 	if err != nil {
 		return nil, fmt.Errorf("split a nats address: %w", err)
 	}
-	found, err := d.resolver.LookupHost(ctx, host)
+	found, err := d.network.LookupHost(ctx, host)
 	if err != nil {
 		return nil, fmt.Errorf("look a nats host up: %w", err)
 	}
@@ -84,7 +94,7 @@ func (d hostDialer) dialShare(ctx context.Context, network, address string, untr
 	left, _ := ctxtime.Remaining(ctx, d.clock)
 	share, cancel := context.WithTimeout(ctx, left/time.Duration(untried))
 	defer cancel()
-	conn, err := d.dialer.DialContext(share, network, address)
+	conn, err := d.network.DialContext(share, network, address)
 	if err != nil {
 		return nil, fmt.Errorf("dial a nats address: %w", err)
 	}

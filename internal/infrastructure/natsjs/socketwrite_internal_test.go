@@ -16,11 +16,10 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats-server/v2/server"
-	"github.com/nats-io/nats.go"
 	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
-	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
@@ -39,14 +38,18 @@ const (
 
 var errCloseBroken = errors.New("the descriptor is broken")
 
-type fullDialer struct {
+type fullNetwork struct {
 	dialer net.Dialer
 	last   atomic.Pointer[fullConn]
 	cuts   atomic.Int64
 }
 
-func (d *fullDialer) Dial(network, address string) (net.Conn, error) {
-	conn, err := d.dialer.Dial(network, address)
+func (n *fullNetwork) LookupHost(_ context.Context, host string) ([]string, error) {
+	return []string{host}, nil
+}
+
+func (n *fullNetwork) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	conn, err := n.dialer.DialContext(ctx, network, address)
 	if err != nil {
 		return nil, err
 	}
@@ -55,9 +58,9 @@ func (d *fullDialer) Dial(network, address string) (net.Conn, error) {
 		Conn:   conn,
 		unread: unread,
 		far:    far,
-		cuts:   &d.cuts,
+		cuts:   &n.cuts,
 	}
-	d.last.Store(dialed)
+	n.last.Store(dialed)
 	return dialed, nil
 }
 
@@ -97,23 +100,20 @@ type fullLink struct {
 
 func linkOverAFullSocket(t *testing.T, options *settled, url string) fullLink {
 	t.Helper()
-	dialer := &fullDialer{}
-	link, closed := newLink(rolePublish, "")
-	settings := append(baseOptions(options, rolePublish, fullConnWithin), handlers(options, link, closed)...)
-	settings = append(settings, nats.SetCustomDialer(cuttingDialer{
-		dialer: dialer,
-	}))
-	nc, err := connectWith(t.Context(), url, settings, closed)
+	network := &fullNetwork{}
+	options.URLs = []string{url}
+	options.ConnectTimeout = fullConnWithin
+	options.Network = network
+	link, err := connect(t.Context(), options, rolePublish)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	t.Cleanup(nc.Close)
-	link.NATS = nc
-	full := dialer.last.Load()
+	t.Cleanup(link.NATS.Close)
+	full := network.last.Load()
 	full.full.Store(true)
 	return fullLink{
 		Link: link,
-		cuts: &dialer.cuts,
+		cuts: &network.cuts,
 		far:  full.far,
 	}
 }
@@ -123,7 +123,7 @@ func quietOptions() *settled {
 		logger: slog.New(slog.DiscardHandler),
 		ConnOptions: ConnOptions{
 			Name:  "full-socket",
-			Clock: clocktest.Fixed{},
+			Clock: wallclock.System{},
 		},
 	}
 }

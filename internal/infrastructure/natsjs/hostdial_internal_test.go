@@ -75,12 +75,16 @@ type dialOutcome struct {
 	slowest time.Duration
 }
 
-func dialShuffled(network *answeringAddresses, resolver hostResolver) dialOutcome {
+type namedNetwork struct {
+	namedAddresses
+	*answeringAddresses
+}
+
+func dialShuffled(network namedNetwork) dialOutcome {
 	dialer := hostDialer{
-		resolver: resolver,
-		dialer:   network,
-		clock:    wallclock.System{},
-		timeout:  shortestTimeout,
+		network: network,
+		clock:   wallclock.System{},
+		timeout: shortestTimeout,
 	}
 	var outcome dialOutcome
 	for range shuffledDials {
@@ -193,11 +197,12 @@ func TestAHostIsReachedWhileOneOfItsAddressesAnswers(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				network := &answeringAddresses{
-					live: []string{tt.live},
-				}
-
-				got := dialShuffled(network, tt.args)
+				got := dialShuffled(namedNetwork{
+					namedAddresses: tt.args,
+					answeringAddresses: &answeringAddresses{
+						live: []string{tt.live},
+					},
+				})
 
 				if got.failed != tt.want.failed || got.slowest > tt.want.slowest {
 					t.Errorf("failed %d of %d dials, the slowest took %v; want %d failed within %v",
@@ -211,10 +216,9 @@ func TestAHostIsReachedWhileOneOfItsAddressesAnswers(t *testing.T) {
 func TestALookupThatFindsNoAddressIsADNSFailure(t *testing.T) {
 	dialer := cuttingDialer{
 		dialer: hostDialer{
-			resolver: namedAddresses{},
-			dialer:   &answeringAddresses{},
-			clock:    wallclock.System{},
-			timeout:  shortestTimeout,
+			network: namedNetwork{},
+			clock:   wallclock.System{},
+			timeout: shortestTimeout,
 		},
 	}
 
@@ -232,8 +236,11 @@ func TestEveryAddressOfAHostIsTriedFirstNowAndThen(t *testing.T) {
 			live: []string{"192.0.2.1:4222", "192.0.2.2:4222", "192.0.2.3:4222"},
 		}
 
-		dialShuffled(network, namedAddresses{
-			found: addressesUpTo(3),
+		dialShuffled(namedNetwork{
+			namedAddresses: namedAddresses{
+				found: addressesUpTo(3),
+			},
+			answeringAddresses: network,
 		})
 
 		slices.Sort(network.tried)
@@ -241,21 +248,32 @@ func TestEveryAddressOfAHostIsTriedFirstNowAndThen(t *testing.T) {
 	})
 }
 
+type countedNetwork struct {
+	*net.Resolver
+	*answeringAddresses
+}
+
 func TestAnAddressLiteralIsNeverLookedUp(t *testing.T) {
-	asked := natsjstest.UnansweredLookup(t)
+	names := natsjstest.UnresolvedName()
 	for _, address := range []string{"127.0.0.1:4222", "[::1]:4222"} {
 		network := &answeringAddresses{
 			live: []string{address},
 		}
-		dialer := newHostDialer(wallclock.System{}, shortestTimeout)
-		dialer.dialer = network
+		dialer := hostDialer{
+			network: countedNetwork{
+				Resolver:           names.Resolver,
+				answeringAddresses: network,
+			},
+			clock:   wallclock.System{},
+			timeout: shortestTimeout,
+		}
 
 		_, err := dialer.Dial("tcp", address)
 
 		difftest.Assert(t, "dial of "+address, "", difftest.ErrText(err))
 		difftest.Assert(t, "dialed", []string{address}, network.tried)
 	}
-	difftest.Assert(t, "lookups", int64(0), asked.Accepted())
+	difftest.Assert(t, "lookups", int64(0), names.Asked())
 }
 
 type mappedAddresses struct {
@@ -267,24 +285,28 @@ func (m *mappedAddresses) DialContext(ctx context.Context, network, address stri
 	return m.real.DialContext(ctx, network, m.target[address])
 }
 
+type mappedNetwork struct {
+	namedAddresses
+	*mappedAddresses
+}
+
 func connectByName(t *testing.T, live, silent string) (*Link, error) {
 	t.Helper()
 	options := quietOptions()
-	dialer := newHostDialer(wallclock.System{}, silentTimeout)
-	dialer.resolver = namedAddresses{
-		found: addressesUpTo(2),
-	}
-	dialer.dialer = &mappedAddresses{
-		target: map[string]string{
-			"192.0.2.1:4222": natsjstest.HostPort(t, live),
-			"192.0.2.2:4222": natsjstest.HostPort(t, silent),
+	options.Network = mappedNetwork{
+		namedAddresses: namedAddresses{
+			found: addressesUpTo(2),
+		},
+		mappedAddresses: &mappedAddresses{
+			target: map[string]string{
+				"192.0.2.1:4222": natsjstest.HostPort(t, live),
+				"192.0.2.2:4222": natsjstest.HostPort(t, silent),
+			},
 		},
 	}
 	link, closed := newLink(rolePublish, "")
 	settings := append(baseOptions(options, rolePublish, silentTimeout), handlers(options, link, closed)...)
-	settings = append(settings, nats.ReconnectWait(waittest.Poll), nats.SetCustomDialer(cuttingDialer{
-		dialer: dialer,
-	}))
+	settings = append(settings, nats.ReconnectWait(waittest.Poll))
 	nc, err := connectWith(t.Context(), "nats://"+namedHost, settings, closed)
 	link.NATS = nc
 	return link, err

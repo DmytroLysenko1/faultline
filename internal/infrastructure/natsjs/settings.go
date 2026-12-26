@@ -59,6 +59,7 @@ type ConnOptions struct {
 	Name           string
 	ConnectTimeout time.Duration
 	Clock          clock
+	Network        hostNetwork
 	InboxPrefix    string
 }
 
