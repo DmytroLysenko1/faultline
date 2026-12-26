@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -296,9 +297,7 @@ func manifestAll(t *testing.T, pod *manifestPod, overrides manifesttest.Env) all
 			values[name] = path
 		}
 	}
-	for name, value := range overrides {
-		values[name] = value
-	}
+	maps.Copy(values, overrides)
 	setup, err := loadAll(processOf(values), clock.System{})
 	if err != nil {
 		t.Fatalf("loadAll on the manifest environment: %v", err)

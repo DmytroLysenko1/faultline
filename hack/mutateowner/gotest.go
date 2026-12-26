@@ -99,7 +99,7 @@ func dependentsOf(ctx context.Context, importPath string) ([]string, error) {
 		return nil, err
 	}
 	var dependents []string
-	for _, line := range strings.Split(strings.TrimSpace(listed), lineBreak) {
+	for line := range strings.SplitSeq(strings.TrimSpace(listed), lineBreak) {
 		if tested, ok := testedDependent(line, importPath); ok {
 			dependents = append(dependents, tested)
 		}

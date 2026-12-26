@@ -1,6 +1,7 @@
 package graphservice_test
 
 import (
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -74,9 +75,7 @@ func TestTheFirstWriteKeepsOnlyWhatTheResponseStillHolds(t *testing.T) {
 					t.Fatalf("Reserve: %v", err)
 				}
 				got.Reserved = freeBytes(admission)
-				for name, values := range tt.Args {
-					response.Header()[name] = values
-				}
+				maps.Copy(response.Header(), tt.Args)
 				flusher, isFlusher := response.(http.Flusher)
 				if !isFlusher {
 					t.Fatal("the admitted writer hides http.Flusher, which gRPC needs")

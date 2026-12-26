@@ -8,7 +8,6 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/query"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
 )
 
@@ -21,10 +20,10 @@ func snapshotAt(revision uint64) *topology.Snapshot {
 	return &topology.Snapshot{
 		Revision: revision,
 		Nodes: []topology.NodeView{
-			{Node: graph.Node{
+			{
 				ID:              "svc:shop/cart",
 				UnansweredCalls: revision,
-			}},
+			},
 		},
 	}
 }

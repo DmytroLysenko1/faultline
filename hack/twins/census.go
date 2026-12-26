@@ -187,10 +187,8 @@ func (c *census) shape(key packageKey, name string) *typeShape {
 	}
 	if c.shapes[key][name] == nil {
 		c.shapes[key][name] = &typeShape{
-			site: site{
-				key:  key,
-				name: name,
-			},
+			key:  key,
+			name: name,
 		}
 	}
 	return c.shapes[key][name]

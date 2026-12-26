@@ -293,7 +293,7 @@ func TestInitStopsAtAnErrorOfTheCommandAndRetriesAPodNotReached(t *testing.T) {
 func sleptBeforeInstall(t *testing.T, events string) time.Duration {
 	t.Helper()
 	slept := time.Duration(0)
-	for _, event := range strings.Split(strings.TrimSpace(events), "\n") {
+	for event := range strings.SplitSeq(strings.TrimSpace(events), "\n") {
 		if event == helmUpgradeEvent {
 			return slept
 		}
