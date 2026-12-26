@@ -273,9 +273,15 @@ func isClosed(link *Link) bool {
 
 type brokenConn struct {
 	net.Conn
+	arrived  string
+	readErr  error
 	writeErr error
 	closeErr error
 	closes   int
+}
+
+func (c *brokenConn) Read(data []byte) (int, error) {
+	return copy(data, c.arrived), c.readErr
 }
 
 func (c *brokenConn) Write([]byte) (int, error) {
@@ -331,6 +337,61 @@ func TestAFailedWriteClosesItsConnection(t *testing.T) {
 			}
 			if broken.closes != 1 {
 				t.Errorf("closed %d times, want once", broken.closes)
+			}
+		})
+	}
+}
+
+func TestAReadIsAnsweredByItsConnectionUntilAWriteWasCut(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    brokenConn
+		cut     bool
+		want    string
+		wantErr error
+	}{
+		{
+			name: "no write was cut and the server leaves",
+			args: brokenConn{
+				readErr: io.EOF,
+			},
+			wantErr: io.EOF,
+		},
+		{
+			name: "a write was cut and the read ends with the closed socket",
+			args: brokenConn{
+				readErr:  net.ErrClosed,
+				writeErr: os.ErrDeadlineExceeded,
+			},
+			cut:     true,
+			wantErr: errSocketWrite,
+		},
+		{
+			name: "a write was cut after the last words of the server arrived",
+			args: brokenConn{
+				arrived:  "-ERR",
+				writeErr: os.ErrDeadlineExceeded,
+			},
+			cut:  true,
+			want: "-ERR",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			conn := &cutConn{
+				Conn: &tt.args,
+			}
+			if tt.cut {
+				if _, err := conn.Write([]byte("data")); !errors.Is(err, errSocketWrite) {
+					t.Fatalf("Write = %v, want a cut", err)
+				}
+			}
+			data := make([]byte, takenBytes)
+
+			read, err := conn.Read(data)
+
+			if !errors.Is(err, tt.wantErr) || string(data[:read]) != tt.want {
+				t.Errorf("Read = %q, %v, want %q and %v", data[:read], err, tt.want, tt.wantErr)
 			}
 		})
 	}

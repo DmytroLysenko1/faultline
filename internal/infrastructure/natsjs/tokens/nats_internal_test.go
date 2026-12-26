@@ -44,6 +44,8 @@ const (
 	pollEvery      = 100 * time.Millisecond
 	metaSettles    = 11 * time.Second
 	metaLeaderless = 40 * time.Second
+
+	codeReplicasNeedACluster jetstream.ErrorCode = 10074
 )
 
 func TestMain(m *testing.M) {
@@ -392,6 +394,17 @@ func TestReconcileThatCannotReadTheBucketCreatesNothing(t *testing.T) {
 	if _, created := natsjstest.StreamInfo(t, b.cluster.URLs()[0], StreamName); created ||
 		!natsjs.HasCode(err, natsjstest.CodeStreamUnreadable) {
 		t.Errorf("reconcileBucket = %v, bucket created %t, want the failed read and no bucket", err, created)
+	}
+}
+
+func TestABucketNATSRefusesToCreateIsNotASuccess(t *testing.T) {
+	b := startBed(t, singleNode)
+
+	err := reconcileBucket(t.Context(), b.conn, threeNodes)
+
+	if _, created := natsjstest.StreamInfo(t, b.cluster.URLs()[0], StreamName); created ||
+		!natsjs.HasCode(err, codeReplicasNeedACluster) {
+		t.Errorf("reconcileBucket = %v, bucket created %t, want the refusal and no bucket", err, created)
 	}
 }
 

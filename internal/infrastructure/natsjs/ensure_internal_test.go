@@ -24,6 +24,7 @@ const (
 	readsAfterARefusal  = 3
 	designedLook        = 500 * time.Millisecond
 	slowAnswer          = 500 * time.Millisecond
+	smallerBytes        = 1 << 20
 )
 
 var (
@@ -33,16 +34,17 @@ var (
 
 type laggingStreams struct {
 	jetstream.JetStream
-	lock     sync.Mutex
-	hidden   int
-	hiddenAs error
-	hangs    bool
-	slowBy   time.Duration
-	ownName  bool
-	refusal  error
-	config   jetstream.StreamConfig
-	reads    int
-	updates  int
+	lock          sync.Mutex
+	hidden        int
+	hiddenAs      error
+	hangs         bool
+	slowBy        time.Duration
+	ownName       bool
+	refusal       error
+	refusedUpdate error
+	config        jetstream.StreamConfig
+	reads         int
+	updates       int
 }
 
 func (l *laggingStreams) Stream(ctx context.Context, _ string) (jetstream.Stream, error) {
@@ -74,6 +76,9 @@ func (l *laggingStreams) UpdateStream(context.Context, jetstream.StreamConfig) (
 	l.lock.Lock()
 	defer l.lock.Unlock()
 	l.updates++
+	if l.refusedUpdate != nil {
+		return nil, l.refusedUpdate
+	}
 	return &shownStream{info: &jetstream.StreamInfo{Config: l.config}}, nil
 }
 
@@ -193,6 +198,75 @@ func TestAJustCreatedStreamIsWaitedForOnlyWhereItCanStillAppear(t *testing.T) {
 					t.Errorf("reads, updates, time (-want +got):\n%s", diff)
 				}
 			})
+		})
+	}
+}
+
+func TestAStreamIsEnsuredOnlyWhenNATSHoldsWhatWasAsked(t *testing.T) {
+	smaller := func(config *jetstream.StreamConfig) {
+		config.MaxBytes = smallerBytes
+	}
+	newerVersion := func(config *jetstream.StreamConfig) {
+		config.Metadata = map[string]string{
+			metaVersion: "2",
+		}
+	}
+	unchanged := func(*jetstream.StreamConfig) {}
+	tests := []struct {
+		name    string
+		args    lagArgs
+		holds   func(config *jetstream.StreamConfig)
+		refused error
+		want    int
+		wantErr error
+	}{
+		{
+			name:    "NATS refuses the update",
+			holds:   unchanged,
+			refused: errNoRoom,
+			want:    1,
+			wantErr: errNoRoom,
+		},
+		{
+			name:    "NATS takes the update and holds another limit",
+			holds:   smaller,
+			want:    1,
+			wantErr: ErrStreamDrift,
+		},
+		{
+			name: "NATS takes the create and holds another limit",
+			args: lagArgs{
+				create:  true,
+				ownName: true,
+			},
+			holds:   smaller,
+			wantErr: ErrStreamDrift,
+		},
+		{
+			name: "a newer provision created the stream in between and is not overwritten",
+			args: lagArgs{
+				create: true,
+			},
+			holds:   newerVersion,
+			wantErr: ErrStreamDrift,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			streams, next := lagging(tt.args)
+			tt.holds(&streams.config)
+			streams.refusedUpdate = tt.refused
+
+			err := writer{
+				js: streams,
+			}.apply(t.Context(), next)
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Errorf("apply = %v, want %v", err, tt.wantErr)
+			}
+			if streams.updates != tt.want {
+				t.Errorf("%d updates sent, want %d", streams.updates, tt.want)
+			}
 		})
 	}
 }
