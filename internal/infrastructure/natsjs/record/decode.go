@@ -22,6 +22,25 @@ const (
 	minSpanBytes       = spanPrefixBytes + ids.TraceIDBytes + ids.SpanIDBytes + spanIdentityFields
 )
 
+type stringRole uint8
+
+const (
+	roleNamespace stringRole = 1 << iota
+	roleService
+	roleUnspecifiedOperation
+)
+
+type tableString struct {
+	text    string
+	validAs stringRole
+}
+
+type spanStrings struct {
+	namespace *tableString
+	service   *tableString
+	operation *tableString
+}
+
 func Decode(data []byte, header Header) ([]span.Span, error) {
 	if header.Kind == KindHeartbeat {
 		return nil, nil
@@ -79,7 +98,7 @@ func (c *cursor) fail(cause error, reason string) {
 	}
 }
 
-func (c *cursor) finish(table []string) error {
+func (c *cursor) finish(table []tableString) error {
 	switch {
 	case c.err != nil:
 		return c.err
@@ -128,22 +147,24 @@ func (c *cursor) fixed64() uint64 {
 	return 0
 }
 
-func (c *cursor) stringTable() []string {
+func (c *cursor) stringTable() []tableString {
 	count := c.uvarint()
 	if count > c.weight/spanFootprintBytes*spanIdentityFields || count > uint64(len(c.data)) {
 		c.fail(ErrCorrupt, "more table strings than the weight or the bytes allow")
 		return nil
 	}
-	table := make([]string, 0, count)
+	table := make([]tableString, 0, count)
 	distinct := make(map[string]struct{}, count)
 	for range count {
 		value := c.text()
-		if _, repeated := distinct[value]; repeated {
+		table = append(table, tableString{
+			text: value,
+		})
+		distinct[value] = struct{}{}
+		if len(distinct) != len(table) {
 			c.fail(ErrCorrupt, "duplicate table string")
 			return nil
 		}
-		distinct[value] = struct{}{}
-		table = append(table, value)
 	}
 	return table
 }
@@ -158,7 +179,7 @@ func (c *cursor) text() string {
 	return string(c.take(length))
 }
 
-func (c *cursor) spans(table []string) []span.Span {
+func (c *cursor) spans(table []tableString) []span.Span {
 	count := c.uvarint()
 	if !c.weighs(count) {
 		return nil
@@ -186,7 +207,7 @@ func (c *cursor) fits(spans uint64) bool {
 	return spans > 0 && spans <= uint64(len(c.data)/minSpanBytes)
 }
 
-func (c *cursor) span(out *span.Span, table []string) {
+func (c *cursor) span(out *span.Span, table []tableString) {
 	flags := spanFlag(c.readByte())
 	out.Kind = kind.Kind(c.readByte())
 	out.Operation.Protocol = operation.Protocol(c.readByte())
@@ -199,12 +220,20 @@ func (c *cursor) span(out *span.Span, table []string) {
 		copy(out.ParentSpanID[:], c.take(ids.SpanIDBytes))
 	}
 	out.Interval = c.interval(flags)
-	out.Service.Namespace = c.lookup(table)
-	out.Service.Name = c.lookup(table)
-	out.Operation.Name = c.lookup(table)
 	out.Failed = flags&flagFailed != 0
 	out.CallsExternalSystem = flags&flagExternal != 0
-	c.validate(out, flags)
+	used := spanStrings{
+		namespace: c.lookup(table),
+		service:   c.lookup(table),
+		operation: c.lookup(table),
+	}
+	if c.err != nil {
+		return
+	}
+	out.Service.Namespace = used.namespace.text
+	out.Service.Name = used.service.text
+	out.Operation.Name = used.operation.text
+	c.validate(out, flags, used)
 }
 
 func (c *cursor) interval(flags spanFlag) eventtime.Interval {
@@ -236,42 +265,71 @@ func (c *cursor) timed(end uint64) eventtime.Interval {
 	return eventtime.FromUnixNanos(end-latency, end)
 }
 
-func (c *cursor) lookup(table []string) string {
+func (c *cursor) lookup(table []tableString) *tableString {
 	index := c.uvarint()
 	if index > c.referenced || index >= uint64(len(table)) {
 		c.fail(ErrCorrupt, "table string used out of first-appearance order")
-		return ""
+		return nil
 	}
 	if index == c.referenced {
 		c.referenced++
 	}
-	return table[index]
+	return &table[index]
 }
 
-func (c *cursor) validate(observed *span.Span, flags spanFlag) {
-	if c.err != nil {
-		return
-	}
-	if err := checkSpan(observed, flags); err != nil {
+func (c *cursor) validate(observed *span.Span, flags spanFlag, used spanStrings) {
+	if err := checkSpan(observed, flags, used); err != nil {
 		c.err = fmt.Errorf("%w: %w", ErrCorrupt, err)
 	}
 }
 
-func checkSpan(observed *span.Span, flags spanFlag) error {
+func checkSpan(observed *span.Span, flags spanFlag, used spanStrings) error {
 	if err := checkIDs(observed, flags); err != nil {
 		return err
 	}
 	if observed.Kind.Normalized() != observed.Kind {
 		return errUnknownKind
 	}
+	if err := used.checkService(observed.Service); err != nil {
+		return err
+	}
+	return used.operation.checkOperation(observed.Operation)
+}
+
+func (s spanStrings) checkService(service resource.ServiceRef) error {
+	if s.namespace.is(roleNamespace) && s.service.is(roleService) {
+		return nil
+	}
 	source := resource.Resource{
-		ServiceName:      observed.Service.Name,
-		ServiceNamespace: observed.Service.Namespace,
+		ServiceName:      service.Name,
+		ServiceNamespace: service.Namespace,
 	}
 	if err := source.Validate(); err != nil {
 		return err
 	}
-	return observed.Operation.Validate()
+	s.namespace.validAs |= roleNamespace
+	s.service.validAs |= roleService
+	return nil
+}
+
+func (s *tableString) checkOperation(observed operation.Operation) error {
+	role := operationRole(observed.Protocol)
+	if s.is(role) {
+		return nil
+	}
+	if err := observed.Validate(); err != nil {
+		return err
+	}
+	s.validAs |= role
+	return nil
+}
+
+func operationRole(protocol operation.Protocol) stringRole {
+	return roleUnspecifiedOperation << protocol
+}
+
+func (s *tableString) is(role stringRole) bool {
+	return s.validAs&role != 0
 }
 
 func checkIDs(observed *span.Span, flags spanFlag) error {
