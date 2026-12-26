@@ -50,6 +50,7 @@ const (
 	unboundedPublish   = time.Minute
 	pauseSubject       = "pause.before.upload"
 	pausedClient       = "paused-upload"
+	patientReadBack    = 1 << 20
 	overSocketBuffers  = 6 << 20
 	largeSection       = overSocketBuffers / 4
 	replicatedConflict = `{"error":{"code":400,"err_code":10164,"description":"wrong last sequence"}}`
@@ -403,20 +404,15 @@ func (w *world) uploadsOver(t *testing.T, name string) *natsjs.Link {
 	if err != nil {
 		t.Fatalf("jetstream: %v", err)
 	}
+	read, err := w.operator.Stream(t.Context(), objStreamPrefix+w.options.objectBucket())
+	if err != nil {
+		t.Fatalf("operator bucket: %v", err)
+	}
 	w.store.buckets.data = data
+	w.store.buckets.read = read
 	w.store.chunkBytes = overSocketBuffers
+	w.options.VerifyRate = patientReadBack
 	return link
-}
-
-func (w *world) metaSent() *atomic.Bool {
-	var sent atomic.Bool
-	w.proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
-		if isMeta(f) {
-			sent.Store(true)
-		}
-		return natsjstest.Forward()
-	})
-	return &sent
 }
 
 func imageWithSectionsOf(t *testing.T, size int) []byte {
@@ -446,7 +442,6 @@ func TestAnUploadSurvivesAServerThatPausesLongerThanTheWriteBudget(t *testing.T)
 		t.Fatalf("pause the server: %v", err)
 	}
 	paused.waitHeld(t)
-	metaSent := w.metaSent()
 	if err := spoolCheckpoint(t, sink, firstPosition, imageWithSectionsOf(t, largeSection)); err != nil {
 		t.Fatalf("spool: %v", err)
 	}
@@ -457,10 +452,10 @@ func TestAnUploadSurvivesAServerThatPausesLongerThanTheWriteBudget(t *testing.T)
 	paused.release()
 
 	stats := w.settled(t, func(stats *Stats) bool {
-		return metaSent.Load() || stats.Cycles > 0
+		return stats.Cycles > 0
 	})
-	if !metaSent.Load() {
-		t.Errorf("the paused upload ended before every chunk was acknowledged: %s", droppedText(stats))
+	if stats.Committed != 1 {
+		t.Errorf("the paused upload was not committed: %s", droppedText(stats))
 	}
 }
 
