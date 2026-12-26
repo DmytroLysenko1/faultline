@@ -169,7 +169,8 @@ A newer `config_version` means the image is older than the topology: roll the im
 |---|---|---|
 | any line with `level=ERROR` | page | one Error per run names the incident |
 | `msg ∈ {lifecycle.stop_failed, lease.lost} ∧ followup=true` (Warn) | ticket | a stop failure or a lease loss next to an incident that already paged: one page, one ticket for the leak; ship this rule together with the page rule |
-| Warn `otlp.export.overloaded` | ticket | the stream is full or the journal is slow: senders get `RESOURCE_EXHAUSTED` with `RetryInfo`, on 4318 `429` with `Retry-After: 1` |
+| any Warn with `state=raised` | ticket | a self-alert: what each one means and what to do is in [Self-alerts](#self-alerts). `state=cleared` (Info) is its end |
+| Warn `otlp.export.overloaded` | ticket | the stream is full: senders get `RESOURCE_EXHAUSTED` with `RetryInfo`, on 4318 `429` with `Retry-After: 1`. A slow or silent journal is Error `otlp.export.unavailable` instead, `UNAVAILABLE` or `503` for the sender |
 | Warn `lifecycle.still_waiting{state=connecting}` or `{state=waiting_streams}` lasting minutes | ticket | NATS is down or JetStream is out of storage |
 | Warn `otlp.admission.rejected` | none, see runbook | a retryable refusal before the body is decoded: [Refusals with `RESOURCE_EXHAUSTED`](#refusals-with-resource_exhausted) |
 | Warn `otlp.export.too_slow` | none, see runbook | a body not delivered within the 15 s hold limit, the client retries: [Refusals with `RESOURCE_EXHAUSTED`](#refusals-with-resource_exhausted), row `slots` |
@@ -177,6 +178,49 @@ A newer `config_version` means the image is older than the topology: roll the im
 | Warn `otlp.http.server.failed` | none, ticket for lasting TLS errors | a TLS handshake on 4318 that did not finish: a port scan, a TCP probe, a client without TLS or one that does not trust the certificate; the client sees its connection closed, after a `400` if it spoke plain HTTP. Scans and probes stay none. A ticket: for minutes the `error` carries `remote error: tls:` (the peer refused the handshake, for example it does not trust the certificate), `client offered only unsupported versions` (a client below TLS 1.3) or `unsupported application protocols` (no `http/1.1` in its ALPN). Such lines show that some peer sent this, not that it is a real client: anyone who reaches the port can produce them, so check your senders first. Their absence proves nothing: all causes share one line per 10 s, so a scan can hide a certificate failure (`suppressed_lines` above 0 means lines were dropped), and 4317 logs no failed handshake at all; the senders' own logs are the proof. The same event at Error, a failing `Accept` for example, pages |
 | Warn `otlp.connections.refused` | none, see runbook | a new connection closed at accept, the client retries: [`otlp.connections.refused`](#otlpconnectionsrefused) |
 | Warn `lifecycle.forced_stop` | none | a normal outcome: a server closed by force whose goroutine exited, or unflushed tracing |
+
+### Self-alerts
+
+faultline watches itself and logs one line when an alert starts (Warn, `state=raised`) and one when it ends (Info, `state=cleared`). The name of the alert is the `msg` of the line. Every `pipeline.stats` line, once in 30 s, also carries the group `alerts` with the state of every alert of the role:
+
+| State | What it says |
+|---|---|
+| `raised` | the alert is on; it stays on while its source is silent, because silence proves no recovery |
+| `ok` | the last answer of the source was good |
+| `unknown` | nothing proves either: the source has not answered yet or its answer is too old, a ratio has too little traffic, or a bad value has not lasted long enough to raise the alert |
+
+`ingester` prints 8 alerts (`auth.*` and `nats.*`), `processor` 13 (`windows.*`, `pairing.*`, `journal.*` and `nats.*`), `all` prints all 19. Every replica judges for itself, so one cause can raise the same alert on each `ingester`. The `auth.*` and `nats.*` alerts are explained under [Tokens](#tokens).
+
+When several are on, start with the first of them in this list: `auth.token_directory_stale` (all ingest is refused), `journal.sequence_gap` (records are lost), `journal.poison_records`, `windows.watermark_lag_high`, then the rest.
+
+| Alert | What it means | What to do |
+|---|---|---|
+| `journal.sequence_gap` | the processor found numbers missing in the stream: records disappeared before it read them (`feed.sequence_gap_records`) | find who purged the stream or restored its volume; the spans of the gap are not in the graph and cannot be recovered |
+| `journal.poison_records` | a record could not be decoded and was moved to the stream `DLQ` (`feed.dead_lettered`) | look at the messages of `DLQ`: a damaged record or a foreign writer. A record of a newer ingester is not the cause: the processor does not move it to `DLQ`, it stops with Error `lifecycle.component_exit`. While `feed.dead_letter_stalled_seconds` is printed the `DLQ` does not take the record and reading waits for it |
+| `journal.heartbeat_conflict_unread` | the idle heartbeat met a record that the feed has not read (`feed.heartbeat_conflicts_unread`): windows of a silent stream are not closed | is `feed.read` growing? If not, the consumer is stuck: restart the processor, it resumes from its checkpoint |
+| `pairing.saturated` | more calls wait for their second half than `max_pending`, the oldest were dropped (`pairing.evicted`): edges are missing calls | raise `PAIRING_MAX_PENDING` together with `GOMEMLIMIT`, or shorten `PAIRING_TTL` |
+| `pairing.tombstones_evicting` | the memory of finished calls is full (`pairing.tombstone_evicted`): a span sent twice may be counted twice | shorten `TOMBSTONE_TTL`, or raise `TOMBSTONE_MAX` together with `GOMEMLIMIT` |
+| `windows.watermark_lag_high` | the event time stands still or is far behind the clock | does traffic arrive (`ingest.accepted_spans`), is `feed.read` growing? |
+| `windows.late_drop_ratio_high` | more than 1 % of the calls came after their window had closed | the senders' queues and retries; `WATERMARK_DELAY` |
+| `windows.clock_skew_ratio_high` | more than 1 % of the calls carry a time ahead of the clock | NTP on the hosts that send |
+| `windows.cardinality_limit_reached` | a service has more operations than the limit, the rest are counted together in its overflow series; the line names it in `services` | route rules for that service (`ROUTE_RULES_FILE`), or `MAX_OPERATIONS_PER_SERVICE` |
+| `windows.series_limit_reached` | the number of series of all services together is at its limit | the same route rules, or `MAX_SERIES` together with `GOMEMLIMIT` |
+| `windows.sketch_budget_exhausted` | latency samples were dropped, percentiles are less exact | `SKETCH_MAX_ENTRIES`, together with `GOMEMLIMIT` |
+
+The three `journal.*` alerts count what this processor has read. If it cannot read the journal at all, nothing new is counted, so they print `ok`, and one that was raised clears after two reports: until the next change adds an alert for that, watch `feed.read` and the lines `lifecycle.still_waiting`.
+
+Counters in the groups `journal`, `feed`, `checkpoint`, `lease` and `ingest` run from the start of the process. Two fields cover only the time since the previous line. `checkpoint.pause_max_ms` is the longest pause for a checkpoint. `journal.puback_p99_ms` names the bound of the histogram the 99th percentile falls under; `puback_p99_over_ms` instead means it is above the last bound, and neither field means that no write was acknowledged and none timed out. Read it together with `journal.interrupted`: an export its client gave up on is counted there and not in the histogram, so clients that give up early hide a slow NATS from the percentile.
+
+In the group `journal` the fields `published`, `duplicates`, `failed` and `encode_too_large` count records, one per partition an export touches; `interrupted`, `doomed` and `closing` count exports. With the single partition served today an export is one record, so it is counted exactly once.
+
+A checkpoint that is due goes through two stages, and the group `checkpoint` shows each of them.
+
+- The processor writes the image to a spool file in `CHECKPOINT_DIR`. `spool_failed` counts the failures of this stage by step: `begin` (the file cannot be opened), `write` (the image cannot be written) and `close` (the file cannot be finished). A full disk shows as `write`, or as `close` when only the last part of the image, up to 1 MiB, does not fit. The text of the error is not kept: check the free space and the rights of `CHECKPOINT_DIR`. If `last_failure` is `lease_lost` or `pointer_foreign`, the disk is not the reason: the upload has ended, and a checkpoint that still comes counts under `begin` or `close`. A failure of this stage does not change `last_failure`.
+- The upload sends the file to the bucket and moves the pointer to it. `last_failure` names the step that failed and, after a slash, the cause when it has a name: `upload/bucket_full` is a full checkpoint bucket, `upload/timeout` is a NATS that did not answer. A bare step, such as `upload`, is a cause without a name, for example a spool file that cannot be read back; the text of the error is not kept. `lease_lost` and `pointer_foreign` are causes without a step, and after either this processor writes no more checkpoints. `lease_lost`: a later processor has the partition. `pointer_foreign`: the pointer is missing, damaged or older than this processor, so look at the checkpoint bucket and not for a second processor.
+
+`skipped` counts, by reason, the checkpoints that were not tried or were given up. Do not add the reasons up: `final_skipped` means that the final checkpoint of the stop reached the upload and did not land, for whatever reason. It may come on top of another reason or of `last_failure`; alone it means that the stop had no time left to start the upload of the final checkpoint. Only `retention_suspended` is about a checkpoint that landed: the lease was suspended, so the journal behind it was not trimmed.
+
+`last_failure` and `last_sweep_error` (the cause alone) stay after the recovery. A failure in the spool or before the pointer moves is over when `committed_age_seconds` is small again. The age says nothing about two others. After `commit` the checkpoint is in place but the journal behind it was not trimmed: it is over when `feed.purged_through` grows again (`feed.purge_failures` does not count every such failure). A failed sweep leaves old objects in the bucket and does not stop checkpoints either, and no field says that it recovered: watch `skipped.bucket_full` and `upload/bucket_full`.
 
 A late Error `lease.lost` can arrive up to about 10 s after the partition stopped (the layers above it stop first); it is the same incident, no extra rule.
 
@@ -334,12 +378,12 @@ hack/faultline-tokens.sh revoke <id>
 
 **The bucket is not backed up.** Never restore it, or the NATS volume, from a backup or a snapshot: a restore brings back revoked tokens. A lost bucket is recreated and every token issued again (below).
 
-**Alerts** (self-alerts in the faultline log):
+**Alerts** ([self-alerts](#self-alerts) about the tokens and the rights of the role). `unknown` on an `auth.*` alert means that the check it rests on has not been answered for 45 s, or never, or that its answer was refused because the bucket config drifted (`auth.token_bucket_drift` is raised then). `auth.tokens.config_age_seconds` and `auth.tokens.state_age_seconds` say how long, and are missing when there was no answer at all. There is one more case: after `auth.token_sequence_regressed` the checks are answered and nothing drifted, but the directory stays stale until the bucket is recreated, so `auth.token_mass_revoke` prints `unknown`. `unknown` on a `nats.*` alert means that the last probe of some link has no answer yet. A probe runs every 10 minutes and after each reconnect, so while NATS is silent an `ok` there can rest on an answer up to 10 minutes old, until the next change also looks at the connections.
 
 | Alert | What it means | What to do |
 |---|---|---|
 | `auth.token_directory_stale` | no fresh check of the bucket for 45 s: every request gets `UNAVAILABLE`, on 4318 `503` | Warn `tokens.check_failed{reason=drifted}` in the log: a field that lets grants in or hides them (`Subjects`, `Sources`, `MaxAge`, `MaxMsgs`, `MaxBytes`, …) differs from the reference, run `faultline tokens init`, and if it reports a recreate, [Tokens / recreate the bucket](#tokens--recreate-the-bucket); any other `reason`: NATS and the KV group leader |
-| `auth.token_bucket_drift` | the bucket config differs from the reference in a write-contract field (`NoAck`, `Discard`, `Duplicates`, `RePublish`, `AllowRollup`, …); ingest goes on. Placement fields (`Replicas`, `Storage`, `DenyDelete`, …) raise no alert, only Warn `tokens.bucket_config_differs` at the first load | `faultline tokens init` |
+| `auth.token_bucket_drift` | the bucket config differs from the reference; Error `tokens.bucket_drift` lists the fields that differed when the drift began; a field that drifts later and stops the refresh is named by Warn `tokens.check_failed{reason=drifted}`. At a start that such a field refuses there is no `tokens.bucket_drift`: the only Error is `lifecycle.start_failed` with the fields in it, or it is a Warn with `followup=true` when another component had already failed and has the Error. Warn `tokens.bucket_config_differs` before it lists every field that differs, also when the start is refused because the bucket holds too many keys: `lifecycle.start_failed` then names only the number of keys. A write-contract field (`NoAck`, `Discard`, `Duplicates`, `RePublish`, `AllowRollup`, …): ingest goes on. A field that decides which tokens exist (`Subjects`, `Sources`, `Retention`, `MaxAge`, …): the list is not refreshed, and after 45 s `auth.token_directory_stale` joins. Placement fields (`Replicas`, `Storage`, `DenyDelete`, …) raise no alert, only the same Warn `tokens.bucket_config_differs` at the first load | `faultline tokens init` |
 | `auth.token_revoke_blocked` | the bucket denies purge or is sealed: `revoke` cannot work | [Tokens / recreate the bucket](#tokens--recreate-the-bucket), in a maintenance window |
 | `auth.token_sequence_regressed` | the bucket went back in time within its epoch (a restore): the directory stays stale until the bucket is recreated | [Tokens / recreate the bucket](#tokens--recreate-the-bucket), now |
 | `auth.token_epoch_changed` | the bucket was recreated; held for an hour | if you did not recreate it: [Tokens / recreate the bucket](#tokens--recreate-the-bucket) |
