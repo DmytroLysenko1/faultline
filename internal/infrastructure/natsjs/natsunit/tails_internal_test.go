@@ -1,0 +1,746 @@
+package natsunit
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit/natsunittest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tail"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
+)
+
+const mostPartitions = 256
+
+type streamAnswer func(ctx context.Context, partition uint16) (*tail.Reading, error)
+
+type scriptedReads struct {
+	answer streamAnswer
+	asked  []uint16
+}
+
+func (s *scriptedReads) Stream(ctx context.Context, partition uint16) (*tail.Reading, error) {
+	s.asked = append(s.asked, partition)
+	return s.answer(ctx, partition)
+}
+
+func neverAnswers(ctx context.Context, _ uint16) (*tail.Reading, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func answersAfter(wait time.Duration, source timeSource) streamAnswer {
+	return func(ctx context.Context, _ uint16) (*tail.Reading, error) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(wait):
+			return quietReading(source), nil
+		}
+	}
+}
+
+func answersWith(source timeSource) streamAnswer {
+	return answersAfter(0, source)
+}
+
+func answersFromItsOwnLeader(_ context.Context, partition uint16) (*tail.Reading, error) {
+	reading := quietReading(clock.System{})
+	reading.Leader = fmt.Sprintf("faultline-nats-%d.faultline-nats", partition)
+	return reading, nil
+}
+
+func answersReading(reading *tail.Reading) streamAnswer {
+	return func(context.Context, uint16) (*tail.Reading, error) {
+		return reading, nil
+	}
+}
+
+func refusesWith(err error) streamAnswer {
+	return func(context.Context, uint16) (*tail.Reading, error) {
+		return nil, err
+	}
+}
+
+func quietReading(source timeSource) *tail.Reading {
+	now := source.Now()
+	return &tail.Reading{
+		TakenAt:    now,
+		ServerTime: now,
+		First:      1,
+		Last:       10,
+		FirstTime:  now.Add(-time.Minute),
+		LastTime:   now.Add(-time.Second),
+		Messages:   10,
+		Bytes:      250,
+		MaxBytes:   1_000,
+		Leader:     "n0",
+	}
+}
+
+func followsQuietly(*tail.Reading) error {
+	return nil
+}
+
+func followOf(role string) func(*tail.Reading) error {
+	if holdsPartition(role) {
+		return followsQuietly
+	}
+	return nil
+}
+
+func tailsOf(role string, partitions int, source timeSource, answer streamAnswer) (*tails, *scriptedReads) {
+	topology := rightstest.Topology()
+	topology.Partitions = partitions
+	reads := &scriptedReads{
+		answer: answer,
+	}
+	watch := newTails(&Conns{
+		role: role,
+	}, &TailConfig{
+		Streams: topology,
+		Clock:   source,
+		Follow:  followOf(role),
+	})
+	watch.reads, watch.started = reads, source.Now()
+	return watch, reads
+}
+
+func sampledBy(t *testing.T, watch *tails, now time.Time) *selfalert.Sample {
+	t.Helper()
+	sample := &selfalert.Sample{
+		Now: now,
+	}
+	watch.sample(t.Context(), sample)
+	return sample
+}
+
+func labelsOf(measures []selfalert.Measure) []string {
+	var labels []string
+	for _, measure := range measures {
+		labels = append(labels, measure.Partition)
+	}
+	return labels
+}
+
+func TestTheConnectionNamesTheRole(t *testing.T) {
+	const withFollow, withoutFollow = true, false
+	tests := []struct {
+		name    string
+		role    string
+		follows bool
+		want    []selfalert.Alert
+		wantErr error
+	}{
+		{
+			name:    "ingester without follow",
+			role:    rights.IngesterName,
+			follows: withoutFollow,
+			want: []selfalert.Alert{
+				{
+					Event: selfalert.NATSStateUnread,
+				},
+				{
+					Event: selfalert.StreamNearFull,
+				},
+			},
+		},
+		{
+			name:    "ingester with follow",
+			role:    rights.IngesterName,
+			follows: withFollow,
+			wantErr: ErrFollowMismatch,
+		},
+		{
+			name:    "processor with follow",
+			role:    rights.ProcessorName,
+			follows: withFollow,
+			want: []selfalert.Alert{
+				{
+					Event: selfalert.NATSStateUnread,
+				},
+			},
+		},
+		{
+			name:    "processor without follow",
+			role:    rights.ProcessorName,
+			follows: withoutFollow,
+			wantErr: ErrFollowMismatch,
+		},
+		{
+			name:    "all with follow",
+			role:    rights.AllName,
+			follows: withFollow,
+			want: []selfalert.Alert{
+				{
+					Event: selfalert.NATSStateUnread,
+				},
+				{
+					Event: selfalert.StreamNearFull,
+				},
+			},
+		},
+		{
+			name:    "all without follow",
+			role:    rights.AllName,
+			follows: withoutFollow,
+			wantErr: ErrFollowMismatch,
+		},
+		{
+			name:    "a role with a typing mistake",
+			role:    "procesor",
+			follows: withFollow,
+			wantErr: rights.ErrUnknownRole,
+		},
+		{
+			name:    "a user that runs no role",
+			role:    rights.ProvisionerName,
+			follows: withFollow,
+			wantErr: rights.ErrUnknownRole,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config := &TailConfig{
+				Streams: rightstest.Topology(),
+				Clock:   clock.System{},
+			}
+			if tt.follows {
+				config.Follow = followsQuietly
+			}
+
+			layer, err := TailLayer(&Conns{
+				role: tt.role,
+			}, config)
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("TailLayer = %v, want %v", err, tt.wantErr)
+			}
+			alerts := selfalert.NewEvaluator(layer.Alerts).Alerts()
+			if diff := cmp.Diff(tt.want, alerts, emptyIsNil()); diff != "" {
+				t.Errorf("alerts of the layer (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func emptyIsNil() cmp.Option {
+	return cmp.FilterValues(func(one, other []selfalert.Alert) bool {
+		return len(one) == 0 && len(other) == 0
+	}, cmp.Ignore())
+}
+
+type sweepSeen struct {
+	Took      time.Duration
+	Calls     int
+	FirstNext uint16
+}
+
+func TestASweepEndsInTimeAndStartsElsewhereNext(t *testing.T) {
+	tests := []struct {
+		name       string
+		partitions int
+		answer     streamAnswer
+		want       sweepSeen
+	}{
+		{
+			name:       "every partition answers",
+			partitions: mostPartitions,
+			answer:     answersWith(clock.System{}),
+			want: sweepSeen{
+				Calls:     mostPartitions,
+				FirstNext: 0,
+			},
+		},
+		{
+			name:       "slow answers end at the bound of the sweep",
+			partitions: mostPartitions,
+			answer:     answersAfter(1_500*time.Millisecond, clock.System{}),
+			want: sweepSeen{
+				Took:      28 * time.Second,
+				Calls:     19,
+				FirstNext: 19,
+			},
+		},
+		{
+			name:       "a silent read ends at its own bound",
+			partitions: 1,
+			answer:     neverAnswers,
+			want: sweepSeen{
+				Took:  2 * time.Second,
+				Calls: 1,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				watch, reads := tailsOf(rights.IngesterName, tt.partitions, clock.System{}, tt.answer)
+				began := time.Now()
+
+				watch.sweep(t.Context())
+
+				got := sweepSeen{
+					Took:  time.Since(began),
+					Calls: len(reads.asked),
+				}
+				reads.asked = nil
+				watch.sweep(t.Context())
+				got.FirstNext = reads.asked[0]
+				difftest.Assert(t, "the sweep", tt.want, got)
+			})
+		})
+	}
+}
+
+func TestStopEndsASilentReadAndTheReportDoesNotWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		watch, reads := tailsOf(rights.AllName, 1, clock.System{}, neverAnswers)
+		layer := watch.layer()
+		began := time.Now()
+		watch.watch(t.Context(), rolestacktest.Idle(), reads)
+		synctest.Wait()
+
+		layer.Refresh()
+		layer.Refresh()
+		layer.Sample(t.Context(), &selfalert.Sample{})
+		groups := layer.StatsGroups(t.Context())
+		stopping, cancel := context.WithTimeout(t.Context(), layer.StopBudget)
+		defer cancel()
+		err := layer.Unit.Stop(stopping)
+
+		if err != nil {
+			t.Errorf("Stop = %v, want nil", err)
+		}
+		difftest.Assert(t, "time of a report and a stop beside a silent read", time.Duration(0), time.Since(began))
+		difftest.Assert(t, "groups before the first answer", map[string]any{
+			"partition":     "p0",
+			"stream_unread": "not_read_yet",
+		}, groupValues(t, groups))
+	})
+}
+
+func TestTheTailsEndOnlyWithTheirStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		watch, reads := tailsOf(rights.IngesterName, 1, clock.System{}, answersWith(clock.System{}))
+		starting, cancel := context.WithCancel(t.Context())
+		watch.watch(starting, rolestacktest.Idle(), reads)
+		synctest.Wait()
+
+		cancel()
+		watch.refresh()
+		synctest.Wait()
+
+		difftest.Assert(t, "reads after the end of the start", []uint16{0, 0}, reads.asked)
+		if err := watch.Stop(t.Context()); err != nil {
+			t.Errorf("Stop = %v, want nil", err)
+		}
+	})
+}
+
+func TestTheTailsStopBeforeTheyStart(t *testing.T) {
+	watch, _ := tailsOf(rights.IngesterName, 1, clock.System{}, neverAnswers)
+	if err := watch.Stop(t.Context()); err != nil {
+		t.Errorf("Stop = %v, want nil", err)
+	}
+}
+
+func TestMemoryAndReportDoNotGrowWithPartitions(t *testing.T) {
+	const builds, sweeps, bytesPerPartition = 7, 6, 1_024
+	filled := func(partitions int) *tails {
+		watch, _ := tailsOf(rights.AllName, partitions, clock.System{}, answersFromItsOwnLeader)
+		for range sweeps {
+			watch.sweep(t.Context())
+		}
+		return watch
+	}
+	var grown []uint64
+	for range builds {
+		grown = append(grown, heaptest.Growth(func() any {
+			return filled(mostPartitions)
+		}))
+	}
+	slices.Sort(grown)
+	perPartition := grown[len(grown)/2] / mostPartitions
+	t.Logf("the tails keep %d B per partition", perPartition)
+	if perPartition > bytesPerPartition {
+		t.Errorf("the tails keep %d B per partition, want at most %d", perPartition, bytesPerPartition)
+	}
+	one, many := filled(1), filled(mostPartitions)
+	fieldsOfOne, fieldsOfMany := groupValues(t, one.statsGroups(t.Context())), groupValues(t, many.statsGroups(t.Context()))
+	difftest.Assert(t, "fields of the report", len(fieldsOfOne), len(fieldsOfMany))
+	runtime.KeepAlive(many)
+}
+
+func groupValues(t *testing.T, groups []slog.Attr) map[string]any {
+	t.Helper()
+	if len(groups) != 1 || groups[0].Key != "stream" {
+		t.Fatalf("groups = %v, want one group stream", groups)
+	}
+	values := map[string]any{}
+	for _, attr := range groups[0].Value.Group() {
+		values[attr.Key] = attr.Value.Any()
+	}
+	return values
+}
+
+func TestOneMissedReadIsNotAnAlert(t *testing.T) {
+	const reports = 8
+	tests := []struct {
+		name   string
+		missed int
+		want   selfalert.State
+	}{
+		{
+			name: "every read answered",
+			want: selfalert.StateOK,
+		},
+		{
+			name:   "one read missed",
+			missed: 1,
+			want:   selfalert.StateOK,
+		},
+		{
+			name:   "two reads missed",
+			missed: 2,
+			want:   selfalert.StateRaised,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			watchClock := clocktest.NewManual(time.Unix(1_000_000, 0))
+			watch, reads := tailsOf(rights.IngesterName, 1, watchClock, answersWith(watchClock))
+			evaluator := selfalert.NewEvaluator(watch.alerts())
+			worst := selfalert.StateUnknown
+			for report := range reports {
+				if report == reports-tt.missed {
+					reads.answer = refusesWith(context.DeadlineExceeded)
+				}
+				watch.sweep(t.Context())
+				watchClock.Advance(rolestack.RefreshAhead)
+				evaluator.Evaluate(sampledBy(t, watch, watchClock.Now()))
+				worst = max(worst, evaluator.Alerts()[0].State)
+				watchClock.Advance(rolestack.ReportInterval - rolestack.RefreshAhead)
+			}
+			difftest.Assert(t, "the worst state of "+selfalert.NATSStateUnread, tt.want, worst)
+		})
+	}
+}
+
+func TestTailsReadAtStartAndOnEveryAsk(t *testing.T) {
+	tests := []struct {
+		name   string
+		role   string
+		refuse bool
+		want   []string
+	}{
+		{
+			name: "a role with a partition follows every reading",
+			role: rights.AllName,
+			want: []string{"read p0", "follow", "read p0", "follow", "read p0", "follow"},
+		},
+		{
+			name: "the ingester only reads",
+			role: rights.IngesterName,
+			want: []string{"read p0", "read p0", "read p0"},
+		},
+		{
+			name:   "a refused reading is not followed",
+			role:   rights.ProcessorName,
+			refuse: true,
+			want:   []string{"read p0", "read p0", "read p0"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var calls []string
+				watch, reads := tailsOf(tt.role, 1, clock.System{}, func(_ context.Context, partition uint16) (*tail.Reading, error) {
+					calls = append(calls, "read "+natsjs.PartitionLabel(partition))
+					if tt.refuse {
+						return nil, natsjs.ErrNoQuorum
+					}
+					return quietReading(clock.System{}), nil
+				})
+				if holdsPartition(tt.role) {
+					watch.config.Follow = func(*tail.Reading) error {
+						calls = append(calls, "follow")
+						return nil
+					}
+				}
+				watch.watch(t.Context(), rolestacktest.Idle(), reads)
+				synctest.Wait()
+
+				for range 2 {
+					watch.refresh()
+					synctest.Wait()
+				}
+
+				if err := watch.Stop(t.Context()); err != nil {
+					t.Errorf("Stop = %v, want nil", err)
+				}
+				difftest.Assert(t, "calls", tt.want, calls)
+			})
+		})
+	}
+}
+
+type doubtSeen struct {
+	Labels []string
+	State  selfalert.State
+	Worst  string
+}
+
+func TestARoleNamesItsOwnDoubt(t *testing.T) {
+	tests := []struct {
+		name   string
+		role   string
+		stream error
+		follow error
+		want   doubtSeen
+	}{
+		{
+			name:   "all beyond the tail",
+			role:   rights.AllName,
+			follow: tail.ErrBeyondTail,
+			want: doubtSeen{
+				Labels: []string{"p0/stream", "p0/position/position_beyond_tail"},
+				State:  selfalert.StateRaised,
+				Worst:  "p0/position/position_beyond_tail",
+			},
+		},
+		{
+			name:   "processor with records gone",
+			role:   rights.ProcessorName,
+			follow: tail.ErrRecordsGone,
+			want: doubtSeen{
+				Labels: []string{"p0/stream", "p0/position/records_gone"},
+				State:  selfalert.StateRaised,
+				Worst:  "p0/position/records_gone",
+			},
+		},
+		{
+			name:   "processor without a journal reading",
+			role:   rights.ProcessorName,
+			stream: natsjs.ErrNoLeader,
+			want: doubtSeen{
+				Labels: []string{"p0/stream/no_leader", "p0/position/no_journal_reading"},
+				State:  selfalert.StateRaised,
+				Worst:  "p0/stream/no_leader",
+			},
+		},
+		{
+			name: "all without a doubt",
+			role: rights.AllName,
+			want: doubtSeen{
+				Labels: []string{"p0/stream", "p0/position"},
+				State:  selfalert.StateOK,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			watchClock := clocktest.NewManual(time.Unix(1_000_000, 0))
+			watch, reads := tailsOf(tt.role, 1, watchClock, answersWith(watchClock))
+			if tt.stream != nil {
+				reads.answer = refusesWith(tt.stream)
+			}
+			watch.config.Follow = func(*tail.Reading) error {
+				return tt.follow
+			}
+			evaluator := selfalert.NewEvaluator(selfalert.ReadRules(tail.FreshFor))
+			got := doubtSeen{}
+			for range 4 {
+				watch.sweep(t.Context())
+				sample := sampledBy(t, watch, watchClock.Now())
+				got.Labels = labelsOf(sample.Reads.Unread)
+				for _, line := range evaluator.Evaluate(sample) {
+					got.Worst = line.Reading.Partition
+				}
+				watchClock.Advance(rolestack.ReportInterval)
+			}
+			got.State = evaluator.Alerts()[0].State
+			difftest.Assert(t, "the doubt", tt.want, got)
+		})
+	}
+}
+
+func TestTheWorstPartitionIsNamed(t *testing.T) {
+	fills := []int64{100, 800, 300}
+	watchClock := clocktest.NewManual(time.Unix(1_000_000, 0))
+	watch, _ := tailsOf(rights.IngesterName, len(fills), watchClock, func(_ context.Context, partition uint16) (*tail.Reading, error) {
+		reading := quietReading(watchClock)
+		reading.Bytes = fills[partition]
+		return reading, nil
+	})
+
+	watch.sweep(t.Context())
+
+	sample := sampledBy(t, watch, watchClock.Now())
+	difftest.Assert(t, "fills", []selfalert.Measure{
+		{
+			AtLeast:   0.1,
+			AtMost:    0.1,
+			Partition: "p0",
+		},
+		{
+			AtLeast:   0.8,
+			AtMost:    0.8,
+			Partition: "p1",
+		},
+		{
+			AtLeast:   0.3,
+			AtMost:    0.3,
+			Partition: "p2",
+		},
+	}, sample.Stream.Fills)
+	named := groupValues(t, watch.statsGroups(t.Context()))
+	difftest.Assert(t, "partition and fill of the group", []any{"p1", 0.8}, []any{named["partition"], named["fill"]})
+}
+
+func TestASilentControlConnectionProvesNothing(t *testing.T) {
+	tests := []struct {
+		name        string
+		counters    linkCounters
+		answer      func(source timeSource) streamAnswer
+		silence     time.Duration
+		wantWrites  *selfalert.Writes
+		wantOpening *selfalert.WriteRights
+	}{
+		{
+			name:        "an answer a minute old",
+			answer:      answersWith,
+			silence:     60 * time.Second,
+			wantWrites:  &selfalert.Writes{},
+			wantOpening: &selfalert.WriteRights{},
+		},
+		{
+			name:    "an answer older than a minute",
+			answer:  answersWith,
+			silence: 61 * time.Second,
+		},
+		{
+			name: "a refusal is no answer",
+			answer: func(timeSource) streamAnswer {
+				return refusesWith(&jetstream.APIError{
+					Code:        403,
+					Description: "refused",
+				})
+			},
+		},
+		{
+			name: "silence with a write open on another link",
+			counters: linkCounters{
+				writeNotDenied: 1,
+			},
+			answer:  answersWith,
+			silence: 61 * time.Second,
+			wantOpening: &selfalert.WriteRights{
+				NotDenied: true,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			watchClock := clocktest.NewManual(time.Unix(1_000_000, 0))
+			watch, _ := tailsOf(rights.IngesterName, 1, watchClock, tt.answer(watchClock))
+			watch.source.conn = countedConn(tt.counters)
+			watch.sweep(t.Context())
+			watchClock.Advance(tt.silence)
+			sample := &selfalert.Sample{
+				Now: watchClock.Now(),
+			}
+
+			watch.source.sample(t.Context(), sample)
+
+			difftest.Assert(t, "writes", tt.wantWrites, sample.Writes)
+			difftest.Assert(t, "write rights", tt.wantOpening, sample.WriteRights)
+		})
+	}
+}
+
+func TestACutOffNodeProvesNothing(t *testing.T) {
+	const nodes = 3
+	cluster := rightstest.StartNATS(t, nodes)
+	topology := rightstest.Topology()
+	topology.Replicas = nodes
+	provisioner := natsunittest.Dial(t, rightstest.ConnOptions(t, rights.ProvisionerName, cluster.URLs()...))
+	if err := provisioner.EnsureTopology(t.Context(), topology); err != nil {
+		t.Fatalf("EnsureTopology: %v", err)
+	}
+	leader := leaderNode(t, cluster, topology.Stream(0))
+	conn := natsunittest.Dial(t, rightstest.ConnOptions(t, rights.IngesterName, cluster.Servers[leader].ClientURL()))
+	watchClock := &clocktest.Shifted{}
+	watch, _ := tailsOf(rights.IngesterName, 1, watchClock, nil)
+	js, err := conn.ControlJetStream()
+	if err != nil {
+		t.Fatalf("ControlJetStream: %v", err)
+	}
+	watch.reads = &natsReads{
+		js:      js,
+		streams: topology,
+		clock:   watchClock,
+	}
+	watch.sweep(t.Context())
+	difftest.Assert(t, "the stream before the cut", []string{"p0/stream"}, streamLabels(t, watch, watchClock.Now()))
+
+	for node := range nodes {
+		if node != leader {
+			cluster.Stop(node)
+		}
+	}
+	waittest.Eventually(t, "the cut off leader proves nothing", func() bool {
+		watch.sweep(t.Context())
+		return slices.Contains(streamLabels(t, watch, watchClock.Now()), "p0/stream/no_quorum")
+	})
+
+	watchClock.Shift(tail.FreshFor + time.Second)
+	fills := sampledBy(t, watch, watchClock.Now()).Stream.Fills
+	difftest.Assert(t, "the fill a minute later", []selfalert.Measure{
+		{
+			AtLeast:   0,
+			AtMost:    math.Inf(1),
+			Partition: "p0",
+		},
+	}, fills)
+}
+
+func streamLabels(t *testing.T, watch *tails, now time.Time) []string {
+	t.Helper()
+	return labelsOf(sampledBy(t, watch, now).Reads.Unread)
+}
+
+func leaderNode(t *testing.T, cluster *natsjstest.Cluster, stream string) int {
+	t.Helper()
+	info, found := natsjstest.StreamInfo(t, cluster.URLs()[0], stream)
+	if !found {
+		t.Fatalf("no stream %s", stream)
+	}
+	node := -1
+	if _, err := fmt.Sscanf(strings.TrimSpace(info.Cluster.Leader), "n%d", &node); err != nil {
+		t.Fatalf("the leader of %s is %q: %v", stream, info.Cluster.Leader, err)
+	}
+	return node
+}

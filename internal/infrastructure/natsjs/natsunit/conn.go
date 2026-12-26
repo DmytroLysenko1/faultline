@@ -19,6 +19,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsexit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tail"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/retry"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
@@ -69,6 +70,7 @@ type Conns struct {
 	conn           *natsjs.Conn
 	stopping       chan struct{}
 	claimed        atomic.Bool
+	heardAt        atomic.Pointer[time.Time]
 	reprobe        chan *natsjs.Link
 	cancelProbe    context.CancelFunc
 	sup            rolestack.Supervisor
@@ -195,7 +197,7 @@ func (u *Conns) guardLink(ctx context.Context, link *natsjs.Link) {
 }
 
 func (u *Conns) sample(_ context.Context, sample *selfalert.Sample) {
-	answered, open, stale := u.probesAnswered(), u.writesOpen(), u.probesStale()
+	answered, open, stale := u.writesProven(sample.Now), u.writesOpen(), u.probesStale()
 	if answered || stale {
 		sample.Writes = &selfalert.Writes{
 			ProbeStale: stale,
@@ -206,6 +208,19 @@ func (u *Conns) sample(_ context.Context, sample *selfalert.Sample) {
 			NotDenied: open,
 		}
 	}
+}
+
+func (u *Conns) answered(at time.Time) {
+	u.heardAt.Store(&at)
+}
+
+func (u *Conns) heard(now time.Time) bool {
+	last := u.heardAt.Load()
+	return last != nil && tail.Fresh(now, *last)
+}
+
+func (u *Conns) writesProven(now time.Time) bool {
+	return u.heard(now) && u.probesAnswered()
 }
 
 func (u *Conns) probesStale() bool {
