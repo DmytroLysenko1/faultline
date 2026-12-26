@@ -36,7 +36,6 @@ const (
 	connectionClosed     = "nats connection closed outside its stop"
 	natsUser             = "faultline"
 	natsPassword         = "secret"
-	missingNATSHost      = "nats://faultline-missing.invalid:4222"
 	badCredentialRuns    = 5
 	threeNodes           = 3
 	clientUnverified     = false
@@ -212,7 +211,7 @@ func TestBadCredentialsBehindAnotherFailingServerExitOne(t *testing.T) {
 		mapped := natsjstest.NewMapped(t)
 		serveTLS := natsjstest.ServeTLS(t, mapped.Authority, mapped.Server, clientUnverified)
 		cluster := natsjstest.Start(t, singleNode, serveTLS, passwordAuth)
-		options := rightstest.ConnOptions(t, rights.IngesterName, cluster.URLs()[0], missingNATSHost)
+		options := rightstest.ConnOptions(t, rights.IngesterName, cluster.URLs()[0], natsjstest.UnresolvedURL(t))
 		options.TLSCAFile = mapped.Authority.CAFile
 		for range badCredentialRuns {
 			assertBadCredentialsExitOne(t, options)
