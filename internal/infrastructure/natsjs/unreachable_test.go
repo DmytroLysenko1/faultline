@@ -170,6 +170,26 @@ func quickOptions(tb testing.TB, urls ...string) *natsjs.ConnOptions {
 	return options
 }
 
+type unsentNetwork struct {
+	net.Resolver
+	net.Dialer
+}
+
+func (n *unsentNetwork) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	conn, err := n.Dialer.DialContext(ctx, network, address)
+	return &unsentConn{
+		Conn: conn,
+	}, err
+}
+
+type unsentConn struct {
+	net.Conn
+}
+
+func (c *unsentConn) Write(data []byte) (int, error) {
+	return len(data), nil
+}
+
 func TestUnreachableClassifiesWhatDialMeets(t *testing.T) {
 	tests := []struct {
 		name string
@@ -213,6 +233,20 @@ func TestUnreachableClassifiesWhatDialMeets(t *testing.T) {
 				return options
 			},
 			want: reachableAs(natsjs.DialDNS),
+		},
+		{
+			name: "a server that gave up on our late credentials",
+			args: func(t *testing.T) *natsjs.ConnOptions {
+				impatient := natsjstest.Start(t, singleNode, func(options *server.Options) {
+					options.Username = authUser
+					options.Password = authPassword
+					options.AuthTimeout = 0.05
+				})
+				options := quickOptions(t, impatient.URLs()[0])
+				options.Network = &unsentNetwork{}
+				return options
+			},
+			want: reachableAs(natsjs.DialNetwork),
 		},
 		{
 			name: "a server that refuses our credentials",

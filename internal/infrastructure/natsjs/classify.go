@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/nats-io/nats.go"
@@ -25,6 +26,8 @@ const (
 const (
 	opDial = "dial"
 	opRead = "read"
+
+	authTimeoutAnswer = "nats: Authentication Timeout"
 )
 
 type Reason uint8
@@ -276,7 +279,11 @@ func greetingMissing(err error) bool {
 }
 
 func networkFailed(err error) bool {
-	return timedOut(err, opDial) || isAny(err, networkErrors())
+	return timedOut(err, opDial) || isAny(err, networkErrors()) || credentialsLate(err)
+}
+
+func credentialsLate(err error) bool {
+	return strings.Contains(err.Error(), authTimeoutAnswer)
 }
 
 func noServers(err error) bool {
