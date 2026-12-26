@@ -51,19 +51,10 @@ func neverAnswers(ctx context.Context, _ uint16) (*tail.Reading, error) {
 	return nil, ctx.Err()
 }
 
-func answersAfter(wait time.Duration, source timeSource) streamAnswer {
-	return func(ctx context.Context, _ uint16) (*tail.Reading, error) {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(wait):
-			return quietReading(source), nil
-		}
-	}
-}
-
 func answersWith(source timeSource) streamAnswer {
-	return answersAfter(0, source)
+	return func(context.Context, uint16) (*tail.Reading, error) {
+		return quietReading(source), nil
+	}
 }
 
 func answersFromItsOwnLeader(_ context.Context, partition uint16) (*tail.Reading, error) {
@@ -262,13 +253,12 @@ func TestASweepEndsInTimeAndStartsElsewhereNext(t *testing.T) {
 	tests := []struct {
 		name       string
 		partitions int
-		answer     streamAnswer
+		takes      time.Duration
 		want       sweepSeen
 	}{
 		{
 			name:       "every partition answers",
 			partitions: mostPartitions,
-			answer:     answersWith(clock.System{}),
 			want: sweepSeen{
 				Calls:     mostPartitions,
 				FirstNext: 0,
@@ -277,7 +267,7 @@ func TestASweepEndsInTimeAndStartsElsewhereNext(t *testing.T) {
 		{
 			name:       "slow answers end at the bound of the sweep",
 			partitions: mostPartitions,
-			answer:     answersAfter(1_500*time.Millisecond, clock.System{}),
+			takes:      1500 * time.Millisecond,
 			want: sweepSeen{
 				Took:      28 * time.Second,
 				Calls:     19,
@@ -287,7 +277,7 @@ func TestASweepEndsInTimeAndStartsElsewhereNext(t *testing.T) {
 		{
 			name:       "a silent read ends at its own bound",
 			partitions: 1,
-			answer:     neverAnswers,
+			takes:      time.Hour,
 			want: sweepSeen{
 				Took:  2 * time.Second,
 				Calls: 1,
@@ -297,7 +287,15 @@ func TestASweepEndsInTimeAndStartsElsewhereNext(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				watch, reads := tailsOf(rights.IngesterName, tt.partitions, clock.System{}, tt.answer)
+				answers := func(ctx context.Context, _ uint16) (*tail.Reading, error) {
+					select {
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					case <-time.After(tt.takes):
+						return quietReading(clock.System{}), nil
+					}
+				}
+				watch, reads := tailsOf(rights.IngesterName, tt.partitions, clock.System{}, answers)
 				began := time.Now()
 
 				watch.sweep(t.Context())

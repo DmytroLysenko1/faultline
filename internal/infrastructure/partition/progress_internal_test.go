@@ -407,6 +407,51 @@ func healthyWait(config *Config, cycle time.Duration) time.Duration {
 	return processing.LongestUnsecured(scale*options.CheckpointInterval, scale*options.Limits.EarlyFirePeriod, scale*cycle) / scale
 }
 
+type slowUploads struct {
+	lasting time.Duration
+	begun   chan *heldUpload
+	current *heldUpload
+}
+
+type heldUpload struct {
+	frame *natsjstest.HeldFrame
+	since time.Time
+}
+
+func (s *slowUploads) intercept(frame *natsjstest.Frame) natsjstest.Verdict {
+	if !strings.HasPrefix(frame.Subject, checkpointImages) {
+		return natsjstest.Forward()
+	}
+	verdict, held := natsjstest.Hold()
+	s.begun <- &heldUpload{
+		frame: held,
+		since: time.Now(),
+	}
+	return verdict
+}
+
+func (s *slowUploads) releaseDue() {
+	if s.current == nil {
+		select {
+		case s.current = <-s.begun:
+		default:
+			return
+		}
+	}
+	if time.Since(s.current.since) >= s.lasting {
+		s.current.frame.Release()
+		s.current = nil
+	}
+}
+
+func (s *slowUploads) releaseAll() {
+	s.lasting = 0
+	s.releaseDue()
+	for len(s.begun) > 0 {
+		s.releaseDue()
+	}
+}
+
 func TestSlowUploadsOfAHealthyPartitionNeverLookStale(t *testing.T) {
 	const (
 		uploadHeld  = 2500 * time.Millisecond
@@ -414,23 +459,22 @@ func TestSlowUploadsOfAHealthyPartitionNeverLookStale(t *testing.T) {
 		commits     = 3
 		traces      = 200
 		seenCommits = time.Minute
+		mostHeld    = 64
 	)
 	cluster := rightstest.StartNATS(t, singleNode)
 	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
 	config := integrationConfig(t)
 	run := startPartitionThrough(t, config, cluster, proxy)
 	waittest.Eventually(t, "serving", run.Life.Served)
-	proxy.Intercept(func(frame *natsjstest.Frame) natsjstest.Verdict {
-		if !strings.HasPrefix(frame.Subject, checkpointImages) {
-			return natsjstest.Forward()
-		}
-		verdict, held := natsjstest.Hold()
-		time.AfterFunc(uploadHeld, held.Release)
-		return verdict
-	})
+	uploads := &slowUploads{
+		lasting: uploadHeld,
+		begun:   make(chan *heldUpload, mostHeld),
+	}
+	proxy.Intercept(uploads.intercept)
 	written := openJournal(t, cluster.URLs()...)
 	longest, trace := 0.0, 0
 	waittest.EventuallyWithin(t, "commits of slow uploads", seenCommits, func() bool {
+		uploads.releaseDue()
 		appendTo(t, written, byte(trace%traces+1))
 		trace++
 		longest = max(longest, run.unsecured(time.Now()).AtLeast)
@@ -446,5 +490,6 @@ func TestSlowUploadsOfAHealthyPartitionNeverLookStale(t *testing.T) {
 		t.Errorf("the longest unsecured work waited %.2f s, want at most %.2f s", longest, bound)
 	}
 	proxy.Intercept(nil)
+	uploads.releaseAll()
 	run.StopCleanly(t)
 }

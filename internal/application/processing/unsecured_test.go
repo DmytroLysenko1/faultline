@@ -15,10 +15,6 @@ import (
 
 const saveEvery = 10 * time.Second
 
-func since(offset time.Duration) time.Time {
-	return telemetrytest.Epoch().Add(offset)
-}
-
 type seenWork struct {
 	Moment         string
 	AppliedThrough uint64
@@ -58,7 +54,7 @@ func (f *watchedFeed) Receive(context.Context, int, time.Duration) ([]processing
 		AppliedThrough: stats.AppliedThrough,
 		Unsecured:      stats.Unsecured,
 	})
-	f.clock.Set(since(moment.now))
+	f.clock.Set(telemetrytest.Epoch().Add(moment.now))
 	return f.deliveries(moment.stamps), nil
 }
 
@@ -67,7 +63,7 @@ func (f *watchedFeed) deliveries(stamps []time.Duration) []processing.Delivery {
 	for _, stamp := range stamps {
 		f.last++
 		received := processingtest.Pairs(f.t, f.last, 1)
-		received.StampedAt = since(stamp)
+		received.StampedAt = telemetrytest.Epoch().Add(stamp)
 		made = append(made, processingtest.NewDeliveryAt(received, processing.Position{
 			Sequence: f.last,
 		}))
@@ -141,32 +137,32 @@ func TestTheFirstUnsecuredRecordKeepsBothTimes(t *testing.T) {
 			Moment:         "two applied, the oldest counts",
 			AppliedThrough: 2,
 			Unsecured: processing.FirstUnsecured{
-				AppliedAt: since(2 * time.Second),
-				StampedAt: since(-5 * time.Second),
+				AppliedAt: telemetrytest.Epoch().Add(2 * time.Second),
+				StampedAt: telemetrytest.Epoch().Add(-5 * time.Second),
 			},
 		},
 		{
 			Moment:         "spooled is not secured",
 			AppliedThrough: 3,
 			Unsecured: processing.FirstUnsecured{
-				AppliedAt: since(2 * time.Second),
-				StampedAt: since(-5 * time.Second),
+				AppliedAt: telemetrytest.Epoch().Add(2 * time.Second),
+				StampedAt: telemetrytest.Epoch().Add(-5 * time.Second),
 			},
 		},
 		{
 			Moment:         "a later record does not hide the spooled one",
 			AppliedThrough: 4,
 			Unsecured: processing.FirstUnsecured{
-				AppliedAt: since(2 * time.Second),
-				StampedAt: since(-5 * time.Second),
+				AppliedAt: telemetrytest.Epoch().Add(2 * time.Second),
+				StampedAt: telemetrytest.Epoch().Add(-5 * time.Second),
 			},
 		},
 		{
 			Moment:         "secured, the next one counts",
 			AppliedThrough: 4,
 			Unsecured: processing.FirstUnsecured{
-				AppliedAt: since(12 * time.Second),
-				StampedAt: since(10 * time.Second),
+				AppliedAt: telemetrytest.Epoch().Add(12 * time.Second),
+				StampedAt: telemetrytest.Epoch().Add(10 * time.Second),
 			},
 		},
 	}
@@ -205,8 +201,8 @@ func TestUnsecuredWorkIsAgedFromItsFirstRecord(t *testing.T) {
 	})
 
 	lost := processing.FirstUnsecured{
-		AppliedAt: since(11 * time.Second),
-		StampedAt: since(9 * time.Second),
+		AppliedAt: telemetrytest.Epoch().Add(11 * time.Second),
+		StampedAt: telemetrytest.Epoch().Add(9 * time.Second),
 	}
 	want := []seenWork{
 		{
