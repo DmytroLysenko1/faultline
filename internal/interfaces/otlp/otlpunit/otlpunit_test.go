@@ -42,6 +42,8 @@ const (
 var (
 	errServe           = errors.New("serve failed on stop")
 	errNoAuthenticator = errors.New("no authenticator")
+	errCloseGRPC       = errors.New("the grpc port does not close")
+	errCloseHTTP       = errors.New("the http port does not close")
 )
 
 func unservedAddress() netaddr.ListenAddress {
@@ -64,47 +66,78 @@ func layerOf(tb testing.TB, config *Config, auth authSource) rolestack.Layer {
 	return current
 }
 
+type failingClose struct {
+	net.Listener
+
+	err error
+}
+
+func (f failingClose) Close() error {
+	return errors.Join(f.Listener.Close(), f.err)
+}
+
 func TestAnIngestThatCannotBeBuiltClosesItsListeners(t *testing.T) {
 	tests := []struct {
-		name string
-		args func(config *Config) *Config
-		want int
+		name    string
+		args    func(config *Config) *Config
+		want    listenCounts
+		wantErr []error
 	}{
 		{
 			name: "the grpc port alone",
 			args: func(config *Config) *Config {
 				return config
 			},
-			want: 1,
+			want: listenCounts{
+				Started: 1,
+				Open:    []string{},
+			},
+			wantErr: []error{errCloseGRPC},
 		},
 		{
 			name: "both ports",
 			args: withHTTP,
-			want: 2,
+			want: listenCounts{
+				Started: 2,
+				Open:    []string{},
+			},
+			wantErr: []error{errCloseGRPC, errCloseHTTP},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			logs, listens := &logtest.Buffer{}, &porttest.Listens{}
-			config := tt.args(servingConfig(porttest.LoopbackAddress(), maxConnections, logs))
-			unit := layerOf(t, config, otlptest.AdmittingSource(t)).Unit.(*receiver)
-			unit.openListener = listens.Listen
-			open, err := unit.listen(t.Context())
-			if err != nil {
-				t.Fatalf("listen: %v", err)
+			listens := &porttest.Listens{}
+			hooked := &clocktest.Hooked{
+				Manual: clocktest.NewManual(time.Unix(0, 0)),
 			}
-			unit.config.Logger = nil
+			config := tt.args(servingConfig(porttest.LoopbackAddress(), maxConnections, &logtest.Buffer{}))
+			config.Clock = hooked
+			unit := layerOf(t, config, otlptest.AdmittingSource(t)).Unit.(*receiver)
+			unit.openListener = func(ctx context.Context, network, address string) (net.Listener, error) {
+				opened, err := listens.Listen(ctx, network, address)
+				return failingClose{
+					Listener: opened,
+					err:      tt.wantErr[listens.Count()-1],
+				}, err
+			}
+			hooked.AfterRead = func() {
+				if listens.Count() == tt.want.Started {
+					unit.config.Logger = nil
+				}
+			}
 
-			err = unit.serve(t.Context(), open, nil, otlptest.Gate(t, otlp.AdmissionLimits(requestsPerSecond)))
+			err := unit.Start(t.Context(), rolestacktest.Idle())
 
 			failed, staged := errors.AsType[*rolestack.StageError](err)
-			if !staged || failed.Stage != "otlp/ingest" {
-				t.Errorf("serve = %v, want a failure of the stage otlp/ingest", err)
+			if !staged || failed.Stage != "otlp/ingest" || !strings.Contains(err.Error(), "clock or logger missing") {
+				t.Errorf("Start = %v, want the stage otlp/ingest to miss its logger", err)
 			}
-			difftest.Assert(t, "listens", listenCounts{
-				Started: tt.want,
-				Open:    []string{},
-			}, listenCounts{
+			for _, want := range tt.wantErr {
+				if !errors.Is(err, want) {
+					t.Errorf("Start = %v, want it to report %v", err, want)
+				}
+			}
+			difftest.Assert(t, "listens", tt.want, listenCounts{
 				Started: listens.Count(),
 				Open:    listens.Open(),
 			})

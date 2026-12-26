@@ -333,15 +333,9 @@ func (u *receiver) ingest(
 	guards otlp.Guards,
 	options otlp.Options,
 ) (*ingest.AcceptBatch, *otlp.Ingest, error) {
-	accept, err := ingest.NewAcceptBatch(u.config.Journal(), operation.NewNormalizer(u.config.Rules))
-	if err != nil {
-		return nil, nil, err
-	}
-	received, err := otlp.NewIngest(ctx, accept, guards, options)
-	if err != nil {
-		return nil, nil, err
-	}
-	return accept, received, nil
+	accept, acceptErr := ingest.NewAcceptBatch(u.config.Journal(), operation.NewNormalizer(u.config.Rules))
+	received, receivedErr := otlp.NewIngest(ctx, accept, guards, options)
+	return accept, received, errors.Join(acceptErr, receivedErr)
 }
 
 func (u *receiver) spawn(open ports, received *otlp.Ingest) {

@@ -178,6 +178,11 @@ func TestEveryFailureLeavesTheStoreInTheVocabularyOfProcessing(t *testing.T) {
 			err:  errLeaseLost,
 			want: []error{ownership.ErrLeaseLost},
 		},
+		{
+			name: "a pointer write that nobody decided",
+			err:  errUnjudged,
+			want: []error{processing.ErrCheckpointRefused},
+		},
 		{name: "no checkpoint", err: processing.ErrNoCheckpoint, want: []error{processing.ErrNoCheckpoint},
 			not: []error{processing.ErrCheckpointUnavailable}},
 		{name: "another partition", err: processing.ErrForeignCheckpoint, want: []error{processing.ErrForeignCheckpoint}},
