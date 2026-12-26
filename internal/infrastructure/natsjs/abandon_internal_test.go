@@ -15,6 +15,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
 const (
@@ -156,13 +157,15 @@ const (
 )
 
 type stuckNetwork struct {
-	step  stuckStep
-	ended atomic.Pointer[time.Time]
+	step      stuckStep
+	ends      atomic.Int64
+	lastEnded atomic.Pointer[time.Time]
 }
 
 func (n *stuckNetwork) end() {
 	now := time.Now()
-	n.ended.Store(&now)
+	n.lastEnded.Store(&now)
+	n.ends.Add(1)
 }
 
 func (n *stuckNetwork) LookupHost(ctx context.Context, host string) ([]string, error) {
@@ -222,6 +225,7 @@ func TestAnAbandonedDialEndsWithItsConnectTimeouts(t *testing.T) {
 		args func(ctx context.Context, settings ConnSettings) error
 		urls []string
 		step stuckStep
+		ends int64
 		want time.Duration
 	}{
 		{
@@ -229,6 +233,7 @@ func TestAnAbandonedDialEndsWithItsConnectTimeouts(t *testing.T) {
 			args: passURLs,
 			urls: twoURLs,
 			step: stuckLookup,
+			ends: 1,
 			want: connectFor,
 		},
 		{
@@ -236,6 +241,7 @@ func TestAnAbandonedDialEndsWithItsConnectTimeouts(t *testing.T) {
 			args: passURLs,
 			urls: twoURLs,
 			step: stuckDial,
+			ends: 1,
 			want: connectFor,
 		},
 		{
@@ -243,6 +249,7 @@ func TestAnAbandonedDialEndsWithItsConnectTimeouts(t *testing.T) {
 			args: passURLs,
 			urls: twoURLs,
 			step: stuckGreeting,
+			ends: 1,
 			want: lateAccept + connectFor,
 		},
 		{
@@ -250,6 +257,7 @@ func TestAnAbandonedDialEndsWithItsConnectTimeouts(t *testing.T) {
 			args: dialRoles,
 			urls: oneURL,
 			step: stuckLookup,
+			ends: 1,
 			want: connectFor,
 		},
 		{
@@ -257,6 +265,7 @@ func TestAnAbandonedDialEndsWithItsConnectTimeouts(t *testing.T) {
 			args: dialRoles,
 			urls: twoURLs,
 			step: stuckLookup,
+			ends: 2,
 			want: 2 * connectFor,
 		},
 	}
@@ -289,13 +298,10 @@ func TestAnAbandonedDialEndsWithItsConnectTimeouts(t *testing.T) {
 				if !errors.Is(dialErr, context.Canceled) || returned != leaveAfter+closedCallbackWait {
 					t.Errorf("the caller got %v after %s, want its cancel after the settle wait", dialErr, returned)
 				}
-				time.Sleep(time.Minute)
-				synctest.Wait()
-				ended := network.ended.Load()
-				if ended == nil {
-					t.Fatal("the abandoned dial never ended")
-				}
-				difftest.Assert(t, "the abandoned dial ended after", tt.want, ended.Sub(started))
+				waittest.Eventually(t, "the abandoned dial leaves its last network call", func() bool {
+					return network.ends.Load() >= tt.ends
+				})
+				difftest.Assert(t, "the abandoned dial ended after", tt.want, network.lastEnded.Load().Sub(started))
 			})
 		})
 	}
