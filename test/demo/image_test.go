@@ -3,6 +3,7 @@ package demo_test
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -80,6 +81,25 @@ func allowedDirs(t *testing.T, path string) map[string]bool {
 		}
 	}
 	return allowed
+}
+
+func TestTheModuleRefusesAnOlderGoThanItsToolchain(t *testing.T) {
+	edit := exec.CommandContext(t.Context(), goBinary, "mod", "edit", "-json")
+	edit.Dir = otlptest.ModuleRoot(t)
+	out, err := edit.Output()
+	if err != nil {
+		t.Fatalf("go mod edit -json: %v", err)
+	}
+	var module struct {
+		Go        string
+		Toolchain string
+	}
+	if err := json.Unmarshal(out, &module); err != nil {
+		t.Fatalf("decode the module file: %v", err)
+	}
+	if module.Toolchain != "" {
+		t.Errorf("the module asks for %s but accepts Go %s, so an image with an older Go still builds; raise the go line and drop the toolchain line", module.Toolchain, module.Go)
+	}
 }
 
 func TestTheImageBuildSeesEveryPackageOfTheServer(t *testing.T) {

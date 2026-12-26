@@ -1,8 +1,6 @@
 module github.com/DmytroLysenko1/faultline
 
-go 1.27.0
-
-toolchain go1.27.5
+go 1.27.5
 
 tool (
 	connectrpc.com/connect/cmd/protoc-gen-connect-go

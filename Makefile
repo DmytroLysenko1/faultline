@@ -333,6 +333,11 @@ dev-nats: ## Local nats-server on 127.0.0.1 with fresh accounts, provisioned; ro
 image: ## Build the faultline server image faultline:dev
 	docker build -f deploy/dev/Dockerfile -t faultline:dev .
 
+.PHONY: vuln-image
+vuln-image: ## Scan the program inside the server image for known vulnerabilities, those of its Go version included
+	docker build -f deploy/dev/Dockerfile --output type=local,dest=tmp/image .
+	go tool govulncheck -mode=binary tmp/image/faultline
+
 .PHONY: kind-load
 kind-load: ## Load faultline:dev into the demo kind cluster
 	kind load docker-image faultline:dev --name faultline-demo
