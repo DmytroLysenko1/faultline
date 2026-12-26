@@ -12,11 +12,7 @@ func ReadServiceRef(r *checkpoint.Reader) ServiceRef {
 		Namespace: r.Text(MaxServiceNamespaceBytes),
 		Name:      r.Text(MaxServiceNameBytes),
 	}
-	source := Resource{
-		ServiceName:      read.Name,
-		ServiceNamespace: read.Namespace,
-	}
-	if err := source.Validate(); err != nil && r.Err() == nil {
+	if err := read.Validate(); err != nil && r.Err() == nil {
 		r.Fail(err.Error())
 	}
 	return read

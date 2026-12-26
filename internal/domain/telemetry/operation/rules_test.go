@@ -50,8 +50,6 @@ func TestNewRulesRejectsInvalidRules(t *testing.T) {
 		want *operation.RuleError
 	}{
 		{name: "valid rules with the root", args: single("/")},
-		{name: "missing service name", args: []operation.ServiceRoutes{{Routes: []string{"/a"}}},
-			want: &operation.RuleError{Service: 0, Route: -1, Reason: "service name is missing"}},
 		{name: "service listed twice", args: []operation.ServiceRoutes{{Service: cart}, {Service: cart}},
 			want: &operation.RuleError{Service: 1, Route: -1, Reason: "service is listed twice"}},
 		{name: "too many routes for a service",
@@ -93,6 +91,91 @@ func TestNewRulesRejectsInvalidRules(t *testing.T) {
 			}
 			if tt.want != nil && !errors.Is(err, operation.ErrInvalidRules) {
 				t.Fatalf("NewRules() = %v, want it to wrap ErrInvalidRules", err)
+			}
+		})
+	}
+}
+
+func TestNewRulesRejectsAServiceNoTraceCanHave(t *testing.T) {
+	tests := []struct {
+		name string
+		args resource.ServiceRef
+		want string
+	}{
+		{
+			name: "no name",
+			args: resource.ServiceRef{
+				Namespace: "shop",
+			},
+			want: "invalid resource: service.name: missing",
+		},
+		{
+			name: "a name one byte over the limit",
+			args: resource.ServiceRef{
+				Name: strings.Repeat("a", 256),
+			},
+			want: "invalid resource: service.name: 256 bytes > 255",
+		},
+		{
+			name: "the longest name and namespace",
+			args: resource.ServiceRef{
+				Namespace: strings.Repeat("n", 255),
+				Name:      strings.Repeat("a", 255),
+			},
+		},
+		{
+			name: "a control character in the name",
+			args: resource.ServiceRef{
+				Name: "cart\n",
+			},
+			want: "invalid resource: service.name: control character",
+		},
+		{
+			name: "a name that is not UTF-8",
+			args: resource.ServiceRef{
+				Name: "cart\xff",
+			},
+			want: "invalid resource: service.name: invalid UTF-8",
+		},
+		{
+			name: "a namespace one byte over the limit",
+			args: resource.ServiceRef{
+				Namespace: strings.Repeat("n", 256),
+				Name:      "cart",
+			},
+			want: "invalid resource: service.namespace: 256 bytes > 255",
+		},
+		{
+			name: "a control character in the namespace",
+			args: resource.ServiceRef{
+				Namespace: "shop\x7f",
+				Name:      "cart",
+			},
+			want: "invalid resource: service.namespace: control character",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := operation.NewRules([]operation.ServiceRoutes{
+				{
+					Service: catalog,
+				},
+				{
+					Service: tt.args,
+				},
+			})
+			got := ""
+			if ruleErr, ok := errors.AsType[*operation.RuleError](err); ok {
+				got = ruleErr.Reason
+				if !errors.Is(err, operation.ErrInvalidRules) || !errors.Is(err, resource.ErrInvalid) {
+					t.Errorf("NewRules() = %v, want it to wrap ErrInvalidRules and resource.ErrInvalid", err)
+				}
+				if diff := cmp.Diff([]int{1, -1}, []int{ruleErr.Service, ruleErr.Route}); diff != "" {
+					t.Errorf("[service, route] of the refused rule (-want +got):\n%s", diff)
+				}
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("reason (-want +got):\n%s", diff)
 			}
 		})
 	}

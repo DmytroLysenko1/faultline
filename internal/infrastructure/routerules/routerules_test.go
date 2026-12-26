@@ -55,7 +55,19 @@ func TestParseRejectsInvalidFiles(t *testing.T) {
 		{name: "route in the second service", args: twoServices,
 			want: want{Line: 8, RuleReason: "has an empty segment"}, wantErr: operation.ErrInvalidRules},
 		{name: "service without a name", args: "version: 1\nservices:\n  - namespace: shop\n    routes: [/a]\n",
-			want: want{Line: 3, RuleReason: "service name is missing"}, wantErr: operation.ErrInvalidRules},
+			want: want{
+				Line:       3,
+				RuleReason: "invalid resource: service.name: missing",
+			}, wantErr: operation.ErrInvalidRules},
+		{
+			name: "a service name no trace can have",
+			args: valid + "  - name: \"cart\\n\"\n    routes: [/a]\n",
+			want: want{
+				Line:       8,
+				RuleReason: "invalid resource: service.name: control character",
+			},
+			wantErr: operation.ErrInvalidRules,
+		},
 		{name: "service repeated through an alias",
 			args: "version: 1\nservices:\n  - &a {name: a, routes: [/x]}\n  - *a\n",
 			want: want{Line: 4, RuleReason: "service is listed twice"}, wantErr: operation.ErrInvalidRules},

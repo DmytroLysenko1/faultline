@@ -1,6 +1,7 @@
 package operation
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -24,6 +25,7 @@ type RuleError struct {
 	Service int
 	Route   int
 	Reason  string
+	Cause   error
 }
 
 func (e *RuleError) Error() string {
@@ -34,7 +36,7 @@ func (e *RuleError) Error() string {
 }
 
 func (e *RuleError) Unwrap() error {
-	return ErrInvalidRules
+	return errors.Join(ErrInvalidRules, e.Cause)
 }
 
 type Rules struct {
@@ -94,13 +96,15 @@ func (r *Rules) addService(index int, service ServiceRoutes) error {
 }
 
 func (r *Rules) checkService(index int, service ServiceRoutes) error {
-	switch {
-	case service.Service.Name == "":
+	if err := service.Service.Validate(); err != nil {
 		return &RuleError{
 			Service: index,
 			Route:   noRoute,
-			Reason:  "service name is missing",
+			Reason:  err.Error(),
+			Cause:   err,
 		}
+	}
+	switch {
 	case r.services[service.Service] != nil:
 		return &RuleError{
 			Service: index,

@@ -58,6 +58,13 @@ func (r Resource) ServiceRef() ServiceRef {
 	}
 }
 
+func (s ServiceRef) Validate() error {
+	return Resource{
+		ServiceName:      s.Name,
+		ServiceNamespace: s.Namespace,
+	}.Validate()
+}
+
 func (r Resource) identities() [identityFieldCount]identity {
 	return [...]identity{
 		{
