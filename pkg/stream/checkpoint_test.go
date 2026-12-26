@@ -20,23 +20,23 @@ const (
 	windowsSection   = checkpoint.Tag(1)
 )
 
-type cellCodec struct {
+type cellFormat struct {
 	capacity int
 }
 
-func (cellCodec) WriteKey(w *checkpoint.Writer, key int) {
+func (cellFormat) WriteKey(w *checkpoint.Writer, key int) {
 	w.Count(key)
 }
 
-func (c cellCodec) ReadKey(r *checkpoint.Reader) int {
+func (c cellFormat) ReadKey(r *checkpoint.Reader) int {
 	return r.Index(c.capacity)
 }
 
-func (cellCodec) WriteCell(w *checkpoint.Writer, c *cell) {
+func (cellFormat) WriteCell(w *checkpoint.Writer, c *cell) {
 	w.Uint(c.requests)
 }
 
-func (cellCodec) ReadCell(r *checkpoint.Reader, c *cell) {
+func (cellFormat) ReadCell(r *checkpoint.Reader, c *cell) {
 	c.requests = r.Uint()
 }
 
@@ -46,7 +46,7 @@ func checkpointOf(t *testing.T, r *run) []byte {
 	w := checkpoint.NewWriter(&out, 1)
 	w.Begin(windowsSection)
 	r.watermark.WriteCheckpoint(w)
-	r.windows.WriteCheckpoint(w, cellCodec{})
+	r.windows.WriteCheckpoint(w, cellFormat{})
 	w.End()
 	if err := w.Err(); err != nil {
 		t.Fatalf("write: %v", err)
@@ -63,7 +63,7 @@ func restoreRun(t *testing.T, data []byte, options stream.Options) (*run, error)
 		return nil, err
 	}
 	recorder := newRecorder(t)
-	windows, err := stream.Restore(config, options, recorder, reader, cellCodec{capacity: options.Capacity})
+	windows, err := stream.Restore(config, options, recorder, reader, cellFormat{capacity: options.Capacity})
 	if err != nil {
 		return nil, err
 	}

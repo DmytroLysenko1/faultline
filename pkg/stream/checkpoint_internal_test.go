@@ -15,12 +15,12 @@ func (countSink) Emit(int, Pane, *uint64)     {}
 func (countSink) Retire(int, Window, *uint64) {}
 func (countSink) Closed(int)                  {}
 
-type countCodec struct{}
+type countFormat struct{}
 
-func (countCodec) WriteKey(w *checkpoint.Writer, key int)    { w.Count(key) }
-func (countCodec) ReadKey(r *checkpoint.Reader) int          { return r.Index(internalCapacity) }
-func (countCodec) WriteCell(w *checkpoint.Writer, c *uint64) { w.Uint(*c) }
-func (countCodec) ReadCell(r *checkpoint.Reader, c *uint64)  { *c = r.Uint() }
+func (countFormat) WriteKey(w *checkpoint.Writer, key int)    { w.Count(key) }
+func (countFormat) ReadKey(r *checkpoint.Reader) int          { return r.Index(internalCapacity) }
+func (countFormat) WriteCell(w *checkpoint.Writer, c *uint64) { w.Uint(*c) }
+func (countFormat) ReadCell(r *checkpoint.Reader, c *uint64)  { *c = r.Uint() }
 
 const internalCapacity = 4
 
@@ -48,12 +48,12 @@ func restoreFrom(t *testing.T, w *Windows[int, uint64]) error {
 	var out bytes.Buffer
 	writer := checkpoint.NewWriter(&out, 1)
 	writer.Begin(1)
-	w.WriteCheckpoint(writer, countCodec{})
+	w.WriteCheckpoint(writer, countFormat{})
 	writer.End()
 	reader := checkpoint.NewReader(&out)
 	reader.Begin(1)
 	if _, err := Restore[int, uint64](internalConfig, Options{Capacity: internalCapacity}, countSink{}, reader,
-		countCodec{}); err != nil {
+		countFormat{}); err != nil {
 		return err
 	}
 	reader.End()
