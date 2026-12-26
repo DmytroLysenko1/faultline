@@ -11,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/nats-io/nats.go"
 
@@ -29,7 +31,10 @@ const (
 	reconnectForever  = -1
 )
 
-const collectionsToEmptyAPool = 2
+const (
+	collectionsToEmptyAPool = 2
+	yearOfSynctest          = 2025
+)
 
 var errSilentServerGone = errors.New("the silent server is gone")
 
@@ -42,6 +47,7 @@ type SilentServer struct {
 
 func ConnectSilent(tb testing.TB, options ...nats.Option) *SilentServer {
 	tb.Helper()
+	KeepPooledTimersInTheirBubble(tb)
 	silent := &SilentServer{}
 	defaults := []nats.Option{
 		nats.ReconnectBufSize(noReconnectBuffer),
@@ -59,12 +65,27 @@ func ConnectSilent(tb testing.TB, options ...nats.Option) *SilentServer {
 	tb.Cleanup(func() {
 		client.Close()
 		silent.served.Wait()
-		DropTimersPooledInABubble()
 	})
 	return silent
 }
 
-func DropTimersPooledInABubble() {
+func KeepPooledTimersInTheirBubble(tb testing.TB) {
+	tb.Helper()
+	if !insideABubble() {
+		return
+	}
+	dropPooledTimers()
+	tb.Cleanup(func() {
+		synctest.Wait()
+		dropPooledTimers()
+	})
+}
+
+func insideABubble() bool {
+	return time.Now().Year() < yearOfSynctest
+}
+
+func dropPooledTimers() {
 	for range collectionsToEmptyAPool {
 		runtime.GC()
 	}

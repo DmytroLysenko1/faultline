@@ -175,6 +175,7 @@ func dialUntilAbandoned(ctx context.Context) (net.Conn, error) {
 
 func pipeLink(t *testing.T, role string, network *pipeNetwork) *Link {
 	t.Helper()
+	natsjstest.KeepPooledTimersInTheirBubble(t)
 	options := quietOptions()
 	options.URLs = []string{"nats://127.0.0.1:4222"}
 	options.ConnectTimeout = neverTimesUp
@@ -204,10 +205,6 @@ func pipeConn(t *testing.T, publish *pipeNetwork) *Conn {
 
 func TestCloseCutsALinkWhoseServerNeverAnswersTheDrain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		t.Cleanup(func() {
-			synctest.Wait()
-			natsjstest.DropTimersPooledInABubble()
-		})
 		conn := pipeConn(t, &pipeNetwork{
 			first: servedBy(greetThenAnswerNothing),
 			later: dialUntilAbandoned,
