@@ -2,10 +2,13 @@ package routerules_test
 
 import (
 	"errors"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
@@ -102,6 +105,77 @@ func TestParseRejectsInvalidFiles(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestARuleErrorNamesKeysThatTheFileHas(t *testing.T) {
+	tests := []struct {
+		name string
+		args string
+		want any
+	}{
+		{
+			name: "the name of a service",
+			args: valid + "  - name: \"cart\\n\"\n    routes: [/a]\n",
+			want: "cart\n",
+		},
+		{
+			name: "the namespace of a service",
+			args: valid + "  - name: cart\n    namespace: \"shop\\n\"\n    routes: [/a]\n",
+			want: "shop\n",
+		},
+		{
+			name: "a route",
+			args: valid + "  - name: cart\n    routes: [/a, /b//c]\n",
+			want: "/b//c",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := routerules.Parse([]byte(tt.args))
+			if !errors.Is(err, operation.ErrInvalidRules) {
+				t.Fatalf("Parse() = %v, want %v", err, operation.ErrInvalidRules)
+			}
+			if diff := cmp.Diff(tt.want, valueNamedBy(t, err.Error(), tt.args)); diff != "" {
+				t.Errorf("value of the file that %q names (-want +got):\n%s", err, diff)
+			}
+		})
+	}
+}
+
+func valueNamedBy(t *testing.T, message, file string) any {
+	t.Helper()
+	var value any
+	if err := yaml.Unmarshal([]byte(file), &value); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	keys := regexp.MustCompile(`(\w+)\[(\d+)\]|(\w+): control character`)
+	for _, key := range keys.FindAllStringSubmatch(message, -1) {
+		value = entryOf(t, value, key[1]+key[3])
+		if key[2] != "" {
+			value = itemOf(t, value, key[2])
+		}
+	}
+	return value
+}
+
+func entryOf(t *testing.T, value any, key string) any {
+	t.Helper()
+	mapping, _ := value.(map[string]any)
+	entry, present := mapping[key]
+	if !present {
+		t.Fatalf("the message names the key %q, the file has only %v there", key, value)
+	}
+	return entry
+}
+
+func itemOf(t *testing.T, value any, number string) any {
+	t.Helper()
+	list, _ := value.([]any)
+	index, err := strconv.Atoi(number)
+	if err != nil || index >= len(list) {
+		t.Fatalf("the message names item %s, the file has only %v there", number, value)
+	}
+	return list[index]
 }
 
 func FuzzParse(f *testing.F) {
