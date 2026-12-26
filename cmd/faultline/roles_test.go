@@ -114,7 +114,7 @@ func TestIngesterStopOrder(t *testing.T) {
 
 	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
 	stopped := logtest.Values(logs.All(t, rolestack.EventLayerStopped), "layer")
-	difftest.Assert(t, "stop order", []any{"otlp", "journal", "directory", "stats", "conn", "http", "tracing"}, stopped)
+	difftest.Assert(t, "stop order", []any{"tails", "otlp", "journal", "directory", "stats", "conn", "http", "tracing"}, stopped)
 	want := []string{"starting", "connecting", "serving", "draining", rolestacktest.TimelineFinalStats, "stopped"}
 	difftest.Assert(t, "timeline", want, rolestacktest.Timeline(t, logs))
 	final := logs.All(t, rolestack.EventPipelineStats)
@@ -577,14 +577,22 @@ func TestEveryRolePrintsExactlyItsAlerts(t *testing.T) {
 		"windows.sketch_budget_exhausted",
 		"pairing.saturated",
 		"pairing.tombstones_evicting",
+		"feed.lag_high",
 		"journal.sequence_gap",
 		"journal.poison_records",
 		"journal.heartbeat_conflict_unread",
+		"checkpoint.stale",
+	}
+	reads := []string{
+		"nats.state_unread",
+	}
+	streams := []string{
+		"journal.stream_near_full",
 	}
 	want := map[string][]string{
-		rights.IngesterName:  slices.Concat(writes, directory),
-		rights.ProcessorName: slices.Concat(writes, partitions),
-		rights.AllName:       slices.Concat(writes, directory, partitions),
+		rights.IngesterName:  slices.Concat(writes, directory, reads, streams),
+		rights.ProcessorName: slices.Concat(writes, partitions, reads),
+		rights.AllName:       slices.Concat(writes, directory, partitions, reads, streams),
 	}
 	got := map[string][]string{}
 	for name, run := range builtRoles(t, nil, testNATSURL) {
@@ -631,9 +639,9 @@ func TestNoTwoLayersPrintOneGroup(t *testing.T) {
 		"feed", "checkpoint", "lease", "revision", "nodes", "edges", "pairing", "graph", "windows", "cardinality", "sketch", "pipeline",
 	}
 	want := map[string][]string{
-		rights.IngesterName:  slices.Concat(head, intake, []string{"alerts"}),
+		rights.IngesterName:  slices.Concat(head, intake, []string{"stream", "alerts"}),
 		rights.ProcessorName: slices.Concat(head, partitions, []string{"alerts"}),
-		rights.AllName:       slices.Concat(head, intake, partitions, []string{"alerts"}),
+		rights.AllName:       slices.Concat(head, intake, partitions, []string{"stream", "alerts"}),
 	}
 	got := map[string][]string{}
 	roles := builtRoles(t, nil, cluster.URLs()...)

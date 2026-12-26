@@ -308,7 +308,7 @@ func natsSetting[T any](t *testing.T, settings map[string]any, path ...string) T
 	return value
 }
 
-func manifestAll(t *testing.T, pod *manifestPod, overrides manifesttest.Env) allSetup {
+func manifestValues(t *testing.T, pod *manifestPod, overrides manifesttest.Env) manifesttest.Env {
 	t.Helper()
 	values := pod.env()
 	pair := issuedOTLPPair(t)
@@ -324,33 +324,52 @@ func manifestAll(t *testing.T, pod *manifestPod, overrides manifesttest.Env) all
 		}
 	}
 	maps.Copy(values, overrides)
-	setup, err := loadAll(processOf(values), clock.System{})
+	return values
+}
+
+func manifestAll(t *testing.T, pod *manifestPod, overrides manifesttest.Env) allSetup {
+	t.Helper()
+	setup, err := loadAll(processOf(manifestValues(t, pod, overrides)), clock.System{})
 	if err != nil {
 		t.Fatalf("loadAll on the manifest environment: %v", err)
 	}
 	return setup
 }
 
+type roleBuilder func(t *testing.T, values manifesttest.Env) *rolestack.Stack
+
+func builtFrom[S any](role roleRecipe[S]) roleBuilder {
+	return func(t *testing.T, values manifesttest.Env) *rolestack.Stack {
+		t.Helper()
+		setup, err := role.Load(processOf(values), clock.System{})
+		if err != nil {
+			t.Fatalf("load the role on the manifest environment: %v", err)
+		}
+		logger := logtest.Logger(&logtest.Buffer{})
+		return stackOf(t)(role.Build(&setup, rolestack.NewLifecycle(logger), logger))
+	}
+}
+
 func TestStopBudgetOfEveryRoleFitsItsGracePeriod(t *testing.T) {
 	tests := []struct {
 		name     string
 		manifest string
-		build    func(t *testing.T, pod *manifestPod) *rolestack.Stack
+		build    roleBuilder
 	}{
 		{
 			name:     commandAll,
 			manifest: roleManifest,
-			build: func(t *testing.T, pod *manifestPod) *rolestack.Stack {
-				t.Helper()
-				return stackOf(t)(allStack(
-					new(manifestAll(t, pod, manifesttest.Env{
-						envCheckpointDir:  t.TempDir(),
-						envPublishTimeout: journal.MaxPublishTimeout.String(),
-					})),
-					rolestack.NewLifecycle(logtest.Logger(&logtest.Buffer{})),
-					logtest.Logger(&logtest.Buffer{}),
-				))
-			},
+			build:    builtFrom(allRole()),
+		},
+		{
+			name:     commandIngester,
+			manifest: roleManifest,
+			build:    builtFrom(ingesterRole()),
+		},
+		{
+			name:     commandProcessor,
+			manifest: roleManifest,
+			build:    builtFrom(processorRole()),
 		},
 	}
 	for _, tt := range tests {
@@ -360,8 +379,12 @@ func TestStopBudgetOfEveryRoleFitsItsGracePeriod(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: %v", tt.manifest, err)
 			}
-			stop := tt.build(t, &pod).WorstStop()
+			stop := tt.build(t, manifestValues(t, &pod, manifesttest.Env{
+				envCheckpointDir:  t.TempDir(),
+				envPublishTimeout: journal.MaxPublishTimeout.String(),
+			})).WorstStop()
 			grace := time.Duration(pod.TerminationGracePeriodSeconds) * time.Second
+			t.Logf("%s: worst stop %v of grace %v", tt.name, stop, grace)
 			if need := stop + killSlack + preStop; need > grace {
 				t.Errorf("%s: stop %v + slack %v + preStop %v = %v > terminationGracePeriodSeconds %v",
 					tt.name, stop, killSlack, preStop, need, grace)

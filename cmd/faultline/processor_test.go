@@ -234,7 +234,7 @@ func TestProcessorStopOrderAndReadiness(t *testing.T) {
 	life := rolestack.NewLifecycle(logtest.Logger(logs))
 	role := stackOf(t)(processorStack(&setup, life, logtest.Logger(logs)))
 	var down atomic.Bool
-	p0Layer := &role.Layers[len(role.Layers)-1]
+	p0Layer := layerNamed(t, role, partitionLayer)
 	partitionReady := p0Layer.Ready
 	p0Layer.Ready = func() bool {
 		return !down.Load() && partitionReady()
@@ -252,7 +252,7 @@ func TestProcessorStopOrderAndReadiness(t *testing.T) {
 
 	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
 	stopped := logtest.Values(logs.All(t, rolestack.EventLayerStopped), "layer")
-	difftest.Assert(t, "stop order", []any{"p0", "stats", "conn", "http", "tracing"}, stopped)
+	difftest.Assert(t, "stop order", []any{"tails", "p0", "stats", "conn", "http", "tracing"}, stopped)
 	final := logs.All(t, rolestack.EventPipelineStats)
 	last := final[len(final)-1]
 	difftest.Assert(t, "final", true, last["final"])

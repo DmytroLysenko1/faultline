@@ -132,8 +132,21 @@ func launchPartition(t *testing.T, config *Config, urls []string, tunings ...tun
 	for _, tune := range tunings {
 		tune(run.unit)
 	}
-	run.launch(t, conn, run.unit.layer())
+	run.launch(t, conn, run.unit.layer(), run.tails(t, config, conns))
 	return run
+}
+
+func (r *partitionRun) tails(t *testing.T, config *Config, conns *natsunit.Conns) rolestack.Layer {
+	t.Helper()
+	layer, err := natsunit.TailLayer(conns, &natsunit.TailConfig{
+		Streams: config.Options.Streams,
+		Clock:   config.Clock,
+		Follow:  r.unit.follow,
+	})
+	if err != nil {
+		t.Fatalf("TailLayer: %v", err)
+	}
+	return layer
 }
 
 func countPanic(panicked *atomic.Int64) {
@@ -169,7 +182,8 @@ func launchReportingPartition(
 	role := rolestacktest.With(&rolestack.Stack{
 		StatsInterval: every,
 	}, run.Life, logtest.Logger(run.Logs))
-	role.Layers = []rolestack.Layer{conn, role.StatsLayer(), reportsCountingPanics(run.unit.layer(), panicked)}
+	watched := reportsCountingPanics(run.unit.layer(), panicked)
+	role.Layers = []rolestack.Layer{conn, role.StatsLayer(), watched, run.tails(t, config, conns)}
 	run.Launch(t, role)
 	return run
 }
@@ -218,22 +232,32 @@ func (r *partitionRun) reminded(t *testing.T, state rolestack.State, times int) 
 	}
 }
 
-func appendSpan(t *testing.T, trace byte, urls ...string) {
+func openJournal(t *testing.T, urls ...string) *journal.Journal {
 	t.Helper()
 	conn := natsunittest.Dial(t, rightstest.ConnOptions(t, rights.ProvisionerName, urls...))
 	publisher, err := conn.Publisher(rightstest.Topology())
 	if err != nil {
 		t.Fatalf("publisher: %v", err)
 	}
-	written := natsjournaltest.Open(t, publisher, &journal.Options{
+	return natsjournaltest.Open(t, publisher, &journal.Options{
 		Tenant:         tenanttest.Tenant,
 		Topology:       rightstest.Topology(),
 		PublishTimeout: journalPublishLimit,
 		Clock:          clock.System{},
 	})
+}
+
+func appendTo(t *testing.T, written *journal.Journal, trace byte) {
+	t.Helper()
 	if err := written.Append(t.Context(), []span.Span{telemetrytest.Client(t, trace, spanID, spanName, nil)}); err != nil {
 		t.Fatalf("append: %v", err)
 	}
+}
+
+func appendSpan(t *testing.T, trace byte, urls ...string) {
+	t.Helper()
+	written := openJournal(t, urls...)
+	appendTo(t, written, trace)
 	if err := written.Close(t.Context()); err != nil {
 		t.Fatalf("close journal: %v", err)
 	}

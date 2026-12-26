@@ -99,13 +99,17 @@ func ingesterStack(setup *ingesterSetup, life *rolestack.Lifecycle, logger *slog
 	if err := errors.Join(tracingErr, connErr, apiErr, ingestErr, profilesErr); err != nil {
 		return nil, err
 	}
+	tails, err := tailLayer(conns, setup.Journal.Topology, setup.Clock, nil)
+	if err != nil {
+		return nil, err
+	}
 	front := &frontLayers{
 		Profiles: profiles,
 		Tracing:  tracing,
 		API:      api,
 		Conn:     conn,
 	}
-	role.Layers = roleLayers(role, front, ingest)
+	role.Layers = roleLayers(role, front, ingest, tails)
 	return role, nil
 }
 

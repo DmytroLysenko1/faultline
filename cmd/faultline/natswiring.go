@@ -4,8 +4,10 @@ import (
 	"log/slog"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tail"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 )
 
@@ -48,4 +50,17 @@ func journalLayer(
 		RequestSlots: otlp.RequestSlots,
 		Logger:       logger,
 	}, phases)
+}
+
+func tailLayer(
+	conns *natsunit.Conns,
+	streams natsjs.Topology,
+	clock timeSource,
+	follow func(reading *tail.Reading) error,
+) (rolestack.Layer, error) {
+	return natsunit.TailLayer(conns, &natsunit.TailConfig{
+		Streams: streams,
+		Clock:   clock,
+		Follow:  follow,
+	})
 }

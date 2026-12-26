@@ -13,8 +13,11 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 )
 
-func feedSample(stats *feed.Stats) *selfalert.Feed {
+func feedSample(stats *feed.Stats, lag selfalert.Measure) *selfalert.Feed {
 	return &selfalert.Feed{
+		Lags: []selfalert.Measure{
+			lag,
+		},
 		GapRecords:      stats.SequenceGapRecords,
 		PoisonRecords:   stats.DeadLettered,
 		ConflictsUnread: stats.HeartbeatConflictsUnread,
@@ -22,17 +25,18 @@ func feedSample(stats *feed.Stats) *selfalert.Feed {
 }
 
 func (u *unit) progressGroups(timings *processing.Timings) []slog.Attr {
+	progress := u.journalProgress()
 	read, stored, held := u.feed.Stats(), u.store.Stats(), u.lease.Stats()
 	spooled := u.pipeline.CheckpointStats()
 	now := u.clock.Now()
 	return []slog.Attr{
 		{
 			Key:   "feed",
-			Value: feedValue(u.label, &read, now),
+			Value: feedValue(u.label, &read, progress.feedAttrs(now), now),
 		},
 		{
 			Key:   "checkpoint",
-			Value: checkpointValue(&stored, &spooled, timings, now),
+			Value: checkpointValue(&stored, &spooled, progress, timings, now),
 		},
 		{
 			Key:   "lease",
@@ -41,7 +45,7 @@ func (u *unit) progressGroups(timings *processing.Timings) []slog.Attr {
 	}
 }
 
-func feedValue(partition string, stats *feed.Stats, now time.Time) slog.Value {
+func feedValue(partition string, stats *feed.Stats, progress []slog.Attr, now time.Time) slog.Value {
 	counters := []slog.Attr{
 		slog.String("partition", partition),
 		slog.Uint64("read", stats.Read),
@@ -64,7 +68,7 @@ func feedValue(partition string, stats *feed.Stats, now time.Time) slog.Value {
 		slog.Uint64("purged_through", stats.PurgedThrough),
 		slog.Uint64("purge_failures", stats.PurgeFailures),
 	}
-	return slog.GroupValue(slices.Concat(counters, stalledAttrs(stats, now))...)
+	return slog.GroupValue(slices.Concat(counters, progress, stalledAttrs(stats, now))...)
 }
 
 func stalledAttrs(stats *feed.Stats, now time.Time) []slog.Attr {
@@ -80,6 +84,7 @@ func stalledAttrs(stats *feed.Stats, now time.Time) []slog.Attr {
 func checkpointValue(
 	stats *checkpoint.Stats,
 	spooled *processing.CheckpointStats,
+	progress *journalProgress,
 	timings *processing.Timings,
 	now time.Time,
 ) slog.Value {
@@ -103,7 +108,8 @@ func checkpointValue(
 	if timings != nil {
 		attrs = append(attrs, slog.Float64("pause_max_ms", milliseconds(timings.Checkpoint)))
 	}
-	return slog.GroupValue(append(attrs, failureAttrs(stats)...)...)
+	positions := progress.checkpointAttrs(now, spooled, stats.CommittedThrough)
+	return slog.GroupValue(slices.Concat(attrs, positions, failureAttrs(stats))...)
 }
 
 func spoolFailedValue(spooled *processing.CheckpointStats) slog.Value {

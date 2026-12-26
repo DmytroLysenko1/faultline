@@ -61,7 +61,8 @@ func TestAPartitionServesAndReleasesItsLeaseOnSigterm(t *testing.T) {
 
 	want := []string{"starting", "connecting", "waiting_lease", "restoring", "serving", "draining", "stopped"}
 	difftest.Assert(t, "timeline", want, rolestacktest.Timeline(t, run.Logs))
-	difftest.Assert(t, "stops", []string{"layer_stopped p0", "layer_stopped conn"}, rolestacktest.StopLines(t, run.Logs))
+	stops := []string{"layer_stopped tails", "layer_stopped p0", "layer_stopped conn"}
+	difftest.Assert(t, "stops", stops, rolestacktest.StopLines(t, run.Logs))
 	difftest.Assert(t, "feed_resumed", map[string]any{
 		"partition": "p0",
 		"found":     false,

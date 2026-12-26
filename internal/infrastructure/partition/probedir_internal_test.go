@@ -97,7 +97,7 @@ func TestTheLayerRefusesACheckpointDirUnderItsOwnFieldWhenItIsUnsetOrCannotBeWri
 			config.Options.IdleAfter = config.Options.Limits.EarlyFirePeriod
 			config.Options.CheckpointDir = tt.args(t)
 
-			_, err := ObservedLayer(config, nil, nil, nil)
+			_, _, err := ObservedLayer(config, nil, nil, nil)
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("ObservedLayer = %v, want %v", err, tt.wantErr)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
@@ -16,6 +17,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/streamwait"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tail"
 )
 
 type timeSource interface {
@@ -80,6 +82,7 @@ type unit struct {
 	feed          *feed.Feed
 	sink          *checkpoint.Sink
 	pipeline      *processing.Pipeline
+	followed      atomic.Pointer[followed]
 }
 
 func ObservedLayer(
@@ -87,11 +90,12 @@ func ObservedLayer(
 	source connSource,
 	graph *memgraph.Store,
 	phases rolestack.PhaseLog,
-) (rolestack.Layer, error) {
+) (rolestack.Layer, func(*tail.Reading) error, error) {
 	if err := config.Options.Validate(); err != nil {
-		return rolestack.Layer{}, err
+		return rolestack.Layer{}, nil, err
 	}
-	return newUnit(config, source, graph, phases).layer(), nil
+	created := newUnit(config, source, graph, phases)
+	return created.layer(), created.follow, nil
 }
 
 func newUnit(config *Config, source connSource, graph *memgraph.Store, phases rolestack.PhaseLog) *unit {
@@ -417,7 +421,7 @@ func (u *unit) logStoreStopped(ctx context.Context, stats *checkpoint.Stats) {
 }
 
 func (u *unit) sample(ctx context.Context, sample *selfalert.Sample) {
-	sample.Feed = feedSample(new(u.feed.Stats()))
+	u.sampleJournal(sample)
 	u.sampleGraph(ctx, sample)
 }
 

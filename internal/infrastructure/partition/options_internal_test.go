@@ -108,7 +108,7 @@ func TestAnIdleAdvanceShorterThanTheEarlyFireIsRefused(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			config := testConfig(t)
 			config.Options.IdleAfter = tt.args.idleAfter
-			_, err := ObservedLayer(config, nil, nil, nil)
+			_, _, err := ObservedLayer(config, nil, nil, nil)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("ObservedLayer = %v, want %v", err, tt.wantErr)
 			}
