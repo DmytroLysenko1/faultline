@@ -2,6 +2,7 @@ package natsjs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -28,8 +29,11 @@ const (
 	silentTimeout   = 200 * time.Millisecond
 )
 
+var errResolverBroken = errors.New("the resolver is broken")
+
 type namedAddresses struct {
 	found []string
+	err   error
 	after time.Duration
 }
 
@@ -41,7 +45,7 @@ func (n namedAddresses) LookupHost(ctx context.Context, host string) ([]string, 
 			IsTimeout: true,
 		}
 	}
-	return slices.Clone(n.found), nil
+	return slices.Clone(n.found), n.err
 }
 
 type answeringAddresses struct {
@@ -228,6 +232,87 @@ func TestALookupThatFindsNoAddressIsADNSFailure(t *testing.T) {
 	if conn != nil || reason != DialDNS {
 		t.Errorf("Dial = %v, %v with reason %q, want no connection and %q", conn, err, reason, DialDNS)
 	}
+	difftest.Assert(t, "the failure names the host",
+		"dial a nats server: look a nats host up: lookup nats.test: the lookup found no address", difftest.ErrText(err))
+}
+
+func TestAFailedLookupIsReportedInTheWordsOfTheResolver(t *testing.T) {
+	dialer := hostDialer{
+		network: namedNetwork{
+			namedAddresses: namedAddresses{
+				err: errResolverBroken,
+			},
+		},
+		clock:   wallclock.System{},
+		timeout: shortestTimeout,
+	}
+
+	conn, err := dialer.Dial("tcp", namedHost)
+
+	if conn != nil || !errors.Is(err, errResolverBroken) {
+		t.Errorf("Dial = %v, %v, want no connection and %v", conn, err, errResolverBroken)
+	}
+}
+
+func TestAnAddressWithoutAPortIsRefusedBeforeTheLookup(t *testing.T) {
+	names := natsjstest.UnresolvedName()
+	dialer := hostDialer{
+		network: names,
+		clock:   wallclock.System{},
+		timeout: shortestTimeout,
+	}
+
+	conn, err := dialer.Dial("tcp", "nats.test")
+
+	if _, refused := errors.AsType[*net.AddrError](err); conn != nil || !refused {
+		t.Errorf("Dial = %v, %v, want no connection and a refused address", conn, err)
+	}
+	difftest.Assert(t, "lookups", int64(0), names.Asked())
+}
+
+type refusingNetwork struct {
+	lookup <-chan struct{}
+	shares []<-chan struct{}
+	held   int
+}
+
+func (r *refusingNetwork) LookupHost(ctx context.Context, _ string) ([]string, error) {
+	r.lookup = ctx.Done()
+	return addressesUpTo(3), nil
+}
+
+func (r *refusingNetwork) DialContext(ctx context.Context, network, _ string) (net.Conn, error) {
+	r.held += held(r.shares...)
+	r.shares = append(r.shares, ctx.Done())
+	return nil, dialTimedOut(network)
+}
+
+func held(limits ...<-chan struct{}) int {
+	return lo.CountBy(limits, func(limit <-chan struct{}) bool {
+		select {
+		case <-limit:
+			return false
+		default:
+			return true
+		}
+	})
+}
+
+func TestADialReleasesTheTimeLimitsItSet(t *testing.T) {
+	network := &refusingNetwork{}
+	dialer := hostDialer{
+		network: network,
+		clock:   wallclock.System{},
+		timeout: time.Hour,
+	}
+
+	if conn, err := dialer.Dial("tcp", namedHost); conn != nil || err == nil {
+		t.Fatalf("Dial = %v, %v, want no connection and an error", conn, err)
+	}
+
+	difftest.Assert(t, "addresses tried", 3, len(network.shares))
+	difftest.Assert(t, "limits of a tried address still held at the next one", 0, network.held)
+	difftest.Assert(t, "limit of the whole dial still held after it", 0, held(network.lookup))
 }
 
 func TestEveryAddressOfAHostIsTriedFirstNowAndThen(t *testing.T) {
