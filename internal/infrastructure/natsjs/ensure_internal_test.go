@@ -217,20 +217,26 @@ func TestAStreamIsEnsuredOnlyWhenNATSHoldsWhatWasAsked(t *testing.T) {
 		args    lagArgs
 		holds   func(config *jetstream.StreamConfig)
 		refused error
-		want    int
+		want    lagOutcome
 		wantErr error
 	}{
 		{
 			name:    "NATS refuses the update",
 			holds:   unchanged,
 			refused: errNoRoom,
-			want:    1,
+			want: lagOutcome{
+				reads:   1,
+				updates: 1,
+			},
 			wantErr: errNoRoom,
 		},
 		{
-			name:    "NATS takes the update and holds another limit",
-			holds:   smaller,
-			want:    1,
+			name:  "NATS takes the update and holds another limit",
+			holds: smaller,
+			want: lagOutcome{
+				reads:   2,
+				updates: 1,
+			},
 			wantErr: ErrStreamDrift,
 		},
 		{
@@ -239,7 +245,10 @@ func TestAStreamIsEnsuredOnlyWhenNATSHoldsWhatWasAsked(t *testing.T) {
 				create:  true,
 				ownName: true,
 			},
-			holds:   smaller,
+			holds: smaller,
+			want: lagOutcome{
+				reads: 1,
+			},
 			wantErr: ErrStreamDrift,
 		},
 		{
@@ -247,7 +256,10 @@ func TestAStreamIsEnsuredOnlyWhenNATSHoldsWhatWasAsked(t *testing.T) {
 			args: lagArgs{
 				create: true,
 			},
-			holds:   newerVersion,
+			holds: newerVersion,
+			want: lagOutcome{
+				reads: 1,
+			},
 			wantErr: ErrStreamDrift,
 		},
 	}
@@ -264,8 +276,12 @@ func TestAStreamIsEnsuredOnlyWhenNATSHoldsWhatWasAsked(t *testing.T) {
 			if !errors.Is(err, tt.wantErr) {
 				t.Errorf("apply = %v, want %v", err, tt.wantErr)
 			}
-			if streams.updates != tt.want {
-				t.Errorf("%d updates sent, want %d", streams.updates, tt.want)
+			got := lagOutcome{
+				reads:   streams.reads,
+				updates: streams.updates,
+			}
+			if got != tt.want {
+				t.Errorf("reads and updates = %+v, want %+v", got, tt.want)
 			}
 		})
 	}
