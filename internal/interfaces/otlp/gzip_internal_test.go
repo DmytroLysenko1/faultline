@@ -226,9 +226,9 @@ func FuzzGzipAgreesWithTheStandardLibrary(f *testing.F) {
 	})
 }
 
-func TestAReusedGzipReaderForgetsAnAbandonedStream(t *testing.T) {
-	readers := &gzipReaders{}
-	abandoned, err := readers.open(bytes.NewReader(gzipped(t, make([]byte, MaxRecvMsgBytes))))
+func abandonAStream(t *testing.T, readers *gzipReaders, stream []byte) {
+	t.Helper()
+	abandoned, err := readers.open(bytes.NewReader(stream))
 	if err != nil {
 		t.Fatalf("open the first stream: %v", err)
 	}
@@ -238,13 +238,22 @@ func TestAReusedGzipReaderForgetsAnAbandonedStream(t *testing.T) {
 	if err := abandoned.Close(); err != nil {
 		t.Fatalf("close the first stream: %v", err)
 	}
+}
+
+func TestAReusedGzipReaderForgetsAnAbandonedStream(t *testing.T) {
+	readers := &gzipReaders{}
+	long := gzipped(t, make([]byte, MaxRecvMsgBytes))
 	wire := encodedSpans(t)
-	content, err := readPooled(readers, gzipped(t, wire))
-	if err != nil {
-		t.Fatalf("read the second stream: %v", err)
-	}
-	if diff := cmp.Diff(wire, content); diff != "" {
-		t.Errorf("second stream mismatch (-want +got):\n%s", diff)
+	next := gzipped(t, wire)
+	for range pooledAttempts {
+		abandonAStream(t, readers, long)
+		content, err := readPooled(readers, next)
+		if err != nil {
+			t.Fatalf("read the second stream: %v", err)
+		}
+		if diff := cmp.Diff(wire, content); diff != "" {
+			t.Fatalf("second stream mismatch (-want +got):\n%s", diff)
+		}
 	}
 }
 
@@ -299,6 +308,27 @@ func TestParallelGzipStreamsNeverShareAReader(t *testing.T) {
 	}
 	if err := clients.Wait(); err != nil {
 		t.Errorf("a client in parallel: %v", err)
+	}
+}
+
+func TestASecondCloseReturnsNoReader(t *testing.T) {
+	stream := gzipped(t, encodedSpans(t))
+	readers := &gzipReaders{}
+	for range pooledAttempts {
+		opened, err := readers.open(bytes.NewReader(stream))
+		if err != nil {
+			t.Fatalf("open: %v", err)
+		}
+		if err := opened.Close(); err != nil {
+			t.Fatalf("close: %v", err)
+		}
+		readers.idle.Get()
+		if err := opened.Close(); err != nil {
+			t.Fatalf("close again: %v", err)
+		}
+		if readers.idle.Get() != nil {
+			t.Fatal("a second close put the reader into the pool again")
+		}
 	}
 }
 
