@@ -189,9 +189,11 @@ func provesNoRecord(err error) bool {
 	if errors.Is(err, ErrOutcomeUnknown) {
 		return false
 	}
-	return errors.Is(err, ErrIDTaken) ||
-		errors.Is(err, ErrTokenLimit) ||
-		errors.Is(err, ErrStoreUnavailable)
+	return errors.Is(err, ErrIDTaken) || WriteRefused(err)
+}
+
+func WriteRefused(err error) bool {
+	return errors.Is(err, ErrTokenLimit) || errors.Is(err, ErrStoreUnavailable)
 }
 
 func liveNotShown(id credential.ID, cause, revokeErr error) error {

@@ -445,6 +445,12 @@ func TestAProofOfNoRecordAfterASentAttemptIsUnknown(t *testing.T) {
 		{name: "a taken id stays taken", step: fail(tokenadmin.ErrIDTaken), sentBefore: true, want: tokenadmin.ErrIDTaken},
 		{name: "a success stays a success", step: done(), sentBefore: true},
 		{
+			name:       "an unknown outcome joined with a refusal is only unknown",
+			step:       fail(errors.Join(tokenadmin.ErrOutcomeUnknown, tokenadmin.ErrStoreUnavailable)),
+			sentBefore: true,
+			want:       tokenadmin.ErrOutcomeUnknown,
+		},
+		{
 			name:       "a refused record after a sent attempt keeps its cause",
 			step:       fail(errors.Join(tokenadmin.ErrStoreUnavailable, ErrUnacceptedGrant)),
 			sentBefore: true,
@@ -457,8 +463,8 @@ func TestAProofOfNoRecordAfterASentAttemptIsUnknown(t *testing.T) {
 			if !errors.Is(got.err, tt.want) || (tt.want == nil) != (got.err == nil) {
 				t.Errorf("err = %v, want %v", got.err, tt.want)
 			}
-			if tt.sentBefore && provesNoRecord(got.err) {
-				t.Errorf("err = %v proves no record after an attempt that was sent", got.err)
+			if tt.sentBefore && tokenadmin.WriteRefused(got.err) {
+				t.Errorf("err = %v is a plain refusal after an attempt that was sent", got.err)
 			}
 		})
 	}

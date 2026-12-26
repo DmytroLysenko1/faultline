@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -549,6 +550,22 @@ func TestCompensationBudgetFitsOneRetry(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestOnlyARefusedWriteIsAPlainRefusal(t *testing.T) {
+	want := map[error]bool{
+		tokenadmin.ErrTokenLimit:       true,
+		tokenadmin.ErrStoreUnavailable: true,
+		tokenadmin.ErrIDTaken:          false,
+		tokenadmin.ErrOutcomeUnknown:   false,
+		tokenadmin.ErrRevokeBlocked:    false,
+		errDisconnect:                  false,
+	}
+	for err, refused := range want {
+		if got := tokenadmin.WriteRefused(fmt.Errorf("token bucket: %w", err)); got != refused {
+			t.Errorf("WriteRefused(%v) = %v, want %v", err, got, refused)
+		}
 	}
 }
 
