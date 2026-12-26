@@ -366,7 +366,8 @@ func TestAnUnknownOutcomeIsReportedAsPossiblyLive(t *testing.T) {
 			name: "unknown outcome next to a store failure",
 			args: args{
 				fault: registerFault{
-					err: errors.Join(tokenadmin.ErrOutcomeUnknown, tokenadmin.ErrStoreUnavailable),
+					err:    errors.Join(tokenadmin.ErrOutcomeUnknown, tokenadmin.ErrStoreUnavailable),
+					stores: true,
 				}},
 			want:    nil,
 			wantErr: tokenadmin.ErrLiveTokenNotShown,
@@ -375,7 +376,8 @@ func TestAnUnknownOutcomeIsReportedAsPossiblyLive(t *testing.T) {
 			name: "unknown outcome next to a taken id",
 			args: args{
 				fault: registerFault{
-					err: errors.Join(tokenadmin.ErrOutcomeUnknown, tokenadmin.ErrIDTaken),
+					err:    errors.Join(tokenadmin.ErrOutcomeUnknown, tokenadmin.ErrIDTaken),
+					stores: true,
 				}},
 			want:    nil,
 			wantErr: tokenadmin.ErrLiveTokenNotShown,
