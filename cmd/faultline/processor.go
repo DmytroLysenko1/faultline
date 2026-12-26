@@ -146,7 +146,7 @@ func processingStack(
 	ready := role.Readiness()
 	api, apiErr := graphAPILayer(&setup.Config, &setup.Graph, tracer, graph, ready, recipe.OTLPProbes, logger)
 	ingest, ingestErr := recipe.Ingest(conns, life, logger)
-	profiles, profilesErr := profilingLayers(&setup.Config, recipe.OTLPProbes, logger)
+	profiles, profilesErr := profilingLayers(&setup.Config, recipe.OTLPProbes, setup.Clock, logger)
 	if err := errors.Join(tracingErr, connErr, processorErr, apiErr, ingestErr, profilesErr); err != nil {
 		return nil, err
 	}

@@ -2,7 +2,6 @@ package otlp_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -115,24 +114,9 @@ func exportWithinOn(ctx context.Context, conn *grpc.ClientConn, within time.Dura
 	return err
 }
 
-func dialTCP(t *testing.T, address string) net.Conn {
-	t.Helper()
-	var dialer net.Dialer
-	conn, err := dialer.DialContext(t.Context(), "tcp", address)
-	if err != nil {
-		t.Fatalf("dial %s: %v", address, err)
-	}
-	t.Cleanup(func() {
-		if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-			t.Errorf("close raw conn: %v", err)
-		}
-	})
-	return conn
-}
-
 func dialSilent(t *testing.T, address string) net.Conn {
 	t.Helper()
-	conn := dialTCP(t, address)
+	conn := porttest.Dial(t, address)
 	if _, err := io.WriteString(conn, http2.ClientPreface); err != nil {
 		t.Fatalf("write preface: %v", err)
 	}
@@ -140,15 +124,6 @@ func dialSilent(t *testing.T, address string) net.Conn {
 		t.Fatalf("write settings: %v", err)
 	}
 	return conn
-}
-
-func closedByTheServer(t *testing.T, conn net.Conn) bool {
-	t.Helper()
-	if err := conn.SetReadDeadline(time.Now().Add(connectDeadline)); err != nil {
-		t.Fatalf("set deadline: %v", err)
-	}
-	_, err := io.Copy(io.Discard, conn)
-	return err == nil
 }
 
 func waitForOpen(t *testing.T, listener *connlimit.Listener, want int) {
@@ -175,7 +150,7 @@ func TestAcceptNeverReturnsAnErrorForARefusal(t *testing.T) {
 	}
 	closed := 0
 	for range refusedDials {
-		if closedByTheServer(t, dialTCP(t, server.address)) {
+		if porttest.ClosedByThePeer(t, porttest.Dial(t, server.address)) {
 			closed++
 		}
 	}

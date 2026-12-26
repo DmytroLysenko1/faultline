@@ -10,7 +10,12 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 )
 
-func profilingLayers(cfg *Config, otlpListeners []netaddr.Listener, logger *slog.Logger) ([]rolestack.Layer, error) {
+func profilingLayers(
+	cfg *Config,
+	otlpListeners []netaddr.Listener,
+	clock timeSource,
+	logger *slog.Logger,
+) ([]rolestack.Layer, error) {
 	return profiling.Layers(&profiling.Config{
 		Address: cfg.PprofAddr,
 		Others: slices.Concat(otlpListeners, []netaddr.Listener{
@@ -19,6 +24,7 @@ func profilingLayers(cfg *Config, otlpListeners []netaddr.Listener, logger *slog
 				Address: cfg.APIAddr,
 			},
 		}),
+		Clock:  clock,
 		Logger: logger,
 	})
 }

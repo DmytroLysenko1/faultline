@@ -219,7 +219,7 @@ func TestASecondSignalReachesTheSystemThroughTheIngesterWiring(t *testing.T) {
 	}
 	lines := bufio.NewScanner(stderr)
 	serving := awaitState(t, lines, rolestack.StateServing)
-	silent := otlptest.DialRaw(t, otlpAddressOf(t, serving))
+	silent := porttest.Dial(t, otlpAddressOf(t, serving))
 	if !otlptest.Answers(t, silent) {
 		t.Fatal("the silent OTLP connection was not accepted")
 	}
@@ -503,21 +503,30 @@ func TestARoleBuildFailureExitsByItsOwnersMark(t *testing.T) {
 	}
 }
 
-func builtRoles(t *testing.T, urls ...string) map[string]*partitiontest.Run {
+func builtRoles(t *testing.T, extra map[string]string, urls ...string) map[string]*partitiontest.Run {
 	t.Helper()
+	processOn := func(user string) *process {
+		values := allEnvironment(t, urls)
+		maps.Copy(values, extra)
+		return processOf(withIdentity(t, values, user))
+	}
 	builds := map[string]func(*rolestack.Lifecycle, *slog.Logger) (*rolestack.Stack, error){
 		rights.IngesterName: func(life *rolestack.Lifecycle, logger *slog.Logger) (*rolestack.Stack, error) {
-			return ingesterStack(ingesterOn(t, urls), life, logger)
+			setup, err := loadIngester(processOn(rights.IngesterName), clock.System{})
+			if err != nil {
+				t.Fatalf("loadIngester: %v", err)
+			}
+			return ingesterStack(&setup, life, logger)
 		},
 		rights.ProcessorName: func(life *rolestack.Lifecycle, logger *slog.Logger) (*rolestack.Stack, error) {
-			setup, err := loadProcessor(processOf(allEnvironment(t, urls)), clock.System{})
+			setup, err := loadProcessor(processOn(rights.ProcessorName), clock.System{})
 			if err != nil {
 				t.Fatalf("loadProcessor: %v", err)
 			}
 			return processorStack(&setup, life, logger)
 		},
 		rights.AllName: func(life *rolestack.Lifecycle, logger *slog.Logger) (*rolestack.Stack, error) {
-			setup, err := loadAll(processOf(allEnvironment(t, urls)), clock.System{})
+			setup, err := loadAll(processOn(rights.ProcessorName), clock.System{})
 			if err != nil {
 				t.Fatalf("loadAll: %v", err)
 			}
@@ -577,7 +586,7 @@ func TestEveryRolePrintsExactlyItsAlerts(t *testing.T) {
 		rights.AllName:       slices.Concat(writes, directory, partitions),
 	}
 	got := map[string][]string{}
-	for name, run := range builtRoles(t, testNATSURL) {
+	for name, run := range builtRoles(t, nil, testNATSURL) {
 		got[name] = alertsOf(run.Stack)
 	}
 
@@ -626,7 +635,7 @@ func TestNoTwoLayersPrintOneGroup(t *testing.T) {
 		rights.AllName:       slices.Concat(head, intake, partitions, []string{"alerts"}),
 	}
 	got := map[string][]string{}
-	roles := builtRoles(t, cluster.URLs()...)
+	roles := builtRoles(t, nil, cluster.URLs()...)
 	for _, name := range slices.Sorted(maps.Keys(roles)) {
 		run := roles[name]
 		run.Launch(t, run.Stack)

@@ -2,7 +2,6 @@ package profiling
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -32,11 +31,10 @@ const (
 	idleTimeout       = 30 * time.Second
 )
 
-var errReachable = errors.New("is not a loopback IP literal, profiles are served inside the pod only")
-
 type Config struct {
 	Address netaddr.ListenAddress
 	Others  []netaddr.Listener
+	Clock   timeSource
 	Logger  *slog.Logger
 }
 
@@ -57,39 +55,37 @@ func Layers(config *Config) ([]rolestack.Layer, error) {
 	if err := config.validate(); err != nil {
 		return nil, err
 	}
+	return []rolestack.Layer{newLayer(config, stopGrace)}, nil
+}
+
+func newLayer(config *Config, grace time.Duration) rolestack.Layer {
 	served := &unit{
 		config: *config,
-		grace:  stopGrace,
+		grace:  grace,
 	}
-	return []rolestack.Layer{
-		{
-			Name:       layerName,
-			Unit:       served,
-			Components: []string{Component},
-			StopBudget: httpstop.StopBudget(stopGrace),
-			Listening: func() []rolestack.Listening {
-				return rolestack.ListeningOn(Component, served.listener)
-			},
+	return rolestack.Layer{
+		Name:       layerName,
+		Unit:       served,
+		Components: []string{Component},
+		StopBudget: httpstop.StopBudget(served.grace),
+		Listening: func() []rolestack.Listening {
+			return []rolestack.Listening{rolestack.ListeningOn(Component, served.listener.Addr().String())}
 		},
-	}, nil
+	}
 }
 
 func (c *Config) validate() error {
 	if !c.Address.Loopback() {
 		return &fielderr.Error{
 			Field: FieldAddress,
-			Err:   fmt.Errorf("%q %w", c.Address, errReachable),
+			Err:   fmt.Errorf("%q %w, profiles are served inside the pod only", c.Address, netaddr.ErrNotLoopback),
 		}
 	}
 	served := netaddr.Listener{
 		Field:   FieldAddress,
 		Address: c.Address,
 	}
-	shared := make([]error, 0, len(c.Others))
-	for _, other := range c.Others {
-		shared = append(shared, netaddr.Distinct(other, served))
-	}
-	return errors.Join(shared...)
+	return served.ApartFrom(c.Others)
 }
 
 func (u *unit) Start(ctx context.Context, sup rolestack.Supervisor) error {
@@ -104,7 +100,7 @@ func (u *unit) Start(ctx context.Context, sup rolestack.Supervisor) error {
 	u.listener = listener
 	u.cancelProfiles = cancel
 	u.sup = sup
-	u.handler = newHandler()
+	u.handler = newHandler(u.config.Clock)
 	u.server = newServer(profiles, u.handler)
 	sup.Spawn(Component, func() error {
 		return rolestack.WithoutSentinel(u.server.Serve(listener), http.ErrServerClosed)
@@ -143,5 +139,11 @@ func (u *unit) Stop(ctx context.Context) error {
 
 func (u *unit) shutdown(ctx context.Context) error {
 	u.cancelProfiles()
-	return errors.Join(u.handler.close(ctx), u.server.Shutdown(ctx))
+	if err := u.handler.close(ctx); err != nil {
+		return err
+	}
+	if err := u.server.Shutdown(ctx); err != nil {
+		return fmt.Errorf("shut down pprof: %w", err)
+	}
+	return nil
 }

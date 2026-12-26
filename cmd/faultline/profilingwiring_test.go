@@ -4,12 +4,9 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/samber/lo"
-
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit"
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlpunit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/profiling"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
@@ -19,7 +16,6 @@ import (
 )
 
 const (
-	pprofIndexPath   = "/debug/pprof/"
 	pprofCmdlinePath = "/debug/pprof/cmdline"
 	pprofLayer       = "pprof"
 )
@@ -87,69 +83,30 @@ func TestAPprofAddressOnAnOTLPPortIsRefused(t *testing.T) {
 	}
 }
 
-func layersAt(t *testing.T, command, address string) []string {
+func layersAt(t *testing.T, address string) map[string][]string {
 	t.Helper()
-	proc := processOf(processorEnvironment(t, map[string]string{
+	names := map[string][]string{}
+	for role, run := range builtRoles(t, map[string]string{
 		envPprofAddr: address,
-	}))
-	logger := logtest.Logger(&logtest.Buffer{})
-	life := rolestack.NewLifecycle(logger)
-	switch command {
-	case commandIngester:
-		setup, err := loadIngester(proc, clock.System{})
-		if err != nil {
-			t.Fatalf("loadIngester: %v", err)
+	}, testNATSURL) {
+		for index := range run.Stack.Layers {
+			names[role] = append(names[role], run.Stack.Layers[index].Name)
 		}
-		return layerNames(stackOf(t)(ingesterStack(&setup, life, logger)))
-	case commandProcessor:
-		setup, err := loadProcessor(proc, clock.System{})
-		if err != nil {
-			t.Fatalf("loadProcessor: %v", err)
-		}
-		return layerNames(stackOf(t)(processorStack(&setup, life, logger)))
-	default:
-		setup, err := loadAll(proc, clock.System{})
-		if err != nil {
-			t.Fatalf("loadAll: %v", err)
-		}
-		return layerNames(stackOf(t)(allStack(&setup, life, logger)))
 	}
-}
-
-func layerNames(role *rolestack.Stack) []string {
-	return lo.Map(role.Layers, func(layer rolestack.Layer, _ int) string {
-		return layer.Name
-	})
+	return names
 }
 
 func TestPprofIsTheFirstLayerOfEveryRoleAndAbsentWhenOff(t *testing.T) {
-	tests := []struct {
-		name string
-		args string
-		want []string
-	}{
-		{
-			name: "ingester",
-			args: commandIngester,
-			want: []string{"tracing", "http", "conn", "stats", "directory", "journal", "otlp"},
-		},
-		{
-			name: "processor",
-			args: commandProcessor,
-			want: []string{"tracing", "http", "conn", "stats", "p0"},
-		},
-		{
-			name: "all",
-			args: commandAll,
-			want: []string{"tracing", "http", "conn", "stats", "directory", "journal", "otlp", "p0"},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			difftest.Assert(t, "layers when off", tt.want, layersAt(t, tt.args, ""))
-			difftest.Assert(t, "layers when on", append([]string{pprofLayer}, tt.want...), layersAt(t, tt.args, porttest.Loopback))
-		})
-	}
+	difftest.Assert(t, "layers when off", map[string][]string{
+		"ingester":  {"tracing", "http", "conn", "stats", "directory", "journal", "otlp"},
+		"processor": {"tracing", "http", "conn", "stats", "p0"},
+		"all":       {"tracing", "http", "conn", "stats", "directory", "journal", "otlp", "p0"},
+	}, layersAt(t, ""))
+	difftest.Assert(t, "layers when on", map[string][]string{
+		"ingester":  {"pprof", "tracing", "http", "conn", "stats", "directory", "journal", "otlp"},
+		"processor": {"pprof", "tracing", "http", "conn", "stats", "p0"},
+		"all":       {"pprof", "tracing", "http", "conn", "stats", "directory", "journal", "otlp", "p0"},
+	}, layersAt(t, porttest.Loopback))
 }
 
 type profileAnswers struct {
@@ -200,7 +157,7 @@ func TestOnlyThePprofPortOfAllAnswersProfiles(t *testing.T) {
 			for _, listening := range run.logs.All(t, rolestack.EventListening) {
 				address := listening["address"].(string)
 				got[listening["component"].(string)] = profileAnswers{
-					Index:   statusOf(t, address, pprofIndexPath),
+					Index:   statusOf(t, address, profiling.IndexPath),
 					Cmdline: statusOf(t, address, pprofCmdlinePath),
 				}
 			}
@@ -230,17 +187,18 @@ func TestAForcedPprofStopReachesTheLogOfTheRole(t *testing.T) {
 	logs := &logtest.Buffer{}
 	layers, err := profilingLayers(&Config{
 		PprofAddr: porttest.LoopbackAddress(),
-	}, nil, logtest.Logger(logs))
+	}, nil, clock.System{}, logtest.Logger(logs))
 	if err != nil {
 		t.Fatalf("profilingLayers: %v", err)
 	}
 	running := rolestacktest.Run(t, logs, layers...)
 	address := rolestacktest.ListeningAddress(t, logs.Records(t), profiling.Component)
-	otlptest.DialRaw(t, address)
-	difftest.Assert(t, "status after the silent connection was accepted", http.StatusOK, statusOf(t, address, pprofIndexPath))
+	porttest.Dial(t, address)
+	difftest.Assert(t, "status after the silent connection was accepted", http.StatusOK, statusOf(t, address, profiling.IndexPath))
 
-	running.Stop()
+	code := running.Stop()
 
+	rolestacktest.AssertCode(t, code, rolestack.ExitOK, logs)
 	forced := logtest.Values(logs.All(t, rolestack.EventForcedStop), "layer")
 	difftest.Assert(t, "forced layers", []any{pprofLayer}, forced)
 }

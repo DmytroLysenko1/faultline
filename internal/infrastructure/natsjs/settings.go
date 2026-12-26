@@ -230,7 +230,7 @@ func (o *ConnOptions) checkURL(index int, raw string) error {
 	if o.plaintextOffLoopback(parsed) {
 		return &fielderr.Error{
 			Field:      FieldURLs,
-			Err:        fmt.Errorf("url %d %w, use tls:// or", index+1, netaddr.ErrNotLoopback),
+			Err:        fmt.Errorf("url %d %w and needs TLS, use tls:// or", index+1, netaddr.ErrNotLoopback),
 			SetInstead: []fielderr.Name{FieldTLSCAFile},
 			Inputs:     []fielderr.Name{FieldTLSCertFile},
 		}

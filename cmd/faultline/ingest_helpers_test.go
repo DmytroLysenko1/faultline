@@ -18,6 +18,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlpunit"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 )
 
 const (
@@ -64,18 +65,7 @@ func graphsOf(t *testing.T, logs *logtest.Buffer) faultlinev1connect.GraphServic
 
 func statusOf(t *testing.T, address, path string) int {
 	t.Helper()
-	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+address+path, http.NoBody)
-	if err != nil {
-		t.Fatalf("request: %v", err)
-	}
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		return 0
-	}
-	if err := response.Body.Close(); err != nil {
-		t.Errorf("close body: %v", err)
-	}
-	return response.StatusCode
+	return porttest.Status(t, http.DefaultClient, address, path)
 }
 
 func stackOf(tb testing.TB) func(*rolestack.Stack, error) *rolestack.Stack {

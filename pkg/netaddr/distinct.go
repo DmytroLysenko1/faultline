@@ -22,14 +22,14 @@ type Listener struct {
 func Distinct(listeners ...Listener) error {
 	shared := make([]error, 0, len(listeners))
 	for i, listener := range listeners {
-		shared = append(shared, listener.apartFrom(listeners[:i]))
+		shared = append(shared, listener.ApartFrom(listeners[:i]))
 	}
 	return errors.Join(shared...)
 }
 
-func (l *Listener) apartFrom(earlier []Listener) error {
+func (l *Listener) ApartFrom(others []Listener) error {
 	var shared []error
-	for _, other := range earlier {
+	for _, other := range others {
 		if l.sharesPort(&other) {
 			shared = append(shared, sharedPort(&other, l))
 		}

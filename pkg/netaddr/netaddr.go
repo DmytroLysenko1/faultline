@@ -17,7 +17,7 @@ const (
 )
 
 var (
-	ErrNotLoopback = errors.New("is not a loopback IP literal and needs TLS")
+	ErrNotLoopback = errors.New("is not a loopback IP literal")
 	ErrWhitespace  = errors.New("contains whitespace")
 	ErrEmptyHost   = errors.New("host is empty")
 	ErrPort        = errors.New("port must be 1 … 65535")

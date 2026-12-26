@@ -3,7 +3,6 @@ package rolestack
 import (
 	"context"
 	"log/slog"
-	"net"
 )
 
 const EventListening = "lifecycle.listening"
@@ -13,12 +12,10 @@ type Listening struct {
 	Address   string
 }
 
-func ListeningOn(component string, listener net.Listener) []Listening {
-	return []Listening{
-		{
-			Component: component,
-			Address:   listener.Addr().String(),
-		},
+func ListeningOn(component, address string) Listening {
+	return Listening{
+		Component: component,
+		Address:   address,
 	}
 }
 

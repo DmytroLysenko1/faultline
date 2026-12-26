@@ -60,16 +60,7 @@ type rawClient struct {
 
 func dialRaw(t *testing.T, address string) rawClient {
 	t.Helper()
-	var dialer net.Dialer
-	conn, err := dialer.DialContext(t.Context(), "tcp", address)
-	if err != nil {
-		t.Fatalf("dial %s: %v", address, err)
-	}
-	t.Cleanup(func() {
-		if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-			t.Errorf("close raw conn: %v", err)
-		}
-	})
+	conn := porttest.Dial(t, address)
 	if err := conn.SetDeadline(time.Now().Add(exchangeDeadline)); err != nil {
 		t.Fatalf("set deadline: %v", err)
 	}

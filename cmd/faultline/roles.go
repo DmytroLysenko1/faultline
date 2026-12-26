@@ -95,7 +95,7 @@ func ingesterStack(setup *ingesterSetup, life *rolestack.Lifecycle, logger *slog
 	conn, conns, connErr := connLayer(&setup.NATS, rights.IngesterName, natsunit.JournalWrites(), setup.Clock, life, logger)
 	api, apiErr := probesLayer(&setup.Config, role, tracer, logger)
 	ingest, ingestErr := ingestLayers(setup, conns, life, logger)
-	profiles, profilesErr := profilingLayers(&setup.Config, otlpProbes(&setup.Config), logger)
+	profiles, profilesErr := profilingLayers(&setup.Config, otlpProbes(&setup.Config), setup.Clock, logger)
 	if err := errors.Join(tracingErr, connErr, apiErr, ingestErr, profilesErr); err != nil {
 		return nil, err
 	}
