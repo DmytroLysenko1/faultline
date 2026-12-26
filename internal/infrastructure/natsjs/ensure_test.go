@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
@@ -20,6 +21,8 @@ const (
 	racingProcessors = 4
 	grownMaxBytes    = 2 * testMaxBytes
 	electionWithin   = 30 * time.Second
+	lostServer       = "n0"
+	hostsNoStreams   = "!jetstream"
 )
 
 type streamShape struct {
@@ -382,8 +385,14 @@ func TestADriftNamesEveryDifferingField(t *testing.T) {
 	}
 }
 
+func placeNoStreamOnTheLostServer(options *server.Options) {
+	if options.ServerName == lostServer {
+		options.Tags.Add(hostsNoStreams)
+	}
+}
+
 func TestEnsureTopologyRidesOutAReconnect(t *testing.T) {
-	cluster := natsjstest.Start(t, threeNodes)
+	cluster := natsjstest.Start(t, threeNodes, placeNoStreamOnTheLostServer)
 	conn := dialURLs(t, cluster.URLs()[:1])
 	cluster.Stop(0)
 	ctx, cancel := context.WithTimeout(t.Context(), natsjstest.SettleWithin)
