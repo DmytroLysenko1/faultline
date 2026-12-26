@@ -18,6 +18,8 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"go.opentelemetry.io/collector/pdata/ptrace"
+	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
+	"google.golang.org/grpc/mem"
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
@@ -47,6 +49,7 @@ const (
 	fieldSchemaURL       = 3
 	boundaryFramingBytes = 10
 	schemaURLFiller      = 'a'
+	returnedBufferFiller = 0xaa
 	heldHTTPRequests     = RequestSlots
 )
 
@@ -82,6 +85,7 @@ type bodySource struct {
 	request  *http.Request
 	encoding contentEncoding
 	events   *events
+	buffers  mem.BufferPool
 	abort    func()
 }
 
@@ -90,7 +94,8 @@ func bodyOf(source bodySource) *httpBody {
 		export: guardedExport{
 			holdLimit: SlotHoldLimit,
 		},
-		codec: decodeCodec(source.events),
+		buffers: source.buffers,
+		codec:   decodeCodec(source.events),
 	}
 	ctx := source.request.Context()
 	exchange := newHTTPExchange(ctx, source.writer, source.request, source.events)
@@ -101,6 +106,43 @@ func bodyOf(source bodySource) *httpBody {
 	return body
 }
 
+type strictBuffers struct {
+	tb   testing.TB
+	lent map[*[]byte]struct{}
+}
+
+func newStrictBuffers(tb testing.TB) *strictBuffers {
+	tb.Helper()
+	return &strictBuffers{
+		tb:   tb,
+		lent: map[*[]byte]struct{}{},
+	}
+}
+
+func (s *strictBuffers) Get(length int) *[]byte {
+	buffer := new(make([]byte, length))
+	s.lent[buffer] = struct{}{}
+	return buffer
+}
+
+func (s *strictBuffers) Put(buffer *[]byte) {
+	if _, lent := s.lent[buffer]; !lent {
+		s.tb.Error("a buffer came back that is not lent")
+	}
+	delete(s.lent, buffer)
+	overwritten := (*buffer)[:cap(*buffer)]
+	for index := range overwritten {
+		overwritten[index] = returnedBufferFiller
+	}
+}
+
+func (s *strictBuffers) assertAllReturned() {
+	s.tb.Helper()
+	if len(s.lent) != 0 {
+		s.tb.Errorf("%d buffers of the body never came back", len(s.lent))
+	}
+}
+
 func readOutcome(t *testing.T, args bodyReadCase) bodyOutcome {
 	t.Helper()
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, tracesURL, args.body)
@@ -108,16 +150,25 @@ func readOutcome(t *testing.T, args bodyReadCase) bodyOutcome {
 	return readRequestOutcome(t, request, args.encoding)
 }
 
-func readRequestOutcome(t *testing.T, request *http.Request, encoding contentEncoding) bodyOutcome {
+func readStrictly(t *testing.T, request *http.Request, encoding contentEncoding) (ptraceotlp.ExportRequest, error) {
 	t.Helper()
+	buffers := newStrictBuffers(t)
 	body := bodyOf(bodySource{
 		writer:   httptest.NewRecorder(),
 		request:  request,
 		encoding: encoding,
 		events:   newEvents(testOptions()),
+		buffers:  buffers,
 		abort:    func() {},
 	})
 	exported, err := body.read()
+	buffers.assertAllReturned()
+	return exported, err
+}
+
+func readRequestOutcome(t *testing.T, request *http.Request, encoding contentEncoding) bodyOutcome {
+	t.Helper()
+	exported, err := readStrictly(t, request, encoding)
 	if err == nil {
 		return bodyOutcome{
 			Status: statusAccepted,
@@ -397,6 +448,38 @@ func TestHTTPGzipStreamsAreChecked(t *testing.T) {
 	}
 }
 
+func TestAnHTTPRequestKeepsNothingOfItsReturnedBuffers(t *testing.T) {
+	wire := encodedSpans(t)
+	tests := []struct {
+		name     string
+		encoding contentEncoding
+		args     []byte
+	}{
+		{
+			name:     "identity body",
+			encoding: identityEncoding,
+			args:     wire,
+		},
+		{
+			name:     "gzip body",
+			encoding: gzipEncoding,
+			args:     gzipped(t, wire),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, tracesURL, bytes.NewReader(tt.args))
+			exported, err := readStrictly(t, request, tt.encoding)
+			if err != nil {
+				t.Fatalf("read: %v", err)
+			}
+			if diff := cmp.Diff(wire, otlptest.Encode(t, exported.Traces())); diff != "" {
+				t.Errorf("request after its buffers were overwritten (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 type failingReader struct {
 	err error
 }
@@ -447,6 +530,16 @@ func TestHTTPBodyReadErrorsAreClassified(t *testing.T) {
 			want: bodyOutcome{
 				Status: statusAccepted,
 				Spans:  1,
+			},
+		},
+		{
+			name: "identity body without a byte",
+			args: bodyReadCase{
+				encoding: identityEncoding,
+				body:     strings.NewReader(""),
+			},
+			want: bodyOutcome{
+				Status: statusAccepted,
 			},
 		},
 		{
