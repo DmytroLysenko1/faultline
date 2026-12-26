@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"google.golang.org/grpc/codes"
+	grpcgzip "google.golang.org/grpc/encoding/gzip"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
@@ -77,7 +78,7 @@ func (p zippedPort) send(t *testing.T, stream []byte) zippedAnswer {
 	post.Header.Set(otlptest.AuthorizationHeader, otlptest.BearerScheme+otlptest.Token)
 	post.Header.Set("Content-Type", "application/grpc")
 	post.Header.Set("Te", "trailers")
-	post.Header.Set("Grpc-Encoding", gzipCompressor)
+	post.Header.Set("Grpc-Encoding", grpcgzip.Name)
 	response, err := p.client.Do(post)
 	if err != nil {
 		t.Fatalf("send the request: %v", err)
