@@ -94,3 +94,8 @@ d103 tool hack/natsaccounts/main.go a4983f773348 b9d6a27bb849
 d104 nolint internal/infrastructure/natsjs/socketwrite.go wrapcheck - 1
 d105 make go.mod 47b4c553fd5c e7d926ad9015
 d106 nolint internal/infrastructure/natsjs/hostdial.go gosec - 1
+d107 accepted cmd/faultline/testdata/env-accepted BUILD_COMMIT - 1
+d108 accepted cmd/faultline/testdata/env-accepted BUILD_COMMIT_TIME - 1
+d109 accepted cmd/faultline/testdata/env-accepted BUILD_MODIFIED - 1
+d110 make Makefile 9cba0cb4d878 ca0022fa4f0e
+d111 make deploy/dev/Dockerfile d7fd25af7103 0f6541f9b49c

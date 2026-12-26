@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"syscall"
@@ -55,6 +56,10 @@ type recordedLimit struct {
 func (r *recordedLimit) setLimit(limit int64) int64 {
 	r.set = append(r.set, limit)
 	return limit
+}
+
+func noBuildRecord() (*debug.BuildInfo, bool) {
+	return nil, false
 }
 
 type outcome struct {

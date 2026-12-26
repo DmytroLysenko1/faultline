@@ -189,6 +189,7 @@ func refusalProcess(t *testing.T, command string, values map[string]string, stde
 			command,
 		},
 		Lookup:         environment(values),
+		ReadBuild:      noBuildRecord,
 		ReadCgroup:     membudgettest.NoCgroup,
 		SetMemoryLimit: (&recordedLimit{}).setLimit,
 		Stderr:         watch,

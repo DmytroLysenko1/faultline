@@ -30,11 +30,12 @@ type provisionRun struct {
 func provisionWithValues(values map[string]string) provisionRun {
 	stderr := &logtest.Buffer{}
 	code := realMain(&process{
-		Notify:   signaltest.NewNotify().Context,
-		Args:     []string{provisionArg},
-		Lookup:   environment(values),
-		Stderr:   stderr,
-		Hostname: podHostname,
+		Notify:    signaltest.NewNotify().Context,
+		Args:      []string{provisionArg},
+		Lookup:    environment(values),
+		ReadBuild: noBuildRecord,
+		Stderr:    stderr,
+		Hostname:  podHostname,
 	})
 	return provisionRun{
 		Code:   code,
@@ -54,11 +55,12 @@ func TestProvisionWithAnInboxPrefixTheCredsDoNotAllowExitsWithTwo(t *testing.T) 
 	values[envNATSInboxPrefix] = natsjs.RoleInboxPrefix(rights.ProcessorName)
 
 	code := provisionCommand(&process{
-		Notify:   signaltest.NewNotify().Context,
-		Args:     []string{provisionArg},
-		Lookup:   environment(values),
-		Stderr:   logs,
-		Hostname: podHostname,
+		Notify:    signaltest.NewNotify().Context,
+		Args:      []string{provisionArg},
+		Lookup:    environment(values),
+		ReadBuild: noBuildRecord,
+		Stderr:    logs,
+		Hostname:  podHostname,
 	})
 
 	difftest.Assert(t, "outcome", commandOutcome{
