@@ -322,6 +322,27 @@ func TestParallelGzipStreamsNeverShareAReader(t *testing.T) {
 	}
 }
 
+func TestTwoOpenGzipStreamsNeverShareAReader(t *testing.T) {
+	wire := otlptest.Gzip(t, encodedSpans(t))
+	readers := &gzipReaders{}
+	for range pooledAttempts {
+		first, err := readers.open(bytes.NewReader(wire))
+		if err != nil {
+			t.Fatalf("open the first: %v", err)
+		}
+		second, err := readers.open(bytes.NewReader(wire))
+		if err != nil {
+			t.Fatalf("open the second: %v", err)
+		}
+		if first.opened == second.opened {
+			t.Fatal("two open streams share one reader")
+		}
+		if err := errors.Join(first.Close(), second.Close()); err != nil {
+			t.Fatalf("close: %v", err)
+		}
+	}
+}
+
 func TestASecondCloseReturnsNoReader(t *testing.T) {
 	stream := otlptest.Gzip(t, encodedSpans(t))
 	for range pooledAttempts {
