@@ -48,8 +48,9 @@ const (
 )
 
 var (
-	errRestoreTimeout = errors.New("partition restore did not finish within its budget")
-	errLeaseWaiting   = errors.New("partition lease not acquired within one attempt")
+	errRestoreTimeout   = errors.New("partition restore did not finish within its budget")
+	errLeaseWaiting     = errors.New("partition lease not acquired within one attempt")
+	errForeignPartition = errors.New("the reading is of a partition that is not served here")
 )
 
 type connSource interface {

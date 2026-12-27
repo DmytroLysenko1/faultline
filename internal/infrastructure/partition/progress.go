@@ -22,7 +22,7 @@ type journalProgress struct {
 
 func (u *unit) follow(reading *tail.Reading) error {
 	if reading.Partition != u.config.Options.Partition {
-		return nil
+		return errForeignPartition
 	}
 	if err := u.feed.SameStream(reading.Created); err != nil {
 		return err

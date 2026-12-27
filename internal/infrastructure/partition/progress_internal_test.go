@@ -241,6 +241,7 @@ func TestFollowReturnsTheDoubtOfItsPosition(t *testing.T) {
 			change: func(reading *tail.Reading) {
 				reading.Partition = laterPartition
 			},
+			wantErr: errForeignPartition,
 		},
 		{
 			name: "a stream created again",
