@@ -3,7 +3,6 @@ package tokens
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -26,7 +25,6 @@ const (
 	unscopedAccount = "zz-probe"
 	spareNodes      = 4
 	spareNode       = spareNodes - 1
-	nodeName        = "n%d"
 )
 
 var errGuardsUnanswered = errors.New("a guard got no answer yet")
@@ -283,9 +281,7 @@ func createBesideASpare(t *testing.T, b *bed, replicas int) {
 }
 
 func placedNodes() []string {
-	return lo.Times(spareNode, func(node int) string {
-		return fmt.Sprintf(nodeName, node)
-	})
+	return lo.Times(spareNode, natsjstest.NodeName)
 }
 
 func hostsOf(snapshot bucketSnapshot) []string {

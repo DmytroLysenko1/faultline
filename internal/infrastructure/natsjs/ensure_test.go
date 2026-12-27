@@ -21,7 +21,7 @@ const (
 	racingProcessors = 4
 	grownMaxBytes    = 2 * testMaxBytes
 	electionWithin   = 30 * time.Second
-	lostServer       = "n0"
+	lostNode         = 0
 	hostsNoStreams   = "!jetstream"
 )
 
@@ -386,15 +386,15 @@ func TestADriftNamesEveryDifferingField(t *testing.T) {
 }
 
 func placeNoStreamOnTheLostServer(options *server.Options) {
-	if options.ServerName == lostServer {
+	if options.ServerName == natsjstest.NodeName(lostNode) {
 		options.Tags.Add(hostsNoStreams)
 	}
 }
 
 func TestEnsureTopologyRidesOutAReconnect(t *testing.T) {
 	cluster := natsjstest.Start(t, threeNodes, placeNoStreamOnTheLostServer)
-	conn := dialURLs(t, cluster.URLs()[:1])
-	cluster.Stop(0)
+	conn := dialURLs(t, cluster.URLs()[lostNode:lostNode+1])
+	cluster.Stop(lostNode)
 	ctx, cancel := context.WithTimeout(t.Context(), natsjstest.SettleWithin)
 	defer cancel()
 
@@ -402,6 +402,9 @@ func TestEnsureTopologyRidesOutAReconnect(t *testing.T) {
 
 	if err != nil {
 		t.Errorf("EnsureTopology across a reconnect: %v", err)
+	}
+	if _, err := conn.VerifyTopology(ctx, topologyOf(onePartition, oneReplica)); err != nil {
+		t.Errorf("VerifyTopology after a reconnect: %v", err)
 	}
 }
 
