@@ -31,7 +31,6 @@ const (
 
 var (
 	ErrFollowMismatch = errors.New("tails follow the journal in every role with a partition and in no other")
-	errJournalUnread  = errors.New("no journal reading to compare the position with")
 )
 
 type TailConfig struct {
@@ -197,7 +196,7 @@ func (w *tails) visit(ctx context.Context, current *watchedPartition) {
 	}
 	next := current.published.Load().after(asked, reading, err)
 	if w.duties.HoldsPartition {
-		next.position = next.position.after(asked, w.follow(next))
+		next.position = next.position.after(asked, w.follow(reading, err))
 	}
 	current.published.Store(next)
 }
@@ -208,11 +207,11 @@ func (w *tails) read(ctx context.Context, partition uint16) (*tail.Reading, erro
 	return w.reads.Stream(attempt, partition)
 }
 
-func (w *tails) follow(next *observed) error {
-	if !next.stream.usable() {
-		return errJournalUnread
+func (w *tails) follow(reading *tail.Reading, unread error) error {
+	if unread != nil {
+		return unread
 	}
-	return w.config.Follow(next.reading)
+	return w.config.Follow(reading)
 }
 
 func (p *watchedPartition) streamAttrs(now time.Time) []slog.Attr {

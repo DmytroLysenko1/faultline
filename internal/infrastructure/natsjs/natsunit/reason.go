@@ -19,7 +19,6 @@ const (
 	reasonMissing     unreadReason = "missing"
 	reasonBeyondTail  unreadReason = "position_beyond_tail"
 	reasonRecordsGone unreadReason = "records_gone"
-	reasonNoJournal   unreadReason = "no_journal_reading"
 	reasonNoAnswer    unreadReason = "no_answer"
 	reasonNotRead     unreadReason = "not_read_yet"
 	reasonFailed      unreadReason = "failed"
@@ -32,10 +31,6 @@ type unreadRule struct {
 
 func unreadRules() []unreadRule {
 	return []unreadRule{
-		{
-			target: errJournalUnread,
-			reason: reasonNoJournal,
-		},
 		{
 			target: natsjs.ErrNoLeader,
 			reason: reasonNoLeader,

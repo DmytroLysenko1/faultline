@@ -422,6 +422,20 @@ func TestTheOwnStopIsNoFailureOfNATS(t *testing.T) {
 	})
 }
 
+func TestAnAnswerThatCameWithTheStopCounts(t *testing.T) {
+	stopping, stop := context.WithCancel(t.Context())
+	watch, _ := tailsOf(rights.AllName, 1, clock.System{}, func(context.Context, uint16) (*tail.Reading, error) {
+		stop()
+		return quietReading(clock.System{}), nil
+	})
+
+	watch.sweep(stopping)
+
+	last := watch.partitions[0].published.Load()
+	difftest.Assert(t, "reasons after the answer", []unreadReason{reasonNone, reasonNone},
+		[]unreadReason{last.stream.reason, last.position.reason})
+}
+
 func TestTheTailsEndOnlyWithTheirStop(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		watch, reads := tailsOf(rights.IngesterName, 1, clock.System{}, answersWith(clock.System{}))
@@ -724,6 +738,25 @@ func TestARoleNamesItsOwnDoubt(t *testing.T) {
 			difftest.Assert(t, "the doubt", tt.want, got)
 		})
 	}
+}
+
+func TestADoubtThatOutlivesTheReadingsNamesWhyTheyFail(t *testing.T) {
+	watchClock := clocktest.NewManual(time.Unix(1_000_000, 0))
+	watch, reads := tailsOf(rights.ProcessorName, 1, watchClock, answersWith(watchClock))
+	watch.sweep(t.Context())
+	watchClock.Advance(rolestack.ReportInterval)
+	watch.config.Follow = func(*tail.Reading) error {
+		return tail.ErrRecordsGone
+	}
+	watch.sweep(t.Context())
+	watchClock.Advance(rolestack.ReportInterval)
+	reads.answer = refusesWith(natsjs.ErrNoLeader)
+	watch.sweep(t.Context())
+
+	want := []selfalert.Measure{
+		selfalert.Exactly((2 * rolestack.ReportInterval).Seconds()).Of("p0/position/no_leader"),
+	}
+	difftest.Assert(t, "the older silence with the reason of today", want, sampledBy(t, watch, watchClock.Now()).Reads.Unread)
 }
 
 func TestTheWorstPartitionIsNamed(t *testing.T) {
