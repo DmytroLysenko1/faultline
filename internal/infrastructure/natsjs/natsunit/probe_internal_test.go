@@ -313,9 +313,8 @@ func TestALaterProbeNamesTheLinkAndWhatItFound(t *testing.T) {
 				InboxPrefixEnv: rolestacktest.InboxPrefixVariable,
 				Clock:          clock.System{},
 				Logger:         logtest.Logger(logs),
-			}, rights.Duties{}, rolestack.NewLifecycle(logtest.Logger(logs)))
+			}, rights.Duties{}, rightstest.RoleGuards(t, rights.ProcessorName), rolestack.NewLifecycle(logtest.Logger(logs)))
 			unit.conn = natsunittest.DialSettings(t, settings.WithLogger(logtest.Logger(logs)))
-			unit.guards = rightstest.RoleGuards(t, rights.ProcessorName)
 
 			unit.guardLink(t.Context(), unit.conn.Feed)
 
