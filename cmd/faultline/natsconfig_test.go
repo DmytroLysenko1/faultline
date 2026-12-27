@@ -529,6 +529,7 @@ func TestEveryCommandExitsTwoWithoutANATSIdentity(t *testing.T) {
 			code := realMain(&process{
 				Args:           tt.args,
 				Lookup:         environment(values),
+				ReadBuild:      noBuildRecord,
 				ReadCgroup:     membudgettest.NoCgroup,
 				SetMemoryLimit: (&recordedLimit{}).setLimit,
 				Stdout:         stdout,
@@ -875,10 +876,11 @@ func TestProvisionRequiresOnlyTheInboxPrefix(t *testing.T) {
 			var stderr bytes.Buffer
 
 			code := provisionCommand(&process{
-				Lookup:   environment(values),
-				Stderr:   &stderr,
-				Hostname: podHostname,
-				Notify:   signaltest.NewNotify().Context,
+				Lookup:    environment(values),
+				ReadBuild: noBuildRecord,
+				Stderr:    &stderr,
+				Hostname:  podHostname,
+				Notify:    signaltest.NewNotify().Context,
 			})
 
 			got := refusalOutcome{

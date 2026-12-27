@@ -89,11 +89,12 @@ func provisionReport(t *testing.T, values map[string]string, event string) comma
 	t.Helper()
 	logs := &logtest.Buffer{}
 	code := provisionCommand(&process{
-		Notify:   signaltest.NewNotify().Context,
-		Args:     []string{provisionArg},
-		Lookup:   environment(values),
-		Stderr:   logs,
-		Hostname: podHostname,
+		Notify:    signaltest.NewNotify().Context,
+		Args:      []string{provisionArg},
+		Lookup:    environment(values),
+		ReadBuild: noBuildRecord,
+		Stderr:    logs,
+		Hostname:  podHostname,
 	})
 	return commandOutcome{
 		Code:    code,

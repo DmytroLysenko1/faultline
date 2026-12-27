@@ -15,6 +15,7 @@ func osProcess() *process {
 	return &process{
 		Args:           os.Args[1:],
 		Lookup:         os.LookupEnv,
+		ReadBuild:      debug.ReadBuildInfo,
 		ReadCgroup:     membudget.ReadCgroupMemoryMax,
 		SetMemoryLimit: debug.SetMemoryLimit,
 		Stdout:         os.Stdout,

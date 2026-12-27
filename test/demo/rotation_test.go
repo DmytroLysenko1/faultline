@@ -25,7 +25,6 @@ const (
 	demoNamespacePin  = "OTEL_DEMO_NAMESPACE="
 	tokenOfPrefix     = "token-of-"
 	tokenIDAnnotation = "ingest-token-id="
-	stubFileMode      = 0o755
 	clientSwitchDelay = 30 * time.Second
 	helmUpgradeEvent  = "helm upgrade"
 	sleepEventPrefix  = "sleep "
@@ -78,9 +77,7 @@ func newDemoShell(t *testing.T) demoShell {
 		if err != nil {
 			t.Fatalf("read the %s stub: %v", stub, err)
 		}
-		if err := os.WriteFile(filepath.Join(shell.bin, stub), raw, stubFileMode); err != nil {
-			t.Fatalf("install the %s stub: %v", stub, err)
-		}
+		filetest.ExecutableAt(t, filepath.Join(shell.bin, stub), raw)
 	}
 	shell.writeState(t, "grants", otherTenantGrant+"\n")
 	return shell

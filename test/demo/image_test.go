@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,24 +18,31 @@ const (
 	serverPackage  = "./cmd/faultline"
 	dockerfilePath = "deploy/dev/Dockerfile"
 	dockerignore   = "deploy/dev/Dockerfile.dockerignore"
-	copyPrefix     = "COPY "
 	allowPrefix    = "!"
 	dirSuffix      = "/"
 	goBinary       = "go"
+	compileCommand = "go build"
+	commentPrefix  = "#"
+	continuation   = "\\"
+
+	fromInstruction = "FROM"
+	copyInstruction = "COPY"
+	runInstruction  = "RUN"
+	argInstruction  = "ARG"
+	envInstruction  = "ENV"
 )
+
+type instruction []string
+
+func (i instruction) String() string {
+	return strings.Join(i, " ")
+}
 
 func serverSourceDirs(t *testing.T, root string) []string {
 	t.Helper()
-	list := exec.CommandContext(t.Context(), goBinary, "list", "-deps", "-f", "{{.ImportPath}}", serverPackage)
-	list.Dir = root
-	var stderr bytes.Buffer
-	list.Stderr = &stderr
-	out, err := list.Output()
-	if err != nil {
-		t.Fatalf("go list: %v\n%s", err, stderr.String())
-	}
+	out := outputOf(t, root, nil, goBinary, "list", "-deps", "-f", "{{.ImportPath}}", serverPackage)
 	var dirs []string
-	for line := range strings.Lines(string(out)) {
+	for line := range strings.Lines(out) {
 		local, found := strings.CutPrefix(strings.TrimSpace(line), modulePath)
 		if found {
 			dirs = append(dirs, strings.SplitN(local, dirSuffix, 2)[0])
@@ -60,13 +66,59 @@ func linesOf(t *testing.T, path string) []string {
 	return lines
 }
 
+func instructionsOf(t *testing.T, path string) []instruction {
+	t.Helper()
+	var instructions []instruction
+	text := ""
+	for _, line := range linesOf(t, path) {
+		if line == "" || strings.HasPrefix(line, commentPrefix) {
+			continue
+		}
+		part, continues := strings.CutSuffix(line, continuation)
+		text += part
+		if continues {
+			continue
+		}
+		words := strings.Fields(text)
+		words[0] = strings.ToUpper(words[0])
+		instructions = append(instructions, words)
+		text = ""
+	}
+	return instructions
+}
+
+func stagesOf(t *testing.T, path string) [][]instruction {
+	t.Helper()
+	stages := [][]instruction{nil}
+	for _, words := range instructionsOf(t, path) {
+		if words[0] == fromInstruction {
+			stages = append(stages, nil)
+		}
+		last := len(stages) - 1
+		stages[last] = append(stages[last], words)
+	}
+	return stages
+}
+
+func compilingStageOf(t *testing.T, path string) []instruction {
+	t.Helper()
+	for _, stage := range stagesOf(t, path) {
+		if slices.ContainsFunc(stage, func(words instruction) bool {
+			return words[0] == runInstruction && strings.Contains(words.String(), compileCommand)
+		}) {
+			return stage
+		}
+	}
+	t.Fatalf("no stage of %s runs %s", path, compileCommand)
+	return nil
+}
+
 func copiedDirs(t *testing.T, path string) map[string]bool {
 	t.Helper()
 	copied := map[string]bool{}
-	for _, line := range linesOf(t, path) {
-		fields := strings.Fields(strings.TrimPrefix(line, copyPrefix))
-		if strings.HasPrefix(line, copyPrefix) && len(fields) > 0 {
-			copied[strings.TrimSuffix(fields[0], dirSuffix)] = true
+	for _, words := range compilingStageOf(t, path) {
+		if words[0] == copyInstruction && len(words) > 1 {
+			copied[strings.TrimSuffix(words[1], dirSuffix)] = true
 		}
 	}
 	return copied
@@ -84,17 +136,12 @@ func allowedDirs(t *testing.T, path string) map[string]bool {
 }
 
 func TestTheModuleRefusesAnOlderGoThanItsToolchain(t *testing.T) {
-	edit := exec.CommandContext(t.Context(), goBinary, "mod", "edit", "-json")
-	edit.Dir = otlptest.ModuleRoot(t)
-	out, err := edit.Output()
-	if err != nil {
-		t.Fatalf("go mod edit -json: %v", err)
-	}
+	out := outputOf(t, otlptest.ModuleRoot(t), nil, goBinary, "mod", "edit", "-json")
 	var module struct {
 		Go        string
 		Toolchain string
 	}
-	if err := json.Unmarshal(out, &module); err != nil {
+	if err := json.Unmarshal([]byte(out), &module); err != nil {
 		t.Fatalf("decode the module file: %v", err)
 	}
 	if module.Toolchain != "" {
@@ -108,7 +155,7 @@ func TestTheImageBuildSeesEveryPackageOfTheServer(t *testing.T) {
 	allowed := allowedDirs(t, filepath.Join(root, dockerignore))
 	for _, dir := range serverSourceDirs(t, root) {
 		if !copied[dir] {
-			t.Errorf("%s imports %s/, but %s does not COPY it", serverPackage, dir, dockerfilePath)
+			t.Errorf("%s imports %s/, but %s does not COPY it into the stage that compiles", serverPackage, dir, dockerfilePath)
 		}
 		if !allowed[dir] {
 			t.Errorf("%s imports %s/, but %s does not let it into the build context", serverPackage, dir, dockerignore)

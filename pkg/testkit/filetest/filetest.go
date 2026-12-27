@@ -81,7 +81,11 @@ func LinkAt(tb testing.TB, link, target string) {
 
 func Executable(tb testing.TB, name string, contents []byte) string {
 	tb.Helper()
-	path := filepath.Join(tb.TempDir(), name)
+	return ExecutableAt(tb, filepath.Join(tb.TempDir(), name), contents)
+}
+
+func ExecutableAt(tb testing.TB, path string, contents []byte) string {
+	tb.Helper()
 	if err := os.WriteFile(path, contents, ownerAllMode); err != nil {
 		tb.Fatalf("write %s: %v", path, err)
 	}
