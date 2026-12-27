@@ -24,7 +24,7 @@ func TestLongestUnsecuredCoversTheExtremeSettings(t *testing.T) {
 		cycle    time.Duration
 	}
 	const (
-		defaultCycle = 20_500 * time.Millisecond
+		defaultCycle = 25_500 * time.Millisecond
 		longestCycle = 2 * time.Minute
 	)
 	tests := []struct {
@@ -57,7 +57,7 @@ func TestLongestUnsecuredCoversTheExtremeSettings(t *testing.T) {
 				step:     time.Second,
 				cycle:    defaultCycle,
 			},
-			want: 81_500 * time.Millisecond,
+			want: 86_500 * time.Millisecond,
 		},
 		{
 			name: "an upload of exactly two intervals is refused twice",

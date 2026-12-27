@@ -253,7 +253,7 @@ func TestACapacityCheckDoesNotOverflow(t *testing.T) {
 	}
 }
 
-func TestADedupWindowMustOutliveOneAttemptAndTheWorstCycle(t *testing.T) {
+func TestADedupWindowMustOutliveTheWorstCycle(t *testing.T) {
 	const eightSecondUpload = testWorst / 8
 	tests := []struct {
 		name       string
@@ -262,26 +262,26 @@ func TestADedupWindowMustOutliveOneAttemptAndTheWorstCycle(t *testing.T) {
 		wantErr    error
 	}{
 		{
-			name:       "exactly one attempt and the slack",
+			name:       "exactly the worst cycle of a second of upload",
 			uploadRate: testWorst,
-			args:       chunkAttempt + uploadSlack,
+			args:       16_125 * time.Millisecond,
 			wantErr:    ErrInvalidOptions,
 		},
 		{
-			name:       "a moment longer than one attempt and the slack",
+			name:       "a moment longer than that",
 			uploadRate: testWorst,
-			args:       chunkAttempt + uploadSlack + time.Nanosecond,
+			args:       16_125*time.Millisecond + time.Nanosecond,
 		},
 		{
-			name:       "exactly the worst cycle",
+			name:       "exactly the worst cycle of eight seconds of upload",
 			uploadRate: eightSecondUpload,
-			args:       18125 * time.Millisecond,
+			args:       23_125 * time.Millisecond,
 			wantErr:    ErrInvalidOptions,
 		},
 		{
-			name:       "a moment longer than the worst cycle",
+			name:       "a moment longer than eight seconds of upload need",
 			uploadRate: eightSecondUpload,
-			args:       18125*time.Millisecond + time.Nanosecond,
+			args:       23_125*time.Millisecond + time.Nanosecond,
 		},
 	}
 	for _, tt := range tests {

@@ -35,6 +35,7 @@ const (
 	objectBucketFormat = "checkpoints_p%d"
 	dedupWindow        = 2 * time.Minute
 	uploadSlack        = 10 * time.Second
+	verifySlack        = 5 * time.Second
 	clockMargin        = 30 * time.Second
 	verifyFloorRate    = 64 << 20
 	bucketFactorTenths = 44
@@ -95,10 +96,6 @@ func (o *Options) validateBuckets(window time.Duration) error {
 }
 
 func (o *Options) validateWindow(window time.Duration) error {
-	if window <= chunkAttempt+uploadSlack {
-		return fmt.Errorf("%w: a dedup window of %s does not outlive one chunk attempt and the upload slack",
-			ErrInvalidOptions, window)
-	}
 	if cycle := o.WorstCycle(); cycle >= window {
 		return fmt.Errorf("%w: worst upload and verify cycle %s is not under the %s dedup window",
 			ErrInvalidOptions, cycle, window)
@@ -137,7 +134,15 @@ func (o *Options) validateCapacity() error {
 }
 
 func (o *Options) WorstCycle() time.Duration {
-	return transfer(o.WorstImage, o.UploadRate) + transfer(o.WorstImage, o.verifyRate()) + uploadSlack
+	return o.uploadBudget(o.WorstImage) + o.verifyBudget(o.WorstImage)
+}
+
+func (o *Options) uploadBudget(size int64) time.Duration {
+	return transfer(size, o.UploadRate) + uploadSlack
+}
+
+func (o *Options) verifyBudget(size int64) time.Duration {
+	return transfer(size, o.verifyRate()) + verifySlack
 }
 
 func (o *Options) verifyRate() int64 {
@@ -148,7 +153,7 @@ func (o *Options) verifyRate() int64 {
 }
 
 func (o *Options) orphanAge() time.Duration {
-	return transfer(o.WorstImage, o.UploadRate) + uploadSlack + o.LeaseTTL + clockMargin
+	return o.uploadBudget(o.WorstImage) + o.LeaseTTL + clockMargin
 }
 
 func (o *Options) objectBucket() string {
