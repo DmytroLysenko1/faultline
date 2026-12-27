@@ -43,8 +43,14 @@ const (
 	pollEvery      = 100 * time.Millisecond
 	metaSettles    = 11 * time.Second
 	metaLeaderless = 40 * time.Second
+	keptReplicas   = 2
 
 	codeReplicasNeedACluster jetstream.ErrorCode = 10074
+)
+
+var (
+	errPurgeSucceeded  = errors.New("the bucket leader carried the purge out")
+	errRevokeSucceeded = errors.New("the revoke ended without an error")
 )
 
 func TestMain(m *testing.M) {
@@ -1362,8 +1368,11 @@ func TestHeadersSplitByABareLineFeedAreNoGrant(t *testing.T) {
 }
 
 func TestARevokeAnsweredByANonLeaderIsUnknownNotUnavailable(t *testing.T) {
-	const nodes = 5
-	cluster := natsjstest.Start(t, nodes)
+	const (
+		aliveAtTheLastStop              = keptReplicas + 1
+		nodesWithoutQuorumAtTheLastStop = 2 * aliveAtTheLastStop
+	)
+	cluster := natsjstest.Start(t, nodesWithoutQuorumAtTheLastStop)
 	conn := dial(t, cluster.URLs())
 	mustCreate(t, conn, threeNodes)
 	store := openStore(t, conn)
@@ -1371,44 +1380,103 @@ func TestARevokeAnsweredByANonLeaderIsUnknownNotUnavailable(t *testing.T) {
 	if err := store.Register(settleContext(t, settleTime), &grant); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
-	reader := bucketReader{
-		nc:     conn.Control.NATS,
-		api:    natsjs.LocalAPIPrefix,
-		stream: StreamName,
-	}
-	info, err := reader.info(t.Context(), "")
-	if err != nil {
-		t.Fatalf("info: %v", err)
-	}
-	kept := map[string]bool{info.Cluster.Leader: true, info.Cluster.Replicas[0].Name: true}
 	time.Sleep(metaSettles)
-	var keptNode int
-	for node, running := range cluster.Servers {
-		name := running.Name()
-		if !kept[name] {
-			cluster.Stop(node)
-			continue
-		}
-		if name != info.Cluster.Leader {
-			keptNode = node
-		}
-	}
-	js := natsjstest.JetStream(t, cluster.Servers[keptNode].ClientURL())
-	awaitMetaLeaderless(t, js.Conn())
-	_, revokeErr := storeOn(t, js.Conn()).Revoke(settleContext(t, settleTime), grant.ID)
-	if errors.Is(revokeErr, tokenadmin.ErrStoreUnavailable) {
-		t.Errorf("Revoke = %v; a non-leader answer may follow an applied purge, so it is never unavailable", revokeErr)
+	kept := stopAllButTwoReplicas(t, cluster)
+	bucketLeader := awaitLeader(t, "a bucket leader among the kept replicas", kept, leadsBucket)
+	follower := kept[(bucketLeader+1)%len(kept)]
+	js := natsjstest.JetStream(t, follower.ClientURL())
+	awaitMetaLeaderless(t, js.Conn(), kept)
+	revokeErr := awaitRevokeError(t, storeOn(t, js.Conn()), grant.ID)
+	if !errors.Is(revokeErr, tokenadmin.ErrOutcomeUnknown) {
+		t.Errorf("Revoke = %v; a non-leader answer may follow an applied purge, so it is unknown, never unavailable", revokeErr)
 	}
 }
 
-func awaitMetaLeaderless(t *testing.T, client *nats.Conn) {
+func stopAllButTwoReplicas(t *testing.T, cluster *natsjstest.Cluster) []*server.Server {
 	t.Helper()
-	waittest.EventuallyEvery(t, "a leaderless meta group", metaLeaderless, pollEvery, func() bool {
+	metaLeader := awaitLeader(t, "a metadata leader to stop last", cluster.Servers, (*server.Server).JetStreamIsLeader)
+	var kept []*server.Server
+	for node, running := range cluster.Servers {
+		if node == metaLeader {
+			continue
+		}
+		if len(kept) < keptReplicas && holdsBucket(running) {
+			kept = append(kept, running)
+			continue
+		}
+		cluster.Stop(node)
+	}
+	cluster.Stop(metaLeader)
+	if len(kept) != keptReplicas {
+		t.Fatalf("kept %d replicas of the bucket, want %d", len(kept), keptReplicas)
+	}
+	return kept
+}
+
+func awaitLeader(t *testing.T, what string, running []*server.Server, leads func(*server.Server) bool) int {
+	t.Helper()
+	leader := -1
+	waittest.EventuallyWithin(t, what, quorumWithin, func() bool {
+		leader = slices.IndexFunc(running, leads)
+		return leader >= 0
+	})
+	return leader
+}
+
+func holdsBucket(running *server.Server) bool {
+	return running.JetStreamIsStreamAssigned(server.DEFAULT_GLOBAL_ACCOUNT, StreamName)
+}
+
+func leadsBucket(running *server.Server) bool {
+	return running.JetStreamIsStreamLeader(server.DEFAULT_GLOBAL_ACCOUNT, StreamName)
+}
+
+func awaitMetaLeaderless(t *testing.T, client *nats.Conn, kept []*server.Server) {
+	t.Helper()
+	waittest.SettleEvery(t, "a leaderless meta group", metaLeaderless, pollEvery, func() error {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		_, err := purge(ctx, client, StreamName, keyOf("aaaaaaaaaaaa"))
-		return natsjs.HasCode(err, codeClusterUnavailable)
+		if natsjs.HasCode(err, codeClusterUnavailable) {
+			return nil
+		}
+		if err == nil {
+			err = errPurgeSucceeded
+		}
+		return fmt.Errorf("metadata leader by kept server %q, last purge: %w", metaLeadersKnownTo(t, kept), err)
 	})
+}
+
+func metaLeadersKnownTo(t *testing.T, kept []*server.Server) map[string]string {
+	t.Helper()
+	leaders := make(map[string]string, len(kept))
+	for _, running := range kept {
+		info, err := running.Jsz(nil)
+		if err != nil {
+			t.Fatalf("Jsz of %s: %v", running.Name(), err)
+		}
+		leaders[running.Name()] = info.Meta.Leader
+	}
+	return leaders
+}
+
+func awaitRevokeError(t *testing.T, store *Store, id credential.ID) error {
+	t.Helper()
+	answers := map[tokenadmin.Revocation]string{
+		tokenadmin.Revoked:         "revoked",
+		tokenadmin.Absent:          "absent",
+		tokenadmin.NothingToRevoke: "nothing to revoke",
+	}
+	var revokeErr error
+	waittest.SettleEvery(t, "a revoke that ends in an error", quorumWithin, pollEvery, func() error {
+		var revocation tokenadmin.Revocation
+		revocation, revokeErr = store.Revoke(settleContext(t, settleTime), id)
+		if revokeErr == nil {
+			return fmt.Errorf("last answer %q: %w", answers[revocation], errRevokeSucceeded)
+		}
+		return nil
+	})
+	return revokeErr
 }
 
 func TestARegisterTheDirectoryWouldRefuseIsAnError(t *testing.T) {
