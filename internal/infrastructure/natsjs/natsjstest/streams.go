@@ -16,6 +16,7 @@ const (
 	StreamInfoAPIPrefix     = StreamAPIPrefix + "INFO."
 	StreamCreateAPIPrefix   = StreamAPIPrefix + "CREATE."
 	ConsumerCreateAPIPrefix = "$JS.API.CONSUMER.CREATE."
+	ConsumerNextAPIPrefix   = "$JS.API.CONSUMER.MSG.NEXT."
 	DirectGetAPIPrefix      = "$JS.API.DIRECT.GET."
 )
 

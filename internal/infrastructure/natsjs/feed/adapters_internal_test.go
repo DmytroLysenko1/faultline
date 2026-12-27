@@ -165,10 +165,10 @@ func TestTheSeedFindsNoLetterWhereThereIsNone(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			js, options := onNATS(t)
+			js, options, proxy := onNATSBehind(t)
 			tt.prepare(t, js)
 
-			_, err := letterQueue(js, options).Last(t.Context(), 0)
+			_, err := letterQueue(js, options).Last(canceledByAFetch(t, proxy), 0)
 
 			if !errors.Is(err, errNoLetter) {
 				t.Errorf("Last = %v, want errNoLetter", err)

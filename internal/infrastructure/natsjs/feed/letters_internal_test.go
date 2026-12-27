@@ -23,6 +23,8 @@ import (
 const (
 	headersOnlyBudget = 4 * natsjs.HeaderBudget
 	createdConsumer   = "io.nats.jetstream.api.v1.consumer_create_response"
+	noMoreReaders     = `{"error":{"code":400,"err_code":10026,"description":"maximum consumers limit reached"}}`
+	leaderAway        = `{"error":{"code":503,"err_code":10008,"description":"JetStream system temporarily unavailable"}}`
 )
 
 func letterOf(partition uint16, sequence uint64, data []byte) *deadLetter {
@@ -67,6 +69,19 @@ func wantLast(t *testing.T, queue deadLetterQueue, partition uint16, want lastLe
 	}
 }
 
+func canceledByAFetch(t *testing.T, proxy *natsjstest.Proxy) context.Context {
+	t.Helper()
+	attempt, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
+		if strings.HasPrefix(f.Subject, natsjstest.ConsumerNextAPIPrefix) {
+			cancel()
+		}
+		return natsjstest.Forward()
+	})
+	return attempt
+}
+
 func TestTheSeedReadsTheLargestLetterWithoutItsBody(t *testing.T) {
 	js, options, proxy := onNATSBehind(t)
 	queue := letterQueue(js, options)
@@ -86,14 +101,14 @@ func TestTheSeedReadsTheLargestLetterWithoutItsBody(t *testing.T) {
 }
 
 func TestEachPartitionFindsOnlyItsOwnLetter(t *testing.T) {
-	js, options := onNATS(t)
+	js, options, proxy := onNATSBehind(t)
 	queue := letterQueue(js, options)
 	publishLetters(t, queue, letterOf(1, 4, []byte(garbage)), letterOf(0, 2, []byte(garbage)), letterOf(10, 9, []byte(garbage)))
 
 	wantLast(t, queue, 0, foundAt(2))
 	wantLast(t, queue, 1, foundAt(4))
 	wantLast(t, queue, 10, foundAt(9))
-	if _, err := queue.Last(t.Context(), 2); !errors.Is(err, errNoLetter) {
+	if _, err := queue.Last(canceledByAFetch(t, proxy), 2); !errors.Is(err, errNoLetter) {
 		t.Errorf("Last of a partition without letters = %v, want errNoLetter", err)
 	}
 }
@@ -201,6 +216,139 @@ func TestAnAttemptAfterALostAnswerFindsTheLetter(t *testing.T) {
 	wantLast(t, queue, 0, foundAt(2))
 }
 
+type failedStep struct {
+	prefix string
+	fail   func(t *testing.T, js jetstream.JetStream) natsjstest.Verdict
+}
+
+func answered(payload string) func(*testing.T, jetstream.JetStream) natsjstest.Verdict {
+	return func(*testing.T, jetstream.JetStream) natsjstest.Verdict {
+		return natsjstest.Answer([]byte(payload))
+	}
+}
+
+func dropReaders(t *testing.T, js jetstream.JetStream) natsjstest.Verdict {
+	stream, err := js.Stream(t.Context(), natsjs.DeadLetterStream)
+	if err != nil {
+		t.Errorf("Stream: %v", err)
+		return natsjstest.Forward()
+	}
+	listed := stream.ConsumerNames(t.Context())
+	for name := range listed.Name() {
+		if err := stream.DeleteConsumer(t.Context(), name); err != nil {
+			t.Errorf("DeleteConsumer %s: %v", name, err)
+		}
+	}
+	if err := listed.Err(); err != nil {
+		t.Errorf("ConsumerNames: %v", err)
+	}
+	return natsjstest.Forward()
+}
+
+func TestAFailedStepOfTheReadIsReportedAndTheNextAttemptFindsTheLetter(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    failedStep
+		wantErr error
+	}{
+		{
+			name: "the server refuses another reader",
+			args: failedStep{
+				prefix: natsjstest.ConsumerCreateAPIPrefix,
+				fail:   answered(noMoreReaders),
+			},
+			wantErr: jetstream.ErrMaximumConsumersLimit,
+		},
+		{
+			name: "the reader is gone before it is asked",
+			args: failedStep{
+				prefix: natsjstest.ConsumerNextAPIPrefix,
+				fail:   dropReaders,
+			},
+			wantErr: nats.ErrNoResponders,
+		},
+		{
+			name: "the stream leader cannot confirm",
+			args: failedStep{
+				prefix: natsjstest.StreamMsgGetAPIPrefix,
+				fail:   answered(leaderAway),
+			},
+			wantErr: &jetstream.APIError{
+				ErrorCode: 10008,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cluster, options := ensured(t)
+			proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
+			operator := natsjstest.JetStream(t, cluster.URLs()[0])
+			queue := letterQueue(natsjstest.JetStream(t, proxy.URL()), options)
+			publishLetters(t, queue, letterOf(0, 2, []byte(garbage)))
+			proxy.Intercept(natsjstest.OnceOn(tt.args.prefix, func() natsjstest.Verdict {
+				return tt.args.fail(t, operator)
+			}))
+
+			_, err := queue.Last(t.Context(), 0)
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Last = %v, want %v", err, tt.wantErr)
+			}
+			wantLast(t, queue, 0, foundAt(2))
+		})
+	}
+}
+
+type streamOf struct {
+	jetstream.Stream
+	reader jetstream.Consumer
+}
+
+func (s streamOf) CreateConsumer(context.Context, jetstream.ConsumerConfig) (jetstream.Consumer, error) {
+	return s.reader, nil
+}
+
+func (streamOf) GetMsg(context.Context, uint64, ...jetstream.GetMsgOpt) (*jetstream.RawStreamMsg, error) {
+	return nil, jetstream.ErrMsgNotFound
+}
+
+type readerOf struct {
+	jetstream.Consumer
+	letter jetstream.Msg
+}
+
+func (r readerOf) CachedInfo() *jetstream.ConsumerInfo {
+	return &jetstream.ConsumerInfo{
+		NumPending: 1,
+	}
+}
+
+func (r readerOf) Next(...jetstream.FetchOpt) (jetstream.Msg, error) {
+	return r.letter, nil
+}
+
+type letterWithoutPosition struct {
+	jetstream.Msg
+}
+
+func (letterWithoutPosition) Metadata() (*jetstream.MsgMetadata, error) {
+	return nil, jetstream.ErrNotJSMessage
+}
+
+func TestALetterWithoutAPositionIsNotTaken(t *testing.T) {
+	stream := streamOf{
+		reader: readerOf{
+			letter: letterWithoutPosition{},
+		},
+	}
+
+	_, err := lastOn(t.Context(), stream, "dlq.p0")
+
+	if !errors.Is(err, jetstream.ErrNotJSMessage) {
+		t.Errorf("lastOn = %v, want ErrNotJSMessage", err)
+	}
+}
+
 func TestAReaderLeftBehindIsRemovedByTheServer(t *testing.T) {
 	js, options := onNATS(t)
 	queue := letterQueue(js, options)
@@ -246,7 +394,8 @@ func TestTheSeedNeedsNoRightTheRoleLacks(t *testing.T) {
 		t.Run(role, func(t *testing.T) {
 			cluster := rightstest.StartNATS(t, 1)
 			rightstest.EnsureStreams(t, cluster.URLs()...)
-			conn := natsunittest.Dial(t, rightstest.ConnOptions(t, role, cluster.URLs()...))
+			proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
+			conn := natsunittest.Dial(t, rightstest.ConnOptions(t, role, proxy.URL()))
 			js, err := jetstream.New(conn.Feed.NATS)
 			if err != nil {
 				t.Fatalf("jetstream: %v", err)
@@ -254,7 +403,7 @@ func TestTheSeedNeedsNoRightTheRoleLacks(t *testing.T) {
 			options := testOptions()
 			options.Topology = rightstest.Topology()
 			queue := letterQueue(js, options)
-			if _, err := queue.Last(t.Context(), 0); !errors.Is(err, errNoLetter) {
+			if _, err := queue.Last(canceledByAFetch(t, proxy), 0); !errors.Is(err, errNoLetter) {
 				t.Fatalf("Last of a fresh DLQ = %v, want errNoLetter", err)
 			}
 			publishLetters(t, queue, letterOf(0, 2, []byte(garbage)))
