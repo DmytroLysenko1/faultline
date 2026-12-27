@@ -56,16 +56,12 @@ type partitionWork struct {
 	spooled  processing.CheckpointStats
 }
 
-func workSeen(progress func() *journalProgress, spooled func() processing.CheckpointStats) *partitionWork {
-	seen := &partitionWork{
-		progress: progress(),
-	}
-	seen.spooled = spooled()
-	return seen
-}
-
 func (u *unit) work() *partitionWork {
-	return workSeen(u.journalProgress, u.pipeline.CheckpointStats)
+	seen := &partitionWork{
+		progress: u.journalProgress(),
+	}
+	seen.spooled = u.pipeline.CheckpointStats()
+	return seen
 }
 
 func (w *partitionWork) unsecured(now time.Time) selfalert.Measure {
