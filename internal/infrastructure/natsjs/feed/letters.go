@@ -74,6 +74,10 @@ type letterHeaders struct {
 	header   nats.Header
 }
 
+func (h letterHeaders) heldFrom(first uint64) bool {
+	return h.position != 0 && h.position >= first
+}
+
 type deadLetterQueue struct {
 	js       jetstream.JetStream
 	topology natsjs.Topology
@@ -98,48 +102,74 @@ func (q deadLetterQueue) Last(ctx context.Context, partition uint16) (lastLetter
 	if err != nil {
 		return lastLetter{}, err
 	}
-	return lastOn(ctx, stream, q.topology.DeadLetterSubject(partition))
-}
-
-func lastOn(ctx context.Context, stream jetstream.Stream, subject string) (lastLetter, error) {
-	found, err := newestHeaders(ctx, stream, subject)
+	found, err := q.confirmedHeaders(ctx, stream, q.topology.DeadLetterSubject(partition))
 	if err != nil {
 		return lastLetter{}, err
-	}
-	if err := nothingAfter(ctx, stream, subject, found.position); err != nil {
-		return lastLetter{}, err
-	}
-	if found.position == 0 {
-		return lastLetter{}, errNoLetter
 	}
 	return parseLetter(found.header)
 }
 
-func newestHeaders(ctx context.Context, stream jetstream.Stream, subject string) (letterHeaders, error) {
-	reader, err := stream.CreateConsumer(ctx, letterReader(subject))
+func (q deadLetterQueue) confirmedHeaders(ctx context.Context, stream jetstream.Stream, subject string) (letterHeaders, error) {
+	found, err := q.newestHeaders(ctx, stream, subject)
 	if err != nil {
 		return letterHeaders{}, err
 	}
-	if reader.CachedInfo().NumPending == 0 {
+	if err := nothingAfter(ctx, stream, subject, found.position); err != nil {
+		return letterHeaders{}, err
+	}
+	if !found.heldFrom(stream.CachedInfo().State.FirstSeq) {
+		return letterHeaders{}, errNoLetter
+	}
+	return found, nil
+}
+
+func (q deadLetterQueue) newestHeaders(ctx context.Context, stream jetstream.Stream, subject string) (letterHeaders, error) {
+	inbox := q.js.Conn().NewInbox()
+	arrived := make(chan *nats.Msg, 1)
+	subscription, err := q.js.Conn().ChanSubscribe(inbox, arrived)
+	if err != nil {
+		return letterHeaders{}, fmt.Errorf("listen for the dead letter: %w", err)
+	}
+	found, err := pushedHeaders(ctx, stream, letterReader(subject, inbox), arrived)
+	return found, errors.Join(err, subscription.Unsubscribe())
+}
+
+func pushedHeaders(
+	ctx context.Context,
+	stream jetstream.Stream,
+	config *jetstream.ConsumerConfig,
+	arrived <-chan *nats.Msg,
+) (letterHeaders, error) {
+	created, err := stream.CreatePushConsumer(ctx, *config)
+	if err != nil {
+		return letterHeaders{}, err
+	}
+	if created.CachedInfo().NumPending == 0 {
 		return letterHeaders{}, nil
 	}
-	msg, err := reader.Next(jetstream.FetchContext(ctx))
-	if err != nil {
-		return letterHeaders{}, err
+	select {
+	case msg := <-arrived:
+		return headersOf(msg)
+	case <-ctx.Done():
+		return letterHeaders{}, ctx.Err()
 	}
+}
+
+func headersOf(msg *nats.Msg) (letterHeaders, error) {
 	stored, err := msg.Metadata()
 	if err != nil {
-		return letterHeaders{}, err
+		return letterHeaders{}, fmt.Errorf("position of the dead letter: %w", err)
 	}
 	return letterHeaders{
 		position: stored.Sequence.Stream,
-		header:   msg.Headers(),
+		header:   msg.Header,
 	}, nil
 }
 
-func letterReader(subject string) jetstream.ConsumerConfig {
-	return jetstream.ConsumerConfig{
+func letterReader(subject, inbox string) *jetstream.ConsumerConfig {
+	return &jetstream.ConsumerConfig{
 		FilterSubject:     subject,
+		DeliverSubject:    inbox,
 		DeliverPolicy:     jetstream.DeliverLastPolicy,
 		AckPolicy:         jetstream.AckNonePolicy,
 		HeadersOnly:       true,

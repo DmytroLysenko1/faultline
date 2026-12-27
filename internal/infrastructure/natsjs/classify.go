@@ -84,6 +84,7 @@ const (
 	codeNoSuitablePeers      jetstream.ErrorCode = 10005
 	codeClusterUnavailable   jetstream.ErrorCode = 10008
 	codeNotLeader            jetstream.ErrorCode = 10009
+	codeMaximumConsumers     jetstream.ErrorCode = 10026
 	codeTooManyRequests      jetstream.ErrorCode = 10167
 	codeInsufficientResource jetstream.ErrorCode = 10023
 	codeStorageResources     jetstream.ErrorCode = 10047
@@ -99,6 +100,7 @@ const (
 
 var codeReasons = map[jetstream.ErrorCode]Reason{
 	codeAccountLimits:        ReasonAccountLimits,
+	codeMaximumConsumers:     ReasonAccountLimits,
 	codeNoSuitablePeers:      ReasonInsufficientResources,
 	codeClusterUnavailable:   ReasonNoResponders,
 	codeNotLeader:            ReasonNoResponders,

@@ -445,21 +445,76 @@ func TestASuspendedLeaseHoldsTheCopyWithoutAnAttempt(t *testing.T) {
 }
 
 func TestTheFirstCorruptionWaitsForTheSeedWithoutDroppingIt(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		h := openPlain(t)
-		h.letters.failLast(context.DeadlineExceeded)
-		h.reader.push(step{next: garbageAt(1)}, step{next: batchAt(t, 2, spansOf(t, 0), at(0), at(0))})
+	tests := []struct {
+		name      string
+		args      error
+		wantClass DeadLetterClass
+	}{
+		{
+			name:      "a timeout",
+			args:      context.DeadlineExceeded,
+			wantClass: "timeout",
+		},
+		{
+			name:      "the leader holds a newer letter",
+			args:      errNewerLetter,
+			wantClass: "dlq_newer_letter",
+		},
+		{
+			name: "a server error beside a newer letter",
+			args: errors.Join(errNewerLetter, &jetstream.APIError{
+				ErrorCode: codeAccountLimits,
+			}),
+			wantClass: "account_limits",
+		},
+		{
+			name:      "too many readers",
+			args:      jetstream.ErrMaximumConsumersLimit,
+			wantClass: "account_limits",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				letters := newFakeLetters()
+				letters.stored = append(letters.stored, *letterOf(0, 5, []byte(garbage)))
+				letters.failLast(tt.args)
+				start := &Start{
+					After: processing.Position{
+						Sequence: 8,
+					},
+				}
+				h := reopen(t, start, testOptions(), answering(), letters)
+				h.reader.push(
+					step{
+						next: garbageAt(9),
+					},
+					step{
+						next: batchAt(t, 10, spansOf(t, 0), at(0), at(0)),
+					},
+				)
 
-		held := receiveData(t, h.feed)
+				held := receiveData(t, h.feed)
+				stats := h.feed.Stats()
 
-		if len(held) != 0 || h.feed.Stats().DeadLetterStalled.IsZero() {
-			t.Fatalf("delivered %v, stall %v; want the record held", held, h.feed.Stats().DeadLetterStalled)
-		}
-		time.Sleep(2 * deadLetterRetryGap)
-		if got := receiveData(t, h.feed); len(got) != 1 || len(h.letters.copies()) != 1 {
-			t.Errorf("delivered %v with %d copies, want 2 after the copy of 1", got, len(h.letters.copies()))
-		}
-	})
+				if len(held) != 0 || stats.DeadLetterStalled.IsZero() || stats.DeadLetterLastError != tt.wantClass {
+					t.Fatalf("delivered %v, stalled at %v by %q; want the record held by %q", held, stats.DeadLetterStalled,
+						stats.DeadLetterLastError, tt.wantClass)
+				}
+				time.Sleep(2 * deadLetterRetryGap)
+				if got := receiveData(t, h.feed); len(got) != 1 {
+					t.Fatalf("delivered %v, want 10 after the copy of 9", got)
+				}
+				copies := letters.copies()
+				if newest := copies[len(copies)-1]; newest.Sequence != 9 || newest.Low != 5 {
+					t.Errorf("copy of 9 is %+v, want its window to start at 5 from the letter found later", newest)
+				}
+				if stalled := h.feed.Stats().DeadLetterStalled; !stalled.IsZero() {
+					t.Errorf("stalled at %v after the copy, want the stall cleared", stalled)
+				}
+			})
+		})
+	}
 }
 
 func TestACorruptRecordGivesItsCreditBack(t *testing.T) {

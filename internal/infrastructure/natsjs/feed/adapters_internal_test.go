@@ -28,9 +28,15 @@ func onNATS(t *testing.T) (jetstream.JetStream, *Options) {
 
 func onNATSBehind(t *testing.T) (jetstream.JetStream, *Options, *natsjstest.Proxy) {
 	t.Helper()
+	behind, _, options, proxy := besideAProxy(t)
+	return behind, options, proxy
+}
+
+func besideAProxy(t *testing.T) (behind, direct jetstream.JetStream, options *Options, proxy *natsjstest.Proxy) {
+	t.Helper()
 	cluster, options := ensured(t)
-	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
-	return natsjstest.JetStream(t, proxy.URL()), options, proxy
+	proxy = natsjstest.StartProxy(t, cluster.URLs()[0])
+	return natsjstest.JetStream(t, proxy.URL()), natsjstest.JetStream(t, cluster.URLs()[0]), options, proxy
 }
 
 func ensured(t *testing.T) (*natsjstest.Cluster, *Options) {
@@ -116,8 +122,7 @@ func TestAnAnswerFromAnotherStreamIsRefused(t *testing.T) {
 			args: foreignAckArgs{
 				subject: func(options *Options) string { return options.Topology.DeadLetterSubject(0) },
 				publish: func(t *testing.T, js jetstream.JetStream, options *Options) error {
-					return letterQueue(js, options).Publish(t.Context(), &deadLetter{partition: 0, sequence: 1,
-						created: streamCreated(), reason: "crc", data: []byte(garbage), window: window{high: 1}})
+					return letterQueue(js, options).Publish(t.Context(), letterOf(0, 1, []byte(garbage)))
 				},
 			},
 			want:    natsjs.ReasonStreamMismatch,
@@ -165,10 +170,11 @@ func TestTheSeedFindsNoLetterWhereThereIsNone(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			js, options, proxy := onNATSBehind(t)
-			tt.prepare(t, js)
+			behind, direct, options, proxy := besideAProxy(t)
+			tt.prepare(t, direct)
+			disturbAnEmptyReader(t, proxy, direct)
 
-			_, err := letterQueue(js, options).Last(canceledByAFetch(t, proxy), 0)
+			_, err := letterQueue(behind, options).Last(boundedAttempt(t), 0)
 
 			if !errors.Is(err, errNoLetter) {
 				t.Errorf("Last = %v, want errNoLetter", err)
@@ -180,22 +186,15 @@ func TestTheSeedFindsNoLetterWhereThereIsNone(t *testing.T) {
 func TestTheLatestCopyOfAPartitionComesBackFromNATS(t *testing.T) {
 	js, options := onNATS(t)
 	queue := letterQueue(js, options)
-	older := &deadLetter{partition: 0, sequence: 2, created: streamCreated(), reason: "crc", data: []byte(garbage),
-		window: window{high: 2}}
-	newer := &deadLetter{partition: 0, sequence: 5, created: streamCreated(), reason: "crc", data: []byte(garbage),
-		window: window{low: 2, high: 5}}
-	other := &deadLetter{partition: 1, sequence: 9, created: recreated(), reason: "crc", data: []byte(garbage),
-		window: window{high: 9}}
-	for _, letter := range []*deadLetter{older, newer, other, older} {
-		if err := queue.Publish(t.Context(), letter); err != nil {
-			t.Fatalf("Publish %d: %v", letter.sequence, err)
-		}
-	}
+	older := letterOf(0, 2, []byte(garbage))
+	newer := letterOf(0, 5, []byte(garbage))
+	newer.window.low = 2
+	other := letterOf(1, 9, []byte(garbage))
+	other.created = recreated()
+	want := foundAt(5)
+	want.window.low = 2
 
-	got, err := queue.Last(t.Context(), 0)
+	publishLetters(t, queue, older, newer, other, older)
 
-	want := lastLetter{created: time.Unix(0, streamCreated().UnixNano()), window: window{low: 2, high: 5}}
-	if diff := cmp.Diff(want, got, cmp.AllowUnexported(lastLetter{}, window{})); err != nil || diff != "" {
-		t.Errorf("Last = %v; want the newer copy, the repeated older one a duplicate (-want +got):\n%s", err, diff)
-	}
+	wantLast(t, queue, 0, want)
 }
