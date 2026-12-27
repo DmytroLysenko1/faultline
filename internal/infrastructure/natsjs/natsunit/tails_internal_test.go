@@ -48,8 +48,7 @@ func (s *scriptedReads) Stream(ctx context.Context, partition uint16) (*tail.Rea
 }
 
 func neverAnswers(ctx context.Context, _ uint16) (*tail.Reading, error) {
-	<-ctx.Done()
-	return nil, ctx.Err()
+	return natsjstest.Unanswered[*tail.Reading](ctx)
 }
 
 func answersWith(source timeSource) streamAnswer {
