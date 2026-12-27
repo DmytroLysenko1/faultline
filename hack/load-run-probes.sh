@@ -14,7 +14,13 @@ case "${0##*/} ${1:-} ${2:-}" in
 "natsaccounts -out "*) printf "# %s\nNATS_CREDS_FILE='$2/creds'\n" all ingester processor provisioner tokens ;;
 "faultline provision "*) [[ "$INSTANCE" == load-provisioner && -d "$CHECKPOINT_DIR" ]] ;;
 "faultline tokens init") [[ "$INSTANCE" == load-tokens ]] ;;
-"faultline tokens issue") echo "a token" ;;
+"faultline tokens issue")
+	if grep -qsE '^load-(all|ingester)' "$box/launched"; then
+		echo "the token is issued after the start of the program" >&2
+		exit 1
+	fi
+	echo "a token"
+	;;
 "loadgen "*)
 	[[ "$INGEST_TOKEN" == "a token" && -z "$no_result" ]] || exit 0
 	cat "$fixture/load.json"

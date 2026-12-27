@@ -196,11 +196,15 @@ start_program() {
 	done
 }
 
-start_generator() {
-	local port="$grpc_port" token
-	[[ "$protocol" == grpc ]] || port="$http_port"
+issue_token() {
+	local token
 	token="$(as_role "$work" tokens "$program/faultline" tokens issue --tenant default --stdout 2>>"$out/provision.log")"
 	printf 'INGEST_TOKEN=%q\nLOAD_RESULT=%q\n' "$token" "$out/load.json" >"$work/generator.env"
+}
+
+start_generator() {
+	local port="$grpc_port"
+	[[ "$protocol" == grpc ]] || port="$http_port"
 	# shellcheck disable=SC2016
 	start_unit generator "$generator_cpus" 4G "$work/generator.env" bash -c 'exec "$@" >"$LOAD_RESULT"' generator \
 		"$tools/loadgen" -protocol "$protocol" -gzip="$gzip" -address "127.0.0.1:$port" -workers "$workers" \
@@ -374,6 +378,7 @@ main() {
 	write_program_envs
 	start_nats
 	wait_until "the streams and the token bucket" provisioned
+	issue_token
 	start_program
 	start_generator
 	watch_load
