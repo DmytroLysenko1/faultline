@@ -520,7 +520,7 @@ func TestThePartitionBudgetsItsMemoryPerPart(t *testing.T) {
 		},
 		{
 			Name:  "pairing, graph and traffic",
-			Bytes: 2_120_296,
+			Bytes: 2_138_280,
 		},
 		{
 			Name:  "snapshots",

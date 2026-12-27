@@ -21,6 +21,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/encoding"
 	grpcgzip "google.golang.org/grpc/encoding/gzip"
 	"google.golang.org/grpc/mem"
 
@@ -296,7 +297,6 @@ func BenchmarkExportServerSideParallel(b *testing.B) {
 type serverSide struct {
 	acceptor *ingest.AcceptBatch
 	codec    *decodelimit.Codec
-	reader   *gzip.Reader
 	raw      bytes.Buffer
 }
 
@@ -309,7 +309,7 @@ func newServerSide(tb testing.TB, journal *countingJournal) *serverSide {
 }
 
 func newCodec() *decodelimit.Codec {
-	return decodelimit.NewCodec(decodelimit.NewWeigher(decodelimit.Limits{
+	return decodelimit.NewCodec(mem.DefaultBufferPool(), decodelimit.NewWeigher(decodelimit.Limits{
 		MaxDecodedBytes: otlp.MaxDecodedBytes,
 		MaxNestingDepth: otlp.MaxNestingDepth,
 	}), func(decodelimit.Rejection) {})
@@ -327,23 +327,18 @@ func (s *serverSide) accept(compressed []byte) error {
 	return err
 }
 
-func (s *serverSide) gunzip(compressed []byte) error {
+func (s *serverSide) gunzip(compressed []byte) (err error) {
 	s.raw.Reset()
-	if err := s.open(compressed); err != nil {
+	reader, err := encoding.GetCompressor(grpcgzip.Name).Decompress(bytes.NewReader(compressed))
+	if err != nil {
 		return err
 	}
-	if _, err := s.raw.ReadFrom(s.reader); err != nil {
-		return err
+	if closer, closes := reader.(io.Closer); closes {
+		defer func() {
+			err = errors.Join(err, closer.Close())
+		}()
 	}
-	return s.reader.Close()
-}
-
-func (s *serverSide) open(compressed []byte) error {
-	if s.reader != nil {
-		return s.reader.Reset(bytes.NewReader(compressed))
-	}
-	reader, err := gzip.NewReader(bytes.NewReader(compressed))
-	s.reader = reader
+	_, err = s.raw.ReadFrom(reader)
 	return err
 }
 
@@ -353,13 +348,5 @@ func compressedRequest(tb testing.TB, request ptraceotlp.ExportRequest) ([]byte,
 	if err != nil {
 		tb.Fatalf("MarshalProto: %v", err)
 	}
-	var out bytes.Buffer
-	writer := gzip.NewWriter(&out)
-	if _, err := writer.Write(wire); err != nil {
-		tb.Fatalf("gzip: %v", err)
-	}
-	if err := writer.Close(); err != nil {
-		tb.Fatalf("gzip close: %v", err)
-	}
-	return wire, out.Bytes()
+	return wire, otlptest.Gzip(tb, wire)
 }

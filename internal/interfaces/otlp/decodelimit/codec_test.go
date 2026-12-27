@@ -1,6 +1,7 @@
 package decodelimit_test
 
 import (
+	"bytes"
 	"errors"
 	"testing"
 	"time"
@@ -33,7 +34,7 @@ func (c *countingTarget) UnmarshalProto([]byte) error {
 }
 
 func newCodec(seen *rejections) *decodelimit.Codec {
-	return decodelimit.NewCodec(production(), seen.record)
+	return decodelimit.NewCodec(mem.DefaultBufferPool(), production(), seen.record)
 }
 
 func buffers(wire []byte) mem.BufferSlice {
@@ -121,6 +122,80 @@ func TestCodecDecodesLegitimateRequests(t *testing.T) {
 	}
 }
 
+const pooledSpans = 500
+
+func TestAGRPCRequestKeepsNothingOfItsReturnedBuffers(t *testing.T) {
+	wire := otlptest.Encode(t, otlptest.NumberedSpans(pooledSpans))
+	half := len(wire) / 2
+	tests := []struct {
+		name string
+		args [][]byte
+	}{
+		{
+			name: "one buffer",
+			args: [][]byte{wire},
+		},
+		{
+			name: "several buffers",
+			args: [][]byte{wire[:half], wire[half:]},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var seen rejections
+			pool := otlptest.NewStrictBuffers(t)
+			codec := decodelimit.NewCodec(pool, production(), seen.record)
+			var received mem.BufferSlice
+			for _, part := range tt.args {
+				received = append(received, mem.Copy(part, pool))
+			}
+			request := ptraceotlp.NewExportRequest()
+
+			err := codec.Unmarshal(received, &request)
+			received.Free()
+
+			if err != nil {
+				t.Fatalf("Unmarshal: %v", err)
+			}
+			pool.AssertAllReturned()
+			if !bytes.Equal(wire, otlptest.Encode(t, request.Traces())) {
+				t.Error("the request changed when its buffers were overwritten")
+			}
+		})
+	}
+}
+
+type lentWhileDecoding struct {
+	pool *otlptest.StrictBuffers
+	lent int
+}
+
+func (l *lentWhileDecoding) UnmarshalProto([]byte) error {
+	l.lent = l.pool.Lent()
+	return nil
+}
+
+func TestOnlyTheJoinedBufferIsHeldWhileARequestIsDecoded(t *testing.T) {
+	pool := otlptest.NewStrictBuffers(t)
+	var seen rejections
+	codec := decodelimit.NewCodec(pool, production(), seen.record)
+	wire := otlptest.Encode(t, otlptest.NumberedSpans(pooledSpans))
+	half := len(wire) / 2
+	target := &lentWhileDecoding{
+		pool: pool,
+	}
+
+	err := codec.DecodeAndFree(mem.BufferSlice{mem.Copy(wire[:half], pool), mem.Copy(wire[half:], pool)}, target)
+
+	if err != nil {
+		t.Fatalf("DecodeAndFree: %v", err)
+	}
+	if target.lent != 1 {
+		t.Errorf("buffers lent while decoding = %d, want 1", target.lent)
+	}
+	pool.AssertAllReturned()
+}
+
 func TestCodecDelegatesMessagesItDoesNotOwn(t *testing.T) {
 	var seen rejections
 	codec := newCodec(&seen)
@@ -191,7 +266,7 @@ func TestDecodeJudgesABufferAsUnmarshalJudgesItsFrames(t *testing.T) {
 			var decodeSeen, unmarshalSeen rejections
 			decoded := ptraceotlp.NewExportRequest()
 			unmarshalled := ptraceotlp.NewExportRequest()
-			decodeErr := newCodec(&decodeSeen).Decode(tt.wire, &decoded)
+			decodeErr := newCodec(&decodeSeen).DecodeAndFree(buffers(tt.wire), &decoded)
 			unmarshalErr := newCodec(&unmarshalSeen).Unmarshal(buffers(tt.wire), &unmarshalled)
 			type outcome struct {
 				Rejected bool
@@ -209,7 +284,7 @@ func TestDecodeJudgesABufferAsUnmarshalJudgesItsFrames(t *testing.T) {
 				Reports:  len(decodeSeen.Seen),
 			}
 			if diff := cmp.Diff(want, got); diff != "" {
-				t.Errorf("Decode against Unmarshal (-want +got):\n%s; decode err = %v, unmarshal err = %v", diff, decodeErr, unmarshalErr)
+				t.Errorf("DecodeAndFree against Unmarshal (-want +got):\n%s; decode err = %v, unmarshal err = %v", diff, decodeErr, unmarshalErr)
 			}
 			if !errors.Is(unmarshalErr, tt.want) {
 				t.Errorf("Unmarshal err = %v, want %v", unmarshalErr, tt.want)

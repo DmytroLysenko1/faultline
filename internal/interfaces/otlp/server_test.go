@@ -15,6 +15,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	grpcgzip "google.golang.org/grpc/encoding/gzip"
 	"google.golang.org/grpc/status"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
@@ -32,7 +33,6 @@ const (
 	oversizedSpans   = 140_000
 	sendLimitBytes   = 16 << 20
 	emptySpanBytes   = 2
-	gzipCompressor   = "gzip"
 	bombSlack        = 64 << 10
 	bombSpans        = (otlp.MaxRecvMsgBytes - bombSlack) / emptySpanBytes
 	shortKeepalive   = 200 * time.Millisecond
@@ -126,7 +126,7 @@ func TestGzipRequestIsDecompressed(t *testing.T) {
 		return ingest.AcceptResult{}, nil
 	})
 	const sent = 3
-	if _, err := h.Client.Export(t.Context(), requestOf(sent), grpc.UseCompressor(gzipCompressor)); err != nil {
+	if _, err := h.Client.Export(t.Context(), requestOf(sent), grpc.UseCompressor(grpcgzip.Name)); err != nil {
 		t.Fatalf("gzip Export: %v", err)
 	}
 	if spans.Load() != sent {

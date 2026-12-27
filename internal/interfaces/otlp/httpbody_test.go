@@ -18,7 +18,10 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"go.opentelemetry.io/collector/pdata/ptrace"
+	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
+	"google.golang.org/grpc/mem"
 
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/decodelimit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
@@ -33,7 +36,6 @@ const (
 	chunkedOverLimit     = 5 << 20
 	emptyMembersOverflow = MaxRecvMsgBytes/20 + 1
 	gzipTrailerBytes     = 8
-	gzipTrailerCRCOffset = 8
 	smuggledLength       = "4"
 	garbageAfterStream   = "garbage after the stream"
 	statusAccepted       = http.StatusOK
@@ -42,6 +44,7 @@ const (
 	interruptedText      = "request body was interrupted"
 	undecodableText      = "request body is not a valid export request"
 	discardedBodyBytes   = 1 << 20
+	spansOverOneChunk    = 2_000
 
 	fieldResourceSpans   = 1
 	fieldSchemaURL       = 3
@@ -82,15 +85,18 @@ type bodySource struct {
 	request  *http.Request
 	encoding contentEncoding
 	events   *events
+	buffers  mem.BufferPool
 	abort    func()
 }
 
 func bodyOf(source bodySource) *httpBody {
+	codec := decodeCodec(source.events)
+	codec.Buffers = source.buffers
 	handler := &httpHandler{
 		export: guardedExport{
 			holdLimit: SlotHoldLimit,
 		},
-		codec: decodeCodec(source.events),
+		codec: codec,
 	}
 	ctx := source.request.Context()
 	exchange := newHTTPExchange(ctx, source.writer, source.request, source.events)
@@ -108,16 +114,25 @@ func readOutcome(t *testing.T, args bodyReadCase) bodyOutcome {
 	return readRequestOutcome(t, request, args.encoding)
 }
 
-func readRequestOutcome(t *testing.T, request *http.Request, encoding contentEncoding) bodyOutcome {
+func readStrictly(t *testing.T, request *http.Request, encoding contentEncoding) (ptraceotlp.ExportRequest, error) {
 	t.Helper()
+	buffers := otlptest.NewStrictBuffers(t)
 	body := bodyOf(bodySource{
 		writer:   httptest.NewRecorder(),
 		request:  request,
 		encoding: encoding,
 		events:   newEvents(testOptions()),
+		buffers:  buffers,
 		abort:    func() {},
 	})
 	exported, err := body.read()
+	buffers.AssertAllReturned()
+	return exported, err
+}
+
+func readRequestOutcome(t *testing.T, request *http.Request, encoding contentEncoding) bodyOutcome {
+	t.Helper()
+	exported, err := readStrictly(t, request, encoding)
 	if err == nil {
 		return bodyOutcome{
 			Status: statusAccepted,
@@ -135,30 +150,12 @@ func readRequestOutcome(t *testing.T, request *http.Request, encoding contentEnc
 }
 
 func oneSpan() ptrace.Traces {
-	traces := ptrace.NewTraces()
-	spans := traces.ResourceSpans().AppendEmpty().ScopeSpans().AppendEmpty().Spans()
-	otlptest.AppendNumberedSpan(spans, 0)
-	return traces
+	return otlptest.NumberedSpans(1)
 }
 
 func encodedSpans(t *testing.T) []byte {
 	t.Helper()
 	return otlptest.Encode(t, oneSpan())
-}
-
-func gzipped(t *testing.T, parts ...[]byte) []byte {
-	t.Helper()
-	var stream bytes.Buffer
-	for _, part := range parts {
-		writer := gzip.NewWriter(&stream)
-		if _, err := writer.Write(part); err != nil {
-			t.Fatalf("gzip a part: %v", err)
-		}
-		if err := writer.Close(); err != nil {
-			t.Fatalf("close a gzip member: %v", err)
-		}
-	}
-	return stream.Bytes()
 }
 
 func chunked(t *testing.T, body []byte) []byte {
@@ -223,7 +220,7 @@ func TestHTTPChunkedBodyOverLimitIs413(t *testing.T) {
 		got := readOutcome(t, bodyReadCase{
 			encoding: gzipEncoding,
 			length:   -1,
-			body:     bytes.NewReader(bytes.Repeat(gzipped(t, nil), emptyMembersOverflow)),
+			body:     bytes.NewReader(bytes.Repeat(otlptest.Gzip(t, nil), emptyMembersOverflow)),
 		})
 		want := bodyOutcome{
 			Status:  http.StatusRequestEntityTooLarge,
@@ -274,7 +271,7 @@ func TestHTTPGzipBombIsTooLarge(t *testing.T) {
 		got := readOutcome(t, bodyReadCase{
 			encoding: gzipEncoding,
 			length:   -1,
-			body:     bytes.NewReader(gzipped(t, make([]byte, MaxRecvMsgBytes+1))),
+			body:     bytes.NewReader(otlptest.Gzip(t, make([]byte, MaxRecvMsgBytes+1))),
 		})
 		want := bodyOutcome{
 			Status:  http.StatusRequestEntityTooLarge,
@@ -284,6 +281,32 @@ func TestHTTPGzipBombIsTooLarge(t *testing.T) {
 			t.Errorf("outcome mismatch (-want +got):\n%s", diff)
 		}
 	})
+}
+
+func TestATooLargeHTTPBodyIsReadOneByteOverTheLimit(t *testing.T) {
+	source := &countingReader{
+		reader: bytes.NewReader(make([]byte, 3*MaxRecvMsgBytes)),
+	}
+	buffers := otlptest.NewStrictBuffers(t)
+	body := &httpBody{
+		codec: &decodelimit.Codec{
+			Buffers: buffers,
+		},
+	}
+
+	chunks, err := body.limited(source)
+	chunks.Free()
+
+	buffers.AssertAllReturned()
+	if !errors.Is(err, errBodyTooLarge) {
+		t.Fatalf("err = %v, want %v", err, errBodyTooLarge)
+	}
+	if diff := cmp.Diff("decoded body over 4194304 bytes: "+tooLargeText, err.Error()); diff != "" {
+		t.Errorf("another refusal (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(int64(4_194_305), source.read.Load()); diff != "" {
+		t.Errorf("bytes read of a body of 12 MiB (-want +got):\n%s", diff)
+	}
 }
 
 func requestOfExactlyTheLimit(t *testing.T) []byte {
@@ -315,7 +338,7 @@ func TestHTTPBodyOfExactlyTheLimitIsAccepted(t *testing.T) {
 			args: bodyReadCase{
 				encoding: gzipEncoding,
 				length:   -1,
-				body:     bytes.NewReader(gzipped(t, wire)),
+				body:     bytes.NewReader(otlptest.Gzip(t, wire)),
 			},
 		},
 	}
@@ -333,9 +356,9 @@ func TestHTTPBodyOfExactlyTheLimitIsAccepted(t *testing.T) {
 
 func TestHTTPGzipStreamsAreChecked(t *testing.T) {
 	wire := encodedSpans(t)
-	stream := gzipped(t, wire)
+	stream := otlptest.Gzip(t, wire)
 	badChecksum := bytes.Clone(stream)
-	badChecksum[len(badChecksum)-gzipTrailerCRCOffset] ^= 0xff
+	badChecksum[len(badChecksum)-otlptest.GzipChecksumFromEnd] ^= 0xff
 	half := len(wire) / 2
 	tests := []struct {
 		name string
@@ -375,8 +398,16 @@ func TestHTTPGzipStreamsAreChecked(t *testing.T) {
 			},
 		},
 		{
+			name: "reserved header flag",
+			args: withHeader(stream, otlptest.GzipReservedFlag),
+			want: bodyOutcome{
+				Status:  http.StatusBadRequest,
+				Message: badGzipText,
+			},
+		},
+		{
 			name: "two members make one request",
-			args: gzipped(t, wire[:half], wire[half:]),
+			args: otlptest.Gzip(t, wire[:half], wire[half:]),
 			want: bodyOutcome{
 				Status: statusAccepted,
 				Spans:  1,
@@ -393,6 +424,87 @@ func TestHTTPGzipStreamsAreChecked(t *testing.T) {
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("outcome mismatch (-want +got):\n%s", diff)
 			}
+		})
+	}
+}
+
+func TestAnHTTPRequestKeepsNothingOfItsReturnedBuffers(t *testing.T) {
+	wire := encodedSpans(t)
+	long := spansOf(t, spansOverOneChunk)
+	tests := []struct {
+		name     string
+		encoding contentEncoding
+		args     []byte
+		want     []byte
+	}{
+		{
+			name:     "identity body",
+			encoding: identityEncoding,
+			args:     wire,
+			want:     wire,
+		},
+		{
+			name:     "gzip body",
+			encoding: gzipEncoding,
+			args:     otlptest.Gzip(t, wire),
+			want:     wire,
+		},
+		{
+			name:     "gzip body of several buffers",
+			encoding: gzipEncoding,
+			args:     otlptest.Gzip(t, long),
+			want:     long,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, tracesURL, bytes.NewReader(tt.args))
+			exported, err := readStrictly(t, request, tt.encoding)
+			if err != nil {
+				t.Fatalf("read: %v", err)
+			}
+			if !bytes.Equal(tt.want, otlptest.Encode(t, exported.Traces())) {
+				t.Error("the request changed when its buffers were overwritten")
+			}
+		})
+	}
+}
+
+func TestAnHTTPBodyGivesItsGzipReaderBack(t *testing.T) {
+	stream := otlptest.Gzip(t, encodedSpans(t))
+	tests := []struct {
+		name   string
+		stream []byte
+		want   error
+	}{
+		{
+			name:   "a whole body",
+			stream: stream,
+		},
+		{
+			name:   "a body cut in the middle",
+			stream: stream[:len(stream)/2],
+			want:   errBadGzip,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			readers := &gzipReaders{}
+			requireReaderComesBack(t, readers, func() {
+				body := &httpBody{
+					transport: &transportReader{
+						reader: bytes.NewReader(tt.stream),
+					},
+					negotiated: negotiatedBody{
+						Encoding: gzipEncoding,
+					},
+					gzip:  readers,
+					codec: decodeCodec(newEvents(testOptions())),
+				}
+				if _, err := body.read(); !errors.Is(err, tt.want) {
+					t.Fatalf("read = %v, want %v", err, tt.want)
+				}
+			})
 		})
 	}
 }
@@ -447,6 +559,16 @@ func TestHTTPBodyReadErrorsAreClassified(t *testing.T) {
 			want: bodyOutcome{
 				Status: statusAccepted,
 				Spans:  1,
+			},
+		},
+		{
+			name: "identity body without a byte",
+			args: bodyReadCase{
+				encoding: identityEncoding,
+				body:     strings.NewReader(""),
+			},
+			want: bodyOutcome{
+				Status: statusAccepted,
 			},
 		},
 		{

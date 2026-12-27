@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/samber/lo"
 
@@ -144,7 +145,9 @@ func TestCheckConfigTable(t *testing.T) {
 			name: "server filled fields are ignored",
 			change: func(c *jetstream.StreamConfig) {
 				c.MaxConsumers = -1
-				c.Metadata = map[string]string{"_nats.ver": "2.15.3"}
+				c.Metadata = map[string]string{
+					"_nats.ver": server.VERSION,
+				}
 				c.Description = "tokens"
 			},
 		},

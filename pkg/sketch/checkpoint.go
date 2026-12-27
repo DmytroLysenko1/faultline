@@ -50,8 +50,7 @@ func (a *Arena) WriteSketch(w *checkpoint.Writer, s *Sketch) {
 	w.Count(len(entries))
 	previous := uint16(0)
 	for _, e := range entries {
-		w.Uint(uint64(e.index() - previous))
-		w.Uint(e.count())
+		w.Pair(uint64(e.index()-previous), e.count())
 		previous = e.index()
 	}
 }

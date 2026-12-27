@@ -2,6 +2,8 @@ package sketch_test
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"math/rand/v2"
 	"testing"
@@ -22,6 +24,13 @@ const (
 	roomyBudget        = 8 * pressureBudget
 	pressureMagnitudes = 40
 	arenaSection       = checkpoint.Tag(1)
+	wideBudget         = 1 << 18
+	wideSketches       = 512
+	wideSamples        = 200_000
+	wideMagnitudes     = 40
+	heavyBin           = 1_000
+	heavySamples       = 20_000
+	wideCheckpointHash = "ab1d73851266aa9d96bf01c38e8b48699392a0e6161bd5559564797b5c4a4828"
 )
 
 type workload struct {
@@ -126,6 +135,32 @@ func TestARestoredArenaContinuesLikeTheOriginal(t *testing.T) {
 		if diff := cmp.Diff(original.observe(), restored.observe()); diff != "" {
 			t.Fatalf("scenario %d: the restored arena diverged (-original +restored):\n%s", scenario, diff)
 		}
+	}
+}
+
+func TestTheBytesOfALargeCheckpointStayTheSame(t *testing.T) {
+	arena, err := sketch.NewArena(wideBudget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	large := &workload{
+		arena:    arena,
+		sketches: make([]sketch.Sketch, wideSketches),
+	}
+	rng := rand.New(rand.NewPCG(pressureSeed, 3))
+	for range wideSamples {
+		magnitude := int64(1) << rng.IntN(wideMagnitudes)
+		arena.Add(&large.sketches[rng.IntN(wideSketches)], magnitude+rng.Int64N(magnitude))
+	}
+	for range heavySamples {
+		arena.Add(&large.sketches[0], heavyBin)
+	}
+
+	written := large.checkpoint(t)
+
+	sum := sha256.Sum256(written)
+	if got := hex.EncodeToString(sum[:]); got != wideCheckpointHash {
+		t.Errorf("sha256 of %d bytes = %s, want %s", len(written), got, wideCheckpointHash)
 	}
 }
 

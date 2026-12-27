@@ -14,6 +14,11 @@ var (
 	errNegativeCount = errors.New("checkpoint writer: negative count")
 )
 
+const (
+	pairFlushAtBytes = flushAtBytes - maxVarintBytes
+	oneByteVarints   = 1 << 7
+)
+
 type Writer struct {
 	out   io.Writer
 	chunk []byte
@@ -57,6 +62,22 @@ func (w *Writer) Uint(value uint64) {
 	if w.ready() {
 		w.chunk = binary.AppendUvarint(w.chunk, value)
 	}
+}
+
+func (w *Writer) Pair(first, second uint64) {
+	if w.payloadBytes() >= pairFlushAtBytes {
+		w.Uint(first)
+		w.Uint(second)
+		return
+	}
+	if !w.ready() {
+		return
+	}
+	if first < oneByteVarints && second < oneByteVarints {
+		w.chunk = append(w.chunk, byte(first), byte(second))
+		return
+	}
+	w.chunk = binary.AppendUvarint(binary.AppendUvarint(w.chunk, first), second)
 }
 
 func (w *Writer) Int(value int64) {

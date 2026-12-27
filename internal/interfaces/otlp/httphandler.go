@@ -33,6 +33,7 @@ type httpHandler struct {
 	export   guardedExport
 	events   *httpEvents
 	inFlight *handlersInFlight
+	gzip     gzipReaders
 	codec    *decodelimit.Codec
 }
 
@@ -93,6 +94,7 @@ func (h *httpHandler) body(ctx context.Context, x httpExchange, negotiated negot
 			reader: http.MaxBytesReader(nil, x.request.Body, MaxRecvMsgBytes),
 		},
 		negotiated: negotiated,
+		gzip:       &h.gzip,
 		request:    x.request,
 		codec:      h.codec,
 		holdLimit:  h.export.holdLimit,

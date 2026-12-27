@@ -27,12 +27,14 @@ type Rejection struct {
 }
 
 type Codec struct {
+	Buffers  mem.BufferPool
 	weigher  *Weigher
 	onReject func(rejected Rejection)
 }
 
-func NewCodec(weigher *Weigher, onReject func(rejected Rejection)) *Codec {
+func NewCodec(buffers mem.BufferPool, weigher *Weigher, onReject func(rejected Rejection)) *Codec {
 	return &Codec{
+		Buffers:  buffers,
 		weigher:  weigher,
 		onReject: onReject,
 	}
@@ -58,12 +60,18 @@ func (c *Codec) Unmarshal(data mem.BufferSlice, value any) error {
 	if !ok {
 		return c.delegateUnmarshal(data, value)
 	}
-	buffer := data.MaterializeToBuffer(mem.DefaultBufferPool())
-	defer buffer.Free()
-	return c.Decode(buffer.ReadOnlyData(), target)
+	data.Ref()
+	return c.DecodeAndFree(data, target)
 }
 
-func (c *Codec) Decode(wire []byte, target protoUnmarshaler) error {
+func (c *Codec) DecodeAndFree(chunks mem.BufferSlice, target protoUnmarshaler) error {
+	wire := chunks.MaterializeToBuffer(c.Buffers)
+	chunks.Free()
+	defer wire.Free()
+	return c.decode(wire.ReadOnlyData(), target)
+}
+
+func (c *Codec) decode(wire []byte, target protoUnmarshaler) error {
 	weight, err := c.weigher.Weigh(wire)
 	if err == nil {
 		err = unmarshal(wire, target)

@@ -1,0 +1,1 @@
+github.com/klauspost/compress — gzip of OTLP requests and graph answers, already in the binary through nats.go

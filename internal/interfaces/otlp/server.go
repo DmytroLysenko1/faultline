@@ -8,8 +8,8 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
-	_ "google.golang.org/grpc/encoding/gzip"
 	"google.golang.org/grpc/keepalive"
+	"google.golang.org/grpc/mem"
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
@@ -93,7 +93,7 @@ func decodeCodec(shared *events) *decodelimit.Codec {
 		MaxDecodedBytes: MaxDecodedBytes,
 		MaxNestingDepth: MaxNestingDepth,
 	})
-	return decodelimit.NewCodec(weigher, shared.decodeRejected)
+	return decodelimit.NewCodec(mem.DefaultBufferPool(), weigher, shared.decodeRejected)
 }
 
 func serverParameters(settings Keepalive) keepalive.ServerParameters {

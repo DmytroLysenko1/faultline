@@ -913,12 +913,7 @@ func grpcStatusOf(t *testing.T, recorder *httptest.ResponseRecorder) *status.Sta
 
 func spansOf(t *testing.T, count int) []byte {
 	t.Helper()
-	traces := ptrace.NewTraces()
-	spans := traces.ResourceSpans().AppendEmpty().ScopeSpans().AppendEmpty().Spans()
-	for index := range count {
-		otlptest.AppendNumberedSpan(spans, index)
-	}
-	return otlptest.Encode(t, traces)
+	return otlptest.Encode(t, otlptest.NumberedSpans(count))
 }
 
 type portAnswers struct {

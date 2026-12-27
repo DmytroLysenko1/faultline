@@ -1,7 +1,6 @@
 package otlp
 
 import (
-	"compress/gzip"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +8,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
+	"google.golang.org/grpc/mem"
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/decodelimit"
 )
@@ -36,6 +36,7 @@ func (t *transportReader) Read(p []byte) (int, error) {
 type httpBody struct {
 	transport  *transportReader
 	negotiated negotiatedBody
+	gzip       *gzipReaders
 	request    *http.Request
 	codec      *decodelimit.Codec
 	holdLimit  time.Duration
@@ -44,37 +45,35 @@ type httpBody struct {
 
 func (b *httpBody) read() (ptraceotlp.ExportRequest, error) {
 	request := ptraceotlp.NewExportRequest()
-	wire, err := b.wire()
+	chunks, err := b.chunks()
 	if err != nil {
+		chunks.Free()
 		return request, err
 	}
-	return request, b.codec.Decode(wire, request)
+	return request, b.codec.DecodeAndFree(chunks, request)
 }
 
-func (b *httpBody) wire() ([]byte, error) {
-	source, err := b.decoded()
-	if err != nil {
-		return nil, b.classify(err)
-	}
-	wire, err := io.ReadAll(io.LimitReader(source, MaxRecvMsgBytes+1))
-	if err != nil {
-		return nil, b.classify(err)
-	}
-	if len(wire) > MaxRecvMsgBytes {
-		return nil, fmt.Errorf("decoded body over %d bytes: %w", MaxRecvMsgBytes, errBodyTooLarge)
-	}
-	return wire, nil
-}
-
-func (b *httpBody) decoded() (io.Reader, error) {
+func (b *httpBody) chunks() (mem.BufferSlice, error) {
 	if b.negotiated.Encoding != gzipEncoding {
-		return b.transport, nil
+		return b.limited(b.transport)
 	}
-	unzipped, err := gzip.NewReader(b.transport)
+	unzipped, err := b.gzip.open(b.transport)
 	if err != nil {
-		return nil, fmt.Errorf("open the gzip stream: %w", err)
+		return nil, b.classify(fmt.Errorf("open the gzip stream: %w", err))
 	}
-	return unzipped, nil
+	chunks, err := b.limited(unzipped)
+	return chunks, errors.Join(err, unzipped.Close())
+}
+
+func (b *httpBody) limited(source io.Reader) (mem.BufferSlice, error) {
+	chunks, err := mem.ReadAll(io.LimitReader(source, MaxRecvMsgBytes+1), b.codec.Buffers)
+	if err != nil {
+		return chunks, b.classify(err)
+	}
+	if chunks.Len() > MaxRecvMsgBytes {
+		return chunks, fmt.Errorf("decoded body over %d bytes: %w", MaxRecvMsgBytes, errBodyTooLarge)
+	}
+	return chunks, nil
 }
 
 func (b *httpBody) classify(err error) error {
