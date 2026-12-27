@@ -8,6 +8,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/ids"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/kind"
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/response"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
@@ -290,6 +291,129 @@ func TestNewSpanAccepts(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAnRPCStatusCodeIsJudgedByTheSystemOfTheCall(t *testing.T) {
+	type want struct {
+		Protocol operation.Protocol
+		Failed   bool
+	}
+	tests := []struct {
+		Name string
+		Args map[string]string
+		Want want
+	}{
+		{
+			Name: "gRPC with a method",
+			Args: map[string]string{
+				"rpc.system.name": "grpc",
+				"rpc.method":      "shop.Cart/Get",
+			},
+			Want: want{
+				Protocol: operation.ProtocolGRPC,
+			},
+		},
+		{
+			Name: "Connect with a method",
+			Args: map[string]string{
+				"rpc.system": "connect_rpc",
+				"rpc.method": "shop.Cart/Get",
+			},
+			Want: want{
+				Protocol: operation.ProtocolGRPC,
+			},
+		},
+		{
+			Name: "gRPC without a method",
+			Args: map[string]string{
+				"rpc.system.name": "grpc",
+			},
+			Want: want{
+				Failed: true,
+			},
+		},
+		{
+			Name: "a method without a system",
+			Args: map[string]string{
+				"rpc.method": "shop.Cart/Get",
+			},
+			Want: want{
+				Protocol: operation.ProtocolRPC,
+				Failed:   true,
+			},
+		},
+		{
+			Name: "JSON-RPC with a method",
+			Args: map[string]string{
+				"rpc.system.name": "jsonrpc",
+				"rpc.method":      "add",
+			},
+			Want: want{
+				Protocol: operation.ProtocolRPC,
+				Failed:   true,
+			},
+		},
+		{
+			Name: "JSON-RPC without a method but with a route",
+			Args: map[string]string{
+				"rpc.system.name": "jsonrpc",
+				"http.route":      "/rpc",
+			},
+			Want: want{
+				Protocol: operation.ProtocolHTTP,
+				Failed:   true,
+			},
+		},
+		{
+			Name: "JSON-RPC without a method but with a URL",
+			Args: map[string]string{
+				"rpc.system.name": "jsonrpc",
+				"url.full":        "http://calc/rpc",
+			},
+			Want: want{
+				Protocol: operation.ProtocolHTTP,
+				Failed:   true,
+			},
+		},
+		{
+			Name: "JSON-RPC with neither a method nor a path",
+			Args: map[string]string{
+				"rpc.system.name": "jsonrpc",
+			},
+			Want: want{
+				Failed: true,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.Name, func(t *testing.T) {
+			for _, code := range []string{"0", "1", "5", "6"} {
+				created := normalizedSpan(t, tt.Args, map[string]string{
+					"rpc.response.status_code": code,
+				})
+				got := want{
+					Protocol: created.Operation.Protocol,
+					Failed:   created.Failed,
+				}
+				if diff := cmp.Diff(tt.Want, got); diff != "" {
+					t.Errorf("code %s (-want +got):\n%s", code, diff)
+				}
+			}
+		})
+	}
+}
+
+func normalizedSpan(t *testing.T, call, outcome map[string]string) span.Span {
+	t.Helper()
+	var facts operation.Facts
+	for key, value := range call {
+		facts.Set(key, value)
+	}
+	source := telemetrytest.ValidResource()
+	return telemetrytest.MustSpan(t, source, new(telemetrytest.FieldsWith(func(f *span.Fields) {
+		f.Operation = operation.NewNormalizer(nil).Normalize(source.ServiceRef(), &facts)
+		f.Attributes = telemetrytest.Attributes(outcome)
+	})))
 }
 
 func TestSpanIdentityStrings(t *testing.T) {

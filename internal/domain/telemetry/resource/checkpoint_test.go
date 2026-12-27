@@ -35,6 +35,14 @@ func TestAServiceRefReadsBackAndRefusesWhatResourceWouldRefuse(t *testing.T) {
 		{name: "no name", write: resource.ServiceRef{Namespace: "shop"}.WriteCheckpoint, wantErr: checkpoint.ErrCorrupt},
 		{name: "a control character", write: resource.ServiceRef{Name: "a\x01"}.WriteCheckpoint,
 			wantErr: checkpoint.ErrCorrupt},
+		{
+			name: "a control character in the namespace",
+			write: resource.ServiceRef{
+				Namespace: "shop\x7f",
+				Name:      "checkout",
+			}.WriteCheckpoint,
+			wantErr: checkpoint.ErrCorrupt,
+		},
 		{name: "a name over its limit", write: func(w *checkpoint.Writer) {
 			w.Text("")
 			w.Text(strings.Repeat("a", resource.MaxServiceNameBytes+1))

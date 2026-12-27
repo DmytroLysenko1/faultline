@@ -50,7 +50,7 @@ func (s *deafServer) Dial(string, string) (net.Conn, error) {
 func (s *deafServer) readWithoutAnAnswer(server net.Conn) {
 	lines := Greet(server)
 	for {
-		if _, err := lines.ReadString(lineEnd); err != nil {
+		if _, _, _, err := readFrame(lines); err != nil {
 			return
 		}
 		s.lines.Add(1)
@@ -117,4 +117,38 @@ func TestABubbleSharesNoPooledTimerWithTheTestsAroundIt(t *testing.T) {
 		}
 	})
 	leaveTimersInThePool(t)
+}
+
+func TestASilentServerCountsTheRequestsOfASubjectPrefix(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		silent := ConnectSilent(t)
+		messages := []*nats.Msg{
+			{
+				Subject: "purge.a",
+			},
+			{
+				Subject: "purge.with.a.header",
+				Header: nats.Header{
+					nats.MsgIdHdr: []string{"1"},
+				},
+			},
+			{
+				Subject: "read.a",
+				Data:    []byte("text\r\nPUB other.inside.a.payload 0\r\n"),
+			},
+		}
+		for _, message := range messages {
+			if err := silent.NATS.PublishMsg(message); err != nil {
+				t.Fatalf("PublishMsg %s: %v", message.Subject, err)
+			}
+		}
+
+		synctest.Wait()
+
+		difftest.Assert(t, "purge, read, other", []int{2, 1, 0}, []int{
+			silent.Requests("purge."),
+			silent.Requests("read."),
+			silent.Requests("other."),
+		})
+	})
 }

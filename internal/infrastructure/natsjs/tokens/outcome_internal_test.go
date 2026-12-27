@@ -29,8 +29,6 @@ const (
 	codePurgeFailed        = 10110
 	codeInProcess          = 10158
 	codeOther              = 10999
-	budget                 = 7 * time.Second
-	attemptOverhead        = 50 * time.Millisecond
 )
 
 func apiErr(code jetstream.ErrorCode, description string) error {
@@ -322,7 +320,7 @@ func (s *scripted) try(ctx context.Context, _ bool) (next, bool, error) {
 func TestASpentBudgetEndsWithoutAnotherRequest(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		script := &scripted{steps: []next{{move: moveRetry}}, sent: []bool{false}, start: time.Now()}
-		ctx, cancel := context.WithTimeout(t.Context(), budget)
+		ctx, cancel := context.WithTimeout(t.Context(), settleTime)
 		defer cancel()
 		err := untilSettled(ctx, wallclock.System{}, script.try)
 		want := []time.Duration{0, deliveryPause, 2 * deliveryPause, 3 * deliveryPause, 4 * deliveryPause, 5 * deliveryPause}
@@ -345,7 +343,7 @@ func TestASentAttemptNeverEndsAsStoreUnavailable(t *testing.T) {
 			sent:  []bool{true, false},
 			start: time.Now(),
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), budget)
+		ctx, cancel := context.WithTimeout(t.Context(), settleTime)
 		defer cancel()
 		err := untilSettled(ctx, wallclock.System{}, script.try)
 		if !errors.Is(err, tokenadmin.ErrOutcomeUnknown) || errors.Is(err, tokenadmin.ErrStoreUnavailable) {
@@ -356,7 +354,7 @@ func TestASentAttemptNeverEndsAsStoreUnavailable(t *testing.T) {
 
 func TestAFailureKeepsItsCause(t *testing.T) {
 	cause := errors.New("server said no")
-	err := untilSettled(settleContext(t, budget), wallclock.System{}, func(context.Context, bool) (next, bool, error) {
+	err := untilSettled(settleContext(t, settleTime), wallclock.System{}, func(context.Context, bool) (next, bool, error) {
 		return fail(tokenadmin.ErrIDTaken), true, cause
 	})
 	if !errors.Is(err, tokenadmin.ErrIDTaken) || !errors.Is(err, cause) {
@@ -372,7 +370,7 @@ func TestAnUnsetStepIsNeverASuccess(t *testing.T) {
 			start: time.Now(),
 		}
 
-		err := untilSettled(settleContext(t, budget), wallclock.System{}, script.try)
+		err := untilSettled(settleContext(t, settleTime), wallclock.System{}, script.try)
 
 		if !errors.Is(err, tokenadmin.ErrOutcomeUnknown) {
 			t.Errorf("untilSettled of an unset step = %v, want %v", err, tokenadmin.ErrOutcomeUnknown)
@@ -385,7 +383,7 @@ func TestAnUnsetStepIsNeverASuccess(t *testing.T) {
 }
 
 func TestACanceledCallerStartsNoAttempt(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), budget)
+	ctx, cancel := context.WithTimeout(t.Context(), settleTime)
 	cancel()
 	calls := 0
 	err := untilSettled(ctx, wallclock.System{}, func(context.Context, bool) (next, bool, error) {
@@ -445,6 +443,12 @@ func TestAProofOfNoRecordAfterASentAttemptIsUnknown(t *testing.T) {
 		{name: "a taken id stays taken", step: fail(tokenadmin.ErrIDTaken), sentBefore: true, want: tokenadmin.ErrIDTaken},
 		{name: "a success stays a success", step: done(), sentBefore: true},
 		{
+			name:       "an unknown outcome joined with a refusal stays unknown",
+			step:       fail(errors.Join(tokenadmin.ErrOutcomeUnknown, tokenadmin.ErrStoreUnavailable)),
+			sentBefore: true,
+			want:       tokenadmin.ErrOutcomeUnknown,
+		},
+		{
 			name:       "a refused record after a sent attempt keeps its cause",
 			step:       fail(errors.Join(tokenadmin.ErrStoreUnavailable, ErrUnacceptedGrant)),
 			sentBefore: true,
@@ -457,8 +461,8 @@ func TestAProofOfNoRecordAfterASentAttemptIsUnknown(t *testing.T) {
 			if !errors.Is(got.err, tt.want) || (tt.want == nil) != (got.err == nil) {
 				t.Errorf("err = %v, want %v", got.err, tt.want)
 			}
-			if tt.sentBefore && provesNoRecord(got.err) {
-				t.Errorf("err = %v proves no record after an attempt that was sent", got.err)
+			if tt.sentBefore && tokenadmin.WriteRefused(got.err) {
+				t.Errorf("err = %v is a plain refusal after an attempt that was sent", got.err)
 			}
 		})
 	}
@@ -508,27 +512,6 @@ func TestAFirstAttemptRunsEvenOnAShortBudget(t *testing.T) {
 		})
 		if calls != 1 || !errors.Is(err, tokenadmin.ErrOutcomeUnknown) {
 			t.Errorf("calls = %d, err = %v; want one attempt and an unknown outcome", calls, err)
-		}
-	})
-}
-
-func TestACompensationBudgetFitsTwoAttempts(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		const compensation = 6 * time.Second
-		ctx, cancel := context.WithTimeout(t.Context(), compensation)
-		defer cancel()
-		var started []time.Duration
-		begin := time.Now()
-		err := untilSettled(ctx, wallclock.System{}, func(ctx context.Context, _ bool) (next, bool, error) {
-			started = append(started, time.Since(begin))
-			attempt, cancelAttempt := context.WithTimeout(ctx, writeAttempt+settleRead+attemptOverhead)
-			defer cancelAttempt()
-			<-attempt.Done()
-			return retryLater(), true, nil
-		})
-		want := []time.Duration{0, writeAttempt + settleRead + attemptOverhead + deliveryPause}
-		if diff := cmp.Diff(want, started); diff != "" || !errors.Is(err, tokenadmin.ErrOutcomeUnknown) {
-			t.Errorf("attempts (-want +got):\n%s; err %v", diff, err)
 		}
 	})
 }

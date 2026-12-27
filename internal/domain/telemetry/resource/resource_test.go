@@ -98,6 +98,16 @@ func TestResourceValidateRejects(t *testing.T) {
 			Want:    "invalid resource: service.namespace: control character",
 			WantErr: resource.ErrInvalid,
 		},
+		{
+			Name: "the service name is reported first of several bad fields",
+			Args: resource.Resource{
+				ServiceNamespace: "ns\x7f",
+				K8sNamespaceName: "ns\x7f",
+				K8sPodName:       "pod\x00",
+			},
+			Want:    "invalid resource: service.name: missing",
+			WantErr: resource.ErrInvalid,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {

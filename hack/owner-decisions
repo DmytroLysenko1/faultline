@@ -103,3 +103,4 @@ d117 nolint internal/application/processing/pipeline.go interfacebloat - 1
 d118 nolint internal/application/processing/processingtest/resumer.go interfacebloat - 1
 d119 nolint internal/application/processing/resume.go interfacebloat - 1
 d120 nolint internal/interfaces/tokenscli/run.go interfacebloat - 1
+d146 allow hack/ruleowner.allow caller-reapplies resource.ServiceRef.Validate owner=internal/domain/telemetry/resource - 1

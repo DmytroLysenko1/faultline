@@ -280,6 +280,54 @@ func TestNonScalarRelevantAttributeIsIgnoredWithoutAllocation(t *testing.T) {
 	assertWalkAllocations(t, nonScalar)
 }
 
+func TestEveryNumericFormOfAGRPCCodeIsMappedToItsDigits(t *testing.T) {
+	const notFound = 5
+	tests := []struct {
+		name string
+		args func(attributes pcommon.Map)
+		want response.Attributes
+	}{
+		{
+			name: "integer",
+			args: func(attributes pcommon.Map) {
+				attributes.PutInt("rpc.response.status_code", notFound)
+			},
+			want: response.Attributes{
+				RPCResponseStatusCode: "5",
+			},
+		},
+		{
+			name: "double",
+			args: func(attributes pcommon.Map) {
+				attributes.PutDouble("rpc.response.status_code", notFound)
+			},
+			want: response.Attributes{
+				RPCResponseStatusCode: "5",
+			},
+		},
+		{
+			name: "digits in a string",
+			args: func(attributes pcommon.Map) {
+				attributes.PutStr("rpc.response.status_code", "5")
+			},
+			want: response.Attributes{
+				RPCResponseStatusCode: "5",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			traces := spansShaped(1, func(observed ptrace.Span) {
+				tt.args(observed.Attributes())
+			})
+			got := otlptest.RecordsOf(spanmap.AcceptCommand(traces))[0].Record.Fields.Attributes
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("attributes (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 func TestSourceReadsOperationFactsInBothSemanticConventionForms(t *testing.T) {
 	traces := ptrace.NewTraces()
 	scope := newResource(traces, "cart")

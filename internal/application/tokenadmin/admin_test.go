@@ -23,11 +23,8 @@ import (
 
 const (
 	otherTenant    = "bank"
-	settle         = 7 * time.Second
-	compensation   = 6 * time.Second
-	writeAttempt   = 2 * time.Second
-	settleRead     = time.Second
-	deliveryPause  = time.Second
+	settle         = 9 * time.Second
+	compensation   = 4 * time.Second
 	callerBudget   = 3 * time.Second
 	tokenBytes     = credential.IDLength + credential.SecretBytes
 	firstIssuedID  = credential.ID("abcdefghijkl")
@@ -54,16 +51,14 @@ type registerFault struct {
 }
 
 type revokeFault struct {
-	err             error
-	answer          tokenadmin.Revocation
-	losesFirstReply bool
+	err    error
+	answer tokenadmin.Revocation
 }
 
 type fakeStore struct {
 	grants           map[credential.ID]credential.Grant
 	register         registerFault
 	revoke           revokeFault
-	registerEndedAt  time.Time
 	registerDeadline time.Time
 	revokeDeadline   time.Time
 	revokeCanceled   bool
@@ -73,8 +68,7 @@ type fakeStore struct {
 
 func newFakeStore(seeded ...credential.Grant) *fakeStore {
 	store := &fakeStore{
-		grants:          map[credential.ID]credential.Grant{},
-		registerEndedAt: bubbleStart,
+		grants: map[credential.ID]credential.Grant{},
 	}
 	for _, grant := range seeded {
 		store.grants[grant.ID] = grant
@@ -86,7 +80,6 @@ func (s *fakeStore) Register(ctx context.Context, grant *credential.Grant) error
 	s.registerDeadline, _ = ctx.Deadline()
 	if s.register.waitsForEnd {
 		<-ctx.Done()
-		s.registerEndedAt = s.registerDeadline
 	}
 	if stored, taken := s.grants[grant.ID]; taken {
 		if stored.Digest.Equal(grant.Digest) && stored.Tenant == grant.Tenant {
@@ -106,17 +99,9 @@ func (s *fakeStore) Revoke(ctx context.Context, id credential.ID) (tokenadmin.Re
 	if s.revoke.err != nil {
 		return 0, s.revoke.err
 	}
-	if s.revoke.losesFirstReply && !s.retryFits() {
-		return 0, tokenadmin.ErrOutcomeUnknown
-	}
 	_, present := s.grants[id]
 	delete(s.grants, id)
 	return s.revocation(present), nil
-}
-
-func (s *fakeStore) retryFits() bool {
-	retryStarts := s.registerEndedAt.Add(writeAttempt + settleRead + deliveryPause)
-	return s.revokeDeadline.Sub(retryStarts) >= writeAttempt
 }
 
 func (s *fakeStore) revocation(present bool) tokenadmin.Revocation {
@@ -217,7 +202,7 @@ func newFixture(t *testing.T, store *fakeStore, budget tokenadmin.Budget) fixtur
 	}
 }
 
-func defaultBudget() tokenadmin.Budget {
+func testBudget() tokenadmin.Budget {
 	return tokenadmin.Budget{
 		Settle:       settle,
 		Compensation: compensation,
@@ -258,7 +243,7 @@ func expectOnlyTheLiveTokenMeaning(t *testing.T, err error) {
 }
 
 func TestIssueShowsTheTokenOnceAfterItIsStored(t *testing.T) {
-	f := newFixture(t, newFakeStore(), defaultBudget())
+	f := newFixture(t, newFakeStore(), testBudget())
 
 	id, err := f.admin.Issue(t.Context(), tenanttest.Tenant)
 	if err != nil {
@@ -293,7 +278,7 @@ func TestIssueShowsTheTokenOnceAfterItIsStored(t *testing.T) {
 }
 
 func TestIssueStoresNothingWhenTheIDCannotBeAnnounced(t *testing.T) {
-	f := newFixture(t, newFakeStore(), defaultBudget())
+	f := newFixture(t, newFakeStore(), testBudget())
 	f.output.announceErr = errAnnounce
 
 	id, err := f.admin.Issue(t.Context(), tenanttest.Tenant)
@@ -305,7 +290,7 @@ func TestIssueStoresNothingWhenTheIDCannotBeAnnounced(t *testing.T) {
 }
 
 func TestIssueRevokesATokenItCouldNotShow(t *testing.T) {
-	f := newFixture(t, newFakeStore(), defaultBudget())
+	f := newFixture(t, newFakeStore(), testBudget())
 	f.output.showErr = errShow
 
 	id, err := f.admin.Issue(t.Context(), tenanttest.Tenant)
@@ -325,7 +310,7 @@ func TestShowGetsTheCallersContextAfterASlowRegister(t *testing.T) {
 		store.register = registerFault{
 			waitsForEnd: true,
 		}
-		f := newFixture(t, store, defaultBudget())
+		f := newFixture(t, store, testBudget())
 
 		id, err := f.admin.Issue(t.Context(), tenanttest.Tenant)
 		if err != nil {
@@ -381,7 +366,18 @@ func TestAnUnknownOutcomeIsReportedAsPossiblyLive(t *testing.T) {
 			name: "unknown outcome next to a store failure",
 			args: args{
 				fault: registerFault{
-					err: errors.Join(tokenadmin.ErrOutcomeUnknown, tokenadmin.ErrStoreUnavailable),
+					err:    errors.Join(tokenadmin.ErrOutcomeUnknown, tokenadmin.ErrStoreUnavailable),
+					stores: true,
+				}},
+			want:    nil,
+			wantErr: tokenadmin.ErrLiveTokenNotShown,
+		},
+		{
+			name: "unknown outcome next to a taken id",
+			args: args{
+				fault: registerFault{
+					err:    errors.Join(tokenadmin.ErrOutcomeUnknown, tokenadmin.ErrIDTaken),
+					stores: true,
 				}},
 			want:    nil,
 			wantErr: tokenadmin.ErrLiveTokenNotShown,
@@ -389,7 +385,7 @@ func TestAnUnknownOutcomeIsReportedAsPossiblyLive(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := newFixture(t, newFakeStore(), defaultBudget())
+			f := newFixture(t, newFakeStore(), testBudget())
 			f.store.register = tt.args.fault
 
 			id, err := f.admin.Issue(t.Context(), tenanttest.Tenant)
@@ -456,7 +452,7 @@ func TestAFailedCompensationIsReportedAsLive(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := newFixture(t, newFakeStore(), defaultBudget())
+			f := newFixture(t, newFakeStore(), testBudget())
 			f.output.showErr = errShow
 			f.store.revoke = tt.args.revoke
 
@@ -483,7 +479,7 @@ func expectCauseTexts(t *testing.T, err error, causes ...error) {
 
 func TestCompensationSurvivesACanceledCommand(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(t, newFakeStore(), defaultBudget())
+		f := newFixture(t, newFakeStore(), testBudget())
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		f.output.cancel = cancel
@@ -502,52 +498,81 @@ func TestCompensationSurvivesACanceledCommand(t *testing.T) {
 	})
 }
 
-func TestCompensationBudgetFitsOneRetry(t *testing.T) {
-	type args struct {
-		compensation time.Duration
-	}
+func TestCompensationGetsItsWholeBudgetAfterARegisterThatSpentTheCallersTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := newFakeStore()
+		store.register = registerFault{
+			err:         tokenadmin.ErrOutcomeUnknown,
+			stores:      true,
+			waitsForEnd: true,
+		}
+		f := newFixture(t, store, testBudget())
+		ctx, cancel := context.WithTimeout(t.Context(), callerBudget)
+		defer cancel()
+
+		_, err := f.admin.Issue(ctx, tenanttest.Tenant)
+
+		expectErrors(t, err, tokenadmin.ErrLiveTokenNotShown)
+		if diff := cmp.Diff(bubbleStart.Add(callerBudget+compensation), f.store.revokeDeadline); diff != "" {
+			t.Errorf("deadline of the compensation (-want +got):\n%s", diff)
+		}
+		if f.store.revokeCanceled || len(f.store.grants) != 0 {
+			t.Errorf("compensation canceled %v, grants left %v; want a live one that leaves none",
+				f.store.revokeCanceled, f.store.storedIDs())
+		}
+	})
+}
+
+func TestWriteRefusedNamesOnlyAWriteThatStoredNothing(t *testing.T) {
 	tests := []struct {
-		name    string
-		args    args
-		want    []credential.ID
-		wantErr error
+		name string
+		args error
+		want bool
 	}{
-		{name: "the default budget", args: args{
-			compensation: compensation,
-		}, want: nil},
-		{name: "a budget of five seconds", args: args{
-			compensation: 5 * time.Second,
-		}, want: []credential.ID{firstIssuedID}},
-		{name: "a budget of a single attempt", args: args{
-			compensation: writeAttempt,
-		}, want: []credential.ID{firstIssuedID}},
+		{
+			name: "the token limit",
+			args: tokenadmin.ErrTokenLimit,
+			want: true,
+		},
+		{
+			name: "the store unavailable",
+			args: tokenadmin.ErrStoreUnavailable,
+			want: true,
+		},
+		{
+			name: "a taken id",
+			args: tokenadmin.ErrIDTaken,
+		},
+		{
+			name: "an unknown outcome",
+			args: tokenadmin.ErrOutcomeUnknown,
+		},
+		{
+			name: "an unknown outcome joined with the store unavailable",
+			args: errors.Join(tokenadmin.ErrOutcomeUnknown, tokenadmin.ErrStoreUnavailable),
+		},
+		{
+			name: "the token limit joined with an unknown outcome",
+			args: errors.Join(tokenadmin.ErrTokenLimit, tokenadmin.ErrOutcomeUnknown),
+		},
+		{
+			name: "a blocked revocation",
+			args: tokenadmin.ErrRevokeBlocked,
+		},
+		{
+			name: "an error without a meaning",
+			args: errDisconnect,
+		},
+		{
+			name: "no error",
+			args: nil,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				store := newFakeStore()
-				store.register = registerFault{
-					err:         tokenadmin.ErrOutcomeUnknown,
-					stores:      true,
-					waitsForEnd: true,
-				}
-				store.revoke = revokeFault{
-					losesFirstReply: true,
-				}
-				f := newFixture(t, store, tokenadmin.Budget{
-					Settle:       settle,
-					Compensation: tt.args.compensation,
-				})
-				ctx, cancel := context.WithTimeout(t.Context(), callerBudget)
-				defer cancel()
-
-				_, err := f.admin.Issue(ctx, tenanttest.Tenant)
-
-				expectErrors(t, err, tokenadmin.ErrLiveTokenNotShown)
-				if diff := cmp.Diff(tt.want, f.store.storedIDs()); diff != "" {
-					t.Errorf("grants after compensation (-want +got):\n%s", diff)
-				}
-			})
+			if got := tokenadmin.WriteRefused(tt.args); got != tt.want {
+				t.Errorf("WriteRefused(%v) = %v, want %v", tt.args, got, tt.want)
+			}
 		})
 	}
 }
@@ -603,7 +628,7 @@ func TestIssueReportsATakenIDWithoutRetrying(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			store := newFakeStore(tt.args.seeded...)
 			store.register = tt.args.fault
-			f := newFixture(t, store, defaultBudget())
+			f := newFixture(t, store, testBudget())
 			f.random.Reset(append(entropyBytes(), entropyBytes()...))
 
 			_, err := f.admin.Issue(t.Context(), tenanttest.Tenant)
@@ -653,7 +678,7 @@ func TestRevokeReportsEachRevocation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			store := newFakeStore(tt.args.seeded...)
 			store.revoke = tt.args.fault
-			f := newFixture(t, store, defaultBudget())
+			f := newFixture(t, store, testBudget())
 
 			got, err := f.admin.Revoke(t.Context(), firstIssuedID)
 			if !errors.Is(err, tt.wantErr) {
@@ -694,7 +719,7 @@ func TestRevokeRefusesAMalformedIDBeforeTheStore(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := newFixture(t, newFakeStore(seededGrant(t)), defaultBudget())
+			f := newFixture(t, newFakeStore(seededGrant(t)), testBudget())
 
 			got, err := f.admin.Revoke(t.Context(), tt.args.id)
 			if !errors.Is(err, tt.wantErr) {
@@ -726,7 +751,7 @@ func TestRegisterRunsUnderTheSettleDeadline(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				f := newFixture(t, newFakeStore(), defaultBudget())
+				f := newFixture(t, newFakeStore(), testBudget())
 				ctx, cancel := withOptionalTimeout(t.Context(), tt.args.callerBudget)
 				defer cancel()
 
@@ -744,7 +769,7 @@ func TestRegisterRunsUnderTheSettleDeadline(t *testing.T) {
 
 func TestRevokeAndListRunUnderTheSettleDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(t, newFakeStore(seededGrant(t)), defaultBudget())
+		f := newFixture(t, newFakeStore(seededGrant(t)), testBudget())
 
 		if _, err := f.admin.List(t.Context()); err != nil {
 			t.Fatalf("List: %v", err)
@@ -769,7 +794,7 @@ func withOptionalTimeout(ctx context.Context, budget time.Duration) (context.Con
 
 func TestListShowsTheStoredGrants(t *testing.T) {
 	grant := seededGrant(t)
-	f := newFixture(t, newFakeStore(grant), defaultBudget())
+	f := newFixture(t, newFakeStore(grant), testBudget())
 
 	got, err := f.admin.List(t.Context())
 	if err != nil {
@@ -793,7 +818,7 @@ func TestNewAdminRefusesAZeroBudget(t *testing.T) {
 		wantErr error
 	}{
 		{name: "both set", args: args{
-			budget: defaultBudget(),
+			budget: testBudget(),
 		}, want: true},
 		{name: "zero budget", args: args{}, wantErr: invalid},
 		{name: "zero settle", args: args{
@@ -849,25 +874,25 @@ func TestNewAdminRefusesAMissingDependency(t *testing.T) {
 		{name: "everything", args: args{build: func() (*tokenadmin.Admin, error) {
 			return tokenadmin.NewAdmin(store, random, clocktest.Fixed{
 				At: issuedAt,
-			}, output, defaultBudget())
+			}, output, testBudget())
 		}}, want: ""},
 		{name: "no store", want: "grant store", args: args{build: func() (*tokenadmin.Admin, error) {
 			return tokenadmin.NewAdmin(nil, random, clocktest.Fixed{
 				At: issuedAt,
-			}, output, defaultBudget())
+			}, output, testBudget())
 		}}, wantErr: tokenadmin.ErrMissingDependency},
 		{name: "no randomness", want: "random reader", args: args{build: func() (*tokenadmin.Admin, error) {
 			return tokenadmin.NewAdmin(store, nil, clocktest.Fixed{
 				At: issuedAt,
-			}, output, defaultBudget())
+			}, output, testBudget())
 		}}, wantErr: tokenadmin.ErrMissingDependency},
 		{name: "no clock", want: "clock", args: args{build: func() (*tokenadmin.Admin, error) {
-			return tokenadmin.NewAdmin(store, random, nil, output, defaultBudget())
+			return tokenadmin.NewAdmin(store, random, nil, output, testBudget())
 		}}, wantErr: tokenadmin.ErrMissingDependency},
 		{name: "no output", want: "token output", args: args{build: func() (*tokenadmin.Admin, error) {
 			return tokenadmin.NewAdmin(store, random, clocktest.Fixed{
 				At: issuedAt,
-			}, nil, defaultBudget())
+			}, nil, testBudget())
 		}}, wantErr: tokenadmin.ErrMissingDependency},
 	}
 	for _, tt := range tests {
@@ -898,7 +923,7 @@ func TestIssueStopsWhenRandomnessFails(t *testing.T) {
 	}
 	admin, err := tokenadmin.NewAdmin(store, iotest.ErrReader(errEntropy), clocktest.Fixed{
 		At: issuedAt,
-	}, output, defaultBudget())
+	}, output, testBudget())
 	if err != nil {
 		t.Fatalf("NewAdmin: %v", err)
 	}
@@ -915,7 +940,7 @@ func TestIssueStopsWhenRandomnessFails(t *testing.T) {
 func TestListReportsAStoreFailure(t *testing.T) {
 	store := newFakeStore(seededGrant(t))
 	store.listErr = tokenadmin.ErrStoreUnavailable
-	f := newFixture(t, store, defaultBudget())
+	f := newFixture(t, store, testBudget())
 
 	got, err := f.admin.List(t.Context())
 

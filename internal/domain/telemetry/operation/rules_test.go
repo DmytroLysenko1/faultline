@@ -50,8 +50,6 @@ func TestNewRulesRejectsInvalidRules(t *testing.T) {
 		want *operation.RuleError
 	}{
 		{name: "valid rules with the root", args: single("/")},
-		{name: "missing service name", args: []operation.ServiceRoutes{{Routes: []string{"/a"}}},
-			want: &operation.RuleError{Service: 0, Route: -1, Reason: "service name is missing"}},
 		{name: "service listed twice", args: []operation.ServiceRoutes{{Service: cart}, {Service: cart}},
 			want: &operation.RuleError{Service: 1, Route: -1, Reason: "service is listed twice"}},
 		{name: "too many routes for a service",
@@ -93,6 +91,137 @@ func TestNewRulesRejectsInvalidRules(t *testing.T) {
 			}
 			if tt.want != nil && !errors.Is(err, operation.ErrInvalidRules) {
 				t.Fatalf("NewRules() = %v, want it to wrap ErrInvalidRules", err)
+			}
+		})
+	}
+}
+
+func TestNewRulesRejectsAServiceNoTraceCanHave(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    resource.ServiceRef
+		want    string
+		wantErr error
+	}{
+		{
+			name: "no name",
+			args: resource.ServiceRef{
+				Namespace: "shop",
+			},
+			want:    "invalid route rules: services[1]: invalid resource: name: missing",
+			wantErr: resource.ErrInvalid,
+		},
+		{
+			name: "a name one byte over the limit",
+			args: resource.ServiceRef{
+				Name: strings.Repeat("a", 256),
+			},
+			want:    "invalid route rules: services[1]: invalid resource: name: 256 bytes > 255",
+			wantErr: resource.ErrInvalid,
+		},
+		{
+			name: "the longest name and namespace",
+			args: resource.ServiceRef{
+				Namespace: strings.Repeat("n", 255),
+				Name:      strings.Repeat("a", 255),
+			},
+		},
+		{
+			name: "a control character in the name",
+			args: resource.ServiceRef{
+				Name: "cart\n",
+			},
+			want:    "invalid route rules: services[1]: invalid resource: name: control character",
+			wantErr: resource.ErrInvalid,
+		},
+		{
+			name: "a name that is not UTF-8",
+			args: resource.ServiceRef{
+				Name: "cart\xff",
+			},
+			want:    "invalid route rules: services[1]: invalid resource: name: invalid UTF-8",
+			wantErr: resource.ErrInvalid,
+		},
+		{
+			name: "a namespace one byte over the limit",
+			args: resource.ServiceRef{
+				Namespace: strings.Repeat("n", 256),
+				Name:      "cart",
+			},
+			want:    "invalid route rules: services[1]: invalid resource: namespace: 256 bytes > 255",
+			wantErr: resource.ErrInvalid,
+		},
+		{
+			name: "a control character in the namespace",
+			args: resource.ServiceRef{
+				Namespace: "shop\x7f",
+				Name:      "cart",
+			},
+			want:    "invalid route rules: services[1]: invalid resource: namespace: control character",
+			wantErr: resource.ErrInvalid,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := operation.NewRules([]operation.ServiceRoutes{
+				{
+					Service: catalog,
+				},
+				{
+					Service: tt.args,
+				},
+			})
+			if !errors.Is(err, tt.wantErr) || errors.Is(err, operation.ErrInvalidRules) != (tt.wantErr != nil) {
+				t.Fatalf("NewRules() = %v, want %v and ErrInvalidRules only for a refused rule", err, tt.wantErr)
+			}
+			got := ""
+			if err != nil {
+				got = err.Error()
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("message (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestARuleErrorNamesItsRuleAndItsReasonOnce(t *testing.T) {
+	tests := []struct {
+		name string
+		args operation.RuleError
+		want string
+	}{
+		{
+			name: "a reason of a service",
+			args: operation.RuleError{
+				Service: 2,
+				Route:   -1,
+				Reason:  "service is listed twice",
+			},
+			want: "invalid route rules: services[2]: service is listed twice",
+		},
+		{
+			name: "a reason of a route",
+			args: operation.RuleError{
+				Service: 2,
+				Route:   1,
+				Reason:  "has an empty segment",
+			},
+			want: "invalid route rules: services[2].routes[1]: has an empty segment",
+		},
+		{
+			name: "a cause without a reason",
+			args: operation.RuleError{
+				Route: -1,
+				Cause: resource.ErrInvalid,
+			},
+			want: "invalid route rules: services[0]: invalid resource",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if diff := cmp.Diff(tt.want, tt.args.Error()); diff != "" {
+				t.Errorf("message (-want +got):\n%s", diff)
 			}
 		})
 	}

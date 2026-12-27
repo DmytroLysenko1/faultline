@@ -10,7 +10,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/ids"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/kind"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 )
 
@@ -264,11 +263,7 @@ func checkSpan(observed *span.Span, flags spanFlag) error {
 	if observed.Kind.Normalized() != observed.Kind {
 		return errUnknownKind
 	}
-	source := resource.Resource{
-		ServiceName:      observed.Service.Name,
-		ServiceNamespace: observed.Service.Namespace,
-	}
-	if err := source.Validate(); err != nil {
+	if err := observed.Service.Validate(); err != nil {
 		return err
 	}
 	return observed.Operation.Validate()

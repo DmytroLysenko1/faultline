@@ -1,6 +1,7 @@
 package operation
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -24,17 +25,25 @@ type RuleError struct {
 	Service int
 	Route   int
 	Reason  string
+	Cause   error
 }
 
 func (e *RuleError) Error() string {
 	if e.Route == noRoute {
-		return fmt.Sprintf("%s: service %d: %s", ErrInvalidRules, e.Service, e.Reason)
+		return fmt.Sprintf("%s: services[%d]: %s", ErrInvalidRules, e.Service, e.reason())
 	}
-	return fmt.Sprintf("%s: service %d, route %d: %s", ErrInvalidRules, e.Service, e.Route, e.Reason)
+	return fmt.Sprintf("%s: services[%d].routes[%d]: %s", ErrInvalidRules, e.Service, e.Route, e.reason())
+}
+
+func (e *RuleError) reason() string {
+	if e.Cause != nil {
+		return e.Cause.Error()
+	}
+	return e.Reason
 }
 
 func (e *RuleError) Unwrap() error {
-	return ErrInvalidRules
+	return errors.Join(ErrInvalidRules, e.Cause)
 }
 
 type Rules struct {
@@ -94,13 +103,14 @@ func (r *Rules) addService(index int, service ServiceRoutes) error {
 }
 
 func (r *Rules) checkService(index int, service ServiceRoutes) error {
-	switch {
-	case service.Service.Name == "":
+	if err := service.Service.Validate(); err != nil {
 		return &RuleError{
 			Service: index,
 			Route:   noRoute,
-			Reason:  "service name is missing",
+			Cause:   err,
 		}
+	}
+	switch {
 	case r.services[service.Service] != nil:
 		return &RuleError{
 			Service: index,

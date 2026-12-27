@@ -181,7 +181,7 @@ func TestABrokenRouteRulesFileIsAConfigError(t *testing.T) {
 			name: "a rule that clashes with another names its line",
 			args: clashing,
 			want: string(routerules.FieldFile) + ": " + clashing + ": line 7: invalid route rules: " +
-				`service 0, route 1: duplicates "/products/{sku}/reviews"`,
+				`services[0].routes[1]: duplicates "/products/{sku}/reviews"`,
 			wantErr: operation.ErrInvalidRules,
 		},
 		{

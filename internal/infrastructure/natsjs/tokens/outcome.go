@@ -158,17 +158,13 @@ func registerSettled(state keyState, ifAbsent move) next {
 }
 
 func provenAfterSending(step next, sentBefore bool) next {
-	if step.move != moveFail || !sentBefore || !provesNoRecord(step.err) {
+	if !sentBefore || !tokenadmin.WriteRefused(step.err) {
 		return step
 	}
 	if errors.Is(step.err, ErrUnacceptedGrant) {
 		return fail(errors.Join(tokenadmin.ErrOutcomeUnknown, ErrUnacceptedGrant))
 	}
 	return fail(tokenadmin.ErrOutcomeUnknown)
-}
-
-func provesNoRecord(err error) bool {
-	return errors.Is(err, tokenadmin.ErrTokenLimit) || errors.Is(err, tokenadmin.ErrStoreUnavailable)
 }
 
 func revokeRules(purged uint64, sentBefore bool, err error) (tokenadmin.Revocation, next) {

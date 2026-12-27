@@ -55,7 +55,7 @@ func New(source resource.Resource, fields *Fields) (Span, error) {
 		Interval:            eventtime.FromUnixNanos(fields.Start, fields.End),
 		Operation:           fields.Operation,
 		Kind:                fields.Kind.Normalized(),
-		Failed:              fields.Attributes.Failed(fields.StatusError),
+		Failed:              fields.Attributes.Failed(fields.Operation.Protocol, fields.StatusError),
 		CallsExternalSystem: fields.Attributes.CallsExternalSystem(),
 	}, nil
 }

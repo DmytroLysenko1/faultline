@@ -55,6 +55,12 @@ func corruptions() []struct {
 		{name: "unknown protocol", mutate: func(r *rawRecord) { r.spans[0].protocol = 9 }},
 		{name: "unknown span kind", mutate: func(r *rawRecord) { r.spans[0].kind = 6 }},
 		{name: "empty service name", mutate: func(r *rawRecord) { r.strings[1] = "" }},
+		{
+			name: "a control character in the service namespace",
+			mutate: func(r *rawRecord) {
+				r.strings[0] = "sho\x01"
+			},
+		},
 		{name: "invalid UTF-8 operation name", mutate: func(r *rawRecord) { r.strings[2] = "\xff\xfe" }},
 		{name: "latency without an end", mutate: func(r *rawRecord) {
 			r.spans[0].flags = 4

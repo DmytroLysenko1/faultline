@@ -31,7 +31,7 @@ func TestAClientSwitchesOnlyAfterEveryIngesterSeesTheSettledToken(t *testing.T) 
 	got := timingsWant{
 		Margin:   clientSwitchAfter-visibleWithin()-settleTime >= time.Second,
 		Visible:  visibleWithin(),
-		Settle:   settleTime,
+		Settle:   adminBudget().Settle,
 		Revoked:  revokedWithin(),
 		Accepted: acceptedWithin(),
 	}

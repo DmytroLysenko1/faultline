@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
@@ -186,12 +187,20 @@ func (a *Admin) missingDependency() error {
 }
 
 func provesNoRecord(err error) bool {
+	return provenBy(err, ErrIDTaken) || WriteRefused(err)
+}
+
+func WriteRefused(err error) bool {
+	return provenBy(err, ErrTokenLimit, ErrStoreUnavailable)
+}
+
+func provenBy(err error, proofs ...error) bool {
 	if errors.Is(err, ErrOutcomeUnknown) {
 		return false
 	}
-	return errors.Is(err, ErrIDTaken) ||
-		errors.Is(err, ErrTokenLimit) ||
-		errors.Is(err, ErrStoreUnavailable)
+	return slices.ContainsFunc(proofs, func(proof error) bool {
+		return errors.Is(err, proof)
+	})
 }
 
 func liveNotShown(id credential.ID, cause, revokeErr error) error {

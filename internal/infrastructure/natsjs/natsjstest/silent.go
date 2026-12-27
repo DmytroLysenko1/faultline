@@ -23,7 +23,6 @@ const (
 	silentInfo = `INFO {"server_id":"silent","version":"2.12.0","proto":1,"headers":true,"max_payload":1048576}` + "\r\n"
 	silentPong = "PONG\r\n"
 	silentPing = "PING"
-	lineEnd    = '\n'
 )
 
 const (
@@ -43,6 +42,9 @@ type SilentServer struct {
 	conn   net.Conn
 	dialed atomic.Bool
 	served sync.WaitGroup
+
+	mu       sync.Mutex
+	subjects []string
 }
 
 func ConnectSilent(tb testing.TB, options ...nats.Option) *SilentServer {
@@ -97,6 +99,24 @@ func (s *SilentServer) Leave(tb testing.TB) {
 	s.served.Wait()
 }
 
+func (s *SilentServer) Requests(subjectPrefix string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	requests := 0
+	for _, subject := range s.subjects {
+		if strings.HasPrefix(subject, subjectPrefix) {
+			requests++
+		}
+	}
+	return requests
+}
+
+func (s *SilentServer) hear(subject string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.subjects = append(s.subjects, subject)
+}
+
 type silentDialer struct {
 	tb     testing.TB
 	silent *SilentServer
@@ -110,17 +130,30 @@ func (d silentDialer) Dial(string, string) (net.Conn, error) {
 	d.silent.conn = server
 	d.silent.served.Go(func() {
 		defer CloseQuietly(d.tb, server)
-		answerOnlyPings(server)
+		d.silent.answerOnlyPings(server)
 	})
 	return client, nil
 }
 
-func answerOnlyPings(conn net.Conn) {
-	lines := Greet(conn)
+func (s *SilentServer) answerOnlyPings(conn net.Conn) {
+	sent := Greet(conn)
 	var gone error
 	for gone == nil {
-		_, gone = answerNextLine(conn, lines)
+		gone = s.answerNext(conn, sent)
 	}
+}
+
+func (s *SilentServer) answerNext(conn net.Conn, sent *bufio.Reader) error {
+	line, _, frame, err := readFrame(sent)
+	if err != nil {
+		return err
+	}
+	if frame != nil {
+		s.hear(frame.Subject)
+		return nil
+	}
+	_, err = answerPing(conn, line)
+	return err
 }
 
 func Greet(server net.Conn) *bufio.Reader {
@@ -128,19 +161,19 @@ func Greet(server net.Conn) *bufio.Reader {
 	_, gone := io.WriteString(server, silentInfo)
 	greeted := false
 	for gone == nil && !greeted {
-		greeted, gone = answerNextLine(server, lines)
+		var line string
+		line, _, _, gone = readFrame(lines)
+		if gone == nil {
+			greeted, gone = answerPing(server, line)
+		}
 	}
 	return lines
 }
 
-func answerNextLine(conn net.Conn, lines *bufio.Reader) (bool, error) {
-	line, err := lines.ReadString(lineEnd)
-	if err != nil {
-		return false, err
-	}
+func answerPing(conn net.Conn, line string) (bool, error) {
 	if !strings.HasPrefix(line, silentPing) {
 		return false, nil
 	}
-	_, err = io.WriteString(conn, silentPong)
+	_, err := io.WriteString(conn, silentPong)
 	return true, err
 }
