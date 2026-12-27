@@ -1,20 +1,19 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"net"
-	"net/netip"
 	"os"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/hack/internal/runner"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
+	"github.com/DmytroLysenko1/faultline/test/demo/reference"
 )
 
 const (
@@ -24,7 +23,6 @@ const (
 	protocolGRPC    = "grpc"
 	protocolHTTP    = "http"
 	tokenEnv        = "INGEST_TOKEN"
-	defaultRecorded = "test/demo/otel-demo/traces.otlp.json.gz"
 	defaultWorkers  = 4
 	defaultDuration = 30 * time.Second
 )
@@ -81,7 +79,7 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 	parsed := options{
 		Token: os.Getenv(tokenEnv),
 	}
-	flags.StringVar(&parsed.Recorded, "recorded", defaultRecorded, "recorded OTLP JSON lines, gzip")
+	flags.StringVar(&parsed.Recorded, "recorded", reference.RecordingPath, "recorded OTLP JSON lines, gzip")
 	flags.StringVar(&parsed.Protocol, "protocol", protocolGRPC, "grpc or http")
 	flags.StringVar(&parsed.Address, "address", "127.0.0.1:4317", "loopback IP and port of the OTLP receiver")
 	flags.BoolVar(&parsed.Gzip, "gzip", true, "compress the requests")
@@ -106,23 +104,15 @@ func (o *options) validate() error {
 	if min(o.Graphs, o.Workers) < 1 || o.Rate < 0 {
 		return errCounts
 	}
-	return cmp.Or(o.validateAddress(), o.validateRun())
-}
-
-func (o *options) validateAddress() error {
-	host, _, err := net.SplitHostPort(o.Address)
-	if err != nil {
-		return errAddress
-	}
-	if ip, err := netip.ParseAddr(host); err != nil || !ip.IsLoopback() {
-		return errAddress
-	}
-	return nil
+	return o.validateRun()
 }
 
 func (o *options) validateRun() error {
 	if o.Warmup < 0 || o.Warmup >= o.Duration {
 		return errCounts
+	}
+	if !netaddr.LoopbackLiteral(o.Address) {
+		return errAddress
 	}
 	if o.Token == "" {
 		return errNoToken

@@ -59,12 +59,11 @@ func (s *scripted) times() []time.Duration {
 	return at
 }
 
-func called(source, target string, calls, unknown int) expectedEdge {
+func called(source, target string, calls int) expectedEdge {
 	return expectedEdge{
-		Source:       source,
-		Target:       target,
-		Calls:        calls,
-		UnknownCalls: unknown,
+		Source: source,
+		Target: target,
+		Calls:  calls,
 	}
 }
 
@@ -76,8 +75,8 @@ func testTemplates(graphs int) []template {
 			Spans:    5,
 			Observed: 4,
 			Calls: map[edge]int{
-				called("b", targets[index], 0, 0).edge: 1,
-				called("a", targets[index], 0, 0).edge: 2,
+				called("b", targets[index], 0).edge: 1,
+				called("a", targets[index], 0).edge: 2,
 			},
 			spots: []spot{
 				{
@@ -136,8 +135,8 @@ func TestAPacedRunSendsOnTheScheduleWhateverTheAnswersTake(t *testing.T) {
 		if diff := cmp.Diff([]time.Duration{0, 100 * time.Millisecond, 200 * time.Millisecond}, quick.times()); diff != "" {
 			t.Errorf("sent at (-want +got):\n%s", diff)
 		}
-		if got.Unsent != 0 || got.P99Ms != 10 || got.MeasuredRequests != 3 {
-			t.Errorf("unsent %d, p99 %v ms, measured %d, want 0, 10, 3", got.Unsent, got.P99Ms, got.MeasuredRequests)
+		if got.Unsent != 0 || *got.P99Ms != 10 || got.MeasuredRequests != 3 {
+			t.Errorf("unsent %d, p99 %v ms, measured %d, want 0, 10, 3", got.Unsent, *got.P99Ms, got.MeasuredRequests)
 		}
 	})
 }
@@ -159,8 +158,8 @@ func TestARunBehindItsScheduleEndsInTimeAndShowsItsSlowestAnswers(t *testing.T) 
 		if got.Unsent != 1 || got.Requests != 4 || got.MeasuredRequests != 3 {
 			t.Errorf("unsent %d, requests %d, measured %d, want 1, 4, 3", got.Unsent, got.Requests, got.MeasuredRequests)
 		}
-		if got.P50Ms != 250 || got.P99Ms != 300 {
-			t.Errorf("p50 %v, p99 %v ms, want 250 and 300, the wait of the request answered after the end", got.P50Ms, got.P99Ms)
+		if *got.P50Ms != 250 || *got.P99Ms != 300 {
+			t.Errorf("p50 %v, p99 %v ms, want 250 and 300, the wait of the request answered after the end", *got.P50Ms, *got.P99Ms)
 		}
 	})
 }
@@ -183,10 +182,10 @@ func TestARunWithoutARateSendsTheNextRequestOnTheAnswer(t *testing.T) {
 			t.Errorf("requests %d, measured %d, unsent %d, want 10, 4, 0", got.Requests, got.MeasuredRequests, got.Unsent)
 		}
 		want := []expectedEdge{
-			called("a", "x", 10, 0),
-			called("a", "y", 10, 0),
-			called("b", "x", 5, 0),
-			called("b", "y", 5, 0),
+			called("a", "x", 10),
+			called("a", "y", 10),
+			called("b", "x", 5),
+			called("b", "y", 5),
 		}
 		if diff := cmp.Diff(want, got.Edges, cmp.AllowUnexported(expectedEdge{})); diff != "" {
 			t.Errorf("edges (-want +got):\n%s", diff)
@@ -268,16 +267,9 @@ func TestARequestNeverAnsweredIsUnknownAndNotLost(t *testing.T) {
 			Rate:     1,
 			Duration: time.Second,
 		}, silent)
-		want := []expectedEdge{
-			called("a", "x", 0, 2),
-			called("b", "x", 0, 1),
-		}
-		if diff := cmp.Diff(want, got.Edges, cmp.AllowUnexported(expectedEdge{})); diff != "" {
-			t.Errorf("edges (-want +got):\n%s", diff)
-		}
-		if got.Unknown != 1 || got.UnknownObserved != 4 || got.Requests != 0 || got.Refused != 0 || got.MeasuredRequests != 0 {
-			t.Errorf("unknown %d, unknown observed %d, requests %d, refused %d, measured %d",
-				got.Unknown, got.UnknownObserved, got.Requests, got.Refused, got.MeasuredRequests)
+		if got.Unknown != 1 || len(got.Edges) != 0 || got.Observed != 0 || got.P99Ms != nil || got.Requests != 0 || got.Refused != 0 || got.MeasuredRequests != 0 {
+			t.Errorf("unknown %d, edges %v, observed %d, p99 %v, requests %d, refused %d, measured %d",
+				got.Unknown, got.Edges, got.Observed, got.P99Ms, got.Requests, got.Refused, got.MeasuredRequests)
 		}
 		times := silent.times()
 		if times[1] != 5500*time.Millisecond {
@@ -330,9 +322,84 @@ func TestWhatWasNotSentIsWhatTheScheduleHasLeft(t *testing.T) {
 		Duration: 9500 * time.Millisecond,
 	}, []*scripted{{}})
 	total := newTally(1)
-	total.accepted[0], total.unknown[0], total.refused = 2, 1, 2
+	total.accepted[0], total.unknown, total.refused = 2, 1, 2
 	if got := current.result(total); got.Unsent != 2 {
 		t.Errorf("unsent %d, want 2: seven requests are due before the end, five were sent", got.Unsent)
+	}
+}
+
+type unavailable struct {
+	began time.Time
+	from  time.Duration
+	until time.Duration
+}
+
+func (u *unavailable) send(ctx context.Context, _ []byte) outcome {
+	if retry.Sleep(ctx, 9*time.Millisecond) != nil {
+		return unanswered("no answer", 0)
+	}
+	if at := time.Since(u.began); at >= u.from && at < u.until {
+		return unanswered("Unavailable", 0)
+	}
+	return accepted(0)
+}
+
+func (u *unavailable) close() error {
+	return nil
+}
+
+func TestTheScheduleIsCaughtUpOnlyWhenTheServerComesBackInTime(t *testing.T) {
+	const workers = 4
+	tests := []struct {
+		name        string
+		until       time.Duration
+		wantUnknown int
+		wantBehind  bool
+	}{
+		{
+			name:  "back after ten seconds",
+			until: 70 * time.Second,
+		},
+		{
+			name:       "back when the run is almost over",
+			until:      98 * time.Second,
+			wantBehind: true,
+		},
+		{
+			name:        "never back",
+			until:       time.Hour,
+			wantUnknown: workers,
+			wantBehind:  true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				current, _ := prepared(&options{
+					Graphs:   1,
+					Rate:     45,
+					Duration: 100 * time.Second,
+				}, nil)
+				current.options.Workers = workers
+				senders := make([]sender, workers)
+				for index := range senders {
+					senders[index] = &unavailable{
+						began: current.began,
+						from:  time.Minute,
+						until: tt.until,
+					}
+				}
+				total, err := current.drive(t.Context(), senders)
+				if err != nil {
+					t.Fatalf("drive: %v", err)
+				}
+				got := current.result(total)
+				if behind := got.Unsent > workers; got.Unknown != tt.wantUnknown || behind != tt.wantBehind {
+					t.Errorf("unknown %d, unsent %d, want unknown %d, more than %d unsent: %v",
+						got.Unknown, got.Unsent, tt.wantUnknown, workers, tt.wantBehind)
+				}
+			})
+		})
 	}
 }
 
@@ -348,9 +415,9 @@ func TestAWarmupIsLeftOutOfTheWaits(t *testing.T) {
 			Warmup:   500 * time.Millisecond,
 			Duration: 3 * time.Second,
 		}, slowAtFirst)
-		if got.P50Ms != 100 || got.P99Ms != 100 || got.MeasuredRequests != 3 {
+		if *got.P50Ms != 100 || *got.P99Ms != 100 || got.MeasuredRequests != 3 {
 			t.Errorf("p50 %v, p99 %v ms, measured %d, want 100, 100, 3: the retried request was due in the warmup",
-				got.P50Ms, got.P99Ms, got.MeasuredRequests)
+				*got.P50Ms, *got.P99Ms, got.MeasuredRequests)
 		}
 	})
 }
@@ -448,24 +515,23 @@ func TestPercentilesAreReadFromTheSortedWaits(t *testing.T) {
 		second.latencies = append(second.latencies, time.Duration(100+wait)*time.Millisecond)
 	}
 	sorted := merged([]*tally{second, first}).latencies
-	got := []float64{percentile(sorted, p50), percentile(sorted, p99), percentile(sorted, 1)}
+	got := []float64{*percentile(sorted, p50), *percentile(sorted, p99), *percentile(sorted, 1)}
 	if diff := cmp.Diff([]float64{101, 199, 200}, got); diff != "" {
 		t.Errorf("percentiles in ms (-want +got):\n%s", diff)
 	}
-	if none := percentile(nil, p99); none != 0 {
-		t.Errorf("the percentile of nothing = %v, want 0", none)
+	if none := percentile(nil, p99); none != nil {
+		t.Errorf("the percentile of nothing = %v ms, want none", *none)
 	}
 }
 
-func TestAnEdgeKeepsWhatIsConfirmedAndWhatIsUnknownApart(t *testing.T) {
+func TestAnEdgeOfAGraphThatWasNotSentIsLeftOut(t *testing.T) {
 	current, _ := prepared(&options{
 		Graphs: 2,
 	}, nil)
 	edges, matched := current.edges(&tally{
 		accepted: []int{1, 0},
-		unknown:  []int{1, 0},
 	})
-	want := []expectedEdge{called("a", "x", 2, 2), called("b", "x", 1, 1)}
+	want := []expectedEdge{called("a", "x", 2), called("b", "x", 1)}
 	if diff := cmp.Diff(want, edges, cmp.AllowUnexported(expectedEdge{})); diff != "" || matched != 3 {
 		t.Errorf("matched = %d, want 3; edges (-want +got):\n%s", matched, diff)
 	}

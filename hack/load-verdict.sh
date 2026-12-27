@@ -62,9 +62,9 @@ jq -n \
 	  | from_entries) as $shown
 	| ([$load.edges[]? | {key: "\(.source) -> \(.target)", value: .}] | from_entries) as $sent
 	| ([$sent | to_entries[] | .key as $edge | .value | ($shown[$edge] // 0) as $calls
-		| select($calls < .calls or $calls > .calls + .unknown_calls)
-		| {edge: $edge, shown: $calls, least: .calls, most: (.calls + .unknown_calls)}]
-	  + [$shown | to_entries[] | select($sent[.key] == null) | {edge: .key, shown: .value, least: 0, most: 0}]) as $outside
+		| select($calls != .calls)
+		| {edge: $edge, shown: $calls, sent: .calls}]
+	  + [$shown | to_entries[] | select($sent[.key] == null) | {edge: .key, shown: .value, sent: 0}]) as $outside
 	| ([($processes[] | select(.cpus == null) | "\(.name) not measured"),
 		(if ([$units[]?.io_wait // empty] | length) == 0 then "disk wait not measured" else empty end),
 		(if $lag_growth == null then "queue not measured" else empty end)
@@ -79,18 +79,19 @@ jq -n \
 	| ({
 		sent: checked([$load.requests, $load.measured_requests]; $load.requests > 0 and $load.measured_requests > 0),
 		accepted_whole: checked([$load.rejected_spans, $load.refused]; $load.rejected_spans == 0 and $load.refused == 0),
-		unknown: checked([$load.unknown, $run.outages]; $load.unknown <= $run.outages * $run.workers),
-		edges: checked([$graph, (if ($load.edges | length) > 0 then true else null end), ($load.edges[]?.unknown_calls)];
+		unknown: checked([$load.unknown]; $load.unknown == 0),
+		edges: checked([$graph, (if ($load.edges | length) > 0 then true else null end), ($load.edges[]?.calls)];
 			$outside == []),
-		observed: checked([$observed, $load.observed, $load.unknown_observed];
-			$observed >= $load.observed and $observed <= $load.observed + $load.unknown_observed),
+		observed: checked([$observed, $load.observed]; $observed == $load.observed),
 		final_stats: checked([$stats.final, $front.final]; $stats.final and $front.final),
 		nothing_after_export: checked([$stats.graph.calls_total, $graph]; $stats.graph.calls_total == ([$shown[]] | add // 0)),
 		queue_empty: checked([$left[1]]; $left[1] == 0),
 		dead_letters: checked([$left[2]]; $left[2] == 0),
 		stayed_up: checked([$run.stopped]; $run.stopped == ""),
 		faults: checked([$run.planned, $run.injected]; $run.planned == $run.injected)
-	  } + (if $run.expect == "" then {} else {
+	  } + (if $run.planned == "" then {} else {
+		caught_up: checked([$load.unsent, (if $run.rate > 0 then true else null end)]; $load.unsent <= $run.workers)
+	  } end) + (if $run.expect == "" then {} else {
 		provoked: ({
 			retries: ($load.retries > 0),
 			refusals: (([$load.answers | .ResourceExhausted, .["429"]] | add // 0) > 0),

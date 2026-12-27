@@ -110,8 +110,8 @@ func TestOnlyCallsWithBothHalvesAreExpected(t *testing.T) {
 		t.Fatalf("loadTemplates: %v", err)
 	}
 	wantCalls := map[edge]int{
-		called("svc:load-001/web", "svc:load-001/cart", 0, 0).edge: 1,
-		called("svc:load-001/web", "svc:load-001/db", 0, 0).edge:   1,
+		called("svc:load-001/web", "svc:load-001/cart", 0).edge: 1,
+		called("svc:load-001/web", "svc:load-001/db", 0).edge:   1,
 	}
 	if diff := cmp.Diff(wantCalls, templates[1].Calls); diff != "" {
 		t.Errorf("calls (-want +got):\n%s", diff)
@@ -168,7 +168,10 @@ func TestTheExpectedGraphOfTheRecordingIsTheOneTheServiceShows(t *testing.T) {
 		t.Fatalf("read the graph the service gave for the recording: %v", err)
 	}
 	var shown struct {
-		Edges []expectedEdge `json:"edges"`
+		Edges   []expectedEdge `json:"edges"`
+		Pairing struct {
+			Observed int
+		} `json:"pairing"`
 	}
 	if err := json.Unmarshal(golden, &shown); err != nil {
 		t.Fatalf("decode the graph: %v", err)
@@ -177,7 +180,15 @@ func TestTheExpectedGraphOfTheRecordingIsTheOneTheServiceShows(t *testing.T) {
 	for _, drawn := range shown.Edges {
 		want[drawn.edge] = drawn.Calls
 	}
-	got := callsOf(joined(otlptest.DemoLines(t)), "otel-demo")
+	recorded := joined(otlptest.DemoLines(t))
+	observed := 0
+	eachSpan(recorded, func(_ string, span ptrace.Span) {
+		observed += counted(span.Kind())
+	})
+	if observed != shown.Pairing.Observed {
+		t.Errorf("%d spans take part in the pairing, the service counted %d", observed, shown.Pairing.Observed)
+	}
+	got := callsOf(recorded, "otel-demo")
 	if diff := cmp.Diff(want, got); diff != "" || len(got) != 20 {
 		t.Errorf("%d edges, want 20 (-the service +the generator):\n%s", len(got), diff)
 	}

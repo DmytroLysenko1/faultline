@@ -9,6 +9,7 @@ install_tools() {
 	cat >"$1/tool" <<'TOOL'
 #!/usr/bin/env bash
 set -euo pipefail
+echo "${0##*/} $* | INSTANCE=${INSTANCE-}" >>"$box/calls"
 case "${0##*/} ${1:-} ${2:-}" in
 "natsaccounts -out "*) printf "# %s\nNATS_CREDS_FILE='$2/creds'\n" all ingester processor provisioner tokens ;;
 "faultline provision "*) [[ "$INSTANCE" == load-provisioner && -d "$CHECKPOINT_DIR" ]] ;;
@@ -23,7 +24,7 @@ case "${0##*/} ${1:-} ${2:-}" in
 	echo poll >>"$box/exports"
 	polls="$(wc -l <"$box/exports")"
 	((polls > 1)) || exit 1
-	jq --argjson missing "$((polls <= shown_late ? 3 : 0))" '.edges[1].calls = "\(12 - $missing)"' "$fixture/graph.json"
+	jq --argjson missing "$((polls <= shown_late ? 3 : 0))" '.edges[1].calls = "\(10 - $missing)"' "$fixture/graph.json"
 	;;
 esac
 TOOL
@@ -36,7 +37,7 @@ TOOL
 # shellcheck disable=SC2032,SC2317,SC2329
 stand_in_for_the_machine() {
 	uname() { echo "$machine"; }
-	lscpu() { printf '0,0\n1,1\n2,0\n3,1\n' | head -n "$cpus"; }
+	lscpu() { printf '%b' "$four_cpus" | head -n "$cpus"; }
 	port_free() { [[ "$1" != "$taken_port" ]]; }
 	sudo() { "$@"; }
 	rm() { [[ -z "$rm_fails" ]] && command rm "$@"; }
@@ -46,6 +47,7 @@ stand_in_for_the_machine() {
 	}
 	curl() {
 		local url="${*: -1}" pending dead=0
+		echo "$url" >>"$box/urls"
 		[[ "$url" != *":$silent_port/"* ]] || return 7
 		[[ "$url" == */jsz* ]] || return 0
 		[[ -z "$silent_queue" ]] || return 7
@@ -58,6 +60,7 @@ stand_in_for_the_machine() {
 	}
 	systemd-run() {
 		local unit property=""
+		echo "$*" >>"$box/given"
 		while [[ "$1" != -- ]]; do
 			[[ "$1" != --unit=* ]] || unit="${1#--unit=}"
 			[[ "$1" != AllowedCPUs=* && "$1" != MemoryMax=* && "$1" != TimeoutStopSec=* ]] || property+=" ${1#*=}"
@@ -67,6 +70,7 @@ stand_in_for_the_machine() {
 		[[ ! -e "$box/units/$unit" ]] || return 1
 		echo active >"$box/units/$unit"
 		echo "$unit$property" >>"$box/launched"
+		[[ "$unit" != load-generator.service ]] || cp "$work"/*.env "$work"/nats-*.conf "$box"
 		[[ "$unit" != load-generator.service ]] || { echo "$SECONDS" >"$box/born" && "$@"; } || echo failed >"$box/units/$unit"
 	}
 	state_now() {
@@ -130,6 +134,27 @@ chain() {
 	[[ -z "$(ls "$box/units")" ]] || got+=", left: $(cd "$box/units" && echo *)"
 }
 
+unit() {
+	local name="$1" cpus="$2" memory="$3" env_file="$4"
+	shift 4
+	echo "--quiet --expand-environment=no --unit=load-$name.service --uid=ME --gid=MINE" \
+		"-p AllowedCPUs=$cpus -p MemoryMax=$memory -p MemorySwapMax=0" \
+		"-p CPUAccounting=yes -p MemoryAccounting=yes -p IOAccounting=yes" \
+		"-p TimeoutStopSec=30 -p LimitNOFILE=65536 -p WorkingDirectory=REPO" \
+		"-p StandardOutput=append:./the output/$name.log -p StandardError=append:./the output/$name.log" \
+		"-- bash -c set -a; source \"\$1\"; set +a; shift; exec \"\$@\" $name ./a bin/WORK/$env_file.env $*"
+}
+
+asked_units() {
+	local node
+	for node in 0 1 2; do
+		unit "nats-$node" 1 512M nats "./a bin/nats-server --config ./a bin/WORK/nats-$node.conf"
+	done
+	unit ingester 0 2G ingester "./a bin/faultline ingester"
+	unit processor 2 2G processor "./a bin/faultline processor"
+	unit generator 3 4G generator "bash -c exec \"\$@\" >\"\$LOAD_RESULT\" generator ./a bin/$asked_load"
+}
+
 run() {
 	local name="$1" wanted="$2"
 	chosen "$name" || return 0
@@ -147,13 +172,65 @@ if chosen; then
 	said "the limits each process gets" "all 0,2 2G 30 (2 times), generator 3 4G 30 (1 times), nats-0 1 512M 30 (1 times)" \
 		"$(sed 's/^load-//; s/\.service//' "$box/launched" | sort | uniq -c | awk '{ print $2, $3, $4, $5, "(" $1 " times)" }' | paste -sd ',' - | sed 's/,\([a-z]\)/, \1/g')"
 	said "a sample of a process" "all 5000000 111 222 333 444 555" "$(cut -f 2- "$box/the output/samples.tsv" | sort -u | tr '\t' ' ')"
-	said "each fault and its outage" "kill-all kill-all 1 number" "$(jq -r '"\(.planned) \(.injected) \(.outages) \(.drain_seconds | type)"' "$box/the output/run.json")"
+	said "the planned fault and the one that was made" "kill-all kill-all number" "$(jq -r '"\(.planned) \(.injected) \(.drain_seconds | type)"' "$box/the output/run.json")"
+fi
+three_nodes="nats://127.0.0.1:4222,nats://127.0.0.1:4223,nats://127.0.0.1:4224"
+both_roles="CHECKPOINT_DIR='./a bin/WORK/spool'
+NATS_CREDS_FILE='./a bin/WORK/accounts/creds'
+STREAM_REPLICAS=3
+GOMEMLIMIT=1632MiB"
+asked_load="loadgen -protocol http -gzip=false -address 127.0.0.1:4318 -workers 7 -rate 9 -warmup 6s -duration 26s -graphs 36"
+run "every setting reaches its process" "true " LOAD_ROLES=apart LOAD_NATS_NODES=3 LOAD_PROTOCOL=http LOAD_GZIP=false LOAD_WORKERS=7 \
+	LOAD_RATE=9 LOAD_WARMUP=6 LOAD_DURATION=26 LOAD_GRAPHS=36 LOAD_FAULTS="" LOAD_EXPECT=""
+if chosen; then
+	said "the unit of each process" "$(asked_units)" "$(plain "$box/given")"
+	said "the env file of the generator" "INGEST_TOKEN=a\\ token
+LOAD_RESULT=./the\\ output/load.json" "$(plain "$box/generator.env")"
+	said "the env file of the ingester" "NATS_URL=$three_nodes
+INSTANCE=load-ingester
+$both_roles
+API_ADDR=127.0.0.1:8081" "$(plain "$box/ingester.env")"
+	said "the env file of the processor" "NATS_URL=$three_nodes
+INSTANCE=load-processor
+$both_roles" "$(plain "$box/processor.env")"
+	said "the env file of NATS" "GOMEMLIMIT=400MiB" "$(plain "$box/nats.env")"
+	said "the config of the second NATS node" "listen: 127.0.0.1:4223
+max_payload: 8MB
+jetstream {
+  store_dir: \"./a bin/WORK/store-1\"
+  max_memory_store: 64MB
+  max_file_store: 6GB
+}
+
+include accounts/nats-accounts.conf
+server_name: nats-1
+http: 127.0.0.1:8223
+cluster {
+  name: load
+  listen: 127.0.0.1:6223
+  routes: [nats://127.0.0.1:6222,nats://127.0.0.1:6223,nats://127.0.0.1:6224]
+}" "$(plain "$box/nats-1.conf")"
+	said "the calls of the tools" "faultctl graph export -o json --timeout 1m --server http://127.0.0.1:8080 | INSTANCE=
+faultline provision | INSTANCE=load-provisioner
+faultline tokens init | INSTANCE=load-tokens
+faultline tokens issue --tenant default --stdout | INSTANCE=load-tokens
+$asked_load | INSTANCE=
+natsaccounts -out ./a bin/WORK/accounts | INSTANCE=" "$(plain "$box/calls" | sort -u)"
+	said "the addresses that are asked" "http://127.0.0.1:8080/readyz
+http://127.0.0.1:8081/readyz
+http://127.0.0.1:8222/healthz?js-enabled-only=true
+http://127.0.0.1:8222/jsz?accounts=true&streams=true&consumers=true
+http://127.0.0.1:8223/healthz?js-enabled-only=true
+http://127.0.0.1:8223/jsz?accounts=true&streams=true&consumers=true
+http://127.0.0.1:8224/healthz?js-enabled-only=true
+http://127.0.0.1:8224/jsz?accounts=true&streams=true&consumers=true" "$(sort -u "$box/urls")"
+	said "the settings in the description of the run" '{"roles":"apart","program_units":["ingester","processor"],"nodes":3,"protocol":"http","gzip":false,"rate":9,"workers":7,"planned":"","injected":"","stopped":"","expect":"","bound_to":{"all":"0,2","ingester":"0","processor":"2","nats":"1","generator":"3","shared":"ingester and processor share core 0; NATS and generator share core 1"}}' "$(jq -c 'del(.drain_seconds)' "$box/the output/run.json")"
 fi
 run "the only NATS node is stopped and comes back" "true " LOAD_FAULTS="20:stop-nats 40:start-nats"
 run "a processor and the leading NATS node are killed" "true " LOAD_ROLES=apart LOAD_NATS_NODES=3 LOAD_FAULTS="20:kill-processor 30:stop-nats 50:start-nats"
 if chosen; then
 	said "what was started again" "nats-1 processor" "$(sed 's/^load-//; s/\.service.*//' "$box/launched" | sort | uniq -d | paste -sd ' ' -)"
-	said "the outages of two faults" "kill-processor stop-nats start-nats 2" "$(jq -r '"\(.injected) \(.outages)"' "$box/the output/run.json")"
+	said "every fault is written" "kill-processor stop-nats start-nats" "$(jq -r .injected "$box/the output/run.json")"
 fi
 run "NATS died before its planned stop" "false stayed_up=wrong, exit 1" LOAD_FAULTS="20:stop-nats 40:start-nats" dies=nats-0 dies_at=10
 if chosen; then
@@ -171,6 +248,8 @@ run "systemd does not answer" "systemd does not tell the state of generator, exi
 run "a process outlives KILL" "all still runs after KILL, exit 1, left: load-all.service load-generator.service load-nats-0.service" survives=yes
 run "the load ended before the last fault" "false faults=wrong, exit 1" LOAD_FAULTS="20:kill-all 500:stop-nats"
 run "an unknown fault" "unknown fault kill-everything, exit 1" LOAD_FAULTS="20:kill-everything"
+run "nothing to start again" "no NATS node is stopped, nothing to start, exit 1" LOAD_FAULTS="20:start-nats"
+run "a node is started again twice" "no NATS node is stopped, nothing to start, exit 1" LOAD_FAULTS="20:stop-nats 30:start-nats 40:start-nats"
 run "nobody leads the stream" "the leading NATS node is unknown, nothing is stopped, exit 1" LOAD_NATS_NODES=3 LOAD_FAULTS="20:stop-nats" leader=
 run "the generator gave no result" "the generator failed or gave no result, see ./the output/generator.log, exit 1" no_result=yes
 run "the generator failed after its result" "the generator failed or gave no result, see ./the output/generator.log, exit 1" loadgen_code=1

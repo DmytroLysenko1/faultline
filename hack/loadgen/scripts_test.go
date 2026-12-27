@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -23,9 +24,9 @@ func TestTheScriptsOfTheLoadRun(t *testing.T) {
 		name  string
 		cases int
 	}{
-		{"verdict", 71},
-		{"run", 46},
-		{"scenario", 34},
+		{"verdict", 70},
+		{"run", 58},
+		{"scenario", 48},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -41,6 +42,47 @@ func TestAProbeOfAnUnknownCaseFails(t *testing.T) {
 			t.Errorf("%s: err = %v, output %q, want a failure that names the case", script, err, output)
 		}
 	}
+}
+
+func TestEveryPartOfTheComparisonNamesABenchmarkOfTheTree(t *testing.T) {
+	listed, err := exec.CommandContext(t.Context(), "bash", "-c", "source ../load-scenario.sh && parts").CombinedOutput()
+	if err != nil {
+		t.Fatalf("list the parts: %v\n%s", err, listed)
+	}
+	for part := range strings.Lines(string(listed)) {
+		folder, pattern, _ := strings.Cut(strings.TrimSpace(part), " ")
+		names := benchmarksIn(t, filepath.Join("..", "..", folder))
+		for wanted := range strings.SplitSeq(pattern, "|") {
+			wanted = strings.Trim(wanted, "^()$")
+			if !slices.ContainsFunc(names, func(name string) bool {
+				return strings.HasPrefix(name, wanted)
+			}) {
+				t.Errorf("%s has no benchmark %s, it has %v", folder, wanted, names)
+			}
+		}
+	}
+}
+
+func benchmarksIn(t *testing.T, folder string) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(folder, "*_test.go"))
+	if err != nil {
+		t.Fatalf("list the tests of %s: %v", folder, err)
+	}
+	var names []string
+	for _, file := range files {
+		content, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("read a test: %v", err)
+		}
+		for line := range strings.Lines(string(content)) {
+			if name, found := strings.CutPrefix(line, "func Benchmark"); found {
+				name, _, _ = strings.Cut(name, "(")
+				names = append(names, "Benchmark"+name)
+			}
+		}
+	}
+	return names
 }
 
 func probeEveryGroup(t *testing.T, script string, cases int) {

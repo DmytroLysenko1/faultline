@@ -2,6 +2,7 @@
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root" || exit
+unset GOMAXPROCS CGO_ENABLED INSTANCE "${!LOAD_@}"
 cases="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/load-probes.XXXXXX")" && pwd)"
 trap 'rm -rf "$cases"' EXIT
 broken=0
@@ -26,27 +27,35 @@ finish() {
 	exit "$broken"
 }
 
+# shellcheck disable=SC2034
+four_cpus='0,0\n1,1\n2,0\n3,1\n'
+plain() {
+	# shellcheck disable=SC2154
+	sed -E "s|[^ =]*/load-trees\.[^/ ]*|TREES|g; s|^in ${repo_root##*/}:|in REPO:|; s|$repo_root|REPO|g; s|$box|.|g
+		s|load\.[A-Za-z0-9]{6}|WORK|g; s|--uid=$(id -u) --gid=$(id -g)|--uid=ME --gid=MINE|" "$@"
+}
+
 fixture="$cases/right-run"
 report="$cases/report.json"
 cgroup="$cases/cgroup"
 mkdir -p "$fixture" "$cgroup/load-all.service"
 cat >"$fixture/load.json" <<'FILE'
 {"started_at_ms":900,"measured_from_ms":1000,"measured_to_ms":3000,"spans_per_request":10,"bytes_per_request":1000000,
-"requests":10,"unknown":2,"refused":0,"retries":3,"rejected_spans":0,"observed":80,"unknown_observed":16,"matched":30,
-"measured_requests":10,"unsent":7,"p50_ms":1.26,"p99_ms":2.34,"answers":{"Unavailable":3},
-"edges":[{"source":"a","target":"b","calls":20,"unknown_calls":0},{"source":"c","target":"d","calls":10,"unknown_calls":4}]}
+"requests":10,"unknown":0,"refused":0,"retries":3,"rejected_spans":0,"observed":80,"matched":30,
+"measured_requests":10,"unsent":3,"p50_ms":1.26,"p99_ms":2.34,"answers":{"Unavailable":3},
+"edges":[{"source":"a","target":"b","calls":20},{"source":"c","target":"d","calls":10}]}
 FILE
 cat >"$fixture/run.json" <<'FILE'
 {"roles":"all","program_units":["all"],"nodes":1,"protocol":"grpc","gzip":true,"rate":5,"workers":4,
-"planned":"kill-all","injected":"kill-all","outages":1,"drain_seconds":1,"stopped":"","expect":"retries",
+"planned":"kill-all","injected":"kill-all","drain_seconds":1,"stopped":"","expect":"retries",
 "bound_to":{"all":"0,2","ingester":"0","processor":"2","nats":"1","generator":"3","shared":"NATS and generator share core 1"}}
 FILE
 cat >"$fixture/graph.json" <<'FILE'
 {"nodes":[{"id":"a"},{"id":"b"},{"id":"c"},{"id":"d"}],
-"edges":[{"target_index":1,"calls":"20"},{"source_index":2,"target_index":3,"calls":"12"}]}
+"edges":[{"target_index":1,"calls":"20"},{"source_index":2,"target_index":3,"calls":"10"}]}
 FILE
 cat >"$fixture/stats.json" <<'FILE'
-{"final":true,"pairing":{"observed":88,"evicted":6},"graph":{"calls_total":32}}
+{"final":true,"pairing":{"observed":80,"evicted":6},"graph":{"calls_total":30}}
 FILE
 cat >"$fixture/samples.tsv" <<'FILE'
 500	all	0	1	943718400	0	0	0
@@ -70,13 +79,13 @@ FILE
 cat >"$report" <<'FILE'
 {"answers":{"Unavailable":3},
 "bound_to":{"all":"0,2","generator":"3","ingester":"0","nats":"1","processor":"2","shared":"NATS and generator share core 1"},
-"checks":{"accepted_whole":"ok","dead_letters":"ok","edges":"ok","faults":"ok","final_stats":"ok","nothing_after_export":"ok","observed":"ok","provoked":"ok","queue_empty":"ok","sent":"ok","stayed_up":"ok","unknown":"ok"},
+"checks":{"accepted_whole":"ok","caught_up":"ok","dead_letters":"ok","edges":"ok","faults":"ok","final_stats":"ok","nothing_after_export":"ok","observed":"ok","provoked":"ok","queue_empty":"ok","sent":"ok","stayed_up":"ok","unknown":"ok"},
 "drain_seconds":1,"evicted":6,"expect":"retries","failed":"","generator_cpus":0.2,"gzip":true,"injected":"kill-all",
-"lag_growth_per_second":0.5,"limiting":[],"mb_per_second":5,"nats_cpus":0.1,"nodes":1,"outages":1,"outside":[],"p50_ms":1.3,
+"lag_growth_per_second":0.5,"limiting":[],"mb_per_second":5,"nats_cpus":0.1,"nodes":1,"outside":[],"p50_ms":1.3,
 "p99_ms":2.3,"passed":true,"planned":"kill-all","program_cpus":1,"program_units":["all"],"protocol":"grpc","rate":5,
 "rate_reached":true,"requests":10,"retries":3,"roles":"all","spans_per_cpu_second":50,"spans_per_second":50,"stopped":"",
 "units":{"all":{"cpu_wait":0.2,"cpus":1,"io_wait":0.06,"peak_mib":900,"written_mib_s":2},"generator":{"cpu_wait":0.5,"cpus":0.2,"io_wait":0,"peak_mib":80,"written_mib_s":0},"nats-0":{"cpu_wait":0,"cpus":0.1,"io_wait":0.02,"peak_mib":60,"written_mib_s":1.5}},
-"unknown":2,"unsent":7,"workers":4}
+"unknown":0,"unsent":3,"workers":4}
 FILE
 cat >"$cgroup/load-all.service/cpu.stat" <<'FILE'
 usage_usec 5000000
@@ -102,7 +111,7 @@ full avg10=0.00 avg60=0.00 avg300=0.00 total=9
 FILE
 
 said() {
-	local name="$1" wanted="$2" got="${3//$'\n'/ }" state=ok
+	local name="$1" wanted="${2//$'\n'/ }" got="${3//$'\n'/ }" state=ok
 	if [[ "$got" != "$wanted" ]]; then
 		state="BROKEN, wanted $wanted"
 		# shellcheck disable=SC2034

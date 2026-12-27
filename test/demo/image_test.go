@@ -18,7 +18,7 @@ const (
 	serverPackage  = "./cmd/faultline"
 	dockerfilePath = "deploy/dev/Dockerfile"
 	loadScript     = "hack/load-scenario.sh"
-	noCgo          = "CGO_ENABLED=0"
+	goToolchain    = "GOTOOLCHAIN"
 	dockerignore   = "deploy/dev/Dockerfile.dockerignore"
 	allowPrefix    = "!"
 	dirSuffix      = "/"
@@ -176,11 +176,26 @@ func TestTheLoadRunBuildsTheServerAsTheImageDoes(t *testing.T) {
 	if got := buildFlags(t, loadScript, script); got != flags {
 		t.Errorf("%s builds the server with %q, the image with %q", loadScript, got, flags)
 	}
-	for _, text := range []string{image, script} {
-		if !strings.Contains(text, noCgo) {
-			t.Errorf("%s is missing in:\n%s", noCgo, text)
-		}
+	settings := goSettings(image)
+	if got := goSettings(script); !slices.Equal(got, settings) || len(settings) == 0 {
+		t.Errorf("%s builds the server under %q, the image under %q", loadScript, got, settings)
 	}
+}
+
+func goSettings(text string) []string {
+	var settings []string
+	for line := range strings.Lines(text) {
+		words := strings.Fields(line)
+		if len(words) == 0 || words[0] != envInstruction && words[0] != "export" && !strings.Contains(line, compileCommand) {
+			continue
+		}
+		settings = append(settings, slices.DeleteFunc(words, func(word string) bool {
+			name, _, set := strings.Cut(word, "=")
+			return !set || name == goToolchain || !strings.HasPrefix(strings.TrimPrefix(name, "C"), "GO")
+		})...)
+	}
+	slices.Sort(settings)
+	return settings
 }
 
 func buildFlags(t *testing.T, name, text string) string {

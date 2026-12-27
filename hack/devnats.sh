@@ -12,7 +12,6 @@ url="nats://127.0.0.1:${port}"
 work="$repo_root/tmp/dev"
 accounts="$work/accounts"
 store="$work/jetstream"
-spool="$work/spool"
 conf="$work/nats.conf"
 pid_file="$work/nats.pid"
 server_log="$work/nats.log"
@@ -48,7 +47,7 @@ build() {
 generate_accounts() {
 	log "generating the NATS accounts and creds into $accounts"
 	rm -rf "$work"
-	mkdir -p "$work" "$spool"
+	mkdir -p "$work"
 	chmod 700 "$work"
 	go run ./hack/natsaccounts -out "$accounts" >"$work/accounts.env"
 }

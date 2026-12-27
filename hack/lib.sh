@@ -32,6 +32,7 @@ CONF
 
 write_role_envs() {
 	local dir="$1" url="$2" prefix="$3"
+	mkdir -p "$dir/spool"
 	awk -v dir="$dir" -v url="$url" -v prefix="$prefix" '
 		/^# / {
 			file = dir "/" $2 ".env"

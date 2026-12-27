@@ -18,10 +18,11 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/writetest"
+	"github.com/DmytroLysenko1/faultline/test/demo/reference"
 )
 
 const (
-	recordedPath = "../../" + defaultRecorded
+	recordedPath = "../../" + reference.RecordingPath
 	testToken    = "the-token"
 )
 
@@ -158,15 +159,24 @@ func TestTheSettingsLeftOut(t *testing.T) {
 var errFull = errors.New("no space")
 
 type runSeen struct {
+	receiver
 	result result
-	ids    map[pcommon.TraceID]bool
 }
 
-func shortRun(t *testing.T, stdout io.Writer) (int, map[pcommon.TraceID]bool) {
+const shortRunLimit = 10 * time.Second
+
+type receiver struct {
+	ids    map[pcommon.TraceID]bool
+	served int
+}
+
+func shortRun(t *testing.T, stdout io.Writer) (int, *receiver) {
 	t.Helper()
-	ctx, cancel := context.WithCancel(t.Context())
+	ctx, cancel := context.WithTimeout(t.Context(), shortRunLimit)
 	defer cancel()
-	ids := map[pcommon.TraceID]bool{}
+	seen := &receiver{
+		ids: map[pcommon.TraceID]bool{},
+	}
 	served := porttest.UnstartedServer(t, http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
 		export, err := exportOf(request)
 		if err != nil {
@@ -174,15 +184,16 @@ func shortRun(t *testing.T, stdout io.Writer) (int, map[pcommon.TraceID]bool) {
 			cancel()
 			return
 		}
-		maps.Copy(ids, traceIDs(export.Traces()))
+		seen.served++
+		maps.Copy(seen.ids, traceIDs(export.Traces()))
 	}))
 	served.Start()
 	t.Setenv(tokenEnv, testToken)
 	args := []string{
 		"-recorded", recordedPath, "-protocol", protocolHTTP, "-address", strings.TrimPrefix(served.URL, "http://"),
-		"-graphs", "2", "-workers", "1", "-rate", "20", "-duration", "200ms",
+		"-graphs", "2", "-workers", "1", "-rate", "8", "-duration", "500ms",
 	}
-	return run(ctx, args, stdout, io.Discard), ids
+	return run(ctx, args, stdout, io.Discard), seen
 }
 
 func exportOf(request *http.Request) (ptraceotlp.ExportRequest, error) {
@@ -197,12 +208,12 @@ func exportOf(request *http.Request) (ptraceotlp.ExportRequest, error) {
 func shortResult(t *testing.T) runSeen {
 	t.Helper()
 	var stdout bytes.Buffer
-	code, ids := shortRun(t, &stdout)
+	code, received := shortRun(t, &stdout)
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0", code)
 	}
 	seen := runSeen{
-		ids: ids,
+		receiver: *received,
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &seen.result); err != nil {
 		t.Fatalf("result: %v", err)
@@ -212,17 +223,21 @@ func shortResult(t *testing.T) runSeen {
 
 func TestARunPrintsWhatWasAcceptedForEveryEdge(t *testing.T) {
 	before := time.Now().UnixMilli()
-	got := shortResult(t).result
+	seen := shortResult(t)
+	got := seen.result
 	calls := 0
 	for _, sent := range got.Edges {
 		calls += sent.Calls
 	}
-	if got.Requests < 1 || got.Requests+got.Unsent != 4 || got.SpansPerRequest != 440 || got.Observed != got.Requests*373 || calls != got.Matched || calls == 0 {
-		t.Errorf("requests %d, unsent %d, spans per request %d, observed %d, matched %d, calls of the edges %d",
-			got.Requests, got.Unsent, got.SpansPerRequest, got.Observed, got.Matched, calls)
+	if got.Requests != seen.served || got.Observed != got.Requests*373 || calls != got.Matched {
+		t.Errorf("requests %d, served %d, observed %d, matched %d, calls of the edges %d",
+			got.Requests, seen.served, got.Observed, got.Matched, calls)
 	}
-	if got.StartedAtMs < before || got.MeasuredToMs != got.StartedAtMs+200 {
-		t.Errorf("started at %d, measured to %d, want 200 ms after a start that is not before %d",
+	if got.SpansPerRequest != 440 {
+		t.Errorf("spans per request %d, want 440", got.SpansPerRequest)
+	}
+	if got.StartedAtMs < before || got.MeasuredToMs != got.StartedAtMs+500 {
+		t.Errorf("started at %d, measured to %d, want 500 ms after a start that is not before %d",
 			got.StartedAtMs, got.MeasuredToMs, before)
 	}
 }

@@ -55,31 +55,32 @@ limits() {
 	said "$name" "$wanted" "$(jq -r '"\(.program_cpus) CPUs, stopped by: \(.limiting | join(", "))"' "$dir/result.json")"
 }
 
+outside() {
+	jq -r '[.outside[] | "\(.edge) \(.shown) \(.sent)"] | join(", ")' "$dir/result.json"
+}
+
 set_edge() {
 	echo ".edges[$1].calls = \"$2\""
 }
 
-verdict "correct run with unknown requests" "true "
+verdict "a right run" "true "
 if chosen; then
 	said "every number of the report" "" "$(jq -S . "$dir/result.json" | diff <(jq -S . "$report") - || true)"
 fi
-verdict "nothing unknown and exact" "true " load.json '.unknown = 0 | .unknown_observed = 0 | .observed = 88 | .edges[1] |= (.calls = 12 | .unknown_calls = 0)'
-verdict "one call lost unknown elsewhere" "false edges=wrong, nothing_after_export=wrong" graph.json "$(set_edge 0 19)"
-verdict "one call doubled unknown elsewhere" "false edges=wrong, nothing_after_export=wrong" graph.json "$(set_edge 0 21)"
-verdict "more than the unknown allow" "false edges=wrong, nothing_after_export=wrong" graph.json "$(set_edge 1 15)"
-verdict "less than confirmed" "false edges=wrong, nothing_after_export=wrong" graph.json "$(set_edge 1 9)"
-verdict "lost on one edge doubled on another" "false edges=wrong" graph.json "$(set_edge 0 19) | $(set_edge 1 13)"
+verdict "one call lost" "false edges=wrong, nothing_after_export=wrong" graph.json "$(set_edge 0 19)"
+verdict "one call doubled" "false edges=wrong, nothing_after_export=wrong" graph.json "$(set_edge 0 21)"
+verdict "lost on one edge doubled on another" "false edges=wrong" graph.json "$(set_edge 0 19) | $(set_edge 1 11)"
 if chosen; then
-	said "a wrong edge is named with its room" "a -> b 19 20 20" "$(jq -r '[.outside[] | "\(.edge) \(.shown) \(.least) \(.most)"] | join(", ")' "$dir/result.json")"
+	said "a wrong edge is named with what was sent" "a -> b 19 20, c -> d 11 10" "$(outside)"
 fi
-verdict "edge never sent" "false edges=wrong" graph.json '.edges[1].calls = "11" | .edges += [{"source_index":1,"target_index":3,"calls":"1"}]'
+verdict "edge never sent" "false edges=wrong" graph.json '.edges[1].calls = "9" | .edges += [{"source_index":1,"target_index":3,"calls":"1"}]'
 if chosen; then
-	said "an edge that was never sent is named" "b -> d 1 0 0" "$(jq -r '.outside[] | "\(.edge) \(.shown) \(.least) \(.most)"' "$dir/result.json")"
+	said "an edge that was never sent is named" "c -> d 9 10, b -> d 1 0" "$(outside)"
 fi
 verdict "edge missing from the graph" "false edges=wrong, nothing_after_export=wrong" graph.json 'del(.edges[0])'
-verdict "call added after the export" "false nothing_after_export=wrong" processor-stats.json '.graph.calls_total = 33'
+verdict "call added after the export" "false nothing_after_export=wrong" processor-stats.json '.graph.calls_total = 31'
 verdict "span lost" "false observed=wrong" processor-stats.json '.pairing.observed = 79'
-verdict "span counted twice" "false observed=wrong" processor-stats.json '.pairing.observed = 97'
+verdict "span counted twice" "false observed=wrong" processor-stats.json '.pairing.observed = 81'
 verdict "no processor stats" "false observed=no data, final_stats=no data, nothing_after_export=no data" processor-stats.json empty
 verdict "stats are not the last ones" "false final_stats=wrong" processor-stats.json '.final = false'
 verdict "no ingester stats" "false final_stats=no data" ingester-stats.json empty
@@ -89,15 +90,17 @@ verdict "dead letters were not read" "false dead_letters=no data" lag.tsv 'rows 
 verdict "empty graph file" "false edges=no data, nothing_after_export=no data" graph.json empty
 verdict "no graph file" "no result, graph.json is named" graph.json remove
 verdict "no edges expected" "false edges=no data" load.json '.edges = []'
-verdict "unknown calls not reported" "false edges=no data" load.json 'del(.edges[0].unknown_calls)'
+verdict "calls not reported" "false edges=no data" load.json 'del(.edges[0].calls)'
 verdict "nothing confirmed" "false sent=wrong" load.json '.requests = 0'
 verdict "nothing confirmed in the measured time" "false sent=wrong" load.json '.measured_requests = 0'
 verdict "refused for good" "false accepted_whole=wrong" load.json '.refused = 1'
 verdict "spans rejected in part" "false accepted_whole=wrong" load.json '.rejected_spans = 1'
-verdict "unknown up to one for each connection and outage" "true " load.json '.unknown = 4'
-verdict "one unknown more than that" "false unknown=wrong" load.json '.unknown = 5'
-verdict "unknown without an outage" "false unknown=wrong" run.json '.outages = 0'
-verdict "almost nothing was answered" "false unknown=wrong" load.json '.unknown = 100000'
+verdict "one unknown request" "false unknown=wrong" load.json '.unknown = 1'
+verdict "the program never came back" "false unknown=wrong, caught_up=wrong" load.json '.unknown = 4 | .unsent = 1856'
+verdict "the program came back too late" "false caught_up=wrong" load.json '.unsent = 5'
+verdict "one request of each connection is not sent" "true " load.json '.unsent = 4'
+verdict "a schedule that was missed without a fault" "true " load.json '.unsent = 1856' run.json '.planned = "" | .injected = ""'
+verdict "a fault in a run without a schedule" "false caught_up=no data" run.json '.rate = 0'
 verdict "queue never read" "false queue_empty=no data, dead_letters=no data" lag.tsv empty
 verdict "the last read of the queue failed" "false queue_empty=no data" lag.tsv 'rows 4000\t-1\t0\n'
 verdict "the queue is not empty" "false queue_empty=wrong" lag.tsv 'rows 3000\t0\t0\n4000\t1\t0\n'

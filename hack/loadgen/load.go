@@ -24,8 +24,7 @@ const (
 
 type expectedEdge struct {
 	edge
-	Calls        int `json:"calls"`
-	UnknownCalls int `json:"unknown_calls"`
+	Calls int `json:"calls"`
 }
 
 type result struct {
@@ -40,12 +39,11 @@ type result struct {
 	Retries          int            `json:"retries"`
 	RejectedSpans    int64          `json:"rejected_spans"`
 	Observed         int            `json:"observed"`
-	UnknownObserved  int            `json:"unknown_observed"`
 	Matched          int            `json:"matched"`
 	MeasuredRequests int            `json:"measured_requests"`
 	Unsent           int            `json:"unsent"`
-	P50Ms            float64        `json:"p50_ms"`
-	P99Ms            float64        `json:"p99_ms"`
+	P50Ms            *float64       `json:"p50_ms"`
+	P99Ms            *float64       `json:"p99_ms"`
 	Answers          map[string]int `json:"answers"`
 	Edges            []expectedEdge `json:"edges"`
 }
@@ -60,7 +58,7 @@ const (
 
 type tally struct {
 	accepted  []int
-	unknown   []int
+	unknown   int
 	refused   int
 	retries   int
 	rejected  int64
@@ -72,7 +70,6 @@ type tally struct {
 func newTally(graphs int) *tally {
 	return &tally{
 		accepted: make([]int, graphs),
-		unknown:  make([]int, graphs),
 		answers:  map[string]int{},
 	}
 }
@@ -163,7 +160,7 @@ func (l *load) record(counts *tally, graph uint64, ended ending, due time.Time) 
 		counts.accepted[graph]++
 		l.observe(counts, due)
 	case endedUnknown:
-		counts.unknown[graph]++
+		counts.unknown++
 	case endedRefused:
 		counts.refused++
 	}
@@ -263,11 +260,11 @@ func merged(tallies []*tally) *tally {
 	for _, counts := range tallies {
 		for graph, accepted := range counts.accepted {
 			total.accepted[graph] += accepted
-			total.unknown[graph] += counts.unknown[graph]
 		}
 		for code, answers := range counts.answers {
 			total.answers[code] += answers
 		}
+		total.unknown += counts.unknown
 		total.refused += counts.refused
 		total.retries += counts.retries
 		total.rejected += counts.rejected
@@ -279,10 +276,9 @@ func merged(tallies []*tally) *tally {
 }
 
 func (l *load) result(total *tally) *result {
-	requests, unknown := 0, 0
-	for graph, accepted := range total.accepted {
+	requests := 0
+	for _, accepted := range total.accepted {
 		requests += accepted
-		unknown += total.unknown[graph]
 	}
 	first := &l.templates[0]
 	edges, matched := l.edges(total)
@@ -293,15 +289,14 @@ func (l *load) result(total *tally) *result {
 		SpansPerRequest:  first.Spans,
 		BytesPerRequest:  len(first.Wire),
 		Requests:         requests,
-		Unknown:          unknown,
+		Unknown:          total.unknown,
 		Refused:          total.refused,
 		Retries:          total.retries,
 		RejectedSpans:    total.rejected,
 		Observed:         requests * first.Observed,
-		UnknownObserved:  unknown * first.Observed,
 		Matched:          matched,
 		MeasuredRequests: total.measured,
-		Unsent:           l.unsent(requests + unknown + total.refused),
+		Unsent:           l.unsent(requests + total.unknown + total.refused),
 		P50Ms:            percentile(total.latencies, p50),
 		P99Ms:            percentile(total.latencies, p99),
 		Answers:          total.answers,
@@ -316,14 +311,13 @@ func (l *load) edges(total *tally) ([]expectedEdge, int) {
 		for named, calls := range l.templates[graph].Calls {
 			matched += calls * total.accepted[graph]
 			edges = append(edges, expectedEdge{
-				edge:         named,
-				Calls:        calls * total.accepted[graph],
-				UnknownCalls: calls * total.unknown[graph],
+				edge:  named,
+				Calls: calls * total.accepted[graph],
 			})
 		}
 	}
 	edges = slices.DeleteFunc(edges, func(sent expectedEdge) bool {
-		return sent.Calls+sent.UnknownCalls == 0
+		return sent.Calls == 0
 	})
 	slices.SortFunc(edges, func(a, b expectedEdge) int {
 		return cmp.Or(cmp.Compare(a.Source, b.Source), cmp.Compare(a.Target, b.Target))
@@ -331,10 +325,10 @@ func (l *load) edges(total *tally) ([]expectedEdge, int) {
 	return edges, matched
 }
 
-func percentile(sorted []time.Duration, share float64) float64 {
+func percentile(sorted []time.Duration, share float64) *float64 {
 	if len(sorted) == 0 {
-		return 0
+		return nil
 	}
 	at := min(len(sorted)-1, int(share*float64(len(sorted))))
-	return float64(sorted[at]) / float64(time.Millisecond)
+	return new(float64(sorted[at]) / float64(time.Millisecond))
 }

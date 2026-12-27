@@ -12,6 +12,8 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace"
 )
 
+const RecordingPath = "test/demo/otel-demo/traces.otlp.json.gz"
+
 func Recording(path string) (exports []ptrace.Traces, err error) {
 	file, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
 	if err != nil {

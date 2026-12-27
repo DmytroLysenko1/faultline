@@ -24,7 +24,6 @@ const (
 	byteShift       = 8
 	thirdByteShift  = 2 * byteShift
 	moduleRoot      = "go.mod"
-	demoDumpPath    = "test/demo/otel-demo/traces.otlp.json.gz"
 	routedSizeCheck = 64
 	routeLetters    = "ghijklmnopqrstuvwxyz"
 	routeWordBytes  = 6
@@ -178,7 +177,7 @@ func DemoSpans(tb testing.TB) ptrace.Traces {
 
 func DemoLines(tb testing.TB) []ptrace.Traces {
 	tb.Helper()
-	exports, err := reference.Recording(filepath.Join(ModuleRoot(tb), demoDumpPath))
+	exports, err := reference.Recording(filepath.Join(ModuleRoot(tb), reference.RecordingPath))
 	if err != nil {
 		tb.Fatalf("demo dump: %v", err)
 	}

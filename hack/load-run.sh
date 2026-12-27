@@ -26,7 +26,6 @@ cgroup_root=/sys/fs/cgroup/system.slice
 started=()
 fault_nodes=()
 stopped=()
-outages=0
 
 read_settings() {
 	tools="${LOAD_TOOLS:?directory with nats-server, loadgen and faultctl}"
@@ -97,11 +96,14 @@ end_unit() {
 	done
 }
 
-kill_unit() {
+note_death() {
 	running "$1" || stopped+=("$1")
+}
+
+kill_unit() {
+	note_death "$1"
 	end_unit "$1"
 	! running "$1" || fail "$1 still runs after KILL"
-	outages=$((outages + 1))
 }
 
 clean_up() {
@@ -166,7 +168,6 @@ write_program_envs() {
 	local env_file
 	"$program/natsaccounts" -out "$work/accounts" >"$work/accounts.env"
 	write_role_envs "$work" "$(nats_urls "$nats_port")" load
-	mkdir "$work/spool"
 	for env_file in "$work"/*.env; do
 		printf 'STREAM_REPLICAS=%d\nGOMEMLIMIT=%s\n' "$nodes" "$program_heap" >>"$env_file"
 	done
@@ -272,9 +273,11 @@ inject() {
 		fault_nodes+=("${node#nats-}")
 		;;
 	start-nats)
-		for node in ${fault_nodes[@]+"${fault_nodes[@]}"}; do
+		((${#fault_nodes[@]} > 0)) || fail "no NATS node is stopped, nothing to start"
+		for node in "${fault_nodes[@]}"; do
 			start_nats_node "$node"
 		done
+		fault_nodes=()
 		;;
 	*) fail "unknown fault $fault" ;;
 	esac
@@ -303,7 +306,7 @@ export_graph() {
 }
 
 drain() {
-	local began=$SECONDS wanted shown=0 before=-1 quiet=0
+	local began=$SECONDS wanted shown=0 quiet=0
 	drained_seconds=null
 	wanted="$(jq .matched "$out/load.json")"
 	while ((quiet < settled_polls && SECONDS - began < drain_limit)); do
@@ -315,10 +318,9 @@ drain() {
 			drained_seconds=$((SECONDS - began))
 		fi
 		quiet=$((quiet + 1))
-		if ((shown < wanted || shown != before)) || [[ "$(tail -n 1 "$out/lag.tsv" | cut -f 2)" != 0 ]]; then
+		if ((shown < wanted)) || [[ "$(tail -n 1 "$out/lag.tsv" | cut -f 2)" != 0 ]]; then
 			quiet=0
 		fi
-		before="$shown"
 	done
 	log "calls in the graph: $shown, confirmed $wanted, after $((SECONDS - began)) s"
 }
@@ -326,7 +328,7 @@ drain() {
 stop_program() {
 	local name
 	for name in "${started[@]}"; do
-		[[ "$name" == generator ]] || running "$name" || stopped+=("$name")
+		[[ "$name" == generator ]] || note_death "$name"
 	done
 	for name in "${program_units[@]}"; do
 		sudo systemctl stop "load-$name.service" 2>/dev/null || true
@@ -342,11 +344,11 @@ describe_run() {
 	jq -n --arg roles "$roles" --arg program_units "${program_units[*]}" --argjson nodes "$nodes" \
 		--arg protocol "$protocol" --argjson gzip "$gzip" --argjson rate "$rate" --argjson workers "$workers" \
 		--arg planned "$(sed -E 's/[0-9]+://g' <<<"$faults")" --arg injected "$(cut -d ' ' -f 2 "$out/faults.txt" | paste -sd ' ' -)" \
-		--argjson outages "$outages" --argjson drain_seconds "$drained_seconds" --arg stopped "${stopped[*]-}" --arg expect "$expect" \
+		--argjson drain_seconds "$drained_seconds" --arg stopped "${stopped[*]-}" --arg expect "$expect" \
 		--arg all "$all_cpus" --arg ingester "$ingester_cpus" --arg processor "$processor_cpus" \
 		--arg nats "$nats_cpus" --arg generator "$generator_cpus" --arg shared "$shared_cores" '
 		{$roles, program_units: ($program_units | split(" ")), $nodes, $protocol, $gzip, $rate, $workers,
-		$planned, $injected, $outages, $drain_seconds, $stopped, $expect,
+		$planned, $injected, $drain_seconds, $stopped, $expect,
 		bound_to: {$all, $ingester, $processor, $nats, $generator, $shared}}'
 }
 

@@ -15,7 +15,7 @@ on:
       base:
         description: Commit the forms and parts are compared with
         type: string
-        default: 8638e072e2f2a88f21ea5e87588436494af0dffd
+        default: b5e98554feb3841e31b38585ffe0fea7456cf9bf
 
 permissions:
   contents: read
@@ -49,6 +49,7 @@ jobs:
 
       - name: Table
         if: always()
+        shell: bash
         run: hack/load-summary.sh load-results | tee load-results/summary.md >>"$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

@@ -157,12 +157,12 @@ build_part() {
 		return
 	fi
 	not_compared "$package does not build in $version, see parts-build.txt"
-	[[ "$version" == base ]] || failed=1
+	failed=1
 	return 1
 }
 
 take_part() {
-	local package="$1" pattern="$2" file found=""
+	local package="$1" pattern="$2" file name in_base in_head found
 	if [[ ! -d "$trees/base/$package" ]]; then
 		not_compared "$package is not in base"
 		return
@@ -173,9 +173,12 @@ take_part() {
 	if ! build_part base "$package" || ! build_part head "$package"; then
 		return
 	fi
-	found="$("$(part_binary base "$package")" -test.list "$pattern")
-$("$(part_binary head "$package")" -test.list "$pattern")"
-	found="$(sort <<<"$found" | uniq -d | paste -sd '|' -)"
+	in_base="$("$(part_binary base "$package")" -test.list "$pattern")"
+	in_head="$("$(part_binary head "$package")" -test.list "$pattern")"
+	for name in $(sort <<<"$in_base"$'\n'"$in_head" | uniq -u); do
+		not_compared "$package $name is in one version only"
+	done
+	found="$(sort <<<"$in_base"$'\n'"$in_head" | uniq -d | paste -sd '|' -)"
 	if [[ -z "$found" ]]; then
 		not_compared "$package has no benchmark $pattern in both versions"
 		return
