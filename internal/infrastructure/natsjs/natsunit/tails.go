@@ -23,6 +23,7 @@ const (
 	componentTails  = "tails"
 	tailsStopBudget = 100 * time.Millisecond
 	sweepBudget     = tail.SweepInterval - tail.ReadBudget
+	askBudget       = sweepBudget - tail.ReadBudget
 	waitingAsks     = 1
 )
 
@@ -171,15 +172,15 @@ func (w *tails) refresh() {
 }
 
 func (w *tails) sweep(ctx context.Context) {
-	bounded, cancel := context.WithTimeout(ctx, sweepBudget)
+	asking, cancel := context.WithTimeout(ctx, askBudget)
 	defer cancel()
 	for range w.partitions {
-		if bounded.Err() != nil {
+		if asking.Err() != nil {
 			return
 		}
 		current := w.partitions[w.next]
 		w.next = (w.next + 1) % len(w.partitions)
-		w.visit(bounded, current)
+		w.visit(ctx, current)
 	}
 }
 
@@ -191,8 +192,10 @@ func (w *tails) visit(ctx context.Context, current *watchedPartition) {
 		reading: before.reading,
 		stream:  before.stream.after(asked, err),
 	}
-	if err == nil {
+	if answeredDespite(err) {
 		w.source.answered(asked)
+	}
+	if err == nil {
 		next.reading = reading
 	}
 	if holdsPartition(w.source.role) {

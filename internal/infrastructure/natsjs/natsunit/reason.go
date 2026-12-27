@@ -59,6 +59,10 @@ func unreadRules() []unreadRule {
 	}
 }
 
+func answeredDespite(err error) bool {
+	return err == nil || natsjs.Replied(err) || errors.Is(err, tail.ErrNoServerTime)
+}
+
 func unreadReasonOf(err error) unreadReason {
 	rules := unreadRules()
 	matched := slices.IndexFunc(rules, func(rule unreadRule) bool {

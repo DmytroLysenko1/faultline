@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
@@ -269,9 +270,9 @@ func TestASweepEndsInTimeAndStartsElsewhereNext(t *testing.T) {
 			partitions: mostPartitions,
 			takes:      1500 * time.Millisecond,
 			want: sweepSeen{
-				Took:      28 * time.Second,
-				Calls:     19,
-				FirstNext: 19,
+				Took:      27 * time.Second,
+				Calls:     18,
+				FirstNext: 18,
 			},
 		},
 		{
@@ -287,15 +288,7 @@ func TestASweepEndsInTimeAndStartsElsewhereNext(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				answers := func(ctx context.Context, _ uint16) (*tail.Reading, error) {
-					select {
-					case <-ctx.Done():
-						return nil, ctx.Err()
-					case <-time.After(tt.takes):
-						return quietReading(clock.System{}), nil
-					}
-				}
-				watch, reads := tailsOf(rights.IngesterName, tt.partitions, clock.System{}, answers)
+				watch, reads := tailsOf(rights.IngesterName, tt.partitions, clock.System{}, answersIn(tt.takes))
 				began := time.Now()
 
 				watch.sweep(t.Context())
@@ -308,6 +301,60 @@ func TestASweepEndsInTimeAndStartsElsewhereNext(t *testing.T) {
 				watch.sweep(t.Context())
 				got.FirstNext = reads.asked[0]
 				difftest.Assert(t, "the sweep", tt.want, got)
+			})
+		})
+	}
+}
+
+func answersIn(takes time.Duration) streamAnswer {
+	return func(ctx context.Context, _ uint16) (*tail.Reading, error) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(takes):
+			return quietReading(clock.System{}), nil
+		}
+	}
+}
+
+func TestSlowAnswersStarveNoPartition(t *testing.T) {
+	const sweeps = 6
+	tests := []struct {
+		name       string
+		partitions int
+		takes      time.Duration
+	}{
+		{
+			name:       "the last read of a sweep would end at its bound",
+			partitions: 15,
+			takes:      1900 * time.Millisecond,
+		},
+		{
+			name:       "as many partitions as one sweep began to ask",
+			partitions: 19,
+			takes:      1500 * time.Millisecond,
+		},
+		{
+			name:       "twice as many",
+			partitions: 38,
+			takes:      1500 * time.Millisecond,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				watch, _ := tailsOf(rights.IngesterName, tt.partitions, clock.System{}, answersIn(tt.takes))
+				for range sweeps {
+					watch.sweep(t.Context())
+				}
+
+				var unread []string
+				for _, current := range watch.partitions {
+					if last := current.published.Load().stream; !last.usable() {
+						unread = append(unread, last.label(current.label, sourceStream))
+					}
+				}
+				difftest.Assert(t, "partitions without a reading", []string(nil), unread)
 			})
 		})
 	}
@@ -430,7 +477,8 @@ func TestOneMissedReadIsNotAnAlert(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			watchClock := clocktest.NewManual(time.Unix(1_000_000, 0))
 			watch, reads := tailsOf(rights.IngesterName, 1, watchClock, answersWith(watchClock))
-			evaluator := selfalert.NewEvaluator(watch.alerts())
+			layer := watch.layer()
+			evaluator := selfalert.NewEvaluator(layer.Alerts)
 			worst := selfalert.StateUnknown
 			for report := range reports {
 				if report == reports-tt.missed {
@@ -438,7 +486,11 @@ func TestOneMissedReadIsNotAnAlert(t *testing.T) {
 				}
 				watch.sweep(t.Context())
 				watchClock.Advance(rolestack.RefreshAhead)
-				evaluator.Evaluate(sampledBy(t, watch, watchClock.Now()))
+				sample := &selfalert.Sample{
+					Now: watchClock.Now(),
+				}
+				layer.Sample(t.Context(), sample)
+				evaluator.Evaluate(sample)
 				worst = max(worst, evaluator.Alerts()[0].State)
 				watchClock.Advance(rolestack.ReportInterval - rolestack.RefreshAhead)
 			}
@@ -491,8 +543,9 @@ func TestTailsReadAtStartAndOnEveryAsk(t *testing.T) {
 				watch.watch(t.Context(), rolestacktest.Idle(), reads)
 				synctest.Wait()
 
+				layer := watch.layer()
 				for range 2 {
-					watch.refresh()
+					layer.Refresh()
 					synctest.Wait()
 				}
 
@@ -693,12 +746,26 @@ func TestASilentControlConnectionProvesNothing(t *testing.T) {
 			silence: 61 * time.Second,
 		},
 		{
-			name: "a refusal is no answer",
+			name: "a refusal of the server is an answer",
 			answer: func(timeSource) streamAnswer {
 				return refusesWith(&jetstream.APIError{
 					Code:        403,
 					Description: "refused",
 				})
+			},
+			wantWrites:  &selfalert.Writes{},
+			wantOpening: &selfalert.WriteRights{},
+		},
+		{
+			name: "a timeout is no answer",
+			answer: func(timeSource) streamAnswer {
+				return refusesWith(context.DeadlineExceeded)
+			},
+		},
+		{
+			name: "a lost connection is no answer",
+			answer: func(timeSource) streamAnswer {
+				return refusesWith(nats.ErrDisconnected)
 			},
 		},
 		{
@@ -730,6 +797,81 @@ func TestASilentControlConnectionProvesNothing(t *testing.T) {
 			difftest.Assert(t, "write rights", tt.wantOpening, sample.WriteRights)
 		})
 	}
+}
+
+func TestARaisedWriteAlertClearsAsLongAsNATSAnswers(t *testing.T) {
+	tests := []struct {
+		name string
+		args error
+		want string
+	}{
+		{
+			name: "the journal stream is missing",
+			args: jetstream.ErrStreamNotFound,
+			want: "ok",
+		},
+		{
+			name: "the journal stream has no leader",
+			args: natsjs.ErrNoLeader,
+			want: "ok",
+		},
+		{
+			name: "the journal stream has no quorum",
+			args: natsjs.ErrNoQuorum,
+			want: "ok",
+		},
+		{
+			name: "the leader names no time",
+			args: tail.ErrNoServerTime,
+			want: "ok",
+		},
+		{
+			name: "NATS does not answer",
+			args: context.DeadlineExceeded,
+			want: "raised",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			watchClock := clocktest.NewManual(time.Unix(1_000_000, 0))
+			watch, _ := tailsOf(rights.IngesterName, 1, watchClock, refusesWith(tt.args))
+			watch.source.conn = countedConn(linkCounters{
+				writeNotDenied: 1,
+				streak:         natsjs.StaleStreak,
+			})
+			evaluator := selfalert.NewEvaluator(selfalert.WriteRules())
+			report := func() {
+				watch.sweep(t.Context())
+				sample := &selfalert.Sample{
+					Now: watchClock.Now(),
+				}
+				watch.source.sample(t.Context(), sample)
+				evaluator.Evaluate(sample)
+				watchClock.Advance(rolestack.ReportInterval)
+			}
+			report()
+			difftest.Assert(t, "states of an open write", writeStates("raised"), writeStatesOf(t, evaluator))
+
+			watch.source.conn = countedConn(linkCounters{})
+			for range 3 {
+				report()
+			}
+
+			difftest.Assert(t, "states of a closed write", writeStates(tt.want), writeStatesOf(t, evaluator))
+		})
+	}
+}
+
+func writeStates(state string) map[string]string {
+	return map[string]string{
+		selfalert.NATSWriteNotDenied:  state,
+		selfalert.NATSWriteProbeStale: state,
+	}
+}
+
+func writeStatesOf(t *testing.T, evaluator *selfalert.Evaluator) map[string]string {
+	t.Helper()
+	return rolestacktest.AlertStates(t, evaluator, selfalert.NATSWriteNotDenied, selfalert.NATSWriteProbeStale)
 }
 
 func TestACutOffNodeProvesNothing(t *testing.T) {
