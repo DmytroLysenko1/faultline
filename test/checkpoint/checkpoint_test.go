@@ -24,7 +24,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest"
 	"github.com/DmytroLysenko1/faultline/internal/application/query"
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	faultlinev1 "github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/journaltest"
@@ -126,13 +125,17 @@ func (s *system) startOTLP(t *testing.T) ptraceotlp.GRPCClient {
 		At: time.Unix(0, 0),
 	}
 	settings := otlp.DefaultOptions(slog.New(slog.DiscardHandler), clock)
-	accept := ingest.NewAcceptBatch(s.journal, operation.NewNormalizer(nil))
+	accept := ingest.NewAcceptBatch(s.journal, nil)
 	listener := otlptest.ListenInMemory(bufferBytes)
-	s.otlp = otlp.NewIngest(t.Context(), accept, otlp.Guards{
+	received, err := otlp.NewIngest(t.Context(), accept, otlp.Guards{
 		Tap:       otlp.NewTap(otlptest.Admitting(), settings),
 		Admission: otlptest.Gate(t, otlp.AdmissionLimits(otlp.MaxRequestsPerSecond)),
 		GRPC:      otlptest.Limited(t, listener, otlp.ConnectionLimits(otlp.DefaultMaxConnections), clock),
 	}, settings)
+	if err != nil {
+		t.Fatalf("NewIngest: %v", err)
+	}
+	s.otlp = received
 	s.serving.Go(func() {
 		if err := s.otlp.ServeGRPC(); err != nil {
 			t.Errorf("ServeGRPC: %v", err)

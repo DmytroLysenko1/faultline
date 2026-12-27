@@ -267,7 +267,7 @@ func TestOverUsedNamesAStreamHoldingMoreThanItsLimit(t *testing.T) {
 			stream:  "SPANS_P0",
 			subject: "spans.p0",
 			limit: func(used uint64) int64 {
-				return int64(used) //nolint:gosec // G115: the test stream holds a few MiB
+				return int64(used)
 			},
 			want: nil,
 		},

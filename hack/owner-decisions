@@ -94,3 +94,12 @@ d103 tool hack/natsaccounts/main.go a4983f773348 b9d6a27bb849
 d104 nolint internal/infrastructure/natsjs/socketwrite.go wrapcheck - 1
 d105 make go.mod 47b4c553fd5c e7d926ad9015
 d106 nolint internal/infrastructure/natsjs/hostdial.go gosec - 1
+d112 golangci .golangci.yml linters.settings.govet.enable[] nilness - 1
+d113 golangci .golangci.yml linters.settings.interfacebloat.max - 3
+d114 golangci .golangci.yml linters.settings.nakedret.max-func-lines - 0
+d115 golangci .golangci.yml linters.settings.nolintlint.require-explanation - true
+d116 golangci .golangci.yml linters.settings.nolintlint.require-specific - true
+d117 nolint internal/application/processing/pipeline.go interfacebloat - 1
+d118 nolint internal/application/processing/processingtest/resumer.go interfacebloat - 1
+d119 nolint internal/application/processing/resume.go interfacebloat - 1
+d120 nolint internal/interfaces/tokenscli/run.go interfacebloat - 1

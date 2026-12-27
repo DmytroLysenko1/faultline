@@ -610,6 +610,76 @@ func TestAWaitingObjectNamedAsPreviousLeavesItsLeftObjectsAndTheList(t *testing.
 	w.assertInvariants(t, retention, 0)
 }
 
+func TestAWriteWithoutAVerdictLeavesThePointerAndTakesTheObjectBack(t *testing.T) {
+	w := startWorld(t)
+	_, retention := w.started(t)
+	w.stop(t)
+	_, before := w.pointer(t)
+	ref := w.putObject(t, testEpoch, firstPosition, checkpointImage(t))
+	idle := &uploader{
+		store: w.store,
+		feed:  retention,
+	}
+	found, err := idle.pointerNow(t.Context())
+	if err != nil {
+		t.Fatalf("read the pointer: %v", err)
+	}
+	var unset verdict
+
+	err = idle.judged(t.Context(), &object{
+		name:     ref.Name,
+		nuid:     ref.NUID,
+		metaSent: true,
+	}, found, unset)
+
+	if !errors.Is(err, errUnjudged) {
+		t.Errorf("judged without a verdict = %v, want %v", err, errUnjudged)
+	}
+	if idle.record(err) {
+		t.Error("an undecided write ended the store, want a failure after which it goes on")
+	}
+	if counted := w.store.Stats().Failed["cas"]; counted != 1 {
+		t.Errorf("cas failures = %d, want 1", counted)
+	}
+	if _, after := w.pointer(t); after != before {
+		t.Errorf("pointer revision %d, want it untouched at %d", after, before)
+	}
+	if held := w.ownMetas(t); len(held) != 0 {
+		t.Errorf("objects %v stay, want none", held)
+	}
+}
+
+func TestAWriteAfterAStepThatWasNeverSetWaitsAndIsNotSentAgain(t *testing.T) {
+	w := startWorld(t)
+	_, retention := w.started(t)
+	w.stop(t)
+	_, before := w.pointer(t)
+	ref := w.putObject(t, testEpoch, firstPosition, checkpointImage(t))
+	idle := &uploader{
+		store: w.store,
+		feed:  retention,
+	}
+	var unset casStep
+
+	err := idle.settle(t.Context(), &casRun{
+		written: &object{
+			name:     ref.Name,
+			nuid:     ref.NUID,
+			metaSent: true,
+		},
+	}, unset, errInjected)
+
+	if !errors.Is(err, errCASUnknown) {
+		t.Errorf("settle after an unset step = %v, want %v", err, errCASUnknown)
+	}
+	if _, after := w.pointer(t); after != before {
+		t.Errorf("pointer revision %d, want it untouched at %d", after, before)
+	}
+	if len(idle.pending) != 1 {
+		t.Errorf("waiting objects %v, want the one whose outcome is unknown", idle.pending)
+	}
+}
+
 type retentionWant struct {
 	Commits   []uint64
 	Calls     int

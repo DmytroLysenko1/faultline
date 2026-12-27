@@ -287,6 +287,20 @@ func TestRevokeSettled(t *testing.T) {
 	}
 }
 
+func TestAKeyStateThatWasNeverSetIsNeverASuccess(t *testing.T) {
+	var unset keyState
+	revocation, revoked := revokeSettled(unset)
+	if revocation != 0 || revoked.move != moveRetry {
+		t.Errorf("revoke after an unset state = %v, %v; want no revocation and a retry", revocation, revoked.move)
+	}
+	if registered := registerSettled(unset, moveFail); !errors.Is(registered.err, tokenadmin.ErrOutcomeUnknown) {
+		t.Errorf("register after an unset state = %+v, want %v", registered, tokenadmin.ErrOutcomeUnknown)
+	}
+	if fresh := freshSettled(unset); !errors.Is(fresh.err, tokenadmin.ErrOutcomeUnknown) {
+		t.Errorf("a fresh write after an unset state = %+v, want %v", fresh, tokenadmin.ErrOutcomeUnknown)
+	}
+}
+
 type scripted struct {
 	steps    []next
 	sent     []bool
@@ -348,6 +362,26 @@ func TestAFailureKeepsItsCause(t *testing.T) {
 	if !errors.Is(err, tokenadmin.ErrIDTaken) || !errors.Is(err, cause) {
 		t.Errorf("err = %v, want ErrIDTaken joined with its cause", err)
 	}
+}
+
+func TestAnUnsetStepIsNeverASuccess(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		script := &scripted{
+			steps: []next{{}},
+			sent:  []bool{true},
+			start: time.Now(),
+		}
+
+		err := untilSettled(settleContext(t, budget), wallclock.System{}, script.try)
+
+		if !errors.Is(err, tokenadmin.ErrOutcomeUnknown) {
+			t.Errorf("untilSettled of an unset step = %v, want %v", err, tokenadmin.ErrOutcomeUnknown)
+		}
+		want := []time.Duration{0, deliveryPause, 2 * deliveryPause, 3 * deliveryPause, 4 * deliveryPause, 5 * deliveryPause}
+		if diff := cmp.Diff(want, script.calledAt); diff != "" {
+			t.Errorf("attempt times (-want +got):\n%s", diff)
+		}
+	})
 }
 
 func TestACanceledCallerStartsNoAttempt(t *testing.T) {

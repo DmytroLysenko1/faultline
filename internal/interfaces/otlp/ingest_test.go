@@ -136,7 +136,16 @@ func ingestOn(ctx context.Context, t *testing.T, setup portSetup, ports Guards) 
 	options := DefaultOptions(slog.New(setup.logs), wallclock.System{})
 	ports.Tap = NewTap(setup.authenticator, options)
 	ports.Admission = otlptest.Gate(t, setup.admission)
-	return NewIngest(ctx, setup.acceptor, ports, options)
+	return builtIngest(ctx, t, setup.acceptor, ports, options)
+}
+
+func builtIngest(ctx context.Context, t *testing.T, acceptor spanAcceptor, guards Guards, options Options) *Ingest {
+	t.Helper()
+	received, err := NewIngest(ctx, acceptor, guards, options)
+	if err != nil {
+		t.Fatalf("NewIngest: %v", err)
+	}
+	return received
 }
 
 type namedPort struct {
@@ -723,6 +732,42 @@ func TestWatchFatalPrefersTheFatalWhenBothAreClosed(t *testing.T) {
 	})
 }
 
+func TestAnIngestWithoutOneOfItsGuardsIsRefused(t *testing.T) {
+	tests := []struct {
+		name string
+		args Guards
+		want error
+	}{
+		{
+			name: "no tap",
+			want: errNoTap,
+		},
+		{
+			name: "no admission",
+			args: Guards{
+				Tap: NewTap(otlptest.Admitting(), benchOptions()),
+			},
+			want: errNoAdmission,
+		},
+		{
+			name: "no grpc listener",
+			args: Guards{
+				Tap:       NewTap(otlptest.Admitting(), benchOptions()),
+				Admission: otlptest.Gate(t, AdmissionLimits(unlimitedRate)),
+			},
+			want: errNoGRPCListener,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			received, err := NewIngest(t.Context(), nil, tt.args, benchOptions())
+			if received != nil || !errors.Is(err, tt.want) {
+				t.Errorf("NewIngest = %v, %v; want none and %v", received, err, tt.want)
+			}
+		})
+	}
+}
+
 func TestNewIngestRefusesOneListenerForBothPorts(t *testing.T) {
 	listenerOf := func() *connlimit.Listener {
 		return otlptest.Limited(t, otlptest.ListenInMemory(1), ConnectionLimits(1), wallclock.System{})
@@ -748,7 +793,7 @@ func TestNewIngestRefusesOneListenerForBothPorts(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := builtOn(t, Guards{
+			_, err := NewIngest(t.Context(), nil, Guards{
 				Tap:       NewTap(otlptest.Admitting(), benchOptions()),
 				Admission: otlptest.Gate(t, AdmissionLimits(unlimitedRate)),
 				GRPC:      shared,
@@ -764,7 +809,7 @@ func TestNewIngestRefusesOneListenerForBothPorts(t *testing.T) {
 func TestAnIngestWithoutAnHTTPListenerServesOnlyGRPC(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		inner := otlptest.ListenInMemory(listenerBufferBytes)
-		received := NewIngest(t.Context(), otlptest.AcceptorFunc(acceptingAll), Guards{
+		received := builtIngest(t.Context(), t, otlptest.AcceptorFunc(acceptingAll), Guards{
 			Tap:       NewTap(otlptest.Admitting(), benchOptions()),
 			Admission: otlptest.Gate(t, AdmissionLimits(unlimitedRate)),
 			GRPC:      otlptest.Limited(t, inner, ConnectionLimits(1), wallclock.System{}),
@@ -847,7 +892,7 @@ func TestServeRefusesPlaintextOffLoopback(t *testing.T) {
 					grpcPortName: exposedListener(),
 					httpPortName: exposedListener(),
 				}
-				received := NewIngest(t.Context(), otlptest.AcceptorFunc(acceptingAll), Guards{
+				received := builtIngest(t.Context(), t, otlptest.AcceptorFunc(acceptingAll), Guards{
 					Tap:       NewTap(otlptest.Admitting(), benchOptions()),
 					Admission: otlptest.Gate(t, AdmissionLimits(unlimitedRate)),
 					GRPC:      otlptest.Limited(t, inner[grpcPortName], ConnectionLimits(1), wallclock.System{}),

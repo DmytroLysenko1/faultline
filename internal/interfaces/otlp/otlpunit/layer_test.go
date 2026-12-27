@@ -301,6 +301,55 @@ func TestAFailedHTTPListenClosesTheGRPCListener(t *testing.T) {
 	}
 }
 
+type spawnLog struct {
+	*rolestacktest.Supervised
+
+	names []string
+}
+
+func (s *spawnLog) Spawn(name string, run func() error) {
+	s.names = append(s.names, name)
+	s.Supervised.Spawn(name, run)
+}
+
+func TestAStartedOTLPLayerRunsEveryComponentOfItsPorts(t *testing.T) {
+	tests := []struct {
+		name string
+		args func(config *Config) *Config
+		want []string
+	}{
+		{
+			name: "the grpc port alone",
+			args: func(config *Config) *Config {
+				return config
+			},
+			want: []string{"otlp", "otlp-fatal"},
+		},
+		{
+			name: "both ports",
+			args: withHTTP,
+			want: []string{"otlp", "otlp-http", "otlp-fatal"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config := tt.args(servingConfig(porttest.LoopbackAddress(), maxConnections, &logtest.Buffer{}))
+			unit := layerOf(t, config, otlptest.AdmittingSource(t)).Unit
+			spawned := &spawnLog{
+				Supervised: rolestacktest.Idle(),
+			}
+
+			startErr := unit.Start(t.Context(), spawned)
+			stopErr := unit.Stop(t.Context())
+
+			difftest.Assert(t, "spawned components", tt.want, spawned.names)
+			if startErr != nil || stopErr != nil {
+				t.Errorf("Start = %v and Stop = %v, want nil and nil", startErr, stopErr)
+			}
+		})
+	}
+}
+
 type portSet struct {
 	Components    []string
 	Contributions []string

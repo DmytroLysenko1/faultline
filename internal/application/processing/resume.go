@@ -17,7 +17,7 @@ const (
 	movedPause    = time.Second
 )
 
-type checkpointResumer interface {
+type checkpointResumer interface { //nolint:interfacebloat // Resume and its discard path need all four
 	Latest(ctx context.Context, partition uint16) (CheckpointMeta, io.ReadCloser, error)
 	Stake(ctx context.Context) (Staked, error)
 	Discard(ctx context.Context, target DiscardTarget) (Staked, error)

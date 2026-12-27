@@ -147,8 +147,9 @@ func (s *Store) currentPointer(ctx context.Context) (*pointer, error) {
 		return &found, nil
 	case err != nil:
 		return nil, err
-	case found.value.Epoch > s.options.Epoch:
-		return nil, fmt.Errorf("%w: epoch %d over %d", errEpochRegressed, found.value.Epoch, s.options.Epoch)
+	}
+	if err := s.notLater(&found); err != nil {
+		return nil, err
 	}
 	return &found, nil
 }

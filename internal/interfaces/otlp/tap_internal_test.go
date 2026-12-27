@@ -281,70 +281,14 @@ func carriesAuthorization(ctx context.Context) bool {
 	return len(incoming.Get(authorizationHeader)) > 0
 }
 
-func TestAServerWithoutATapRefusesToBeBuilt(t *testing.T) {
-	defer func() {
-		recovered := recover()
-		err, isError := recovered.(error)
-		if !isError || !errors.Is(err, errNoTap) {
-			t.Errorf("NewIngest without a tap recovered %v, want %v", recovered, errNoTap)
-		}
-	}()
-	NewIngest(t.Context(), nil, Guards{}, benchOptions())
-	t.Errorf("NewIngest without a tap returned an ingest")
-}
-
-func TestAServerWithoutAnAdmissionRefusesToBeBuilt(t *testing.T) {
-	defer func() {
-		recovered := recover()
-		err, isError := recovered.(error)
-		if !isError || !errors.Is(err, errNoAdmission) {
-			t.Errorf("NewIngest without an admission recovered %v, want %v", recovered, errNoAdmission)
-		}
-	}()
-	NewIngest(t.Context(), nil, Guards{
-		Tap: NewTap(otlptest.Admitting(), benchOptions()),
-	}, benchOptions())
-	t.Errorf("NewIngest without an admission returned an ingest")
-}
-
-func TestAServerWithoutItsListenerRefusesToBeBuilt(t *testing.T) {
-	defer func() {
-		recovered := recover()
-		err, isError := recovered.(error)
-		if !isError || !errors.Is(err, errNoGRPCListener) {
-			t.Errorf("NewIngest without a listener recovered %v, want %v", recovered, errNoGRPCListener)
-		}
-	}()
-	NewIngest(t.Context(), nil, Guards{
-		Tap:       NewTap(otlptest.Admitting(), benchOptions()),
-		Admission: otlptest.Gate(t, AdmissionLimits(unlimitedRate)),
-	}, benchOptions())
-	t.Errorf("NewIngest without a listener returned an ingest")
-}
-
 func builtWith(t *testing.T, options Options) error {
 	t.Helper()
-	return builtOn(t, Guards{
+	_, err := NewIngest(t.Context(), nil, Guards{
 		Tap:       NewTap(otlptest.Admitting(), benchOptions()),
 		Admission: otlptest.Gate(t, AdmissionLimits(unlimitedRate)),
 		GRPC:      otlptest.Limited(t, otlptest.ListenInMemory(1), ConnectionLimits(MaxMaxConnections), clocktest.NewManual(time.Unix(0, 0))),
 	}, options)
-}
-
-func builtOn(t *testing.T, guards Guards, options Options) (err error) {
-	defer func() {
-		recovered := recover()
-		if recovered == nil {
-			return
-		}
-		failure, isError := recovered.(error)
-		if !isError {
-			t.Fatalf("NewIngest panicked with %v, want an error", recovered)
-		}
-		err = failure
-	}()
-	NewIngest(t.Context(), nil, guards, options)
-	return nil
+	return err
 }
 
 func TestAServerWithOptionsThatCannotAdmitRefusesToBeBuilt(t *testing.T) {

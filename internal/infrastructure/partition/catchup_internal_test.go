@@ -61,7 +61,7 @@ func TestTheCatchUpWatchEndsWithTheStore(t *testing.T) {
 	}
 	type want struct {
 		Elapsed  time.Duration
-		CaughtUp int
+		CaughtUp []map[string]any
 	}
 	tests := []struct {
 		name    string
@@ -75,7 +75,8 @@ func TestTheCatchUpWatchEndsWithTheStore(t *testing.T) {
 				storeError: errStoreFailed,
 			},
 			want: want{
-				Elapsed: storeFailsAfter,
+				Elapsed:  storeFailsAfter,
+				CaughtUp: []map[string]any{},
 			},
 			wantErr: errStoreFailed,
 		},
@@ -88,8 +89,13 @@ func TestTheCatchUpWatchEndsWithTheStore(t *testing.T) {
 				storeError: errStoreFailed,
 			},
 			want: want{
-				Elapsed:  storeFailsAfter,
-				CaughtUp: 1,
+				Elapsed: storeFailsAfter,
+				CaughtUp: []map[string]any{
+					{
+						"partition":       "p0",
+						"elapsed_seconds": float64(1),
+					},
+				},
 			},
 			wantErr: errStoreFailed,
 		},
@@ -98,6 +104,9 @@ func TestTheCatchUpWatchEndsWithTheStore(t *testing.T) {
 			args: args{
 				stopFirst:  true,
 				storeError: errStoreFailed,
+			},
+			want: want{
+				CaughtUp: []map[string]any{},
 			},
 		},
 	}
@@ -125,7 +134,7 @@ func TestTheCatchUpWatchEndsWithTheStore(t *testing.T) {
 				}
 				got := want{
 					Elapsed:  time.Since(began),
-					CaughtUp: len(logs.All(t, eventFeedCaughtUp)),
+					CaughtUp: logtest.Picked(logs.All(t, eventFeedCaughtUp), "partition", "elapsed_seconds"),
 				}
 				if diff := cmp.Diff(tt.want, got); diff != "" {
 					t.Errorf("watch (-want +got):\n%s", diff)

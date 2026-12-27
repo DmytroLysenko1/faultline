@@ -16,7 +16,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/ids"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/kind"
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
@@ -107,7 +106,7 @@ func newHarness(journalErr error) harness {
 	}
 	return harness{
 		Journal: journal,
-		Accept:  newAcceptBatch(journal),
+		Accept:  ingest.NewAcceptBatch(journal, nil),
 	}
 }
 
@@ -612,7 +611,7 @@ func executeConcurrently(t *testing.T, accept *ingest.AcceptBatch, inputs []span
 }
 
 func TestStatsSumConcurrentRequestsExactly(t *testing.T) {
-	accept := newAcceptBatch(&sizeGatedJournal{})
+	accept := ingest.NewAcceptBatch(&sizeGatedJournal{}, nil)
 	accepted := []spanInput{
 		validInput(firstSpanID),
 		validInput(secondSpanID),
@@ -765,11 +764,4 @@ func TestAPanickingNormalisationIsARefusedBatch(t *testing.T) {
 	if diff := cmp.Diff(want, h.Accept.Stats()); diff != "" {
 		t.Errorf("stats after the next batch (-want +got):\n%s", diff)
 	}
-}
-
-func newAcceptBatch(journal interface {
-	Append(ctx context.Context, received []span.Span) error
-},
-) *ingest.AcceptBatch {
-	return ingest.NewAcceptBatch(journal, operation.NewNormalizer(nil))
 }

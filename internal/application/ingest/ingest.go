@@ -96,13 +96,10 @@ type AcceptBatch struct {
 	empty      atomic.Int64
 }
 
-func NewAcceptBatch(journal SpanJournal, normalizer *operation.Normalizer) *AcceptBatch {
-	if normalizer == nil {
-		panic("ingest: NewAcceptBatch needs an operation normalizer")
-	}
+func NewAcceptBatch(journal SpanJournal, rules *operation.Rules) *AcceptBatch {
 	return &AcceptBatch{
 		journal:    journal,
-		normalizer: normalizer,
+		normalizer: operation.NewNormalizer(rules),
 	}
 }
 

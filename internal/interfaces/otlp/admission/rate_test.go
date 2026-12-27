@@ -91,8 +91,8 @@ func TestATokenSpendsAtMostItsPartOfTheRate(t *testing.T) {
 	begin := clock.Now()
 	enterAndLeave(gate, tokenB)
 	heavyAdmitted := 0
-	for step := range rateRun / time.Millisecond {
-		clock.Set(begin.Add(step * time.Millisecond))
+	for step := range rateRun.Milliseconds() {
+		clock.Set(begin.Add(time.Duration(step) * time.Millisecond))
 		if step%100 == 0 {
 			enterAndLeave(gate, tokenB)
 		}

@@ -88,15 +88,6 @@ func TestAcceptBatchSharesOneStringPerOperationNameInARequest(t *testing.T) {
 	}
 }
 
-func TestNewAcceptBatchWithoutANormalizerPanics(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("NewAcceptBatch without a normalizer did not panic")
-		}
-	}()
-	ingest.NewAcceptBatch(&fakeJournal{}, nil)
-}
-
 func TestAcceptBatchAllocatesOneNamePerDistinctOperation(t *testing.T) {
 	records := make(recordSource, 0, 64)
 	for i := range cap(records) {

@@ -8,27 +8,30 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 )
 
-type Codec[K comparable, C any] interface {
+type Encoder[K comparable, C any] interface {
 	WriteKey(w *checkpoint.Writer, key K)
-	ReadKey(r *checkpoint.Reader) K
 	WriteCell(w *checkpoint.Writer, cell *C)
+}
+
+type Decoder[K comparable, C any] interface {
+	ReadKey(r *checkpoint.Reader) K
 	ReadCell(r *checkpoint.Reader, cell *C)
 }
 
-func (w *Windows[K, C]) WriteCheckpoint(out *checkpoint.Writer, codec Codec[K, C]) {
+func (w *Windows[K, C]) WriteCheckpoint(out *checkpoint.Writer, encoder Encoder[K, C]) {
 	if w.batch.open {
 		panic("stream: WriteCheckpoint while a batch is open")
 	}
 	out.Count(len(w.series))
 	w.writeBatch(out)
 	w.writeStats(out)
-	w.writeSeries(out, codec)
+	w.writeSeries(out, encoder)
 	out.Count(len(w.free))
 	for _, series := range w.free {
 		out.Count(int(series))
 	}
 	for position := range w.buckets {
-		w.writeBucket(out, codec, position)
+		w.writeBucket(out, encoder, position)
 	}
 }
 
@@ -60,17 +63,17 @@ func (w *Windows[K, C]) onHorizon(b *bucket, position int) bool {
 		b.final == (b.windowID < w.batch.openFrom)
 }
 
-func (w *Windows[K, C]) writeSeries(out *checkpoint.Writer, codec Codec[K, C]) {
+func (w *Windows[K, C]) writeSeries(out *checkpoint.Writer, encoder Encoder[K, C]) {
 	out.Count(len(w.index))
 	for series := range w.series {
 		if w.series[series].live > 0 {
 			out.Count(series)
-			codec.WriteKey(out, w.series[series].key)
+			encoder.WriteKey(out, w.series[series].key)
 		}
 	}
 }
 
-func (w *Windows[K, C]) writeBucket(out *checkpoint.Writer, codec Codec[K, C], position int) {
+func (w *Windows[K, C]) writeBucket(out *checkpoint.Writer, encoder Encoder[K, C], position int) {
 	b := &w.buckets[position]
 	out.Bool(b.live)
 	if !b.live {
@@ -83,7 +86,7 @@ func (w *Windows[K, C]) writeBucket(out *checkpoint.Writer, codec Codec[K, C], p
 		s := w.slotAt(series, position)
 		out.Count(int(series))
 		out.Uint(uint64(s.flags))
-		codec.WriteCell(out, &s.cell)
+		encoder.WriteCell(out, &s.cell)
 	}
 }
 
@@ -92,7 +95,7 @@ func Restore[K comparable, C any](
 	options Options,
 	sink Sink[K, C],
 	r *checkpoint.Reader,
-	codec Codec[K, C],
+	decoder Decoder[K, C],
 ) (*Windows[K, C], error) {
 	w, err := New(cfg, options, sink)
 	if err != nil {
@@ -100,7 +103,7 @@ func Restore[K comparable, C any](
 	}
 	restore := windowsRestore[K, C]{
 		windows: w,
-		codec:   codec,
+		decoder: decoder,
 		saved:   r.Count(options.Capacity),
 	}
 	restore.read(r)
@@ -109,7 +112,7 @@ func Restore[K comparable, C any](
 
 type windowsRestore[K comparable, C any] struct {
 	windows *Windows[K, C]
-	codec   Codec[K, C]
+	decoder Decoder[K, C]
 	saved   int
 }
 
@@ -138,7 +141,7 @@ func (x *windowsRestore[K, C]) readSeries(r *checkpoint.Reader) {
 	count, previous := r.Count(x.saved), int32(-1)
 	for range count {
 		series := x.seriesIndex(r)
-		key := x.codec.ReadKey(r)
+		key := x.decoder.ReadKey(r)
 		if _, repeated := w.index[key]; repeated || series <= previous {
 			r.Fail("window series are repeated or out of order")
 			return
@@ -210,7 +213,7 @@ func (x *windowsRestore[K, C]) readMember(r *checkpoint.Reader, position int) {
 		return
 	}
 	s.flags = readSlotFlags(r)
-	x.codec.ReadCell(r, &s.cell)
+	x.decoder.ReadCell(r, &s.cell)
 	w.buckets[position].members = append(w.buckets[position].members, series)
 	w.series[series].live++
 }

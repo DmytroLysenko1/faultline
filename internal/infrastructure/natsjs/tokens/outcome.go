@@ -24,7 +24,7 @@ const (
 type move uint8
 
 const (
-	moveDone move = iota
+	moveDone move = iota + 1
 	moveRetry
 	moveSettle
 	moveFail
@@ -33,7 +33,7 @@ const (
 type keyState uint8
 
 const (
-	keyAbsent keyState = iota
+	keyAbsent keyState = iota + 1
 	keyPresent
 	keyOwn
 	keyForeign
@@ -128,6 +128,17 @@ func notStored(err error) bool {
 func byReason(rules map[natsjs.Reason]next, err error) next {
 	if rule, found := rules[natsjs.Classify(err).Reason]; found {
 		return rule
+	}
+	return fail(tokenadmin.ErrOutcomeUnknown)
+}
+
+func freshSettled(state keyState) next {
+	switch state {
+	case keyForeign:
+		return fail(tokenadmin.ErrIDTaken)
+	case keyAbsent, keyPresent, keyOwn, keyUnreadable:
+		return done()
+	case keyInvalid:
 	}
 	return fail(tokenadmin.ErrOutcomeUnknown)
 }

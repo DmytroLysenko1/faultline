@@ -82,7 +82,10 @@ func unlimited(tb testing.TB, listener net.Listener) *connlimit.Listener {
 
 func serveGuarded(t *testing.T, acceptor otlptest.AcceptorFunc, guards otlp.Guards, settings otlp.Options) {
 	t.Helper()
-	received := otlp.NewIngest(t.Context(), acceptor, guards, settings)
+	received, err := otlp.NewIngest(t.Context(), acceptor, guards, settings)
+	if err != nil {
+		t.Fatalf("NewIngest: %v", err)
+	}
 	var serving sync.WaitGroup
 	if guards.HTTP != nil {
 		serving.Go(func() {

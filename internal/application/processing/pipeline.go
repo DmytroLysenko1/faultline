@@ -16,7 +16,7 @@ const (
 	HeldSnapshots          = 1
 )
 
-type Delivery interface {
+type Delivery interface { //nolint:interfacebloat // the pipeline calls all four on every delivery
 	Batch() *batch.Batch
 	Bytes() int64
 	Position() Position

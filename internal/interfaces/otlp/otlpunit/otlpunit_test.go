@@ -30,6 +30,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/signaltest"
 )
 
@@ -41,6 +42,8 @@ const (
 var (
 	errServe           = errors.New("serve failed on stop")
 	errNoAuthenticator = errors.New("no authenticator")
+	errCloseGRPC       = errors.New("the grpc port does not close")
+	errCloseHTTP       = errors.New("the http port does not close")
 )
 
 func unservedAddress() netaddr.ListenAddress {
@@ -61,6 +64,83 @@ func layerOf(tb testing.TB, config *Config, auth authSource) rolestack.Layer {
 		tb.Fatalf("Layer: %v", err)
 	}
 	return current
+}
+
+type failingClose struct {
+	net.Listener
+
+	err error
+}
+
+func (f failingClose) Close() error {
+	return errors.Join(f.Listener.Close(), f.err)
+}
+
+func TestAnIngestThatCannotBeBuiltClosesItsListeners(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    func(config *Config) *Config
+		want    listenCounts
+		wantErr []error
+	}{
+		{
+			name: "the grpc port alone",
+			args: func(config *Config) *Config {
+				return config
+			},
+			want: listenCounts{
+				Started: 1,
+				Open:    []string{},
+			},
+			wantErr: []error{errCloseGRPC},
+		},
+		{
+			name: "both ports",
+			args: withHTTP,
+			want: listenCounts{
+				Started: 2,
+				Open:    []string{},
+			},
+			wantErr: []error{errCloseGRPC, errCloseHTTP},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			listens := &porttest.Listens{}
+			config := tt.args(servingConfig(porttest.LoopbackAddress(), maxConnections, &logtest.Buffer{}))
+			unit := layerOf(t, config, otlptest.AdmittingSource(t)).Unit.(*receiver)
+			unit.openListener = func(ctx context.Context, network, address string) (net.Listener, error) {
+				opened, err := listens.Listen(ctx, network, address)
+				return failingClose{
+					Listener: opened,
+					err:      tt.wantErr[listens.Count()-1],
+				}, err
+			}
+			open, err := unit.listen(t.Context())
+			if err != nil {
+				t.Fatalf("listen: %v", err)
+			}
+
+			err = unit.serve(t.Context(), open, nil, nil)
+
+			failed, staged := errors.AsType[*rolestack.StageError](err)
+			if !staged || failed.Stage != "otlp/ingest" {
+				t.Errorf("serve without an admission = %v, want a failure at the stage otlp/ingest", err)
+			}
+			for _, want := range tt.wantErr {
+				if !errors.Is(err, want) {
+					t.Errorf("serve = %v, want it to report %v", err, want)
+				}
+			}
+			difftest.Assert(t, "listens", tt.want, listenCounts{
+				Started: listens.Count(),
+				Open:    listens.Open(),
+			})
+			if err := unit.Stop(t.Context()); err != nil {
+				t.Errorf("Stop after the refused start: %v", err)
+			}
+		})
+	}
 }
 
 type servedIngest interface {

@@ -54,7 +54,7 @@ func NewHolding(requests int) Holding {
 	return Holding{
 		Arrived: make(chan struct{}, requests),
 		Release: make(chan struct{}),
-		accept:  ingest.NewAcceptBatch(DiscardJournal{}, operation.NewNormalizer(nil)),
+		accept:  ingest.NewAcceptBatch(DiscardJournal{}, nil),
 	}
 }
 

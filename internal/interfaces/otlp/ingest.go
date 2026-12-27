@@ -38,9 +38,9 @@ type IngestStats struct {
 	Undecodable  uint64
 }
 
-func NewIngest(ctx context.Context, acceptor spanAcceptor, guards Guards, options Options) *Ingest {
+func NewIngest(ctx context.Context, acceptor spanAcceptor, guards Guards, options Options) (*Ingest, error) {
 	if err := errors.Join(guards.validate(), options.validate()); err != nil {
-		panic(err)
+		return nil, err
 	}
 	shared := newEvents(options)
 	handlers, cancelHandlers := context.WithCancel(context.WithoutCancel(ctx))
@@ -60,7 +60,7 @@ func NewIngest(ctx context.Context, acceptor spanAcceptor, guards Guards, option
 		acceptor: acceptor,
 	}
 	ingest.buildServers(handlers, receiver, options)
-	return ingest
+	return ingest, nil
 }
 
 func (i *Ingest) buildServers(ctx context.Context, receiver exportAcceptor, options Options) {

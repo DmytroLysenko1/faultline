@@ -135,7 +135,7 @@ func outputChoice(stdout *os.File, file string, toStdout bool) error {
 }
 
 func terminalOutput(stdout *os.File) error {
-	if !term.IsTerminal(int(stdout.Fd())) { //nolint:gosec // G115: a file descriptor fits an int
+	if !term.IsTerminal(int(stdout.Fd())) {
 		return fielderr.Refused(errNoOutput)
 	}
 	return nil
