@@ -8,7 +8,6 @@ import (
 	"math"
 	"runtime"
 	"slices"
-	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -96,8 +95,16 @@ func followsQuietly(*tail.Reading) error {
 	return nil
 }
 
-func followOf(role string) func(*tail.Reading) error {
-	if holdsPartition(role) {
+func dutiesOf(role string) rights.Duties {
+	duties, err := rights.RoleDuties(role)
+	if err != nil {
+		panic(err)
+	}
+	return duties
+}
+
+func followOf(duties rights.Duties) func(*tail.Reading) error {
+	if duties.HoldsPartition {
 		return followsQuietly
 	}
 	return nil
@@ -106,6 +113,7 @@ func followOf(role string) func(*tail.Reading) error {
 func tailsOf(role string, partitions int, source timeSource, answer streamAnswer) (*tails, *scriptedReads) {
 	topology := rightstest.Topology()
 	topology.Partitions = partitions
+	duties := dutiesOf(role)
 	reads := &scriptedReads{
 		answer: answer,
 	}
@@ -114,8 +122,8 @@ func tailsOf(role string, partitions int, source timeSource, answer streamAnswer
 	}, &TailConfig{
 		Streams: topology,
 		Clock:   source,
-		Follow:  followOf(role),
-	})
+		Follow:  followOf(duties),
+	}, duties)
 	watch.reads, watch.started = reads, source.Now()
 	return watch, reads
 }
@@ -387,6 +395,25 @@ func TestStopEndsASilentReadAndTheReportDoesNotWait(t *testing.T) {
 	})
 }
 
+func TestTheOwnStopIsNoFailureOfNATS(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		watch, reads := tailsOf(rights.AllName, 1, clock.System{}, answersWith(clock.System{}))
+		watch.sweep(t.Context())
+		reads.answer = neverAnswers
+		watch.watch(t.Context(), rolestacktest.Idle(), reads)
+		synctest.Wait()
+
+		if err := watch.Stop(t.Context()); err != nil {
+			t.Errorf("Stop = %v, want nil", err)
+		}
+		synctest.Wait()
+
+		last := watch.partitions[0].published.Load()
+		difftest.Assert(t, "reasons after the stop", []unreadReason{reasonNone, reasonNone},
+			[]unreadReason{last.stream.reason, last.position.reason})
+	})
+}
+
 func TestTheTailsEndOnlyWithTheirStop(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		watch, reads := tailsOf(rights.IngesterName, 1, clock.System{}, answersWith(clock.System{}))
@@ -534,7 +561,7 @@ func TestTailsReadAtStartAndOnEveryAsk(t *testing.T) {
 					}
 					return quietReading(clock.System{}), nil
 				})
-				if holdsPartition(tt.role) {
+				if watch.duties.HoldsPartition {
 					watch.config.Follow = func(*tail.Reading) error {
 						calls = append(calls, "follow")
 						return nil
@@ -630,7 +657,7 @@ func TestARoleNamesItsOwnDoubt(t *testing.T) {
 			role:   rights.AllName,
 			follow: tail.ErrBeyondTail,
 			want: doubtSeen{
-				Labels: []string{"p0/stream", "p0/position/position_beyond_tail"},
+				Labels: []string{"p0/position/position_beyond_tail"},
 				State:  selfalert.StateRaised,
 				Worst:  "p0/position/position_beyond_tail",
 			},
@@ -640,7 +667,7 @@ func TestARoleNamesItsOwnDoubt(t *testing.T) {
 			role:   rights.ProcessorName,
 			follow: tail.ErrRecordsGone,
 			want: doubtSeen{
-				Labels: []string{"p0/stream", "p0/position/records_gone"},
+				Labels: []string{"p0/position/records_gone"},
 				State:  selfalert.StateRaised,
 				Worst:  "p0/position/records_gone",
 			},
@@ -650,7 +677,7 @@ func TestARoleNamesItsOwnDoubt(t *testing.T) {
 			role:   rights.ProcessorName,
 			stream: natsjs.ErrNoLeader,
 			want: doubtSeen{
-				Labels: []string{"p0/stream/no_leader", "p0/position/no_journal_reading"},
+				Labels: []string{"p0/stream/no_leader"},
 				State:  selfalert.StateRaised,
 				Worst:  "p0/stream/no_leader",
 			},
@@ -659,7 +686,7 @@ func TestARoleNamesItsOwnDoubt(t *testing.T) {
 			name: "all without a doubt",
 			role: rights.AllName,
 			want: doubtSeen{
-				Labels: []string{"p0/stream", "p0/position"},
+				Labels: []string{"p0/stream"},
 				State:  selfalert.StateOK,
 			},
 		},
@@ -891,11 +918,7 @@ func TestACutOffNodeProvesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ControlJetStream: %v", err)
 	}
-	watch.reads = &natsReads{
-		js:      js,
-		streams: topology,
-		clock:   watchClock,
-	}
+	watch.reads = watch.readsThrough(js)
 	watch.sweep(t.Context())
 	difftest.Assert(t, "the stream before the cut", []string{"p0/stream"}, streamLabels(t, watch, watchClock.Now()))
 
@@ -931,9 +954,5 @@ func leaderNode(t *testing.T, cluster *natsjstest.Cluster, stream string) int {
 	if !found {
 		t.Fatalf("no stream %s", stream)
 	}
-	node := -1
-	if _, err := fmt.Sscanf(strings.TrimSpace(info.Cluster.Leader), "n%d", &node); err != nil {
-		t.Fatalf("the leader of %s is %q: %v", stream, info.Cluster.Leader, err)
-	}
-	return node
+	return natsjstest.NodeOf(t, info.Cluster.Leader)
 }

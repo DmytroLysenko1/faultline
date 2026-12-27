@@ -1,6 +1,7 @@
 package selfalert
 
 import (
+	"cmp"
 	"log/slog"
 	"math"
 	"time"
@@ -119,13 +120,24 @@ func judged(measures []Measure, threshold float64) (Reading, verdict) {
 }
 
 func worstOf(measures []Measure) Measure {
-	var worst Measure
-	for index, measure := range measures {
-		if index == 0 || measure.AtLeast > worst.AtLeast {
-			worst = measure
+	if len(measures) == 0 {
+		return Measure{}
+	}
+	return measures[Worst(measures)]
+}
+
+func Worst(measures []Measure) int {
+	worst := 0
+	for index := range measures {
+		if measures[index].worseThan(measures[worst]) {
+			worst = index
 		}
 	}
 	return worst
+}
+
+func (m Measure) worseThan(other Measure) bool {
+	return cmp.Or(cmp.Compare(m.AtLeast, other.AtLeast), cmp.Compare(m.AtMost, other.AtMost)) > 0
 }
 
 func measured(partitions, above, unknown int) verdict {

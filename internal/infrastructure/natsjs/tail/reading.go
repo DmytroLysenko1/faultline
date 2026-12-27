@@ -1,23 +1,21 @@
 package tail
 
 import (
-	"cmp"
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 )
 
 const (
-	SweepInterval = rolestack.ReportInterval
-	ReadsPerVisit = 3
-	ReadBudget    = rolestack.RefreshAhead / ReadsPerVisit
-	FreshFor      = 2 * SweepInterval
+	FreshFor = time.Minute
+
+	ageField = "reading_age_seconds"
 )
 
 var (
@@ -88,6 +86,10 @@ func (r *Reading) Age(now time.Time) time.Duration {
 	return max(now.Sub(r.TakenAt), 0)
 }
 
+func (r *Reading) AgeAttr(now time.Time) slog.Attr {
+	return slog.Float64(ageField, r.Age(now).Seconds())
+}
+
 func (r *Reading) FinishedBy(position uint64) bool {
 	return position >= r.Last
 }
@@ -122,7 +124,10 @@ func (r *Reading) waitedSince(stamp time.Time) time.Duration {
 }
 
 func (r *Reading) refutes(known, position uint64) error {
-	return cmp.Or(BeyondTail(known, r.Last), RecordsGone(position, r.First))
+	if err := BeyondTail(known, r.Last); err != nil {
+		return err
+	}
+	return RecordsGone(position, r.First)
 }
 
 func BeyondTail(position, last uint64) error {

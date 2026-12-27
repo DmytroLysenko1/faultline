@@ -22,7 +22,7 @@ var (
 func LeaderInfo(ctx context.Context, js jetstream.JetStream, name string) (*jetstream.StreamInfo, error) {
 	stream, err := js.Stream(ctx, name)
 	if err != nil {
-		return nil, fmt.Errorf("read stream %s: %w", name, err)
+		return nil, wrapStream("read", name, err)
 	}
 	info := stream.CachedInfo()
 	if err := LeaderWithQuorum(info); err != nil {

@@ -68,6 +68,17 @@ func unobserved() *observed {
 	}
 }
 
+func (o *observed) after(asked time.Time, reading *tail.Reading, err error) *observed {
+	if err != nil {
+		reading = o.reading
+	}
+	return &observed{
+		reading:  reading,
+		stream:   o.stream.after(asked, err),
+		position: o.position,
+	}
+}
+
 func (o *observed) fill(now time.Time) selfalert.Measure {
 	if !o.reading.Fresh(now) {
 		return selfalert.AtLeast(0)
@@ -88,7 +99,7 @@ func (o *observed) streamAttrs(now time.Time) []slog.Attr {
 
 func readingAttrs(reading *tail.Reading, now time.Time) []slog.Attr {
 	attrs := []slog.Attr{
-		slog.Float64("reading_age_seconds", reading.Age(now).Seconds()),
+		reading.AgeAttr(now),
 		slog.Int64("bytes", reading.Bytes),
 		slog.Int64("max_bytes", reading.MaxBytes),
 		slog.Uint64("records", reading.Messages),

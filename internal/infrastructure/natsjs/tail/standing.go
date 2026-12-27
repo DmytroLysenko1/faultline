@@ -20,9 +20,9 @@ func (s *Standing) After(reading *Reading, position uint64) *Standing {
 	next := &Standing{
 		Doubt:    reading.refutes(s.position, position),
 		position: position,
-		seenAt:   reading.TakenAt,
+		seenAt:   reading.ServerTime,
 		waiting:  !reading.FinishedBy(position) && reading.Messages > 0,
-		since:    reading.TakenAt,
+		since:    reading.ServerTime,
 	}
 	if next.waiting && s.stoodAt(position) {
 		next.since = s.since
@@ -38,5 +38,5 @@ func (s *Standing) stood(position uint64) time.Duration {
 	if !s.stoodAt(position) {
 		return 0
 	}
-	return s.seenAt.Sub(s.since)
+	return max(s.seenAt.Sub(s.since), 0)
 }

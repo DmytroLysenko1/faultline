@@ -98,7 +98,7 @@ func (p *journalProgress) feedAttrs(now time.Time) []slog.Attr {
 	}
 	if p.reading.Fresh(now) {
 		attrs = append(attrs,
-			slog.Float64("reading_age_seconds", p.reading.Age(now).Seconds()),
+			p.reading.AgeAttr(now),
 			slog.Uint64("pending_records", p.reading.Pending(p.feed.FinishedThrough)),
 		)
 	}

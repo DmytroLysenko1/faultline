@@ -364,25 +364,20 @@ func TestAnIdleHealthyRestartIsOKAtOnce(t *testing.T) {
 		waittest.EventuallyWithin(t, "stuck on the broken record", checkpointDeadline, func() bool {
 			return !run.unit.feed.Stats().DeadLetterStalled.IsZero()
 		})
-		states := map[string]map[string]string{}
-		for name, waited := range map[string]time.Duration{
-			"just written": 0,
-			"after 70 s":   70 * time.Second,
-		} {
-			run.followedLater(t, cluster.URLs()[0], waited)
-			states[name] = judgedBy(t, run, time.Now())
-		}
+		run.followed(t)
+		run.followedLater(t, cluster.URLs()[0], 0)
+		justWritten := judgedBy(t, run, time.Now())
+		run.followedLater(t, cluster.URLs()[0], 70*time.Second)
+		later := judgedBy(t, run, time.Now())
 
-		difftest.Assert(t, "states while the record waits", map[string]map[string]string{
-			"just written": {
-				selfalert.CheckpointStale: "ok",
-				selfalert.FeedLagHigh:     "ok",
-			},
-			"after 70 s": {
-				selfalert.CheckpointStale: "unknown",
-				selfalert.FeedLagHigh:     "raised",
-			},
-		}, states)
+		difftest.Assert(t, "states of the record just written", map[string]string{
+			selfalert.CheckpointStale: "ok",
+			selfalert.FeedLagHigh:     "ok",
+		}, justWritten)
+		difftest.Assert(t, "states after 70 s", map[string]string{
+			selfalert.CheckpointStale: "unknown",
+			selfalert.FeedLagHigh:     "raised",
+		}, later)
 		proxy.Intercept(nil)
 		run.StopCleanly(t)
 	})

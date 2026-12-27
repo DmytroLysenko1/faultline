@@ -13,6 +13,7 @@ import (
 
 type visit struct {
 	at       time.Duration
+	answered time.Duration
 	first    uint64
 	last     uint64
 	position uint64
@@ -21,7 +22,7 @@ type visit struct {
 func (v *visit) reading() *tail.Reading {
 	return &tail.Reading{
 		TakenAt:    at(v.at),
-		ServerTime: at(v.at),
+		ServerTime: at(v.at + v.answered),
 		First:      v.first,
 		Last:       v.last,
 		LastTime:   at(v.at),
@@ -80,6 +81,46 @@ func TestStandingProvesOnlyWhatWasSeen(t *testing.T) {
 			},
 		},
 		{
+			name: "a slow first answer proves nothing about the time before it",
+			args: []visit{
+				{
+					answered: 2 * time.Second,
+					first:    1,
+					last:     10,
+					position: 5,
+				},
+				{
+					at:       30 * time.Second,
+					first:    1,
+					last:     20,
+					position: 5,
+				},
+			},
+			want: want{
+				Lag: selfalert.AtLeast(28),
+			},
+		},
+		{
+			name: "the clock of the server steps back",
+			args: []visit{
+				{
+					answered: time.Minute,
+					first:    1,
+					last:     10,
+					position: 5,
+				},
+				{
+					at:       30 * time.Second,
+					first:    1,
+					last:     20,
+					position: 5,
+				},
+			},
+			want: want{
+				Lag: selfalert.AtLeast(0),
+			},
+		},
+		{
 			name: "a position that moved starts again",
 			args: []visit{
 				{
@@ -133,7 +174,7 @@ func TestStandingProvesOnlyWhatWasSeen(t *testing.T) {
 				},
 			},
 			want: want{
-				Lag: selfalert.Within(0, 6*time.Second),
+				Lag: selfalert.Within(0, reportAfter),
 			},
 		},
 		{
@@ -160,7 +201,7 @@ func TestStandingProvesOnlyWhatWasSeen(t *testing.T) {
 				},
 			},
 			want: want{
-				Lag: selfalert.Within(0, 6*time.Second),
+				Lag: selfalert.Within(0, reportAfter),
 			},
 		},
 		{
@@ -217,7 +258,7 @@ func TestStandingProvesOnlyWhatWasSeen(t *testing.T) {
 				},
 			},
 			want: want{
-				Lag: selfalert.Within(0, 6*time.Second),
+				Lag: selfalert.Within(0, reportAfter),
 			},
 		},
 	}
@@ -230,7 +271,7 @@ func TestStandingProvesOnlyWhatWasSeen(t *testing.T) {
 			last := tt.args[len(tt.args)-1]
 			got := want{
 				Doubt: standing.Doubt,
-				Lag: standing.Lag(at(last.at+6*time.Second), last.reading(), &tail.Progress{
+				Lag: standing.Lag(at(last.at+reportAfter), last.reading(), &tail.Progress{
 					ReadThrough:     last.position,
 					FinishedThrough: last.position,
 					WaitingSince:    tt.waiting,

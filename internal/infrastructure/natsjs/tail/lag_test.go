@@ -2,6 +2,7 @@ package tail_test
 
 import (
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"testing"
 	"time"
@@ -14,7 +15,7 @@ import (
 )
 
 const (
-	reportAfter  = 6 * time.Second
+	reportAfter  = rolestack.RefreshAhead
 	floatDust    = 1e-6
 	flowSeed     = 9
 	randomFlows  = 3_000
@@ -177,6 +178,7 @@ func (f *flow) lag(now time.Duration) float64 {
 }
 
 type judgedLags struct {
+	limit   float64
 	wrong   []string
 	judged  int
 	proven  int
@@ -188,10 +190,10 @@ func (j *judgedLags) judge(what string, truth float64, got selfalert.Measure) {
 	if truth < got.AtLeast-floatDust || truth > got.AtMost+floatDust {
 		j.wrong = append(j.wrong, fmt.Sprintf("%s: %.3f outside [%.3f, %.3f]", what, truth, got.AtLeast, got.AtMost))
 	}
-	if got.AtMost <= 30 {
+	if got.AtMost <= j.limit {
 		j.proven++
 	}
-	if got.AtLeast > 30 {
+	if got.AtLeast > j.limit {
 		j.overdue++
 	}
 }
@@ -202,7 +204,7 @@ func (j *judgedLags) follow(seed uint64) {
 	restarted := time.Duration(random.Int64N(int64(5 * time.Minute)))
 	standing := tail.StandingAt(countBy(made.finished, restarted))
 	var reading *tail.Reading
-	for swept := restarted; swept < flowReports; swept += tail.SweepInterval {
+	for swept := restarted; swept < flowReports; swept += rolestack.ReportInterval {
 		if random.IntN(6) > 0 {
 			reading = made.reading(swept)
 			standing = standing.After(reading, countBy(made.finished, swept))
@@ -216,8 +218,25 @@ func (j *judgedLags) follow(seed uint64) {
 	}
 }
 
+func lagLimit(t *testing.T) float64 {
+	t.Helper()
+	raised := selfalert.NewEvaluator(selfalert.FeedRules()).Evaluate(&selfalert.Sample{
+		Feed: &selfalert.Feed{
+			Lags: []selfalert.Measure{
+				selfalert.Exactly(math.MaxFloat64),
+			},
+		},
+	})
+	if len(raised) != 1 {
+		t.Fatalf("%d alerts raised by an endless lag, want one", len(raised))
+	}
+	return raised[0].Reading.Threshold
+}
+
 func TestLagBoundsHoldTheTruth(t *testing.T) {
-	var seen judgedLags
+	seen := judgedLags{
+		limit: lagLimit(t),
+	}
 	for seed := range uint64(randomFlows) {
 		seen.follow(seed)
 	}

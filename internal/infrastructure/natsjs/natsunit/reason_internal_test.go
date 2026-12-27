@@ -21,13 +21,15 @@ import (
 type unreadSeen struct {
 	Labels []string
 	Worst  string
+	Above  int
 	Group  map[string]any
 }
 
 func refusedStream(reason string) unreadSeen {
 	return unreadSeen{
-		Labels: []string{"p0/stream/" + reason, "p0/position/no_journal_reading"},
+		Labels: []string{"p0/stream/" + reason},
 		Worst:  "p0/stream/" + reason,
+		Above:  1,
 		Group: map[string]any{
 			"partition":     "p0",
 			"stream_unread": reason,
@@ -37,8 +39,9 @@ func refusedStream(reason string) unreadSeen {
 
 func doubtedPosition(reason string) unreadSeen {
 	return unreadSeen{
-		Labels: []string{"p0/stream", "p0/position/" + reason},
+		Labels: []string{"p0/position/" + reason},
 		Worst:  "p0/position/" + reason,
+		Above:  1,
 		Group: map[string]any{
 			"partition":           "p0",
 			"reading_age_seconds": float64(0),
@@ -65,8 +68,9 @@ func TestEveryUnreadReasonIsNamed(t *testing.T) {
 		{
 			name: "not read yet",
 			want: unreadSeen{
-				Labels: []string{"p0/stream/not_read_yet", "p0/position/not_read_yet"},
+				Labels: []string{"p0/stream/not_read_yet"},
 				Worst:  "p0/stream/not_read_yet",
+				Above:  1,
 				Group: map[string]any{
 					"partition":     "p0",
 					"stream_unread": "not_read_yet",
@@ -144,7 +148,7 @@ func TestEveryUnreadReasonIsNamed(t *testing.T) {
 			}
 			for range 2 {
 				for _, line := range evaluator.Evaluate(sample) {
-					got.Worst = line.Reading.Partition
+					got.Worst, got.Above = line.Reading.Partition, line.Reading.Above
 				}
 				sample.Now = sample.Now.Add(rolestack.ReportInterval)
 			}
