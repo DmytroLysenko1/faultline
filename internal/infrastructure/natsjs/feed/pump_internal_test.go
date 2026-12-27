@@ -356,6 +356,29 @@ func TestPositionsOnlyGrowAndARemovedRangeIsCountedAsAGap(t *testing.T) {
 			sequences: []uint64{9, 10},
 			wantGaps:  2,
 		},
+		{
+			name:      "a first start leaves out what a late replica still holds before its start",
+			first:     7,
+			sequences: []uint64{5, 6, 7, 8},
+		},
+		{
+			name:      "a first start counts only the gap behind its start",
+			first:     7,
+			sequences: []uint64{5, 9},
+			wantGaps:  2,
+		},
+		{
+			name:      "a first start is strict from its first record on",
+			first:     7,
+			sequences: []uint64{5, 7, 6},
+			wantErr:   ErrConsumerLost,
+		},
+		{
+			name:      "a resumed start takes nothing at its position",
+			after:     10,
+			sequences: []uint64{10, 11},
+			wantErr:   ErrConsumerLost,
+		},
 		{name: "a hole in the middle", sequences: []uint64{1, 2, 5}, wantGaps: 2},
 		{name: "a hole right after the checkpoint", after: 10, sequences: []uint64{13}, wantGaps: 2},
 		{name: "a record read twice stops the feed", sequences: []uint64{1, 2, 2}, wantErr: ErrConsumerLost},
@@ -392,6 +415,53 @@ func TestPositionsOnlyGrowAndARemovedRangeIsCountedAsAGap(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestARecordBeforeTheFirstStartIsNeitherReadNorHandedOut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := open(t, &Start{}, testOptions(), &fakeStream{
+			atOpen: identity{
+				Created: streamCreated(),
+				First:   7,
+				Last:    lastStreamRecord,
+			},
+		})
+		h.reader.push(
+			step{next: garbageAt(5)},
+			step{next: batchAt(t, 6, spansOf(t, 0), at(0), at(0))},
+		)
+		synctest.Wait()
+		before := h.feed.Progress()
+		h.reader.push(step{next: batchAt(t, 7, spansOf(t, 0), at(time.Second), at(time.Second))})
+
+		got, err := receiveNow(t, h.feed)
+		if err != nil {
+			t.Fatalf("Receive: %v", err)
+		}
+
+		if diff := cmp.Diff(tail.Progress{
+			ReadThrough:     6,
+			FinishedThrough: 6,
+		}, before); diff != "" {
+			t.Errorf("progress before the first record (-want +got):\n%s", diff)
+		}
+		if diff := cmp.Diff([]received{
+			{
+				Sequence:   7,
+				ReceivedAt: at(time.Second),
+				Spans:      spansPerRecord,
+			},
+		}, summarize(got)); diff != "" {
+			t.Errorf("handed out (-want +got):\n%s", diff)
+		}
+		if diff := cmp.Diff(Stats{
+			Read:             1,
+			DeliveredBatches: 1,
+			PurgedThrough:    6,
+		}, h.feed.Stats()); diff != "" {
+			t.Errorf("stats (-want +got):\n%s", diff)
+		}
+	})
 }
 
 func TestTheCreditHoldsThePumpUntilADeliveryIsReleased(t *testing.T) {
