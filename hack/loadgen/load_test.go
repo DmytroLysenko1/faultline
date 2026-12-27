@@ -1,0 +1,412 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
+)
+
+var targets = []string{"x", "y"}
+
+type attemptAt struct {
+	At   time.Duration
+	Body []byte
+}
+
+type scripted struct {
+	began    time.Time
+	takes    time.Duration
+	outcomes []outcome
+	broken   error
+	seen     []attemptAt
+}
+
+func (s *scripted) send(ctx context.Context, body []byte) outcome {
+	s.seen = append(s.seen, attemptAt{
+		At:   time.Since(s.began),
+		Body: bytes.Clone(body),
+	})
+	if !pause(ctx, s.takes) {
+		return unanswered("no answer", 0)
+	}
+	if len(s.outcomes) == 0 {
+		return accepted(0)
+	}
+	answered := s.outcomes[0]
+	if len(s.outcomes) > 1 {
+		s.outcomes = s.outcomes[1:]
+	}
+	return answered
+}
+
+func (s *scripted) close() error {
+	return s.broken
+}
+
+func (s *scripted) times() []time.Duration {
+	at := make([]time.Duration, 0, len(s.seen))
+	for _, attempted := range s.seen {
+		at = append(at, attempted.At)
+	}
+	return at
+}
+
+func called(source, target string, calls, unknown int) expectedEdge {
+	return expectedEdge{
+		Source:       source,
+		Target:       target,
+		Calls:        calls,
+		UnknownCalls: unknown,
+	}
+}
+
+func testTemplates(graphs int) []template {
+	templates := make([]template, graphs)
+	for index := range templates {
+		templates[index] = template{
+			Wire:     []byte("0123456789abcdef"),
+			Spans:    5,
+			Observed: 4,
+			Calls: map[edge]int{
+				called("b", targets[index], 0, 0).edge: 1,
+				called("a", targets[index], 0, 0).edge: 2,
+			},
+			spots: []spot{
+				{
+					start: 8,
+					end:   8,
+				},
+			},
+		}
+	}
+	return templates
+}
+
+func driven(t *testing.T, o *options, to ...*scripted) *result {
+	t.Helper()
+	return drivenWithin(t.Context(), t, o, to...)
+}
+
+func drivenWithin(ctx context.Context, t *testing.T, o *options, to ...*scripted) *result {
+	t.Helper()
+	current, senders := prepared(o, to)
+	total, err := current.drive(ctx, senders)
+	if err != nil {
+		t.Fatalf("drive: %v", err)
+	}
+	return current.result(total)
+}
+
+func prepared(o *options, to []*scripted) (*load, []sender) {
+	source := clock.System{}
+	o.Workers = len(to)
+	current := &load{
+		clock:     source,
+		options:   o,
+		templates: testTemplates(o.Graphs),
+		began:     source.Now(),
+		firstID:   1,
+	}
+	senders := make([]sender, 0, len(to))
+	for _, one := range to {
+		one.began = current.began
+		senders = append(senders, one)
+	}
+	return current, senders
+}
+
+func TestAPacedRunSendsOnTheScheduleWhateverTheAnswersTake(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		quick := &scripted{
+			takes: 10 * time.Millisecond,
+		}
+		got := driven(t, &options{
+			Graphs:   1,
+			Rate:     10,
+			Duration: 300 * time.Millisecond,
+		}, quick)
+		if diff := cmp.Diff([]time.Duration{0, 100 * time.Millisecond, 200 * time.Millisecond}, quick.times()); diff != "" {
+			t.Errorf("sent at (-want +got):\n%s", diff)
+		}
+		if got.Late != 0 || got.P99Ms != 10 || got.MeasuredRequests != 3 {
+			t.Errorf("late %d, p99 %v ms, measured %d, want 0, 10, 3", got.Late, got.P99Ms, got.MeasuredRequests)
+		}
+	})
+}
+
+func TestALateRequestIsCountedAndItsWaitIsMeasuredFromTheSchedule(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		slow := &scripted{
+			takes: 150 * time.Millisecond,
+		}
+		got := driven(t, &options{
+			Graphs:   1,
+			Rate:     10,
+			Duration: 500 * time.Millisecond,
+		}, slow)
+		want := []time.Duration{0, 150 * time.Millisecond, 300 * time.Millisecond, 450 * time.Millisecond, 600 * time.Millisecond}
+		if diff := cmp.Diff(want, slow.times()); diff != "" {
+			t.Errorf("sent at (-want +got):\n%s", diff)
+		}
+		if got.Late != 4 || got.Requests != 5 || got.MeasuredRequests != 3 {
+			t.Errorf("late %d, requests %d, measured %d, want 4, 5, 3", got.Late, got.Requests, got.MeasuredRequests)
+		}
+		if got.P50Ms != 200 || got.P95Ms != 250 || got.P99Ms != 250 {
+			t.Errorf("p50 %v, p95 %v, p99 %v ms, want 200, 250, 250", got.P50Ms, got.P95Ms, got.P99Ms)
+		}
+	})
+}
+
+func TestARunWithoutARateSendsTheNextRequestOnTheAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		first := &scripted{
+			takes: 100 * time.Millisecond,
+		}
+		second := &scripted{
+			takes: 100 * time.Millisecond,
+		}
+		o := &options{
+			Graphs:   2,
+			Warmup:   250 * time.Millisecond,
+			Duration: 450 * time.Millisecond,
+		}
+		got := driven(t, o, first, second)
+		if got.Requests != 10 || got.MeasuredRequests != 4 || got.Late != 0 {
+			t.Errorf("requests %d, measured %d, late %d, want 10, 4, 0", got.Requests, got.MeasuredRequests, got.Late)
+		}
+		want := []expectedEdge{
+			called("a", "x", 10, 0),
+			called("a", "y", 10, 0),
+			called("b", "x", 5, 0),
+			called("b", "y", 5, 0),
+		}
+		if diff := cmp.Diff(want, got.Edges, cmp.AllowUnexported(expectedEdge{})); diff != "" {
+			t.Errorf("edges (-want +got):\n%s", diff)
+		}
+		if got.Spans != 50 || got.Observed != 40 || got.Matched != 30 || got.SpansPerRequest != 5 || got.BytesPerRequest != 16 {
+			t.Errorf("spans %d, observed %d, matched %d, spans per request %d, bytes per request %d",
+				got.Spans, got.Observed, got.Matched, got.SpansPerRequest, got.BytesPerRequest)
+		}
+		if from, to := got.MeasuredFromMs-got.StartedAtMs, got.MeasuredToMs-got.StartedAtMs; from != 250 || to != 450 {
+			t.Errorf("measured from %d to %d ms, want 250 to 450", from, to)
+		}
+	})
+}
+
+func TestARetrySendsTheSameBytesLaterAndLater(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		refusing := &scripted{
+			outcomes: []outcome{
+				unanswered("Unavailable", 0),
+				unanswered("Unavailable", 0),
+				unanswered("ResourceExhausted", 7*time.Second),
+				accepted(3),
+			},
+		}
+		got := driven(t, &options{
+			Graphs:   1,
+			Rate:     1,
+			Duration: time.Second,
+		}, refusing)
+		want := []time.Duration{0, 500 * time.Millisecond, 1250 * time.Millisecond, 8250 * time.Millisecond}
+		if diff := cmp.Diff(want, refusing.times()); diff != "" {
+			t.Errorf("sent at (-want +got):\n%s", diff)
+		}
+		for _, attempted := range refusing.seen {
+			if !bytes.Equal(attempted.Body, refusing.seen[0].Body) {
+				t.Errorf("the attempt at %s sent other bytes", attempted.At)
+			}
+		}
+		if diff := cmp.Diff(map[string]int{
+			"Unavailable":       2,
+			"ResourceExhausted": 1,
+		}, got.Answers); diff != "" {
+			t.Errorf("answers (-want +got):\n%s", diff)
+		}
+		if got.Retries != 3 || got.RejectedSpans != 3 || got.Requests != 1 || got.Unknown != 0 {
+			t.Errorf("retries %d, rejected spans %d, requests %d, unknown %d, want 3, 3, 1, 0",
+				got.Retries, got.RejectedSpans, got.Requests, got.Unknown)
+		}
+	})
+}
+
+func TestWorkersThatFailTogetherRetryApart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		once := []outcome{unanswered("Unavailable", 0), accepted(0)}
+		first := &scripted{
+			outcomes: once,
+		}
+		second := &scripted{
+			outcomes: once,
+		}
+		driven(t, &options{
+			Graphs:   1,
+			Duration: time.Nanosecond,
+		}, first, second)
+		want := [][]time.Duration{{0, 500 * time.Millisecond}, {0, time.Second}}
+		if diff := cmp.Diff(want, [][]time.Duration{first.times(), second.times()}); diff != "" {
+			t.Errorf("sent at (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func TestARequestNeverAnsweredIsUnknownAndNotLost(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		silent := &scripted{
+			takes: time.Hour,
+		}
+		got := driven(t, &options{
+			Graphs:   1,
+			Rate:     1,
+			Duration: time.Second,
+		}, silent)
+		want := []expectedEdge{
+			called("a", "x", 0, 2),
+			called("b", "x", 0, 1),
+		}
+		if diff := cmp.Diff(want, got.Edges, cmp.AllowUnexported(expectedEdge{})); diff != "" {
+			t.Errorf("edges (-want +got):\n%s", diff)
+		}
+		if got.Unknown != 1 || got.UnknownObserved != 4 || got.Requests != 0 || got.Refused != 0 || got.MeasuredRequests != 0 {
+			t.Errorf("unknown %d, unknown observed %d, requests %d, refused %d, measured %d",
+				got.Unknown, got.UnknownObserved, got.Requests, got.Refused, got.MeasuredRequests)
+		}
+		times := silent.times()
+		if times[1] != 5500*time.Millisecond {
+			t.Errorf("the second attempt is at %s, want 5.5s: 5 s without an answer and half a second", times[1])
+		}
+		last := times[len(times)-1]
+		if last > 5*time.Minute || last < 4*time.Minute+30*time.Second {
+			t.Errorf("the last attempt is at %s, want one in the last half a minute of the 5 minutes", last)
+		}
+	})
+}
+
+func TestARefusedRequestIsNotSentAgainAndIsNotExpected(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		refusing := &scripted{
+			outcomes: []outcome{refusedForGood("Unauthenticated")},
+		}
+		got := driven(t, &options{
+			Graphs:   1,
+			Rate:     1,
+			Duration: time.Second,
+		}, refusing)
+		if len(refusing.seen) != 1 || got.Refused != 1 || got.Requests != 0 || got.Unknown != 0 || len(got.Edges) != 0 {
+			t.Errorf("attempts %d, refused %d, requests %d, unknown %d, edges %v",
+				len(refusing.seen), got.Refused, got.Requests, got.Unknown, got.Edges)
+		}
+	})
+}
+
+func TestAStoppedRunSendsNothingMore(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+		defer cancel()
+		quick := &scripted{}
+		got := drivenWithin(ctx, t, &options{
+			Graphs:   1,
+			Rate:     10,
+			Duration: time.Hour,
+		}, quick)
+		if len(quick.seen) != 3 || got.Requests != 3 || got.Unknown != 0 {
+			t.Errorf("attempts %d, requests %d, unknown %d, want 3, 3, 0", len(quick.seen), got.Requests, got.Unknown)
+		}
+	})
+}
+
+func TestEveryRequestGetsItsOwnNumberAcrossWorkers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		first := &scripted{
+			takes: time.Second,
+		}
+		second := &scripted{
+			takes: time.Second,
+		}
+		driven(t, &options{
+			Graphs:   1,
+			Duration: 3 * time.Second,
+		}, first, second)
+		seen := map[string]bool{}
+		for _, attempted := range append(first.seen, second.seen...) {
+			seen[string(attempted.Body[:renumberedIDBytes])] = true
+		}
+		if len(seen) != 6 {
+			t.Errorf("%d different trace ids, want 6", len(seen))
+		}
+	})
+}
+
+func TestTheWaitBetweenAttemptsStopsGrowing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		refusing := &scripted{
+			outcomes: []outcome{unanswered("Unavailable", 0)},
+		}
+		driven(t, &options{
+			Graphs:   1,
+			Rate:     1,
+			Duration: time.Second,
+		}, refusing)
+		times := refusing.times()
+		if last := times[len(times)-1] - times[len(times)-2]; last != 15*time.Second {
+			t.Errorf("the last wait is %s, want 15s, half of the longest backoff for the first of the workers", last)
+		}
+	})
+}
+
+func TestAConnectionThatDoesNotCloseFailsTheRun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		current, senders := prepared(&options{
+			Graphs:   1,
+			Duration: time.Nanosecond,
+		}, []*scripted{
+			{
+				takes: time.Second,
+			},
+			{
+				takes:  time.Second,
+				broken: errAnswer,
+			},
+		})
+		if _, err := current.drive(t.Context(), senders); !errors.Is(err, errAnswer) {
+			t.Errorf("drive = %v, want %v", err, errAnswer)
+		}
+	})
+}
+
+func TestPercentilesAreReadFromTheSortedWaits(t *testing.T) {
+	first, second := newTally(1), newTally(1)
+	for wait := 100; wait > 0; wait-- {
+		first.latencies = append(first.latencies, time.Duration(wait)*time.Millisecond)
+		second.latencies = append(second.latencies, time.Duration(100+wait)*time.Millisecond)
+	}
+	sorted := merged([]*tally{second, first}).latencies
+	got := []float64{percentile(sorted, p50), percentile(sorted, p95), percentile(sorted, p99), percentile(sorted, 1)}
+	if diff := cmp.Diff([]float64{101, 191, 199, 200}, got); diff != "" {
+		t.Errorf("percentiles in ms (-want +got):\n%s", diff)
+	}
+	if none := percentile(nil, p99); none != 0 {
+		t.Errorf("the percentile of nothing = %v, want 0", none)
+	}
+}
+
+func TestAnEdgeKeepsWhatIsConfirmedAndWhatIsUnknownApart(t *testing.T) {
+	current, _ := prepared(&options{
+		Graphs: 2,
+	}, nil)
+	edges, matched := current.edges(&tally{
+		accepted: []int{1, 0},
+		unknown:  []int{1, 0},
+	})
+	want := []expectedEdge{called("a", "x", 2, 2), called("b", "x", 1, 1)}
+	if diff := cmp.Diff(want, edges, cmp.AllowUnexported(expectedEdge{})); diff != "" || matched != 3 {
+		t.Errorf("matched = %d, want 3; edges (-want +got):\n%s", matched, diff)
+	}
+}
