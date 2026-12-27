@@ -3,7 +3,6 @@ package connectapi_test
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -43,6 +42,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/limit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/recovery"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
@@ -62,7 +62,6 @@ const (
 	pipeURL             = "http://api"
 	enterTimeout        = 10 * time.Second
 	tinySendMaxBytes    = 16
-	grpcPrefixBytes     = 5
 	grpcResourceStatus  = "8"
 	reflectionProcedure = "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo"
 )
@@ -505,8 +504,7 @@ func TestReflectionRequestLargerThanReadLimitIsRejected(t *testing.T) {
 	server := startGraphServer(t, &staticReader{
 		Snapshot: smallSnapshot(),
 	}, defaultOptions())
-	frame := make([]byte, grpcPrefixBytes+connectapi.ReadMaxBytes+1)
-	binary.BigEndian.PutUint32(frame[1:grpcPrefixBytes], uint32(connectapi.ReadMaxBytes+1))
+	frame := otlptest.GRPCMessage(t, make([]byte, connectapi.ReadMaxBytes+1), false)
 	request := newPost(t, server.URL+reflectionProcedure, bytes.NewReader(frame))
 	request.Header.Set("Content-Type", "application/grpc")
 	request.Header.Set("Te", "trailers")
@@ -518,11 +516,7 @@ func TestReflectionRequestLargerThanReadLimitIsRejected(t *testing.T) {
 	if _, err := io.Copy(io.Discard, response.Body); err != nil {
 		t.Fatalf("read reply: %v", err)
 	}
-	status := response.Trailer.Get("Grpc-Status")
-	if status == "" {
-		status = response.Header.Get("Grpc-Status")
-	}
-	if diff := cmp.Diff(grpcResourceStatus, status); diff != "" {
+	if diff := cmp.Diff(grpcResourceStatus, otlptest.GRPCStatus(response)); diff != "" {
 		t.Errorf("grpc-status mismatch (-want +got):\n%s", diff)
 	}
 }

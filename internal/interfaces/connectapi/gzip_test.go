@@ -15,6 +15,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 )
 
 const (
@@ -26,8 +27,6 @@ const (
 	headerContentType = "Content-Type"
 	headerEncoding    = "Content-Encoding"
 	headerAccept      = "Accept-Encoding"
-	gzipFlagsByte     = 3
-	reservedFlag      = 0x80
 	meshServices      = 100
 	callsPerService   = 5
 
@@ -145,20 +144,23 @@ func TestAZippedGraphAnswerHoldsThePlainAnswer(t *testing.T) {
 	}
 }
 
-func zippedByTheStandardLibrary(t *testing.T, content []byte) int {
-	t.Helper()
-	var zipped bytes.Buffer
-	writer := gzip.NewWriter(&zipped)
-	if _, err := writer.Write(content); err != nil {
-		t.Fatalf("zip the answer: %v", err)
+func TestAGraphAnswerIsNotZippedByTheStandardLibrary(t *testing.T) {
+	handler := newMux(t, &staticReader{
+		Snapshot: meshSnapshot(meshServices),
+	}, defaultOptions())
+
+	answer := askGraph(t, handler, graphAsk{
+		contentType: jsonContentType,
+		accept:      encodingGzip,
+		body:        []byte(emptyJSONRequest),
+	}).Body.Bytes()
+
+	if bytes.Equal(answer, otlptest.Gzip(t, unzipped(t, bytes.NewReader(answer)))) {
+		t.Error("the answer has the bytes of the standard library, want the ready-made zipper")
 	}
-	if err := writer.Close(); err != nil {
-		t.Fatalf("close the zipped answer: %v", err)
-	}
-	return zipped.Len()
 }
 
-func TestAZippedGraphAnswerIsNoLargerThanFromTheStandardLibrary(t *testing.T) {
+func TestAZippedGraphAnswerIsAtMostOnePercentLargerThanFromTheStandardLibrary(t *testing.T) {
 	tests := []struct {
 		name string
 		args graphAsk
@@ -186,7 +188,7 @@ func TestAZippedGraphAnswerIsNoLargerThanFromTheStandardLibrary(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			answer := askGraph(t, handler, tt.args).Body
 			got := answer.Len()
-			judge := zippedByTheStandardLibrary(t, unzipped(t, answer))
+			judge := len(otlptest.Gzip(t, unzipped(t, answer)))
 			if limit := judge + judge/sizeToleranceShare; got > limit {
 				t.Errorf("zipped answer took %d bytes, the standard library %d", got, judge)
 			}
@@ -195,22 +197,15 @@ func TestAZippedGraphAnswerIsNoLargerThanFromTheStandardLibrary(t *testing.T) {
 }
 
 func TestAZippedGraphRequestIsReadByTheStandardLibrary(t *testing.T) {
-	var body bytes.Buffer
-	writer := gzip.NewWriter(&body)
-	if _, err := io.WriteString(writer, emptyJSONRequest); err != nil {
-		t.Fatalf("zip the request: %v", err)
-	}
-	if err := writer.Close(); err != nil {
-		t.Fatalf("close the zipped request: %v", err)
-	}
-	body.Bytes()[gzipFlagsByte] |= reservedFlag
+	body := otlptest.Gzip(t, []byte(emptyJSONRequest))
+	body[otlptest.GzipFlagsByte] |= otlptest.GzipReservedFlag
 	askGraph(t, newMux(t, &staticReader{
 		Snapshot: smallSnapshot(),
 	}, defaultOptions()), graphAsk{
 		contentType: jsonContentType,
 		encoding:    encodingGzip,
 		accept:      encodingGzip,
-		body:        body.Bytes(),
+		body:        body,
 	})
 }
 
