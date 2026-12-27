@@ -1,11 +1,11 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
-	"compress/gzip"
+	"encoding/json"
 	"errors"
 	"io/fs"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -66,17 +66,6 @@ func recording(spans []recordedSpan, now time.Time, namespace string) ptrace.Tra
 	return traces
 }
 
-func zipped(t *testing.T, content []byte) []byte {
-	t.Helper()
-	var packed bytes.Buffer
-	writer := gzip.NewWriter(&packed)
-	_, err := writer.Write(content)
-	if err := errors.Join(err, writer.Close()); err != nil {
-		t.Fatalf("zip: %v", err)
-	}
-	return packed.Bytes()
-}
-
 func inJSON(t *testing.T, traces ptrace.Traces) []byte {
 	t.Helper()
 	var encoder ptrace.JSONMarshaler
@@ -93,7 +82,7 @@ func recordedFile(t *testing.T, lines ...ptrace.Traces) string {
 	for _, traces := range lines {
 		content = append(append(content, inJSON(t, traces)...), '\n')
 	}
-	return filetest.Write(t, "recorded.json.gz", zipped(t, content))
+	return filetest.Write(t, "recorded.json.gz", otlptest.Gzip(t, content))
 }
 
 func TestOnlyCallsWithBothHalvesAreExpected(t *testing.T) {
@@ -145,16 +134,65 @@ func TestOnlyCallsWithBothHalvesAreExpected(t *testing.T) {
 	}
 }
 
+func TestAClientThatNamesADatabaseOrAQueueIsNoCaller(t *testing.T) {
+	tests := []struct {
+		name  string
+		key   string
+		value string
+		want  int
+	}{
+		{"a database", "db.system.name", "postgresql", 0},
+		{"a database by its old name", "db.system", "redis", 0},
+		{"a queue", "messaging.system", "kafka", 0},
+		{"a database without a name", "db.system", "", 1},
+		{"another attribute", "server.address", "db", 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			traces := recording([]recordedSpan{
+				{"web", 1, 1, 0, ptrace.SpanKindClient, 0, time.Second},
+				{"db", 1, 2, 1, ptrace.SpanKindServer, 0, time.Second},
+			}, recordedAt, "")
+			client := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0)
+			client.Attributes().PutStr(tc.key, tc.value)
+			if calls := callsOf(traces, "shop"); len(calls) != tc.want {
+				t.Errorf("calls = %v, want %d", calls, tc.want)
+			}
+		})
+	}
+}
+
+func TestTheExpectedGraphOfTheRecordingIsTheOneTheServiceShows(t *testing.T) {
+	golden, err := os.ReadFile("../../test/demo/otel-demo/replay.golden.json")
+	if err != nil {
+		t.Fatalf("read the graph the service gave for the recording: %v", err)
+	}
+	var shown struct {
+		Edges []expectedEdge `json:"edges"`
+	}
+	if err := json.Unmarshal(golden, &shown); err != nil {
+		t.Fatalf("decode the graph: %v", err)
+	}
+	want := map[edge]int{}
+	for _, drawn := range shown.Edges {
+		want[drawn.edge] = drawn.Calls
+	}
+	got := callsOf(joined(otlptest.DemoLines(t)), "otel-demo")
+	if diff := cmp.Diff(want, got); diff != "" || len(got) != 20 {
+		t.Errorf("%d edges, want 20 (-the service +the generator):\n%s", len(got), diff)
+	}
+}
+
 func TestARecordingThatCannotBeReadIsRefused(t *testing.T) {
 	const noSpans = "without a single span"
 	line := inJSON(t, recording([]recordedSpan{{"web", 1, 1, 0, ptrace.SpanKindClient, 0, time.Second}}, recordedAt, ""))
-	whole := zipped(t, line)
+	whole := otlptest.Gzip(t, line)
 	for name, content := range map[string][]byte{
-		"not zipped":              line,
-		"cut in the middle":       whole[:len(whole)-12],
-		"a line that is too long": zipped(t, append(append(slices.Clone(line), '\n'), make([]byte, bufio.MaxScanTokenSize+1)...)),
-		"not a line of json":      zipped(t, []byte("spans")),
-		noSpans:                   zipped(t, []byte("{}")),
+		"not zipped":           line,
+		"cut in the middle":    whole[:len(whole)-12],
+		"not a line of traces": otlptest.Gzip(t, append(append(slices.Clone(line), '\n'), "[]"...)),
+		"not a line of json":   otlptest.Gzip(t, []byte("spans")),
+		noSpans:                otlptest.Gzip(t, []byte("{}")),
 	} {
 		t.Run(name, func(t *testing.T) {
 			templates, err := loadTemplates(filetest.Write(t, "recorded.json.gz", content), 1)

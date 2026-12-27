@@ -11,6 +11,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/retry"
 )
 
 var targets = []string{"x", "y"}
@@ -33,7 +34,7 @@ func (s *scripted) send(ctx context.Context, body []byte) outcome {
 		At:   time.Since(s.began),
 		Body: bytes.Clone(body),
 	})
-	if !pause(ctx, s.takes) {
+	if retry.Sleep(ctx, s.takes) != nil {
 		return unanswered("no answer", 0)
 	}
 	if len(s.outcomes) == 0 {
@@ -135,13 +136,13 @@ func TestAPacedRunSendsOnTheScheduleWhateverTheAnswersTake(t *testing.T) {
 		if diff := cmp.Diff([]time.Duration{0, 100 * time.Millisecond, 200 * time.Millisecond}, quick.times()); diff != "" {
 			t.Errorf("sent at (-want +got):\n%s", diff)
 		}
-		if got.Late != 0 || got.P99Ms != 10 || got.MeasuredRequests != 3 {
-			t.Errorf("late %d, p99 %v ms, measured %d, want 0, 10, 3", got.Late, got.P99Ms, got.MeasuredRequests)
+		if got.Unsent != 0 || got.P99Ms != 10 || got.MeasuredRequests != 3 {
+			t.Errorf("unsent %d, p99 %v ms, measured %d, want 0, 10, 3", got.Unsent, got.P99Ms, got.MeasuredRequests)
 		}
 	})
 }
 
-func TestALateRequestIsCountedAndItsWaitIsMeasuredFromTheSchedule(t *testing.T) {
+func TestARunBehindItsScheduleEndsInTimeAndShowsItsSlowestAnswers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		slow := &scripted{
 			takes: 150 * time.Millisecond,
@@ -151,15 +152,15 @@ func TestALateRequestIsCountedAndItsWaitIsMeasuredFromTheSchedule(t *testing.T) 
 			Rate:     10,
 			Duration: 500 * time.Millisecond,
 		}, slow)
-		want := []time.Duration{0, 150 * time.Millisecond, 300 * time.Millisecond, 450 * time.Millisecond, 600 * time.Millisecond}
+		want := []time.Duration{0, 150 * time.Millisecond, 300 * time.Millisecond, 450 * time.Millisecond}
 		if diff := cmp.Diff(want, slow.times()); diff != "" {
 			t.Errorf("sent at (-want +got):\n%s", diff)
 		}
-		if got.Late != 4 || got.Requests != 5 || got.MeasuredRequests != 3 {
-			t.Errorf("late %d, requests %d, measured %d, want 4, 5, 3", got.Late, got.Requests, got.MeasuredRequests)
+		if got.Unsent != 1 || got.Requests != 4 || got.MeasuredRequests != 3 {
+			t.Errorf("unsent %d, requests %d, measured %d, want 1, 4, 3", got.Unsent, got.Requests, got.MeasuredRequests)
 		}
-		if got.P50Ms != 200 || got.P95Ms != 250 || got.P99Ms != 250 {
-			t.Errorf("p50 %v, p95 %v, p99 %v ms, want 200, 250, 250", got.P50Ms, got.P95Ms, got.P99Ms)
+		if got.P50Ms != 250 || got.P99Ms != 300 {
+			t.Errorf("p50 %v, p99 %v ms, want 250 and 300, the wait of the request answered after the end", got.P50Ms, got.P99Ms)
 		}
 	})
 }
@@ -178,8 +179,8 @@ func TestARunWithoutARateSendsTheNextRequestOnTheAnswer(t *testing.T) {
 			Duration: 450 * time.Millisecond,
 		}
 		got := driven(t, o, first, second)
-		if got.Requests != 10 || got.MeasuredRequests != 4 || got.Late != 0 {
-			t.Errorf("requests %d, measured %d, late %d, want 10, 4, 0", got.Requests, got.MeasuredRequests, got.Late)
+		if got.Requests != 10 || got.MeasuredRequests != 4 || got.Unsent != 0 {
+			t.Errorf("requests %d, measured %d, unsent %d, want 10, 4, 0", got.Requests, got.MeasuredRequests, got.Unsent)
 		}
 		want := []expectedEdge{
 			called("a", "x", 10, 0),
@@ -190,9 +191,9 @@ func TestARunWithoutARateSendsTheNextRequestOnTheAnswer(t *testing.T) {
 		if diff := cmp.Diff(want, got.Edges, cmp.AllowUnexported(expectedEdge{})); diff != "" {
 			t.Errorf("edges (-want +got):\n%s", diff)
 		}
-		if got.Spans != 50 || got.Observed != 40 || got.Matched != 30 || got.SpansPerRequest != 5 || got.BytesPerRequest != 16 {
-			t.Errorf("spans %d, observed %d, matched %d, spans per request %d, bytes per request %d",
-				got.Spans, got.Observed, got.Matched, got.SpansPerRequest, got.BytesPerRequest)
+		if got.Observed != 40 || got.Matched != 30 || got.SpansPerRequest != 5 || got.BytesPerRequest != 16 {
+			t.Errorf("observed %d, matched %d, spans per request %d, bytes per request %d",
+				got.Observed, got.Matched, got.SpansPerRequest, got.BytesPerRequest)
 		}
 		if from, to := got.MeasuredFromMs-got.StartedAtMs, got.MeasuredToMs-got.StartedAtMs; from != 250 || to != 450 {
 			t.Errorf("measured from %d to %d ms, want 250 to 450", from, to)
@@ -322,6 +323,65 @@ func TestAStoppedRunSendsNothingMore(t *testing.T) {
 	})
 }
 
+func TestWhatWasNotSentIsWhatTheScheduleHasLeft(t *testing.T) {
+	current, _ := prepared(&options{
+		Graphs:   1,
+		Rate:     0.7,
+		Duration: 9500 * time.Millisecond,
+	}, []*scripted{{}})
+	total := newTally(1)
+	total.accepted[0], total.unknown[0], total.refused = 2, 1, 2
+	if got := current.result(total); got.Unsent != 2 {
+		t.Errorf("unsent %d, want 2: seven requests are due before the end, five were sent", got.Unsent)
+	}
+}
+
+func TestAWarmupIsLeftOutOfTheWaits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		slowAtFirst := &scripted{
+			takes:    100 * time.Millisecond,
+			outcomes: []outcome{unanswered("Unavailable", 0), accepted(0)},
+		}
+		got := driven(t, &options{
+			Graphs:   1,
+			Rate:     1,
+			Warmup:   500 * time.Millisecond,
+			Duration: 3 * time.Second,
+		}, slowAtFirst)
+		if got.P50Ms != 100 || got.P99Ms != 100 || got.MeasuredRequests != 3 {
+			t.Errorf("p50 %v, p99 %v ms, measured %d, want 100, 100, 3: the retried request was due in the warmup",
+				got.P50Ms, got.P99Ms, got.MeasuredRequests)
+		}
+	})
+}
+
+func TestARunStoppedInsideARequestCallsItUnknown(t *testing.T) {
+	stops := map[string]time.Duration{
+		"while it waits for the answer":     50 * time.Millisecond,
+		"while it waits for the next retry": 300 * time.Millisecond,
+	}
+	for name, after := range stops {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), after)
+				defer cancel()
+				silent := &scripted{
+					takes:    100 * time.Millisecond,
+					outcomes: []outcome{unanswered("Unavailable", 0)},
+				}
+				got := drivenWithin(ctx, t, &options{
+					Graphs:   1,
+					Rate:     1,
+					Duration: time.Hour,
+				}, silent)
+				if len(silent.seen) != 1 || got.Unknown != 1 || got.Requests != 0 {
+					t.Errorf("attempts %d, unknown %d, requests %d, want 1, 1, 0", len(silent.seen), got.Unknown, got.Requests)
+				}
+			})
+		})
+	}
+}
+
 func TestEveryRequestGetsItsOwnNumberAcrossWorkers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		first := &scripted{
@@ -388,8 +448,8 @@ func TestPercentilesAreReadFromTheSortedWaits(t *testing.T) {
 		second.latencies = append(second.latencies, time.Duration(100+wait)*time.Millisecond)
 	}
 	sorted := merged([]*tally{second, first}).latencies
-	got := []float64{percentile(sorted, p50), percentile(sorted, p95), percentile(sorted, p99), percentile(sorted, 1)}
-	if diff := cmp.Diff([]float64{101, 191, 199, 200}, got); diff != "" {
+	got := []float64{percentile(sorted, p50), percentile(sorted, p99), percentile(sorted, 1)}
+	if diff := cmp.Diff([]float64{101, 199, 200}, got); diff != "" {
 		t.Errorf("percentiles in ms (-want +got):\n%s", diff)
 	}
 	if none := percentile(nil, p99); none != 0 {

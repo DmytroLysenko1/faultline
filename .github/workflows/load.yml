@@ -6,9 +6,8 @@ on:
       scenario:
         description: What to measure
         type: choice
-        default: all
+        default: loss
         options:
-          - all
           - loss
           - forms
           - steps
@@ -22,16 +21,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: load
+  group: load-${{ inputs.scenario }}
   cancel-in-progress: false
 
 jobs:
   load:
-    name: load ${{ matrix.scenario }}
-    strategy:
-      fail-fast: false
-      matrix:
-        scenario: ${{ fromJSON(inputs.scenario == 'all' && '["loss","forms","steps","parts"]' || format('["{0}"]', inputs.scenario)) }}
+    name: load ${{ inputs.scenario }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -43,24 +38,23 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
+          cache: false
 
       - name: Load
+        timeout-minutes: 80
         env:
           LOAD_BASE: ${{ inputs.base }}
-          SCENARIO: ${{ matrix.scenario }}
+          SCENARIO: ${{ inputs.scenario }}
         run: hack/load-scenario.sh "$SCENARIO" load-results
 
       - name: Table
         if: always()
-        run: |
-          if [[ -f load-results/summary.md ]]; then
-            cat load-results/summary.md >>"$GITHUB_STEP_SUMMARY"
-          fi
+        run: hack/load-summary.sh load-results | tee load-results/summary.md >>"$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: load-${{ matrix.scenario }}
+          name: load-${{ inputs.scenario }}
           path: load-results
           if-no-files-found: ignore
           retention-days: 14

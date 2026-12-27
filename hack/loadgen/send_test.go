@@ -401,6 +401,31 @@ func TestGRPCAnswersAreReadAsTheProtocolSays(t *testing.T) {
 			want: unanswered("DeadlineExceeded", 0),
 		},
 		{
+			name: "cancelled",
+			err:  refusal(codes.Canceled, 0),
+			want: unanswered("Canceled", 0),
+		},
+		{
+			name: "aborted",
+			err:  refusal(codes.Aborted, 0),
+			want: unanswered("Aborted", 0),
+		},
+		{
+			name: "out of range",
+			err:  refusal(codes.OutOfRange, 0),
+			want: unanswered("OutOfRange", 0),
+		},
+		{
+			name: "data loss",
+			err:  refusal(codes.DataLoss, 0),
+			want: unanswered("DataLoss", 0),
+		},
+		{
+			name: "an internal error",
+			err:  refusal(codes.Internal, 0),
+			want: refusedForGood("Internal"),
+		},
+		{
 			name: "a wrong token",
 			err:  refusal(codes.Unauthenticated, 0),
 			want: refusedForGood("Unauthenticated"),

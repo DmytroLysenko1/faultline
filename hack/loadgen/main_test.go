@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
+	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"go.uber.org/goleak"
 
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
@@ -69,6 +71,24 @@ func TestWrongSettingsAreRefusedBeforeAnythingIsSent(t *testing.T) {
 			token: testToken,
 			args:  []string{"-warmup", "1s", "-duration", "1s"},
 			want:  errCounts,
+		},
+		{
+			name:  "an address of another machine",
+			token: testToken,
+			args:  []string{"-address", "192.0.2.1:4317"},
+			want:  errAddress,
+		},
+		{
+			name:  "a host name for an address",
+			token: testToken,
+			args:  []string{"-address", "collector:4317"},
+			want:  errAddress,
+		},
+		{
+			name:  "an address without a port",
+			token: testToken,
+			args:  []string{"-address", "127.0.0.1"},
+			want:  errAddress,
 		},
 		{
 			name: "no token",
@@ -144,21 +164,34 @@ type runSeen struct {
 
 func shortRun(t *testing.T, stdout io.Writer) (int, map[pcommon.TraceID]bool) {
 	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	ids := map[pcommon.TraceID]bool{}
 	served := porttest.UnstartedServer(t, http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
-		body, err := unzipped(request.Body, request.Header.Get("Content-Encoding"))
+		export, err := exportOf(request)
 		if err != nil {
 			t.Errorf("read the request: %v", err)
+			cancel()
+			return
 		}
-		maps.Copy(ids, traceIDs(decoded(t, body)))
+		maps.Copy(ids, traceIDs(export.Traces()))
 	}))
 	served.Start()
 	t.Setenv(tokenEnv, testToken)
 	args := []string{
 		"-recorded", recordedPath, "-protocol", protocolHTTP, "-address", strings.TrimPrefix(served.URL, "http://"),
-		"-graphs", "2", "-workers", "1", "-rate", "100", "-duration", "40ms",
+		"-graphs", "2", "-workers", "1", "-rate", "20", "-duration", "200ms",
 	}
-	return run(t.Context(), args, stdout, io.Discard), ids
+	return run(ctx, args, stdout, io.Discard), ids
+}
+
+func exportOf(request *http.Request) (ptraceotlp.ExportRequest, error) {
+	export := ptraceotlp.NewExportRequest()
+	body, err := unzipped(request.Body, request.Header.Get("Content-Encoding"))
+	if err != nil {
+		return export, err
+	}
+	return export, export.UnmarshalProto(body)
 }
 
 func shortResult(t *testing.T) runSeen {
@@ -184,12 +217,12 @@ func TestARunPrintsWhatWasAcceptedForEveryEdge(t *testing.T) {
 	for _, sent := range got.Edges {
 		calls += sent.Calls
 	}
-	if got.Requests != 4 || got.Spans != 4*440 || got.Observed != 4*373 || calls != got.Matched || calls == 0 {
-		t.Errorf("requests %d, spans %d, observed %d, matched %d, calls of the edges %d",
-			got.Requests, got.Spans, got.Observed, got.Matched, calls)
+	if got.Requests < 1 || got.Requests+got.Unsent != 4 || got.SpansPerRequest != 440 || got.Observed != got.Requests*373 || calls != got.Matched || calls == 0 {
+		t.Errorf("requests %d, unsent %d, spans per request %d, observed %d, matched %d, calls of the edges %d",
+			got.Requests, got.Unsent, got.SpansPerRequest, got.Observed, got.Matched, calls)
 	}
-	if got.StartedAtMs < before || got.MeasuredToMs != got.StartedAtMs+40 {
-		t.Errorf("started at %d, measured to %d, want 40 ms after a start that is not before %d",
+	if got.StartedAtMs < before || got.MeasuredToMs != got.StartedAtMs+200 {
+		t.Errorf("started at %d, measured to %d, want 200 ms after a start that is not before %d",
 			got.StartedAtMs, got.MeasuredToMs, before)
 	}
 }
@@ -201,8 +234,21 @@ func TestTwoRunsShareNoTrace(t *testing.T) {
 			t.Fatalf("trace %s is in both runs", id)
 		}
 	}
-	if len(first) == 0 || len(first) != len(second) {
-		t.Errorf("%d and %d traces, want the same number and more than none", len(first), len(second))
+	if len(first) == 0 || len(second) == 0 {
+		t.Errorf("%d and %d traces, want more than none", len(first), len(second))
+	}
+}
+
+func TestAStoppedRunGivesNoResult(t *testing.T) {
+	t.Setenv(tokenEnv, testToken)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var stdout, stderr bytes.Buffer
+	if code := run(ctx, []string{"-recorded", recordedPath}, &stdout, &stderr); code != 1 {
+		t.Errorf("exit = %d, want 1", code)
+	}
+	if got, want := stderr.String(), "loadgen: context canceled\n"; got != want || stdout.Len() != 0 {
+		t.Errorf("stderr = %q, stdout = %q, want %q and no result", got, stdout.String(), want)
 	}
 }
 

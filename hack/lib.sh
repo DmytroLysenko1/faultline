@@ -11,6 +11,49 @@ fail() {
 	exit 1
 }
 
+port_free() {
+	! (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null
+}
+
+nats_conf() {
+	local store="$1" port="$2"
+	cat <<CONF
+listen: 127.0.0.1:${port}
+max_payload: 8MB
+jetstream {
+  store_dir: "${store}"
+  max_memory_store: 64MB
+  max_file_store: 6GB
+}
+
+include accounts/nats-accounts.conf
+CONF
+}
+
+write_role_envs() {
+	local dir="$1" url="$2" prefix="$3"
+	awk -v dir="$dir" -v url="$url" -v prefix="$prefix" '
+		/^# / {
+			file = dir "/" $2 ".env"
+			printf "NATS_URL=%s\nINSTANCE=%s-%s\nCHECKPOINT_DIR=\047%s/spool\047\n", url, prefix, $2, dir >file
+			next
+		}
+		{ print >file }
+	' "$dir/accounts.env"
+}
+
+as_role() {
+	local dir="$1" role="$2"
+	shift 2
+	(
+		set -a
+		# shellcheck source=/dev/null
+		source "$dir/$role.env"
+		set +a
+		"$@"
+	)
+}
+
 check_docker_memory() {
 	local minimum_mib="$1" bytes mib
 	bytes="$(docker info --format '{{.MemTotal}}')" || fail "docker info failed, its error is above"

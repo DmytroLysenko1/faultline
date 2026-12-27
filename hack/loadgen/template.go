@@ -1,20 +1,20 @@
 package main
 
 import (
-	"bufio"
-	"compress/gzip"
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"io"
-	"os"
-	"path/filepath"
+	"slices"
 	"time"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/protobuf/encoding/protowire"
+
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
+	"github.com/DmytroLysenko1/faultline/test/demo/reference"
 )
 
 const (
@@ -22,7 +22,6 @@ const (
 	namespaceKey      = "k8s.namespace.name"
 	serviceKey        = "service.name"
 	namespaceFormat   = "load-%03d"
-	idFormat          = "svc:%s/%s"
 	renumberedIDBytes = 8
 	serialSpread      = 0x9E3779B97F4A7C15
 
@@ -62,10 +61,11 @@ type template struct {
 }
 
 func loadTemplates(path string, graphs int) ([]template, error) {
-	recorded, err := readRecording(path)
+	exports, err := reference.Recording(path)
 	if err != nil {
 		return nil, err
 	}
+	recorded := joined(exports)
 	dropLongTraces(recorded)
 	if recorded.SpanCount() == 0 {
 		return nil, errEmptyRecording
@@ -81,33 +81,12 @@ func loadTemplates(path string, graphs int) ([]template, error) {
 	return templates, nil
 }
 
-func readRecording(path string) (traces ptrace.Traces, err error) {
-	traces = ptrace.NewTraces()
-	file, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
-	if err != nil {
-		return traces, err
+func joined(exports []ptrace.Traces) ptrace.Traces {
+	whole := ptrace.NewTraces()
+	for _, export := range exports {
+		export.ResourceSpans().MoveAndAppendTo(whole.ResourceSpans())
 	}
-	defer func() {
-		err = errors.Join(err, file.Close())
-	}()
-	unzipped, err := gzip.NewReader(file)
-	if err != nil {
-		return traces, fmt.Errorf("unzip %s: %w", path, err)
-	}
-	return traces, appendLines(traces, unzipped)
-}
-
-func appendLines(traces ptrace.Traces, lines io.Reader) error {
-	scanner := bufio.NewScanner(lines)
-	var decoder ptrace.JSONUnmarshaler
-	for scanner.Scan() {
-		line, err := decoder.UnmarshalTraces(scanner.Bytes())
-		if err != nil {
-			return fmt.Errorf("decode a recorded line: %w", err)
-		}
-		line.ResourceSpans().MoveAndAppendTo(traces.ResourceSpans())
-	}
-	return scanner.Err()
+	return whole
 }
 
 type extent struct {
@@ -207,16 +186,21 @@ type spanKey struct {
 	span  pcommon.SpanID
 }
 
-func callsOf(traces ptrace.Traces, namespace string) map[edge]int {
+func callersOf(traces ptrace.Traces) map[spanKey]string {
 	callers := map[spanKey]string{}
 	eachSpan(traces, func(service string, observed ptrace.Span) {
-		if observed.Kind() == ptrace.SpanKindClient {
+		if observed.Kind() == ptrace.SpanKindClient && !callsExternalSystem(observed) {
 			callers[spanKey{
 				trace: observed.TraceID(),
 				span:  observed.SpanID(),
 			}] = service
 		}
 	})
+	return callers
+}
+
+func callsOf(traces ptrace.Traces, namespace string) map[edge]int {
+	callers := callersOf(traces)
 	calls := map[edge]int{}
 	eachSpan(traces, func(service string, observed ptrace.Span) {
 		parent := spanKey{
@@ -229,11 +213,25 @@ func callsOf(traces ptrace.Traces, namespace string) map[edge]int {
 		}
 		delete(callers, parent)
 		calls[edge{
-			Source: fmt.Sprintf(idFormat, namespace, caller),
-			Target: fmt.Sprintf(idFormat, namespace, service),
+			Source: nodeID(namespace, caller),
+			Target: nodeID(namespace, service),
 		}]++
 	})
 	return calls
+}
+
+func callsExternalSystem(client ptrace.Span) bool {
+	return slices.ContainsFunc([]string{"db.system.name", "db.system", "messaging.system"}, func(key string) bool {
+		named, found := client.Attributes().Get(key)
+		return found && named.AsString() != ""
+	})
+}
+
+func nodeID(namespace, name string) string {
+	return graph.ServiceNodeID(resource.ServiceRef{
+		Namespace: namespace,
+		Name:      name,
+	})
 }
 
 func (t *template) locate(extents map[pcommon.TraceID]extent) error {

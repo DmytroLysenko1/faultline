@@ -1,12 +1,15 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net"
+	"net/netip"
 	"os"
 	"time"
 
@@ -29,6 +32,7 @@ const (
 var (
 	errProtocol = errors.New("protocol must be grpc or http")
 	errCounts   = errors.New("graphs, workers and duration must be positive, warmup shorter than duration, rate not negative")
+	errAddress  = errors.New("address must be a loopback IP and a port, the token is sent without TLS")
 	errNoToken  = errors.New(tokenEnv + " is required")
 )
 
@@ -79,13 +83,13 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 	}
 	flags.StringVar(&parsed.Recorded, "recorded", defaultRecorded, "recorded OTLP JSON lines, gzip")
 	flags.StringVar(&parsed.Protocol, "protocol", protocolGRPC, "grpc or http")
-	flags.StringVar(&parsed.Address, "address", "127.0.0.1:4317", "host:port of the OTLP receiver")
+	flags.StringVar(&parsed.Address, "address", "127.0.0.1:4317", "loopback IP and port of the OTLP receiver")
 	flags.BoolVar(&parsed.Gzip, "gzip", true, "compress the requests")
 	flags.IntVar(&parsed.Graphs, "graphs", 1, "copies of the recorded graph, each in its own namespace")
 	flags.IntVar(&parsed.Workers, "workers", defaultWorkers, "connections, one request at a time on each")
-	flags.Float64Var(&parsed.Rate, "rate", 0, "requests per second, 0 sends as fast as the answers come")
+	flags.Float64Var(&parsed.Rate, "rate", 0, "requests per second on a schedule, 0 sends the next request on the answer")
 	flags.DurationVar(&parsed.Warmup, "warmup", 0, "part of the duration left out of the rates")
-	flags.DurationVar(&parsed.Duration, "duration", defaultDuration, "how long new requests start")
+	flags.DurationVar(&parsed.Duration, "duration", defaultDuration, "no request starts after it, on time or late")
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
 	}
@@ -102,7 +106,18 @@ func (o *options) validate() error {
 	if min(o.Graphs, o.Workers) < 1 || o.Rate < 0 {
 		return errCounts
 	}
-	return o.validateRun()
+	return cmp.Or(o.validateAddress(), o.validateRun())
+}
+
+func (o *options) validateAddress() error {
+	host, _, err := net.SplitHostPort(o.Address)
+	if err != nil {
+		return errAddress
+	}
+	if ip, err := netip.ParseAddr(host); err != nil || !ip.IsLoopback() {
+		return errAddress
+	}
+	return nil
 }
 
 func (o *options) validateRun() error {

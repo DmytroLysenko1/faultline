@@ -5,9 +5,12 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/DmytroLysenko1/faultline/pkg/retry"
 )
 
 const (
@@ -16,7 +19,6 @@ const (
 	maxBackoff    = 30 * time.Second
 	giveUpAfter   = 5 * time.Minute
 	p50           = 0.50
-	p95           = 0.95
 	p99           = 0.99
 )
 
@@ -37,14 +39,12 @@ type result struct {
 	Refused          int            `json:"refused"`
 	Retries          int            `json:"retries"`
 	RejectedSpans    int64          `json:"rejected_spans"`
-	Spans            int            `json:"spans"`
 	Observed         int            `json:"observed"`
 	UnknownObserved  int            `json:"unknown_observed"`
 	Matched          int            `json:"matched"`
 	MeasuredRequests int            `json:"measured_requests"`
-	Late             int            `json:"late"`
+	Unsent           int            `json:"unsent"`
 	P50Ms            float64        `json:"p50_ms"`
-	P95Ms            float64        `json:"p95_ms"`
 	P99Ms            float64        `json:"p99_ms"`
 	Answers          map[string]int `json:"answers"`
 	Edges            []expectedEdge `json:"edges"`
@@ -64,6 +64,7 @@ type tally struct {
 	refused   int
 	retries   int
 	rejected  int64
+	measured  int
 	answers   map[string]int
 	latencies []time.Duration
 }
@@ -87,7 +88,6 @@ type load struct {
 	began     time.Time
 	firstID   uint64
 	issued    atomic.Uint64
-	late      atomic.Int64
 }
 
 func generate(ctx context.Context, source timeSource, o *options) (*result, error) {
@@ -104,7 +104,7 @@ func generate(ctx context.Context, source timeSource, o *options) (*result, erro
 		firstID:   uint64(began.UnixNano()),
 	}
 	total, err := current.run(ctx)
-	if err != nil {
+	if err := errors.Join(err, ctx.Err()); err != nil {
 		return nil, err
 	}
 	return current.result(total), nil
@@ -115,7 +115,7 @@ func (l *load) run(ctx context.Context) (*tally, error) {
 	for index := range senders {
 		opened, err := newSender(l.options)
 		if err != nil {
-			return nil, err
+			return nil, errors.Join(err, closed(senders[:index]))
 		}
 		senders[index] = opened
 	}
@@ -132,11 +132,15 @@ func (l *load) drive(ctx context.Context, senders []sender) (*tally, error) {
 		})
 	}
 	workers.Wait()
+	return merged(tallies), closed(senders)
+}
+
+func closed(senders []sender) error {
 	errs := make([]error, len(senders))
 	for index := range senders {
 		errs[index] = senders[index].close()
 	}
-	return merged(tallies), errors.Join(errs...)
+	return errors.Join(errs...)
 }
 
 func (l *load) work(ctx context.Context, worker int, to sender, counts *tally) {
@@ -166,30 +170,48 @@ func (l *load) record(counts *tally, graph uint64, ended ending, due time.Time) 
 }
 
 func (l *load) observe(counts *tally, due time.Time) {
-	if finished := l.clock.Now(); l.measured(finished) {
+	finished := l.clock.Now()
+	if l.inWindow(finished) {
+		counts.measured++
+	}
+	if l.inWindow(due) {
 		counts.latencies = append(counts.latencies, finished.Sub(due))
 	}
 }
 
-func (l *load) due(ctx context.Context, serial uint64) (time.Time, bool) {
-	now := l.clock.Now()
-	ends := l.began.Add(l.options.Duration)
-	if l.options.Rate == 0 {
-		return now, now.Before(ends)
-	}
-	due := l.began.Add(time.Duration(float64(serial) / l.options.Rate * float64(time.Second)))
-	if !due.Before(ends) {
-		return due, false
-	}
-	if due.Before(now) {
-		l.late.Add(1)
-		return due, true
-	}
-	return due, pause(ctx, due.Sub(now))
+func (l *load) inWindow(at time.Time) bool {
+	return !at.Before(l.began.Add(l.options.Warmup)) && at.Before(l.ends())
 }
 
-func (l *load) measured(at time.Time) bool {
-	return at.After(l.began.Add(l.options.Warmup)) && at.Before(l.began.Add(l.options.Duration))
+func (l *load) ends() time.Time {
+	return l.began.Add(l.options.Duration)
+}
+
+func (l *load) due(ctx context.Context, serial uint64) (time.Time, bool) {
+	now := l.clock.Now()
+	if !now.Before(l.ends()) {
+		return now, false
+	}
+	if l.options.Rate == 0 {
+		return now, true
+	}
+	due := l.scheduled(float64(serial))
+	return due, due.Before(l.ends()) && retry.Sleep(ctx, due.Sub(now)) == nil
+}
+
+func (l *load) scheduled(serial float64) time.Time {
+	return l.began.Add(time.Duration(serial / l.options.Rate * float64(time.Second)))
+}
+
+func (l *load) unsent(sent int) int {
+	if l.options.Rate == 0 {
+		return 0
+	}
+	atMost := int(l.options.Rate*l.options.Duration.Seconds()) + 1
+	planned := sort.Search(atMost, func(serial int) bool {
+		return !l.scheduled(float64(serial)).Before(l.ends())
+	})
+	return planned - sent
 }
 
 func (l *load) deliver(ctx context.Context, worker int, to sender, body []byte, counts *tally) ending {
@@ -211,7 +233,7 @@ func (l *load) deliver(ctx context.Context, worker int, to sender, body []byte, 
 }
 
 func (l *load) waited(ctx context.Context, began time.Time, wait time.Duration) bool {
-	return l.clock.Now().Sub(began)+wait <= giveUpAfter && pause(ctx, wait)
+	return l.clock.Now().Sub(began)+wait <= giveUpAfter && retry.Sleep(ctx, wait) == nil
 }
 
 func (t *tally) ending(answered outcome) ending {
@@ -236,17 +258,6 @@ func (l *load) spread(backoff time.Duration, worker int) time.Duration {
 	return backoff/2 + backoff*time.Duration(worker)/time.Duration(l.options.Workers)
 }
 
-func pause(ctx context.Context, wait time.Duration) bool {
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-		return true
-	case <-ctx.Done():
-		return false
-	}
-}
-
 func merged(tallies []*tally) *tally {
 	total := newTally(len(tallies[0].accepted))
 	for _, counts := range tallies {
@@ -260,6 +271,7 @@ func merged(tallies []*tally) *tally {
 		total.refused += counts.refused
 		total.retries += counts.retries
 		total.rejected += counts.rejected
+		total.measured += counts.measured
 		total.latencies = append(total.latencies, counts.latencies...)
 	}
 	slices.Sort(total.latencies)
@@ -277,7 +289,7 @@ func (l *load) result(total *tally) *result {
 	return &result{
 		StartedAtMs:      l.began.UnixMilli(),
 		MeasuredFromMs:   l.began.Add(l.options.Warmup).UnixMilli(),
-		MeasuredToMs:     l.began.Add(l.options.Duration).UnixMilli(),
+		MeasuredToMs:     l.ends().UnixMilli(),
 		SpansPerRequest:  first.Spans,
 		BytesPerRequest:  len(first.Wire),
 		Requests:         requests,
@@ -285,14 +297,12 @@ func (l *load) result(total *tally) *result {
 		Refused:          total.refused,
 		Retries:          total.retries,
 		RejectedSpans:    total.rejected,
-		Spans:            requests * first.Spans,
 		Observed:         requests * first.Observed,
 		UnknownObserved:  unknown * first.Observed,
 		Matched:          matched,
-		MeasuredRequests: len(total.latencies),
-		Late:             int(l.late.Load()),
+		MeasuredRequests: total.measured,
+		Unsent:           l.unsent(requests + unknown + total.refused),
 		P50Ms:            percentile(total.latencies, p50),
-		P95Ms:            percentile(total.latencies, p95),
 		P99Ms:            percentile(total.latencies, p99),
 		Answers:          total.answers,
 		Edges:            edges,

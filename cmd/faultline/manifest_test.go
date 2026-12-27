@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -51,10 +52,11 @@ const (
 	natsMaxPayloadKey  = "max_payload"
 	natsStoreDirKey    = "store_dir"
 	manifestEnvMissing = "the manifest does not set it"
-	devNATSScript      = "devnats.sh"
-	devNATSConfOpens   = "<<CONF\n"
-	devNATSConfCloses  = "\nCONF\n"
-	devNATSPortHolder  = "${port}"
+	sharedScript       = "lib.sh"
+	loadRunScript      = "load-run.sh"
+	natsConfOpens      = "<<CONF\n"
+	natsConfCloses     = "\nCONF\n"
+	natsPortHolder     = "${port}"
 )
 
 var errUnpricedPreStop = errors.New("preStop is neither a sleep action nor an exec of sleep")
@@ -426,8 +428,8 @@ func TestEveryDevVolumeTakesASecondProvision(t *testing.T) {
 		shared func(t *testing.T) map[string]string
 	}{
 		{
-			name: "devnats with the default sizes",
-			args: devNATSSettings,
+			name: "devnats and the load run with the default sizes",
+			args: localNATSSettings,
 			shared: func(*testing.T) map[string]string {
 				return nil
 			},
@@ -460,19 +462,45 @@ func skeletonNATSSettings(t *testing.T) map[string]any {
 	return natsSettings(t, natsConfigFile, string(skeletonFile(t, natsConfigFile)))
 }
 
-func devNATSSettings(t *testing.T) map[string]any {
+func localNATSSettings(t *testing.T) map[string]any {
 	t.Helper()
-	path := filepath.Join(otlptest.ModuleRoot(t), "hack", devNATSScript)
+	_, opened, found := strings.Cut(hackScript(t, sharedScript), natsConfOpens)
+	text, _, closed := strings.Cut(opened, natsConfCloses)
+	if !found || !closed {
+		t.Fatalf("no nats-server conf in %s", sharedScript)
+	}
+	return natsSettings(t, sharedScript, strings.ReplaceAll(text, natsPortHolder, strconv.Itoa(server.DEFAULT_PORT)))
+}
+
+func hackScript(t *testing.T, name string) string {
+	t.Helper()
+	path := filepath.Join(otlptest.ModuleRoot(t), "hack", name)
 	script, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}
-	_, opened, found := strings.Cut(string(script), devNATSConfOpens)
-	text, _, closed := strings.Cut(opened, devNATSConfCloses)
-	if !found || !closed {
-		t.Fatalf("no nats-server conf in %s", path)
+	return string(script)
+}
+
+func TestTheLoadRunGivesEachProcessTheLimitsOfItsDeployment(t *testing.T) {
+	program, nats := skeletonPod(t, roleManifest), skeletonPod(t, natsManifest)
+	want := []string{
+		"program_memory=" + systemdSize(&program),
+		"program_heap=" + program.requiredEnv(t, envMemoryLimit),
+		"nats_memory=" + systemdSize(&nats),
+		"nats_heap=" + nats.requiredEnv(t, envMemoryLimit),
+		"stop_seconds=" + strconv.Itoa(program.TerminationGracePeriodSeconds),
 	}
-	return natsSettings(t, devNATSScript, strings.ReplaceAll(text, devNATSPortHolder, strconv.Itoa(server.DEFAULT_PORT)))
+	lines := strings.Split(hackScript(t, loadRunScript), "\n")
+	for _, limit := range want {
+		if !slices.Contains(lines, limit) {
+			t.Errorf("%s has no line %q, the value of the deployment", loadRunScript, limit)
+		}
+	}
+}
+
+func systemdSize(pod *manifestPod) string {
+	return strings.TrimSuffix(pod.Containers[0].Resources.Limits.Memory, "i")
 }
 
 func TestTheSkeletonNATSServiceIsHeadless(t *testing.T) {

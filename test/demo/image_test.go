@@ -17,6 +17,8 @@ const (
 	modulePath     = "github.com/DmytroLysenko1/faultline/"
 	serverPackage  = "./cmd/faultline"
 	dockerfilePath = "deploy/dev/Dockerfile"
+	loadScript     = "hack/load-scenario.sh"
+	noCgo          = "CGO_ENABLED=0"
 	dockerignore   = "deploy/dev/Dockerfile.dockerignore"
 	allowPrefix    = "!"
 	dirSuffix      = "/"
@@ -161,4 +163,35 @@ func TestTheImageBuildSeesEveryPackageOfTheServer(t *testing.T) {
 			t.Errorf("%s imports %s/, but %s does not let it into the build context", serverPackage, dir, dockerignore)
 		}
 	}
+}
+
+func TestTheLoadRunBuildsTheServerAsTheImageDoes(t *testing.T) {
+	root := otlptest.ModuleRoot(t)
+	image := ""
+	for _, words := range compilingStageOf(t, filepath.Join(root, dockerfilePath)) {
+		image += words.String() + "\n"
+	}
+	script := strings.Join(linesOf(t, filepath.Join(root, loadScript)), "\n")
+	flags := buildFlags(t, dockerfilePath, image)
+	if got := buildFlags(t, loadScript, script); got != flags {
+		t.Errorf("%s builds the server with %q, the image with %q", loadScript, got, flags)
+	}
+	for _, text := range []string{image, script} {
+		if !strings.Contains(text, noCgo) {
+			t.Errorf("%s is missing in:\n%s", noCgo, text)
+		}
+	}
+}
+
+func buildFlags(t *testing.T, name, text string) string {
+	t.Helper()
+	for line := range strings.Lines(text) {
+		_, command, compiles := strings.Cut(line, compileCommand+" ")
+		flags, _, _ := strings.Cut(command, "-o ")
+		if compiles && strings.Contains(command, serverPackage) {
+			return flags
+		}
+	}
+	t.Fatalf("%s does not build %s", name, serverPackage)
+	return ""
 }
