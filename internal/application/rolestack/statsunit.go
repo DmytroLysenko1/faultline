@@ -100,9 +100,15 @@ func (u *statsUnit) run(ctx context.Context, halted <-chan struct{}) {
 		case <-refresh.C:
 			u.refresh()
 		case <-ticker.C:
-			refresh.Reset(u.untilRefresh())
+			u.rearm(refresh)
 			u.tick(ctx)
 		}
+	}
+}
+
+func (u *statsUnit) rearm(refresh *time.Timer) {
+	if missed := refresh.Reset(u.untilRefresh()); missed {
+		u.refresh()
 	}
 }
 

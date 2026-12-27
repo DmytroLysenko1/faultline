@@ -335,6 +335,39 @@ func TestLayersAreAskedBeforeEveryReport(t *testing.T) {
 	}
 }
 
+func TestAReporterHeldTooLongStillAsksBeforeItReports(t *testing.T) {
+	const rounds = 40
+	skipped := 0
+	for range rounds {
+		synctest.Test(t, func(t *testing.T) {
+			asked, reported, unasked := 0, 0, 0
+			running := startStatsEvery(t, &logtest.Buffer{}, ReportInterval, alwaysServed, Layer{
+				Name: "asked",
+				Refresh: func() {
+					asked++
+				},
+				StatsGroups: func(context.Context) []slog.Attr {
+					reported++
+					if reported == 1 {
+						time.Sleep(ReportInterval + RefreshAhead)
+					}
+					if asked < reported {
+						unasked++
+					}
+					return nil
+				},
+			})
+			time.Sleep(3*ReportInterval + tickSlack)
+			synctest.Wait()
+			skipped += unasked
+			if _, err := running.Stop(t); err != nil {
+				t.Fatalf("stop: %v", err)
+			}
+		})
+	}
+	difftest.Assert(t, "reports without a question before them", 0, skipped)
+}
+
 func firstAlerts(t *testing.T, logs *logtest.Buffer, events []string) map[string]any {
 	t.Helper()
 	reports := logs.All(t, EventPipelineStats)
