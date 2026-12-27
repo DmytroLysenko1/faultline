@@ -427,12 +427,18 @@ func TestARecordBeforeTheFirstStartIsNeitherReadNorHandedOut(t *testing.T) {
 			},
 		})
 		h.reader.push(
-			step{next: garbageAt(5)},
-			step{next: batchAt(t, 6, spansOf(t, 0), at(0), at(0))},
+			step{
+				next: garbageAt(5),
+			},
+			step{
+				next: batchAt(t, 6, spansOf(t, 0), at(0), at(0)),
+			},
 		)
 		synctest.Wait()
 		before := h.feed.Progress()
-		h.reader.push(step{next: batchAt(t, 7, spansOf(t, 0), at(time.Second), at(time.Second))})
+		h.reader.push(step{
+			next: batchAt(t, 7, spansOf(t, 0), at(time.Second), at(time.Second)),
+		})
 
 		got, err := receiveNow(t, h.feed)
 		if err != nil {
