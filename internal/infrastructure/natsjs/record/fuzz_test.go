@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 )
@@ -22,12 +23,26 @@ func FuzzRecordDecode(f *testing.F) {
 	f.Add(raw.bytes())
 	f.Fuzz(func(t *testing.T, data []byte) {
 		for _, candidate := range [][]byte{data, resealIfLong(data)} {
-			_, err := readRecord(candidate, noWeightLimit)
+			spans, err := readRecord(candidate, noWeightLimit)
 			if err != nil && !errors.Is(err, record.ErrCorrupt) && !errors.Is(err, record.ErrUnknownVersion) {
 				t.Fatalf("err = %v, want nil, ErrCorrupt or ErrUnknownVersion", err)
 			}
+			for i := range spans {
+				requireValidNames(t, &spans[i])
+			}
 		}
 	})
+}
+
+func requireValidNames(t *testing.T, decoded *span.Span) {
+	t.Helper()
+	source := resource.Resource{
+		ServiceName:      decoded.Service.Name,
+		ServiceNamespace: decoded.Service.Namespace,
+	}
+	if err := errors.Join(source.Validate(), decoded.Operation.Validate()); err != nil {
+		t.Fatalf("an accepted span breaks a rule of the domain: %v", err)
+	}
 }
 
 func FuzzRecordRoundTrip(f *testing.F) {

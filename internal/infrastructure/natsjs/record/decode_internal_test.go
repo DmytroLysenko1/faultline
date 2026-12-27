@@ -8,47 +8,43 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 )
 
-func TestAServiceIsValidatedOncePerPairOfTableStrings(t *testing.T) {
-	used := spanStrings{
-		namespace: new(tableString),
-		service:   new(tableString),
-	}
-	missing := resource.ServiceRef{}
-	if err := used.checkService(missing); !errors.Is(err, resource.ErrInvalid) {
-		t.Fatalf("a service without a name before any valid one: err = %v, want %v", err, resource.ErrInvalid)
-	}
-	named := resource.ServiceRef{
-		Namespace: "shop",
-		Name:      "checkout",
-	}
-	if err := used.checkService(named); err != nil {
-		t.Fatalf("a valid service: %v", err)
-	}
-	if err := used.checkService(missing); err != nil {
-		t.Errorf("strings already valid as namespace and service were validated again: %v", err)
+func entry(text string) *tableString {
+	return &tableString{
+		text: text,
 	}
 }
 
-func TestAnOperationIsValidatedOncePerProtocol(t *testing.T) {
-	name := new(tableString)
-	unnamed := operation.Operation{
-		Protocol: operation.ProtocolHTTP,
+func TestEveryNewPairOfNamespaceAndServiceIsJudgedByTheDomain(t *testing.T) {
+	shop, bank := entry("shop"), entry("bank")
+	cart, card := entry("cart"), entry("card")
+	if err := errors.Join(checkService(shop, cart), checkService(bank, card)); err != nil {
+		t.Fatalf("two valid services: %v", err)
 	}
-	if err := name.checkOperation(unnamed); !errors.Is(err, operation.ErrInvalidOperation) {
-		t.Fatalf("an operation without a name before any valid one: err = %v, want %v", err, operation.ErrInvalidOperation)
+	cart.text, card.text = "", ""
+
+	for _, known := range [][2]*tableString{{shop, cart}, {bank, card}} {
+		if err := checkService(known[0], known[1]); err != nil {
+			t.Errorf("a pair already accepted went to the domain again: %v", err)
+		}
 	}
-	named := operation.Operation{
-		Protocol: operation.ProtocolHTTP,
-		Name:     "GET /api/cart",
+	for _, mixed := range [][2]*tableString{{bank, cart}, {shop, card}} {
+		if err := checkService(mixed[0], mixed[1]); !errors.Is(err, resource.ErrInvalid) {
+			t.Errorf("a new pair of two known strings never reached the domain: err = %v, want %v", err, resource.ErrInvalid)
+		}
 	}
-	if err := name.checkOperation(named); err != nil {
+}
+
+func TestAnOperationIsJudgedByTheDomainOncePerProtocol(t *testing.T) {
+	name := entry("GET /api/cart")
+	if err := checkOperation(name, operation.ProtocolHTTP); err != nil {
 		t.Fatalf("a valid operation: %v", err)
 	}
-	if err := name.checkOperation(unnamed); err != nil {
-		t.Errorf("a string already valid as an http operation was validated again: %v", err)
+	name.text = ""
+
+	if err := checkOperation(name, operation.ProtocolHTTP); err != nil {
+		t.Errorf("an operation already accepted went to the domain again: %v", err)
 	}
-	unnamed.Protocol = operation.ProtocolGRPC
-	if err := name.checkOperation(unnamed); !errors.Is(err, operation.ErrInvalidOperation) {
-		t.Errorf("a string valid for http counts for grpc: err = %v, want %v", err, operation.ErrInvalidOperation)
+	if err := checkOperation(name, operation.ProtocolGRPC); !errors.Is(err, operation.ErrInvalidOperation) {
+		t.Errorf("a name accepted for http counts for grpc: err = %v, want %v", err, operation.ErrInvalidOperation)
 	}
 }

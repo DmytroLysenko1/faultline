@@ -22,17 +22,12 @@ const (
 	minSpanBytes       = spanPrefixBytes + ids.TraceIDBytes + ids.SpanIDBytes + spanIdentityFields
 )
 
-type stringRole uint8
-
-const (
-	roleNamespace stringRole = 1 << iota
-	roleService
-	roleUnspecifiedOperation
-)
+type protocolSet uint8
 
 type tableString struct {
-	text    string
-	validAs stringRole
+	text             string
+	serviceIn        *tableString
+	operationThrough protocolSet
 }
 
 type spanStrings struct {
@@ -290,42 +285,41 @@ func checkSpan(observed *span.Span, flags spanFlag, used spanStrings) error {
 	if observed.Kind.Normalized() != observed.Kind {
 		return errUnknownKind
 	}
-	if err := used.checkService(observed.Service); err != nil {
+	if err := checkService(used.namespace, used.service); err != nil {
 		return err
 	}
-	return used.operation.checkOperation(observed.Operation)
+	return checkOperation(used.operation, observed.Operation.Protocol)
 }
 
-func (s spanStrings) checkService(service resource.ServiceRef) error {
-	if s.namespace.is(roleNamespace) && s.service.is(roleService) {
+func checkService(namespace, name *tableString) error {
+	if name.serviceIn == namespace {
 		return nil
+	}
+	service := resource.ServiceRef{
+		Namespace: namespace.text,
+		Name:      name.text,
 	}
 	if err := service.Validate(); err != nil {
 		return err
 	}
-	s.namespace.validAs |= roleNamespace
-	s.service.validAs |= roleService
+	name.serviceIn = namespace
 	return nil
 }
 
-func (s *tableString) checkOperation(observed operation.Operation) error {
-	role := operationRole(observed.Protocol)
-	if s.is(role) {
+func checkOperation(name *tableString, protocol operation.Protocol) error {
+	accepted := protocolSet(1) << protocol
+	if name.operationThrough&accepted != 0 {
 		return nil
 	}
-	if err := observed.Validate(); err != nil {
+	named := operation.Operation{
+		Protocol: protocol,
+		Name:     name.text,
+	}
+	if err := named.Validate(); err != nil {
 		return err
 	}
-	s.validAs |= role
+	name.operationThrough |= accepted
 	return nil
-}
-
-func operationRole(protocol operation.Protocol) stringRole {
-	return roleUnspecifiedOperation << protocol
-}
-
-func (s *tableString) is(role stringRole) bool {
-	return s.validAs&role != 0
 }
 
 func checkIDs(observed *span.Span, flags spanFlag) error {
