@@ -2,39 +2,29 @@ package checkpoint
 
 import (
 	"errors"
-	"runtime"
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
-
-const swappedCheckpoints = 100
-
-func (u *uploader) uploading() bool {
-	u.store.mu.Lock()
-	defer u.store.mu.Unlock()
-	return u.slots > 0
-}
 
 func TestAFreeSlotShowsItsCommit(t *testing.T) {
 	w := startWorld(t)
-	sink, _ := w.started(t)
-	image := checkpointImage(t)
-	behind := 0
-	for position := uint64(1); position <= swappedCheckpoints; position++ {
-		if err := spoolCheckpoint(t, sink, position, image); err != nil {
-			t.Fatalf("spool the checkpoint through %d: %v", position, err)
-		}
-		for sink.up.uploading() {
-			runtime.Gosched()
-		}
-		if sink.CommittedThrough() != position {
-			behind++
-		}
+	sink, retention := w.started(t)
+	held := make(chan struct{})
+	retention.taken = func() {
+		w.store.mu.Lock()
+		close(held)
 	}
-	if behind > 0 {
-		t.Errorf("%d of %d free slots hide their commit, want 0", behind, swappedCheckpoints)
+	if err := spoolCheckpoint(t, sink, firstPosition, checkpointImage(t)); err != nil {
+		t.Fatalf("spool the checkpoint: %v", err)
 	}
+	<-held
+	defer w.store.mu.Unlock()
+
+	waittest.Eventually(t, "the commit shows while the slot cannot be freed", func() bool {
+		return sink.CommittedThrough() == firstPosition
+	})
 }
 
 func TestARejectedCheckpointMovesNothing(t *testing.T) {

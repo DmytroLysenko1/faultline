@@ -29,9 +29,14 @@ func (l *processorLife) alerts(t *testing.T, event, state string) {
 
 func (l *processorLife) lastAlerts(t *testing.T, events ...string) map[string]any {
 	t.Helper()
-	reports := l.logs.All(t, rolestack.EventPipelineStats)
+	return logtest.PickedValues(lastAlertStates(t, l.logs), events...)
+}
+
+func lastAlertStates(t *testing.T, logs *logtest.Buffer) map[string]any {
+	t.Helper()
+	reports := logs.All(t, rolestack.EventPipelineStats)
 	states, _ := reports[len(reports)-1]["alerts"].(map[string]any)
-	return logtest.PickedValues(states, events...)
+	return states
 }
 
 func TestADeletedStreamKeepsTheFillAlert(t *testing.T) {

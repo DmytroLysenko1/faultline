@@ -270,3 +270,12 @@ func (*fatalLog) Errorf(string, ...any) {}
 func (*fatalLog) Debugf(string, ...any) {}
 
 func (*fatalLog) Tracef(string, ...any) {}
+
+func NodeOf(tb testing.TB, host string) int {
+	tb.Helper()
+	var node int
+	if _, err := fmt.Sscanf(host, nodeFormat, &node); err != nil {
+		tb.Fatalf("%q is not a test node: %v", host, err)
+	}
+	return node
+}

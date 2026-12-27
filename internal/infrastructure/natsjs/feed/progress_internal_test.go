@@ -290,6 +290,19 @@ func (w *releaseWitness) check() error {
 	return nil
 }
 
+func (w *releaseWitness) checkUntil(ended <-chan struct{}) error {
+	for {
+		if err := w.check(); err != nil {
+			return err
+		}
+		select {
+		case <-ended:
+			return w.check()
+		default:
+		}
+	}
+}
+
 func TestProgressNeverClaimsAnUnreleasedRecord(t *testing.T) {
 	witness := &releaseWitness{
 		progress: progressAfter(0),
@@ -302,11 +315,13 @@ func TestProgressNeverClaimsAnUnreleasedRecord(t *testing.T) {
 	working.Go(func() {
 		witness.releaseAll(out)
 	})
-	var broken error
-	for broken == nil && witness.finished < stressedRecords {
-		broken = witness.check()
-	}
-	working.Wait()
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		working.Wait()
+	}()
+	broken := witness.checkUntil(ended)
+	<-ended
 
 	if broken != nil {
 		t.Errorf("a snapshot lied: %v", broken)

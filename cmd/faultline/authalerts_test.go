@@ -186,9 +186,7 @@ func TestIngesterStartsOnAnIrreversibleBucketAndAlerts(t *testing.T) {
 
 func authAlerts(t *testing.T, logs *logtest.Buffer) map[string]any {
 	t.Helper()
-	final := logs.All(t, rolestack.EventPipelineStats)
-	alerts, _ := final[len(final)-1]["alerts"].(map[string]any)
-	return lo.PickBy(alerts, func(event string, _ any) bool {
+	return lo.PickBy(lastAlertStates(t, logs), func(event string, _ any) bool {
 		return strings.HasPrefix(event, authAlertPrefix)
 	})
 }
@@ -234,7 +232,5 @@ func TestAnOpenWriteRaisesTheWriteAlert(t *testing.T) {
 
 	notify.Send()
 	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
-	final := logs.All(t, rolestack.EventPipelineStats)
-	alerts, _ := final[len(final)-1]["alerts"].(map[string]any)
-	difftest.Assert(t, "write alert of the final report", any(alertRaised), alerts[writeNotDeniedAlert])
+	difftest.Assert(t, "write alert of the final report", any(alertRaised), lastAlertStates(t, logs)[writeNotDeniedAlert])
 }

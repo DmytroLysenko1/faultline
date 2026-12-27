@@ -360,11 +360,7 @@ func (l *live) consumerNode(t *testing.T) int {
 		}
 		host = consumer.CachedInfo().Cluster.Leader
 	}
-	var node int
-	if _, err := fmt.Sscanf(host, nodeNamePrefix+"%d", &node); err != nil {
-		t.Fatalf("consumer node %q is not a test node: %v", host, err)
-	}
-	return node
+	return natsjstest.NodeOf(t, host)
 }
 
 const (
