@@ -72,7 +72,7 @@ func (c *gzipCompressor) Decompress(source io.Reader) (io.Reader, error) {
 	return stream, nil
 }
 
-func init() {
+func init() { //nolint:gochecknoinits // grpc allows RegisterCompressor only during initialization
 	encoding.RegisterCompressor(&gzipCompressor{
 		Compressor: encoding.GetCompressor(grpcgzip.Name),
 	})
