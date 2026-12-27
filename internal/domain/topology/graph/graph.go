@@ -173,6 +173,7 @@ func (g *Graph) enroll(service resource.ServiceRef) *Node {
 	created.Handle = g.nextNode
 	g.nextNode++
 	g.Nodes[service] = created
+	g.nodeOrder = nil
 	g.Evidence = append(g.Evidence, Evidence{})
 	return created
 }
@@ -258,11 +259,12 @@ func (g *Graph) connect(key edgeKey, caller, callee *Node) *Edge {
 	}
 	g.nextEdge++
 	g.Edges[key] = edge
+	g.edgeOrder = nil
 	return edge
 }
 
 func inViewOrder[K comparable, V any](kept []*V, items map[K]*V, compare func(a, b *V) int) []*V {
-	if len(kept) == len(items) {
+	if kept != nil {
 		return kept
 	}
 	order := slices.AppendSeq(make([]*V, 0, len(items)), maps.Values(items))

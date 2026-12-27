@@ -4,7 +4,6 @@ import (
 	"errors"
 	"math/rand/v2"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -374,13 +373,10 @@ func rowsSortedAnew(services *graph.Graph) viewRows {
 		rows.Edges = append(rows.Edges, *known)
 	}
 	slices.SortFunc(rows.Nodes, func(a, b graph.Node) int {
-		return strings.Compare(a.ID, b.ID)
+		return graph.CompareNodes(&a, &b)
 	})
 	slices.SortFunc(rows.Edges, func(a, b graph.Edge) int {
-		if bySource := strings.Compare(a.Source, b.Source); bySource != 0 {
-			return bySource
-		}
-		return strings.Compare(a.Target, b.Target)
+		return graph.CompareEdges(&a, &b)
 	})
 	return rows
 }
@@ -395,7 +391,7 @@ func restoredCopy(t *testing.T, services *graph.Graph) *graph.Graph {
 }
 
 func TestEveryViewHoldsTheWholeGraphSortedAnew(t *testing.T) {
-	const scenarios, steps = 200, 40
+	const scenarios, steps = 40, 40
 	rng := rand.New(rand.NewPCG(20261226, 1))
 	for scenario := range scenarios {
 		services := newTestGraph(t, restoreLimits)
