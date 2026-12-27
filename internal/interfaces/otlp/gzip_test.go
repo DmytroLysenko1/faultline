@@ -3,7 +3,6 @@ package otlp_test
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"io"
 	"net/http"
 	"strconv"
@@ -20,14 +19,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
-)
-
-const (
-	compressedMessage   = 1
-	messagePrefixBytes  = 5
-	gzipHeaderFlagsByte = 3
-	gzipChecksumFromEnd = 8
-	reservedHeaderFlag  = 0x80
 )
 
 type zippedAnswer struct {
@@ -68,10 +59,8 @@ func startZippedPort(t *testing.T) zippedPort {
 
 func (p zippedPort) send(t *testing.T, stream []byte) zippedAnswer {
 	t.Helper()
-	message := make([]byte, messagePrefixBytes, messagePrefixBytes+len(stream))
-	message[0] = compressedMessage
-	binary.BigEndian.PutUint32(message[1:], uint32(len(stream)))
-	post, err := http.NewRequestWithContext(t.Context(), http.MethodPost, p.target, bytes.NewReader(append(message, stream...)))
+	message := otlptest.GRPCMessage(t, stream, true)
+	post, err := http.NewRequestWithContext(t.Context(), http.MethodPost, p.target, bytes.NewReader(message))
 	if err != nil {
 		t.Fatalf("build the request: %v", err)
 	}
@@ -94,19 +83,20 @@ func (p zippedPort) send(t *testing.T, stream []byte) zippedAnswer {
 
 func (p zippedPort) answer(t *testing.T, response *http.Response) zippedAnswer {
 	t.Helper()
-	text := response.Trailer.Get(grpcStatusHeader)
-	if text == "" {
-		text = response.Header.Get(grpcStatusHeader)
-	}
-	code, err := strconv.ParseUint(text, 10, 32)
+	code, err := strconv.ParseUint(otlptest.GRPCStatus(response), 10, 32)
 	if err != nil {
 		t.Fatalf("status of the answer: %v", err)
 	}
 	answered := zippedAnswer{
 		Code: codes.Code(code),
 	}
-	if answered.Code == codes.OK {
-		answered.Spans = <-p.spans
+	if answered.Code != codes.OK {
+		return answered
+	}
+	select {
+	case answered.Spans = <-p.spans:
+	default:
+		t.Fatal("the request was answered OK and never reached the acceptor")
 	}
 	return answered
 }
@@ -149,7 +139,7 @@ func TestGRPCAnswersEveryKindOfGzipStream(t *testing.T) {
 		},
 		{
 			name: "bad checksum",
-			args: flipped(stream, len(stream)-gzipChecksumFromEnd, 1),
+			args: flipped(stream, len(stream)-otlptest.GzipChecksumFromEnd, 1),
 			want: zippedAnswer{
 				Code: codes.Internal,
 			},
@@ -170,14 +160,14 @@ func TestGRPCAnswersEveryKindOfGzipStream(t *testing.T) {
 		},
 		{
 			name: "reserved header flag",
-			args: flipped(stream, gzipHeaderFlagsByte, reservedHeaderFlag),
+			args: flipped(stream, otlptest.GzipFlagsByte, otlptest.GzipReservedFlag),
 			want: zippedAnswer{
 				Code: codes.Internal,
 			},
 		},
 		{
 			name: "bomb one byte over the limit",
-			args: zipped(t, make([]byte, otlp.MaxRecvMsgBytes+1)),
+			args: otlptest.Gzip(t, make([]byte, otlp.MaxRecvMsgBytes+1)),
 			want: zippedAnswer{
 				Code: codes.ResourceExhausted,
 			},

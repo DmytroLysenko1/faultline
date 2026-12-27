@@ -8,7 +8,6 @@ import (
 	"sync"
 
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/mem"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
@@ -90,7 +89,6 @@ func (i *Ingest) httpHandler(export guardedExport, codec *decodelimit.Codec) *ht
 		export:   export,
 		events:   i.refusals,
 		inFlight: i.inFlight,
-		buffers:  mem.DefaultBufferPool(),
 		codec:    codec,
 	}
 }

@@ -3,8 +3,10 @@ package otlptest
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"testing"
@@ -22,6 +24,10 @@ const (
 	BufconnAddress = "passthrough:///bufconn"
 	TracesPath     = "/v1/traces"
 	prefaceBytes   = 1
+
+	grpcCompressedFlag = 1
+	grpcPrefixBytes    = 5
+	grpcStatusHeader   = "Grpc-Status"
 )
 
 func Dial(tb testing.TB, address string, settings ...grpc.DialOption) *grpc.ClientConn {
@@ -57,6 +63,28 @@ func Post(ctx context.Context, client *http.Client, url string, request ptraceot
 		return 0, err
 	}
 	return response.StatusCode, response.Body.Close()
+}
+
+func GRPCMessage(tb testing.TB, body []byte, compressed bool) []byte {
+	tb.Helper()
+	length := len(body)
+	if length < 0 || length > math.MaxUint32 {
+		tb.Fatalf("a grpc message of %d bytes has no length prefix", length)
+		return nil
+	}
+	message := make([]byte, grpcPrefixBytes, grpcPrefixBytes+length)
+	if compressed {
+		message[0] = grpcCompressedFlag
+	}
+	binary.BigEndian.PutUint32(message[1:], uint32(length))
+	return append(message, body...)
+}
+
+func GRPCStatus(response *http.Response) string {
+	if status := response.Trailer.Get(grpcStatusHeader); status != "" {
+		return status
+	}
+	return response.Header.Get(grpcStatusHeader)
 }
 
 func Answers(tb testing.TB, conn net.Conn) bool {

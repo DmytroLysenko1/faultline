@@ -6,10 +6,12 @@ import (
 	"errors"
 	"io"
 	"runtime"
+	"sync"
 	"testing"
 	"weak"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/klauspost/compress/gzip"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc/encoding"
 	grpcgzip "google.golang.org/grpc/encoding/gzip"
@@ -19,8 +21,6 @@ import (
 
 const (
 	gzipHeaderBytes  = 10
-	gzipFlagsOffset  = 3
-	gzipReservedFlag = 0x80
 	gzipReservedMask = 0xe0
 	gzipExtraFlag    = 0x04
 	gzipNameFlag     = 0x08
@@ -49,7 +49,7 @@ type gzipCase struct {
 
 func withHeader(stream []byte, flag byte, fields ...byte) []byte {
 	changed := bytes.Clone(stream[:gzipHeaderBytes])
-	changed[gzipFlagsOffset] |= flag
+	changed[otlptest.GzipFlagsByte] |= flag
 	changed = append(changed, fields...)
 	return append(changed, stream[gzipHeaderBytes:]...)
 }
@@ -57,7 +57,7 @@ func withHeader(stream []byte, flag byte, fields ...byte) []byte {
 func gzipCases(tb testing.TB) []gzipCase {
 	tb.Helper()
 	wire := otlptest.Encode(tb, oneSpan())
-	stream := gzipped(tb, wire)
+	stream := otlptest.Gzip(tb, wire)
 	whole := unzipped{
 		Accepted: true,
 		Bytes:    len(wire),
@@ -97,7 +97,7 @@ func gzipCases(tb testing.TB) []gzipCase {
 		},
 		{
 			name: "two members",
-			args: gzipped(tb, wire, wire),
+			args: otlptest.Gzip(tb, wire, wire),
 			want: unzipped{
 				Accepted: true,
 				Bytes:    2 * len(wire),
@@ -179,7 +179,7 @@ func TestGzipStreamsAreReadAsTheStandardLibraryReadsThem(t *testing.T) {
 
 func TestAReservedGzipFlagIsRefusedUnlikeInTheStandardLibrary(t *testing.T) {
 	wire := encodedSpans(t)
-	stream := withHeader(gzipped(t, wire), gzipReservedFlag)
+	stream := withHeader(otlptest.Gzip(t, wire), otlptest.GzipReservedFlag)
 	if _, err := readPooled(&gzipReaders{}, stream); !errors.Is(err, stdgzip.ErrHeader) {
 		t.Errorf("err = %v, want %v", err, stdgzip.ErrHeader)
 	}
@@ -196,10 +196,10 @@ func TestAReservedGzipFlagIsRefusedUnlikeInTheStandardLibrary(t *testing.T) {
 func namesAReservedFlag(stream []byte) bool {
 	for rest := stream; ; {
 		at := bytes.Index(rest, gzipMemberStart)
-		if at < 0 || at+gzipFlagsOffset >= len(rest) {
+		if at < 0 || at+otlptest.GzipFlagsByte >= len(rest) {
 			return false
 		}
-		if rest[at+gzipFlagsOffset]&gzipReservedMask != 0 {
+		if rest[at+otlptest.GzipFlagsByte]&gzipReservedMask != 0 {
 			return true
 		}
 		rest = rest[at+1:]
@@ -226,40 +226,51 @@ func FuzzGzipAgreesWithTheStandardLibrary(f *testing.F) {
 	})
 }
 
-func abandonAStream(t *testing.T, readers *gzipReaders, stream []byte) {
+func abandonAStream(t *testing.T, readers *gzipReaders, stream []byte) *gzip.Reader {
 	t.Helper()
 	abandoned, err := readers.open(bytes.NewReader(stream))
 	if err != nil {
 		t.Fatalf("open the first stream: %v", err)
 	}
+	reader := abandoned.opened
 	if _, err := io.ReadFull(abandoned, make([]byte, gzipBombReadLimit)); err != nil {
 		t.Fatalf("read a part of the first stream: %v", err)
 	}
 	if err := abandoned.Close(); err != nil {
 		t.Fatalf("close the first stream: %v", err)
 	}
+	return reader
 }
 
 func TestAReusedGzipReaderForgetsAnAbandonedStream(t *testing.T) {
 	readers := &gzipReaders{}
-	long := gzipped(t, make([]byte, MaxRecvMsgBytes))
+	long := otlptest.Gzip(t, make([]byte, MaxRecvMsgBytes))
 	wire := encodedSpans(t)
-	next := gzipped(t, wire)
+	next := otlptest.Gzip(t, wire)
 	for range pooledAttempts {
-		abandonAStream(t, readers, long)
-		content, err := readPooled(readers, next)
+		abandoned := abandonAStream(t, readers, long)
+		opened, err := readers.open(bytes.NewReader(next))
 		if err != nil {
+			t.Fatalf("open the second stream: %v", err)
+		}
+		reused := opened.opened == abandoned
+		content, err := io.ReadAll(opened)
+		if err := errors.Join(err, opened.Close()); err != nil {
 			t.Fatalf("read the second stream: %v", err)
 		}
 		if diff := cmp.Diff(wire, content); diff != "" {
 			t.Fatalf("second stream mismatch (-want +got):\n%s", diff)
 		}
+		if reused {
+			return
+		}
 	}
+	t.Fatalf("no abandoned reader was used again in %d streams", pooledAttempts)
 }
 
 func TestAClosedGzipStreamNeverTouchesThePooledReader(t *testing.T) {
 	wire := encodedSpans(t)
-	stream := gzipped(t, wire)
+	stream := otlptest.Gzip(t, wire)
 	readers := &gzipReaders{}
 	closed, err := readers.open(bytes.NewReader(stream))
 	if err != nil {
@@ -292,7 +303,7 @@ func TestParallelGzipStreamsNeverShareAReader(t *testing.T) {
 	var clients errgroup.Group
 	for client := range parallelClients {
 		wire := bytes.Repeat([]byte{byte(client)}, wirePerClient*(client+1))
-		stream := gzipped(t, wire)
+		stream := otlptest.Gzip(t, wire)
 		clients.Go(func() error {
 			for range streamsPerClient {
 				content, err := readPooled(readers, stream)
@@ -312,30 +323,29 @@ func TestParallelGzipStreamsNeverShareAReader(t *testing.T) {
 }
 
 func TestASecondCloseReturnsNoReader(t *testing.T) {
-	stream := gzipped(t, encodedSpans(t))
-	readers := &gzipReaders{}
+	stream := otlptest.Gzip(t, encodedSpans(t))
 	for range pooledAttempts {
-		opened, err := readers.open(bytes.NewReader(stream))
+		opened, err := new(gzipReaders).open(bytes.NewReader(stream))
 		if err != nil {
 			t.Fatalf("open: %v", err)
 		}
 		if err := opened.Close(); err != nil {
 			t.Fatalf("close: %v", err)
 		}
-		readers.idle.Get()
+		afterClose := new(sync.Pool)
+		opened.idle = afterClose
 		if err := opened.Close(); err != nil {
 			t.Fatalf("close again: %v", err)
 		}
-		if readers.idle.Get() != nil {
+		if afterClose.Get() != nil {
 			t.Fatal("a second close put the reader into the pool again")
 		}
 	}
 }
 
-func openAndClose(t *testing.T, readers *gzipReaders) weak.Pointer[bytes.Reader] {
+func openAndClose[T any](t *testing.T, readers *gzipReaders, source *T, asReader func(*T) io.Reader) weak.Pointer[T] {
 	t.Helper()
-	source := bytes.NewReader(gzipped(t, encodedSpans(t)))
-	opened, err := readers.open(source)
+	opened, err := readers.open(asReader(source))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -345,10 +355,11 @@ func openAndClose(t *testing.T, readers *gzipReaders) weak.Pointer[bytes.Reader]
 	return weak.Make(source)
 }
 
-func TestAnIdleGzipReaderHoldsNoRequest(t *testing.T) {
+func requireIdleReaderHoldsNothing[T any](t *testing.T, newSource func() *T, asReader func(*T) io.Reader) {
+	t.Helper()
 	readers := &gzipReaders{}
 	for range pooledAttempts {
-		request := openAndClose(t, readers)
+		request := openAndClose(t, readers, newSource(), asReader)
 		idle := readers.idle.Get()
 		if idle == nil {
 			continue
@@ -361,6 +372,55 @@ func TestAnIdleGzipReaderHoldsNoRequest(t *testing.T) {
 		return
 	}
 	t.Fatalf("no reader came back to the pool in %d streams", pooledAttempts)
+}
+
+func TestAnIdleGzipReaderHoldsNoRequest(t *testing.T) {
+	stream := otlptest.Gzip(t, encodedSpans(t))
+	t.Run("a source of grpc read byte by byte", func(t *testing.T) {
+		requireIdleReaderHoldsNothing(t, func() *bytes.Reader {
+			return bytes.NewReader(stream)
+		}, func(source *bytes.Reader) io.Reader {
+			return source
+		})
+	})
+	t.Run("a source of http read through a buffer", func(t *testing.T) {
+		requireIdleReaderHoldsNothing(t, func() *transportReader {
+			return &transportReader{
+				reader: bytes.NewReader(stream),
+			}
+		}, func(source *transportReader) io.Reader {
+			return source
+		})
+	})
+}
+
+func requireReaderComesBack(t *testing.T, readers *gzipReaders, serve func()) {
+	t.Helper()
+	for range pooledAttempts {
+		serve()
+		if readers.idle.Get() != nil {
+			return
+		}
+	}
+	t.Fatalf("no reader came back to the pool in %d requests", pooledAttempts)
+}
+
+func TestAFinishedGRPCStreamGivesItsReaderBack(t *testing.T) {
+	compressor := &gzipCompressor{}
+	stream := otlptest.Gzip(t, encodedSpans(t))
+	requireReaderComesBack(t, &compressor.readers, func() {
+		source, err := compressor.Decompress(bytes.NewReader(stream))
+		if err != nil {
+			t.Fatalf("Decompress: %v", err)
+		}
+		closer, closes := source.(io.Closer)
+		if !closes {
+			t.Fatalf("grpc cannot close %T", source)
+		}
+		if err := closer.Close(); err != nil {
+			t.Fatalf("close: %v", err)
+		}
+	})
 }
 
 func TestGRPCGetsNoReaderForAStreamThatIsNotGzip(t *testing.T) {
@@ -390,7 +450,7 @@ func TestGRPCUnzipsWithThePooledReaderAndZipsAsBefore(t *testing.T) {
 	if err := writer.Close(); err != nil {
 		t.Fatalf("close the writer: %v", err)
 	}
-	if diff := cmp.Diff(gzipped(t, wire), zipped.Bytes()); diff != "" {
+	if diff := cmp.Diff(otlptest.Gzip(t, wire), zipped.Bytes()); diff != "" {
 		t.Errorf("the answer is zipped otherwise than by the standard library (-want +got):\n%s", diff)
 	}
 	source, err := registered.Decompress(&zipped)

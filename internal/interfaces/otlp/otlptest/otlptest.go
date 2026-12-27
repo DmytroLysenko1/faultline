@@ -139,6 +139,15 @@ func uniqueRoute(index, routeBytes int) string {
 	return route + strings.Repeat(routePad, max(0, routeBytes-len(route)))
 }
 
+func NumberedSpans(count int) ptrace.Traces {
+	traces := ptrace.NewTraces()
+	spans := traces.ResourceSpans().AppendEmpty().ScopeSpans().AppendEmpty().Spans()
+	for index := range count {
+		AppendNumberedSpan(spans, index)
+	}
+	return traces
+}
+
 func AppendNumberedSpan(spans ptrace.SpanSlice, index int) {
 	created := spans.AppendEmpty()
 	created.SetTraceID(pcommon.TraceID{

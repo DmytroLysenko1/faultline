@@ -37,7 +37,6 @@ type httpBody struct {
 	transport  *transportReader
 	negotiated negotiatedBody
 	gzip       *gzipReaders
-	buffers    mem.BufferPool
 	request    *http.Request
 	codec      *decodelimit.Codec
 	holdLimit  time.Duration
@@ -46,21 +45,12 @@ type httpBody struct {
 
 func (b *httpBody) read() (ptraceotlp.ExportRequest, error) {
 	request := ptraceotlp.NewExportRequest()
-	wire, err := b.wire()
+	chunks, err := b.chunks()
 	if err != nil {
+		chunks.Free()
 		return request, err
 	}
-	defer wire.Free()
-	return request, b.codec.Decode(wire.ReadOnlyData(), request)
-}
-
-func (b *httpBody) wire() (mem.Buffer, error) {
-	chunks, err := b.chunks()
-	defer chunks.Free()
-	if err != nil {
-		return nil, err
-	}
-	return chunks.MaterializeToBuffer(b.buffers), nil
+	return request, b.codec.DecodeAndFree(chunks, request)
 }
 
 func (b *httpBody) chunks() (mem.BufferSlice, error) {
@@ -76,7 +66,7 @@ func (b *httpBody) chunks() (mem.BufferSlice, error) {
 }
 
 func (b *httpBody) limited(source io.Reader) (mem.BufferSlice, error) {
-	chunks, err := mem.ReadAll(io.LimitReader(source, MaxRecvMsgBytes+1), b.buffers)
+	chunks, err := mem.ReadAll(io.LimitReader(source, MaxRecvMsgBytes+1), b.codec.Buffers)
 	if err != nil {
 		return chunks, b.classify(err)
 	}

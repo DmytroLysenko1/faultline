@@ -309,7 +309,7 @@ func newServerSide(tb testing.TB, journal *countingJournal) *serverSide {
 }
 
 func newCodec() *decodelimit.Codec {
-	return decodelimit.NewCodec(decodelimit.NewWeigher(decodelimit.Limits{
+	return decodelimit.NewCodec(mem.DefaultBufferPool(), decodelimit.NewWeigher(decodelimit.Limits{
 		MaxDecodedBytes: otlp.MaxDecodedBytes,
 		MaxNestingDepth: otlp.MaxNestingDepth,
 	}), func(decodelimit.Rejection) {})
@@ -348,18 +348,5 @@ func compressedRequest(tb testing.TB, request ptraceotlp.ExportRequest) ([]byte,
 	if err != nil {
 		tb.Fatalf("MarshalProto: %v", err)
 	}
-	return wire, zipped(tb, wire)
-}
-
-func zipped(tb testing.TB, content []byte) []byte {
-	tb.Helper()
-	var out bytes.Buffer
-	writer := gzip.NewWriter(&out)
-	if _, err := writer.Write(content); err != nil {
-		tb.Fatalf("gzip: %v", err)
-	}
-	if err := writer.Close(); err != nil {
-		tb.Fatalf("gzip close: %v", err)
-	}
-	return out.Bytes()
+	return wire, otlptest.Gzip(tb, wire)
 }

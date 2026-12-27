@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"time"
 
-	"google.golang.org/grpc/mem"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
@@ -35,7 +34,6 @@ type httpHandler struct {
 	events   *httpEvents
 	inFlight *handlersInFlight
 	gzip     gzipReaders
-	buffers  mem.BufferPool
 	codec    *decodelimit.Codec
 }
 
@@ -97,7 +95,6 @@ func (h *httpHandler) body(ctx context.Context, x httpExchange, negotiated negot
 		},
 		negotiated: negotiated,
 		gzip:       &h.gzip,
-		buffers:    h.buffers,
 		request:    x.request,
 		codec:      h.codec,
 		holdLimit:  h.export.holdLimit,
