@@ -110,6 +110,7 @@ func (p *pump) precedesStart(sequence uint64) bool {
 
 func (p *pump) accept(next *message) {
 	if p.precedesStart(next.sequence) {
+		p.counters.beforeStart.Add(1)
 		return
 	}
 	p.progress.reading(next)

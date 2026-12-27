@@ -93,6 +93,7 @@ type Stats struct {
 	ConsumerResets           uint64
 	IdentityCheckFailures    uint64
 	SequenceGapRecords       uint64
+	BeforeStartRecords       uint64
 	ReceivedAtClamped        uint64
 	ClockSkewMax             time.Duration
 	Stop                     StopReason
@@ -123,6 +124,7 @@ type counters struct {
 	resets           atomic.Uint64
 	identityFailures atomic.Uint64
 	gaps             atomic.Uint64
+	beforeStart      atomic.Uint64
 	clamped          atomic.Uint64
 	skew             atomic.Int64
 	stop             atomic.Uint32
@@ -191,6 +193,7 @@ func (c *counters) snapshot() Stats {
 		ConsumerResets:           c.resets.Load(),
 		IdentityCheckFailures:    c.identityFailures.Load(),
 		SequenceGapRecords:       c.gaps.Load(),
+		BeforeStartRecords:       c.beforeStart.Load(),
 		ReceivedAtClamped:        c.clamped.Load(),
 		ClockSkewMax:             time.Duration(c.skew.Load()),
 		Stop:                     StopReason(c.stop.Load()),

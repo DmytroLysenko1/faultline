@@ -455,9 +455,10 @@ func TestARecordBeforeTheFirstStartIsNeitherReadNorHandedOut(t *testing.T) {
 			t.Errorf("handed out (-want +got):\n%s", diff)
 		}
 		if diff := cmp.Diff(Stats{
-			Read:             1,
-			DeliveredBatches: 1,
-			PurgedThrough:    6,
+			Read:               1,
+			DeliveredBatches:   1,
+			BeforeStartRecords: 2,
+			PurgedThrough:      6,
 		}, h.feed.Stats()); diff != "" {
 			t.Errorf("stats (-want +got):\n%s", diff)
 		}

@@ -106,6 +106,10 @@ func TestTheFeedGroupNamesEveryCounter(t *testing.T) {
 	}
 	difftest.Assert(t, "feed", want, logtest.AttrValues(feedValue(partitionP0, &stats, nil, reportedAt()).Group()))
 
+	stats.BeforeStartRecords = 18
+	want["before_start_records"] = uint64(18)
+	difftest.Assert(t, "feed that left records out", want, logtest.AttrValues(feedValue(partitionP0, &stats, nil, reportedAt()).Group()))
+
 	stats.DeadLetterStalled = reportedAt().Add(-90 * time.Second)
 	stats.DeadLetterLastError = "timeout"
 	want["dead_letter_stalled_seconds"] = float64(90)

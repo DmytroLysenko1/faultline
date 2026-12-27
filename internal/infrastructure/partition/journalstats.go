@@ -67,7 +67,16 @@ func feedValue(partition string, stats *feed.Stats, progress []slog.Attr, now ti
 		slog.Uint64("purged_through", stats.PurgedThrough),
 		slog.Uint64("purge_failures", stats.PurgeFailures),
 	}
-	return slog.GroupValue(slices.Concat(counters, progress, stalledAttrs(stats, now))...)
+	return slog.GroupValue(slices.Concat(counters, progress, beforeStartAttrs(stats), stalledAttrs(stats, now))...)
+}
+
+func beforeStartAttrs(stats *feed.Stats) []slog.Attr {
+	if stats.BeforeStartRecords == 0 {
+		return nil
+	}
+	return []slog.Attr{
+		slog.Uint64("before_start_records", stats.BeforeStartRecords),
+	}
 }
 
 func stalledAttrs(stats *feed.Stats, now time.Time) []slog.Attr {
