@@ -21,6 +21,8 @@ const (
 	DirectGetAPIPrefix      = "$JS.API.DIRECT.GET."
 )
 
+const CodeUnavailable jetstream.ErrorCode = 10008
+
 func StreamInfo(tb testing.TB, url, name string) (*jetstream.StreamInfo, bool) {
 	tb.Helper()
 	stream, err := JetStream(tb, url).Stream(tb.Context(), name)

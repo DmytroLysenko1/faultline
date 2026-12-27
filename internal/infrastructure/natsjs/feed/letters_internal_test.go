@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -247,12 +246,14 @@ func TestAnAttemptAfterALostAnswerFindsTheLetter(t *testing.T) {
 		cancel()
 		return true
 	})
+	before := js.Conn().NumSubscriptions()
 
 	_, err := queue.Last(attempt, 0)
 
 	if !heldBy(err, context.Canceled) {
 		t.Fatalf("Last with its answer lost = %v, want context.Canceled", err)
 	}
+	wantSubscriptions(t, js, before)
 	proxy.Withhold(nil)
 	wantLast(t, queue, 0, foundAt(2))
 	wantLast(t, queue, 0, foundAt(2))
@@ -279,7 +280,8 @@ func TestALetterThatDoesNotArriveIsHeldUntilTheAttemptEnds(t *testing.T) {
 			behind, direct, options, proxy := besideAProxy(t)
 			queue := letterQueue(behind, options)
 			publishLetters(t, queue, letterOf(0, 2, []byte(garbage)))
-			waiting := loseTheLetter(proxy)
+			lost := loseTheLetter(proxy)
+			before := behind.Conn().NumSubscriptions()
 			attempt, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			ended := make(chan error, 1)
@@ -288,7 +290,7 @@ func TestALetterThatDoesNotArriveIsHeldUntilTheAttemptEnds(t *testing.T) {
 				ended <- err
 			}()
 
-			waiting.Wait()
+			waitUntilLost(t, lost, ended)
 			if err := behind.Conn().Flush(); err != nil {
 				t.Fatalf("Flush: %v", err)
 			}
@@ -303,6 +305,7 @@ func TestALetterThatDoesNotArriveIsHeldUntilTheAttemptEnds(t *testing.T) {
 			case <-boundedAttempt(t).Done():
 				t.Fatal("Last still waits for the letter after its attempt has ended")
 			}
+			wantSubscriptions(t, behind, before)
 			proxy.Withhold(nil)
 			if _, err := queue.Last(boundedAttempt(t), 0); !errors.Is(err, tt.wantNext) {
 				t.Errorf("the next Last = %v, want %v", err, tt.wantNext)
@@ -311,17 +314,36 @@ func TestALetterThatDoesNotArriveIsHeldUntilTheAttemptEnds(t *testing.T) {
 	}
 }
 
-func loseTheLetter(proxy *natsjstest.Proxy) *sync.WaitGroup {
-	var waiting sync.WaitGroup
-	waiting.Add(2)
+func loseTheLetter(proxy *natsjstest.Proxy) <-chan struct{} {
+	lost := make(chan struct{})
+	var missing atomic.Int32
+	missing.Store(2)
 	proxy.Withhold(func(f *natsjstest.Frame) bool {
 		letter := strings.HasPrefix(f.Reply, natsjstest.DeliveryPrefix)
-		if letter || strings.Contains(string(f.Payload), createdConsumer) {
-			waiting.Done()
+		if (letter || strings.Contains(string(f.Payload), createdConsumer)) && missing.Add(-1) == 0 {
+			close(lost)
 		}
 		return letter
 	})
-	return &waiting
+	return lost
+}
+
+func waitUntilLost(t *testing.T, lost <-chan struct{}, ended <-chan error) {
+	t.Helper()
+	select {
+	case <-lost:
+	case err := <-ended:
+		t.Fatalf("Last = %v before the letter was sent, want it to wait", err)
+	case <-boundedAttempt(t).Done():
+		t.Fatal("the server has not created the reader and sent the letter")
+	}
+}
+
+func wantSubscriptions(t *testing.T, js jetstream.JetStream, want int) {
+	t.Helper()
+	if got := js.Conn().NumSubscriptions(); got != want {
+		t.Errorf("%d subscriptions after the read, want the %d from before", got, want)
+	}
 }
 
 func purgeLetters(t *testing.T, js jetstream.JetStream) {
@@ -362,25 +384,33 @@ func TestALetterTheLeaderHasPurgedIsNoLetter(t *testing.T) {
 	}
 }
 
+type refusedStep struct {
+	prefix string
+	answer string
+}
+
 func TestAFailedStepOfTheReadIsReportedAndTheNextAttemptFindsTheLetter(t *testing.T) {
 	tests := []struct {
-		name       string
-		args       string
-		wantPrefix string
-		wantErr    error
+		name    string
+		args    refusedStep
+		wantErr error
 	}{
 		{
-			name:       "the server refuses another reader",
-			args:       noMoreReaders,
-			wantPrefix: natsjstest.ConsumerCreateAPIPrefix,
-			wantErr:    jetstream.ErrMaximumConsumersLimit,
+			name: "the server refuses another reader",
+			args: refusedStep{
+				prefix: natsjstest.ConsumerCreateAPIPrefix,
+				answer: noMoreReaders,
+			},
+			wantErr: jetstream.ErrMaximumConsumersLimit,
 		},
 		{
-			name:       "the stream leader cannot confirm",
-			args:       natsjstest.UnavailableAnswer,
-			wantPrefix: natsjstest.StreamMsgGetAPIPrefix,
+			name: "the stream leader cannot confirm",
+			args: refusedStep{
+				prefix: natsjstest.StreamMsgGetAPIPrefix,
+				answer: natsjstest.UnavailableAnswer,
+			},
 			wantErr: &jetstream.APIError{
-				ErrorCode: 10008,
+				ErrorCode: natsjstest.CodeUnavailable,
 			},
 		},
 	}
@@ -389,15 +419,17 @@ func TestAFailedStepOfTheReadIsReportedAndTheNextAttemptFindsTheLetter(t *testin
 			js, options, proxy := onNATSBehind(t)
 			queue := letterQueue(js, options)
 			publishLetters(t, queue, letterOf(0, 2, []byte(garbage)))
-			proxy.Intercept(natsjstest.OnceOn(tt.wantPrefix, func() natsjstest.Verdict {
-				return natsjstest.Answer([]byte(tt.args))
+			proxy.Intercept(natsjstest.OnceOn(tt.args.prefix, func() natsjstest.Verdict {
+				return natsjstest.Answer([]byte(tt.args.answer))
 			}))
+			before := js.Conn().NumSubscriptions()
 
 			_, err := queue.Last(boundedAttempt(t), 0)
 
 			if !heldBy(err, tt.wantErr) {
 				t.Fatalf("Last = %v, want %v alone", err, tt.wantErr)
 			}
+			wantSubscriptions(t, js, before)
 			wantLast(t, queue, 0, foundAt(2))
 		})
 	}
@@ -452,12 +484,14 @@ func TestAMessageWithoutAPositionIsNotTakenForTheLetter(t *testing.T) {
 		publishToReader(t, direct, reader.Load())
 		return true
 	})
+	before := behind.Conn().NumSubscriptions()
 
 	_, err := queue.Last(boundedAttempt(t), 0)
 
 	if !heldBy(err, nats.ErrMsgNoReply) {
 		t.Fatalf("Last = %v, want ErrMsgNoReply alone", err)
 	}
+	wantSubscriptions(t, behind, before)
 	proxy.Withhold(nil)
 	wantLast(t, queue, 0, foundAt(2))
 }
@@ -485,7 +519,7 @@ func TestTheReaderIsAskedForInMemoryWithoutAcksAndForFourIdleSeconds(t *testing.
 	}
 }
 
-func TestAReadOnAClosedConnectionCreatesNoReader(t *testing.T) {
+func TestListeningForALetterOnAClosedConnectionReportsItClosed(t *testing.T) {
 	js, options := onNATS(t)
 	stream := letterStream(t, js)
 	js.Conn().Close()
@@ -505,9 +539,7 @@ func TestTheReadLeavesNoSubscriptionBehind(t *testing.T) {
 
 	wantLast(t, queue, 0, foundAt(2))
 
-	if got := js.Conn().NumSubscriptions(); got != before {
-		t.Errorf("%d subscriptions after the read, want the %d from before", got, before)
-	}
+	wantSubscriptions(t, js, before)
 }
 
 func TestTheSeedNeedsNoRightTheRoleLacks(t *testing.T) {

@@ -477,43 +477,73 @@ func TestTheFirstCorruptionWaitsForTheSeedWithoutDroppingIt(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				letters := newFakeLetters()
-				letters.stored = append(letters.stored, *letterOf(0, 5, []byte(garbage)))
 				letters.failLast(tt.args)
-				start := &Start{
-					After: processing.Position{
-						Sequence: 8,
-					},
-				}
-				h := reopen(t, start, testOptions(), answering(), letters)
-				h.reader.push(
-					step{
-						next: garbageAt(9),
-					},
-					step{
-						next: batchAt(t, 10, spansOf(t, 0), at(0), at(0)),
-					},
-				)
 
-				held := receiveData(t, h.feed)
-				stats := h.feed.Stats()
+				h := openAtACorruptRecord(t, letters)
 
-				if len(held) != 0 || stats.DeadLetterStalled.IsZero() || stats.DeadLetterLastError != tt.wantClass {
-					t.Fatalf("delivered %v, stalled at %v by %q; want the record held by %q", held, stats.DeadLetterStalled,
-						stats.DeadLetterLastError, tt.wantClass)
-				}
+				wantHeld(t, h, tt.wantClass)
 				time.Sleep(2 * deadLetterRetryGap)
-				if got := receiveData(t, h.feed); len(got) != 1 {
-					t.Fatalf("delivered %v, want 10 after the copy of 9", got)
-				}
-				copies := letters.copies()
-				if newest := copies[len(copies)-1]; newest.Sequence != 9 || newest.Low != 5 {
-					t.Errorf("copy of 9 is %+v, want its window to start at 5 from the letter found later", newest)
-				}
-				if stalled := h.feed.Stats().DeadLetterStalled; !stalled.IsZero() {
-					t.Errorf("stalled at %v after the copy, want the stall cleared", stalled)
-				}
+				wantSeededByTheOlderLetter(t, h)
 			})
 		})
+	}
+}
+
+func TestAReadNobodyAnswersIsCutAfterTwoSecondsAndTriedAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		letters := newFakeLetters()
+		letters.silences = 1
+
+		h := openAtACorruptRecord(t, letters)
+
+		time.Sleep(2 * time.Second)
+		wantHeld(t, h, "timeout")
+		time.Sleep(2 * deadLetterRetryGap)
+		wantSeededByTheOlderLetter(t, h)
+	})
+}
+
+func openAtACorruptRecord(t *testing.T, letters *fakeLetters) *harness {
+	t.Helper()
+	letters.stored = append(letters.stored, *letterOf(0, 5, []byte(garbage)))
+	start := &Start{
+		After: processing.Position{
+			Sequence: 8,
+		},
+	}
+	h := reopen(t, start, testOptions(), answering(), letters)
+	h.reader.push(
+		step{
+			next: garbageAt(9),
+		},
+		step{
+			next: batchAt(t, 10, spansOf(t, 0), at(0), at(0)),
+		},
+	)
+	return h
+}
+
+func wantHeld(t *testing.T, h *harness, class DeadLetterClass) {
+	t.Helper()
+	held := receiveData(t, h.feed)
+	stats := h.feed.Stats()
+	if len(held) != 0 || stats.DeadLetterStalled.IsZero() || stats.DeadLetterLastError != class {
+		t.Fatalf("delivered %v, stalled at %v by %q; want the record held by %q", held, stats.DeadLetterStalled,
+			stats.DeadLetterLastError, class)
+	}
+}
+
+func wantSeededByTheOlderLetter(t *testing.T, h *harness) {
+	t.Helper()
+	if got := receiveData(t, h.feed); len(got) != 1 {
+		t.Fatalf("delivered %v, want 10 after the copy of 9", got)
+	}
+	copies := h.letters.copies()
+	if newest := copies[len(copies)-1]; newest.Sequence != 9 || newest.Low != 5 {
+		t.Errorf("copy of 9 is %+v, want its window to start at 5 from the letter found later", newest)
+	}
+	if stalled := h.feed.Stats().DeadLetterStalled; !stalled.IsZero() {
+		t.Errorf("stalled at %v after the copy, want the stall cleared", stalled)
 	}
 }
 
