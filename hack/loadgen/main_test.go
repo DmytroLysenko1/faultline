@@ -229,7 +229,7 @@ func TestARunPrintsWhatWasAcceptedForEveryEdge(t *testing.T) {
 	for _, sent := range got.Edges {
 		calls += sent.Calls
 	}
-	if got.Requests != seen.served || got.Observed != got.Requests*373 || calls != got.Matched {
+	if got.Requests == 0 || got.Requests != seen.served || got.Observed != got.Requests*373 || calls != got.Matched {
 		t.Errorf("requests %d, served %d, observed %d, matched %d, calls of the edges %d",
 			got.Requests, seen.served, got.Observed, got.Matched, calls)
 	}

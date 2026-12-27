@@ -75,7 +75,7 @@ run_loss() {
 
 bench_line() {
 	local version="$1" name="$2" form="$3" line=""
-	if [[ -f "$results/$name/result.json" ]]; then
+	if [[ "$(cat "$results/$name.exit")" == 0 ]]; then
 		line="$(bench_values "$form" "$results/$name/result.json")"
 	fi
 	if [[ -z "$line" ]]; then

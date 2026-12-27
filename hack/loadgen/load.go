@@ -42,6 +42,7 @@ type result struct {
 	Matched          int            `json:"matched"`
 	MeasuredRequests int            `json:"measured_requests"`
 	Unsent           int            `json:"unsent"`
+	CaughtUp         *bool          `json:"caught_up"`
 	P50Ms            *float64       `json:"p50_ms"`
 	P99Ms            *float64       `json:"p99_ms"`
 	Answers          map[string]int `json:"answers"`
@@ -211,6 +212,13 @@ func (l *load) unsent(sent int) int {
 	return planned - sent
 }
 
+func (l *load) caughtUp(unsent int) *bool {
+	if l.options.Rate == 0 {
+		return nil
+	}
+	return new(float64(unsent) <= l.options.Rate*answerWithin.Seconds())
+}
+
 func (l *load) deliver(ctx context.Context, worker int, to sender, body []byte, counts *tally) ending {
 	began := l.clock.Now()
 	backoff := firstBackoff
@@ -281,6 +289,7 @@ func (l *load) result(total *tally) *result {
 		requests += accepted
 	}
 	first := &l.templates[0]
+	unsent := l.unsent(requests + total.unknown + total.refused)
 	edges, matched := l.edges(total)
 	return &result{
 		StartedAtMs:      l.began.UnixMilli(),
@@ -296,7 +305,8 @@ func (l *load) result(total *tally) *result {
 		Observed:         requests * first.Observed,
 		Matched:          matched,
 		MeasuredRequests: total.measured,
-		Unsent:           l.unsent(requests + total.unknown + total.refused),
+		Unsent:           unsent,
+		CaughtUp:         l.caughtUp(unsent),
 		P50Ms:            percentile(total.latencies, p50),
 		P99Ms:            percentile(total.latencies, p99),
 		Answers:          total.answers,

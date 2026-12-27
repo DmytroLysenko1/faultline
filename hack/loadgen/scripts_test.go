@@ -24,9 +24,9 @@ func TestTheScriptsOfTheLoadRun(t *testing.T) {
 		name  string
 		cases int
 	}{
-		{"verdict", 70},
-		{"run", 58},
-		{"scenario", 48},
+		{"verdict", 69},
+		{"run", 60},
+		{"scenario", 49},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -51,11 +51,12 @@ func TestEveryPartOfTheComparisonNamesABenchmarkOfTheTree(t *testing.T) {
 	}
 	for part := range strings.Lines(string(listed)) {
 		folder, pattern, _ := strings.Cut(strings.TrimSpace(part), " ")
+		whole := strings.HasSuffix(pattern, "$")
 		names := benchmarksIn(t, filepath.Join("..", "..", folder))
 		for wanted := range strings.SplitSeq(pattern, "|") {
 			wanted = strings.Trim(wanted, "^()$")
 			if !slices.ContainsFunc(names, func(name string) bool {
-				return strings.HasPrefix(name, wanted)
+				return name == wanted || !whole && strings.HasPrefix(name, wanted)
 			}) {
 				t.Errorf("%s has no benchmark %s, it has %v", folder, wanted, names)
 			}

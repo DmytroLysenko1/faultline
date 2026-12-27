@@ -329,16 +329,21 @@ func TestWhatWasNotSentIsWhatTheScheduleHasLeft(t *testing.T) {
 }
 
 type unavailable struct {
-	began time.Time
-	from  time.Duration
-	until time.Duration
+	began  time.Time
+	from   time.Duration
+	until  time.Duration
+	pauses bool
 }
 
 func (u *unavailable) send(ctx context.Context, _ []byte) outcome {
 	if retry.Sleep(ctx, 9*time.Millisecond) != nil {
 		return unanswered("no answer", 0)
 	}
-	if at := time.Since(u.began); at >= u.from && at < u.until {
+	at := time.Since(u.began)
+	if at < u.from || at >= u.until {
+		return accepted(0)
+	}
+	if !u.pauses || retry.Sleep(ctx, u.until-at) != nil {
 		return unanswered("Unavailable", 0)
 	}
 	return accepted(0)
@@ -349,27 +354,41 @@ func (u *unavailable) close() error {
 }
 
 func TestTheScheduleIsCaughtUpOnlyWhenTheServerComesBackInTime(t *testing.T) {
-	const workers = 4
 	tests := []struct {
-		name        string
-		until       time.Duration
-		wantUnknown int
-		wantBehind  bool
+		name         string
+		from         time.Duration
+		until        time.Duration
+		pauses       bool
+		wantUnknown  int
+		wantUnsent   int
+		wantCaughtUp bool
 	}{
 		{
-			name:  "back after ten seconds",
-			until: 70 * time.Second,
+			name:         "back after ten seconds",
+			from:         time.Minute,
+			until:        70 * time.Second,
+			wantCaughtUp: true,
 		},
 		{
-			name:       "back when the run is almost over",
-			until:      98 * time.Second,
-			wantBehind: true,
+			name:         "a pause of a second at the end of a healthy run",
+			from:         99 * time.Second,
+			until:        100 * time.Second,
+			pauses:       true,
+			wantUnsent:   44,
+			wantCaughtUp: true,
+		},
+		{
+			name:       "back too late to work everything off",
+			from:       time.Minute,
+			until:      88 * time.Second,
+			wantUnsent: 1524,
 		},
 		{
 			name:        "never back",
+			from:        time.Minute,
 			until:       time.Hour,
-			wantUnknown: workers,
-			wantBehind:  true,
+			wantUnknown: 1,
+			wantUnsent:  1799,
 		},
 	}
 	for _, tt := range tests {
@@ -380,26 +399,40 @@ func TestTheScheduleIsCaughtUpOnlyWhenTheServerComesBackInTime(t *testing.T) {
 					Rate:     45,
 					Duration: 100 * time.Second,
 				}, nil)
-				current.options.Workers = workers
-				senders := make([]sender, workers)
-				for index := range senders {
-					senders[index] = &unavailable{
-						began: current.began,
-						from:  time.Minute,
-						until: tt.until,
-					}
+				current.options.Workers = 1
+				server := &unavailable{
+					began:  current.began,
+					from:   tt.from,
+					until:  tt.until,
+					pauses: tt.pauses,
 				}
-				total, err := current.drive(t.Context(), senders)
+				total, err := current.drive(t.Context(), []sender{server})
 				if err != nil {
 					t.Fatalf("drive: %v", err)
 				}
 				got := current.result(total)
-				if behind := got.Unsent > workers; got.Unknown != tt.wantUnknown || behind != tt.wantBehind {
-					t.Errorf("unknown %d, unsent %d, want unknown %d, more than %d unsent: %v",
-						got.Unknown, got.Unsent, tt.wantUnknown, workers, tt.wantBehind)
+				if got.Unknown != tt.wantUnknown || got.Unsent != tt.wantUnsent || *got.CaughtUp != tt.wantCaughtUp {
+					t.Errorf("unknown %d, unsent %d, caught up %v, want %d, %d, %v",
+						got.Unknown, got.Unsent, *got.CaughtUp, tt.wantUnknown, tt.wantUnsent, tt.wantCaughtUp)
 				}
 			})
 		})
+	}
+}
+
+func TestTheScheduleMayBeBehindByTheTimeOfOneAttempt(t *testing.T) {
+	current, _ := prepared(&options{
+		Graphs: 1,
+		Rate:   3,
+	}, nil)
+	most := int(3 * answerWithin.Seconds())
+	if !*current.caughtUp(most) || *current.caughtUp(most + 1) {
+		t.Errorf("caught up with %d unsent: %v, with one more: %v, want true, false",
+			most, *current.caughtUp(most), *current.caughtUp(most + 1))
+	}
+	current.options.Rate = 0
+	if got := current.caughtUp(0); got != nil {
+		t.Errorf("caught up without a schedule = %v, want no answer", *got)
 	}
 }
 

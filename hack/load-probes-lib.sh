@@ -42,7 +42,7 @@ mkdir -p "$fixture" "$cgroup/load-all.service"
 cat >"$fixture/load.json" <<'FILE'
 {"started_at_ms":900,"measured_from_ms":1000,"measured_to_ms":3000,"spans_per_request":10,"bytes_per_request":1000000,
 "requests":10,"unknown":0,"refused":0,"retries":3,"rejected_spans":0,"observed":80,"matched":30,
-"measured_requests":10,"unsent":3,"p50_ms":1.26,"p99_ms":2.34,"answers":{"Unavailable":3},
+"measured_requests":10,"unsent":3,"caught_up":true,"p50_ms":1.26,"p99_ms":2.34,"answers":{"Unavailable":3},
 "edges":[{"source":"a","target":"b","calls":20},{"source":"c","target":"d","calls":10}]}
 FILE
 cat >"$fixture/run.json" <<'FILE'

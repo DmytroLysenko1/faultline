@@ -90,7 +90,7 @@ jq -n \
 		stayed_up: checked([$run.stopped]; $run.stopped == ""),
 		faults: checked([$run.planned, $run.injected]; $run.planned == $run.injected)
 	  } + (if $run.planned == "" then {} else {
-		caught_up: checked([$load.unsent, (if $run.rate > 0 then true else null end)]; $load.unsent <= $run.workers)
+		caught_up: checked([$load.caught_up]; $load.caught_up)
 	  } end) + (if $run.expect == "" then {} else {
 		provoked: ({
 			retries: ($load.retries > 0),

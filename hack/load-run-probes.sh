@@ -226,6 +226,12 @@ http://127.0.0.1:8224/healthz?js-enabled-only=true
 http://127.0.0.1:8224/jsz?accounts=true&streams=true&consumers=true" "$(sort -u "$box/urls")"
 	said "the settings in the description of the run" '{"roles":"apart","program_units":["ingester","processor"],"nodes":3,"protocol":"http","gzip":false,"rate":9,"workers":7,"planned":"","injected":"","stopped":"","expect":"","bound_to":{"all":"0,2","ingester":"0","processor":"2","nats":"1","generator":"3","shared":"ingester and processor share core 0; NATS and generator share core 1"}}' "$(jq -c 'del(.drain_seconds)' "$box/the output/run.json")"
 fi
+run "no setting at all" "true " LOAD_RATE= LOAD_FAULTS= LOAD_EXPECT=
+if chosen; then
+	said "the default command of the generator" \
+		"loadgen -protocol grpc -gzip=true -address 127.0.0.1:4317 -workers 4 -rate 0 -warmup 5s -duration 25s -graphs 35 | INSTANCE=" \
+		"$(grep '^loadgen' "$box/calls")"
+fi
 run "the only NATS node is stopped and comes back" "true " LOAD_FAULTS="20:stop-nats 40:start-nats"
 run "a processor and the leading NATS node are killed" "true " LOAD_ROLES=apart LOAD_NATS_NODES=3 LOAD_FAULTS="20:kill-processor 30:stop-nats 50:start-nats"
 if chosen; then

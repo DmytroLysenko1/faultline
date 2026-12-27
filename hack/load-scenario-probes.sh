@@ -137,6 +137,11 @@ if chosen; then
 	said "a run that is cut after its verdict fails the scenario" 1 "$code"
 	shows "the exit code beside a right count is named" '^\| loss-one' "| loss-one-nats-1 | NO: the count is right, but cut, the run took too long $row"
 fi
+scenario "a run of forms is cut after its verdict" forms late=http-gzip-true-clients-1-base-1
+if chosen; then
+	said "a run that is cut after its verdict is not compared" "http-gzip-true-clients-1-base-1 is not in the comparison: the run was not right or its CPU, memory or latency was not measured" \
+		"$(cat "$box/results/not-compared.txt")"
+fi
 scenario "one result is torn" loss torn=loss-one-nats-1
 if chosen; then
 	shows "a torn result does not end the table" '^\| loss-(one|over)' "| loss-one-nats-1 | NO: no result, exit code 3, see the log of the job |~| loss-overload-1 | yes $row"
