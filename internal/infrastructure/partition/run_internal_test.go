@@ -207,7 +207,6 @@ func connLayer(t *testing.T, run *partitionRun, urls ...string) (rolestack.Layer
 		NATS:   natsunittest.Settings(t, options),
 		Clock:  options.Clock,
 		Role:   rights.ProcessorName,
-		Writes: natsunit.PartitionWrites(),
 		Logger: logger,
 	}, run.Life)
 	if err != nil {

@@ -519,7 +519,7 @@ func TestTheLastWriteProbeSetsReadinessAndReportsAnOpenWrite(t *testing.T) {
 			unit := newConns(&ConnConfig{
 				Clock:  clock.System{},
 				Logger: logtest.Logger(logs),
-			}, rolestack.NewLifecycle(logtest.Logger(logs)))
+			}, rights.Duties{}, rolestack.NewLifecycle(logtest.Logger(logs)))
 			unit.conn = dialTest(t, url)
 			unit.guards = func(natsjs.ProbeScope) []natsjs.ProbeTarget {
 				return []natsjs.ProbeTarget{
@@ -546,7 +546,7 @@ func TestADeniedWriteWithAnUnansweredProbeIsNotReady(t *testing.T) {
 	unit := newConns(&ConnConfig{
 		Clock:  clock.System{},
 		Logger: logtest.Logger(logs),
-	}, rolestack.NewLifecycle(logtest.Logger(logs)))
+	}, rights.Duties{}, rolestack.NewLifecycle(logtest.Logger(logs)))
 	unit.conn = dialTest(t, url)
 	unit.guards = func(natsjs.ProbeScope) []natsjs.ProbeTarget {
 		return []natsjs.ProbeTarget{

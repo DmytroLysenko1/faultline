@@ -60,7 +60,6 @@ func connLayerOf(
 		InboxPrefixEnv: rolestacktest.InboxPrefixVariable,
 		Clock:          options.Clock,
 		Role:           role,
-		Writes:         JournalWrites(),
 		Logger:         logger,
 	}, phases)
 	if err != nil {

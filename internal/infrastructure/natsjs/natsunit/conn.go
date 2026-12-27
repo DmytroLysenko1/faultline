@@ -45,7 +45,6 @@ const (
 )
 
 var (
-	ErrNoWrites         = errors.New("nats connection config names no writes")
 	errConnectionClosed = errors.New("nats connection closed outside its stop")
 )
 
@@ -54,7 +53,6 @@ type ConnConfig struct {
 	InboxPrefixEnv string
 	Clock          timeSource
 	Role           string
-	Writes         []Write
 	Logger         *slog.Logger
 }
 
@@ -77,21 +75,22 @@ type Conns struct {
 }
 
 func ConnLayer(config *ConnConfig, phases rolestack.PhaseLog) (rolestack.Layer, *Conns, error) {
-	if len(config.Writes) == 0 {
-		return rolestack.Layer{}, nil, ErrNoWrites
+	duties, err := rights.RoleDuties(config.Role)
+	if err != nil {
+		return rolestack.Layer{}, nil, err
 	}
-	connector := newConns(config, phases)
+	connector := newConns(config, duties, phases)
 	unitLayer := connector.asLayer()
 	return unitLayer, connector, nil
 }
 
-func newConns(config *ConnConfig, phases rolestack.PhaseLog) *Conns {
+func newConns(config *ConnConfig, duties rights.Duties, phases rolestack.PhaseLog) *Conns {
 	reprobe := make(chan *natsjs.Link, reprobeQueue)
 	return &Conns{
 		settings:       config.NATS.WithLogger(config.Logger).WithReprobe(reprobe),
 		inboxPrefixEnv: config.InboxPrefixEnv,
 		role:           config.Role,
-		writes:         largestPerLink(config.Writes),
+		writes:         largestPerLink(writesOf(duties)),
 		phases:         phases,
 		logger:         config.Logger,
 		clock:          config.Clock,

@@ -25,30 +25,30 @@ const (
 func TestTheConnLayerCountsOneWriteBufferPerLinkForItsLargestWrite(t *testing.T) {
 	tests := []struct {
 		name string
-		args []Write
+		args string
 		want int64
 	}{
 		{
 			name: "the ingester's journal on the publish link",
-			args: JournalWrites(),
+			args: rights.IngesterName,
 			want: connectionsHeapInBytes + journalWriteBuffer,
 		},
 		{
 			name: "the processor's chunks on publish and dead letters on feed",
-			args: PartitionWrites(),
+			args: rights.ProcessorName,
 			want: connectionsHeapInBytes + chunkWriteBuffer + journalWriteBuffer,
 		},
 		{
 			name: "all shares the publish link and counts only its largest write",
-			args: append(JournalWrites(), PartitionWrites()...),
+			args: rights.AllName,
 			want: connectionsHeapInBytes + journalWriteBuffer + journalWriteBuffer,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, conns, err := ConnLayer(&ConnConfig{
-				NATS:   natsunittest.Settings(t, rightstest.ConnOptions(t, rights.IngesterName, loopbackURL)),
-				Writes: tt.args,
+				NATS: natsunittest.Settings(t, rightstest.ConnOptions(t, tt.args, loopbackURL)),
+				Role: tt.args,
 			}, nil)
 			if err != nil {
 				t.Fatalf("ConnLayer: %v", err)
@@ -63,29 +63,28 @@ func TestTheConnLayerCountsOneWriteBufferPerLinkForItsLargestWrite(t *testing.T)
 	}
 }
 
-func TestAConnLayerWithoutWritesIsRefusedAtConstruction(t *testing.T) {
+func TestAConnLayerOfAnUnknownRoleIsRefusedAtConstruction(t *testing.T) {
 	tests := []struct {
 		name string
-		args []Write
+		args string
 	}{
 		{
-			name: "nil writes",
-			args: nil,
+			name: "no role",
 		},
 		{
-			name: "empty writes",
-			args: []Write{},
+			name: "a user that runs no role",
+			args: rights.ProvisionerName,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			layer, conns, err := ConnLayer(&ConnConfig{
-				Writes: tt.args,
+				Role: tt.args,
 			}, nil)
 			difftest.Assert(t, "no layer, no conns, the refusal", []any{"", true, true}, []any{
 				layer.Name,
 				conns == nil,
-				errors.Is(err, ErrNoWrites),
+				errors.Is(err, rights.ErrUnknownRole),
 			})
 		})
 	}
@@ -97,7 +96,7 @@ func TestEachLinkWriteIsTheLargestMessageItsWriterPublishes(t *testing.T) {
 			Link:  WritePublish,
 			Bytes: journalMessageInBytes,
 		},
-	}, JournalWrites())
+	}, journalWrites())
 	difftest.Assert(t, "chunk message bytes", chunkMessageBytes, checkpoint.ChunkMessageBytes())
 	difftest.Assert(t, "dead letter bytes", journalMessageInBytes, feed.DeadLetterBytes())
 }

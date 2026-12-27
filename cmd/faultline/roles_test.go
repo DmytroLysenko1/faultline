@@ -288,7 +288,7 @@ func TestARoleWhoseStackCannotBeBuiltFailsBeforeItSetsItsMemoryLimit(t *testing.
 	limits := &recordedLimit{}
 	recipe := ingesterRole()
 	recipe.Build = func(*ingesterSetup, *rolestack.Lifecycle, *slog.Logger) (*rolestack.Stack, error) {
-		return nil, natsunit.ErrNoWrites
+		return nil, natsunit.ErrFollowMismatch
 	}
 
 	role, err := prepareRole(&process{
@@ -303,25 +303,25 @@ func TestARoleWhoseStackCannotBeBuiltFailsBeforeItSetsItsMemoryLimit(t *testing.
 
 	difftest.Assert(t, "no role, the build error, no limit set", []any{true, true, []int64(nil)}, []any{
 		role == nil,
-		errors.Is(err, natsunit.ErrNoWrites),
+		errors.Is(err, natsunit.ErrFollowMismatch),
 		limits.set,
 	})
 }
 
-func TestARoleWiredWithoutWritesExitsByItsOwnersMark(t *testing.T) {
+func TestARoleWiredWronglyExitsByItsOwnersMark(t *testing.T) {
 	tests := []struct {
 		name string
 		args map[string]string
 		want outcome
 	}{
 		{
-			name: "a stack wired without writes",
+			name: "a stack wired with the wrong follower",
 			args: withIdentity(t, map[string]string{
 				envNATSURL: testNATSURL,
 			}, rights.IngesterName),
 			want: outcome{
 				Code:   exitFailure,
-				Stderr: natsunit.ErrNoWrites.Error() + "\n",
+				Stderr: natsunit.ErrFollowMismatch.Error() + "\n",
 			},
 		},
 		{
@@ -332,7 +332,7 @@ func TestARoleWiredWithoutWritesExitsByItsOwnersMark(t *testing.T) {
 			want: outcome{
 				Code: exitConfig,
 				Stderr: noNATSIdentity + "\nNATS_INBOX_PREFIX: required\nTOKENS_API_PREFIX: required\n" +
-					natsunit.ErrNoWrites.Error() + "\n",
+					natsunit.ErrFollowMismatch.Error() + "\n",
 			},
 		},
 	}
@@ -341,7 +341,7 @@ func TestARoleWiredWithoutWritesExitsByItsOwnersMark(t *testing.T) {
 			stderr := &logtest.Buffer{}
 			recipe := ingesterRole()
 			recipe.Build = func(*ingesterSetup, *rolestack.Lifecycle, *slog.Logger) (*rolestack.Stack, error) {
-				return nil, natsunit.ErrNoWrites
+				return nil, natsunit.ErrFollowMismatch
 			}
 
 			code := recipe.run(&process{
@@ -428,7 +428,7 @@ func TestEveryRoleSetupTicksOnTheClockItsStartGave(t *testing.T) {
 		t.Fatalf("load: %v", err)
 	}
 	logger := slog.New(slog.DiscardHandler)
-	conn := connConfig(&processor.NATS, rights.ProcessorName, natsunit.PartitionWrites(), processor.Clock, logger)
+	conn := connConfig(&processor.NATS, rights.ProcessorName, processor.Clock, logger)
 	stack := newStack(rolestack.NewLifecycle(logger), all.Clock, logger)
 
 	want := timeSource(roleClock)

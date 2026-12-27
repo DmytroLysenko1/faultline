@@ -15,7 +15,6 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
@@ -408,7 +407,6 @@ func TestTheNATSClientCertificateReachesTheConnection(t *testing.T) {
 	connector := connConfig(
 		&cfg,
 		rights.ProcessorName,
-		natsunit.PartitionWrites(),
 		clock.System{},
 		logtest.Logger(&logtest.Buffer{}),
 	)

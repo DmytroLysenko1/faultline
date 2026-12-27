@@ -14,18 +14,16 @@ import (
 func connLayer(
 	cfg *natsConfig,
 	role string,
-	writes []natsunit.Write,
 	clock timeSource,
 	phases rolestack.PhaseLog,
 	logger *slog.Logger,
 ) (rolestack.Layer, *natsunit.Conns, error) {
-	return natsunit.ConnLayer(new(connConfig(cfg, role, writes, clock, logger)), phases)
+	return natsunit.ConnLayer(new(connConfig(cfg, role, clock, logger)), phases)
 }
 
 func connConfig(
 	cfg *natsConfig,
 	role string,
-	writes []natsunit.Write,
 	clock timeSource,
 	logger *slog.Logger,
 ) natsunit.ConnConfig {
@@ -34,7 +32,6 @@ func connConfig(
 		InboxPrefixEnv: envNATSInboxPrefix,
 		Clock:          clock,
 		Role:           role,
-		Writes:         writes,
 		Logger:         logger,
 	}
 }

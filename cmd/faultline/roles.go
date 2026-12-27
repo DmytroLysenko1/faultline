@@ -92,7 +92,7 @@ func loadRoleConfig(lookup lookupFunc) (Config, routerules.Loaded, error) {
 func ingesterStack(setup *ingesterSetup, life *rolestack.Lifecycle, logger *slog.Logger) (*rolestack.Stack, error) {
 	role := newStack(life, setup.Clock, logger)
 	tracing, tracer, tracingErr := selfTracing(&setup.Config, logger)
-	conn, conns, connErr := connLayer(&setup.NATS, rights.IngesterName, natsunit.JournalWrites(), setup.Clock, life, logger)
+	conn, conns, connErr := connLayer(&setup.NATS, rights.IngesterName, setup.Clock, life, logger)
 	api, apiErr := probesLayer(&setup.Config, role, tracer, logger)
 	ingest, ingestErr := ingestLayers(setup, conns, life, logger)
 	profiles, profilesErr := profilingLayers(&setup.Config, otlpProbes(&setup.Config), setup.Clock, logger)

@@ -228,7 +228,6 @@ func TestAProcessingRoleWithoutAPartitionIsNotBuilt(t *testing.T) {
 
 	stack, err := processingStack(&setup, &processingRole{
 		Name:   rights.IngesterName,
-		Writes: natsunit.PartitionWrites(),
 		Ingest: noIngest,
 	}, rolestack.NewLifecycle(logger), logger)
 

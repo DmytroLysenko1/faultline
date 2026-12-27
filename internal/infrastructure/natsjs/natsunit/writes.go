@@ -4,6 +4,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 )
 
 type WriteLink string
@@ -20,7 +21,18 @@ type Write struct {
 
 type linkWrites map[WriteLink]int64
 
-func JournalWrites() []Write {
+func writesOf(duties rights.Duties) []Write {
+	var writes []Write
+	if duties.WritesJournal {
+		writes = append(writes, journalWrites()...)
+	}
+	if duties.HoldsPartition {
+		writes = append(writes, partitionWrites()...)
+	}
+	return writes
+}
+
+func journalWrites() []Write {
 	return []Write{
 		{
 			Link:  WritePublish,
@@ -29,7 +41,7 @@ func JournalWrites() []Write {
 	}
 }
 
-func PartitionWrites() []Write {
+func partitionWrites() []Write {
 	return []Write{
 		{
 			Link:  WritePublish,
