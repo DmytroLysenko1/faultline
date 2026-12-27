@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats-server/v2/conf"
+	"github.com/nats-io/nats-server/v2/server"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
@@ -557,6 +558,13 @@ func TestSkeletonNATSServesJetStreamFromItsClaim(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("nats in the skeleton (-want +got):\n%s", diff)
+	}
+}
+
+func TestTheNATSImageIsTheVersionOfTheServerInTheTests(t *testing.T) {
+	image, _, _ := strings.Cut(pinnedVersion(t, natsImagePin), "@")
+	if diff := cmp.Diff(natsName+":"+server.VERSION, image); diff != "" {
+		t.Errorf("image of the demo against the server of go.mod (-want +got):\n%s", diff)
 	}
 }
 
