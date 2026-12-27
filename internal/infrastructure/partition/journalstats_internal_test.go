@@ -199,7 +199,10 @@ func TestTheCheckpointGroupPrintsOnlyWhatHappened(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := checkpointValue(&tt.args.stats, &tt.args.spooled, &journalProgress{}, tt.args.timings, reportedAt())
+			got := checkpointValue(&tt.args.stats, &partitionWork{
+				progress: &journalProgress{},
+				spooled:  tt.args.spooled,
+			}, tt.args.timings, reportedAt())
 			difftest.Assert(t, "checkpoint", tt.want, logtest.AttrValues(got.Group()))
 		})
 	}
@@ -482,6 +485,48 @@ func TestTheWatermarkAlertUsesTheLimitOfTheConfig(t *testing.T) {
 			difftest.Assert(t, "state", map[string]string{
 				selfalert.WatermarkLagHigh: tt.want,
 			}, rolestacktest.AlertStates(t, evaluator, selfalert.WatermarkLagHigh))
+		})
+	}
+}
+
+func TestTheCheckpointAlertUsesTheLimitOfTheConfig(t *testing.T) {
+	config := testConfig(t)
+	config.Options.Limits.EarlyFirePeriod = 2 * time.Second
+	config.Options.CheckpointInterval = time.Minute
+	limit := 62*time.Second + config.Options.Checkpoint(provisionEpoch).WorstCycle()
+	tests := []struct {
+		name string
+		args time.Duration
+		want string
+	}{
+		{
+			name: "at the limit",
+			args: limit,
+			want: "ok",
+		},
+		{
+			name: "past the limit",
+			args: limit + time.Millisecond,
+			want: "raised",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			evaluator := selfalert.NewEvaluator(config.alerts())
+			for report := range 3 {
+				evaluator.Evaluate(&selfalert.Sample{
+					Now: reportedAt().Add(time.Duration(report) * rolestack.ReportInterval),
+					Checkpoint: &selfalert.Checkpoint{
+						Unsecured: []selfalert.Measure{
+							selfalert.Within(tt.args, tt.args),
+						},
+					},
+				})
+			}
+
+			difftest.Assert(t, "state", map[string]string{
+				selfalert.CheckpointStale: tt.want,
+			}, rolestacktest.AlertStates(t, evaluator, selfalert.CheckpointStale))
 		})
 	}
 }

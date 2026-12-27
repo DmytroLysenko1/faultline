@@ -168,6 +168,16 @@ func TestASignalWhileWaitingForTheLeaseIsCodeZero(t *testing.T) {
 	first.StopCleanly(t)
 }
 
+func discardTargetOf(t *testing.T, refused *partitionRun) *processing.DiscardTarget {
+	t.Helper()
+	hint, _ := refused.Logs.Event(t, eventRestoreFailed)["hint"].(string)
+	target, err := parseRecovery(strings.TrimPrefix(hint, recoveryPrefix), 0)
+	if err != nil {
+		t.Fatalf("parse the hint %q: %v", hint, err)
+	}
+	return target
+}
+
 func TestAnIncompatibleCheckpointFailsClosedAndItsHintDiscardsIt(t *testing.T) {
 	cluster := rightstest.StartNATS(t, singleNode)
 	first := startPartition(t, integrationConfig(t), cluster.URLs())
@@ -187,11 +197,7 @@ func TestAnIncompatibleCheckpointFailsClosedAndItsHintDiscardsIt(t *testing.T) {
 	difftest.Assert(t, "timeline", []string{"starting", "connecting", "waiting_lease", "restoring", "aborting", "stopped"},
 		rolestacktest.Timeline(t, refused.Logs))
 
-	target, err := parseRecovery(strings.TrimPrefix(hint, recoveryPrefix), 0)
-	if err != nil {
-		t.Fatalf("parse the hint %q: %v", hint, err)
-	}
-	changed.Options.Recovery = target
+	changed.Options.Recovery = discardTargetOf(t, refused)
 	discarded := startPartition(t, changed, cluster.URLs())
 	waittest.Eventually(t, "serving after the discard", discarded.Life.Served)
 	discarded.StopCleanly(t)

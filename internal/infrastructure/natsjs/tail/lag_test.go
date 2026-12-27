@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tail"
 )
@@ -19,6 +20,8 @@ const (
 	randomFlows  = 3_000
 	flowArrivals = 12 * time.Minute
 	flowReports  = 11 * time.Minute
+
+	settledReports = 4
 )
 
 func TestLagIsTheAgeOfTheFirstRecordNotFinished(t *testing.T) {
@@ -225,4 +228,83 @@ func TestLagBoundsHoldTheTruth(t *testing.T) {
 		t.Errorf("judged %d, within the limit %d, over it %d: the flows do not try both sides",
 			seen.judged, seen.proven, seen.overdue)
 	}
+}
+
+func TestOneMissedReadingLeavesTheLagWithoutProof(t *testing.T) {
+	tests := []struct {
+		name   string
+		before time.Duration
+		missed bool
+		want   []selfalert.State
+	}{
+		{
+			name:   "a lag that was fine is unknown for one report",
+			missed: true,
+			want:   []selfalert.State{selfalert.StateOK, selfalert.StateUnknown, selfalert.StateOK},
+		},
+		{
+			name:   "a raised lag stays raised",
+			before: time.Hour,
+			missed: true,
+			want:   []selfalert.State{selfalert.StateRaised, selfalert.StateRaised, selfalert.StateRaised},
+		},
+		{
+			name: "no reading missed",
+			want: []selfalert.State{selfalert.StateOK, selfalert.StateOK, selfalert.StateOK},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			evaluator := selfalert.NewEvaluator(selfalert.FeedRules())
+			reported := func(now, taken time.Duration) selfalert.State {
+				lag := lagAt(now, taken, tt.before)
+				evaluator.Evaluate(&selfalert.Sample{
+					Now: at(now),
+					Feed: &selfalert.Feed{
+						Lags: []selfalert.Measure{
+							lag,
+						},
+					},
+				})
+				return evaluator.Alerts()[0].State
+			}
+			for report := range settledReports {
+				swept := time.Duration(report) * rolestack.ReportInterval
+				reported(swept+rolestack.RefreshAhead, swept)
+			}
+
+			var got []selfalert.State
+			for report := range tt.want {
+				swept := time.Duration(settledReports+report) * rolestack.ReportInterval
+				taken := swept
+				if tt.missed && report == 1 {
+					taken -= rolestack.ReportInterval
+				}
+				got = append(got, reported(swept+rolestack.RefreshAhead, taken))
+			}
+
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("states of %s (-want +got):\n%s", selfalert.FeedLagHigh, diff)
+			}
+		})
+	}
+}
+
+func lagAt(now, taken, waited time.Duration) selfalert.Measure {
+	const last = 10
+	progress := &tail.Progress{
+		ReadThrough:     last,
+		FinishedThrough: last,
+	}
+	if waited > 0 {
+		progress.WaitingSince = at(taken - waited)
+		progress.FinishedThrough = last - 1
+	}
+	return tail.StandingAt(0).Lag(at(now), &tail.Reading{
+		TakenAt:    at(taken),
+		ServerTime: at(taken),
+		First:      1,
+		Last:       last,
+		Messages:   last,
+	}, progress)
 }

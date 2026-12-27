@@ -4,18 +4,23 @@ import (
 	"errors"
 	"math"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tail"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
@@ -23,6 +28,7 @@ const (
 	checkpointImages  = "$O.checkpoints_p0.C."
 	deadLetterPrefix  = "dlq."
 	checkpointStreams = "$O.checkpoints"
+	manySeries        = 1_300_000
 )
 
 func TestUnsavedWorkIsJudgedWithTheQueueBeforeIt(t *testing.T) {
@@ -203,7 +209,7 @@ func (r *partitionRun) followed(t *testing.T) {
 }
 
 func (r *partitionRun) unsecured(now time.Time) selfalert.Measure {
-	return r.unit.journalProgress().unsecured(now, r.unit.pipeline.CheckpointStats().Unsecured)
+	return r.unit.work().unsecured(now)
 }
 
 func (r *partitionRun) finishedThrough(position uint64) func() bool {
@@ -263,7 +269,9 @@ func TestFollowReturnsTheDoubtOfItsPosition(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			follower := reporterOf(run.unit, clock.System{})
-			follower.resumed.Staked.After.Sequence = 1
+			follower.followed.Store(&followed{
+				standing: tail.StandingAt(1),
+			})
 			changed := *reading
 			tt.change(&changed)
 
@@ -272,7 +280,7 @@ func TestFollowReturnsTheDoubtOfItsPosition(t *testing.T) {
 			if !errors.Is(err, tt.wantErr) {
 				t.Errorf("follow = %v, want %v", err, tt.wantErr)
 			}
-			difftest.Assert(t, "the reading is kept", tt.want, follower.followed.Load() != nil)
+			difftest.Assert(t, "the reading is kept", tt.want, follower.followed.Load().reading != nil)
 		})
 	}
 }
@@ -380,6 +388,92 @@ func TestAnIdleHealthyRestartIsOKAtOnce(t *testing.T) {
 	})
 }
 
+func TestADiscardOverAPurgedJournalStartsWithoutADoubt(t *testing.T) {
+	cluster := rightstest.StartNATS(t, singleNode)
+	config := integrationConfig(t)
+	config.Options.IdleAfter = time.Minute
+	first := startPartition(t, config, cluster.URLs())
+	waittest.Eventually(t, "serving", first.Life.Served)
+	finishesOneMore(t, first, firstTrace, cluster.URLs()...)
+	waittest.EventuallyWithin(t, "the journal is purged", checkpointDeadline, func() bool {
+		return first.unit.feed.Stats().PurgedThrough > 0
+	})
+	first.StopCleanly(t)
+	left := first.readTail(t, cluster.URLs()[0])
+	difftest.Assert(t, "records left in the journal", uint64(0), left.Messages)
+	config.Options.Limits.MaxNodes = changedMaxNodes
+	refused := startPartition(t, config, cluster.URLs())
+	rolestacktest.AssertCode(t, <-refused.Done, rolestack.ExitFailure, refused.Logs)
+	config.Options.Recovery = discardTargetOf(t, refused)
+
+	second := startPartition(t, config, cluster.URLs())
+	second.followed(t)
+
+	second.Logs.Event(t, eventCheckpointDiscarded)
+	reading := second.readTail(t, cluster.URLs()[0])
+	difftest.Assert(t, "the doubt of the position", error(nil), second.unit.follow(reading))
+	groups := logtest.AttrValues(second.unit.progressGroups(nil))
+	difftest.Assert(t, "records that wait", any(uint64(0)), valueOf(groups["feed"], "pending_records"))
+	difftest.Assert(t, "states of the first report", map[string]string{
+		selfalert.CheckpointStale: "ok",
+		selfalert.FeedLagHigh:     "ok",
+	}, judgedBy(t, second, time.Now()))
+
+	purged := *reading
+	purged.First, purged.Last = reading.Last+10, reading.Last+20
+	if err := second.unit.follow(&purged); !errors.Is(err, tail.ErrRecordsGone) {
+		t.Errorf("follow after a foreign purge = %v, want %v", err, tail.ErrRecordsGone)
+	}
+	second.StopCleanly(t)
+}
+
+func TestTheLayerJudgesWhatItsOwnFollowerRead(t *testing.T) {
+	cluster := rightstest.StartNATS(t, singleNode)
+	config := integrationConfig(t)
+	config.Options.IdleAfter = time.Second
+	provisionPartition(t, config, cluster.URLs()...)
+	run := newRun()
+	conn, conns := connLayer(t, run, cluster.URLs()...)
+	config.Logger = logtest.Logger(run.Logs)
+	layer, follow, err := ObservedLayer(config, conns, run.graph, run.Life)
+	if err != nil {
+		t.Fatalf("ObservedLayer: %v", err)
+	}
+	run.launch(t, conn, layer, tailLayer(t, config, conns, follow))
+	waittest.Eventually(t, "serving", run.Life.Served)
+	evaluator := selfalert.NewEvaluator(layer.Alerts)
+
+	waittest.Eventually(t, "both alerts have a proof", func() bool {
+		sample := &selfalert.Sample{
+			Now: time.Now(),
+		}
+		layer.Sample(t.Context(), sample)
+		evaluator.Evaluate(sample)
+		states := rolestacktest.AlertStates(t, evaluator, selfalert.CheckpointStale, selfalert.FeedLagHigh)
+		return states[selfalert.CheckpointStale] == "ok" && states[selfalert.FeedLagHigh] == "ok"
+	})
+	run.StopCleanly(t)
+}
+
+func TestProgressIsReadBeforeTheCheckpointThatFollowsIt(t *testing.T) {
+	const applied = 7
+	released := uint64(0)
+	seen := workSeen(func() *journalProgress {
+		return &journalProgress{
+			feed: tail.Progress{
+				FinishedThrough: released,
+			},
+		}
+	}, func() processing.CheckpointStats {
+		released = applied
+		return processing.CheckpointStats{
+			AppliedThrough: applied,
+		}
+	})
+	difftest.Assert(t, "finished before applied", []uint64{0, applied},
+		[]uint64{seen.progress.feed.FinishedThrough, seen.spooled.AppliedThrough})
+}
+
 func assertUnsecuredAge(t *testing.T, run *partitionRun, url string, written, startedWaiting time.Time) {
 	t.Helper()
 	if err := run.unit.follow(run.readTail(t, url)); err != nil {
@@ -436,95 +530,128 @@ func TestTheFirstUnsecuredRecordKeepsItsAge(t *testing.T) {
 	})
 }
 
-func healthyWait(config *Config, cycle time.Duration) time.Duration {
-	const scale = 1_000
-	options := &config.Options
-	return processing.LongestUnsecured(scale*options.CheckpointInterval, scale*options.Limits.EarlyFirePeriod, scale*cycle) / scale
+type heldUploads struct {
+	run     *partitionRun
+	proxy   *natsjstest.Proxy
+	clock   *clocktest.Manual
+	written *journal.Journal
+	started time.Time
+	records uint64
 }
 
-type slowUploads struct {
-	lasting time.Duration
-	begun   chan *heldUpload
-	current *heldUpload
+func (h *heldUploads) applyAt(t *testing.T, moment time.Duration) {
+	t.Helper()
+	h.clock.Set(h.started.Add(moment))
+	h.records++
+	appendTo(t, h.written, byte(h.records))
+	waittest.EventuallyWithin(t, "the record is applied and finished", checkpointDeadline, h.run.finishedThrough(h.records))
 }
 
-type heldUpload struct {
-	frame *natsjstest.HeldFrame
-	since time.Time
-}
-
-func (s *slowUploads) intercept(frame *natsjstest.Frame) natsjstest.Verdict {
-	if !strings.HasPrefix(frame.Subject, checkpointImages) {
-		return natsjstest.Forward()
-	}
+func (h *heldUploads) uploadAt(t *testing.T, moment time.Duration) *natsjstest.HeldFrame {
+	t.Helper()
 	verdict, held := natsjstest.Hold()
-	s.begun <- &heldUpload{
-		frame: held,
-		since: time.Now(),
-	}
-	return verdict
-}
-
-func (s *slowUploads) releaseDue() {
-	if s.current == nil {
-		select {
-		case s.current = <-s.begun:
-		default:
-			return
+	begun := make(chan struct{})
+	begin := sync.OnceFunc(func() {
+		close(begun)
+	})
+	h.proxy.Intercept(func(frame *natsjstest.Frame) natsjstest.Verdict {
+		if !strings.HasPrefix(frame.Subject, checkpointImages) {
+			return natsjstest.Forward()
 		}
+		begin()
+		return verdict
+	})
+	h.applyAt(t, moment)
+	select {
+	case <-begun:
+	case <-time.After(checkpointDeadline):
+		t.Fatal("no upload began")
 	}
-	if time.Since(s.current.since) >= s.lasting {
-		s.current.frame.Release()
-		s.current = nil
-	}
+	return held
 }
 
-func (s *slowUploads) releaseAll() {
-	s.lasting = 0
-	s.releaseDue()
-	for len(s.begun) > 0 {
-		s.releaseDue()
+func (h *heldUploads) refusedAt(t *testing.T, moment time.Duration) {
+	t.Helper()
+	before := h.run.unit.store.Stats().Skipped["busy"]
+	h.applyAt(t, moment)
+	waittest.EventuallyWithin(t, "a checkpoint is refused beside the upload", checkpointDeadline, func() bool {
+		return h.run.unit.store.Stats().Skipped["busy"] > before
+	})
+}
+
+func (h *heldUploads) land(t *testing.T, held *natsjstest.HeldFrame, moment time.Duration) {
+	t.Helper()
+	before := h.run.unit.store.Stats().Committed
+	h.clock.Set(h.started.Add(moment))
+	held.Release()
+	waittest.EventuallyWithin(t, "the upload is committed", checkpointDeadline, func() bool {
+		return h.run.unit.store.Stats().Committed > before
+	})
+}
+
+func (h *heldUploads) judged(t *testing.T, moment time.Duration) string {
+	t.Helper()
+	now := h.started.Add(moment)
+	h.clock.Set(now)
+	if err := h.run.unit.follow(&tail.Reading{
+		Created:    h.run.unit.feed.Created(),
+		TakenAt:    now,
+		ServerTime: now,
+		First:      1,
+		Last:       h.records,
+		Messages:   h.records,
+	}); err != nil {
+		t.Fatalf("follow: %v", err)
 	}
+	return judgedBy(t, h.run, now)[selfalert.CheckpointStale]
+}
+
+func holdingUploads(t *testing.T, interval time.Duration) *heldUploads {
+	t.Helper()
+	cluster := rightstest.StartNATS(t, singleNode)
+	config := integrationConfig(t)
+	config.Options.CheckpointInterval = interval
+	config.Options.IdleAfter = time.Hour
+	config.Options.Limits.MaxSeries = manySeries
+	uploads := &heldUploads{
+		proxy:   natsjstest.StartProxy(t, cluster.URLs()[0]),
+		started: time.Now(),
+	}
+	uploads.clock = clocktest.NewManual(uploads.started)
+	uploads.run = startPartitionThrough(t, config, cluster, uploads.proxy, func(u *unit) {
+		u.clock = uploads.clock
+	})
+	waittest.Eventually(t, "serving", uploads.run.Life.Served)
+	uploads.proxy.Restamp(func([]byte) time.Time {
+		return uploads.clock.Now()
+	})
+	uploads.written = openJournal(t, cluster.URLs()...)
+	return uploads
 }
 
 func TestSlowUploadsOfAHealthyPartitionNeverLookStale(t *testing.T) {
 	const (
-		uploadHeld  = 2500 * time.Millisecond
-		slowCycle   = uploadHeld + time.Second
-		commits     = 3
-		traces      = 200
-		seenCommits = time.Minute
-		mostHeld    = 64
+		interval  = 20 * time.Second
+		uploading = 25 * time.Second
 	)
-	cluster := rightstest.StartNATS(t, singleNode)
-	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
-	config := integrationConfig(t)
-	run := startPartitionThrough(t, config, cluster, proxy)
-	waittest.Eventually(t, "serving", run.Life.Served)
-	uploads := &slowUploads{
-		lasting: uploadHeld,
-		begun:   make(chan *heldUpload, mostHeld),
-	}
-	proxy.Intercept(uploads.intercept)
-	written := openJournal(t, cluster.URLs()...)
-	longest, trace := 0.0, 0
-	waittest.EventuallyWithin(t, "commits of slow uploads", seenCommits, func() bool {
-		uploads.releaseDue()
-		appendTo(t, written, byte(trace%traces+1))
-		trace++
-		longest = max(longest, run.unsecured(time.Now()).AtLeast)
-		return run.unit.store.Stats().Committed >= commits
-	})
-	if err := written.Close(t.Context()); err != nil {
-		t.Fatalf("close journal: %v", err)
+	uploads := holdingUploads(t, interval)
+	cycle := uploads.run.unit.config.Options.Checkpoint(provisionEpoch).WorstCycle()
+	if cycle < uploading {
+		t.Fatalf("the config allows a cycle of %s, want at least the %s of this test", cycle, uploading)
 	}
 
-	bound := healthyWait(config, slowCycle).Seconds()
-	t.Logf("the longest unsecured work waited %.2f s, the rule allows %.2f s", longest, bound)
-	if longest > bound {
-		t.Errorf("the longest unsecured work waited %.2f s, want at most %.2f s", longest, bound)
-	}
-	proxy.Intercept(nil)
-	uploads.releaseAll()
-	run.StopCleanly(t)
+	first := uploads.uploadAt(t, interval)
+	uploads.applyAt(t, interval+time.Second)
+	uploads.refusedAt(t, 2*interval)
+	refused := uploads.judged(t, 2*interval)
+	uploads.land(t, first, interval+uploading)
+	second := uploads.uploadAt(t, 3*interval)
+	landing := 3*interval + uploading
+	longest := uploads.run.unsecured(uploads.started.Add(landing)).AtLeast
+	beforeLanding := uploads.judged(t, landing)
+	uploads.land(t, second, landing)
+
+	difftest.Assert(t, "seconds the first unsaved record waited", 64.0, longest)
+	difftest.Assert(t, "states of "+selfalert.CheckpointStale, []string{"ok", "ok"}, []string{refused, beforeLanding})
+	uploads.run.StopCleanly(t)
 }

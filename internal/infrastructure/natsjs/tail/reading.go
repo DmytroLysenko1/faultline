@@ -1,6 +1,7 @@
 package tail
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"time"
@@ -109,15 +110,30 @@ func (r *Reading) RecordAge(now, stamp time.Time) time.Duration {
 	return r.waitedSince(stamp) + r.Age(now)
 }
 
+func (r *Reading) lastingSince(stamp time.Time) selfalert.Measure {
+	if stamp.IsZero() {
+		return selfalert.AtLeast(0)
+	}
+	return selfalert.AtLeast(r.waitedSince(stamp).Seconds())
+}
+
 func (r *Reading) waitedSince(stamp time.Time) time.Duration {
 	return max(r.ServerTime.Sub(stamp), 0)
 }
 
 func (r *Reading) refutes(known, position uint64) error {
-	if r.Last < known {
+	return cmp.Or(BeyondTail(known, r.Last), RecordsGone(position, r.First))
+}
+
+func BeyondTail(position, last uint64) error {
+	if position > last {
 		return ErrBeyondTail
 	}
-	if r.First > position+1 {
+	return nil
+}
+
+func RecordsGone(position, first uint64) error {
+	if first > position+1 {
 		return ErrRecordsGone
 	}
 	return nil

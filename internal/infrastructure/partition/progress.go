@@ -6,7 +6,6 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tail"
 )
 
@@ -24,8 +23,8 @@ func (u *unit) follow(reading *tail.Reading) error {
 	if reading.Partition != u.config.Options.Partition {
 		return nil
 	}
-	if !reading.Created.Equal(u.feed.Created()) {
-		return feed.ErrStreamIdentity
+	if err := u.feed.SameStream(reading.Created); err != nil {
+		return err
 	}
 	now := &followed{
 		reading:  reading,
@@ -39,7 +38,7 @@ func (u *unit) lastStanding() *tail.Standing {
 	if before := u.followed.Load(); before != nil {
 		return before.standing
 	}
-	return tail.StandingAt(u.resumed.Staked.After.Sequence)
+	return u.feed.Standing()
 }
 
 func (u *unit) journalProgress() *journalProgress {
@@ -51,12 +50,29 @@ func (u *unit) journalProgress() *journalProgress {
 	return seen
 }
 
-func (p *journalProgress) lag(now time.Time) selfalert.Measure {
-	return p.standing.Lag(now, p.reading, &p.feed)
+type partitionWork struct {
+	progress *journalProgress
+	spooled  processing.CheckpointStats
 }
 
-func (p *journalProgress) unsecured(now time.Time, first processing.FirstUnsecured) selfalert.Measure {
-	return unsecuredFor(now, first, p.reading, p.lag(now))
+func workSeen(progress func() *journalProgress, spooled func() processing.CheckpointStats) *partitionWork {
+	seen := &partitionWork{
+		progress: progress(),
+	}
+	seen.spooled = spooled()
+	return seen
+}
+
+func (u *unit) work() *partitionWork {
+	return workSeen(u.journalProgress, u.pipeline.CheckpointStats)
+}
+
+func (w *partitionWork) unsecured(now time.Time) selfalert.Measure {
+	return unsecuredFor(now, w.spooled.Unsecured, w.progress.reading, w.progress.lag(now))
+}
+
+func (p *journalProgress) lag(now time.Time) selfalert.Measure {
+	return p.standing.Lag(now, p.reading, &p.feed)
 }
 
 func unsecuredFor(
@@ -89,20 +105,19 @@ func (p *journalProgress) feedAttrs(now time.Time) []slog.Attr {
 	return append(attrs, p.lag(now).Attrs("lag")...)
 }
 
-func (p *journalProgress) checkpointAttrs(now time.Time, spooled *processing.CheckpointStats, committed uint64) []slog.Attr {
+func (w *partitionWork) checkpointAttrs(now time.Time, committed uint64) []slog.Attr {
 	return append([]slog.Attr{
-		slog.Uint64("applied_through", spooled.AppliedThrough),
+		slog.Uint64("applied_through", w.spooled.AppliedThrough),
 		slog.Uint64("committed_through", committed),
-	}, p.unsecured(now, spooled.Unsecured).Attrs("unsecured")...)
+	}, w.unsecured(now).Attrs("unsecured")...)
 }
 
 func (u *unit) sampleJournal(sample *selfalert.Sample) {
-	progress := u.journalProgress()
-	stats, spooled := u.feed.Stats(), u.pipeline.CheckpointStats()
-	sample.Feed = feedSample(&stats, progress.lag(sample.Now).Of(u.label))
+	work, stats := u.work(), u.feed.Stats()
+	sample.Feed = feedSample(&stats, work.progress.lag(sample.Now).Of(u.label))
 	sample.Checkpoint = &selfalert.Checkpoint{
 		Unsecured: []selfalert.Measure{
-			progress.unsecured(sample.Now, spooled.Unsecured).Of(u.label),
+			work.unsecured(sample.Now).Of(u.label),
 		},
 	}
 }

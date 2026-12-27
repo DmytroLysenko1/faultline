@@ -65,7 +65,7 @@ func newPump(source *source, start *Start, options *Options, feed *Feed) *pump {
 		counters:     feed.counters,
 		progress:     feed.progress,
 		checked:      source.reader.Consumer(),
-		last:         start.After.Sequence,
+		last:         feed.after,
 		receivedAt:   start.ReceivedAt,
 		idle:         newIdle(start, options.IdleAfter, options.Clock),
 		clock:        options.Clock,
@@ -169,10 +169,7 @@ func (p *pump) identify(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !found.Created.Equal(p.created) {
-		return fmt.Errorf("%w: created %s, read from %s", ErrStreamIdentity, found.Created, p.created)
-	}
-	return nil
+	return sameStream(found.Created, p.created)
 }
 
 func retryable(ctx context.Context, err error) bool {
@@ -214,9 +211,7 @@ func (p *pump) advance(sequence uint64) error {
 	if sequence <= p.last {
 		return fmt.Errorf("%w: position %d after %d", ErrConsumerLost, sequence, p.last)
 	}
-	if p.last > 0 {
-		p.counters.gaps.Add(sequence - p.last - 1)
-	}
+	p.counters.gaps.Add(sequence - p.last - 1)
 	p.last = sequence
 	return nil
 }

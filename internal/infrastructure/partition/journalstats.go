@@ -25,18 +25,17 @@ func feedSample(stats *feed.Stats, lag selfalert.Measure) *selfalert.Feed {
 }
 
 func (u *unit) progressGroups(timings *processing.Timings) []slog.Attr {
-	progress := u.journalProgress()
 	read, stored, held := u.feed.Stats(), u.store.Stats(), u.lease.Stats()
-	spooled := u.pipeline.CheckpointStats()
+	work := u.work()
 	now := u.clock.Now()
 	return []slog.Attr{
 		{
 			Key:   "feed",
-			Value: feedValue(u.label, &read, progress.feedAttrs(now), now),
+			Value: feedValue(u.label, &read, work.progress.feedAttrs(now), now),
 		},
 		{
 			Key:   "checkpoint",
-			Value: checkpointValue(&stored, &spooled, progress, timings, now),
+			Value: checkpointValue(&stored, work, timings, now),
 		},
 		{
 			Key:   "lease",
@@ -83,8 +82,7 @@ func stalledAttrs(stats *feed.Stats, now time.Time) []slog.Attr {
 
 func checkpointValue(
 	stats *checkpoint.Stats,
-	spooled *processing.CheckpointStats,
-	progress *journalProgress,
+	work *partitionWork,
 	timings *processing.Timings,
 	now time.Time,
 ) slog.Value {
@@ -96,7 +94,7 @@ func checkpointValue(
 		},
 		{
 			Key:   "spool_failed",
-			Value: spoolFailedValue(spooled),
+			Value: spoolFailedValue(&work.spooled),
 		},
 	}
 	if !stats.CommittedAt.IsZero() {
@@ -108,7 +106,7 @@ func checkpointValue(
 	if timings != nil {
 		attrs = append(attrs, slog.Float64("pause_max_ms", milliseconds(timings.Checkpoint)))
 	}
-	positions := progress.checkpointAttrs(now, spooled, stats.CommittedThrough)
+	positions := work.checkpointAttrs(now, stats.CommittedThrough)
 	return slog.GroupValue(slices.Concat(attrs, positions, failureAttrs(stats))...)
 }
 

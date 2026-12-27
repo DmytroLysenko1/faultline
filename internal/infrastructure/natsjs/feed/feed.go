@@ -86,7 +86,7 @@ func (o *Options) validateStart(start *Start) error {
 		return fmt.Errorf("%w: start of partition %d for partition %d", ErrInvalidOptions, start.After.Partition,
 			o.Partition)
 	}
-	if start.After.Sequence > 0 && start.ReceivedAt.IsZero() {
+	if start.resumes() && start.ReceivedAt.IsZero() {
 		return fmt.Errorf("%w: a start after position %d without its ReceivedAt", ErrInvalidOptions,
 			start.After.Sequence)
 	}
@@ -129,8 +129,13 @@ type Start struct {
 	Created    time.Time
 }
 
+func (s *Start) resumes() bool {
+	return s.After.Sequence > 0
+}
+
 type Feed struct {
 	created    time.Time
+	after      uint64
 	replays    uint64
 	partition  uint16
 	stream     partitionStream
@@ -182,9 +187,11 @@ func newFeed(
 	options *Options,
 ) *Feed {
 	pumping, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	after := source.identity.startsAfter(start)
 	feed := &Feed{
 		created:    source.identity.Created,
-		replays:    source.identity.replays(start),
+		after:      after,
+		replays:    source.identity.Last,
 		partition:  options.Partition,
 		stream:     source.stream,
 		lease:      lease,
@@ -196,7 +203,7 @@ func newFeed(
 		watched:    make(chan struct{}),
 		done:       make(chan struct{}),
 		counters:   startedCounters(options.Clock, source.identity.First),
-		progress:   progressAfter(start.After.Sequence),
+		progress:   progressAfter(after),
 		timer:      stoppedTimer(),
 	}
 	run := newPump(source, start, options, feed)
@@ -207,6 +214,14 @@ func newFeed(
 
 func (f *Feed) Created() time.Time {
 	return f.created
+}
+
+func (f *Feed) SameStream(created time.Time) error {
+	return sameStream(created, f.created)
+}
+
+func (f *Feed) Standing() *tail.Standing {
+	return tail.StandingAt(f.after)
 }
 
 func (f *Feed) Progress() tail.Progress {

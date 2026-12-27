@@ -17,11 +17,11 @@ func (s *Standing) Lag(now time.Time, reading *Reading, progress *Progress) self
 	if !reading.Fresh(now) {
 		return selfalert.AtLeast(0)
 	}
+	if s.Doubt != nil {
+		return reading.lastingSince(progress.WaitingSince)
+	}
 	if !progress.WaitingSince.IsZero() {
 		return reading.behind(now, progress.WaitingSince)
-	}
-	if s.Doubt != nil {
-		return selfalert.AtLeast(0)
 	}
 	return s.untilTail(now, reading, progress)
 }

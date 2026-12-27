@@ -24,7 +24,8 @@ func TestOnlyRecordsThatLieThereAtOpenAreReplayed(t *testing.T) {
 				Last:    8,
 			},
 			want: replayed{
-				Done: true,
+				Through: 8,
+				Done:    true,
 			},
 		},
 		{

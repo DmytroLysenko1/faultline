@@ -23,6 +23,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/provision"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tail"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition/partitiontest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
@@ -138,10 +139,20 @@ func launchPartition(t *testing.T, config *Config, urls []string, tunings ...tun
 
 func (r *partitionRun) tails(t *testing.T, config *Config, conns *natsunit.Conns) rolestack.Layer {
 	t.Helper()
+	return tailLayer(t, config, conns, r.unit.follow)
+}
+
+func tailLayer(
+	t *testing.T,
+	config *Config,
+	conns *natsunit.Conns,
+	follow func(*tail.Reading) error,
+) rolestack.Layer {
+	t.Helper()
 	layer, err := natsunit.TailLayer(conns, &natsunit.TailConfig{
 		Streams: config.Options.Streams,
 		Clock:   config.Clock,
-		Follow:  r.unit.follow,
+		Follow:  follow,
 	})
 	if err != nil {
 		t.Fatalf("TailLayer: %v", err)

@@ -36,9 +36,10 @@ func TestStandingProvesOnlyWhatWasSeen(t *testing.T) {
 		Lag   selfalert.Measure
 	}
 	tests := []struct {
-		name string
-		args []visit
-		want want
+		name    string
+		args    []visit
+		waiting time.Time
+		want    want
 	}{
 		{
 			name: "first seen behind the tail proves no time",
@@ -191,6 +192,22 @@ func TestStandingProvesOnlyWhatWasSeen(t *testing.T) {
 			},
 		},
 		{
+			name: "a record in hand keeps its proven wait beside a doubt and loses the upper bound",
+			args: []visit{
+				{
+					at:       60 * time.Second,
+					first:    7,
+					last:     20,
+					position: 5,
+				},
+			},
+			waiting: at(20 * time.Second),
+			want: want{
+				Doubt: tail.ErrRecordsGone,
+				Lag:   selfalert.AtLeast(40),
+			},
+		},
+		{
 			name: "a stream purged up to the position",
 			args: []visit{
 				{
@@ -216,6 +233,7 @@ func TestStandingProvesOnlyWhatWasSeen(t *testing.T) {
 				Lag: standing.Lag(at(last.at+6*time.Second), last.reading(), &tail.Progress{
 					ReadThrough:     last.position,
 					FinishedThrough: last.position,
+					WaitingSince:    tt.waiting,
 				}),
 			}
 			if !errors.Is(got.Doubt, tt.want.Doubt) {
