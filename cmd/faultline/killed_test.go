@@ -409,6 +409,15 @@ func startRole(t *testing.T, role string, values map[string]string) *processorLi
 	return life
 }
 
+func (l *processorLife) running() bool {
+	select {
+	case <-l.exited:
+		return false
+	default:
+		return true
+	}
+}
+
 func (l *processorLife) tail() string {
 	lines := strings.Split(strings.TrimRight(l.logs.String(), "\n"), "\n")
 	return strings.Join(lines[max(0, len(lines)-killLogTail):], "\n")
@@ -486,13 +495,18 @@ func (l *processorLife) exit(t *testing.T, within time.Duration) int {
 	return 0
 }
 
-func (l *processorLife) stop(t *testing.T) {
+func (l *processorLife) terminate(t *testing.T) int {
 	t.Helper()
 	if err := l.command.Process.Signal(syscall.SIGTERM); err != nil {
 		<-l.exited
 		l.exitedBefore(t, "its SIGTERM")
 	}
-	if code := l.exit(t, killStopDeadline); code != exitOK {
+	return l.exit(t, killStopDeadline)
+}
+
+func (l *processorLife) stop(t *testing.T) {
+	t.Helper()
+	if code := l.terminate(t); code != exitOK {
 		t.Errorf("the last life ended with %v (%v):\n%s", l.command.ProcessState, l.waitErr, l.tail())
 	}
 }

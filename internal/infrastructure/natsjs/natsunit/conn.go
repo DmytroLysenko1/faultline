@@ -1,6 +1,7 @@
 package natsunit
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -39,6 +40,7 @@ const (
 	reprobeQueue    = 3
 	retryJitter     = 0.2
 	jitterSides     = 2
+	probeEndsWithin = 100 * time.Millisecond
 )
 
 var (
@@ -260,7 +262,7 @@ func (u *Conns) awaitClose() *natsjs.Link {
 
 func (u *Conns) closedBefore() *natsjs.Link {
 	for _, link := range []*natsjs.Link{u.conn.Publish, u.conn.Feed, u.conn.Control} {
-		if link.NATS.IsClosed() {
+		if link.IsClosed() {
 			return link
 		}
 	}
@@ -280,14 +282,26 @@ func (u *Conns) Stop(ctx context.Context) error {
 		return nil
 	}
 	u.cancelProbe()
-	_, probeErr := u.sup.Wait(ctx, componentWriteProbe)
+	probeErr := u.awaitProbe(ctx, probeEndsWithin)
 	closed := u.claimClosedBefore()
 	close(u.stopping)
-	err := errors.Join(probeErr, u.conn.Close(ctx))
+	closeErr := u.close(ctx)
+	err := errors.Join(cmp.Or(probeErr, u.awaitProbe(ctx, natsjs.CloseBudget)), closeErr)
 	if closed == nil {
 		return err
 	}
 	return errors.Join(closedCause(closed), err)
+}
+
+func (u *Conns) awaitProbe(ctx context.Context, within time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, within)
+	defer cancel()
+	_, err := u.sup.Wait(ctx, componentWriteProbe)
+	return err
+}
+
+func (u *Conns) close(ctx context.Context) error {
+	return natsexit.WarnCut(ctx, u.logger, u.conn.Close(ctx))
 }
 
 func (u *Conns) Conn() *natsjs.Conn {
@@ -297,7 +311,7 @@ func (u *Conns) Conn() *natsjs.Conn {
 func (u *Conns) Sever(ctx context.Context) error {
 	closed := u.claimClosedBefore()
 	u.claimed.Store(true)
-	err := u.conn.Close(ctx)
+	err := u.close(ctx)
 	if closed == nil {
 		return err
 	}

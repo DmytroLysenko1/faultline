@@ -89,4 +89,8 @@ d98 tool hack/twins/census.go 2ba0c2c1fcb5 cb6ba91cf62c
 d99 ci .github/workflows/ci.yml a176300c80fd 5d9698437a75
 d100 make Makefile 67312ef4595d 9cba0cb4d878
 d101 make deploy/dev/Dockerfile e06c1eae0dc3 d7fd25af7103
+d102 tool hack/devnats.sh fdb0a61b7f93 59df7af4f523
+d103 tool hack/natsaccounts/main.go a4983f773348 b9d6a27bb849
+d104 nolint internal/infrastructure/natsjs/socketwrite.go wrapcheck - 1
 d105 make go.mod 47b4c553fd5c e7d926ad9015
+d106 nolint internal/infrastructure/natsjs/hostdial.go gosec - 1

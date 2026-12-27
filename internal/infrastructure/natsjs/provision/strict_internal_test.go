@@ -9,6 +9,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
+	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
@@ -32,7 +33,6 @@ const (
 	provisionRounds        = 10
 	provisionsPerRound     = 2
 	unverifiedRetries      = 2
-	writeProbeUnresolved   = "nats.write_probe_unresolved"
 	cleanOnePartitionNotes = 1
 )
 
@@ -187,7 +187,7 @@ func TestProvisionLeavesNothingForAStrictVerify(t *testing.T) {
 func provisionUntilVerified(t *testing.T, config *Config, logs *logtest.Buffer) provisioned {
 	got := provisionOnce(t, config)
 	for range unverifiedRetries {
-		if got.Code != rolestack.ExitFailure || !strings.Contains(logs.String(), writeProbeUnresolved) {
+		if got.Code != rolestack.ExitFailure || !strings.Contains(logs.String(), rolestacktest.EventWriteProbeUnresolved) {
 			return got
 		}
 		got = provisionOnce(t, config)

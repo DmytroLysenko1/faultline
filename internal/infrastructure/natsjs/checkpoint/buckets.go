@@ -15,7 +15,6 @@ import (
 const (
 	pointerHistory    = 1
 	unlimited         = -1
-	kvStreamPrefix    = "KV_"
 	kvSubjectPrefix   = "$KV."
 	objStreamPrefix   = "OBJ_"
 	objSubjectPrefix  = "$O."
@@ -122,7 +121,7 @@ func (b *buckets) describe(ctx context.Context) (*jetstream.StreamInfo, error) {
 
 func pointerConfig(replicas int) jetstream.StreamConfig {
 	return jetstream.StreamConfig{
-		Name:              kvStreamPrefix + PointerBucket,
+		Name:              natsjs.KVStreamPrefix + PointerBucket,
 		Subjects:          []string{kvSubjectPrefix + PointerBucket + "." + subjectWildcardGT},
 		MaxMsgsPerSubject: pointerHistory,
 		MaxBytes:          unlimited,
@@ -194,14 +193,26 @@ func prepareBuckets(
 }
 
 func ensureStream(ctx context.Context, js jetstream.JetStream, want *bucketWant) ([]natsjs.Drift, error) {
-	err := retrying(ctx, func(attempt context.Context) error {
+	drifts, err := reconcile(ctx, js, want)
+	if errors.Is(err, jetstream.ErrStreamNotFound) {
+		return createStream(ctx, js, want)
+	}
+	return drifts, err
+}
+
+func createStream(ctx context.Context, js jetstream.JetStream, want *bucketWant) ([]natsjs.Drift, error) {
+	refusal := retrying(ctx, func(attempt context.Context) error {
 		_, err := js.CreateStream(attempt, want.config)
 		return err
 	})
-	if !errors.Is(err, jetstream.ErrStreamNameAlreadyInUse) {
+	if refusal == nil {
+		return nil, nil
+	}
+	info, err := natsjs.FoundAfterRefusal(ctx, js, want.config.Name, refusal)
+	if err != nil {
 		return nil, err
 	}
-	return reconcile(ctx, js, want)
+	return fit(ctx, js, want, info)
 }
 
 func reconcile(ctx context.Context, js jetstream.JetStream, want *bucketWant) ([]natsjs.Drift, error) {
@@ -209,6 +220,15 @@ func reconcile(ctx context.Context, js jetstream.JetStream, want *bucketWant) ([
 	if err != nil {
 		return nil, err
 	}
+	return fit(ctx, js, want, info)
+}
+
+func fit(
+	ctx context.Context,
+	js jetstream.JetStream,
+	want *bucketWant,
+	info *jetstream.StreamInfo,
+) ([]natsjs.Drift, error) {
 	if err := want.drift(&info.Config); err != nil {
 		return nil, err
 	}

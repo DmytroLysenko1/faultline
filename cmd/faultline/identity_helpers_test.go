@@ -97,3 +97,80 @@ func provisionedNATS(t *testing.T) *natsjstest.Cluster {
 	t.Helper()
 	return startProvisioned(t, singleNATSNode, processorEnvironment(t, nil))
 }
+
+func rightsPinnedAtIssue(clientName string) (natsjstest.Rights, bool) {
+	user, tested := rightstest.UserOf(clientName)
+	issued, found := issuedRights()[user]
+	return issued, found && tested
+}
+
+func issuedRights() map[string]natsjstest.Rights {
+	role := issuedRoleDeny()
+	return map[string]natsjstest.Rights{
+		"ingester": issuedAppUser("ingester",
+			slices.Concat(role, []string{"$JS.API.STREAM.PURGE.*", "$JS.API.CONSUMER.DELETE.>"})),
+		"processor":   issuedAppUser("processor", role),
+		"all":         issuedAppUser("all", role),
+		"provisioner": issuedAppUser("provisioner", issuedSharedDeny()),
+		"tokens": {
+			PublishDeny: []string{
+				"$JS.API.STREAM.RESTORE.KV_ingest_tokens",
+				"$JS.API.STREAM.MSG.DELETE.KV_ingest_tokens",
+				"$JS.API.STREAM.PEER.REMOVE.KV_ingest_tokens",
+				"$JS.API.STREAM.PEER.EVACUATE.KV_ingest_tokens",
+				"$JS.API.STREAM.LEADER.STEPDOWN.KV_ingest_tokens",
+				"$JS.API.STREAM.CANCEL_MOVE.KV_ingest_tokens",
+				"$JS.API.ACCOUNT.>",
+				"$SYS.REQ.ACCOUNT.>",
+				"$SYS.REQ.SERVER.>",
+			},
+		},
+	}
+}
+
+func issuedAppUser(user string, publishDeny []string) natsjstest.Rights {
+	return natsjstest.Rights{
+		PublishDeny:    publishDeny,
+		SubscribeAllow: []string{"_INBOX." + user + ".>"},
+		SubscribeDeny: []string{
+			"$JS.API.>",
+			"$JS.TOKENS.>",
+		},
+	}
+}
+
+func issuedRoleDeny() []string {
+	return slices.Concat(issuedSharedDeny(), []string{
+		"$JS.API.STREAM.CREATE.*",
+		"$JS.API.STREAM.UPDATE.*",
+		"$JS.API.STREAM.DELETE.*",
+		"$JS.API.STREAM.RESTORE.*",
+		"$JS.API.STREAM.MSG.DELETE.*",
+		"$JS.API.STREAM.PURGE.DLQ",
+		"$JS.API.CONSUMER.DELETE.DLQ.*",
+		"$JS.API.STREAM.PURGE.KV_leases",
+		"$JS.API.CONSUMER.DELETE.KV_leases.*",
+		"$JS.API.STREAM.PURGE.KV_checkpoint_pointers",
+		"$JS.API.CONSUMER.DELETE.KV_checkpoint_pointers.*",
+	})
+}
+
+func issuedSharedDeny() []string {
+	return []string{
+		"$JS.API.STREAM.DELETE.KV_ingest_tokens",
+		"$JS.API.STREAM.PURGE.KV_ingest_tokens",
+		"$JS.API.STREAM.UPDATE.KV_ingest_tokens",
+		"$JS.API.STREAM.CREATE.KV_ingest_tokens",
+		"$JS.API.STREAM.RESTORE.KV_ingest_tokens",
+		"$JS.API.STREAM.MSG.DELETE.KV_ingest_tokens",
+		"$JS.API.STREAM.PEER.REMOVE.KV_ingest_tokens",
+		"$JS.API.STREAM.PEER.EVACUATE.KV_ingest_tokens",
+		"$JS.API.STREAM.LEADER.STEPDOWN.KV_ingest_tokens",
+		"$JS.API.STREAM.CANCEL_MOVE.KV_ingest_tokens",
+		"$KV.ingest_tokens.>",
+		"$JS.API.ACCOUNT.>",
+		"_INBOX.>",
+		"$SYS.REQ.ACCOUNT.>",
+		"$SYS.REQ.SERVER.>",
+	}
+}

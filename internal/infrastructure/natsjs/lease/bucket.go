@@ -2,7 +2,6 @@ package lease
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -13,6 +12,7 @@ import (
 )
 
 const (
+	bucketStream   = natsjs.KVStreamPrefix + Bucket
 	keyHistory     = 1
 	bucketAttempt  = time.Second
 	bucketRetryGap = time.Second
@@ -74,7 +74,7 @@ func createOrOpen(
 	options *Options,
 ) (jetstream.KeyValue, error) {
 	var kv jetstream.KeyValue
-	err := retrying(ctx, func(attempt context.Context) error {
+	refusal := retrying(ctx, func(attempt context.Context) error {
 		var err error
 		kv, err = js.CreateKeyValue(attempt, jetstream.KeyValueConfig{
 			Bucket:   Bucket,
@@ -85,13 +85,13 @@ func createOrOpen(
 		})
 		return err
 	})
-	if errors.Is(err, jetstream.ErrBucketExists) {
-		return openExisting(ctx, js)
+	if refusal == nil {
+		return kv, nil
 	}
-	if err != nil {
+	if _, err := natsjs.FoundAfterRefusal(ctx, js, bucketStream, refusal); err != nil {
 		return nil, fmt.Errorf("create lease bucket: %w", err)
 	}
-	return kv, nil
+	return openExisting(ctx, js)
 }
 
 func openExisting(ctx context.Context, js jetstream.JetStream) (jetstream.KeyValue, error) {

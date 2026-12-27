@@ -211,8 +211,10 @@ func TestBadCredentialsBehindAnotherFailingServerExitOne(t *testing.T) {
 		mapped := natsjstest.NewMapped(t)
 		serveTLS := natsjstest.ServeTLS(t, mapped.Authority, mapped.Server, clientUnverified)
 		cluster := natsjstest.Start(t, singleNode, serveTLS, passwordAuth)
-		options := rightstest.ConnOptions(t, rights.IngesterName, cluster.URLs()[0], natsjstest.UnresolvedURL(t))
+		unresolved := natsjstest.UnresolvedName()
+		options := rightstest.ConnOptions(t, rights.IngesterName, cluster.URLs()[0], unresolved.URL)
 		options.TLSCAFile = mapped.Authority.CAFile
+		options.Network = unresolved
 		for range badCredentialRuns {
 			assertBadCredentialsExitOne(t, options)
 		}

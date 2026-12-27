@@ -21,6 +21,15 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 )
 
+const CodeStreamUnreadable jetstream.ErrorCode = 10049
+
+const NoRoomAnswer = `{"error":{"code":503,"err_code":10047,"description":"insufficient storage resources available"}}`
+
+const (
+	streamMissingAnswer    = `{"error":{"code":404,"err_code":10059,"description":"stream not found"}}`
+	streamUnreadableAnswer = `{"error":{"code":500,"err_code":10049,"description":"stream info failed"}}`
+)
+
 type verdictKind uint8
 
 const (
@@ -37,6 +46,7 @@ const (
 	opHPub = "HPUB"
 	opMsg  = "MSG"
 	opHMsg = "HMSG"
+	opPong = "PONG"
 	CRLF   = "\r\n"
 
 	publishReplyAt = 2
@@ -171,6 +181,10 @@ type Proxy struct {
 	closed   bool
 	altered  atomic.Int32
 	wg       sync.WaitGroup
+
+	unflushed    atomic.Bool
+	greetsNobody bool
+	ungreeted    atomic.Int64
 }
 
 func StartProxy(tb testing.TB, url string) *Proxy {
@@ -222,6 +236,38 @@ func (p *Proxy) SilenceWhere(silenced func(f *Frame) bool, notice func()) {
 		notice()
 		return Drop()
 	})
+}
+
+func (p *Proxy) AnswerNoFlushFromNow() {
+	p.unflushed.Store(true)
+}
+
+func (p *Proxy) GreetNobodyFromNow() *atomic.Int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.greetsNobody = true
+	return &p.ungreeted
+}
+
+func (p *Proxy) StallFirstOn(subject string) {
+	var stalled atomic.Bool
+	p.Intercept(func(f *Frame) Verdict {
+		if f.Subject == subject && stalled.CompareAndSwap(false, true) {
+			<-p.done
+		}
+		return Forward()
+	})
+}
+
+func (p *Proxy) CountReads(stream string) *atomic.Int64 {
+	var reads atomic.Int64
+	p.Intercept(func(f *Frame) Verdict {
+		if f.Subject == StreamInfoAPIPrefix+stream {
+			reads.Add(1)
+		}
+		return Forward()
+	})
+	return &reads
 }
 
 func Prefixed(prefixes ...string) func(f *Frame) bool {
@@ -284,16 +330,22 @@ func (p *Proxy) start(client, server net.Conn) bool {
 		return false
 	}
 	p.conns = append(p.conns, client, server)
+	if p.greetsNobody {
+		p.ungreeted.Add(1)
+		return true
+	}
 	toServer := &lockedConn{
 		Conn: server,
+	}
+	toClient := &lockedConn{
+		Conn:      client,
+		unflushed: &p.unflushed,
 	}
 	p.wg.Go(func() {
 		p.pump(client, toServer, p.passToServer)
 	})
 	p.wg.Go(func() {
-		p.pump(server, &lockedConn{
-			Conn: client,
-		}, p.passToClient)
+		p.pump(server, toClient, p.passToClient)
 	})
 	return true
 }
@@ -488,12 +540,16 @@ func (p *Proxy) park(held *HeldFrame, to io.Writer, frame []byte) {
 
 type lockedConn struct {
 	net.Conn
-	mu sync.Mutex
+	mu        sync.Mutex
+	unflushed *atomic.Bool
 }
 
 func (c *lockedConn) Write(b []byte) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.unflushed != nil && c.unflushed.Load() && bytes.HasPrefix(b, []byte(opPong)) {
+		return len(b), nil
+	}
 	return c.Conn.Write(b)
 }
 
@@ -597,5 +653,24 @@ func OnceOn(prefix string, verdict func() Verdict) func(f *Frame) Verdict {
 			return Forward()
 		}
 		return verdict()
+	}
+}
+
+func StreamMissing(stream string, times int64) func(f *Frame) Verdict {
+	var asked atomic.Int64
+	return func(f *Frame) Verdict {
+		if f.Subject != StreamInfoAPIPrefix+stream || asked.Add(1) > times {
+			return Forward()
+		}
+		return Answer([]byte(streamMissingAnswer))
+	}
+}
+
+func StreamUnreadable(stream string) func(f *Frame) Verdict {
+	return func(f *Frame) Verdict {
+		if f.Subject != StreamInfoAPIPrefix+stream {
+			return Forward()
+		}
+		return Answer([]byte(streamUnreadableAnswer))
 	}
 }

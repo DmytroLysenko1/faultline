@@ -5,9 +5,11 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
@@ -46,7 +48,9 @@ const (
 	fieldMaxAge           = "max_age"
 	fieldUsed             = "used"
 	runbookSection        = "runbook streams: changing partitions or replicas"
-	roleCredsDeadline     = time.Second
+	fittingBucketBytes    = checkpointBucketBytes + checkpointBucketBytes/4
+	unfittingBucketBytes  = 2 * checkpointBucketBytes
+	tightStoreBytes       = rightstest.StreamBytes + natsjs.DeadLetterMaxBytes + checkpointBucketBytes*3/2
 )
 
 type provisioned struct {
@@ -163,6 +167,46 @@ func TestProvisionCreatesEveryPartitionAndASecondRunFindsNothingToChange(t *test
 	difftest.Assert(t, "usage warnings", 0, len(logs.All(t, eventShrunkBelowUsage))+len(logs.All(t, eventUsedAboveWant)))
 }
 
+func goodbyeUnansweredAfter(t *testing.T, url, stream string) string {
+	t.Helper()
+	proxy := natsjstest.StartProxy(t, url)
+	proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
+		if strings.HasSuffix(f.Subject, stream) {
+			proxy.AnswerNoFlushFromNow()
+		}
+		return natsjstest.Forward()
+	})
+	return proxy.URL()
+}
+
+func TestAProvisionWithAnUnansweredGoodbyeReportsDoneOnlyWhatIsThere(t *testing.T) {
+	url := rightstest.StartNATS(t, singleNode).URLs()[0]
+	logs := &logtest.Buffer{}
+	proxied := goodbyeUnansweredAfter(t, url, natsjs.KVStreamPrefix+lease.Bucket)
+	config := fullConfig(t, rights.ProvisionerName, proxied, logtest.Logger(logs), onePartition)
+
+	mustProvision(t, config, logs)
+
+	natsunittest.AssertPublishCut(t, logs)
+	clean := strictView{
+		CheckpointNotes: [][]natsjs.Drift{nil},
+	}
+	difftest.Assert(t, "what the run reported as done", clean, strictlyVerified(t, url, config))
+}
+
+func TestARefusedProvisionWithAnUnansweredGoodbyeStaysRefused(t *testing.T) {
+	url := rightstest.StartNATS(t, singleNode).URLs()[0]
+	logs := &logtest.Buffer{}
+	mustProvision(t, fullConfig(t, rights.ProvisionerName, url, logtest.Logger(logs), onePartition), logs)
+	natsjstest.DriftMaxAge(t, url, spansStreamP0)
+	proxied := goodbyeUnansweredAfter(t, url, spansStreamP0)
+
+	got := provisionOnce(t, fullConfig(t, rights.ProvisionerName, proxied, logtest.Logger(logs), onePartition))
+
+	natsunittest.AssertPublishCut(t, logs)
+	difftest.Assert(t, "code", rolestack.ExitConfig, got.Code)
+}
+
 func TestProvisionWarnsWhenAStreamShrinksBelowWhatItHolds(t *testing.T) {
 	url := rightstest.StartNATS(t, singleNode).URLs()[0]
 	logs := &logtest.Buffer{}
@@ -200,23 +244,23 @@ func TestProvisionWarnsWhenACheckpointBucketHoldsMoreThanItWants(t *testing.T) {
 
 func TestProvisionWithRoleCredsExitsWithTwoAndCreatesNothing(t *testing.T) {
 	url := rightstest.StartNATS(t, singleNode).URLs()[0]
-	logs := &logtest.Buffer{}
-	config := fullConfig(t, rights.ProcessorName, url, logtest.Logger(logs), onePartition)
+	proxy := natsjstest.StartProxy(t, url)
+	probed := natsjs.StreamCreateGuard(natsjs.ProbeScope{})[0].Subject
+	creates := countCreates(proxy, strings.TrimPrefix(probed, natsjstest.StreamCreateAPIPrefix), forwarded)
+	config := fullConfig(t, rights.ProcessorName, proxy.URL(), logtest.Logger(&logtest.Buffer{}), onePartition)
 
-	began := time.Now()
 	got := provisionOnce(t, config)
-	elapsed := time.Since(began)
 
-	difftest.Assert(t, "code, refusal, quick and streams", []any{
+	difftest.Assert(t, "code, refusal, creates asked and streams", []any{
 		provisioned{
 			Code:    rolestack.ExitConfig,
 			Refusal: streamCreateDenied,
 		},
-		true,
+		int64(1),
 		[]string(nil),
 	}, []any{
 		got,
-		elapsed < roleCredsDeadline,
+		creates.Load(),
 		natsjstest.StreamNames(t, url),
 	})
 }
@@ -246,6 +290,140 @@ func TestProvisionWithImmutableDriftExitsWithTwoAndLeavesTheStream(t *testing.T)
 		strings.Contains(fmt.Sprint(drift), fieldMaxAge),
 		strings.Contains(logs.String(), runbookSection),
 	})
+}
+
+func TestProvisionTwiceOnAVolumeWithRoomForOneCheckpointBucket(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    int64
+		want    int64
+		wantErr string
+	}{
+		{
+			name: "the same settings",
+			args: checkpointBucketBytes,
+			want: checkpointBucketBytes,
+		},
+		{
+			name: "a larger checkpoint bucket the volume has room for",
+			args: fittingBucketBytes,
+			want: fittingBucketBytes,
+		},
+		{
+			name:    "a larger checkpoint bucket the volume has no room for",
+			args:    unfittingBucketBytes,
+			want:    checkpointBucketBytes,
+			wantErr: objectStreamP0,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			url := rightstest.StartNATS(t, singleNode, onATightVolume).URLs()[0]
+			logs := &logtest.Buffer{}
+			config := fullConfig(t, rights.ProvisionerName, url, logtest.Logger(logs), onePartition)
+			mustProvision(t, config, logs)
+			publishHeld(t, url, objectChunkSubjectP0, heldRecords)
+			config.Checkpoint.MaxBytes = tt.args
+
+			second := provisionOnce(t, config)
+
+			assertRefusalNames(t, second, tt.wantErr)
+			held := provisionedStream(t, url, objectStreamP0)
+			difftest.Assert(t, "bucket limit and chunks kept", []any{tt.want, uint64(heldRecords)}, []any{
+				held.Config.MaxBytes,
+				held.State.Msgs,
+			})
+		})
+	}
+}
+
+func TestAFirstProvisionWithoutRoomNamesTheBucket(t *testing.T) {
+	url := rightstest.StartNATS(t, singleNode, onATightVolume).URLs()[0]
+	config := fullConfig(t, rights.ProvisionerName, url, logtest.Logger(&logtest.Buffer{}), onePartition)
+	config.Checkpoint.MaxBytes = unfittingBucketBytes
+
+	assertRefusalNames(t, provisionOnce(t, config), objectStreamP0)
+}
+
+func TestProvisionAcceptsABucketThatIsAlreadyThereOnATightVolume(t *testing.T) {
+	tests := []struct {
+		name        string
+		args        func(*natsjstest.Frame) natsjstest.Verdict
+		provisioned bool
+	}{
+		{
+			name:        "another provision creates it between the read and the create",
+			args:        natsjstest.StreamMissing(objectStreamP0, 1),
+			provisioned: true,
+		},
+		{
+			name:        "the read after the refused create does not see it yet",
+			args:        natsjstest.StreamMissing(objectStreamP0, 2),
+			provisioned: true,
+		},
+		{
+			name: "the answer to the first create is lost",
+			args: natsjstest.OnceOn(natsjstest.StreamCreateAPIPrefix+objectStreamP0, natsjstest.LoseReply),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			url := rightstest.StartNATS(t, singleNode, onATightVolume).URLs()[0]
+			logs := &logtest.Buffer{}
+			if tt.provisioned {
+				mustProvision(t, fullConfig(t, rights.ProvisionerName, url, logtest.Logger(logs), onePartition), logs)
+			}
+			proxy := natsjstest.StartProxy(t, url)
+			creates := countCreates(proxy, objectStreamP0, tt.args)
+			config := fullConfig(t, rights.ProvisionerName, proxy.URL(), logtest.Logger(logs), onePartition)
+			config.Checkpoint.MaxBytes = fittingBucketBytes
+
+			mustProvision(t, config, logs)
+
+			difftest.Assert(t, "a create was tried and the bucket limit", []any{true, int64(fittingBucketBytes)}, []any{
+				creates.Load() > 0,
+				provisionedStream(t, url, objectStreamP0).Config.MaxBytes,
+			})
+		})
+	}
+}
+
+func onATightVolume(options *server.Options) {
+	options.JetStreamMaxStore = tightStoreBytes
+}
+
+func forwarded(*natsjstest.Frame) natsjstest.Verdict {
+	return natsjstest.Forward()
+}
+
+func countCreates(
+	proxy *natsjstest.Proxy,
+	stream string,
+	judge func(*natsjstest.Frame) natsjstest.Verdict,
+) *atomic.Int64 {
+	var creates atomic.Int64
+	proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
+		if f.Subject == natsjstest.StreamCreateAPIPrefix+stream {
+			creates.Add(1)
+		}
+		return judge(f)
+	})
+	return &creates
+}
+
+func assertRefusalNames(t *testing.T, got provisioned, name string) {
+	t.Helper()
+	want := rolestack.ExitOK
+	if name != "" {
+		want = rolestack.ExitFailure
+	}
+	difftest.Assert(t, "exit code and a refusal only when it failed", []any{want, name != ""}, []any{
+		got.Code,
+		got.Refusal != "",
+	})
+	if !strings.Contains(got.Refusal, name) {
+		t.Errorf("refusal %q does not name %s", got.Refusal, name)
+	}
 }
 
 func publishHeld(t *testing.T, url, subject string, records int) {

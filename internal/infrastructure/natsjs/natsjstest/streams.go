@@ -10,11 +10,11 @@ import (
 
 const (
 	DriftedMaxAge           = time.Hour
-	KVStreamPrefix          = "KV_"
 	StreamAPIPrefix         = "$JS.API.STREAM."
 	StreamPurgeAPIPrefix    = StreamAPIPrefix + "PURGE."
 	StreamMsgGetAPIPrefix   = StreamAPIPrefix + "MSG.GET."
 	StreamInfoAPIPrefix     = StreamAPIPrefix + "INFO."
+	StreamCreateAPIPrefix   = StreamAPIPrefix + "CREATE."
 	ConsumerCreateAPIPrefix = "$JS.API.CONSUMER.CREATE."
 	DirectGetAPIPrefix      = "$JS.API.DIRECT.GET."
 )
