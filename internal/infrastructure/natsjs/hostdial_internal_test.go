@@ -480,6 +480,7 @@ func TestAHostWithASilentAddressIsConnectedAndReconnected(t *testing.T) {
 		return err
 	})
 	t.Cleanup(link.NATS.Close)
+	link.NATS.Opts.ReconnectWait = time.Millisecond
 	met := silent.Accepted()
 
 	for reconnects := uint64(1); silent.Accepted() == met; reconnects++ {
