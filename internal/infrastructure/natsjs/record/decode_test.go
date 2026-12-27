@@ -83,35 +83,35 @@ func TestALaterSpanIsRefusedThoughItsStringsWereAlreadyRead(t *testing.T) {
 			strings:   []string{"shop", "checkout", longest},
 			later:     func(s *rawSpan) { s.indexes[1] = cart },
 			wantCause: resource.ErrInvalid,
-			want:      "journal record corrupt: invalid resource: service.name: 256 bytes > 255",
+			want:      "journal record corrupt: invalid resource: name: 256 bytes > 255",
 		},
 		{
 			name:      "an operation name too long for a namespace",
 			strings:   []string{"shop", "checkout", longest},
 			later:     func(s *rawSpan) { s.indexes[0] = cart },
 			wantCause: resource.ErrInvalid,
-			want:      "journal record corrupt: invalid resource: service.namespace: 256 bytes > 255",
+			want:      "journal record corrupt: invalid resource: namespace: 256 bytes > 255",
 		},
 		{
 			name:      "an operation name with a control character as a service",
 			strings:   []string{"shop", "checkout", tabbedCart},
 			later:     func(s *rawSpan) { s.indexes[1] = cart },
 			wantCause: resource.ErrInvalid,
-			want:      "journal record corrupt: invalid resource: service.name: control character",
+			want:      "journal record corrupt: invalid resource: name: control character",
 		},
 		{
 			name:      "an operation name with a control character as a namespace",
 			strings:   []string{"shop", "checkout", tabbedCart},
 			later:     func(s *rawSpan) { s.indexes[0] = cart },
 			wantCause: resource.ErrInvalid,
-			want:      "journal record corrupt: invalid resource: service.namespace: control character",
+			want:      "journal record corrupt: invalid resource: namespace: control character",
 		},
 		{
 			name:      "an empty namespace as a service",
 			strings:   []string{"", "checkout", "GET /api/cart"},
 			later:     func(s *rawSpan) { s.indexes[1] = shop },
 			wantCause: resource.ErrInvalid,
-			want:      "journal record corrupt: invalid resource: service.name: missing",
+			want:      "journal record corrupt: invalid resource: name: missing",
 		},
 		{
 			name:      "an empty namespace as an operation name",
@@ -146,14 +146,14 @@ func TestALaterSpanIsRefusedThoughItsStringsWereAlreadyRead(t *testing.T) {
 			strings:   append(slices.Clone(names), "\xff\xfe"),
 			later:     func(s *rawSpan) { s.indexes[1] = added },
 			wantCause: resource.ErrInvalid,
-			want:      "journal record corrupt: invalid resource: service.name: invalid UTF-8",
+			want:      "journal record corrupt: invalid resource: name: invalid UTF-8",
 		},
 		{
 			name:      "a bad namespace first used by the later span",
 			strings:   append(slices.Clone(names), "\xff\xfe"),
 			later:     func(s *rawSpan) { s.indexes[0] = added },
 			wantCause: resource.ErrInvalid,
-			want:      "journal record corrupt: invalid resource: service.namespace: invalid UTF-8",
+			want:      "journal record corrupt: invalid resource: namespace: invalid UTF-8",
 		},
 		{
 			name:      "a zero trace id",
@@ -204,7 +204,7 @@ func TestALaterSpanIsRefusedThoughItsStringsWereAlreadyRead(t *testing.T) {
 				s.protocol = 0
 			},
 			wantCause: resource.ErrInvalid,
-			want:      "journal record corrupt: invalid resource: service.name: invalid UTF-8",
+			want:      "journal record corrupt: invalid resource: name: invalid UTF-8",
 		},
 	}
 	for _, tt := range tests {
