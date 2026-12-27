@@ -295,8 +295,7 @@ func TestASweepEndsInTimeAndStartsElsewhereNext(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				watch, reads := tailsOf(rights.IngesterName, tt.partitions, clock.System{}, answersIn(tt.takes))
+			withSlowAnswers(t, tt.partitions, tt.takes, func(t *testing.T, watch *tails, reads *scriptedReads) {
 				began := time.Now()
 
 				watch.sweep(t.Context())
@@ -314,15 +313,25 @@ func TestASweepEndsInTimeAndStartsElsewhereNext(t *testing.T) {
 	}
 }
 
-func answersIn(takes time.Duration) streamAnswer {
-	return func(ctx context.Context, _ uint16) (*tail.Reading, error) {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(takes):
-			return quietReading(clock.System{}), nil
-		}
-	}
+func withSlowAnswers(
+	t *testing.T,
+	partitions int,
+	takes time.Duration,
+	check func(t *testing.T, watch *tails, reads *scriptedReads),
+) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		watch, reads := tailsOf(rights.IngesterName, partitions, clock.System{},
+			func(ctx context.Context, _ uint16) (*tail.Reading, error) {
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(takes):
+					return quietReading(clock.System{}), nil
+				}
+			})
+		check(t, watch, reads)
+	})
 }
 
 func TestSlowAnswersStarveNoPartition(t *testing.T) {
@@ -350,8 +359,7 @@ func TestSlowAnswersStarveNoPartition(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				watch, _ := tailsOf(rights.IngesterName, tt.partitions, clock.System{}, answersIn(tt.takes))
+			withSlowAnswers(t, tt.partitions, tt.takes, func(t *testing.T, watch *tails, _ *scriptedReads) {
 				for range sweeps {
 					watch.sweep(t.Context())
 				}

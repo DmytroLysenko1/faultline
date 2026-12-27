@@ -4,7 +4,7 @@ import (
 	"errors"
 	"math"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -546,23 +546,16 @@ func (h *heldUploads) applyAt(t *testing.T, moment time.Duration) {
 func (h *heldUploads) uploadAt(t *testing.T, moment time.Duration) *natsjstest.HeldFrame {
 	t.Helper()
 	verdict, held := natsjstest.Hold()
-	begun := make(chan struct{})
-	begin := sync.OnceFunc(func() {
-		close(begun)
-	})
+	var begun atomic.Bool
 	h.proxy.Intercept(func(frame *natsjstest.Frame) natsjstest.Verdict {
 		if !strings.HasPrefix(frame.Subject, checkpointImages) {
 			return natsjstest.Forward()
 		}
-		begin()
+		begun.Store(true)
 		return verdict
 	})
 	h.applyAt(t, moment)
-	select {
-	case <-begun:
-	case <-time.After(checkpointDeadline):
-		t.Fatal("no upload began")
-	}
+	waittest.EventuallyWithin(t, "an upload began", checkpointDeadline, begun.Load)
 	return held
 }
 
