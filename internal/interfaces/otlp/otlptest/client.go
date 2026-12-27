@@ -3,7 +3,6 @@ package otlptest
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -16,7 +15,6 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
-	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 )
 
 const (
@@ -61,21 +59,6 @@ func Post(ctx context.Context, client *http.Client, url string, request ptraceot
 	return response.StatusCode, response.Body.Close()
 }
 
-func DialRaw(tb testing.TB, address string) net.Conn {
-	tb.Helper()
-	var dialer net.Dialer
-	conn, err := dialer.DialContext(tb.Context(), porttest.Network, address)
-	if err != nil {
-		tb.Fatalf("dial: %v", err)
-	}
-	tb.Cleanup(func() {
-		if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-			tb.Errorf("close: %v", err)
-		}
-	})
-	return conn
-}
-
 func Answers(tb testing.TB, conn net.Conn) bool {
 	tb.Helper()
 	if err := conn.SetReadDeadline(time.Now().Add(AnswerWithin)); err != nil {
@@ -83,15 +66,6 @@ func Answers(tb testing.TB, conn net.Conn) bool {
 	}
 	read, err := io.ReadAtLeast(conn, make([]byte, prefaceBytes), prefaceBytes)
 	return err == nil && read >= prefaceBytes
-}
-
-func ClosedByThePeer(tb testing.TB, conn net.Conn) bool {
-	tb.Helper()
-	if err := conn.SetReadDeadline(time.Now().Add(AnswerWithin)); err != nil {
-		tb.Fatalf("deadline: %v", err)
-	}
-	_, err := io.Copy(io.Discard, conn)
-	return err == nil
 }
 
 func Group(tb testing.TB, groups []slog.Attr, name string) map[string]any {

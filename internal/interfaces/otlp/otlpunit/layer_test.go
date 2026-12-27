@@ -602,11 +602,11 @@ func TestTheOTLPLayerServesWithinItsConnectionLimit(t *testing.T) {
 	current := servingLayer(t, 1, logs)
 	running := rolestacktest.Run(t, logs, current)
 	address := rolestacktest.ListeningAddress(t, logs.Records(t), Component)
-	first := otlptest.DialRaw(t, address)
+	first := porttest.Dial(t, address)
 	if !otlptest.Answers(t, first) {
 		t.Fatal("the first connection got no server preface")
 	}
-	second := otlptest.DialRaw(t, address)
+	second := porttest.Dial(t, address)
 	type want struct {
 		SecondServed bool
 		FirstClosed  bool
@@ -615,7 +615,7 @@ func TestTheOTLPLayerServesWithinItsConnectionLimit(t *testing.T) {
 	}
 	got := want{
 		SecondServed: otlptest.Answers(t, second),
-		FirstClosed:  otlptest.ClosedByThePeer(t, first),
+		FirstClosed:  porttest.ClosedByThePeer(t, first),
 		OpenServing:  otlptest.Group(t, current.StatsGroups(t.Context()), "connections")["open"],
 	}
 	rolestacktest.AssertCode(t, running.Stop(), rolestack.ExitOK, logs)
@@ -649,7 +649,7 @@ func TestTheOTLPLayerKeepsAnAuthenticatedConnectionAgainstANewcomer(t *testing.T
 		Exported       bool
 		Refused        any
 	}
-	newcomerClosed := otlptest.ClosedByThePeer(t, otlptest.DialRaw(t, address))
+	newcomerClosed := porttest.ClosedByThePeer(t, porttest.Dial(t, address))
 	_, err := client.Export(t.Context(), oneSpanRequest())
 	got := want{
 		NewcomerClosed: newcomerClosed,

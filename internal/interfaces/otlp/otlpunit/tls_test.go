@@ -78,7 +78,7 @@ func exportedOver(t *testing.T, conn *grpc.ClientConn) bool {
 
 func answersOverRawTLS(t *testing.T, address string, config *tls.Config) bool {
 	t.Helper()
-	conn := tls.Client(otlptest.DialRaw(t, address), config)
+	conn := tls.Client(porttest.Dial(t, address), config)
 	if err := conn.HandshakeContext(t.Context()); err != nil {
 		return false
 	}
@@ -181,7 +181,7 @@ func TestMarksHoldUnderTLS(t *testing.T) {
 		Exported       bool
 		Refused        any
 	}
-	newcomerClosed := otlptest.ClosedByThePeer(t, otlptest.DialRaw(t, serving.Address))
+	newcomerClosed := porttest.ClosedByThePeer(t, porttest.Dial(t, serving.Address))
 	got := want{
 		NewcomerClosed: newcomerClosed,
 		Exported:       exportedOver(t, client),

@@ -95,13 +95,15 @@ func ingesterStack(setup *ingesterSetup, life *rolestack.Lifecycle, logger *slog
 	conn, conns, connErr := connLayer(&setup.NATS, rights.IngesterName, natsunit.JournalWrites(), setup.Clock, life, logger)
 	api, apiErr := probesLayer(&setup.Config, role, tracer, logger)
 	ingest, ingestErr := ingestLayers(setup, conns, life, logger)
-	if err := errors.Join(tracingErr, connErr, apiErr, ingestErr); err != nil {
+	profiles, profilesErr := profilingLayers(&setup.Config, otlpProbes(&setup.Config), setup.Clock, logger)
+	if err := errors.Join(tracingErr, connErr, apiErr, ingestErr, profilesErr); err != nil {
 		return nil, err
 	}
 	front := &frontLayers{
-		Tracing: tracing,
-		API:     api,
-		Conn:    conn,
+		Profiles: profiles,
+		Tracing:  tracing,
+		API:      api,
+		Conn:     conn,
 	}
 	role.Layers = roleLayers(role, front, ingest)
 	return role, nil
@@ -122,9 +124,10 @@ func probesLayer(
 }
 
 type frontLayers struct {
-	Tracing rolestack.Layer
-	API     rolestack.Layer
-	Conn    rolestack.Layer
+	Profiles []rolestack.Layer
+	Tracing  rolestack.Layer
+	API      rolestack.Layer
+	Conn     rolestack.Layer
 }
 
 func roleLayers(
@@ -133,7 +136,7 @@ func roleLayers(
 	ingest []rolestack.Layer,
 	work ...rolestack.Layer,
 ) []rolestack.Layer {
-	return slices.Concat([]rolestack.Layer{
+	return slices.Concat(front.Profiles, []rolestack.Layer{
 		front.Tracing,
 		front.API,
 		front.Conn,

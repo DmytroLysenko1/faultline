@@ -12,6 +12,13 @@ type Listening struct {
 	Address   string
 }
 
+func ListeningOn(component, address string) Listening {
+	return Listening{
+		Component: component,
+		Address:   address,
+	}
+}
+
 func (s *Stack) logListening(ctx context.Context, current *Layer) {
 	if current.Listening == nil {
 		return

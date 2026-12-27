@@ -113,7 +113,7 @@ func TestTheHTTPLayerServesUntilStoppedThenClosesItsListener(t *testing.T) {
 	running := rolestacktest.Run(t, logs, countedLayer(t, listens, apiunittest.HealthRoutes, logs))
 	address := rolestacktest.ListeningAddress(t, logs.Records(t), Component)
 	client := &http.Client{}
-	if status := getStatus(t, client, address); status != http.StatusOK {
+	if status := porttest.Status(t, client, address, connectapi.HealthPath); status != http.StatusOK {
 		t.Errorf("GET %s = %d, want %d", connectapi.HealthPath, status, http.StatusOK)
 	}
 	client.CloseIdleConnections()
@@ -122,23 +122,6 @@ func TestTheHTTPLayerServesUntilStoppedThenClosesItsListener(t *testing.T) {
 	rolestacktest.AssertCode(t, running.Stop(), rolestack.ExitOK, logs)
 
 	difftest.Assert(t, "open after the stop", []string{}, listens.Open())
-}
-
-func getStatus(t *testing.T, client *http.Client, address string) int {
-	t.Helper()
-	target := "http://" + address + connectapi.HealthPath
-	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target, http.NoBody)
-	if err != nil {
-		t.Fatalf("request: %v", err)
-	}
-	response, err := client.Do(request)
-	if err != nil {
-		t.Fatalf("GET: %v", err)
-	}
-	if err := response.Body.Close(); err != nil {
-		t.Errorf("close body: %v", err)
-	}
-	return response.StatusCode
 }
 
 func TestTheHTTPLayerReturnsItsServersStopError(t *testing.T) {

@@ -125,7 +125,7 @@ func plaintextListen(field fielderr.Name, address netaddr.ListenAddress) error {
 	}
 	return &fielderr.Error{
 		Field: field,
-		Err:   fmt.Errorf("%q %w,", address, netaddr.ErrNotLoopback),
+		Err:   fmt.Errorf("%q %w and needs TLS,", address, netaddr.ErrNotLoopback),
 		SetInstead: []fielderr.Name{
 			FieldTLSCertFile,
 			FieldTLSKeyFile,

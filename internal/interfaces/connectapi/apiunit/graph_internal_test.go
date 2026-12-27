@@ -112,7 +112,7 @@ func TestTheGraphLayerServesTheGraphNextToItsReadiness(t *testing.T) {
 	address := rolestacktest.ListeningAddress(t, logs.Records(t), Component)
 	client := &http.Client{}
 	got := graphAnswer{
-		Ready:    readyStatus(t, client, address),
+		Ready:    porttest.Status(t, client, address, connectapi.ReadyPath),
 		Services: servicesOf(t, client, address),
 	}
 	client.CloseIdleConnections()
@@ -122,22 +122,6 @@ func TestTheGraphLayerServesTheGraphNextToItsReadiness(t *testing.T) {
 		Services: 1,
 	}
 	difftest.Assert(t, "graph layer", want, got)
-}
-
-func readyStatus(t *testing.T, client *http.Client, address string) int {
-	t.Helper()
-	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+address+connectapi.ReadyPath, http.NoBody)
-	if err != nil {
-		t.Fatalf("request: %v", err)
-	}
-	response, err := client.Do(request)
-	if err != nil {
-		t.Fatalf("GET %s: %v", connectapi.ReadyPath, err)
-	}
-	if err := response.Body.Close(); err != nil {
-		t.Errorf("close body: %v", err)
-	}
-	return response.StatusCode
 }
 
 func servicesOf(t *testing.T, client *http.Client, address string) int {

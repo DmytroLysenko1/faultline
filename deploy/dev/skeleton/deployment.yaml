@@ -15,7 +15,7 @@ spec:
         app.kubernetes.io/name: faultline
     spec:
       automountServiceAccountToken: false
-      terminationGracePeriodSeconds: 25
+      terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -34,6 +34,8 @@ spec:
               value: 0.0.0.0:4318
             - name: API_ADDR
               value: 0.0.0.0:8080
+            - name: PPROF_ADDR
+              value: 127.0.0.1:6060
             - name: GOMEMLIMIT
               value: 1632MiB
             - name: NATS_URL

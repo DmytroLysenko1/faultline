@@ -94,11 +94,7 @@ func (c *Config) apartFromOTLP() error {
 		Field:   FieldAddress,
 		Address: c.Address,
 	}
-	shared := make([]error, 0, len(c.OTLPProbes))
-	for _, probe := range c.OTLPProbes {
-		shared = append(shared, netaddr.Distinct(probe, served))
-	}
-	return errors.Join(shared...)
+	return served.ApartFrom(c.OTLPProbes)
 }
 
 func contributionsOf(responseBudget int64) func() []membudget.Contribution {
@@ -146,12 +142,7 @@ func (c *Config) newServer(routes Routes) (*http.Server, error) {
 }
 
 func (u *unit) listening() []rolestack.Listening {
-	return []rolestack.Listening{
-		{
-			Component: Component,
-			Address:   u.listener.Addr().String(),
-		},
-	}
+	return []rolestack.Listening{rolestack.ListeningOn(Component, u.listener.Addr().String())}
 }
 
 func (u *unit) serve(sup rolestack.Supervisor, server httpServer, listener net.Listener) {

@@ -7,6 +7,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
@@ -18,7 +19,7 @@ func TestASilentOTLPConnectionDoesNotFailTheIngesterStop(t *testing.T) {
 	notify, done, life := serveIngester(t, setup, logs)
 	waittest.Eventually(t, "serving", life.Served)
 	otlpAddress := otlpAddressOf(t, logs)
-	silent := otlptest.DialRaw(t, otlpAddress)
+	silent := porttest.Dial(t, otlpAddress)
 	if !otlptest.Answers(t, silent) {
 		t.Fatal("the silent connection was not accepted")
 	}

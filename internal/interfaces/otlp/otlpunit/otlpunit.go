@@ -288,17 +288,11 @@ func (p ports) close() error {
 }
 
 func (p ports) listening() []rolestack.Listening {
+	grpc := rolestack.ListeningOn(Component, p.GRPC.Addr().String())
 	if p.HTTP == nil {
-		return []rolestack.Listening{listeningOn(Component, p.GRPC)}
+		return []rolestack.Listening{grpc}
 	}
-	return []rolestack.Listening{listeningOn(Component, p.GRPC), listeningOn(ComponentHTTP, p.HTTP)}
-}
-
-func listeningOn(component string, listener net.Listener) rolestack.Listening {
-	return rolestack.Listening{
-		Component: component,
-		Address:   listener.Addr().String(),
-	}
+	return []rolestack.Listening{grpc, rolestack.ListeningOn(ComponentHTTP, p.HTTP.Addr().String())}
 }
 
 func (u *receiver) serve(

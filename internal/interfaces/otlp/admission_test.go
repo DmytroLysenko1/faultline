@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 
 	"github.com/google/go-cmp/cmp"
@@ -467,7 +468,7 @@ func TestEveryTapOutcomeMovesTheMarkAsRuled(t *testing.T) {
 				clock:          clocktest.NewManual(time.Time{}),
 			})
 			tt.args.exportOn(t, clientWith(t, server.address))
-			dialTCP(t, server.address)
+			porttest.Dial(t, server.address)
 			if diff := cmp.Diff(tt.want, decidedOn(t, server.listener, 2)); diff != "" {
 				t.Errorf("the connection that sent the request, then a newcomer (-want +got):\n%s", diff)
 			}
@@ -494,7 +495,7 @@ func TestTheMarkCarriesTheIDOfTheGrant(t *testing.T) {
 			t.Fatalf("export of %s: %v", id, err)
 		}
 	}
-	dialTCP(t, server.address)
+	porttest.Dial(t, server.address)
 	want := connlimit.Stats{
 		Open:             3,
 		Accepted:         4,
