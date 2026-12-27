@@ -94,7 +94,6 @@ type checkpointer struct {
 	next       time.Time
 	through    Position
 	receivedAt time.Time
-	unwritten  bool
 	counters   checkpointCounters
 	secured    securedProgress
 }
@@ -129,15 +128,15 @@ func (c *checkpointer) start(now time.Time) {
 
 func (c *checkpointer) applied(delivery Delivery, now time.Time) {
 	c.secured.applied(delivery, now)
-	c.through, c.receivedAt, c.unwritten = delivery.Position(), delivery.Batch().ReceivedAt, true
+	c.through, c.receivedAt = delivery.Position(), delivery.Batch().ReceivedAt
 }
 
 func (c *checkpointer) due(now time.Time) bool {
-	return c.interval > 0 && c.unwritten && reached(now, c.next, c.interval)
+	return c.interval > 0 && c.secured.unwritten() && reached(now, c.next, c.interval)
 }
 
 func (c *checkpointer) pendingAtStop() bool {
-	return c.interval > 0 && c.unwritten
+	return c.interval > 0 && c.secured.unwritten()
 }
 
 func (c *checkpointer) periodic(
@@ -169,7 +168,6 @@ func (c *checkpointer) write(
 	}
 	c.counters.record(step, err)
 	if err == nil {
-		c.unwritten = false
 		c.secured.spooled(c.through.Sequence, c.sink.CommittedThrough())
 	}
 	return err

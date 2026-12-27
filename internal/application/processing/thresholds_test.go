@@ -42,6 +42,14 @@ func TestLongestUnsecuredCoversTheExtremeSettings(t *testing.T) {
 			want: time.Minute,
 		},
 		{
+			name: "without checkpoints there is only the floor",
+			args: args{
+				step:  time.Second,
+				cycle: longestCycle,
+			},
+			want: time.Minute,
+		},
+		{
 			name: "the shortest interval is refused once a second while one upload runs",
 			args: args{
 				interval: time.Second,

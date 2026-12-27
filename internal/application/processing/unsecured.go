@@ -49,6 +49,10 @@ func (p *securedProgress) applied(delivery Delivery, now time.Time) {
 	})
 }
 
+func (p *securedProgress) unwritten() bool {
+	return !p.work.Load().open.AppliedAt.IsZero()
+}
+
 func (p *securedProgress) spooled(through, committed uint64) {
 	p.work.Store(&unsecuredWork{
 		spooled:        p.work.Load().first(committed),
