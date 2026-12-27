@@ -75,6 +75,10 @@ func TestAConnLayerOfAnUnknownRoleIsRefusedAtConstruction(t *testing.T) {
 			name: "a user that runs no role",
 			args: rights.ProvisionerName,
 		},
+		{
+			name: "a name nobody runs",
+			args: "admin",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
