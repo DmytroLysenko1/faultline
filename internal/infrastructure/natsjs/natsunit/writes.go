@@ -7,22 +7,22 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 )
 
-type WriteLink string
+type writeLink string
 
 const (
-	WritePublish WriteLink = "publish"
-	WriteFeed    WriteLink = "feed"
+	writePublish writeLink = "publish"
+	writeFeed    writeLink = "feed"
 )
 
-type Write struct {
-	Link  WriteLink
+type linkWrite struct {
+	Link  writeLink
 	Bytes int64
 }
 
-type linkWrites map[WriteLink]int64
+type linkWrites map[writeLink]int64
 
-func writesOf(duties rights.Duties) []Write {
-	var writes []Write
+func writesOf(duties rights.Duties) []linkWrite {
+	var writes []linkWrite
 	if duties.WritesJournal {
 		writes = append(writes, journalWrites()...)
 	}
@@ -32,29 +32,29 @@ func writesOf(duties rights.Duties) []Write {
 	return writes
 }
 
-func journalWrites() []Write {
-	return []Write{
+func journalWrites() []linkWrite {
+	return []linkWrite{
 		{
-			Link:  WritePublish,
+			Link:  writePublish,
 			Bytes: journal.MaxMessageBytes(),
 		},
 	}
 }
 
-func partitionWrites() []Write {
-	return []Write{
+func partitionWrites() []linkWrite {
+	return []linkWrite{
 		{
-			Link:  WritePublish,
+			Link:  writePublish,
 			Bytes: checkpoint.ChunkMessageBytes(),
 		},
 		{
-			Link:  WriteFeed,
+			Link:  writeFeed,
 			Bytes: feed.DeadLetterBytes(),
 		},
 	}
 }
 
-func largestPerLink(writes []Write) linkWrites {
+func largestPerLink(writes []linkWrite) linkWrites {
 	largest := linkWrites{}
 	for _, write := range writes {
 		largest[write.Link] = max(largest[write.Link], write.Bytes)

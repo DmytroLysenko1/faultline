@@ -95,9 +95,9 @@ func TestAConnLayerOfAnUnknownRoleIsRefusedAtConstruction(t *testing.T) {
 }
 
 func TestEachLinkWriteIsTheLargestMessageItsWriterPublishes(t *testing.T) {
-	difftest.Assert(t, "journal writes", []Write{
+	difftest.Assert(t, "journal writes", []linkWrite{
 		{
-			Link:  WritePublish,
+			Link:  writePublish,
 			Bytes: journalMessageInBytes,
 		},
 	}, journalWrites())
