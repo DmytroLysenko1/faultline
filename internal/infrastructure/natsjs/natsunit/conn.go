@@ -60,7 +60,7 @@ type Conns struct {
 	settings       natsjs.ConnSettings
 	inboxPrefixEnv string
 	role           string
-	writes         linkWrites
+	writes         largestWritePerLink
 	guards         func(natsjs.ProbeScope) []natsjs.ProbeTarget
 	phases         rolestack.PhaseLog
 	logger         *slog.Logger
@@ -83,19 +83,24 @@ func ConnLayer(config *ConnConfig, phases rolestack.PhaseLog) (rolestack.Layer, 
 	if err != nil {
 		return rolestack.Layer{}, nil, err
 	}
-	connector := newConns(config, duties, phases)
-	connector.guards = guards
+	connector := newConns(config, duties, guards, phases)
 	unitLayer := connector.asLayer()
 	return unitLayer, connector, nil
 }
 
-func newConns(config *ConnConfig, duties rights.Duties, phases rolestack.PhaseLog) *Conns {
+func newConns(
+	config *ConnConfig,
+	duties rights.Duties,
+	guards func(natsjs.ProbeScope) []natsjs.ProbeTarget,
+	phases rolestack.PhaseLog,
+) *Conns {
 	reprobe := make(chan *natsjs.Link, reprobeQueue)
 	return &Conns{
 		settings:       config.NATS.WithLogger(config.Logger).WithReprobe(reprobe),
 		inboxPrefixEnv: config.InboxPrefixEnv,
 		role:           config.Role,
 		writes:         largestPerLink(writesOf(duties)),
+		guards:         guards,
 		phases:         phases,
 		logger:         config.Logger,
 		clock:          config.Clock,

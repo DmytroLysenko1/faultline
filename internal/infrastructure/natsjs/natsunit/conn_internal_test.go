@@ -519,13 +519,8 @@ func TestTheLastWriteProbeSetsReadinessAndReportsAnOpenWrite(t *testing.T) {
 			unit := newConns(&ConnConfig{
 				Clock:  clock.System{},
 				Logger: logtest.Logger(logs),
-			}, rights.Duties{}, rolestack.NewLifecycle(logtest.Logger(logs)))
+			}, rights.Duties{}, publishGuard, rolestack.NewLifecycle(logtest.Logger(logs)))
 			unit.conn = dialTest(t, url)
-			unit.guards = func(natsjs.ProbeScope) []natsjs.ProbeTarget {
-				return []natsjs.ProbeTarget{
-					natsjs.PublishGuard(guardSubject, nil, nil),
-				}
-			}
 
 			unit.guardLink(t.Context(), unit.conn.Feed)
 
@@ -540,19 +535,20 @@ func TestTheLastWriteProbeSetsReadinessAndReportsAnOpenWrite(t *testing.T) {
 	}
 }
 
+func publishGuard(natsjs.ProbeScope) []natsjs.ProbeTarget {
+	return []natsjs.ProbeTarget{
+		natsjs.PublishGuard(guardSubject, nil, nil),
+	}
+}
+
 func TestADeniedWriteWithAnUnansweredProbeIsNotReady(t *testing.T) {
 	url := natsjstest.StartWithoutJetStream(t, deniedGuard(true))
 	logs := &logtest.Buffer{}
 	unit := newConns(&ConnConfig{
 		Clock:  clock.System{},
 		Logger: logtest.Logger(logs),
-	}, rights.Duties{}, rolestack.NewLifecycle(logtest.Logger(logs)))
+	}, rights.Duties{}, publishGuard, rolestack.NewLifecycle(logtest.Logger(logs)))
 	unit.conn = dialTest(t, url)
-	unit.guards = func(natsjs.ProbeScope) []natsjs.ProbeTarget {
-		return []natsjs.ProbeTarget{
-			natsjs.PublishGuard(guardSubject, nil, nil),
-		}
-	}
 	unit.guardLink(t.Context(), unit.conn.Feed)
 	answered := unit.ready()
 

@@ -110,13 +110,7 @@ func (r *allRun) post(t *testing.T, request ptraceotlp.ExportRequest) int {
 
 func (r *allRun) layer(t *testing.T, name string) *rolestack.Layer {
 	t.Helper()
-	for index := range r.role.Layers {
-		if r.role.Layers[index].Name == name {
-			return &r.role.Layers[index]
-		}
-	}
-	t.Fatalf("the all stack has no layer %s", name)
-	return nil
+	return layerNamed(t, r.role, name)
 }
 
 func TestTheAllCommandRefusesToStartWithoutNATS(t *testing.T) {

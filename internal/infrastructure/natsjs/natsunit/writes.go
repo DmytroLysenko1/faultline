@@ -19,7 +19,7 @@ type linkWrite struct {
 	Bytes int64
 }
 
-type linkWrites map[writeLink]int64
+type largestWritePerLink map[writeLink]int64
 
 func writesOf(duties rights.Duties) []linkWrite {
 	var writes []linkWrite
@@ -54,8 +54,8 @@ func partitionWrites() []linkWrite {
 	}
 }
 
-func largestPerLink(writes []linkWrite) linkWrites {
-	largest := linkWrites{}
+func largestPerLink(writes []linkWrite) largestWritePerLink {
+	largest := largestWritePerLink{}
 	for _, write := range writes {
 		largest[write.Link] = max(largest[write.Link], write.Bytes)
 	}
