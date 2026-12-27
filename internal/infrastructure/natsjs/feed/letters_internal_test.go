@@ -24,7 +24,6 @@ const (
 	headersOnlyBudget = 4 * natsjs.HeaderBudget
 	createdConsumer   = "io.nats.jetstream.api.v1.consumer_create_response"
 	noMoreReaders     = `{"error":{"code":400,"err_code":10026,"description":"maximum consumers limit reached"}}`
-	leaderAway        = `{"error":{"code":503,"err_code":10008,"description":"JetStream system temporarily unavailable"}}`
 )
 
 func letterOf(partition uint16, sequence uint64, data []byte) *deadLetter {
@@ -271,7 +270,7 @@ func TestAFailedStepOfTheReadIsReportedAndTheNextAttemptFindsTheLetter(t *testin
 			name: "the stream leader cannot confirm",
 			args: failedStep{
 				prefix: natsjstest.StreamMsgGetAPIPrefix,
-				fail:   answered(leaderAway),
+				fail:   answered(natsjstest.UnavailableAnswer),
 			},
 			wantErr: &jetstream.APIError{
 				ErrorCode: 10008,

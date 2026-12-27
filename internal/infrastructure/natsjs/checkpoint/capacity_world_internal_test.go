@@ -25,7 +25,6 @@ const (
 	firstChunkID        = ".0"
 	chunkWindow         = 28 * time.Second
 	sentAgain           = 2
-	unavailableAnswer   = `{"error":{"code":503,"err_code":10008,"description":"JetStream system temporarily unavailable"}}`
 	accountLimitsAnswer = `{"error":{"code":400,"err_code":10002,"description":"resource limits exceeded for account"}}`
 	stopAtTheFits       = 3 * time.Second
 	keptObjects         = 4
@@ -174,7 +173,7 @@ func TestAFailedSpaceSweepIsTriedAgainByTheNextCycle(t *testing.T) {
 	tight := w.tightFor(t, image)
 	sink, retention := w.startedAfter(t, func() {
 		tight()
-		w.once(isInfoLookup, natsjstest.Answer([]byte(unavailableAnswer)))
+		w.once(isInfoLookup, natsjstest.Answer([]byte(natsjstest.UnavailableAnswer)))
 	})
 
 	w.spoolImageAndSettle(t, sink, secondPosition, image, skippedFor("bucket_full"))

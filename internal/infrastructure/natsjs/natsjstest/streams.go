@@ -17,6 +17,7 @@ const (
 	StreamCreateAPIPrefix   = StreamAPIPrefix + "CREATE."
 	ConsumerCreateAPIPrefix = "$JS.API.CONSUMER.CREATE."
 	ConsumerNextAPIPrefix   = "$JS.API.CONSUMER.MSG.NEXT."
+	UnavailableAnswer       = `{"error":{"code":503,"err_code":10008,"description":"JetStream system temporarily unavailable"}}`
 	DirectGetAPIPrefix      = "$JS.API.DIRECT.GET."
 )
 
