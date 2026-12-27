@@ -656,6 +656,41 @@ func TestNoTwoLayersPrintOneGroup(t *testing.T) {
 	difftest.Assert(t, "keys of the final report by role", want, got)
 }
 
+func reportQuickly(t *testing.T, role *rolestack.Stack) {
+	t.Helper()
+	role.StatsInterval = quickStatsInterval
+	*layerNamed(t, role, layerStats) = role.StatsLayer()
+}
+
+func TestEveryRoleProvesItsAlertsFromItsLiveSources(t *testing.T) {
+	cluster := provisionedNATS(t)
+	grantTestToken(t, defaultTenant, cluster.URLs()...)
+	everyRole := []string{selfalert.NATSWriteNotDenied, selfalert.NATSWriteProbeStale, selfalert.NATSStateUnread}
+	writers := []string{selfalert.StreamNearFull}
+	followers := []string{selfalert.FeedLagHigh, selfalert.CheckpointStale}
+	judged := map[string][]string{
+		rights.IngesterName:  slices.Concat(everyRole, writers),
+		rights.ProcessorName: slices.Concat(everyRole, followers),
+		rights.AllName:       slices.Concat(everyRole, writers, followers),
+	}
+	roles := builtRoles(t, nil, cluster.URLs()...)
+	for _, name := range slices.Sorted(maps.Keys(roles)) {
+		run := roles[name]
+		reportQuickly(t, run.Stack)
+		run.Launch(t, run.Stack)
+		waittest.EventuallyLogged(t, name+" proves every alert of its sources", func() bool {
+			return allOK(lastAlertStates(t, run.Logs), judged[name])
+		}, run.Logs)
+		run.StopCleanly(t)
+	}
+}
+
+func allOK(states map[string]any, events []string) bool {
+	return !slices.ContainsFunc(events, func(event string) bool {
+		return states[event] != alertOK
+	})
+}
+
 func TestOldCredentialsKeepServing(t *testing.T) {
 	cluster := natsjstest.Start(t, singleNATSNode, natsjstest.WithAuth(natsjstest.NamedAuth{
 		RightsOf: rightsPinnedAtIssue,

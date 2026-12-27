@@ -35,6 +35,9 @@ func (l *processorLife) lastAlerts(t *testing.T, events ...string) map[string]an
 func lastAlertStates(t *testing.T, logs *logtest.Buffer) map[string]any {
 	t.Helper()
 	reports := logs.All(t, rolestack.EventPipelineStats)
+	if len(reports) == 0 {
+		return nil
+	}
 	states, _ := reports[len(reports)-1]["alerts"].(map[string]any)
 	return states
 }

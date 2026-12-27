@@ -70,8 +70,7 @@ func tunedIngester(
 	notify := signaltest.NewNotify()
 	life := rolestack.NewLifecycle(logtest.Logger(logs))
 	role := stackOf(t)(ingesterStack(setup, life, logtest.Logger(logs)))
-	role.StatsInterval = quickStatsInterval
-	*layerNamed(t, role, layerStats) = role.StatsLayer()
+	reportQuickly(t, role)
 	tune(layerNamed(t, role, tokensunit.LayerDirectory).Unit.(*tokensunit.Guard))
 	return notify, rolestacktest.Start(t, rolestacktest.With(role, life, logtest.Logger(logs)), notify.Context), life
 }
