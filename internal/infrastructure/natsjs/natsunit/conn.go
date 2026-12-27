@@ -79,7 +79,12 @@ func ConnLayer(config *ConnConfig, phases rolestack.PhaseLog) (rolestack.Layer, 
 	if err != nil {
 		return rolestack.Layer{}, nil, err
 	}
+	guards, err := rights.RoleGuards(config.Role)
+	if err != nil {
+		return rolestack.Layer{}, nil, err
+	}
 	connector := newConns(config, duties, phases)
+	connector.guards = guards
 	unitLayer := connector.asLayer()
 	return unitLayer, connector, nil
 }
@@ -134,11 +139,6 @@ func (u *Conns) writeBuffers() int64 {
 
 func (u *Conns) Start(ctx context.Context, sup rolestack.Supervisor) error {
 	u.phases.Transition(rolestack.StateConnecting, rolestack.ReasonDialing)
-	guards, err := rights.RoleGuards(u.role)
-	if err != nil {
-		return err
-	}
-	u.guards = guards
 	conn, err := u.dial(ctx)
 	if err != nil {
 		return &rolestack.StageError{
