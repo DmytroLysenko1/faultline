@@ -82,13 +82,17 @@ func (c *Cluster) launch(node int, options *server.Options) {
 	c.run(node)
 }
 
+func NodeName(node int) string {
+	return fmt.Sprintf(nodeFormat, node)
+}
+
 func nodeOptions(store string, node int) *server.Options {
 	return &server.Options{
 		Host:       porttest.LoopbackHost,
 		Port:       anyPort,
-		ServerName: fmt.Sprintf(nodeFormat, node),
+		ServerName: NodeName(node),
 		JetStream:  true,
-		StoreDir:   fmt.Sprintf("%s/"+nodeFormat, store, node),
+		StoreDir:   store + "/" + NodeName(node),
 		MaxPayload: MaxPayload,
 		NoSigs:     true,
 		NoLog:      true,

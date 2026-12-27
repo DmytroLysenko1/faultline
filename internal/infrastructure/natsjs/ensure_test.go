@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
@@ -20,6 +21,8 @@ const (
 	racingProcessors = 4
 	grownMaxBytes    = 2 * testMaxBytes
 	electionWithin   = 30 * time.Second
+	lostNode         = 0
+	hostsNoStreams   = "!jetstream"
 )
 
 type streamShape struct {
@@ -382,10 +385,16 @@ func TestADriftNamesEveryDifferingField(t *testing.T) {
 	}
 }
 
+func placeNoStreamOnTheLostServer(options *server.Options) {
+	if options.ServerName == natsjstest.NodeName(lostNode) {
+		options.Tags.Add(hostsNoStreams)
+	}
+}
+
 func TestEnsureTopologyRidesOutAReconnect(t *testing.T) {
-	cluster := natsjstest.Start(t, threeNodes)
-	conn := dialURLs(t, cluster.URLs()[:1])
-	cluster.Stop(0)
+	cluster := natsjstest.Start(t, threeNodes, placeNoStreamOnTheLostServer)
+	conn := dialURLs(t, cluster.URLs()[lostNode:lostNode+1])
+	cluster.Stop(lostNode)
 	ctx, cancel := context.WithTimeout(t.Context(), natsjstest.SettleWithin)
 	defer cancel()
 
@@ -393,6 +402,9 @@ func TestEnsureTopologyRidesOutAReconnect(t *testing.T) {
 
 	if err != nil {
 		t.Errorf("EnsureTopology across a reconnect: %v", err)
+	}
+	if _, err := conn.VerifyTopology(ctx, topologyOf(onePartition, oneReplica)); err != nil {
+		t.Errorf("VerifyTopology after a reconnect: %v", err)
 	}
 }
 
