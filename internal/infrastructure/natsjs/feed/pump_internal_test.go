@@ -830,8 +830,12 @@ func TestALeaseLostWhileReceiveReadsWinsOverWhatItRead(t *testing.T) {
 		if !errors.Is(err, ownership.ErrLeaseLost) || len(got) != 0 {
 			t.Fatalf("Receive = %d deliveries, %v; want none and ownership.ErrLeaseLost", len(got), err)
 		}
-		if released := h.feed.Stats().Released; released != 1 {
-			t.Errorf("%d deliveries released, want the one read and dropped", released)
+		stats := h.feed.Stats()
+		if stats.Released != 0 || stats.Unreleased() != 1 {
+			t.Errorf("%d deliveries released and %d not, want the dropped one unreleased", stats.Released, stats.Unreleased())
+		}
+		if finished := h.feed.Progress().FinishedThrough; finished != 0 {
+			t.Errorf("finished through %d, want 0: nobody applied the dropped record", finished)
 		}
 	})
 }
