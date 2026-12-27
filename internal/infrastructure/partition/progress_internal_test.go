@@ -306,7 +306,7 @@ func TestTheFirstReadingAfterAResumeIsJudgedByTheRestoredPosition(t *testing.T) 
 	}
 }
 
-func TestAPartitionThatIsNotServedHereIsNotProven(t *testing.T) {
+func TestAPositionTheFollowerRefusesIsReportedAsFailed(t *testing.T) {
 	cluster := rightstest.StartNATS(t, singleNode)
 	config := integrationConfig(t)
 	provisionPartition(t, config, cluster.URLs()...)
@@ -325,7 +325,7 @@ func TestAPartitionThatIsNotServedHereIsNotProven(t *testing.T) {
 	run.launch(t, conn, run.unit.layer(), tails)
 	run.followed(t)
 
-	waittest.Eventually(t, "only the position of the foreign partition is not proven", func() bool {
+	waittest.Eventually(t, "only the position the follower refuses is reported, with its reason", func() bool {
 		sample := &selfalert.Sample{
 			Now: time.Now(),
 		}

@@ -103,6 +103,26 @@ func TestStandingProvesOnlyWhatWasSeen(t *testing.T) {
 			},
 		},
 		{
+			name: "a slow second answer proves the time up to its question only",
+			args: []visit{
+				{
+					first:    1,
+					last:     10,
+					position: 5,
+				},
+				{
+					at:       30 * time.Second,
+					answered: 2 * time.Second,
+					first:    1,
+					last:     20,
+					position: 5,
+				},
+			},
+			want: want{
+				Lag: selfalert.AtLeast(30),
+			},
+		},
+		{
 			name: "a new leader whose clock is ahead adds no time",
 			args: []visit{
 				{
