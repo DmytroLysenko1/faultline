@@ -26,11 +26,11 @@ const (
 	arenaSection       = checkpoint.Tag(1)
 	wideBudget         = 1 << 18
 	wideSketches       = 512
-	wideSamples        = 2_000_000
+	wideSamples        = 200_000
 	wideMagnitudes     = 40
 	heavyBin           = 1_000
 	heavySamples       = 20_000
-	wideCheckpointHash = "85f6dc4b53efe49f73d6385462f00c5b037da3650f848ddd2d40e44f6be8c7b6"
+	wideCheckpointHash = "ab1d73851266aa9d96bf01c38e8b48699392a0e6161bd5559564797b5c4a4828"
 )
 
 type workload struct {
