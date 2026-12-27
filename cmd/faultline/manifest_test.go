@@ -51,6 +51,8 @@ const (
 	natsFileStoreKey   = "max_file_store"
 	natsMaxPayloadKey  = "max_payload"
 	natsStoreDirKey    = "store_dir"
+	natsSyncKey        = "sync_interval"
+	natsSyncEveryWrite = "always"
 	manifestEnvMissing = "the manifest does not set it"
 	sharedScript       = "lib.sh"
 	loadRunScript      = "load-run.sh"
@@ -476,6 +478,30 @@ func TestEveryDevVolumeTakesASecondProvision(t *testing.T) {
 
 			provisioned(t, values)
 			provisioned(t, values)
+		})
+	}
+}
+
+func TestEveryShippedNATSConfirmsARecordOnlyOnceItIsOnTheDisk(t *testing.T) {
+	tests := []struct {
+		name string
+		args func(t *testing.T) map[string]any
+	}{
+		{
+			name: "devnats and the load run",
+			args: localNATSSettings,
+		},
+		{
+			name: "the skeleton",
+			args: skeletonNATSSettings,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := natsSetting[string](t, tt.args(t), natsJetStreamKey, natsSyncKey)
+			if diff := cmp.Diff(natsSyncEveryWrite, got); diff != "" {
+				t.Errorf("%s.%s (-want +got):\n%s", natsJetStreamKey, natsSyncKey, diff)
+			}
 		})
 	}
 }

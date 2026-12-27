@@ -22,6 +22,7 @@ listen: 127.0.0.1:${port}
 max_payload: 8MB
 jetstream {
   store_dir: "${store}"
+  sync_interval: always
   max_memory_store: 64MB
   max_file_store: 6GB
 }

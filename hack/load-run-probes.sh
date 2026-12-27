@@ -204,6 +204,7 @@ $both_roles" "$(plain "$box/processor.env")"
 max_payload: 8MB
 jetstream {
   store_dir: \"./a bin/WORK/store-1\"
+  sync_interval: always
   max_memory_store: 64MB
   max_file_store: 6GB
 }

@@ -258,11 +258,42 @@ SIGTERM stops the layers in reverse: the journal reader (`tails`), OTLP, journal
 
 ### Full stream, restarts and what is lost
 
-- The stream keeps up to `STREAM_MAX_BYTES` (2 GiB) and refuses new messages when full. The exporter gets `RESOURCE_EXHAUSTED` with `RetryInfo` and retries. A span whose export got OK is in the stream and is not lost by any restart of the faultline pod.
+- The stream keeps up to `STREAM_MAX_BYTES` (2 GiB) and refuses new messages when full. The exporter gets `RESOURCE_EXHAUSTED` with `RetryInfo` and retries. A span whose export got OK is in the stream, was flushed to the disk before the answer, and is not lost by any restart of the faultline pod or of NATS ([The disk of NATS](#the-disk-of-nats)).
 - A faultline pod restart restores the graph from the last checkpoint and replays the stream from there.
 - A processor killed by `SIGKILL` at any moment (while it uploads a checkpoint, moves the checkpoint pointer, purges the stream below it, restores, or reads the stream) comes back to the same graph as a run that was never killed: the pointer only moves to a complete object, the stream is purged only below a committed pointer, and the restart reads from the pointer position. A lost answer (the write was done, the process never learned it) is the same as a kill after the write. The next pod waits for the 25 s lease of the killed one. `TestAKilledProcessorRestartsToTheSameGraphAsAnUninterruptedRun` kills the binary at 7 fixed points and 3 random ones — after the k-th record delivered from the stream or the k-th answered checkpoint write (`TEST_KILL_SEED` replays a run); the windows, the waiting halves of calls and the counts are all in the checkpoint it restarts from, and the graph without kills is checked against the records. `make test-stress` runs 10 random points with the real lease TTL, `TestAKilledIngesterLosesNoAcknowledgedRequest` (every export answered OK before a `SIGKILL` of the ingester is in the graph) and `TestALeaseLostWhileServingStopsWithoutRelease` (a processor whose lease was taken exits with code 1 and leaves the new holder's key).
 - NATS keeps JetStream on the claim `nats-store` (6 Gi, `ReadWriteOnce`, the default storage class, `standard` in kind). Deleting or recreating the NATS pod (`Recreate`, an edit of `nats.conf`: `configMapGenerator` gives the ConfigMap a new hash and the NATS Deployment rolls) keeps the stream, the checkpoints, the lease and the token bucket: the new pod mounts the same claim. While NATS is away a running `all` cannot renew its lease: when that lasts past the 25 s lease (Warn `lease.suspended` 20 s after the last renewal) it logs Error `lease.lost` (a page), exits with code 1 and restarts from the last checkpoint. The claim goes away only with the namespace or the cluster (`make demo-down`). Production storage (three replicas) is step 11.
 - Sizes: `PARTITIONS × (STREAM_MAX_BYTES + 4.4 × worst checkpoint image) + DLQ 1 GiB` = 2 GiB + 838.9 MiB + 1 GiB ≈ 3.8 GiB fits `max_file_store: 5GB`, which fits the 6 Gi claim. The checkpoint spool (`CHECKPOINT_DIR`) needs two worst images plus 64 MiB, 445.3 MiB for `all`; its volume has 512 Mi. `max_payload: 8MB` covers the largest record with its headers. `TestTheSkeletonNATSHoldsWhatTheAllRoleWrites` checks all four against the runtime loaders.
+
+### The disk of NATS
+
+`nats.conf` sets `sync_interval: always`: NATS flushes every record to the disk before it confirms it, so an exporter gets OK only for spans that are on the disk. Without this line NATS flushes once in 2 minutes, and a power cut or a crash of the operating system takes everything confirmed since the last flush. `make dev-nats` and the load runs use the same setting. Checkpoints, the lease and the token bucket are flushed the same way.
+
+| What happens | One NATS server | Three servers, three replicas |
+|---|---|---|
+| the NATS process is killed | nothing confirmed is lost, with or without this setting | the same |
+| power or the operating system fails on one machine | nothing confirmed is lost: 0 in 257 simulated power cuts | nothing confirmed is lost: 0 in 31 simulated cuts of one or two machines |
+| power fails on all three at once | | give each machine its own power. A cut soon after the stream was purged can leave the stream stuck, and confirmed records in it cannot be read (NATS 2.15.4, 8 of 8 simulated cuts in that order) |
+| the disk dies, or its volume is restored from an older copy | what was on it is lost | a disk that dies on one machine loses nothing: the others hold a copy |
+| the disk reports a flush it did not do | not protected | not protected |
+
+The simulated cuts drop every byte that was not flushed; no machine was really switched off. The kill was run on real servers. The last two rows are reasoned, not run.
+
+**What the disk must do.** One stream confirms about `1 / flush time` records per second on one server. An OTLP request becomes one record, so 50 000 spans per second in batches of 512 are 98 records per second. A flush must take 5 ms or less: that gives 200 records per second, twice the need. A disk that needs 10 ms, such as a hard drive, has no reserve. To measure a disk, run this in a directory on it and read the `fsync/fdatasync` percentiles:
+
+```sh
+fio --name=flush --directory=. --rw=write --bs=27k --size=256m --ioengine=sync --fsync=1
+```
+
+**What it costs**, measured with one server and records of 27 KB:
+
+| Disk | Flush of a record | 98 records per second | Most records per second |
+|---|---|---|---|
+| GitHub Linux machine, ext4 | p50 0.28 ms, p99 0.54 ms | 10 minutes, none refused; confirmed in p50 1.0 ms, p99 7 ms, the slowest 1.1 s; disk busy 4 % | 2 900 to 3 400; with a flush once a second 15 000 to 50 000 |
+| MacBook M1 Pro | 4 to 5 ms | p99 8 to 14 ms; disk busy 42 to 45 % | about 200 |
+
+At 98 records per second the Linux machine wrote about three times the size of the records to the disk.
+
+**Small requests need batches.** The limit counts records, not bytes. 2 000 requests per second with one span each need a flush of about 0.25 ms; at 1 ms more than half of them are refused with `RESOURCE_EXHAUSTED` (both simulated), and nothing confirmed is lost. Turn on the batch processor of the SDK or send through a Collector, in batches of 512 spans or more.
 
 ### Memory of `all`
 
