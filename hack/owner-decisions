@@ -132,3 +132,8 @@ d154 tool hack/load-probes-lib.sh - 8e54e583a209
 d155 tool hack/load-run-probes.sh - 99d3a67d7de6
 d156 tool hack/load-scenario-probes.sh - e623fea39f07
 d157 tool hack/load-summary.sh - 534e1e0a15d9
+d141 ci .github/workflows/stress.yml 3d41910ae3e0 61c75a2ae279
+d142 make Makefile ca0022fa4f0e d347451ec650
+d143 map hack/placement.map internal/infrastructure/natsjs max 3592 3676
+d144 map hack/placement.map internal/infrastructure/natsjs/checkpoint max 5265 5288
+d145 map hack/placement.map internal/infrastructure/natsjs/natsunit concern classification - 1

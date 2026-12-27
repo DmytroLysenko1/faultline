@@ -7,16 +7,17 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
 const (
-	storeFailsAfter  = 1500 * time.Millisecond
-	feedCaughtUpRead = 3
-	endedTogether    = 20
+	storeFailsAfter = 1500 * time.Millisecond
+	replayedThrough = 3
+	replayPolls     = 3
+	endedTogether   = 20
 )
 
 var errStoreFailed = errors.New("checkpoint store failed")
@@ -45,23 +46,28 @@ func (s *endingStore) Err() error {
 	return s.err
 }
 
-type fixedFeed struct {
-	stats feed.Stats
+type replayingFeed struct {
+	through uint64
+	waits   int
 }
 
-func (f *fixedFeed) Stats() feed.Stats {
-	return f.stats
+func (f *replayingFeed) Replayed() (uint64, bool) {
+	if f.waits > 0 {
+		f.waits--
+		return f.through, false
+	}
+	return f.through, true
 }
 
 func TestTheCatchUpWatchEndsWithTheStore(t *testing.T) {
 	type args struct {
-		stats      feed.Stats
+		feed       replayingFeed
 		stopFirst  bool
 		storeError error
 	}
 	type want struct {
 		Elapsed  time.Duration
-		CaughtUp []map[string]any
+		Replayed []map[string]any
 	}
 	tests := []struct {
 		name    string
@@ -72,28 +78,32 @@ func TestTheCatchUpWatchEndsWithTheStore(t *testing.T) {
 		{
 			name: "a store failing while the feed catches up ends the watch at the failure",
 			args: args{
+				feed: replayingFeed{
+					through: replayedThrough,
+					waits:   replayPolls,
+				},
 				storeError: errStoreFailed,
 			},
 			want: want{
-				Elapsed:  storeFailsAfter,
-				CaughtUp: []map[string]any{},
+				Elapsed: storeFailsAfter,
 			},
 			wantErr: errStoreFailed,
 		},
 		{
 			name: "a store failing after the feed caught up ends the watch at the failure",
 			args: args{
-				stats: feed.Stats{
-					Read: feedCaughtUpRead,
+				feed: replayingFeed{
+					through: replayedThrough,
 				},
 				storeError: errStoreFailed,
 			},
 			want: want{
 				Elapsed: storeFailsAfter,
-				CaughtUp: []map[string]any{
+				Replayed: []map[string]any{
 					{
-						"partition":       "p0",
-						"elapsed_seconds": float64(1),
+						"partition":       partitionP0,
+						"through":         3.0,
+						"elapsed_seconds": 1.0,
 					},
 				},
 			},
@@ -104,9 +114,6 @@ func TestTheCatchUpWatchEndsWithTheStore(t *testing.T) {
 			args: args{
 				stopFirst:  true,
 				storeError: errStoreFailed,
-			},
-			want: want{
-				CaughtUp: []map[string]any{},
 			},
 		},
 	}
@@ -119,10 +126,8 @@ func TestTheCatchUpWatchEndsWithTheStore(t *testing.T) {
 					close(stop)
 				}
 				watch := &catchUpWatch{
-					Store: newEndingStore(storeFailsAfter, tt.args.storeError),
-					Feed: &fixedFeed{
-						stats: tt.args.stats,
-					},
+					Store:  newEndingStore(storeFailsAfter, tt.args.storeError),
+					Feed:   &tt.args.feed,
 					Clock:  clock.System{},
 					Logger: logtest.Logger(logs),
 					Label:  partitionP0,
@@ -134,14 +139,50 @@ func TestTheCatchUpWatchEndsWithTheStore(t *testing.T) {
 				}
 				got := want{
 					Elapsed:  time.Since(began),
-					CaughtUp: logtest.Picked(logs.All(t, eventFeedCaughtUp), "partition", "elapsed_seconds"),
+					Replayed: logtest.Picked(logs.All(t, eventFeedReplayed), "partition", "through", "elapsed_seconds"),
 				}
-				if diff := cmp.Diff(tt.want, got); diff != "" {
+				if diff := cmp.Diff(tt.want, got, cmpopts.EquateEmpty()); diff != "" {
 					t.Errorf("watch (-want +got):\n%s", diff)
 				}
 			})
 		})
 	}
+}
+
+func TestTheReplayedLineIsWrittenOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := &logtest.Buffer{}
+		stop := make(chan struct{})
+		time.AfterFunc(time.Minute, func() {
+			close(stop)
+		})
+		watch := &catchUpWatch{
+			Store: &endingStore{},
+			Feed: &replayingFeed{
+				through: replayedThrough,
+				waits:   replayPolls,
+			},
+			Clock:  clock.System{},
+			Logger: logtest.Logger(logs),
+			Label:  partitionP0,
+		}
+
+		if err := watch.Run(t.Context(), stop); err != nil {
+			t.Fatalf("Run = %v, want nil", err)
+		}
+
+		got := logtest.Picked(logs.All(t, eventFeedReplayed), "partition", "through", "elapsed_seconds")
+		want := []map[string]any{
+			{
+				"partition":       partitionP0,
+				"through":         3.0,
+				"elapsed_seconds": 4.0,
+			},
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("replayed lines (-want +got):\n%s", diff)
+		}
+	})
 }
 
 func TestAStoreEndedTogetherWithTheStopIsNotAFailure(t *testing.T) {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/domain/ownership"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tail"
 )
 
 const (
@@ -85,43 +86,50 @@ func TestStatsKeepEveryReadRecordAccountedFor(t *testing.T) {
 			t.Errorf("read %d != delivered %d + heartbeats %d + held %d", stats.Read, stats.DeliveredBatches,
 				stats.Heartbeats, stats.Held)
 		}
-		want := Stats{Read: 2, DeliveredBatches: 1, Heartbeats: 1, Released: 2, Lag: stats.Lag}
+		want := Stats{
+			Read:             2,
+			DeliveredBatches: 1,
+			Heartbeats:       1,
+			Released:         2,
+		}
 		if diff := cmp.Diff(want, stats); diff != "" {
 			t.Errorf("stats mismatch (-want +got):\n%s", diff)
 		}
 	})
 }
 
-func TestPendingAndLagFollowTheLastRecordRead(t *testing.T) {
-	tests := []struct {
-		name    string
-		pending uint64
-		wantLag time.Duration
-	}{
-		{name: "records wait behind the last one read", pending: 41, wantLag: 3 * time.Second},
-		{name: "a partition read to its end has no lag", pending: 0, wantLag: 0},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				h := openPlain(t)
-				stamped := time.Now().Add(-3 * time.Second)
-				next := batchAt(t, 1, spansOf(t, 0), stamped, stamped)
-				next.pending = tt.pending
-				h.reader.push(step{next: next})
-				if _, err := receiveNow(t, h.feed); err != nil {
-					t.Fatalf("Receive: %v", err)
-				}
-
-				stats := h.feed.Stats()
-
-				if stats.PendingRecords != tt.pending || stats.Lag != tt.wantLag {
-					t.Errorf("pending %d and lag %s, want %d and %s", stats.PendingRecords, stats.Lag, tt.pending,
-						tt.wantLag)
-				}
-			})
+func TestARecordThatWaitsForTheDLQIsReadAndNotFinished(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := openPlain(t)
+		h.letters.refusals = []error{context.DeadlineExceeded}
+		h.reader.push(step{
+			next: withCorruptBody(batchAt(t, 1, spansOf(t, 0), at(0), at(5*time.Second))),
 		})
-	}
+		synctest.Wait()
+
+		waiting := h.feed.Progress()
+		got, err := h.feed.Receive(t.Context(), receiveLimit, 2*deadLetterRetryGap)
+		if err != nil || len(got) != 0 {
+			t.Fatalf("Receive = %d deliveries, %v, want none", len(got), err)
+		}
+		stored := h.feed.Progress()
+
+		want := []tail.Progress{
+			{
+				ReadThrough:  1,
+				ReadStamp:    at(5 * time.Second),
+				WaitingSince: at(5 * time.Second),
+			},
+			{
+				ReadThrough:     1,
+				ReadStamp:       at(5 * time.Second),
+				FinishedThrough: 1,
+			},
+		}
+		if diff := cmp.Diff(want, []tail.Progress{waiting, stored}); diff != "" {
+			t.Errorf("progress before and after the DLQ took the record (-want +got):\n%s", diff)
+		}
+	})
 }
 
 func TestReceivedAtTakesTheEarlierClockAndNeverGoesBack(t *testing.T) {
@@ -332,11 +340,45 @@ func TestPositionsOnlyGrowAndARemovedRangeIsCountedAsAGap(t *testing.T) {
 	tests := []struct {
 		name      string
 		after     uint64
+		first     uint64
 		sequences []uint64
 		wantGaps  uint64
 		wantErr   error
 	}{
-		{name: "a first start takes the first record it finds", sequences: []uint64{7, 8}},
+		{
+			name:      "a first start takes the first record it finds",
+			first:     7,
+			sequences: []uint64{7, 8},
+		},
+		{
+			name:      "a first start whose first records go before they are read",
+			first:     7,
+			sequences: []uint64{9, 10},
+			wantGaps:  2,
+		},
+		{
+			name:      "a first start leaves out what a late replica still holds before its start",
+			first:     7,
+			sequences: []uint64{5, 6, 7, 8},
+		},
+		{
+			name:      "a first start counts only the gap behind its start",
+			first:     7,
+			sequences: []uint64{5, 9},
+			wantGaps:  2,
+		},
+		{
+			name:      "a first start is strict from its first record on",
+			first:     7,
+			sequences: []uint64{5, 7, 6},
+			wantErr:   ErrConsumerLost,
+		},
+		{
+			name:      "a resumed start takes nothing at its position",
+			after:     10,
+			sequences: []uint64{10, 11},
+			wantErr:   ErrConsumerLost,
+		},
 		{name: "a hole in the middle", sequences: []uint64{1, 2, 5}, wantGaps: 2},
 		{name: "a hole right after the checkpoint", after: 10, sequences: []uint64{13}, wantGaps: 2},
 		{name: "a record read twice stops the feed", sequences: []uint64{1, 2, 2}, wantErr: ErrConsumerLost},
@@ -344,7 +386,17 @@ func TestPositionsOnlyGrowAndARemovedRangeIsCountedAsAGap(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				h := open(t, &Start{After: processing.Position{Sequence: tt.after}}, testOptions(), answering())
+				stream := answering()
+				stream.atOpen = identity{
+					Created: streamCreated(),
+					First:   tt.first,
+					Last:    lastStreamRecord,
+				}
+				h := open(t, &Start{
+					After: processing.Position{
+						Sequence: tt.after,
+					},
+				}, testOptions(), stream)
 				for _, sequence := range tt.sequences {
 					h.reader.push(step{next: heartbeatAt(t, sequence, at(0), at(0))})
 				}
@@ -363,6 +415,60 @@ func TestPositionsOnlyGrowAndARemovedRangeIsCountedAsAGap(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestARecordBeforeTheFirstStartIsNeitherReadNorHandedOut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := open(t, &Start{}, testOptions(), &fakeStream{
+			atOpen: identity{
+				Created: streamCreated(),
+				First:   7,
+				Last:    lastStreamRecord,
+			},
+		})
+		h.reader.push(
+			step{
+				next: garbageAt(5),
+			},
+			step{
+				next: batchAt(t, 6, spansOf(t, 0), at(0), at(0)),
+			},
+		)
+		synctest.Wait()
+		before := h.feed.Progress()
+		h.reader.push(step{
+			next: batchAt(t, 7, spansOf(t, 0), at(time.Second), at(time.Second)),
+		})
+
+		got, err := receiveNow(t, h.feed)
+		if err != nil {
+			t.Fatalf("Receive: %v", err)
+		}
+
+		if diff := cmp.Diff(tail.Progress{
+			ReadThrough:     6,
+			FinishedThrough: 6,
+		}, before); diff != "" {
+			t.Errorf("progress before the first record (-want +got):\n%s", diff)
+		}
+		if diff := cmp.Diff([]received{
+			{
+				Sequence:   7,
+				ReceivedAt: at(time.Second),
+				Spans:      spansPerRecord,
+			},
+		}, summarize(got)); diff != "" {
+			t.Errorf("handed out (-want +got):\n%s", diff)
+		}
+		if diff := cmp.Diff(Stats{
+			Read:               1,
+			DeliveredBatches:   1,
+			BeforeStartRecords: 2,
+			PurgedThrough:      6,
+		}, h.feed.Stats()); diff != "" {
+			t.Errorf("stats (-want +got):\n%s", diff)
+		}
+	})
 }
 
 func TestTheCreditHoldsThePumpUntilADeliveryIsReleased(t *testing.T) {
@@ -818,8 +924,12 @@ func TestALeaseLostWhileReceiveReadsWinsOverWhatItRead(t *testing.T) {
 		if !errors.Is(err, ownership.ErrLeaseLost) || len(got) != 0 {
 			t.Fatalf("Receive = %d deliveries, %v; want none and ownership.ErrLeaseLost", len(got), err)
 		}
-		if released := h.feed.Stats().Released; released != 1 {
-			t.Errorf("%d deliveries released, want the one read and dropped", released)
+		stats := h.feed.Stats()
+		if stats.Released != 0 || stats.Unreleased() != 1 {
+			t.Errorf("%d deliveries released and %d not, want the dropped one unreleased", stats.Released, stats.Unreleased())
+		}
+		if finished := h.feed.Progress().FinishedThrough; finished != 0 {
+			t.Errorf("finished through %d, want 0: nobody applied the dropped record", finished)
 		}
 	})
 }

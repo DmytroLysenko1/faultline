@@ -10,6 +10,7 @@ import (
 
 	gocmp "github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
@@ -81,7 +82,7 @@ func TestFailedChecksWarnOncePerReasonPerInterval(t *testing.T) {
 	}{
 		{
 			name: "one reason repeating every retry",
-			args: slices.Repeat([]error{ErrNoLeader}, 12),
+			args: slices.Repeat([]error{natsjs.ErrNoLeader}, 12),
 			want: []warned{
 				{
 					Reason: "leaderless",
@@ -101,7 +102,7 @@ func TestFailedChecksWarnOncePerReasonPerInterval(t *testing.T) {
 		},
 		{
 			name: "each reason has its own interval",
-			args: []error{ErrNoLeader, ErrNoQuorum, ErrBucketDrift, errLostCheck, ErrNoLeader, ErrNoQuorum},
+			args: []error{natsjs.ErrNoLeader, natsjs.ErrNoQuorum, ErrBucketDrift, errLostCheck, natsjs.ErrNoLeader, natsjs.ErrNoQuorum},
 			want: []warned{
 				{
 					Reason: "leaderless",
@@ -176,7 +177,7 @@ func TestTheFirstFreshCheckReportsTheSuppressedFailures(t *testing.T) {
 		{
 			name: "one reason repeating every retry",
 			args: args{
-				faults: slices.Repeat([]error{ErrNoLeader}, 12),
+				faults: slices.Repeat([]error{natsjs.ErrNoLeader}, 12),
 			},
 			want: []recovery{
 				{
@@ -190,7 +191,7 @@ func TestTheFirstFreshCheckReportsTheSuppressedFailures(t *testing.T) {
 		{
 			name: "a grant issued during the failures",
 			args: args{
-				faults: slices.Repeat([]error{ErrNoLeader}, 12),
+				faults: slices.Repeat([]error{natsjs.ErrNoLeader}, 12),
 				issued: true,
 			},
 			want: []recovery{
@@ -205,7 +206,7 @@ func TestTheFirstFreshCheckReportsTheSuppressedFailures(t *testing.T) {
 		{
 			name: "each reason has its own interval",
 			args: args{
-				faults: []error{ErrNoLeader, ErrNoQuorum, ErrBucketDrift, errLostCheck, ErrNoLeader, ErrNoQuorum},
+				faults: []error{natsjs.ErrNoLeader, natsjs.ErrNoQuorum, ErrBucketDrift, errLostCheck, natsjs.ErrNoLeader, natsjs.ErrNoQuorum},
 			},
 			want: []recovery{
 				{
@@ -220,7 +221,7 @@ func TestTheFirstFreshCheckReportsTheSuppressedFailures(t *testing.T) {
 		{
 			name: "every failure warned",
 			args: args{
-				faults: []error{ErrNoLeader},
+				faults: []error{natsjs.ErrNoLeader},
 			},
 		},
 	}
@@ -288,7 +289,7 @@ func TestTheDirectoryKeepsTimeByItsOwnClock(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				w, _ := seeded(t, 1)
 				w.change(func(w *world) {
-					w.stateFault = slices.Repeat([]error{ErrNoLeader}, 6)
+					w.stateFault = slices.Repeat([]error{natsjs.ErrNoLeader}, 6)
 					w.parkAfter = checksOnAFrozenClock
 					w.unpark = make(chan struct{})
 				})

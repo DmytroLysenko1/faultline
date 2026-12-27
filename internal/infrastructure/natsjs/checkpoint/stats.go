@@ -187,6 +187,7 @@ type counters struct {
 	unreadable    atomic.Uint64
 	lastSweep     lastName
 	committed     atomic.Uint64
+	secured       atomic.Uint64
 	lastCommit    atomic.Pointer[commitRecord]
 	lastMeasure   atomic.Pointer[measurement]
 	bucketBytes   atomic.Uint64
@@ -237,8 +238,8 @@ func (c *counters) snapshot(epoch uint64, maxBytes int64) Stats {
 func (c *counters) withCommits(stats *Stats) {
 	stats.Finals = c.finals.Load()
 	stats.PreviousLeftAtStop = c.previousLeft.Load()
+	stats.CommittedThrough = c.secured.Load()
 	if last := c.lastCommit.Load(); last != nil {
-		stats.CommittedThrough = last.through
 		stats.CommittedAt = last.at
 	}
 	if last := c.lastMeasure.Load(); last != nil {
@@ -328,6 +329,7 @@ func (c *counters) failUpload(class uploadClass) {
 func (c *counters) commit(record *commitRecord) {
 	c.committed.Add(1)
 	c.lastCommit.Store(record)
+	c.secured.Store(record.through)
 	if record.final {
 		c.finals.Add(1)
 	}

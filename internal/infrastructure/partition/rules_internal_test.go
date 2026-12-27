@@ -223,8 +223,9 @@ func TestTheLeaseLineNamesTheLayerOfItsPartition(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			layer := newUnit(&Config{
 				Options: Options{
-					Partition: tt.args.partition,
-					Limits:    topologytest.Limits(),
+					Partition:          tt.args.partition,
+					Limits:             topologytest.Limits(),
+					CheckpointInterval: testCheckpointEvery,
 				},
 				Clock: clock.System{},
 			}, nil, nil, nil).layer()

@@ -72,9 +72,13 @@ func (c *Config) cadence() processing.Cadence {
 }
 
 func (c *Config) alerts() []selfalert.Rule {
+	options := &c.Options
+	cycle := options.Checkpoint(provisionEpoch).WorstCycle()
+	stale := processing.LongestUnsecured(options.CheckpointInterval, options.Limits.EarlyFirePeriod, cycle)
 	return slices.Concat(
-		selfalert.GraphRules(processing.LongestWatermarkLag(&c.Options.Limits, c.Options.IdleAfter)),
+		selfalert.GraphRules(processing.LongestWatermarkLag(&options.Limits, options.IdleAfter)),
 		selfalert.FeedRules(),
+		selfalert.CheckpointRules(stale),
 	)
 }
 

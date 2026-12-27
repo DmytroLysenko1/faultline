@@ -34,7 +34,6 @@ import (
 
 const (
 	singleNode        = 1
-	unknownRoleName   = "admin"
 	waitedFakeTime    = 61 * time.Second
 	connectingStage   = "conn/dial"
 	streamSubject     = "spans.p0"
@@ -60,7 +59,6 @@ func connLayerOf(
 		InboxPrefixEnv: rolestacktest.InboxPrefixVariable,
 		Clock:          options.Clock,
 		Role:           role,
-		Writes:         JournalWrites(),
 		Logger:         logger,
 	}, phases)
 	if err != nil {
@@ -170,22 +168,6 @@ func valuesOfAny(entries []any, key string) []any {
 		values = append(values, record[key])
 	}
 	return values
-}
-
-func TestAConnUnitOfAnUnknownRoleFailsBeforeItDials(t *testing.T) {
-	logs, notify := &logtest.Buffer{}, signaltest.NewNotify()
-	life := rolestack.NewLifecycle(logtest.Logger(logs))
-	silent := natsjstest.SilentEndpoint(t)
-	options := rightstest.ConnOptions(t, rights.IngesterName, silent.URL)
-	conn, _ := connLayerOf(t, options, unknownRoleName, life, logtest.Logger(logs))
-
-	done := rolestacktest.Start(t, rolestacktest.With(&rolestack.Stack{
-		Layers: []rolestack.Layer{conn},
-	}, life, logtest.Logger(logs)), notify.Context)
-
-	rolestacktest.AssertCode(t, <-done, rolestack.ExitFailure, logs)
-	difftest.Assert(t, "error", `unknown role "admin"`, logs.Event(t, rolestack.EventStartFailed)["error"])
-	logtest.AssertNoLine(t, logs, EventUnreachable)
 }
 
 func TestTheIngesterWaitsForTheProcessorToCreateTheStreams(t *testing.T) {

@@ -1,6 +1,7 @@
 package feed
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -8,6 +9,8 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tail"
 )
 
 type reader interface {
@@ -37,17 +40,30 @@ type identity struct {
 }
 
 func (i identity) matches(start *Start) error {
-	if !start.Created.IsZero() && !i.Created.Equal(start.Created) {
-		return fmt.Errorf("%w: created %s, the checkpoint has %s", ErrStreamIdentity, i.Created, start.Created)
+	if !start.Created.IsZero() {
+		if err := sameStream(i.Created, start.Created); err != nil {
+			return err
+		}
 	}
-	if after := start.After.Sequence; after > 0 && !i.holds(after) {
-		return fmt.Errorf("%w: position %d, the stream holds %d..%d", ErrPositionRange, after, i.First, i.Last)
+	after := i.startsAfter(start)
+	if err := cmp.Or(tail.BeyondTail(after, i.Last), tail.RecordsGone(after, i.First)); err != nil {
+		return fmt.Errorf("%w: position %d, the stream holds %d..%d: %w", ErrPositionRange, after, i.First, i.Last, err)
 	}
 	return nil
 }
 
-func (i identity) holds(after uint64) bool {
-	return after+1 >= i.First && after <= i.Last
+func (i identity) startsAfter(start *Start) uint64 {
+	if start.resumes() {
+		return start.After.Sequence
+	}
+	return purgedBefore(i.First)
+}
+
+func sameStream(found, known time.Time) error {
+	if !found.Equal(known) {
+		return fmt.Errorf("%w: created %s, known as created %s", ErrStreamIdentity, found, known)
+	}
+	return nil
 }
 
 func identityOf(info *jetstream.StreamInfo) identity {
@@ -176,7 +192,7 @@ func createConsumer(
 		MaxResetAttempts: maxResetAttempts,
 		NamePrefix:       fmt.Sprintf(namePrefixFormat, options.Partition, options.Epoch, rand.Text()),
 	}
-	if start.After.Sequence > 0 {
+	if start.resumes() {
 		config.DeliverPolicy = jetstream.DeliverByStartSequencePolicy
 		config.OptStartSeq = start.After.Sequence + 1
 	}

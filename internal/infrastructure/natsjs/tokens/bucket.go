@@ -31,9 +31,9 @@ func CreateBucket(ctx context.Context, conn *natsjs.Conn, replicas int) error {
 	}
 	ctx, cancel := bounded(ctx)
 	defer cancel()
-	js, err := jetstream.New(conn.Control.NATS)
+	js, err := conn.ControlJetStream()
 	if err != nil {
-		return fmt.Errorf("jetstream on the control connection: %w", err)
+		return err
 	}
 	refusal := create(ctx, js, replicas)
 	if refusal == nil {
@@ -49,9 +49,9 @@ func reconcileBucket(ctx context.Context, conn *natsjs.Conn, replicas int) error
 	}
 	ctx, cancel := bounded(ctx)
 	defer cancel()
-	js, err := jetstream.New(conn.Control.NATS)
+	js, err := conn.ControlJetStream()
 	if err != nil {
-		return fmt.Errorf("jetstream on the control connection: %w", err)
+		return err
 	}
 	actual, err := readConfig(ctx, js)
 	if errors.Is(err, ErrBucketMissing) {

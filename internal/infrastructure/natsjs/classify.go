@@ -232,6 +232,11 @@ func HasCode(err error, code jetstream.ErrorCode) bool {
 	return isAPI && apiErr.ErrorCode == code
 }
 
+func Replied(err error) bool {
+	_, isAPI := errors.AsType[*jetstream.APIError](err)
+	return isAPI || errors.Is(err, ErrNoLeader) || errors.Is(err, ErrNoQuorum)
+}
+
 type dialRule struct {
 	matches func(err error) bool
 	reason  DialReason

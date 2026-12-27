@@ -19,6 +19,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsexit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tail"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/retry"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
@@ -44,7 +45,6 @@ const (
 )
 
 var (
-	ErrNoWrites         = errors.New("nats connection config names no writes")
 	errConnectionClosed = errors.New("nats connection closed outside its stop")
 )
 
@@ -53,7 +53,6 @@ type ConnConfig struct {
 	InboxPrefixEnv string
 	Clock          timeSource
 	Role           string
-	Writes         []Write
 	Logger         *slog.Logger
 }
 
@@ -69,27 +68,34 @@ type Conns struct {
 	conn           *natsjs.Conn
 	stopping       chan struct{}
 	claimed        atomic.Bool
+	heardAt        atomic.Pointer[time.Time]
 	reprobe        chan *natsjs.Link
 	cancelProbe    context.CancelFunc
 	sup            rolestack.Supervisor
 }
 
 func ConnLayer(config *ConnConfig, phases rolestack.PhaseLog) (rolestack.Layer, *Conns, error) {
-	if len(config.Writes) == 0 {
-		return rolestack.Layer{}, nil, ErrNoWrites
+	duties, err := rights.RoleDuties(config.Role)
+	if err != nil {
+		return rolestack.Layer{}, nil, err
 	}
-	connector := newConns(config, phases)
+	guards, err := rights.RoleGuards(config.Role)
+	if err != nil {
+		return rolestack.Layer{}, nil, err
+	}
+	connector := newConns(config, duties, phases)
+	connector.guards = guards
 	unitLayer := connector.asLayer()
 	return unitLayer, connector, nil
 }
 
-func newConns(config *ConnConfig, phases rolestack.PhaseLog) *Conns {
+func newConns(config *ConnConfig, duties rights.Duties, phases rolestack.PhaseLog) *Conns {
 	reprobe := make(chan *natsjs.Link, reprobeQueue)
 	return &Conns{
 		settings:       config.NATS.WithLogger(config.Logger).WithReprobe(reprobe),
 		inboxPrefixEnv: config.InboxPrefixEnv,
 		role:           config.Role,
-		writes:         largestPerLink(config.Writes),
+		writes:         largestPerLink(writesOf(duties)),
 		phases:         phases,
 		logger:         config.Logger,
 		clock:          config.Clock,
@@ -133,11 +139,6 @@ func (u *Conns) writeBuffers() int64 {
 
 func (u *Conns) Start(ctx context.Context, sup rolestack.Supervisor) error {
 	u.phases.Transition(rolestack.StateConnecting, rolestack.ReasonDialing)
-	guards, err := rights.RoleGuards(u.role)
-	if err != nil {
-		return err
-	}
-	u.guards = guards
 	conn, err := u.dial(ctx)
 	if err != nil {
 		return &rolestack.StageError{
@@ -195,7 +196,7 @@ func (u *Conns) guardLink(ctx context.Context, link *natsjs.Link) {
 }
 
 func (u *Conns) sample(_ context.Context, sample *selfalert.Sample) {
-	answered, open, stale := u.probesAnswered(), u.writesOpen(), u.probesStale()
+	answered, open, stale := u.writesProven(sample.Now), u.writesOpen(), u.probesStale()
 	if answered || stale {
 		sample.Writes = &selfalert.Writes{
 			ProbeStale: stale,
@@ -206,6 +207,19 @@ func (u *Conns) sample(_ context.Context, sample *selfalert.Sample) {
 			NotDenied: open,
 		}
 	}
+}
+
+func (u *Conns) answered(at time.Time) {
+	u.heardAt.Store(&at)
+}
+
+func (u *Conns) heard(now time.Time) bool {
+	last := u.heardAt.Load()
+	return last != nil && tail.Fresh(now, *last)
+}
+
+func (u *Conns) writesProven(now time.Time) bool {
+	return u.heard(now) && u.probesAnswered()
 }
 
 func (u *Conns) probesStale() bool {

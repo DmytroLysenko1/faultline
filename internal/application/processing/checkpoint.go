@@ -38,6 +38,7 @@ type CheckpointWriter interface {
 type checkpointSink interface {
 	Begin(ctx context.Context, meta *CheckpointMeta) (CheckpointWriter, error)
 	BeginOnStop(ctx context.Context, meta *CheckpointMeta) (CheckpointWriter, error)
+	CommittedThrough() uint64
 }
 
 type writerOpener func(ctx context.Context, meta *CheckpointMeta) (CheckpointWriter, error)
@@ -62,7 +63,9 @@ func (s CheckpointStep) String() string {
 }
 
 type CheckpointStats struct {
-	Failed [CheckpointSteps]uint64
+	Failed         [CheckpointSteps]uint64
+	AppliedThrough uint64
+	Unsecured      FirstUnsecured
 }
 
 type checkpointCounters struct {
@@ -91,24 +94,49 @@ type checkpointer struct {
 	next       time.Time
 	through    Position
 	receivedAt time.Time
-	unwritten  bool
 	counters   checkpointCounters
+	secured    securedProgress
+}
+
+func newCheckpointer(sink checkpointSink, interval time.Duration) *checkpointer {
+	created := &checkpointer{
+		sink:     sink,
+		interval: interval,
+	}
+	created.secured.startAfter(created.committed())
+	return created
+}
+
+func (c *checkpointer) committed() uint64 {
+	if c.interval == 0 {
+		return 0
+	}
+	return c.sink.CommittedThrough()
+}
+
+func (c *checkpointer) stats() CheckpointStats {
+	committed := c.committed()
+	stats := c.counters.read()
+	stats.AppliedThrough = c.secured.appliedThrough.Load()
+	stats.Unsecured = c.secured.work.Load().first(committed)
+	return stats
 }
 
 func (c *checkpointer) start(now time.Time) {
 	c.next = now.Add(c.interval)
 }
 
-func (c *checkpointer) applied(delivery Delivery) {
-	c.through, c.receivedAt, c.unwritten = delivery.Position(), delivery.Batch().ReceivedAt, true
+func (c *checkpointer) applied(delivery Delivery, now time.Time) {
+	c.secured.applied(delivery, now)
+	c.through, c.receivedAt = delivery.Position(), delivery.Batch().ReceivedAt
 }
 
 func (c *checkpointer) due(now time.Time) bool {
-	return c.interval > 0 && c.unwritten && reached(now, c.next, c.interval)
+	return c.interval > 0 && c.secured.unwritten() && reached(now, c.next, c.interval)
 }
 
 func (c *checkpointer) pendingAtStop() bool {
-	return c.interval > 0 && c.unwritten
+	return c.interval > 0 && c.secured.unwritten()
 }
 
 func (c *checkpointer) periodic(
@@ -140,7 +168,7 @@ func (c *checkpointer) write(
 	}
 	c.counters.record(step, err)
 	if err == nil {
-		c.unwritten = false
+		c.secured.spooled(c.through.Sequence, c.sink.CommittedThrough())
 	}
 	return err
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/samber/lo"
 
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/pkg/retry"
 )
 
@@ -41,14 +42,14 @@ type checkLog struct {
 
 var failureCounters = []failureCounter{
 	{
-		target: ErrNoLeader,
+		target: natsjs.ErrNoLeader,
 		reason: "leaderless",
 		counter: func(c *counters) *atomic.Uint64 {
 			return &c.leaderlessChecks
 		},
 	},
 	{
-		target: ErrNoQuorum,
+		target: natsjs.ErrNoQuorum,
 		reason: "quorumless",
 		counter: func(c *counters) *atomic.Uint64 {
 			return &c.quorumlessChecks

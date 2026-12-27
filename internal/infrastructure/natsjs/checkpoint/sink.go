@@ -129,6 +129,10 @@ func (s *Sink) BeginOnStop(ctx context.Context, meta *processing.CheckpointMeta)
 	return s.begin(ctx, meta, stopSpool)
 }
 
+func (s *Sink) CommittedThrough() uint64 {
+	return s.up.store.stats.secured.Load()
+}
+
 func (s *Sink) begin(
 	ctx context.Context,
 	meta *processing.CheckpointMeta,
@@ -321,8 +325,8 @@ func (u *uploader) taken(upload, control context.Context, next *spool) bool {
 func (u *uploader) handle(upload, control context.Context, next *spool) bool {
 	err := u.cycle(upload, control, next)
 	u.phase = phaseIdle
-	u.release(next)
 	u.publishCommits()
+	u.release(next)
 	ended := u.record(err)
 	u.store.stats.cycles.Add(1)
 	return ended

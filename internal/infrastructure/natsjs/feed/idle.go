@@ -41,7 +41,7 @@ func newIdle(start *Start, after time.Duration, clock clock) idle {
 }
 
 func idleRuleOf(start *Start, after time.Duration) batch.IdleRule {
-	if start.After.Sequence > 0 {
+	if start.resumes() {
 		return batch.ResumedIdleRule(after, start.ReceivedAt)
 	}
 	return batch.IdleRule{

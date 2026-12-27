@@ -168,11 +168,6 @@ func greetThenAnswerNothing(server net.Conn) {
 
 func acceptAndNeverGreet(net.Conn) {}
 
-func dialUntilAbandoned(ctx context.Context) (net.Conn, error) {
-	<-ctx.Done()
-	return nil, ctx.Err()
-}
-
 func pipeLink(t *testing.T, role string, network *pipeNetwork) *Link {
 	t.Helper()
 	natsjstest.KeepPooledTimersInTheirBubble(t)
@@ -193,7 +188,7 @@ func pipeConn(t *testing.T, publish *pipeNetwork) *Conn {
 	answered := func() *pipeNetwork {
 		return &pipeNetwork{
 			first: servedBy(greetThenAnswerNothing),
-			later: dialUntilAbandoned,
+			later: natsjstest.Unanswered[net.Conn],
 		}
 	}
 	return &Conn{
@@ -207,7 +202,7 @@ func TestCloseCutsALinkWhoseServerNeverAnswersTheDrain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		conn := pipeConn(t, &pipeNetwork{
 			first: servedBy(greetThenAnswerNothing),
-			later: dialUntilAbandoned,
+			later: natsjstest.Unanswered[net.Conn],
 		})
 		started := time.Now()
 
@@ -249,7 +244,7 @@ func TestCloseCutsALinkThatHoldsTheLibraryLock(t *testing.T) {
 		{
 			name:  "a write that never ends",
 			first: servedBy(greetThenReadNothing),
-			later: dialUntilAbandoned,
+			later: natsjstest.Unanswered[net.Conn],
 			args: func(t *testing.T, link *Link, _ *pipeNetwork) {
 				t.Helper()
 				if err := link.NATS.Publish(fullSubject, nil); err != nil {
@@ -264,7 +259,7 @@ func TestCloseCutsALinkThatHoldsTheLibraryLock(t *testing.T) {
 		{
 			name:  "a dial that never ends",
 			first: servedBy(greetThenAnswerNothing),
-			later: dialUntilAbandoned,
+			later: natsjstest.Unanswered[net.Conn],
 			args:  loseTheSocket,
 			want:  "a dial was under way",
 		},
@@ -308,7 +303,7 @@ func TestCloseCutsALinkThatHoldsTheLibraryLock(t *testing.T) {
 func TestALinkAnswersWhetherItIsClosedWhileTheLibraryHoldsItsLock(t *testing.T) {
 	network := &pipeNetwork{
 		first: servedBy(greetThenAnswerNothing),
-		later: dialUntilAbandoned,
+		later: natsjstest.Unanswered[net.Conn],
 	}
 	conn := pipeConn(t, network)
 	loseTheSocket(t, conn.Publish, network)

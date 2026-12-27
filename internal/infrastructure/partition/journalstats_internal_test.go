@@ -38,15 +38,22 @@ func reportedAt() time.Time {
 	return time.Unix(1_700_000_000, 0)
 }
 
-func TestTheFeedSampleCarriesTheThreeNumbersOfItsAlerts(t *testing.T) {
+func TestTheFeedSampleCarriesTheNumbersOfItsAlerts(t *testing.T) {
 	got := feedSample(&feed.Stats{
 		SequenceGapRecords:       1,
 		DeadLettered:             2,
 		HeartbeatConflicts:       10,
 		HeartbeatConflictsUnread: 3,
-	})
+	}, selfalert.Within(4*time.Second, 5*time.Second).Of(partitionP0))
 
 	difftest.Assert(t, "feed", &selfalert.Feed{
+		Lags: []selfalert.Measure{
+			{
+				AtLeast:   4,
+				AtMost:    5,
+				Partition: "p0",
+			},
+		},
 		GapRecords:      1,
 		PoisonRecords:   2,
 		ConflictsUnread: 3,
@@ -97,13 +104,17 @@ func TestTheFeedGroupNamesEveryCounter(t *testing.T) {
 		"purged_through":             uint64(16),
 		"purge_failures":             uint64(17),
 	}
-	difftest.Assert(t, "feed", want, logtest.AttrValues(feedValue(partitionP0, &stats, reportedAt()).Group()))
+	difftest.Assert(t, "feed", want, logtest.AttrValues(feedValue(partitionP0, &stats, nil, reportedAt()).Group()))
+
+	stats.BeforeStartRecords = 18
+	want["before_start_records"] = uint64(18)
+	difftest.Assert(t, "feed that left records out", want, logtest.AttrValues(feedValue(partitionP0, &stats, nil, reportedAt()).Group()))
 
 	stats.DeadLetterStalled = reportedAt().Add(-90 * time.Second)
 	stats.DeadLetterLastError = "timeout"
 	want["dead_letter_stalled_seconds"] = float64(90)
 	want["dead_letter_last_error"] = "timeout"
-	difftest.Assert(t, "stalled feed", want, logtest.AttrValues(feedValue(partitionP0, &stats, reportedAt()).Group()))
+	difftest.Assert(t, "stalled feed", want, logtest.AttrValues(feedValue(partitionP0, &stats, nil, reportedAt()).Group()))
 }
 
 func TestTheCheckpointGroupPrintsOnlyWhatHappened(t *testing.T) {
@@ -125,7 +136,10 @@ func TestTheCheckpointGroupPrintsOnlyWhatHappened(t *testing.T) {
 				},
 			},
 			want: map[string]any{
-				"epoch": uint64(3),
+				"epoch":                      uint64(3),
+				"applied_through":            uint64(0),
+				"committed_through":          uint64(0),
+				"unsecured_at_least_seconds": float64(0),
 				"spool_failed": map[string]any{
 					"begin": uint64(0),
 					"write": uint64(0),
@@ -137,18 +151,23 @@ func TestTheCheckpointGroupPrintsOnlyWhatHappened(t *testing.T) {
 			name: "committed, measured and failed",
 			args: args{
 				stats: checkpoint.Stats{
-					Epoch:          4,
-					CommittedAt:    reportedAt().Add(-2 * time.Second),
-					LastBytes:      2048,
-					LastUpload:     500 * time.Millisecond,
-					LastFailure:    "upload/bucket_full",
-					LastSweepError: "timeout",
+					Epoch:            4,
+					CommittedThrough: 41,
+					CommittedAt:      reportedAt().Add(-2 * time.Second),
+					LastBytes:        2048,
+					LastUpload:       500 * time.Millisecond,
+					LastFailure:      "upload/bucket_full",
+					LastSweepError:   "timeout",
 					Skipped: map[string]uint64{
 						"busy":        1,
 						"bucket_full": 2,
 					},
 				},
 				spooled: processing.CheckpointStats{
+					AppliedThrough: 42,
+					Unsecured: processing.FirstUnsecured{
+						AppliedAt: reportedAt().Add(-3 * time.Second),
+					},
 					Failed: [processing.CheckpointSteps]uint64{
 						processing.CheckpointBegin: 5,
 						processing.CheckpointWrite: 6,
@@ -170,18 +189,24 @@ func TestTheCheckpointGroupPrintsOnlyWhatHappened(t *testing.T) {
 					"write": uint64(6),
 					"close": uint64(7),
 				},
-				"committed_age_seconds": float64(2),
-				"bytes":                 int64(2048),
-				"upload_seconds":        0.5,
-				"pause_max_ms":          2.5,
-				"last_failure":          "upload/bucket_full",
-				"last_sweep_error":      "timeout",
+				"committed_age_seconds":      float64(2),
+				"applied_through":            uint64(42),
+				"committed_through":          uint64(41),
+				"unsecured_at_least_seconds": float64(3),
+				"bytes":                      int64(2048),
+				"upload_seconds":             0.5,
+				"pause_max_ms":               2.5,
+				"last_failure":               "upload/bucket_full",
+				"last_sweep_error":           "timeout",
 			},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := checkpointValue(&tt.args.stats, &tt.args.spooled, tt.args.timings, reportedAt())
+			got := checkpointValue(&tt.args.stats, &partitionWork{
+				progress: &journalProgress{},
+				spooled:  tt.args.spooled,
+			}, tt.args.timings, reportedAt())
 			difftest.Assert(t, "checkpoint", tt.want, logtest.AttrValues(got.Group()))
 		})
 	}
@@ -247,14 +272,16 @@ func TestTheReportShowsWhatWasReadAppliedAndCommitted(t *testing.T) {
 	}, namesOf(report))
 	difftest.Assert(t, "keys", map[string][]string{
 		"feed": {
-			"clock_skew_max_ms", "consumer_resets", "dead_lettered", "delivered_batches", "heartbeat_conflicts",
-			"heartbeat_conflicts_unread", "heartbeat_failures", "heartbeats", "heartbeats_unconditional",
-			"heartbeats_written", "held", "identity_check_failures", "partition", "purge_failures", "purged_through",
-			"read", "received_at_clamped", "released", "sequence_gap_records", "stop",
+			"clock_skew_max_ms", "consumer_resets", "dead_lettered", "delivered_batches", "finished_through",
+			"heartbeat_conflicts", "heartbeat_conflicts_unread", "heartbeat_failures", "heartbeats",
+			"heartbeats_unconditional", "heartbeats_written", "held", "identity_check_failures",
+			"lag_at_least_seconds", "lag_at_most_seconds", "partition", "pending_records", "purge_failures",
+			"purged_through", "read", "read_through", "reading_age_seconds", "received_at_clamped", "released",
+			"sequence_gap_records", "stop",
 		},
 		"checkpoint": {
-			"bytes", "committed_age_seconds", "epoch", "pause_max_ms", "skipped", "spool_failed",
-			"upload_seconds",
+			"applied_through", "bytes", "committed_age_seconds", "committed_through", "epoch", "pause_max_ms",
+			"skipped", "spool_failed", "unsecured_at_least_seconds", "unsecured_at_most_seconds", "upload_seconds",
 		},
 		"lease": {
 			"held", "lost_writes", "renew_age_seconds", "renew_failures",
@@ -279,15 +306,33 @@ func TestTheReportShowsWhatWasReadAppliedAndCommitted(t *testing.T) {
 	})
 	var sample selfalert.Sample
 	run.unit.sample(t.Context(), &sample)
-	difftest.Assert(t, "feed of the live sample", &selfalert.Feed{
-		PoisonRecords: 1,
-	}, sample.Feed)
+	difftest.Assert(t, "poison records of the live sample", uint64(1), sample.Feed.PoisonRecords)
 	run.StopCleanly(t)
+	assertPositionsAfterTheStop(t, run)
+}
+
+func assertPositionsAfterTheStop(t *testing.T, run *partitionRun) {
+	t.Helper()
+	printed := logtest.AttrValues(run.unit.statsGroups(t.Context()))
+	read, _ := valueOf(printed["feed"], "read_through").(uint64)
+	applied, _ := valueOf(printed["checkpoint"], "applied_through").(uint64)
+	if applied < 1 || read <= 1 {
+		t.Errorf("read through %d, applied through %d, want both past the first record", read, applied)
+	}
+	difftest.Assert(t, "positions after the final checkpoint", map[string]any{
+		"feed.finished_through":        read,
+		"checkpoint.committed_through": applied,
+	}, map[string]any{
+		"feed.finished_through":        valueOf(printed["feed"], "finished_through"),
+		"checkpoint.committed_through": valueOf(printed["checkpoint"], "committed_through"),
+	})
 }
 
 func reporterOf(running *unit, source timeSource) *unit {
 	return &unit{
+		config:   running.config,
 		label:    running.label,
+		resumed:  running.resumed,
 		feed:     running.feed,
 		store:    running.store,
 		lease:    running.lease,
@@ -318,6 +363,66 @@ func TestTheReportDatesAStalledDeadLetterByTheClock(t *testing.T) {
 	printed := logtest.AttrValues(reporter.progressGroups(nil))
 
 	difftest.Assert(t, "seconds since the stall", any(float64(90)), valueOf(printed["feed"], "dead_letter_stalled_seconds"))
+	proxy.Intercept(nil)
+	run.StopCleanly(t)
+}
+
+func TestTheReportAndTheSampleSayHowLongAnOpenRecordWaits(t *testing.T) {
+	cluster := rightstest.StartNATS(t, singleNode)
+	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
+	run := startPartitionThrough(t, finalOnlyConfig(t), cluster, proxy)
+	servedWithRecords(t, run, firstTrace, cluster.URLs()...)
+	proxy.Intercept(func(frame *natsjstest.Frame) natsjstest.Verdict {
+		if strings.HasPrefix(frame.Subject, deadLetterPrefix) {
+			return natsjstest.Answer([]byte(`{"error":{"code":400,"err_code":10002}}`))
+		}
+		return natsjstest.Forward()
+	})
+	appendBroken(t, cluster.URLs()...)
+	waittest.EventuallyWithin(t, "a stalled dead letter", checkpointDeadline, func() bool {
+		return !run.unit.feed.Stats().DeadLetterStalled.IsZero()
+	})
+	open, first := run.unit.feed.Progress(), run.unit.pipeline.CheckpointStats().Unsecured
+	asked := first.AppliedAt.Add(90 * time.Second)
+	reading := run.readTail(t, cluster.URLs()[0])
+	reading.ServerTime, reading.TakenAt = open.WaitingSince.Add(25*time.Second), asked.Add(-20*time.Second)
+	reporter := reporterOf(run.unit, clocktest.Fixed{
+		At: asked,
+	})
+	if err := reporter.follow(reading); err != nil {
+		t.Fatalf("follow: %v", err)
+	}
+
+	printed := logtest.AttrValues(reporter.progressGroups(nil))
+	sample := selfalert.Sample{
+		Now: asked,
+	}
+	reporter.sampleJournal(&sample)
+
+	if open.ReadThrough == open.FinishedThrough {
+		t.Fatalf("read and finished through %d, want one record in hand", open.ReadThrough)
+	}
+	difftest.Assert(t, "report", map[string]any{
+		"feed.read_through":                     open.ReadThrough,
+		"feed.finished_through":                 open.FinishedThrough,
+		"feed.reading_age_seconds":              float64(20),
+		"feed.lag_at_least_seconds":             float64(25),
+		"feed.lag_at_most_seconds":              float64(45),
+		"checkpoint.unsecured_at_least_seconds": float64(90),
+	}, map[string]any{
+		"feed.read_through":                     valueOf(printed["feed"], "read_through"),
+		"feed.finished_through":                 valueOf(printed["feed"], "finished_through"),
+		"feed.reading_age_seconds":              valueOf(printed["feed"], "reading_age_seconds"),
+		"feed.lag_at_least_seconds":             valueOf(printed["feed"], "lag_at_least_seconds"),
+		"feed.lag_at_most_seconds":              valueOf(printed["feed"], "lag_at_most_seconds"),
+		"checkpoint.unsecured_at_least_seconds": valueOf(printed["checkpoint"], "unsecured_at_least_seconds"),
+	})
+	difftest.Assert(t, "lag of the sample", []selfalert.Measure{
+		selfalert.Within(25*time.Second, 45*time.Second).Of(partitionP0),
+	}, sample.Feed.Lags)
+	difftest.Assert(t, "unsaved work of the sample", []selfalert.Measure{
+		selfalert.Exactly(90).Of(partitionP0),
+	}, sample.Checkpoint.Unsecured)
 	proxy.Intercept(nil)
 	run.StopCleanly(t)
 }
@@ -444,6 +549,48 @@ func TestTheWatermarkAlertUsesTheLimitOfTheConfig(t *testing.T) {
 			difftest.Assert(t, "state", map[string]string{
 				selfalert.WatermarkLagHigh: tt.want,
 			}, rolestacktest.AlertStates(t, evaluator, selfalert.WatermarkLagHigh))
+		})
+	}
+}
+
+func TestTheCheckpointAlertUsesTheLimitOfTheConfig(t *testing.T) {
+	config := testConfig(t)
+	config.Options.Limits.EarlyFirePeriod = 2 * time.Second
+	config.Options.CheckpointInterval = time.Minute
+	limit := 62*time.Second + config.Options.Checkpoint(provisionEpoch).WorstCycle()
+	tests := []struct {
+		name string
+		args time.Duration
+		want string
+	}{
+		{
+			name: "at the limit",
+			args: limit,
+			want: "ok",
+		},
+		{
+			name: "past the limit",
+			args: limit + time.Millisecond,
+			want: "raised",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			evaluator := selfalert.NewEvaluator(config.alerts())
+			for report := range 3 {
+				evaluator.Evaluate(&selfalert.Sample{
+					Now: reportedAt().Add(time.Duration(report) * rolestack.ReportInterval),
+					Checkpoint: &selfalert.Checkpoint{
+						Unsecured: []selfalert.Measure{
+							selfalert.Within(tt.args, tt.args),
+						},
+					},
+				})
+			}
+
+			difftest.Assert(t, "state", map[string]string{
+				selfalert.CheckpointStale: tt.want,
+			}, rolestacktest.AlertStates(t, evaluator, selfalert.CheckpointStale))
 		})
 	}
 }

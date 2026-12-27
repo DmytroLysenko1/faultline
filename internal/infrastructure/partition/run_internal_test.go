@@ -23,6 +23,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/provision"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tail"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition/partitiontest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
@@ -132,8 +133,31 @@ func launchPartition(t *testing.T, config *Config, urls []string, tunings ...tun
 	for _, tune := range tunings {
 		tune(run.unit)
 	}
-	run.launch(t, conn, run.unit.layer())
+	run.launch(t, conn, run.unit.layer(), run.tails(t, config, conns))
 	return run
+}
+
+func (r *partitionRun) tails(t *testing.T, config *Config, conns *natsunit.Conns) rolestack.Layer {
+	t.Helper()
+	return tailLayer(t, config, conns, r.unit.follow)
+}
+
+func tailLayer(
+	t *testing.T,
+	config *Config,
+	conns *natsunit.Conns,
+	follow func(*tail.Reading) error,
+) rolestack.Layer {
+	t.Helper()
+	layer, err := natsunit.TailLayer(conns, &natsunit.TailConfig{
+		Streams: config.Options.Streams,
+		Clock:   config.Clock,
+		Follow:  follow,
+	})
+	if err != nil {
+		t.Fatalf("TailLayer: %v", err)
+	}
+	return layer
 }
 
 func countPanic(panicked *atomic.Int64) {
@@ -169,7 +193,8 @@ func launchReportingPartition(
 	role := rolestacktest.With(&rolestack.Stack{
 		StatsInterval: every,
 	}, run.Life, logtest.Logger(run.Logs))
-	role.Layers = []rolestack.Layer{conn, role.StatsLayer(), reportsCountingPanics(run.unit.layer(), panicked)}
+	watched := reportsCountingPanics(run.unit.layer(), panicked)
+	role.Layers = []rolestack.Layer{conn, role.StatsLayer(), watched, run.tails(t, config, conns)}
 	run.Launch(t, role)
 	return run
 }
@@ -182,7 +207,6 @@ func connLayer(t *testing.T, run *partitionRun, urls ...string) (rolestack.Layer
 		NATS:   natsunittest.Settings(t, options),
 		Clock:  options.Clock,
 		Role:   rights.ProcessorName,
-		Writes: natsunit.PartitionWrites(),
 		Logger: logger,
 	}, run.Life)
 	if err != nil {
@@ -218,22 +242,32 @@ func (r *partitionRun) reminded(t *testing.T, state rolestack.State, times int) 
 	}
 }
 
-func appendSpan(t *testing.T, trace byte, urls ...string) {
+func openJournal(t *testing.T, urls ...string) *journal.Journal {
 	t.Helper()
 	conn := natsunittest.Dial(t, rightstest.ConnOptions(t, rights.ProvisionerName, urls...))
 	publisher, err := conn.Publisher(rightstest.Topology())
 	if err != nil {
 		t.Fatalf("publisher: %v", err)
 	}
-	written := natsjournaltest.Open(t, publisher, &journal.Options{
+	return natsjournaltest.Open(t, publisher, &journal.Options{
 		Tenant:         tenanttest.Tenant,
 		Topology:       rightstest.Topology(),
 		PublishTimeout: journalPublishLimit,
 		Clock:          clock.System{},
 	})
+}
+
+func appendTo(t *testing.T, written *journal.Journal, trace byte) {
+	t.Helper()
 	if err := written.Append(t.Context(), []span.Span{telemetrytest.Client(t, trace, spanID, spanName, nil)}); err != nil {
 		t.Fatalf("append: %v", err)
 	}
+}
+
+func appendSpan(t *testing.T, trace byte, urls ...string) {
+	t.Helper()
+	written := openJournal(t, urls...)
+	appendTo(t, written, trace)
 	if err := written.Close(t.Context()); err != nil {
 		t.Fatalf("close journal: %v", err)
 	}
@@ -254,13 +288,23 @@ func appendBroken(t *testing.T, urls ...string) {
 func servedWithRecords(t *testing.T, run *partitionRun, trace byte, urls ...string) {
 	t.Helper()
 	waittest.Eventually(t, "serving", run.Life.Served)
-	appendSpan(t, trace, urls...)
+	finishesOneMore(t, run, trace, urls...)
 	waittest.EventuallyWithin(
 		t,
-		"caught up",
+		"replayed",
 		checkpointDeadline,
-		logtest.LineWith(t, run.Logs, eventFeedCaughtUp, "partition", partitionP0),
+		logtest.LineWith(t, run.Logs, eventFeedReplayed, "partition", partitionP0),
 	)
+}
+
+func finishesOneMore(t *testing.T, run *partitionRun, trace byte, urls ...string) {
+	t.Helper()
+	before := run.unit.feed.Stats().DeliveredBatches
+	appendSpan(t, trace, urls...)
+	waittest.EventuallyWithin(t, "the record is finished", checkpointDeadline, func() bool {
+		stats := run.unit.feed.Stats()
+		return stats.DeliveredBatches > before && stats.Unreleased() == 0
+	})
 }
 
 func holderInstance(line map[string]any) string {

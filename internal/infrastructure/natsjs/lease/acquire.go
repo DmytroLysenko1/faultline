@@ -40,9 +40,9 @@ func openWith(ctx context.Context, conn *natsjs.Conn, options *Options, open ope
 	if err := options.validate(); err != nil {
 		return opening{}, err
 	}
-	js, err := jetstream.New(conn.Control.NATS)
+	js, err := conn.ControlJetStream()
 	if err != nil {
-		return opening{}, fmt.Errorf("jetstream on the control connection: %w", err)
+		return opening{}, err
 	}
 	return open(ctx, js, options)
 }

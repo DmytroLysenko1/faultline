@@ -9,6 +9,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tail"
 	"github.com/DmytroLysenko1/faultline/pkg/atomicmax"
 )
 
@@ -79,11 +80,11 @@ func (f *Feed) purge(ctx context.Context, target uint64) error {
 }
 
 func (i identity) retains(created time.Time, through uint64) error {
-	if !i.Created.Equal(created) {
-		return fmt.Errorf("%w: created %s, read from %s", ErrStreamIdentity, i.Created, created)
+	if err := sameStream(i.Created, created); err != nil {
+		return err
 	}
-	if through > i.Last {
-		return fmt.Errorf("%w: position %d, the stream ends at %d", ErrPositionRange, through, i.Last)
+	if err := tail.BeyondTail(through, i.Last); err != nil {
+		return fmt.Errorf("%w: position %d, the stream ends at %d: %w", ErrPositionRange, through, i.Last, err)
 	}
 	return nil
 }

@@ -88,7 +88,7 @@ func (u *uploader) cycle(upload, control context.Context, next *spool) error {
 	if err := u.ready(upload, control, next.size); err != nil {
 		return err
 	}
-	budgeted, cancel := context.WithTimeout(upload, u.uploadBudget(next.size))
+	budgeted, cancel := context.WithTimeout(upload, u.store.options.uploadBudget(next.size))
 	defer cancel()
 	written, err := u.send(control, budgeted, next)
 	if err != nil {
@@ -114,10 +114,6 @@ func (u *uploader) send(control, budgeted context.Context, next *spool) (*object
 	}
 	written.took = u.store.clock.Now().Sub(started)
 	return written, nil
-}
-
-func (u *uploader) uploadBudget(size int64) time.Duration {
-	return transfer(size, u.store.options.UploadRate) + uploadSlack
 }
 
 func (u *uploader) sendChunks(ctx context.Context, next *spool, written *object) error {
@@ -224,7 +220,7 @@ func (u *uploader) publish(
 }
 
 func retryWithin(window time.Duration, options *Options) time.Duration {
-	return min(window-chunkAttempt-uploadSlack, transfer(options.WorstImage, options.UploadRate)+uploadSlack)
+	return min(window-chunkAttempt-uploadSlack, options.uploadBudget(options.WorstImage))
 }
 
 func chunkPolicy() *retry.Policy {

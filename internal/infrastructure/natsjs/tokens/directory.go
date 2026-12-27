@@ -212,8 +212,8 @@ func OpenDirectory(ctx context.Context, conn *natsjs.Conn, options *DirectoryOpt
 
 func WaitsFor(err error) bool {
 	return errors.Is(err, ErrBucketMissing) ||
-		errors.Is(err, ErrNoLeader) ||
-		errors.Is(err, ErrNoQuorum) ||
+		errors.Is(err, natsjs.ErrNoLeader) ||
+		errors.Is(err, natsjs.ErrNoQuorum) ||
 		natsjs.Temporary(err)
 }
 

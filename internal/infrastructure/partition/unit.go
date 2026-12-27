@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
@@ -17,6 +17,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/streamwait"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tail"
 )
 
 type timeSource interface {
@@ -24,7 +25,6 @@ type timeSource interface {
 }
 
 const (
-	labelPrefix         = "p"
 	componentLease      = "lease"
 	componentPipeline   = "pipeline"
 	componentCheckpoint = "checkpoint"
@@ -48,8 +48,9 @@ const (
 )
 
 var (
-	errRestoreTimeout = errors.New("partition restore did not finish within its budget")
-	errLeaseWaiting   = errors.New("partition lease not acquired within one attempt")
+	errRestoreTimeout   = errors.New("partition restore did not finish within its budget")
+	errLeaseWaiting     = errors.New("partition lease not acquired within one attempt")
+	errForeignPartition = errors.New("the reading is of a partition that is not served here")
 )
 
 type connSource interface {
@@ -82,10 +83,7 @@ type unit struct {
 	feed          *feed.Feed
 	sink          *checkpoint.Sink
 	pipeline      *processing.Pipeline
-}
-
-func partitionLabel(partition uint16) string {
-	return labelPrefix + strconv.FormatUint(uint64(partition), decimalBase)
+	followed      atomic.Pointer[followed]
 }
 
 func ObservedLayer(
@@ -93,11 +91,12 @@ func ObservedLayer(
 	source connSource,
 	graph *memgraph.Store,
 	phases rolestack.PhaseLog,
-) (rolestack.Layer, error) {
+) (rolestack.Layer, func(*tail.Reading) error, error) {
 	if err := config.Options.Validate(); err != nil {
-		return rolestack.Layer{}, err
+		return rolestack.Layer{}, nil, err
 	}
-	return newUnit(config, source, graph, phases).layer(), nil
+	created := newUnit(config, source, graph, phases)
+	return created.layer(), created.follow, nil
 }
 
 func newUnit(config *Config, source connSource, graph *memgraph.Store, phases rolestack.PhaseLog) *unit {
@@ -109,7 +108,7 @@ func newUnit(config *Config, source connSource, graph *memgraph.Store, phases ro
 		logger:        config.Logger,
 		clock:         config.Clock,
 		runtime:       config.Clock,
-		label:         partitionLabel(config.Options.Partition),
+		label:         natsjs.PartitionLabel(config.Options.Partition),
 		restoreBudget: restoreBudget(config.Options.Limits.WorstCheckpointBytes()),
 		leaseAttempt:  leaseAttemptBudget,
 	}
@@ -245,7 +244,7 @@ func (u *unit) restore(ctx context.Context) (processing.Opened, error) {
 	if err != nil {
 		return u.opened(), err
 	}
-	u.logResumed(ctx)
+	u.logResumed(ctx, u.feed.Standing().Position)
 	return u.opened(), nil
 }
 
@@ -361,11 +360,11 @@ func (u *unit) runPipeline(ctx context.Context) error {
 	return u.pipeline.Run(ctx)
 }
 
-func (u *unit) logResumed(ctx context.Context) {
+func (u *unit) logResumed(ctx context.Context, after uint64) {
 	resumed := &u.resumed
 	u.logger.InfoContext(ctx, eventFeedResumed,
 		"partition", u.label,
-		"after", resumed.Staked.After.Sequence,
+		"after", after,
 		"epoch", u.lease.Epoch,
 		"found", resumed.Found,
 		"attempts", resumed.Attempts,
@@ -423,7 +422,7 @@ func (u *unit) logStoreStopped(ctx context.Context, stats *checkpoint.Stats) {
 }
 
 func (u *unit) sample(ctx context.Context, sample *selfalert.Sample) {
-	sample.Feed = feedSample(new(u.feed.Stats()))
+	u.sampleJournal(sample)
 	u.sampleGraph(ctx, sample)
 }
 

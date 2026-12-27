@@ -253,19 +253,41 @@ func TestACapacityCheckDoesNotOverflow(t *testing.T) {
 	}
 }
 
-func TestADedupWindowMustOutliveOneAttemptAndTheSlack(t *testing.T) {
+func TestADedupWindowMustOutliveTheWorstCycle(t *testing.T) {
+	const eightSecondUpload = testWorst / 8
 	tests := []struct {
-		name    string
-		args    time.Duration
-		wantErr error
+		name       string
+		uploadRate int64
+		args       time.Duration
+		wantErr    error
 	}{
-		{name: "exactly one attempt and the slack", args: chunkAttempt + uploadSlack, wantErr: ErrInvalidOptions},
-		{name: "a moment longer", args: chunkAttempt + uploadSlack + time.Nanosecond},
+		{
+			name:       "exactly the worst cycle of a second of upload",
+			uploadRate: testWorst,
+			args:       16_125 * time.Millisecond,
+			wantErr:    ErrInvalidOptions,
+		},
+		{
+			name:       "a moment longer than that",
+			uploadRate: testWorst,
+			args:       16_125*time.Millisecond + time.Nanosecond,
+		},
+		{
+			name:       "exactly the worst cycle of eight seconds of upload",
+			uploadRate: eightSecondUpload,
+			args:       23_125 * time.Millisecond,
+			wantErr:    ErrInvalidOptions,
+		},
+		{
+			name:       "a moment longer than eight seconds of upload need",
+			uploadRate: eightSecondUpload,
+			args:       23_125*time.Millisecond + time.Nanosecond,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			options := testOptions()
-			options.UploadRate = testWorst
+			options.UploadRate = tt.uploadRate
 
 			if err := options.validate(tt.args); !errors.Is(err, tt.wantErr) {
 				t.Fatalf("validate(%s) = %v, want %v", tt.args, err, tt.wantErr)

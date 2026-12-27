@@ -22,7 +22,6 @@ func ConnOnly(
 		NATS:   natsunittest.Settings(tb, options),
 		Clock:  options.Clock,
 		Role:   rights.ProcessorName,
-		Writes: natsunit.PartitionWrites(),
 		Logger: logger,
 	}, life)
 	if err != nil {

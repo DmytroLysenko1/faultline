@@ -20,9 +20,13 @@ const (
 	AuthMassRevoke          = "auth.token_mass_revoke"
 	NATSWriteNotDenied      = "nats.write_not_denied"
 	NATSWriteProbeStale     = "nats.write_probe_stale"
+	NATSStateUnread         = "nats.state_unread"
+	FeedLagHigh             = "feed.lag_high"
 	SequenceGap             = "journal.sequence_gap"
 	PoisonRecords           = "journal.poison_records"
 	ConflictUnread          = "journal.heartbeat_conflict_unread"
+	StreamNearFull          = "journal.stream_near_full"
+	CheckpointStale         = "checkpoint.stale"
 	PairingSaturated        = "pairing.saturated"
 	TombstonesEvicting      = "pairing.tombstones_evicting"
 
@@ -54,6 +58,9 @@ type Reading struct {
 	Value     float64
 	Threshold float64
 	Volume    uint64
+	Partition string
+	Above     int
+	Unknown   int
 }
 
 type reader func(previous, current *Sample) (Reading, verdict)

@@ -11,6 +11,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
 
 const (
@@ -296,6 +297,32 @@ func TestEveryUserProbesTheAccountAPIInACluster(t *testing.T) {
 				t.Errorf("guards added in a cluster (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+func TestEveryRoleHasDecidedDuties(t *testing.T) {
+	got := map[string]rights.Duties{}
+	for _, role := range rights.Roles() {
+		duties, err := rights.RoleDuties(role)
+		if err != nil {
+			t.Fatalf("RoleDuties(%s): %v", role, err)
+		}
+		got[role] = duties
+	}
+	difftest.Assert(t, "duties", map[string]rights.Duties{
+		rights.IngesterName: {
+			WritesJournal: true,
+		},
+		rights.ProcessorName: {
+			HoldsPartition: true,
+		},
+		rights.AllName: {
+			WritesJournal:  true,
+			HoldsPartition: true,
+		},
+	}, got)
+	if _, err := rights.RoleDuties(rights.ProvisionerName); !errors.Is(err, rights.ErrUnknownRole) {
+		t.Errorf("RoleDuties of a user that is no role = %v, want %v", err, rights.ErrUnknownRole)
 	}
 }
 

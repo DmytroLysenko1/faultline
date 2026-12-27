@@ -67,7 +67,6 @@ func loadAll(current *process, roleClock timeSource) (allSetup, error) {
 func allStack(setup *allSetup, life *rolestack.Lifecycle, logger *slog.Logger) (*rolestack.Stack, error) {
 	return processingStack(setup.processor(), &processingRole{
 		Name:       rights.AllName,
-		Writes:     allWrites(),
 		OTLPProbes: otlpProbes(&setup.Config),
 		Ingest:     setup.ingestLayers,
 	}, life, logger)
@@ -99,8 +98,4 @@ func (s *allSetup) ingester() *ingesterSetup {
 		Journal: s.Journal,
 		Clock:   s.Clock,
 	}
-}
-
-func allWrites() []natsunit.Write {
-	return append(natsunit.JournalWrites(), natsunit.PartitionWrites()...)
 }

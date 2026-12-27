@@ -39,8 +39,10 @@ type pump struct {
 	credit       *semaphore.Weighted
 	out          chan<- *delivery
 	counters     *counters
+	progress     *progress
 	checked      string
 	last         uint64
+	firstStart   bool
 	receivedAt   time.Time
 	window       window
 	seeded       bool
@@ -62,8 +64,10 @@ func newPump(source *source, start *Start, options *Options, feed *Feed) *pump {
 		credit:       semaphore.NewWeighted(options.MaxBytes),
 		out:          feed.deliveries,
 		counters:     feed.counters,
+		progress:     feed.progress,
 		checked:      source.reader.Consumer(),
-		last:         start.After.Sequence,
+		last:         feed.after,
+		firstStart:   !start.resumes(),
 		receivedAt:   start.ReceivedAt,
 		idle:         newIdle(start, options.IdleAfter, options.Clock),
 		clock:        options.Clock,
@@ -94,16 +98,29 @@ func (p *pump) step(ctx context.Context) error {
 
 func (p *pump) take(ctx context.Context, next *message, found bool) error {
 	p.idle.observed(found, next.pending)
-	if !found {
+	if !found || p.precedesStart(next.sequence) {
 		return nil
 	}
 	return p.deliver(ctx, next)
 }
 
+func (p *pump) precedesStart(sequence uint64) bool {
+	return p.firstStart && sequence <= p.last
+}
+
+func (p *pump) accept(next *message) {
+	if p.precedesStart(next.sequence) {
+		p.counters.beforeStart.Add(1)
+		return
+	}
+	p.progress.reading(next)
+	p.counters.read()
+}
+
 func (p *pump) next(ctx context.Context) (message, bool, error) {
 	next, err := p.reader.Next(nextWait)
 	if err == nil {
-		p.counters.read(&next)
+		p.accept(&next)
 		return next, true, nil
 	}
 	if ctx.Err() != nil {
@@ -166,10 +183,7 @@ func (p *pump) identify(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !found.Created.Equal(p.created) {
-		return fmt.Errorf("%w: created %s, read from %s", ErrStreamIdentity, found.Created, p.created)
-	}
-	return nil
+	return sameStream(found.Created, p.created)
 }
 
 func retryable(ctx context.Context, err error) bool {
@@ -203,6 +217,7 @@ func (p *pump) deliver(ctx context.Context, next *message) error {
 		return p.reject(ctx, next, err)
 	}
 	p.idle.delivered(&made.batch)
+	made.mark = p.progress.queued(next)
 	return p.send(ctx, made)
 }
 
@@ -210,10 +225,9 @@ func (p *pump) advance(sequence uint64) error {
 	if sequence <= p.last {
 		return fmt.Errorf("%w: position %d after %d", ErrConsumerLost, sequence, p.last)
 	}
-	if p.last > 0 {
-		p.counters.gaps.Add(sequence - p.last - 1)
-	}
+	p.counters.gaps.Add(sequence - p.last - 1)
 	p.last = sequence
+	p.firstStart = false
 	return nil
 }
 

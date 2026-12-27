@@ -114,7 +114,7 @@ func TestIngesterStopOrder(t *testing.T) {
 
 	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
 	stopped := logtest.Values(logs.All(t, rolestack.EventLayerStopped), "layer")
-	difftest.Assert(t, "stop order", []any{"otlp", "journal", "directory", "stats", "conn", "http", "tracing"}, stopped)
+	difftest.Assert(t, "stop order", []any{"tails", "otlp", "journal", "directory", "stats", "conn", "http", "tracing"}, stopped)
 	want := []string{"starting", "connecting", "serving", "draining", rolestacktest.TimelineFinalStats, "stopped"}
 	difftest.Assert(t, "timeline", want, rolestacktest.Timeline(t, logs))
 	final := logs.All(t, rolestack.EventPipelineStats)
@@ -288,7 +288,7 @@ func TestARoleWhoseStackCannotBeBuiltFailsBeforeItSetsItsMemoryLimit(t *testing.
 	limits := &recordedLimit{}
 	recipe := ingesterRole()
 	recipe.Build = func(*ingesterSetup, *rolestack.Lifecycle, *slog.Logger) (*rolestack.Stack, error) {
-		return nil, natsunit.ErrNoWrites
+		return nil, natsunit.ErrFollowMismatch
 	}
 
 	role, err := prepareRole(&process{
@@ -303,25 +303,25 @@ func TestARoleWhoseStackCannotBeBuiltFailsBeforeItSetsItsMemoryLimit(t *testing.
 
 	difftest.Assert(t, "no role, the build error, no limit set", []any{true, true, []int64(nil)}, []any{
 		role == nil,
-		errors.Is(err, natsunit.ErrNoWrites),
+		errors.Is(err, natsunit.ErrFollowMismatch),
 		limits.set,
 	})
 }
 
-func TestARoleWiredWithoutWritesExitsByItsOwnersMark(t *testing.T) {
+func TestARoleWiredWronglyExitsByItsOwnersMark(t *testing.T) {
 	tests := []struct {
 		name string
 		args map[string]string
 		want outcome
 	}{
 		{
-			name: "a stack wired without writes",
+			name: "a stack wired with the wrong follower",
 			args: withIdentity(t, map[string]string{
 				envNATSURL: testNATSURL,
 			}, rights.IngesterName),
 			want: outcome{
 				Code:   exitFailure,
-				Stderr: natsunit.ErrNoWrites.Error() + "\n",
+				Stderr: natsunit.ErrFollowMismatch.Error() + "\n",
 			},
 		},
 		{
@@ -332,7 +332,7 @@ func TestARoleWiredWithoutWritesExitsByItsOwnersMark(t *testing.T) {
 			want: outcome{
 				Code: exitConfig,
 				Stderr: noNATSIdentity + "\nNATS_INBOX_PREFIX: required\nTOKENS_API_PREFIX: required\n" +
-					natsunit.ErrNoWrites.Error() + "\n",
+					natsunit.ErrFollowMismatch.Error() + "\n",
 			},
 		},
 	}
@@ -341,7 +341,7 @@ func TestARoleWiredWithoutWritesExitsByItsOwnersMark(t *testing.T) {
 			stderr := &logtest.Buffer{}
 			recipe := ingesterRole()
 			recipe.Build = func(*ingesterSetup, *rolestack.Lifecycle, *slog.Logger) (*rolestack.Stack, error) {
-				return nil, natsunit.ErrNoWrites
+				return nil, natsunit.ErrFollowMismatch
 			}
 
 			code := recipe.run(&process{
@@ -428,7 +428,7 @@ func TestEveryRoleSetupTicksOnTheClockItsStartGave(t *testing.T) {
 		t.Fatalf("load: %v", err)
 	}
 	logger := slog.New(slog.DiscardHandler)
-	conn := connConfig(&processor.NATS, rights.ProcessorName, natsunit.PartitionWrites(), processor.Clock, logger)
+	conn := connConfig(&processor.NATS, rights.ProcessorName, processor.Clock, logger)
 	stack := newStack(rolestack.NewLifecycle(logger), all.Clock, logger)
 
 	want := timeSource(roleClock)
@@ -577,14 +577,22 @@ func TestEveryRolePrintsExactlyItsAlerts(t *testing.T) {
 		"windows.sketch_budget_exhausted",
 		"pairing.saturated",
 		"pairing.tombstones_evicting",
+		"feed.lag_high",
 		"journal.sequence_gap",
 		"journal.poison_records",
 		"journal.heartbeat_conflict_unread",
+		"checkpoint.stale",
+	}
+	reads := []string{
+		"nats.state_unread",
+	}
+	streams := []string{
+		"journal.stream_near_full",
 	}
 	want := map[string][]string{
-		rights.IngesterName:  slices.Concat(writes, directory),
-		rights.ProcessorName: slices.Concat(writes, partitions),
-		rights.AllName:       slices.Concat(writes, directory, partitions),
+		rights.IngesterName:  slices.Concat(writes, directory, reads, streams),
+		rights.ProcessorName: slices.Concat(writes, partitions, reads),
+		rights.AllName:       slices.Concat(writes, directory, partitions, reads, streams),
 	}
 	got := map[string][]string{}
 	for name, run := range builtRoles(t, nil, testNATSURL) {
@@ -631,9 +639,9 @@ func TestNoTwoLayersPrintOneGroup(t *testing.T) {
 		"feed", "checkpoint", "lease", "revision", "nodes", "edges", "pairing", "graph", "windows", "cardinality", "sketch", "pipeline",
 	}
 	want := map[string][]string{
-		rights.IngesterName:  slices.Concat(head, intake, []string{"alerts"}),
+		rights.IngesterName:  slices.Concat(head, intake, []string{"stream", "alerts"}),
 		rights.ProcessorName: slices.Concat(head, partitions, []string{"alerts"}),
-		rights.AllName:       slices.Concat(head, intake, partitions, []string{"alerts"}),
+		rights.AllName:       slices.Concat(head, intake, partitions, []string{"stream", "alerts"}),
 	}
 	got := map[string][]string{}
 	roles := builtRoles(t, nil, cluster.URLs()...)
@@ -646,6 +654,41 @@ func TestNoTwoLayersPrintOneGroup(t *testing.T) {
 	}
 
 	difftest.Assert(t, "keys of the final report by role", want, got)
+}
+
+func reportQuickly(t *testing.T, role *rolestack.Stack) {
+	t.Helper()
+	role.StatsInterval = quickStatsInterval
+	*layerNamed(t, role, layerStats) = role.StatsLayer()
+}
+
+func TestEveryRoleProvesItsAlertsFromItsLiveSources(t *testing.T) {
+	cluster := provisionedNATS(t)
+	grantTestToken(t, defaultTenant, cluster.URLs()...)
+	everyRole := []string{selfalert.NATSWriteNotDenied, selfalert.NATSWriteProbeStale, selfalert.NATSStateUnread}
+	writers := []string{selfalert.StreamNearFull}
+	followers := []string{selfalert.FeedLagHigh, selfalert.CheckpointStale}
+	judged := map[string][]string{
+		rights.IngesterName:  slices.Concat(everyRole, writers),
+		rights.ProcessorName: slices.Concat(everyRole, followers),
+		rights.AllName:       slices.Concat(everyRole, writers, followers),
+	}
+	roles := builtRoles(t, nil, cluster.URLs()...)
+	for _, name := range slices.Sorted(maps.Keys(roles)) {
+		run := roles[name]
+		reportQuickly(t, run.Stack)
+		run.Launch(t, run.Stack)
+		waittest.EventuallyLogged(t, name+" proves every alert of its sources", func() bool {
+			return allOK(lastAlertStates(t, run.Logs), judged[name])
+		}, run.Logs)
+		run.StopCleanly(t)
+	}
+}
+
+func allOK(states map[string]any, events []string) bool {
+	return !slices.ContainsFunc(events, func(event string) bool {
+		return states[event] != alertOK
+	})
 }
 
 func TestOldCredentialsKeepServing(t *testing.T) {

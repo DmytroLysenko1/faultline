@@ -121,11 +121,11 @@ func TestASecondFinalWithNothingInFlightIsAnOrdinaryCheckpoint(t *testing.T) {
 	if err := spoolFinal(t, sink, firstPosition, image); err != nil {
 		t.Fatalf("first final: %v", err)
 	}
-	w.settled(t, committedThrough(firstPosition))
+	w.settled(t, cycled(1))
 	if err := spoolFinal(t, sink, secondPosition, image); err != nil {
 		t.Fatalf("second final: %v", err)
 	}
-	w.settled(t, committedThrough(secondPosition))
+	w.settled(t, cycled(2))
 
 	want := stopOutcome{Committed: 2, Finals: 1, Commits: []uint64{secondPosition}}
 	if diff := cmp.Diff(want, w.outcome(retention)); diff != "" {

@@ -509,3 +509,18 @@ func TestALatestWhoseDeadlinePassesInTheQueueLeaves(t *testing.T) {
 		t.Fatalf("Latest still waits in the queue %s past its deadline", refusedWithin)
 	}
 }
+
+func TestARestoredPositionIsSecured(t *testing.T) {
+	w := startWorld(t)
+	w.restorable(t)
+
+	if _, err := w.store.Stake(t.Context()); err != nil {
+		t.Fatalf("Stake: %v", err)
+	}
+
+	stats := w.store.Stats()
+	if stats.CommittedThrough != restoredAt || stats.Committed != 0 {
+		t.Errorf("committed %d through %d right after a restart, want 0 through %d",
+			stats.Committed, stats.CommittedThrough, restoredAt)
+	}
+}

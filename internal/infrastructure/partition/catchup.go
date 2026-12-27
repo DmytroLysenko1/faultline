@@ -4,12 +4,10 @@ import (
 	"context"
 	"log/slog"
 	"time"
-
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
 )
 
 const (
-	eventFeedCaughtUp = "lifecycle.feed_caught_up"
+	eventFeedReplayed = "lifecycle.feed_replayed"
 
 	catchUpPoll = time.Second
 )
@@ -19,13 +17,13 @@ type watchedStore interface {
 	Err() error
 }
 
-type feedStats interface {
-	Stats() feed.Stats
+type replayedFeed interface {
+	Replayed() (uint64, bool)
 }
 
 type catchUpWatch struct {
 	Store  watchedStore
-	Feed   feedStats
+	Feed   replayedFeed
 	Clock  timeSource
 	Logger *slog.Logger
 	Label  string
@@ -58,13 +56,14 @@ func (w *catchUpWatch) storeEnded(stop <-chan struct{}) error {
 }
 
 func (w *catchUpWatch) awaitCatchUp(ctx context.Context, ticker *time.Ticker, began time.Time) <-chan time.Time {
-	stats := w.Feed.Stats()
-	if !stats.CaughtUp() {
+	through, replayed := w.Feed.Replayed()
+	if !replayed {
 		return ticker.C
 	}
 	ticker.Stop()
-	w.Logger.InfoContext(ctx, eventFeedCaughtUp,
+	w.Logger.InfoContext(ctx, eventFeedReplayed,
 		"partition", w.Label,
+		"through", through,
 		"elapsed_seconds", w.Clock.Now().Sub(began).Seconds(),
 	)
 	return nil

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"maps"
 	"strings"
 	"sync/atomic"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition/partitiontest"
@@ -220,6 +222,20 @@ func TestTheIdleAdvanceReachesThePartitionOptions(t *testing.T) {
 	}
 }
 
+func TestAProcessingRoleWithoutAPartitionIsNotBuilt(t *testing.T) {
+	setup := processorAtDefaults(t)
+	logger := logtest.Logger(&logtest.Buffer{})
+
+	stack, err := processingStack(&setup, &processingRole{
+		Name:   rights.IngesterName,
+		Ingest: noIngest,
+	}, rolestack.NewLifecycle(logger), logger)
+
+	if stack != nil || !errors.Is(err, natsunit.ErrFollowMismatch) {
+		t.Errorf("a stack is built: %t, err = %v, want none and %v", stack != nil, err, natsunit.ErrFollowMismatch)
+	}
+}
+
 func TestProcessorStopOrderAndReadiness(t *testing.T) {
 	cluster := provisionedNATS(t)
 	values := processorEnvironment(t, map[string]string{
@@ -234,7 +250,7 @@ func TestProcessorStopOrderAndReadiness(t *testing.T) {
 	life := rolestack.NewLifecycle(logtest.Logger(logs))
 	role := stackOf(t)(processorStack(&setup, life, logtest.Logger(logs)))
 	var down atomic.Bool
-	p0Layer := &role.Layers[len(role.Layers)-1]
+	p0Layer := layerNamed(t, role, partitionLayer)
 	partitionReady := p0Layer.Ready
 	p0Layer.Ready = func() bool {
 		return !down.Load() && partitionReady()
@@ -252,7 +268,7 @@ func TestProcessorStopOrderAndReadiness(t *testing.T) {
 
 	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
 	stopped := logtest.Values(logs.All(t, rolestack.EventLayerStopped), "layer")
-	difftest.Assert(t, "stop order", []any{"p0", "stats", "conn", "http", "tracing"}, stopped)
+	difftest.Assert(t, "stop order", []any{"tails", "p0", "stats", "conn", "http", "tracing"}, stopped)
 	final := logs.All(t, rolestack.EventPipelineStats)
 	last := final[len(final)-1]
 	difftest.Assert(t, "final", true, last["final"])

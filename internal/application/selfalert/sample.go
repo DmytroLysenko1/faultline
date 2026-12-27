@@ -18,7 +18,10 @@ type Sample struct {
 	TokenGrants *TokenGrants
 	Writes      *Writes
 	WriteRights *WriteRights
+	Reads       *Reads
 	Feed        *Feed
+	Checkpoint  *Checkpoint
+	Stream      *Stream
 }
 
 type Graph struct {
@@ -65,10 +68,23 @@ type WriteRights struct {
 	NotDenied bool
 }
 
+type Reads struct {
+	Unread []Measure
+}
+
 type Feed struct {
+	Lags            []Measure
 	GapRecords      uint64
 	PoisonRecords   uint64
 	ConflictsUnread uint64
+}
+
+type Checkpoint struct {
+	Unsecured []Measure
+}
+
+type Stream struct {
+	Fills []Measure
 }
 
 func TotalsOf(snapshot *topology.Snapshot) Totals {

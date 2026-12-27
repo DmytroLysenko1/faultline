@@ -46,6 +46,7 @@ type fakeRetention struct {
 	refuse  int
 	refusal error
 	refused func()
+	taken   func()
 }
 
 func (r *fakeRetention) Created() time.Time {
@@ -64,6 +65,9 @@ func (r *fakeRetention) Commit(_ context.Context, through processing.Position) e
 		return cmp.Or(r.refusal, errInjected)
 	}
 	r.commits = append(r.commits, through.Sequence)
+	if r.taken != nil {
+		r.taken()
+	}
 	return nil
 }
 

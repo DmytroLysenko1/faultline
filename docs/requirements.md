@@ -228,8 +228,9 @@ SRE ставит Helm-чарт в профиле `dev` и запускает т�
 - **Уточнение (шаг 3, срез 3.4c):** снимок сохраняется не реже раза в 10 с, пока хранилище принимает его: пропуск
   (`busy`, `lease_suspended`, `bucket_full` — образ не помещается в бакет партиции и после широкой чистки) и отказ
   загрузки (`account_full`, `insufficient_resources`, …) не останавливают обработку и видны в метриках
-  `checkpoint.skipped_total` / `checkpoint.failed_total`, а возраст последнего зафиксированного — в
-  `checkpoint.age_seconds` (self-alert `checkpoint.stale` > 60 с). При мягкой остановке пишется финальный снимок в
+  `checkpoint.skipped_total` / `checkpoint.failed_total`, а возраст первой применённой записи, которой нет ни в одном
+  снимке, — в границах `checkpoint.unsecured_at_least_seconds` и `checkpoint.unsecured_at_most_seconds` (self-alert
+  `checkpoint.stale` > max(60 с; самое долгое ожидание исправной партиции при её настройках)). При мягкой остановке пишется финальный снимок в
   пределах бюджета остановки; не уложился — `final_skipped`, и рестарт повторяет журнал с прошлого снимка.
 
 #### FR-STR-004 — Идемпотентный вывод результатов

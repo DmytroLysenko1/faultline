@@ -46,6 +46,38 @@ func Roles() []string {
 	}
 }
 
+type Duties struct {
+	WritesJournal  bool
+	HoldsPartition bool
+}
+
+func roleDuties() map[string]Duties {
+	return map[string]Duties{
+		IngesterName: {
+			WritesJournal: true,
+		},
+		ProcessorName: {
+			HoldsPartition: true,
+		},
+		AllName: {
+			WritesJournal:  true,
+			HoldsPartition: true,
+		},
+	}
+}
+
+func RoleDuties(name string) (Duties, error) {
+	duties, found := roleDuties()[name]
+	if !found {
+		return Duties{}, unknownRole(name)
+	}
+	return duties, nil
+}
+
+func unknownRole(name string) error {
+	return fmt.Errorf("%w %q", ErrUnknownRole, name)
+}
+
 func Users() []User {
 	denials := roleDenials()
 	return append(lo.Map(Roles(), func(name string, _ int) User {
@@ -77,7 +109,7 @@ func appUser(name string, denials []denial) User {
 func RoleGuards(name string) (func(natsjs.ProbeScope) []natsjs.ProbeTarget, error) {
 	denials, found := roleDenials()[name]
 	if !found {
-		return nil, fmt.Errorf("%w %q", ErrUnknownRole, name)
+		return nil, unknownRole(name)
 	}
 	return guardsOf(denials), nil
 }

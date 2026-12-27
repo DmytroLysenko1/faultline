@@ -98,14 +98,14 @@ func layersAt(t *testing.T, address string) map[string][]string {
 
 func TestPprofIsTheFirstLayerOfEveryRoleAndAbsentWhenOff(t *testing.T) {
 	difftest.Assert(t, "layers when off", map[string][]string{
-		"ingester":  {"tracing", "http", "conn", "stats", "directory", "journal", "otlp"},
-		"processor": {"tracing", "http", "conn", "stats", "p0"},
-		"all":       {"tracing", "http", "conn", "stats", "directory", "journal", "otlp", "p0"},
+		"ingester":  {"tracing", "http", "conn", "stats", "directory", "journal", "otlp", "tails"},
+		"processor": {"tracing", "http", "conn", "stats", "p0", "tails"},
+		"all":       {"tracing", "http", "conn", "stats", "directory", "journal", "otlp", "p0", "tails"},
 	}, layersAt(t, ""))
 	difftest.Assert(t, "layers when on", map[string][]string{
-		"ingester":  {"pprof", "tracing", "http", "conn", "stats", "directory", "journal", "otlp"},
-		"processor": {"pprof", "tracing", "http", "conn", "stats", "p0"},
-		"all":       {"pprof", "tracing", "http", "conn", "stats", "directory", "journal", "otlp", "p0"},
+		"ingester":  {"pprof", "tracing", "http", "conn", "stats", "directory", "journal", "otlp", "tails"},
+		"processor": {"pprof", "tracing", "http", "conn", "stats", "p0", "tails"},
+		"all":       {"pprof", "tracing", "http", "conn", "stats", "directory", "journal", "otlp", "p0", "tails"},
 	}, layersAt(t, porttest.Loopback))
 }
 

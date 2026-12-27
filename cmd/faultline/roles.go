@@ -92,11 +92,15 @@ func loadRoleConfig(lookup lookupFunc) (Config, routerules.Loaded, error) {
 func ingesterStack(setup *ingesterSetup, life *rolestack.Lifecycle, logger *slog.Logger) (*rolestack.Stack, error) {
 	role := newStack(life, setup.Clock, logger)
 	tracing, tracer, tracingErr := selfTracing(&setup.Config, logger)
-	conn, conns, connErr := connLayer(&setup.NATS, rights.IngesterName, natsunit.JournalWrites(), setup.Clock, life, logger)
+	conn, conns, connErr := connLayer(&setup.NATS, rights.IngesterName, setup.Clock, life, logger)
 	api, apiErr := probesLayer(&setup.Config, role, tracer, logger)
 	ingest, ingestErr := ingestLayers(setup, conns, life, logger)
 	profiles, profilesErr := profilingLayers(&setup.Config, otlpProbes(&setup.Config), setup.Clock, logger)
 	if err := errors.Join(tracingErr, connErr, apiErr, ingestErr, profilesErr); err != nil {
+		return nil, err
+	}
+	tails, err := tailLayer(conns, setup.Journal.Topology, setup.Clock, nil)
+	if err != nil {
 		return nil, err
 	}
 	front := &frontLayers{
@@ -105,7 +109,7 @@ func ingesterStack(setup *ingesterSetup, life *rolestack.Lifecycle, logger *slog
 		API:      api,
 		Conn:     conn,
 	}
-	role.Layers = roleLayers(role, front, ingest)
+	role.Layers = roleLayers(role, front, ingest, tails)
 	return role, nil
 }
 

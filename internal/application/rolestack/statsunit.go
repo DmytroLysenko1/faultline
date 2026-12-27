@@ -14,7 +14,9 @@ const (
 	EventPipelineStats = "pipeline.stats"
 	finalReportBudget  = 100 * time.Millisecond
 	componentStats     = "stats"
-	statsInterval      = 30 * time.Second
+	ReportInterval     = 30 * time.Second
+	RefreshAhead       = 6 * time.Second
+	refreshShare       = 2
 	reporterWait       = 100 * time.Millisecond
 	layerStats         = "stats"
 )
@@ -47,7 +49,7 @@ func statsLayer(config statsConfig) Layer {
 			served:   config.Served,
 			clock:    config.Clock,
 			logger:   config.Logger,
-			interval: cmp.Or(config.Interval, statsInterval),
+			interval: cmp.Or(config.Interval, ReportInterval),
 		},
 		Components: []string{componentStats},
 		StopBudget: reporterWait + finalReportBudget,
@@ -89,12 +91,39 @@ func (u *statsUnit) Start(ctx context.Context, sup Supervisor) error {
 func (u *statsUnit) run(ctx context.Context, halted <-chan struct{}) {
 	ticker := time.NewTicker(u.interval)
 	defer ticker.Stop()
+	refresh := time.NewTimer(u.untilRefresh())
+	defer refresh.Stop()
 	for {
 		select {
 		case <-halted:
 			return
+		case <-refresh.C:
+			u.refresh()
 		case <-ticker.C:
+			u.rearm(refresh)
 			u.tick(ctx)
+		}
+	}
+}
+
+func (u *statsUnit) rearm(refresh *time.Timer) {
+	if missed := refresh.Reset(u.untilRefresh()); missed {
+		u.refresh()
+	}
+}
+
+func (u *statsUnit) untilRefresh() time.Duration {
+	return u.interval - min(RefreshAhead, u.interval/refreshShare)
+}
+
+func (u *statsUnit) refresh() {
+	if !u.served() {
+		return
+	}
+	layers := u.layers()
+	for index := range layers {
+		if ask := layers[index].Refresh; ask != nil {
+			ask()
 		}
 	}
 }

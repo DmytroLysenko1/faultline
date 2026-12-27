@@ -112,7 +112,6 @@ func (r *envReader) recovery(name string, parse func(raw string) (*processing.Di
 
 type processingRole struct {
 	Name       string
-	Writes     []natsunit.Write
 	OTLPProbes []netaddr.Listener
 	Ingest     ingestBuilder
 }
@@ -126,7 +125,6 @@ func noIngest(*natsunit.Conns, *rolestack.Lifecycle, *slog.Logger) ([]rolestack.
 func processorStack(setup *processorSetup, life *rolestack.Lifecycle, logger *slog.Logger) (*rolestack.Stack, error) {
 	return processingStack(setup, &processingRole{
 		Name:   rights.ProcessorName,
-		Writes: natsunit.PartitionWrites(),
 		Ingest: noIngest,
 	}, life, logger)
 }
@@ -140,14 +138,18 @@ func processingStack(
 	role := newStack(life, setup.Clock, logger)
 	graph := &memgraph.Store{}
 	tracing, tracer, tracingErr := selfTracing(&setup.Config, logger)
-	conn, conns, connErr := connLayer(&setup.NATS, recipe.Name, recipe.Writes, setup.Clock, life, logger)
+	conn, conns, connErr := connLayer(&setup.NATS, recipe.Name, setup.Clock, life, logger)
 	partitionOptions := partitionConfig(&setup.Partition, setup.Clock, logger)
-	processor, processorErr := partition.ObservedLayer(partitionOptions, conns, graph, life)
+	processor, follow, processorErr := partition.ObservedLayer(partitionOptions, conns, graph, life)
 	ready := role.Readiness()
 	api, apiErr := graphAPILayer(&setup.Config, &setup.Graph, tracer, graph, ready, recipe.OTLPProbes, logger)
 	ingest, ingestErr := recipe.Ingest(conns, life, logger)
 	profiles, profilesErr := profilingLayers(&setup.Config, recipe.OTLPProbes, setup.Clock, logger)
 	if err := errors.Join(tracingErr, connErr, processorErr, apiErr, ingestErr, profilesErr); err != nil {
+		return nil, err
+	}
+	tails, err := tailLayer(conns, setup.Partition.Streams, setup.Clock, follow)
+	if err != nil {
 		return nil, err
 	}
 	front := &frontLayers{
@@ -156,7 +158,7 @@ func processingStack(
 		API:      api,
 		Conn:     conn,
 	}
-	role.Layers = roleLayers(role, front, ingest, processor)
+	role.Layers = roleLayers(role, front, ingest, processor, tails)
 	return role, nil
 }
 

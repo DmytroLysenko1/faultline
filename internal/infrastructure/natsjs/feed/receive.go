@@ -27,9 +27,6 @@ func (f *Feed) Receive(ctx context.Context, limit int, maxWait time.Duration) ([
 func (f *Feed) handOut(first *delivery, limit int) ([]processing.Delivery, error) {
 	deliveries := f.collect(first, limit)
 	if err := f.failure(); err != nil {
-		for _, dropped := range deliveries {
-			dropped.Release()
-		}
 		return nil, err
 	}
 	return deliveries, nil

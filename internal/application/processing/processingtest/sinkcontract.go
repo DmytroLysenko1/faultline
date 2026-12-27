@@ -15,6 +15,7 @@ import (
 type CheckpointSink interface {
 	Begin(ctx context.Context, meta *processing.CheckpointMeta) (processing.CheckpointWriter, error)
 	BeginOnStop(ctx context.Context, meta *processing.CheckpointMeta) (processing.CheckpointWriter, error)
+	CommittedThrough() uint64
 }
 
 type SinkHarness struct {
@@ -61,10 +62,12 @@ func closedBecomesLatest(t *testing.T, harness *SinkHarness) {
 	if err := LatestErr(harness.Latest(t.Context())); !errors.Is(err, processing.ErrNoCheckpoint) {
 		t.Fatalf("Latest before any checkpoint = %v, want ErrNoCheckpoint", err)
 	}
+	assertSecured(t, harness, 0)
 	image := spoolImage(t, harness, harness.Sink.Begin, firstPosition)
 	settle(t, harness)
 	assertLatest(t, harness, firstPosition, image)
 	assertRetained(t, harness, firstPosition, true)
+	assertSecured(t, harness, firstPosition)
 }
 
 func abortedLeavesNothing(t *testing.T, harness *SinkHarness) {
@@ -187,6 +190,13 @@ func settle(t *testing.T, harness *SinkHarness) {
 	t.Helper()
 	if err := harness.Settled(t.Context()); err != nil {
 		t.Fatalf("Settled = %v", err)
+	}
+}
+
+func assertSecured(t *testing.T, harness *SinkHarness, sequence uint64) {
+	t.Helper()
+	if got := harness.Sink.CommittedThrough(); got != sequence {
+		t.Errorf("committed through %d, want %d", got, sequence)
 	}
 }
 

@@ -13,8 +13,6 @@ import (
 	framed "github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 )
 
-const verifySlack = 5 * time.Second
-
 var (
 	errChunkCount  = errors.New("checkpoint object does not hold the chunks that were sent")
 	errVerifyEnded = errors.New("checkpoint verify ended before its read")
@@ -50,7 +48,7 @@ func (u *uploader) reconcile(budgeted context.Context, written *object) error {
 
 func (u *uploader) verify(ctx context.Context, written *object) error {
 	started := u.store.clock.Now()
-	ctx, cancel, err := u.bounded(ctx, transfer(written.size, u.store.options.verifyRate())+verifySlack, edgeUpload)
+	ctx, cancel, err := u.bounded(ctx, u.store.options.verifyBudget(written.size), edgeUpload)
 	if err != nil {
 		return err
 	}

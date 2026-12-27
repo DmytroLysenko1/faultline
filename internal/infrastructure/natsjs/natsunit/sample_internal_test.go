@@ -2,6 +2,7 @@ package natsunit
 
 import (
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -10,6 +11,8 @@ import (
 )
 
 type linkCounters struct {
+	silentFor      time.Duration
+	neverHeard     bool
 	streak         uint64
 	writeNotDenied uint64
 	silentPublish  uint64
@@ -92,13 +95,66 @@ func TestTheConnSampleFlagsAnOpenWriteAndAStaleProbe(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "a control link that never answered",
+			args: linkCounters{
+				neverHeard: true,
+			},
+		},
+		{
+			name: "a control link silent for a minute",
+			args: linkCounters{
+				silentFor: 60 * time.Second,
+			},
+			want: selfalert.Sample{
+				Writes:      &selfalert.Writes{},
+				WriteRights: &selfalert.WriteRights{},
+			},
+		},
+		{
+			name: "a control link silent for longer than a minute",
+			args: linkCounters{
+				silentFor: 61 * time.Second,
+			},
+		},
+		{
+			name: "one open write while the control link is silent",
+			args: linkCounters{
+				writeNotDenied: 1,
+				neverHeard:     true,
+			},
+			want: selfalert.Sample{
+				WriteRights: &selfalert.WriteRights{
+					NotDenied: true,
+				},
+			},
+		},
+		{
+			name: "stale probes while the control link is silent",
+			args: linkCounters{
+				streak:     natsjs.StaleStreak,
+				neverHeard: true,
+			},
+			want: selfalert.Sample{
+				Writes: &selfalert.Writes{
+					ProbeStale: true,
+				},
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			conns := &Conns{
 				conn: countedConn(tt.args),
 			}
-			got := selfalert.Sample{}
+			now := time.Unix(1_000_000, 0)
+			if !tt.args.neverHeard {
+				conns.answered(now.Add(-tt.args.silentFor))
+			}
+			got := selfalert.Sample{
+				Now: now,
+			}
+			tt.want.Now = now
 
 			conns.asLayer().Sample(t.Context(), &got)
 

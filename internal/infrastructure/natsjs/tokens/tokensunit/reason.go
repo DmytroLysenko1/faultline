@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/streamwait"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens"
 )
@@ -28,11 +29,11 @@ func waitRules() []waitRule {
 			reason: ReasonBucketMissing,
 		},
 		{
-			target: tokens.ErrNoLeader,
+			target: natsjs.ErrNoLeader,
 			reason: ReasonBucketLeaderless,
 		},
 		{
-			target: tokens.ErrNoQuorum,
+			target: natsjs.ErrNoQuorum,
 			reason: ReasonBucketQuorumless,
 		},
 	}

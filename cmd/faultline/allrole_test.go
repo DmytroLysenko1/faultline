@@ -39,9 +39,10 @@ const (
 )
 
 var (
-	errOTLPRefused  = errors.New("otlp port refused")
-	errInjectedExit = errors.New("injected component exit")
-	allStopOrder    = []any{"p0", "otlp", "journal", "directory", "stats", "conn", "http", "tracing"}
+	errOTLPRefused   = errors.New("otlp port refused")
+	errInjectedExit  = errors.New("injected component exit")
+	allStopOrder     = []any{"tails", "p0", "otlp", "journal", "directory", "stats", "conn", "http", "tracing"}
+	waitingStopOrder = []any{"p0", "otlp", "journal", "directory", "stats", "conn", "http", "tracing"}
 )
 
 type allRun struct {
@@ -320,7 +321,7 @@ func TestAllAcceptsAnExportWhileTheProcessorWaitsForADeadOwnersLease(t *testing.
 	difftest.Assert(t, "readyz", http.StatusServiceUnavailable, statusOf(t, apiAddressOf(t, run.logs), connectapi.ReadyPath))
 	run.sig.Send()
 	rolestacktest.AssertCode(t, <-run.done, rolestack.ExitOK, run.logs)
-	difftest.Assert(t, "stop order", allStopOrder, logtest.Values(run.logs.All(t, rolestack.EventLayerStopped), "layer"))
+	difftest.Assert(t, "stop order", waitingStopOrder, logtest.Values(run.logs.All(t, rolestack.EventLayerStopped), "layer"))
 	logtest.AssertNoLine(t, run.logs, rolestack.EventPipelineStats)
 }
 
@@ -337,7 +338,7 @@ func TestAnIngestExitWhileAllWaitsForTheLeaseStopsWithCodeOneAndLeavesTheKey(t *
 
 	rolestacktest.AssertCode(t, <-run.done, rolestack.ExitFailure, run.logs)
 	logtest.AssertErrors(t, run.logs, rolestack.EventComponentExit)
-	difftest.Assert(t, "stop order", allStopOrder, logtest.Values(run.logs.All(t, rolestack.EventLayerStopped), "layer"))
+	difftest.Assert(t, "stop order", waitingStopOrder, logtest.Values(run.logs.All(t, rolestack.EventLayerStopped), "layer"))
 	difftest.Assert(t, "lease owner", deadOwner, leasetest.FirstKeyOwner(t, natsjstest.JetStream(t, cluster.URLs()[0])))
 	logtest.AssertNoLine(t, run.logs, rolestack.EventPipelineStats)
 }

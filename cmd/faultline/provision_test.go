@@ -6,7 +6,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
@@ -79,7 +78,6 @@ func TestAnIngesterWithCredsWaitsWithTheProvisionHint(t *testing.T) {
 	conn, conns := connsOf(t)(connLayer(
 		&setup.NATS,
 		rights.ProcessorName,
-		natsunit.PartitionWrites(),
 		clock.System{},
 		life,
 		logtest.Logger(logs),
