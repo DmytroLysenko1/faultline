@@ -2,6 +2,7 @@ package partition
 
 import (
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
@@ -103,11 +104,11 @@ func (p *journalProgress) feedAttrs(now time.Time) []slog.Attr {
 }
 
 func (w *partitionWork) checkpointAttrs(now time.Time, committed uint64) []slog.Attr {
-	attrs := []slog.Attr{
+	positions := []slog.Attr{
 		slog.Uint64("applied_through", w.spooled.AppliedThrough),
 		slog.Uint64("committed_through", committed),
 	}
-	return append(attrs, w.unsecured(now).Attrs("unsecured")...)
+	return slices.Concat(positions, w.unsecured(now).Attrs("unsecured"))
 }
 
 func (u *unit) sampleJournal(sample *selfalert.Sample) {
