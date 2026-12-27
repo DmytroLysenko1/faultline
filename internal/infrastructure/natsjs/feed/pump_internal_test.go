@@ -345,8 +345,17 @@ func TestPositionsOnlyGrowAndARemovedRangeIsCountedAsAGap(t *testing.T) {
 		wantGaps  uint64
 		wantErr   error
 	}{
-		{name: "a first start takes the first record it finds", first: 7, sequences: []uint64{7, 8}},
-		{name: "a first start whose first records go before they are read", first: 7, sequences: []uint64{9, 10}, wantGaps: 2},
+		{
+			name:      "a first start takes the first record it finds",
+			first:     7,
+			sequences: []uint64{7, 8},
+		},
+		{
+			name:      "a first start whose first records go before they are read",
+			first:     7,
+			sequences: []uint64{9, 10},
+			wantGaps:  2,
+		},
 		{name: "a hole in the middle", sequences: []uint64{1, 2, 5}, wantGaps: 2},
 		{name: "a hole right after the checkpoint", after: 10, sequences: []uint64{13}, wantGaps: 2},
 		{name: "a record read twice stops the feed", sequences: []uint64{1, 2, 2}, wantErr: ErrConsumerLost},
@@ -355,8 +364,16 @@ func TestPositionsOnlyGrowAndARemovedRangeIsCountedAsAGap(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				stream := answering()
-				stream.atOpen = identity{Created: streamCreated(), First: tt.first, Last: lastStreamRecord}
-				h := open(t, &Start{After: processing.Position{Sequence: tt.after}}, testOptions(), stream)
+				stream.atOpen = identity{
+					Created: streamCreated(),
+					First:   tt.first,
+					Last:    lastStreamRecord,
+				}
+				h := open(t, &Start{
+					After: processing.Position{
+						Sequence: tt.after,
+					},
+				}, testOptions(), stream)
 				for _, sequence := range tt.sequences {
 					h.reader.push(step{next: heartbeatAt(t, sequence, at(0), at(0))})
 				}

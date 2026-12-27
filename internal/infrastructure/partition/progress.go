@@ -97,19 +97,17 @@ func (p *journalProgress) feedAttrs(now time.Time) []slog.Attr {
 		slog.Uint64("finished_through", p.feed.FinishedThrough),
 	}
 	if p.reading.Fresh(now) {
-		attrs = append(attrs,
-			p.reading.AgeAttr(now),
-			slog.Uint64("pending_records", p.reading.Pending(p.feed.FinishedThrough)),
-		)
+		attrs = append(attrs, p.reading.AgeAttr(now), slog.Uint64("pending_records", p.reading.Pending(p.feed.FinishedThrough)))
 	}
 	return append(attrs, p.lag(now).Attrs("lag")...)
 }
 
 func (w *partitionWork) checkpointAttrs(now time.Time, committed uint64) []slog.Attr {
-	return append([]slog.Attr{
+	attrs := []slog.Attr{
 		slog.Uint64("applied_through", w.spooled.AppliedThrough),
 		slog.Uint64("committed_through", committed),
-	}, w.unsecured(now).Attrs("unsecured")...)
+	}
+	return append(attrs, w.unsecured(now).Attrs("unsecured")...)
 }
 
 func (u *unit) sampleJournal(sample *selfalert.Sample) {
