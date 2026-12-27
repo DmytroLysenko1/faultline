@@ -367,6 +367,66 @@ func TestTheReportDatesAStalledDeadLetterByTheClock(t *testing.T) {
 	run.StopCleanly(t)
 }
 
+func TestTheReportAndTheSampleSayHowLongAnOpenRecordWaits(t *testing.T) {
+	cluster := rightstest.StartNATS(t, singleNode)
+	proxy := natsjstest.StartProxy(t, cluster.URLs()[0])
+	run := startPartitionThrough(t, finalOnlyConfig(t), cluster, proxy)
+	servedWithRecords(t, run, firstTrace, cluster.URLs()...)
+	proxy.Intercept(func(frame *natsjstest.Frame) natsjstest.Verdict {
+		if strings.HasPrefix(frame.Subject, deadLetterPrefix) {
+			return natsjstest.Answer([]byte(`{"error":{"code":400,"err_code":10002}}`))
+		}
+		return natsjstest.Forward()
+	})
+	appendBroken(t, cluster.URLs()...)
+	waittest.EventuallyWithin(t, "a stalled dead letter", checkpointDeadline, func() bool {
+		return !run.unit.feed.Stats().DeadLetterStalled.IsZero()
+	})
+	open, first := run.unit.feed.Progress(), run.unit.pipeline.CheckpointStats().Unsecured
+	asked := first.AppliedAt.Add(90 * time.Second)
+	reading := run.readTail(t, cluster.URLs()[0])
+	reading.ServerTime, reading.TakenAt = open.WaitingSince.Add(25*time.Second), asked.Add(-20*time.Second)
+	reporter := reporterOf(run.unit, clocktest.Fixed{
+		At: asked,
+	})
+	if err := reporter.follow(reading); err != nil {
+		t.Fatalf("follow: %v", err)
+	}
+
+	printed := logtest.AttrValues(reporter.progressGroups(nil))
+	sample := selfalert.Sample{
+		Now: asked,
+	}
+	reporter.sampleJournal(&sample)
+
+	if open.ReadThrough == open.FinishedThrough {
+		t.Fatalf("read and finished through %d, want one record in hand", open.ReadThrough)
+	}
+	difftest.Assert(t, "report", map[string]any{
+		"feed.read_through":                     open.ReadThrough,
+		"feed.finished_through":                 open.FinishedThrough,
+		"feed.reading_age_seconds":              float64(20),
+		"feed.lag_at_least_seconds":             float64(25),
+		"feed.lag_at_most_seconds":              float64(45),
+		"checkpoint.unsecured_at_least_seconds": float64(90),
+	}, map[string]any{
+		"feed.read_through":                     valueOf(printed["feed"], "read_through"),
+		"feed.finished_through":                 valueOf(printed["feed"], "finished_through"),
+		"feed.reading_age_seconds":              valueOf(printed["feed"], "reading_age_seconds"),
+		"feed.lag_at_least_seconds":             valueOf(printed["feed"], "lag_at_least_seconds"),
+		"feed.lag_at_most_seconds":              valueOf(printed["feed"], "lag_at_most_seconds"),
+		"checkpoint.unsecured_at_least_seconds": valueOf(printed["checkpoint"], "unsecured_at_least_seconds"),
+	})
+	difftest.Assert(t, "lag of the sample", []selfalert.Measure{
+		selfalert.Within(25*time.Second, 45*time.Second).Of(partitionP0),
+	}, sample.Feed.Lags)
+	difftest.Assert(t, "unsaved work of the sample", []selfalert.Measure{
+		selfalert.Exactly(90).Of(partitionP0),
+	}, sample.Checkpoint.Unsecured)
+	proxy.Intercept(nil)
+	run.StopCleanly(t)
+}
+
 func TestACheckpointThatCannotOpenItsSpoolIsInTheReport(t *testing.T) {
 	cluster := rightstest.StartNATS(t, singleNode)
 	config := integrationConfig(t)

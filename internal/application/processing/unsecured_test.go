@@ -127,6 +127,25 @@ func TestTheFirstUnsecuredRecordKeepsBothTimes(t *testing.T) {
 			},
 			now: 14 * time.Second,
 		},
+		{
+			name: "the next record is spooled with it",
+			prepare: func(store *processingtest.CheckpointStore) {
+				land = store.Hold()
+			},
+			now:    22 * time.Second,
+			stamps: []time.Duration{20 * time.Second},
+		},
+		{
+			name: "the second spool counts from its own first record",
+			now:  23 * time.Second,
+		},
+		{
+			name: "everything secured",
+			prepare: func(*processingtest.CheckpointStore) {
+				land()
+			},
+			now: 24 * time.Second,
+		},
 	})
 
 	want := []seenWork{
@@ -164,6 +183,26 @@ func TestTheFirstUnsecuredRecordKeepsBothTimes(t *testing.T) {
 				AppliedAt: telemetrytest.Epoch().Add(12 * time.Second),
 				StampedAt: telemetrytest.Epoch().Add(10 * time.Second),
 			},
+		},
+		{
+			Moment:         "the next record is spooled with it",
+			AppliedThrough: 4,
+			Unsecured: processing.FirstUnsecured{
+				AppliedAt: telemetrytest.Epoch().Add(12 * time.Second),
+				StampedAt: telemetrytest.Epoch().Add(10 * time.Second),
+			},
+		},
+		{
+			Moment:         "the second spool counts from its own first record",
+			AppliedThrough: 5,
+			Unsecured: processing.FirstUnsecured{
+				AppliedAt: telemetrytest.Epoch().Add(12 * time.Second),
+				StampedAt: telemetrytest.Epoch().Add(10 * time.Second),
+			},
+		},
+		{
+			Moment:         "everything secured",
+			AppliedThrough: 5,
 		},
 	}
 	if diff := gocmp.Diff(want, got); diff != "" {

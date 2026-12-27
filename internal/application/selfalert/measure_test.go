@@ -170,7 +170,7 @@ func TestManyPartitionsGiveOneLineThatNamesTheWorst(t *testing.T) {
 		return measures
 	}
 	raised := healthy()
-	raised[7] = selfalert.Exactly(99).Of("p7")
+	raised[7] = selfalert.Within(99*time.Second, 120*time.Second).Of("p7")
 	raised[9] = selfalert.AtLeast(0).Of("p9")
 	raised[200] = selfalert.Exactly(40).Of("p200")
 	unread := healthy()
