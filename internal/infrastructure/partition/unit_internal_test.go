@@ -292,16 +292,11 @@ func TestTheResumeLineWarnsAboutADiscardOrAnUnusedRecovery(t *testing.T) {
 				Epoch: resumedEpoch,
 			}
 			partition.resumed = processing.Resumed{
-				Staked: processing.Staked{
-					After: processing.Position{
-						Sequence: resumedAfter,
-					},
-				},
 				Found:        true,
 				Attempts:     resumedAttempts,
 				DiscardCause: tt.args.cause,
 			}
-			partition.logResumed(t.Context())
+			partition.logResumed(t.Context(), resumedAfter)
 			got := picked(t, logs, "level", "msg", "partition", "after", "epoch", "found", "attempts", "cause", "target")
 			difftest.Assert(t, "lines", tt.want, got)
 		})

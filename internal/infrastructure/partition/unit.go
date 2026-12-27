@@ -244,7 +244,7 @@ func (u *unit) restore(ctx context.Context) (processing.Opened, error) {
 	if err != nil {
 		return u.opened(), err
 	}
-	u.logResumed(ctx)
+	u.logResumed(ctx, u.feed.Standing().Position)
 	return u.opened(), nil
 }
 
@@ -360,11 +360,11 @@ func (u *unit) runPipeline(ctx context.Context) error {
 	return u.pipeline.Run(ctx)
 }
 
-func (u *unit) logResumed(ctx context.Context) {
+func (u *unit) logResumed(ctx context.Context, after uint64) {
 	resumed := &u.resumed
 	u.logger.InfoContext(ctx, eventFeedResumed,
 		"partition", u.label,
-		"after", resumed.Staked.After.Sequence,
+		"after", after,
 		"epoch", u.lease.Epoch,
 		"found", resumed.Found,
 		"attempts", resumed.Attempts,

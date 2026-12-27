@@ -406,6 +406,7 @@ func TestADiscardOverAPurgedJournalStartsWithoutADoubt(t *testing.T) {
 	second.followed(t)
 
 	second.Logs.Event(t, eventCheckpointDiscarded)
+	difftest.Assert(t, "the position the feed starts from", float64(left.Last), second.Logs.Event(t, eventFeedResumed)["after"])
 	reading := second.readTail(t, cluster.URLs()[0])
 	difftest.Assert(t, "the doubt of the position", error(nil), second.unit.follow(reading))
 	groups := logtest.AttrValues(second.unit.progressGroups(nil))

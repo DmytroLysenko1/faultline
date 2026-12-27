@@ -4,7 +4,7 @@ import "time"
 
 type Standing struct {
 	Doubt    error
-	position uint64
+	Position uint64
 	seenAt   time.Time
 	waiting  bool
 	since    time.Time
@@ -12,14 +12,14 @@ type Standing struct {
 
 func StandingAt(position uint64) *Standing {
 	return &Standing{
-		position: position,
+		Position: position,
 	}
 }
 
 func (s *Standing) After(reading *Reading, position uint64) *Standing {
 	next := &Standing{
-		Doubt:    reading.refutes(s.position, position),
-		position: position,
+		Doubt:    reading.refutes(s.Position, position),
+		Position: position,
 		seenAt:   reading.TakenAt,
 		waiting:  !reading.FinishedBy(position) && reading.Messages > 0,
 		since:    reading.answeredAt(),
@@ -31,7 +31,7 @@ func (s *Standing) After(reading *Reading, position uint64) *Standing {
 }
 
 func (s *Standing) stoodAt(position uint64) bool {
-	return s.waiting && s.position == position
+	return s.waiting && s.Position == position
 }
 
 func (s *Standing) stood(position uint64) time.Duration {
