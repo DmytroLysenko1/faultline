@@ -20,9 +20,9 @@ func (s *Standing) After(reading *Reading, position uint64) *Standing {
 	next := &Standing{
 		Doubt:    reading.refutes(s.position, position),
 		position: position,
-		seenAt:   reading.ServerTime,
+		seenAt:   reading.TakenAt,
 		waiting:  !reading.FinishedBy(position) && reading.Messages > 0,
-		since:    reading.ServerTime,
+		since:    reading.answeredAt(),
 	}
 	if next.waiting && s.stoodAt(position) {
 		next.since = s.since

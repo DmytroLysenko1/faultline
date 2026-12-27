@@ -14,6 +14,7 @@ import (
 type visit struct {
 	at       time.Duration
 	answered time.Duration
+	skew     time.Duration
 	first    uint64
 	last     uint64
 	position uint64
@@ -22,7 +23,8 @@ type visit struct {
 func (v *visit) reading() *tail.Reading {
 	return &tail.Reading{
 		TakenAt:    at(v.at),
-		ServerTime: at(v.at + v.answered),
+		AnsweredIn: v.answered,
+		ServerTime: at(v.at + v.answered + v.skew),
 		First:      v.first,
 		Last:       v.last,
 		LastTime:   at(v.at),
@@ -101,10 +103,50 @@ func TestStandingProvesOnlyWhatWasSeen(t *testing.T) {
 			},
 		},
 		{
-			name: "the clock of the server steps back",
+			name: "a new leader whose clock is ahead adds no time",
 			args: []visit{
 				{
-					answered: time.Minute,
+					first:    1,
+					last:     10,
+					position: 5,
+				},
+				{
+					at:       5 * time.Second,
+					skew:     31 * time.Second,
+					first:    1,
+					last:     20,
+					position: 5,
+				},
+			},
+			want: want{
+				Lag: selfalert.AtLeast(5),
+			},
+		},
+		{
+			name: "a new leader whose clock is behind takes no time away",
+			args: []visit{
+				{
+					first:    1,
+					last:     10,
+					position: 5,
+				},
+				{
+					at:       30 * time.Second,
+					skew:     -31 * time.Second,
+					first:    1,
+					last:     20,
+					position: 5,
+				},
+			},
+			want: want{
+				Lag: selfalert.AtLeast(30),
+			},
+		},
+		{
+			name: "our own clock steps back",
+			args: []visit{
+				{
+					at:       time.Minute,
 					first:    1,
 					last:     10,
 					position: 5,

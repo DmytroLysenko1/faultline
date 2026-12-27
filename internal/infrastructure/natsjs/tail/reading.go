@@ -31,6 +31,7 @@ type timeSource interface {
 type Reading struct {
 	Partition  uint16
 	TakenAt    time.Time
+	AnsweredIn time.Duration
 	ServerTime time.Time
 	Created    time.Time
 	First      uint64
@@ -61,6 +62,7 @@ func Read(
 	return &Reading{
 		Partition:  partition,
 		TakenAt:    taken,
+		AnsweredIn: clock.Now().Sub(taken),
 		ServerTime: info.TimeStamp,
 		Created:    info.Created,
 		First:      info.State.FirstSeq,
@@ -84,6 +86,10 @@ func (r *Reading) Fresh(now time.Time) bool {
 
 func (r *Reading) Age(now time.Time) time.Duration {
 	return max(now.Sub(r.TakenAt), 0)
+}
+
+func (r *Reading) answeredAt() time.Time {
+	return r.TakenAt.Add(r.AnsweredIn)
 }
 
 func (r *Reading) AgeAttr(now time.Time) slog.Attr {

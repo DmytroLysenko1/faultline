@@ -299,7 +299,7 @@ func TestAPositionThatStandsAgesFromTheFirstReading(t *testing.T) {
 	servedWithRecords(t, run, firstTrace, cluster.URLs()...)
 	run.StopCleanly(t)
 	reading := run.readTail(t, cluster.URLs()[0])
-	reading.Last, reading.Messages = reading.Last+5, reading.Messages+5
+	reading.Last, reading.Messages, reading.AnsweredIn = reading.Last+5, reading.Messages+5, 0
 	follower := reporterOf(run.unit, clock.System{})
 	var stood []float64
 	for range 3 {

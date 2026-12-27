@@ -87,6 +87,7 @@ func TestALeaderCutOffFromItsGroupIsNoReading(t *testing.T) {
 			want: &tail.Reading{
 				Partition:  1,
 				TakenAt:    at(0),
+				AnsweredIn: time.Second,
 				ServerTime: at(time.Second),
 				Created:    at(-time.Hour),
 				First:      5,
@@ -138,8 +139,9 @@ func TestALeaderCutOffFromItsGroupIsNoReading(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), tt.within)
 			defer cancel()
 
-			got, err := tail.Read(ctx, natsjstest.JetStream(t, proxy.URL()), natsjs.Topology{}, 1, clocktest.Fixed{
-				At: at(0),
+			got, err := tail.Read(ctx, natsjstest.JetStream(t, proxy.URL()), natsjs.Topology{}, 1, &clocktest.Ticking{
+				At:   at(-time.Second),
+				Step: time.Second,
 			})
 
 			if !errors.Is(err, tt.wantErr) {
