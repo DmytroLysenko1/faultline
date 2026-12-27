@@ -400,6 +400,7 @@ type fakeLetters struct {
 	lastFails []error
 	malformed bool
 	attempts  int
+	silences  int
 }
 
 func newFakeLetters() *fakeLetters {
@@ -425,7 +426,11 @@ func (l *fakeLetters) Publish(_ context.Context, letter *deadLetter) error {
 	return nil
 }
 
-func (l *fakeLetters) Last(_ context.Context, partition uint16) (lastLetter, error) {
+func (l *fakeLetters) Last(ctx context.Context, partition uint16) (lastLetter, error) {
+	if l.silent() {
+		<-ctx.Done()
+		return lastLetter{}, ctx.Err()
+	}
 	l.lock.Lock()
 	defer l.lock.Unlock()
 	if len(l.lastFails) > 0 {
@@ -442,6 +447,16 @@ func (l *fakeLetters) Last(_ context.Context, partition uint16) (lastLetter, err
 		}
 	}
 	return lastLetter{}, errNoLetter
+}
+
+func (l *fakeLetters) silent() bool {
+	l.lock.Lock()
+	defer l.lock.Unlock()
+	if l.silences == 0 {
+		return false
+	}
+	l.silences--
+	return true
 }
 
 func (l *fakeLetters) refuse(refusals ...error) {

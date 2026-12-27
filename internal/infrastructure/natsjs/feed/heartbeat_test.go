@@ -14,7 +14,6 @@ import (
 )
 
 const (
-	pullSubjectPrefix   = "$JS.API.CONSUMER.MSG.NEXT."
 	subjectSeparator    = "."
 	fiveSecondHeartbeat = `"idle_heartbeat":5000000000`
 )
@@ -26,7 +25,7 @@ type pulls struct {
 }
 
 func (p *pulls) seen(f *natsjstest.Frame) {
-	if !strings.HasPrefix(f.Subject, pullSubjectPrefix) {
+	if !strings.HasPrefix(f.Subject, natsjstest.ConsumerNextAPIPrefix) {
 		return
 	}
 	p.mu.Lock()

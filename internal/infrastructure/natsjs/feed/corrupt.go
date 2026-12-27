@@ -25,6 +25,7 @@ const (
 	batchReason        letterReason    = "batch"
 	stallLeaseInvalid  DeadLetterClass = "lease_suspended"
 	seedMalformed      DeadLetterClass = "dlq_seed_malformed"
+	seedNewerLetter    DeadLetterClass = "dlq_newer_letter"
 )
 
 var permanentRefusals = []natsjs.Reason{
@@ -178,8 +179,16 @@ func (p *pump) holdOnce(
 	if stop := final(err); stop != nil {
 		return true, stop
 	}
-	p.counters.stalled(DeadLetterClass(natsjs.Classify(err).Reason.String()))
+	p.counters.stalled(stallClass(err))
 	return false, nil
+}
+
+func stallClass(err error) DeadLetterClass {
+	reason := natsjs.Classify(err).Reason
+	if reason == natsjs.ReasonUnexpected && errors.Is(err, errNewerLetter) {
+		return seedNewerLetter
+	}
+	return DeadLetterClass(reason.String())
 }
 
 func publishVerdict(err error) error {

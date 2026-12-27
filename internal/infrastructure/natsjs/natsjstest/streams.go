@@ -16,8 +16,12 @@ const (
 	StreamInfoAPIPrefix     = StreamAPIPrefix + "INFO."
 	StreamCreateAPIPrefix   = StreamAPIPrefix + "CREATE."
 	ConsumerCreateAPIPrefix = "$JS.API.CONSUMER.CREATE."
+	ConsumerNextAPIPrefix   = "$JS.API.CONSUMER.MSG.NEXT."
+	UnavailableAnswer       = `{"error":{"code":503,"err_code":10008,"description":"JetStream system temporarily unavailable"}}`
 	DirectGetAPIPrefix      = "$JS.API.DIRECT.GET."
 )
+
+const CodeUnavailable jetstream.ErrorCode = 10008
 
 func StreamInfo(tb testing.TB, url, name string) (*jetstream.StreamInfo, bool) {
 	tb.Helper()

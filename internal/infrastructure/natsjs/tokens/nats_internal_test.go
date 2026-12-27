@@ -962,10 +962,9 @@ func TestAFailedKeyReadFailsTheRereadInsteadOfDroppingTheGrant(t *testing.T) {
 	if err := l.store(t).Register(settleContext(t, settleTime), new(testGrant(t, 17))); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
-	unavailable := []byte(`{"error":{"code":503,"err_code":10008,"description":"jetstream cluster not available"}}`)
 	l.proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
 		if strings.HasPrefix(f.Subject, natsjstest.StreamMsgGetAPIPrefix) {
-			return natsjstest.Answer(unavailable)
+			return natsjstest.Answer([]byte(natsjstest.UnavailableAnswer))
 		}
 		return natsjstest.Forward()
 	})

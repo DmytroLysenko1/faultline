@@ -87,7 +87,7 @@ func TestAMetaSweptBeforeItsChunksFailedIsStillCounted(t *testing.T) {
 	w := startWorld(t)
 	stale := w.putObject(t, olderEpoch, 20, imageOf(9))
 	_, _ = w.restorable(t)
-	w.once(isChunkPurge, natsjstest.Answer([]byte(unavailableAnswer)))
+	w.once(isChunkPurge, natsjstest.Answer([]byte(natsjstest.UnavailableAnswer)))
 
 	if _, err := w.store.Stake(t.Context()); err != nil {
 		t.Fatalf("Stake: %v", err)

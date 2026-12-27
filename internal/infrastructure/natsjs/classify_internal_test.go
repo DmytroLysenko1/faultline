@@ -69,6 +69,11 @@ func TestEveryFailureHasOneReasonAndKeepsItsCause(t *testing.T) {
 		{name: "unknown code", args: apiError(1, "?"), wantReason: ReasonUnexpected},
 		{name: "account limits", args: apiError(codeAccountLimits, "resource limits exceeded for account"),
 			wantReason: ReasonAccountLimits},
+		{
+			name:       "too many consumers",
+			args:       fmt.Errorf("create: %w", jetstream.ErrMaximumConsumersLimit),
+			wantReason: ReasonAccountLimits,
+		},
 		{name: "no applicable limits", args: apiError(codeNoLimits, "no JetStream default or applicable tiered limit"),
 			wantReason: ReasonAccountLimits},
 		{name: "header too large", args: apiError(codeHeaderTooLarge, "header size exceeds maximum allowed of 64k"),
