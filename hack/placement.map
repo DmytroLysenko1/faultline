@@ -23,6 +23,7 @@ hack/internal/tooltest layer=test concerns=harness
 hack/internal/wrapf layer=hack concerns=cli,env-read,os-exit
 hack/leakguard layer=hack concerns=cli,env-read,os-exit
 hack/linestyle layer=hack concerns=cli,env-read,os-exit
+hack/loadgen layer=hack concerns=classification,cli,env-read,os-exit,spawn,timer
 hack/mutateowner layer=hack concerns=classification,cli,env-read,os-exit
 hack/natsaccounts layer=hack concerns=classification,cli,env-read,os-exit
 hack/placement layer=hack concerns=classification,cli,env-read,os-exit,timer

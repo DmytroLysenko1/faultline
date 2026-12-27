@@ -252,10 +252,6 @@ revoke_stale_tokens() {
 	done <<<"$listed"
 }
 
-port_free() {
-	! (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null
-}
-
 start_forward() {
 	kubectl --context "$context" -n faultline port-forward svc/faultline "${port}:8080" >"$work/port-forward.log" 2>&1 &
 	forward_pid=$!
@@ -356,7 +352,7 @@ rotate_token() {
 main() {
 	hack/check-versions.sh
 	check_docker_memory "$min_docker_mem_mib"
-	port_free || fail "local port $port is busy: set DEMO_PORT to a free port"
+	port_free "$port" || fail "local port $port is busy: set DEMO_PORT to a free port"
 	build_tools
 	ensure_cluster
 	deploy_faultline

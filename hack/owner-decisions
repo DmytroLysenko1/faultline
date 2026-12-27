@@ -112,4 +112,23 @@ d111 make deploy/dev/Dockerfile d7fd25af7103 0f6541f9b49c
 d121 allow hack/modules.allow github.com/klauspost/compress - 1
 d122 make go.mod e7d926ad9015 d76404969405
 d123 tool hack/versions.env 0be4ae57c0d1 424ffaf05873
+d124 allow hack/twins.allow func 38 nodes: retryDelay@hack/loadgen/send.go retryDelayOf@internal/interfaces/otlp/httpstatus.go - 1
+d125 ci .github/workflows/load.yml - e01d9d643394
+d126 tool hack/load-cpus.sh - 0a7b41da454a
+d127 tool hack/load-run.sh - 7a2579161290
+d128 tool hack/load-scenario.sh - bc5a772bf444
+d129 tool hack/load-verdict-probes.sh - 773c402a6720
+d130 tool hack/load-verdict.sh - 4451e76858f3
+d131 tool hack/loadgen/load.go - bd106432af4b
+d132 tool hack/loadgen/main.go - e5fe09e3ec24
+d133 tool hack/loadgen/send.go - 0e7999e30226
+d134 tool hack/loadgen/template.go - 859743b0c2c7
+d135 golangci .golangci.yml depguard.deny[] github.com/DmytroLysenko1/faultline/pkg/clock 426 425
 d140 nolint internal/interfaces/otlp/gzip.go gochecknoinits - 1
+d151 tool hack/demo-1.sh c505a5dfc33d 3d7d3c0003e6
+d152 tool hack/devnats.sh 59df7af4f523 252077551d80
+d153 tool hack/lib.sh 343d13d24e2c 3f99cecbadb2
+d154 tool hack/load-probes-lib.sh - 8e54e583a209
+d155 tool hack/load-run-probes.sh - 99d3a67d7de6
+d156 tool hack/load-scenario-probes.sh - e623fea39f07
+d157 tool hack/load-summary.sh - 534e1e0a15d9

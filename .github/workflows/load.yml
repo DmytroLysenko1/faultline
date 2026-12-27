@@ -1,0 +1,61 @@
+name: load
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: What to measure
+        type: choice
+        default: loss
+        options:
+          - loss
+          - forms
+          - steps
+          - parts
+      base:
+        description: Commit the forms and parts are compared with
+        type: string
+        default: b5e98554feb3841e31b38585ffe0fea7456cf9bf
+
+permissions:
+  contents: read
+
+concurrency:
+  group: load-${{ inputs.scenario }}
+  cancel-in-progress: false
+
+jobs:
+  load:
+    name: load ${{ inputs.scenario }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Load
+        timeout-minutes: 80
+        env:
+          LOAD_BASE: ${{ inputs.base }}
+          SCENARIO: ${{ inputs.scenario }}
+        run: hack/load-scenario.sh "$SCENARIO" load-results
+
+      - name: Table
+        if: always()
+        shell: bash
+        run: hack/load-summary.sh load-results | tee load-results/summary.md >>"$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: load-${{ inputs.scenario }}
+          path: load-results
+          if-no-files-found: ignore
+          retention-days: 14

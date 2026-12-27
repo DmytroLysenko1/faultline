@@ -150,6 +150,7 @@ linters:
             - $all
             - "!$test"
             - "!**/cmd/**"
+            - "!**/hack/loadgen/main.go"
             - "!**/test/**"
             - "!**/*test/**"
           deny:

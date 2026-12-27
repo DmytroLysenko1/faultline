@@ -12,7 +12,6 @@ url="nats://127.0.0.1:${port}"
 work="$repo_root/tmp/dev"
 accounts="$work/accounts"
 store="$work/jetstream"
-spool="$work/spool"
 conf="$work/nats.conf"
 pid_file="$work/nats.pid"
 server_log="$work/nats.log"
@@ -38,10 +37,6 @@ stop_previous() {
 	rm -f "$pid_file"
 }
 
-port_free() {
-	! (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null
-}
-
 build() {
 	log "building nats-server (the go.mod version) and faultline into $bin"
 	mkdir -p "$bin"
@@ -52,35 +47,9 @@ build() {
 generate_accounts() {
 	log "generating the NATS accounts and creds into $accounts"
 	rm -rf "$work"
-	mkdir -p "$work" "$spool"
+	mkdir -p "$work"
 	chmod 700 "$work"
 	go run ./hack/natsaccounts -out "$accounts" >"$work/accounts.env"
-}
-
-write_role_envs() {
-	awk -v dir="$work" -v url="$url" -v spool="$spool" '
-		/^# / {
-			role = $2
-			file = dir "/" role ".env"
-			printf "NATS_URL=%s\nINSTANCE=dev-%s\nCHECKPOINT_DIR=%s\n", url, role, spool >file
-			next
-		}
-		{ print >file }
-	' "$work/accounts.env"
-}
-
-write_conf() {
-	cat >"$conf" <<CONF
-listen: 127.0.0.1:${port}
-max_payload: 8MB
-jetstream {
-  store_dir: "${store}"
-  max_memory_store: 64MB
-  max_file_store: 6GB
-}
-
-include accounts/nats-accounts.conf
-CONF
 }
 
 start_server() {
@@ -97,18 +66,6 @@ start_server() {
 	fail "nats-server is not ready on $url"
 }
 
-as_role() {
-	local role="$1"
-	shift
-	(
-		set -a
-		# shellcheck source=/dev/null
-		source "$work/$role.env"
-		set +a
-		"$faultline" "$@"
-	)
-}
-
 print_envs() {
 	local file
 	for file in "$work"/*.env; do
@@ -121,16 +78,16 @@ print_envs() {
 
 main() {
 	stop_previous
-	port_free || fail "local port $port is busy: set DEV_NATS_PORT to a free port"
+	port_free "$port" || fail "local port $port is busy: set DEV_NATS_PORT to a free port"
 	build
 	generate_accounts
-	write_role_envs
-	write_conf
+	write_role_envs "$work" "$url" dev
+	nats_conf "$store" "$port" >"$conf"
 	start_server
 	log "provisioning the streams and buckets under the provisioner creds"
-	as_role provisioner provision
+	as_role "$work" provisioner "$faultline" provision
 	log "creating the token bucket under the tokens creds"
-	as_role tokens tokens init
+	as_role "$work" tokens "$faultline" tokens init
 	print_envs
 }
 

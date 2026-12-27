@@ -1,8 +1,6 @@
 package otlptest
 
 import (
-	"bufio"
-	"compress/gzip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +10,8 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/protobuf/encoding/protowire"
+
+	"github.com/DmytroLysenko1/faultline/test/demo/reference"
 )
 
 const (
@@ -19,13 +19,11 @@ const (
 	Traceparent     = "00-" + TraceID + "-00f067aa0ba902b7-01"
 	MaxRequestBytes = 4 << 20
 	requestSlack    = 64 << 10
-	maxDumpLine     = 64 << 20
 	sizeCheckEvery  = 1000
 	byteMask        = 0xff
 	byteShift       = 8
 	thirdByteShift  = 2 * byteShift
 	moduleRoot      = "go.mod"
-	demoDumpPath    = "test/demo/otel-demo/traces.otlp.json.gz"
 	routedSizeCheck = 64
 	routeLetters    = "ghijklmnopqrstuvwxyz"
 	routeWordBytes  = 6
@@ -179,37 +177,11 @@ func DemoSpans(tb testing.TB) ptrace.Traces {
 
 func DemoLines(tb testing.TB) []ptrace.Traces {
 	tb.Helper()
-	file, err := os.Open(filepath.Join(ModuleRoot(tb), demoDumpPath))
+	exports, err := reference.Recording(filepath.Join(ModuleRoot(tb), reference.RecordingPath))
 	if err != nil {
-		tb.Fatalf("open demo dump: %v", err)
+		tb.Fatalf("demo dump: %v", err)
 	}
-	defer func() {
-		if err := file.Close(); err != nil {
-			tb.Errorf("close demo dump: %v", err)
-		}
-	}()
-	unzipped, err := gzip.NewReader(file)
-	if err != nil {
-		tb.Fatalf("gunzip demo dump: %v", err)
-	}
-	return decodeLines(tb, bufio.NewScanner(unzipped))
-}
-
-func decodeLines(tb testing.TB, scanner *bufio.Scanner) []ptrace.Traces {
-	tb.Helper()
-	scanner.Buffer(make([]byte, 0, maxDumpLine), maxDumpLine)
-	var lines []ptrace.Traces
-	for scanner.Scan() {
-		traces, err := (&ptrace.JSONUnmarshaler{}).UnmarshalTraces(scanner.Bytes())
-		if err != nil {
-			tb.Fatalf("demo dump line %d: %v", len(lines)+1, err)
-		}
-		lines = append(lines, traces)
-	}
-	if err := scanner.Err(); err != nil {
-		tb.Fatalf("read demo dump: %v", err)
-	}
-	return lines
+	return exports
 }
 
 func ModuleRoot(tb testing.TB) string {
