@@ -43,9 +43,12 @@ const (
 	pollEvery      = 100 * time.Millisecond
 	metaSettles    = 11 * time.Second
 	metaLeaderless = 40 * time.Second
+	keptReplicas   = 2
 
 	codeReplicasNeedACluster jetstream.ErrorCode = 10074
 )
+
+var errNodeKnowsALeader = errors.New("the node has not answered yet that the cluster has no metadata leader")
 
 func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m)
@@ -1380,35 +1383,88 @@ func TestARevokeAnsweredByANonLeaderIsUnknownNotUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("info: %v", err)
 	}
-	kept := map[string]bool{info.Cluster.Leader: true, info.Cluster.Replicas[0].Name: true}
 	time.Sleep(metaSettles)
-	var keptNode int
-	for node, running := range cluster.Servers {
-		name := running.Name()
-		if !kept[name] {
-			cluster.Stop(node)
-			continue
-		}
-		if name != info.Cluster.Leader {
-			keptNode = node
-		}
-	}
-	js := natsjstest.JetStream(t, cluster.Servers[keptNode].ClientURL())
-	awaitMetaLeaderless(t, js.Conn())
-	_, revokeErr := storeOn(t, js.Conn()).Revoke(settleContext(t, settleTime), grant.ID)
-	if errors.Is(revokeErr, tokenadmin.ErrStoreUnavailable) {
-		t.Errorf("Revoke = %v; a non-leader answer may follow an applied purge, so it is never unavailable", revokeErr)
+	kept := stopAllButTwoReplicas(t, cluster, info.Cluster)
+	bucketLeader := awaitLeader(t, "a bucket leader among the kept replicas", kept, leadsBucket)
+	follower := kept[(bucketLeader+1)%len(kept)]
+	js := natsjstest.JetStream(t, follower.ClientURL())
+	awaitMetaLeaderless(t, js.Conn(), kept)
+	revokeErr := revokeAnsweredByANonLeader(t, storeOn(t, js.Conn()), grant.ID)
+	if revokeErr != nil && !errors.Is(revokeErr, tokenadmin.ErrOutcomeUnknown) {
+		t.Errorf("Revoke = %v; a non-leader answer may follow an applied purge, so it is unknown, never unavailable", revokeErr)
 	}
 }
 
-func awaitMetaLeaderless(t *testing.T, client *nats.Conn) {
+func stopAllButTwoReplicas(t *testing.T, cluster *natsjstest.Cluster, bucket *jetstream.ClusterInfo) []*server.Server {
 	t.Helper()
-	waittest.EventuallyEvery(t, "a leaderless meta group", metaLeaderless, pollEvery, func() bool {
+	metaLeader := awaitLeader(t, "a metadata leader to stop last", cluster.Servers, (*server.Server).JetStreamIsLeader)
+	replicas := []string{bucket.Leader}
+	for _, follower := range bucket.Replicas {
+		replicas = append(replicas, follower.Name)
+	}
+	replicas = slices.DeleteFunc(replicas, func(name string) bool {
+		return name == cluster.Servers[metaLeader].Name()
+	})
+	var kept []*server.Server
+	for node, running := range cluster.Servers {
+		if slices.Contains(replicas[:keptReplicas], running.Name()) {
+			kept = append(kept, running)
+			continue
+		}
+		if node != metaLeader {
+			cluster.Stop(node)
+		}
+	}
+	cluster.Stop(metaLeader)
+	return kept
+}
+
+func awaitLeader(t *testing.T, what string, running []*server.Server, leads func(*server.Server) bool) int {
+	t.Helper()
+	leader := -1
+	waittest.EventuallyWithin(t, what, quorumWithin, func() bool {
+		leader = slices.IndexFunc(running, leads)
+		return leader >= 0
+	})
+	return leader
+}
+
+func leadsBucket(running *server.Server) bool {
+	return running.JetStreamIsStreamLeader(server.DEFAULT_GLOBAL_ACCOUNT, StreamName)
+}
+
+func awaitMetaLeaderless(t *testing.T, client *nats.Conn, kept []*server.Server) {
+	t.Helper()
+	waittest.SettleEvery(t, "a leaderless meta group", metaLeaderless, pollEvery, func() error {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		_, err := purge(ctx, client, StreamName, keyOf("aaaaaaaaaaaa"))
-		return natsjs.HasCode(err, codeClusterUnavailable)
+		if natsjs.HasCode(err, codeClusterUnavailable) {
+			return nil
+		}
+		return fmt.Errorf("kept metadata leaders %q: %w", metaLeadersOf(kept), errors.Join(errNodeKnowsALeader, err))
 	})
+}
+
+func metaLeadersOf(kept []*server.Server) []string {
+	var leaders []string
+	for _, running := range kept {
+		if running.JetStreamIsLeader() {
+			leaders = append(leaders, running.Name())
+		}
+	}
+	return leaders
+}
+
+func revokeAnsweredByANonLeader(t *testing.T, store *Store, id credential.ID) error {
+	t.Helper()
+	var revokeErr error
+	waittest.EventuallyEvery(t, "a revoke answered by a non-leader", quorumWithin, pollEvery, func() bool {
+		var revocation tokenadmin.Revocation
+		revocation, revokeErr = store.Revoke(settleContext(t, settleTime), id)
+		return revokeErr != nil || revocation == tokenadmin.Absent
+	})
+	return revokeErr
 }
 
 func TestARegisterTheDirectoryWouldRefuseIsAnError(t *testing.T) {
