@@ -12,6 +12,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
@@ -286,6 +287,54 @@ func TestFollowReturnsTheDoubtOfItsPosition(t *testing.T) {
 	}
 }
 
+func TestTheFirstReadingAfterAResumeIsJudgedByTheRestoredPosition(t *testing.T) {
+	cluster := rightstest.StartNATS(t, singleNode)
+	config := finalOnlyConfig(t)
+	first := startPartition(t, config, cluster.URLs())
+	servedWithRecords(t, first, firstTrace, cluster.URLs()...)
+	first.StopCleanly(t)
+	second := startPartition(t, config, cluster.URLs())
+	waittest.Eventually(t, "serving", second.Life.Served)
+	second.StopCleanly(t)
+	reading := second.readTail(t, cluster.URLs()[0])
+	reading.Last = 0
+
+	err := reporterOf(second.unit, clock.System{}).follow(reading)
+
+	if !errors.Is(err, tail.ErrBeyondTail) {
+		t.Errorf("follow = %v, want %v", err, tail.ErrBeyondTail)
+	}
+}
+
+func TestAPartitionThatIsNotServedHereIsNotProven(t *testing.T) {
+	cluster := rightstest.StartNATS(t, singleNode)
+	config := integrationConfig(t)
+	provisionPartition(t, config, cluster.URLs()...)
+	served, _ := natsjstest.StreamInfo(t, cluster.URLs()[0], config.Options.Streams.Stream(0))
+	foreign := served.Config
+	foreign.Name, foreign.Subjects = config.Options.Streams.Stream(1), []string{config.Options.Streams.Subject(1)}
+	if _, err := natsjstest.JetStream(t, cluster.URLs()[0]).CreateStream(t.Context(), foreign); err != nil {
+		t.Fatalf("create %s: %v", foreign.Name, err)
+	}
+	run := newRun()
+	conn, conns := connLayer(t, run, cluster.URLs()...)
+	run.unit = run.newUnit(config, conns)
+	watched := *config
+	watched.Options.Streams.Partitions = 2
+	tails := tailLayer(t, &watched, conns, run.unit.follow)
+	run.launch(t, conn, run.unit.layer(), tails)
+	run.followed(t)
+
+	waittest.Eventually(t, "only the position of the foreign partition is not proven", func() bool {
+		sample := &selfalert.Sample{
+			Now: time.Now(),
+		}
+		tails.Sample(t.Context(), sample)
+		return sample.Reads.Unread[0].Partition == "p0/stream" && sample.Reads.Unread[1].Partition == "p1/position/failed"
+	})
+	run.StopCleanly(t)
+}
+
 func TestTheLagIsUnknownBeforeTheFirstReading(t *testing.T) {
 	difftest.Assert(t, "lag", selfalert.Measure{
 		AtMost: math.Inf(1),
@@ -452,23 +501,51 @@ func TestTheLayerJudgesWhatItsOwnFollowerRead(t *testing.T) {
 	run.StopCleanly(t)
 }
 
+type observedSink struct {
+	*checkpoint.Sink
+
+	asked func()
+}
+
+func (s *observedSink) CommittedThrough() uint64 {
+	s.asked()
+	return s.Sink.CommittedThrough()
+}
+
 func TestProgressIsReadBeforeTheCheckpointThatFollowsIt(t *testing.T) {
-	const applied = 7
-	released := uint64(0)
-	seen := workSeen(func() *journalProgress {
-		return &journalProgress{
-			feed: tail.Progress{
-				FinishedThrough: released,
-			},
-		}
-	}, func() processing.CheckpointStats {
-		released = applied
-		return processing.CheckpointStats{
-			AppliedThrough: applied,
-		}
+	cluster := rightstest.StartNATS(t, singleNode)
+	run := startPartition(t, integrationConfig(t), cluster.URLs())
+	run.followed(t)
+	run.StopCleanly(t)
+	reporter := reporterOf(run.unit, clock.System{})
+	sink := &observedSink{
+		Sink:  run.unit.sink,
+		asked: func() {},
+	}
+	built, err := processing.NewPipeline(run.unit.feed, run.unit.resumed.Builder, run.graph, sink, reporter.clock,
+		run.unit.config.cadence())
+	if err != nil {
+		t.Fatalf("NewPipeline: %v", err)
+	}
+	reporter.pipeline = built
+	before, after := &tail.Reading{}, &tail.Reading{}
+	reporter.followed.Store(&followed{
+		reading: before,
 	})
-	difftest.Assert(t, "finished before applied", []uint64{0, applied},
-		[]uint64{seen.progress.feed.FinishedThrough, seen.spooled.AppliedThrough})
+	sink.asked = func() {
+		reporter.followed.Store(&followed{
+			reading: after,
+		})
+	}
+
+	seen := reporter.work()
+
+	if seen.progress.reading != before {
+		t.Error("the progress was read after the checkpoint, want it read before")
+	}
+	if reporter.followed.Load().reading != after {
+		t.Error("the checkpoint was not asked, want it asked by the report")
+	}
 }
 
 func assertUnsecuredAge(t *testing.T, run *partitionRun, url string, written, startedWaiting time.Time) {

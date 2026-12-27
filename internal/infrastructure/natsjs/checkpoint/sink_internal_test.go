@@ -2,6 +2,7 @@ package checkpoint
 
 import (
 	"errors"
+	"sync/atomic"
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
@@ -11,15 +12,15 @@ import (
 func TestAFreeSlotShowsItsCommit(t *testing.T) {
 	w := startWorld(t)
 	sink, retention := w.started(t)
-	held := make(chan struct{})
+	var held atomic.Bool
 	retention.taken = func() {
 		w.store.mu.Lock()
-		close(held)
+		held.Store(true)
 	}
 	if err := spoolCheckpoint(t, sink, firstPosition, checkpointImage(t)); err != nil {
 		t.Fatalf("spool the checkpoint: %v", err)
 	}
-	<-held
+	waittest.Eventually(t, "the journal is told of the commit", held.Load)
 	defer w.store.mu.Unlock()
 
 	waittest.Eventually(t, "the commit shows while the slot cannot be freed", func() bool {

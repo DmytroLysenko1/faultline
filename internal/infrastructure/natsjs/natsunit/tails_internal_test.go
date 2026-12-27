@@ -407,6 +407,7 @@ func TestTheOwnStopIsNoFailureOfNATS(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		watch, reads := tailsOf(rights.AllName, 1, clock.System{}, answersWith(clock.System{}))
 		watch.sweep(t.Context())
+		read := watch.partitions[0].published.Load().reading
 		reads.answer = neverAnswers
 		watch.watch(t.Context(), rolestacktest.Idle(), reads)
 		synctest.Wait()
@@ -419,6 +420,9 @@ func TestTheOwnStopIsNoFailureOfNATS(t *testing.T) {
 		last := watch.partitions[0].published.Load()
 		difftest.Assert(t, "reasons after the stop", []unreadReason{reasonNone, reasonNone},
 			[]unreadReason{last.stream.reason, last.position.reason})
+		if read == nil || last.reading != read {
+			t.Errorf("reading after the stop = %+v, want the one before it %+v", last.reading, read)
+		}
 	})
 }
 

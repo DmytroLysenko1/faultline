@@ -24,8 +24,8 @@ func TestLongestUnsecuredCoversTheExtremeSettings(t *testing.T) {
 		cycle    time.Duration
 	}
 	const (
-		defaultCycle = 25_500 * time.Millisecond
-		longestCycle = 2 * time.Minute
+		processorCycle = 25_500 * time.Millisecond
+		longestCycle   = 2 * time.Minute
 	)
 	tests := []struct {
 		name string
@@ -37,7 +37,7 @@ func TestLongestUnsecuredCoversTheExtremeSettings(t *testing.T) {
 			args: args{
 				interval: 10 * time.Second,
 				step:     time.Second,
-				cycle:    defaultCycle,
+				cycle:    processorCycle,
 			},
 			want: time.Minute,
 		},
@@ -63,7 +63,7 @@ func TestLongestUnsecuredCoversTheExtremeSettings(t *testing.T) {
 			args: args{
 				interval: time.Minute,
 				step:     time.Second,
-				cycle:    defaultCycle,
+				cycle:    processorCycle,
 			},
 			want: 86_500 * time.Millisecond,
 		},
