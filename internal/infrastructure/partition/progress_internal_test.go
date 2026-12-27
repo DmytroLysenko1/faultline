@@ -3,10 +3,13 @@ package partition
 import (
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
@@ -325,13 +328,19 @@ func TestAPositionTheFollowerRefusesIsReportedAsFailed(t *testing.T) {
 	run.launch(t, conn, run.unit.layer(), tails)
 	run.followed(t)
 
-	waittest.Eventually(t, "only the position the follower refuses is reported, with its reason", func() bool {
+	want, seen := []string{"p0/stream", "p1/position/failed"}, &strings.Builder{}
+	waittest.EventuallyLogged(t, "only the position the follower refuses is reported, with its reason", func() bool {
 		sample := &selfalert.Sample{
 			Now: time.Now(),
 		}
 		tails.Sample(t.Context(), sample)
-		return sample.Reads.Unread[0].Partition == "p0/stream" && sample.Reads.Unread[1].Partition == "p1/position/failed"
-	})
+		labels := lo.Map(sample.Reads.Unread, func(unread selfalert.Measure, _ int) string {
+			return unread.Partition
+		})
+		seen.Reset()
+		seen.WriteString(strings.Join(labels, " "))
+		return slices.Equal(labels, want)
+	}, seen)
 	run.StopCleanly(t)
 }
 
