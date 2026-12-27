@@ -122,8 +122,9 @@ func TestCodecDecodesLegitimateRequests(t *testing.T) {
 	}
 }
 
+const pooledSpans = 500
+
 func TestAGRPCRequestKeepsNothingOfItsReturnedBuffers(t *testing.T) {
-	const pooledSpans = 500
 	wire := otlptest.Encode(t, otlptest.NumberedSpans(pooledSpans))
 	half := len(wire) / 2
 	tests := []struct {
@@ -162,6 +163,37 @@ func TestAGRPCRequestKeepsNothingOfItsReturnedBuffers(t *testing.T) {
 			}
 		})
 	}
+}
+
+type lentWhileDecoding struct {
+	pool *otlptest.StrictBuffers
+	lent int
+}
+
+func (l *lentWhileDecoding) UnmarshalProto([]byte) error {
+	l.lent = l.pool.Lent()
+	return nil
+}
+
+func TestOnlyTheJoinedBufferIsHeldWhileARequestIsDecoded(t *testing.T) {
+	pool := otlptest.NewStrictBuffers(t)
+	var seen rejections
+	codec := decodelimit.NewCodec(pool, production(), seen.record)
+	wire := otlptest.Encode(t, otlptest.NumberedSpans(pooledSpans))
+	half := len(wire) / 2
+	target := &lentWhileDecoding{
+		pool: pool,
+	}
+
+	err := codec.DecodeAndFree(mem.BufferSlice{mem.Copy(wire[:half], pool), mem.Copy(wire[half:], pool)}, target)
+
+	if err != nil {
+		t.Fatalf("DecodeAndFree: %v", err)
+	}
+	if target.lent != 1 {
+		t.Errorf("buffers lent while decoding = %d, want 1", target.lent)
+	}
+	pool.AssertAllReturned()
 }
 
 func TestCodecDelegatesMessagesItDoesNotOwn(t *testing.T) {

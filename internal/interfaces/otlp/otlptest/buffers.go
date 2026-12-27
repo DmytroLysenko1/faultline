@@ -34,6 +34,10 @@ func (s *StrictBuffers) Put(buffer *[]byte) {
 	}
 }
 
+func (s *StrictBuffers) Lent() int {
+	return len(s.lent)
+}
+
 func (s *StrictBuffers) AssertAllReturned() {
 	s.tb.Helper()
 	if len(s.lent) != 0 {

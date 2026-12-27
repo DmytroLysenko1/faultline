@@ -6,7 +6,6 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 )
@@ -36,11 +35,7 @@ func FuzzRecordDecode(f *testing.F) {
 
 func requireValidNames(t *testing.T, decoded *span.Span) {
 	t.Helper()
-	source := resource.Resource{
-		ServiceName:      decoded.Service.Name,
-		ServiceNamespace: decoded.Service.Namespace,
-	}
-	if err := errors.Join(source.Validate(), decoded.Operation.Validate()); err != nil {
+	if err := errors.Join(decoded.Service.Validate(), decoded.Operation.Validate()); err != nil {
 		t.Fatalf("an accepted span breaks a rule of the domain: %v", err)
 	}
 }

@@ -470,24 +470,43 @@ func TestAnHTTPRequestKeepsNothingOfItsReturnedBuffers(t *testing.T) {
 	}
 }
 
-func TestAFinishedHTTPBodyGivesItsGzipReaderBack(t *testing.T) {
+func TestAnHTTPBodyGivesItsGzipReaderBack(t *testing.T) {
 	stream := otlptest.Gzip(t, encodedSpans(t))
-	readers := &gzipReaders{}
-	requireReaderComesBack(t, readers, func() {
-		body := &httpBody{
-			transport: &transportReader{
-				reader: bytes.NewReader(stream),
-			},
-			negotiated: negotiatedBody{
-				Encoding: gzipEncoding,
-			},
-			gzip:  readers,
-			codec: decodeCodec(newEvents(testOptions())),
-		}
-		if _, err := body.read(); err != nil {
-			t.Fatalf("read: %v", err)
-		}
-	})
+	tests := []struct {
+		name   string
+		stream []byte
+		want   error
+	}{
+		{
+			name:   "a whole body",
+			stream: stream,
+		},
+		{
+			name:   "a body cut in the middle",
+			stream: stream[:len(stream)/2],
+			want:   errBadGzip,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			readers := &gzipReaders{}
+			requireReaderComesBack(t, readers, func() {
+				body := &httpBody{
+					transport: &transportReader{
+						reader: bytes.NewReader(tt.stream),
+					},
+					negotiated: negotiatedBody{
+						Encoding: gzipEncoding,
+					},
+					gzip:  readers,
+					codec: decodeCodec(newEvents(testOptions())),
+				}
+				if _, err := body.read(); !errors.Is(err, tt.want) {
+					t.Fatalf("read = %v, want %v", err, tt.want)
+				}
+			})
+		})
+	}
 }
 
 type failingReader struct {
