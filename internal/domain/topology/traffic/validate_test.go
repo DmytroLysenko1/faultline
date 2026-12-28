@@ -639,13 +639,13 @@ func TestNewAndRestoreRefuseWhatValidateRefuses(t *testing.T) {
 		{
 			name: "New",
 			build: func() (*traffic.Traffic, error) {
-				return traffic.New(limits, nil)
+				return traffic.New(limits, nil, nil)
 			},
 		},
 		{
 			name: "Restore",
 			build: func() (*traffic.Traffic, error) {
-				return traffic.Restore(limits, nil, nil, nil)
+				return traffic.Restore(limits, nil, nil, nil, nil)
 			},
 		},
 	}

@@ -139,6 +139,12 @@ func TestRateAndErrorRatio(t *testing.T) {
 			Args: red.SummarizeCounts(paneAt(stream.PaneEarly, 0), &red.Counts{Requests: 10, Failed: 1}, 2*time.Second),
 			Want: [2]float64{5, 0.1}},
 		{Name: "no requests", Args: red.SummarizeCounts(paneAt(stream.PaneOnTime, 1), &red.Counts{}, windowSize)},
+		{Name: "a window that began before the reading, no rate",
+			Args: red.SummarizeCounts(paneAt(stream.PaneOnTime, 1), &red.Counts{
+				Requests: 10,
+				Failed:   1,
+			}, 0),
+			Want: [2]float64{0, 0.1}},
 		{Name: "zero value"},
 	}
 	for _, tt := range tests {
@@ -187,7 +193,10 @@ func TestSummariesOutsideTheWindowAreWiringPanics(t *testing.T) {
 		Name string
 		Args func()
 	}{
-		{Name: "zero coverage", Args: func() { red.SummarizeCounts(paneAt(stream.PaneEarly, 0), &red.Counts{}, 0) }},
+		{
+			Name: "negative coverage",
+			Args: func() { red.SummarizeCounts(paneAt(stream.PaneEarly, 0), &red.Counts{}, -1) },
+		},
 		{Name: "coverage past the window", Args: func() {
 			red.SummarizeCounts(paneAt(stream.PaneEarly, 0), &red.Counts{}, windowSize+time.Nanosecond)
 		}},

@@ -133,12 +133,19 @@ func newRun(t testing.TB, early bool) *run {
 	return &run{t: t, watermark: watermark, windows: windows, recorder: recorder}
 }
 
+func begin[K comparable, C any](windows *stream.Windows[K, C], mark stream.Mark, anchor time.Time) {
+	windows.Begin(mark, anchor)
+	for window, found := windows.Expired(); found; window, found = windows.Expired() {
+		windows.Retire(window)
+	}
+}
+
 func (r *run) apply(b batch) {
 	candidate := candidateOf(b)
 	r.recorder.batch++
 	mark := r.watermark.Advance(b.receivedAt, candidate)
 	anchor := r.watermark.Anchor(candidate, b.receivedAt)
-	r.windows.Begin(mark, anchor)
+	begin(r.windows, mark, anchor)
 	for _, e := range b.events {
 		r.place(e, anchor)
 	}

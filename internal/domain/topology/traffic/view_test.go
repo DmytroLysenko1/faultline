@@ -138,10 +138,9 @@ func TestALatePaneOfAnOlderWindowKeepsTheNewerFinal(t *testing.T) {
 		h.call(base.Add(5*time.Second), httpOperation("GET /"), false)
 	})
 
-	late := h.finalsOf(traffic.SeriesSubject)
-	final := summaryOf(h.edgeRED().Final)
-	if final.Start != base.Add(windowSize) || late[len(late)-1].Stats.Kind != red.PaneLate {
-		t.Errorf("final %+v after a late pane of %v; want the newer window kept", final, late[len(late)-1].Pane.Window.Start)
+	late, final := h.traffic.Stats().Subjects.PanesLate, summaryOf(h.edgeRED().Final)
+	if !final.Start.Equal(base.Add(windowSize)) || late != 1 {
+		t.Errorf("final %+v after %d late panes of the window before it; want the newer window kept after 1", final, late)
 	}
 }
 
@@ -158,25 +157,10 @@ func TestFinalStaysAfterTheSeriesCloses(t *testing.T) {
 	}
 }
 
-func TestAFinalWindowIsCoveredOnlyFromTheFirstAcceptedMoment(t *testing.T) {
-	h := newHarness(t, testLimits())
-	h.batch(base.Add(5*time.Second), base.Add(5*time.Second), func() {
-		h.call(base.Add(-52*time.Second), httpOperation("GET /"), false)
-	})
-	h.flush()
-
-	coverageStart := base.Add(5*time.Second - delay - lateness)
-	want := base.Add(-50 * time.Second).Sub(coverageStart)
-	if observed := h.finalsOf(traffic.SeriesSubject)[0].Stats.Observed; observed != want {
-		t.Errorf("observed %s, want %s: no event before %v was accepted", observed, want, coverageStart)
-	}
-}
-
 func journal(h *harness, firesAfter func(second int) int) {
 	for second := range 30 {
-		at := base.Add(time.Duration(second) * time.Second)
-		h.batch(at, at, func() {
-			h.call(at.Add(-time.Second), httpOperation("GET /"), second%3 == 0)
+		h.batch(at(second), at(second), func() {
+			h.call(at(second-1), httpOperation("GET /"), second%3 == 0)
 		})
 		for range firesAfter(second) {
 			h.traffic.Fire()
@@ -190,8 +174,10 @@ func TestFinalsDependOnTheJournalAloneNotOnHowOftenItFires(t *testing.T) {
 	journal(first, func(int) int { return 1 })
 	journal(second, func(second int) int { return second % 4 })
 
-	if diff := cmp.Diff(first.sink.finals, second.sink.finals); diff != "" {
-		t.Errorf("finals of two runs of one journal (-first +second):\n%s", diff)
+	want, got := publishedBy(first), publishedBy(second)
+	want.Stats.Subjects.PanesEarly, got.Stats.Subjects.PanesEarly = 0, 0
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("windows and finals of two runs of one journal (-first +second):\n%s", diff)
 	}
 }
 

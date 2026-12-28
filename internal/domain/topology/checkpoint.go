@@ -56,30 +56,34 @@ func section(w *checkpoint.Writer, tag checkpoint.Tag, write func(*checkpoint.Wr
 	w.End()
 }
 
-func RestoreBuilder(limits *Limits, in io.Reader, options ...Option) (*Builder, error) {
+func RestoreBuilder(limits *Limits, in io.Reader, kept Continuity, options ...Option) (*Builder, error) {
 	r := checkpoint.NewReader(in)
-	if err := checkCompatible(limits, r); err != nil {
+	saved, err := compatible(limits, r)
+	if err != nil {
 		return nil, err
 	}
 	restored := unfilled(limits, options)
 	if err := restored.restore(r); err != nil {
 		return nil, err
 	}
+	if err := restored.resume(kept, saved); err != nil {
+		return nil, err
+	}
 	return restored, nil
 }
 
-func checkCompatible(limits *Limits, r *checkpoint.Reader) error {
+func compatible(limits *Limits, r *checkpoint.Reader) (*Limits, error) {
 	if r.Err() == nil && !readable(r.Version()) {
-		return fmt.Errorf("%w: version %d, want %d to %d", ErrCheckpointIncompatible, r.Version(),
+		return nil, fmt.Errorf("%w: version %d, want %d to %d", ErrCheckpointIncompatible, r.Version(),
 			oldestReadableVersion, CheckpointVersion)
 	}
 	r.Begin(sectionLimits)
 	saved := new(readLimits(r))
 	r.End()
 	if err := r.Err(); err != nil {
-		return err
+		return nil, err
 	}
-	return limits.accepts(saved)
+	return saved, limits.accepts(saved)
 }
 
 func readable(version uint32) bool {
@@ -144,7 +148,7 @@ func (b *Builder) restoreGraph(r *checkpoint.Reader) error {
 }
 
 func (b *Builder) restoreTraffic(r *checkpoint.Reader) error {
-	restored, err := traffic.Restore(b.limits.trafficLimits(), b.sink, subjectsOf(b.Graph), r)
+	restored, err := traffic.Restore(b.limits.trafficLimits(), b.windows, b.incomplete, subjectsOf(b.Graph), r)
 	b.Traffic = restored
 	return err
 }

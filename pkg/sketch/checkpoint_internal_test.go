@@ -20,6 +20,7 @@ func checkpointOne(t *testing.T, damage func(a *Arena, s *Sketch)) []byte {
 	for nanos := range int64(40) {
 		arena.Add(&s, nanos*nanos*1_000+1)
 	}
+	AssertFreeListsHoldTheRest(t, arena)
 	damage(arena, &s)
 	var out bytes.Buffer
 	w := checkpoint.NewWriter(&out, 1)

@@ -18,7 +18,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 )
 
@@ -58,21 +57,19 @@ func killLimits() topology.Limits {
 	return limits
 }
 
-func newBuilder(t *testing.T, sink *finalsSink) *topology.Builder {
+func restored(t *testing.T, store *processingtest.CheckpointStore) (processing.Resumed, *topologytest.WindowLog) {
 	t.Helper()
-	builder, err := topology.NewBuilder(new(killLimits()), telemetrytest.Epoch(), topology.WithFinalSink(sink))
+	log := &topologytest.WindowLog{}
+	resumed, err := processing.Resume(t.Context(), store, processing.ResumeRequest{
+		Partition: partition,
+		Limits:    new(killLimits()),
+		StartedAt: telemetrytest.Epoch(),
+		Options:   []topology.Option{topology.WithWindowSink(log), topology.WithIncompleteSink(log)},
+	})
 	if err != nil {
-		t.Fatalf("NewBuilder: %v", err)
+		t.Fatalf("Resume: %v", err)
 	}
-	return builder
-}
-
-type finalsSink struct {
-	got []traffic.Final
-}
-
-func (s *finalsSink) Final(final *traffic.Final) {
-	s.got = append(s.got, *final)
+	return resumed, log
 }
 
 type lastPublisher struct {
@@ -108,16 +105,17 @@ type scenario struct {
 }
 
 type outcome struct {
-	Finals []traffic.Final
-	Calls  uint64
-	Nodes  int
-	Edges  int
+	Windows []topologytest.LoggedWindow
+	Late    []topologytest.LoggedLateness
+	Calls   uint64
+	Nodes   int
+	Edges   int
 }
 
 type run struct {
 	reader  *processingtest.LogReader
 	store   *processingtest.CheckpointStore
-	builder *topology.Builder
+	resumed processing.Resumed
 }
 
 func openAt(t *testing.T, log *processingtest.RetainedLog, from uint64) *processingtest.LogReader {
@@ -137,11 +135,12 @@ func (s *scenario) process(ctx context.Context, t *testing.T, r *run) *lastPubli
 	}
 	r.reader.Clock, r.reader.PerReceive = clock, s.perReceive
 	publisher := &lastPublisher{}
-	pipeline, err := processing.NewPipeline(r.reader, r.builder, publisher, r.store, clock,
+	pipeline, err := processing.NewPipeline(r.reader, r.resumed.Builder, publisher, r.store, clock,
 		processing.Cadence{FirePeriod: s.firePeriod, MaxHeldBytes: s.maxHeld, CheckpointInterval: s.interval})
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
+	pipeline.ContinueFrom(&r.resumed)
 	if err := pipeline.Run(ctx); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -151,31 +150,40 @@ func (s *scenario) process(ctx context.Context, t *testing.T, r *run) *lastPubli
 func (s *scenario) uninterrupted(t *testing.T) outcome {
 	t.Helper()
 	log := processingtest.NewRetainedLog(partition, s.batches)
-	sink := &finalsSink{}
+	store := processingtest.NewCheckpointStore(t, log)
+	fresh, windows := restored(t, store)
 	publisher := s.process(t.Context(), t, &run{
-		reader: openAt(t, log, 1), store: processingtest.NewCheckpointStore(t, log), builder: newBuilder(t, sink),
+		reader:  openAt(t, log, 1),
+		store:   store,
+		resumed: fresh,
 	})
-	return observed(sink.got, publisher)
+	return observed(windows, publisher)
 }
 
-func observed(finals []traffic.Final, publisher *lastPublisher) outcome {
+func observed(windows *topologytest.WindowLog, publisher *lastPublisher) outcome {
 	return outcome{
-		Finals: finals,
-		Calls:  publisher.last.CallsTotal(),
-		Nodes:  len(publisher.last.Nodes),
-		Edges:  len(publisher.last.Edges),
+		Windows: windows.Windows,
+		Late:    windows.Late,
+		Calls:   publisher.last.CallsTotal(),
+		Nodes:   len(publisher.last.Nodes),
+		Edges:   len(publisher.last.Edges),
 	}
 }
 
 func (s *scenario) killed(t *testing.T, rng *rand.Rand, log *processingtest.RetainedLog,
-) (*processingtest.CheckpointStore, map[uint64][]traffic.Final) {
+) (*processingtest.CheckpointStore, map[uint64]topologytest.WindowLog) {
 	t.Helper()
+	fresh, windows := restored(t, processingtest.NewCheckpointStore(t, log))
 	store := processingtest.NewCheckpointStore(t, log)
-	sink := &finalsSink{}
 	reader := openAt(t, log, 1)
-	finalsAt := map[uint64][]traffic.Final{0: nil}
+	windowsAt := map[uint64]topologytest.WindowLog{
+		0: {},
+	}
 	store.OnBegin(func(*processing.CheckpointMeta) {
-		finalsAt[uint64(len(reader.HandedOut()))] = slices.Clone(sink.got)
+		windowsAt[uint64(len(reader.HandedOut()))] = topologytest.WindowLog{
+			Windows: slices.Clone(windows.Windows),
+			Late:    slices.Clone(windows.Late),
+		}
 	})
 	ctx, kill := context.WithCancel(t.Context())
 	defer kill()
@@ -183,11 +191,15 @@ func (s *scenario) killed(t *testing.T, rng *rand.Rand, log *processingtest.Reta
 		store.OnWrite(killOnWrite(rng, kill))
 	}
 	reader.KillAfter, reader.Kill = 1+rng.IntN(len(s.batches)/s.perReceive+2), kill
-	s.process(ctx, t, &run{reader: reader, store: store, builder: newBuilder(t, sink)})
+	s.process(ctx, t, &run{
+		reader:  reader,
+		store:   store,
+		resumed: fresh,
+	})
 	if store.Unfinished() != 0 {
 		t.Fatalf("%d checkpoint writers left open by the killed processor's pipeline", store.Unfinished())
 	}
-	return store, finalsAt
+	return store, windowsAt
 }
 
 func killOnWrite(rng *rand.Rand, kill context.CancelFunc) func() error {
@@ -202,7 +214,7 @@ func killOnWrite(rng *rand.Rand, kill context.CancelFunc) func() error {
 	}
 }
 
-func TestARestartedPipelinePublishesTheSameFinalsAsAnUninterruptedOne(t *testing.T) {
+func TestARestartedPipelinePublishesTheSameWindowsAsAnUninterruptedOne(t *testing.T) {
 	rng := rand.New(rand.NewPCG(killSeed, killSeed))
 	for index := range killScenarios {
 		s := &scenario{
@@ -214,9 +226,9 @@ func TestARestartedPipelinePublishesTheSameFinalsAsAnUninterruptedOne(t *testing
 		}
 		want := s.uninterrupted(t)
 		log := processingtest.NewRetainedLog(partition, s.batches)
-		store, finalsAt := s.killed(t, rng, log)
+		store, windowsAt := s.killed(t, rng, log)
 
-		got, through := s.restarted(t, log, store, finalsAt)
+		got, through := s.restarted(t, log, store, windowsAt)
 
 		if diff := cmp.Diff(want, got); diff != "" {
 			t.Fatalf("scenario %d: restarted after a checkpoint through %d of %d (-uninterrupted +restarted):\n%s",
@@ -226,27 +238,26 @@ func TestARestartedPipelinePublishesTheSameFinalsAsAnUninterruptedOne(t *testing
 }
 
 func (s *scenario) restarted(t *testing.T, log *processingtest.RetainedLog, store *processingtest.CheckpointStore,
-	finalsAt map[uint64][]traffic.Final,
+	windowsAt map[uint64]topologytest.WindowLog,
 ) (outcome, uint64) {
 	t.Helper()
-	sink := &finalsSink{}
-	restored, err := processing.Restore(t.Context(), store, partition, new(killLimits()), telemetrytest.Epoch(),
-		topology.WithFinalSink(sink))
-	if err != nil {
-		t.Fatalf("Restore: %v", err)
-	}
-	before, found := finalsAt[restored.Through.Sequence]
+	resumed, windows := restored(t, store)
+	through := resumed.Staked.After.Sequence
+	before, found := windowsAt[through]
 	if !found {
-		t.Fatalf("restored through %d, which no checkpoint began at", restored.Through.Sequence)
+		t.Fatalf("restored through %d, which no checkpoint began at", through)
 	}
 	publisher := s.process(t.Context(), t, &run{
-		reader: openAt(t, log, restored.Through.Next().Sequence), store: processingtest.NewCheckpointStore(t, log),
-		builder: restored.Builder,
+		reader:  openAt(t, log, through+1),
+		store:   processingtest.NewCheckpointStore(t, log),
+		resumed: resumed,
 	})
 	if publisher.last == nil {
-		publisher.last = restored.Builder.Snapshot()
+		publisher.last = resumed.Builder.Snapshot()
 	}
-	return observed(slices.Concat(before, sink.got), publisher), restored.Through.Sequence
+	windows.Windows = slices.Concat(before.Windows, windows.Windows)
+	windows.Late = slices.Concat(before.Late, windows.Late)
+	return observed(windows, publisher), through
 }
 
 func TestAKilledProcessorWithoutACheckpointRestartsFromTheFirstRecord(t *testing.T) {
@@ -257,10 +268,10 @@ func TestAKilledProcessorWithoutACheckpointRestartsFromTheFirstRecord(t *testing
 	if err != nil || restored.Found {
 		t.Fatalf("Restore = %+v, %v; want a fresh start", restored, err)
 	}
-	if _, err := log.Open(restored.Through.Next()); err != nil {
+	if _, err := log.Open(restored.Meta.Position.Next()); err != nil {
 		t.Errorf("the first record is not readable: %v", err)
 	}
-	if _, err := log.Open(restored.Through); !errors.Is(err, processingtest.ErrRetentionPassed) {
+	if _, err := log.Open(restored.Meta.Position); !errors.Is(err, processingtest.ErrRetentionPassed) {
 		t.Errorf("opening before the first record = %v, want ErrRetentionPassed", err)
 	}
 }

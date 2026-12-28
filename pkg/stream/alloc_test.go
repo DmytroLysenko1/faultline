@@ -34,7 +34,10 @@ func TestSteadyStateBatchesDoNotAllocate(t *testing.T) {
 	now := at(time.Hour)
 	cycle := func() {
 		now = now.Add(windowSize)
-		windows.Begin(stream.Mark{Time: now, Known: true}, now)
+		begin(windows, stream.Mark{
+			Time:  now,
+			Known: true,
+		}, now)
 		for key := range capacity {
 			windows.Locate(key, now)
 			for late := range 3 {
@@ -68,7 +71,10 @@ func firstBatchMallocs(t *testing.T) uint64 {
 	t.Helper()
 	windows := newCountingWindows(t, capacity, false)
 	start := at(time.Hour)
-	windows.Begin(stream.Mark{Time: start, Known: true}, start)
+	begin(windows, stream.Mark{
+		Time:  start,
+		Known: true,
+	}, start)
 	for key := range capacity {
 		for window := range 4 {
 			windows.Locate(key, start.Add(time.Duration(window)*windowSize))
@@ -76,7 +82,10 @@ func firstBatchMallocs(t *testing.T) uint64 {
 	}
 	windows.End()
 	mark := start.Add(4 * windowSize)
-	windows.Begin(stream.Mark{Time: mark, Known: true}, mark)
+	begin(windows, stream.Mark{
+		Time:  mark,
+		Known: true,
+	}, mark)
 
 	return mallocsDuring(func() {
 		for key := range capacity {

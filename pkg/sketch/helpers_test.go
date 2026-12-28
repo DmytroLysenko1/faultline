@@ -15,6 +15,8 @@ const (
 	defaultBudget   = 8 << 20
 	concedeBudget   = 4 << 20
 	smallBudget     = 4 << 20
+	burstBudget     = 256 << 10
+	narrowBins      = 16
 	minimalBudget   = sketch.MaxEntriesPerSketch
 	medianLatencyNs = 5_000_000
 	fuzzBudget      = 1 << 20

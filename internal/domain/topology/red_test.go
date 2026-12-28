@@ -9,10 +9,10 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
@@ -32,14 +32,20 @@ const (
 	redMaxDisplaced = 5 * time.Second
 	redBatchMax     = 7
 	redReceiveLag   = 2 * time.Second
+	redLatencyMax   = 2 * time.Second
+	redNetwork      = 70 * time.Millisecond
 )
 
-type finalsSink struct {
-	got []traffic.Final
+func longKnown() topology.Continuity {
+	return topologytest.KnownSince(telemetrytest.Epoch().Add(-redFlushAhead))
 }
 
-func (s *finalsSink) Final(final *traffic.Final) {
-	s.got = append(s.got, *final)
+func loggedBuilder(t *testing.T, limits *topology.Limits) (*topology.Builder, *topologytest.WindowLog) {
+	t.Helper()
+	log := &topologytest.WindowLog{}
+	builder := newTestBuilder(t, limits, topology.WithWindowSink(log), topology.WithIncompleteSink(log))
+	builder.Traffic.Continuity = longKnown()
+	return builder, log
 }
 
 func receivedAt(t *testing.T, at time.Time, spans ...span.Span) batch.Batch {
@@ -294,65 +300,79 @@ func TestStructureChangesOnlyWithANewNodeOrEdge(t *testing.T) {
 	}
 }
 
-func TestFinalSinkSeesSubjectAndOperationFinals(t *testing.T) {
-	sink := &finalsSink{}
-	builder := newTestBuilder(t, builderLimits(), topology.WithFinalSink(sink))
+func TestTheWindowSinkSeesSubjectAndOperationRows(t *testing.T) {
+	builder, log := loggedBuilder(t, builderLimits())
 	start := telemetrytest.Epoch()
 	builder.Apply(new(receivedAt(t, start.Add(time.Second), threeCallsOneFailed(t, start.Add(time.Second))...)))
 	flush(builder, start)
-	type final struct {
-		Series traffic.SeriesKey
-		Stats  red.WindowStats
-	}
-	got := make([]final, 0, len(sink.got))
-	for i := range sink.got {
-		got = append(got, final{Series: sink.got[i].Series, Stats: redOf(sink.got[i].Stats)})
-	}
+
 	frontend, cart := telemetrytest.Service("frontend"), telemetrytest.Service("cart")
-	stats := func(requests, failed, samples uint64) red.WindowStats {
-		return red.WindowStats{
-			StartUnixNano:  start.UnixNano(),
-			Kind:           red.PaneOnTime,
-			Requests:       requests,
-			Failed:         failed,
-			LatencySamples: samples,
+	edge := topologytest.Series{
+		Kind:    traffic.SeriesSubject,
+		Subject: traffic.SubjectEdge,
+		Caller:  frontend,
+		Callee:  cart,
+	}
+	served := topologytest.Series{
+		Kind:    traffic.SeriesSubject,
+		Subject: traffic.SubjectNode,
+		Callee:  cart,
+	}
+	latency := topologytest.LatencyBins(t, topologytest.TimedLatency, topologytest.TimedLatency, topologytest.TimedLatency)
+	row := func(series topologytest.Series, requests, failed uint64, latency []byte) topologytest.LoggedRow {
+		return topologytest.LoggedRow{
+			From:   start,
+			Series: series,
+			Counts: red.Counts{
+				Requests: requests,
+				Failed:   failed,
+			},
+			Latency: latency,
 		}
 	}
-	operationSeries := func(subject traffic.SubjectKind, caller resource.ServiceRef, name string) traffic.SeriesKey {
-		return traffic.SeriesKey{
-			Kind:      traffic.SeriesOperation,
-			Subject:   subject,
-			Caller:    caller,
-			Callee:    cart,
-			Protocol:  operation.ProtocolHTTP,
-			Operation: name,
+	of := func(subject topologytest.Series, name string) topologytest.Series {
+		subject.Kind = traffic.SeriesOperation
+		subject.Operation = operation.Operation{
+			Protocol: operation.ProtocolHTTP,
+			Name:     name,
 		}
+		return subject
 	}
-	edge := traffic.SeriesKey{Kind: traffic.SeriesSubject, Subject: traffic.SubjectEdge, Caller: frontend, Callee: cart}
-	served := traffic.SeriesKey{Kind: traffic.SeriesSubject, Subject: traffic.SubjectNode, Callee: cart}
-	want := []final{
-		{Series: edge, Stats: stats(3, 1, 3)},
-		{Series: served, Stats: stats(3, 1, 3)},
-		{Series: operationSeries(traffic.SubjectEdge, frontend, "POST /cart"), Stats: stats(1, 0, 0)},
-		{Series: operationSeries(traffic.SubjectEdge, frontend, "GET /checkout"), Stats: stats(1, 1, 0)},
-		{Series: operationSeries(traffic.SubjectEdge, frontend, "GET /cart"), Stats: stats(1, 0, 0)},
-		{Series: operationSeries(traffic.SubjectNode, resource.ServiceRef{}, "POST /cart"), Stats: stats(1, 0, 0)},
-		{Series: operationSeries(traffic.SubjectNode, resource.ServiceRef{}, "GET /checkout"), Stats: stats(1, 1, 0)},
-		{Series: operationSeries(traffic.SubjectNode, resource.ServiceRef{}, "GET /cart"), Stats: stats(1, 0, 0)},
+	want := []topologytest.LoggedRow{
+		row(edge, 3, 1, latency),
+		row(served, 3, 1, latency),
+		row(of(edge, "POST /cart"), 1, 0, nil),
+		row(of(edge, "GET /checkout"), 1, 1, nil),
+		row(of(edge, "GET /cart"), 1, 0, nil),
+		row(of(served, "POST /cart"), 1, 0, nil),
+		row(of(served, "GET /checkout"), 1, 1, nil),
+		row(of(served, "GET /cart"), 1, 0, nil),
 	}
-	sortFinals := cmpopts.SortSlices(func(a, b final) int {
+	sortRows := cmpopts.SortSlices(func(a, b topologytest.LoggedRow) int {
 		return stdcmp.Or(
 			stdcmp.Compare(a.Series.Kind, b.Series.Kind),
 			stdcmp.Compare(a.Series.Subject, b.Series.Subject),
-			stdcmp.Compare(a.Series.Operation, b.Series.Operation),
+			stdcmp.Compare(a.Series.Operation.Name, b.Series.Operation.Name),
 		)
 	})
-	if diff := cmp.Diff(want, got, sortFinals); diff != "" {
-		t.Errorf("finals mismatch (-want +got):\n%s", diff)
+	if diff := cmp.Diff(want, log.Rows(), sortRows); diff != "" {
+		t.Errorf("rows mismatch (-want +got):\n%s", diff)
+	}
+	snapshot := builder.Snapshot()
+	final := subjectRED{Final: red.WindowStats{
+		StartUnixNano:  start.UnixNano(),
+		Kind:           red.PaneOnTime,
+		Requests:       3,
+		Failed:         1,
+		LatencySamples: 3,
+	}}
+	shown := []subjectRED{edgeRED(t, snapshot, "frontend", "cart"), nodeRED(t, snapshot, "cart")}
+	if diff := cmp.Diff([]subjectRED{final, final}, shown); diff != "" {
+		t.Errorf("[edge, node] finals mismatch (-want +got):\n%s", diff)
 	}
 }
 
-func TestBuilderWithoutAFinalSinkStillClosesWindows(t *testing.T) {
+func TestBuilderWithoutAWindowSinkStillClosesWindows(t *testing.T) {
 	builder := newTestBuilder(t, builderLimits())
 	start := telemetrytest.Epoch()
 	builder.Apply(new(receivedAt(t, start.Add(time.Second), threeCallsOneFailed(t, start.Add(time.Second))...)))
@@ -371,7 +391,20 @@ type redCall struct {
 	Caller string
 	Callee string
 	End    time.Time
+	Worked time.Duration
 	Failed bool
+}
+
+func (c *redCall) waited() time.Duration {
+	return c.Worked + redNetwork
+}
+
+func (c *redCall) spans(t *testing.T) []span.Span {
+	t.Helper()
+	pair := topologytest.TimedPair(t, c.Trace, c.Caller, c.Callee, c.End, c.Failed)
+	pair[0].Interval = topologytest.Lasting(c.waited(), c.End)
+	pair[1].Interval = topologytest.Lasting(c.Worked, c.End)
+	return pair
 }
 
 func redScenario(rng *rand.Rand) []redCall {
@@ -386,6 +419,7 @@ func redScenario(rng *rand.Rand) []redCall {
 			Caller: caller,
 			Callee: callee,
 			End:    end,
+			Worked: time.Duration(rng.Int64N(int64(redLatencyMax))),
 			Failed: rng.IntN(redFailOneIn) == 0,
 		}
 		displaced[calls[i].Trace] = end.Add(time.Duration(rng.Int64N(int64(redMaxDisplaced))))
@@ -405,9 +439,9 @@ func redBatches(t *testing.T, rng *rand.Rand, calls []redCall) []batch.Batch {
 	for len(calls) > 0 {
 		size := min(len(calls), 1+rng.IntN(redBatchMax))
 		spans := make([]span.Span, 0, 2*size)
-		for _, current := range calls[:size] {
-			spans = append(spans, topologytest.TimedPair(t, current.Trace, current.Caller, current.Callee, current.End, current.Failed)...)
-			latest = later(latest, current.End)
+		for i := range calls[:size] {
+			spans = append(spans, calls[i].spans(t)...)
+			latest = later(latest, calls[i].End)
 		}
 		latest = latest.Add(time.Duration(rng.Int64N(int64(redReceiveLag))))
 		batches = append(batches, receivedAt(t, latest, spans...))
@@ -424,60 +458,92 @@ func later(first, second time.Time) time.Time {
 }
 
 type redKey struct {
-	Series traffic.SeriesKey
+	Series topologytest.Series
 	Start  int64
 }
 
-type redCounts struct {
+type redRow struct {
 	Requests, Failed uint64
+	Latency          []byte
+}
+
+type redTruth struct {
+	Row       redRow
+	Latencies []time.Duration
 }
 
 func windowStart(at time.Time) int64 {
 	return at.Truncate(redWindow).UnixNano()
 }
 
-func oracleRED(calls []redCall) map[redKey]redCounts {
-	truth := make(map[redKey]redCounts)
-	add := func(series traffic.SeriesKey, current *redCall) {
+func oracleRED(t *testing.T, calls []redCall) map[redKey]redRow {
+	t.Helper()
+	truth := make(map[redKey]redTruth)
+	add := func(series topologytest.Series, current *redCall, latencies ...time.Duration) {
 		key := redKey{Series: series, Start: windowStart(current.End)}
-		counts := truth[key]
-		counts.Requests++
+		counted := truth[key]
+		counted.Row.Requests++
 		if current.Failed {
-			counts.Failed++
+			counted.Row.Failed++
 		}
-		truth[key] = counts
+		counted.Latencies = append(counted.Latencies, latencies...)
+		truth[key] = counted
 	}
 	for i := range calls {
 		current := &calls[i]
 		caller, callee := telemetrytest.Service(current.Caller), telemetrytest.Service(current.Callee)
 		name := topologytest.OperationOf(current.Trace)
-		edge := traffic.SeriesKey{Kind: traffic.SeriesSubject, Subject: traffic.SubjectEdge, Caller: caller, Callee: callee}
-		served := traffic.SeriesKey{Kind: traffic.SeriesSubject, Subject: traffic.SubjectNode, Callee: callee}
-		add(edge, current)
-		add(served, current)
-		for _, subject := range []traffic.SeriesKey{edge, served} {
-			subject.Kind, subject.Protocol, subject.Operation = traffic.SeriesOperation, operation.ProtocolHTTP, name
+		edge := topologytest.Series{
+			Kind:    traffic.SeriesSubject,
+			Subject: traffic.SubjectEdge,
+			Caller:  caller,
+			Callee:  callee,
+		}
+		served := topologytest.Series{
+			Kind:    traffic.SeriesSubject,
+			Subject: traffic.SubjectNode,
+			Callee:  callee,
+		}
+		add(edge, current, current.waited())
+		add(served, current, current.Worked)
+		for _, subject := range []topologytest.Series{edge, served} {
+			subject.Kind = traffic.SeriesOperation
+			subject.Operation = operation.Operation{
+				Protocol: operation.ProtocolHTTP,
+				Name:     name,
+			}
 			add(subject, current)
 		}
 	}
-	return truth
+	return lo.MapEntries(truth, func(key redKey, counted redTruth) (redKey, redRow) {
+		if len(counted.Latencies) > 0 {
+			counted.Row.Latency = topologytest.LatencyBins(t, counted.Latencies...)
+		}
+		return key, counted.Row
+	})
 }
 
-func lastFinals(finals []traffic.Final) map[redKey]redCounts {
-	got := make(map[redKey]redCounts, len(finals))
-	for i := range finals {
-		current := &finals[i]
-		key := redKey{Series: current.Series, Start: current.Stats.StartUnixNano}
-		got[key] = redCounts{Requests: current.Stats.Requests, Failed: current.Stats.Failed}
+func countedBySeries(rows []topologytest.LoggedRow) map[redKey]redRow {
+	got := make(map[redKey]redRow, len(rows))
+	for i := range rows {
+		row := &rows[i]
+		key := redKey{
+			Series: row.Series,
+			Start:  row.From.UnixNano(),
+		}
+		counted := got[key]
+		counted.Requests += row.Counts.Requests
+		counted.Failed += row.Counts.Failed
+		counted.Latency = append(counted.Latency, row.Latency...)
+		got[key] = counted
 	}
 	return got
 }
 
-func TestFinalREDMatchesTheOracle(t *testing.T) {
+func TestTheRowsMatchTheOracle(t *testing.T) {
 	rng := rand.New(rand.NewPCG(redSeed, redSeed))
 	for scenario := range redScenarios {
-		sink := &finalsSink{}
-		builder := newTestBuilder(t, builderLimits(), topology.WithFinalSink(sink))
+		builder, log := loggedBuilder(t, builderLimits())
 		calls := redScenario(rng)
 		for _, received := range redBatches(t, rng, calls) {
 			builder.Apply(&received)
@@ -486,8 +552,8 @@ func TestFinalREDMatchesTheOracle(t *testing.T) {
 			}
 		}
 		flush(builder, telemetrytest.Epoch().Add(redWindowsSpan*redWindow))
-		if diff := cmp.Diff(oracleRED(calls), lastFinals(sink.got)); diff != "" {
-			t.Fatalf("scenario %d: finals differ from the recount of true calls (-want +got):\n%s", scenario, diff)
+		if diff := cmp.Diff(oracleRED(t, calls), countedBySeries(log.Rows())); diff != "" {
+			t.Fatalf("scenario %d: rows differ from the recount of true calls (-want +got):\n%s", scenario, diff)
 		}
 		checkFlushedAccounting(t, scenario, builder.Snapshot())
 	}
@@ -546,14 +612,18 @@ func TestSnapshotMatchesSummariesByHandleNotByPosition(t *testing.T) {
 	}
 }
 
-func TestFinalsAreAFunctionOfTheJournal(t *testing.T) {
+func TestWindowsAreAFunctionOfTheJournal(t *testing.T) {
 	rng := rand.New(rand.NewPCG(redSeed, redSeed+1))
 	for scenario := range redScenarios {
 		journal := redBatches(t, rng, redScenario(rng))
 		fireEvery := 1 + rng.IntN(len(journal))
-		replay := func(fires func(index int) bool) []traffic.Final {
-			sink := &finalsSink{}
-			builder := newTestBuilder(t, builderLimits(), topology.WithFinalSink(sink))
+		type closed struct {
+			Windows []topologytest.LoggedWindow
+			Nodes   []topology.NodeView
+			Edges   []topology.EdgeView
+		}
+		replay := func(fires func(index int) bool) closed {
+			builder, log := loggedBuilder(t, builderLimits())
 			for index, received := range journal {
 				builder.Apply(&received)
 				if fires(index) {
@@ -561,12 +631,17 @@ func TestFinalsAreAFunctionOfTheJournal(t *testing.T) {
 				}
 			}
 			flush(builder, telemetrytest.Epoch().Add(redWindowsSpan*redWindow))
-			return sink.got
+			snapshot := builder.Snapshot()
+			return closed{
+				Windows: log.Windows,
+				Nodes:   snapshot.Nodes,
+				Edges:   snapshot.Edges,
+			}
 		}
 		never := replay(func(int) bool { return false })
 		sometimes := replay(func(index int) bool { return index%fireEvery == 0 })
 		if diff := cmp.Diff(never, sometimes); diff != "" {
-			t.Fatalf("scenario %d: Fire every %d batches changed the finals (-never +sometimes):\n%s",
+			t.Fatalf("scenario %d: Fire every %d batches changed the windows (-never +sometimes):\n%s",
 				scenario, fireEvery, diff)
 		}
 	}

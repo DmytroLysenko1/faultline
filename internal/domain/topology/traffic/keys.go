@@ -1,8 +1,6 @@
 package traffic
 
 import (
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/cardinality"
 )
 
@@ -20,15 +18,6 @@ const (
 	SeriesOperation
 	SeriesOverflow
 )
-
-type SeriesKey struct {
-	Kind      SeriesKind
-	Subject   SubjectKind
-	Caller    resource.ServiceRef
-	Callee    resource.ServiceRef
-	Protocol  operation.Protocol
-	Operation string
-}
 
 type subjectKey struct {
 	Subject int32

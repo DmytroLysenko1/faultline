@@ -48,6 +48,7 @@ type Limits struct {
 	MaxSeries       int
 	MaxPerService   int
 	SketchEntries   int
+	PairingTTL      time.Duration
 }
 
 type bounds struct {
@@ -212,6 +213,7 @@ func (l *Limits) overflowOptions() stream.Options {
 }
 
 type Traffic struct {
+	Continuity Continuity
 	limits     Limits
 	watermark  *stream.Watermark
 	arena      *sketch.Arena
@@ -219,19 +221,22 @@ type Traffic struct {
 	subjects   *stream.Windows[subjectKey, red.Cell]
 	operations *stream.Windows[operationKey, red.Counts]
 	overflow   *stream.Windows[subjectKey, red.Counts]
-	sink       FinalSink
+	windows    windowSink
+	incomplete incompleteSink
 	book       subjectBook
 	views      views
 	untimedAt  time.Time
 	counters   counters
-	final      Final
+	uncovered  uint64
+	recording  bool
+	turn       uint64
 }
 
-func New(limits *Limits, sink FinalSink) (*Traffic, error) {
+func New(limits *Limits, windows windowSink, incomplete incompleteSink) (*Traffic, error) {
 	if err := limits.admit(); err != nil {
 		return nil, err
 	}
-	built := unfilled(limits, sink)
+	built := unfilled(limits, windows, incomplete)
 	if err := built.buildState(); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidLimits, err)
 	}
@@ -241,15 +246,19 @@ func New(limits *Limits, sink FinalSink) (*Traffic, error) {
 	return built, nil
 }
 
-func unfilled(limits *Limits, sink FinalSink) *Traffic {
-	if sink == nil {
-		sink = discard{}
+func unfilled(limits *Limits, windows windowSink, incomplete incompleteSink) *Traffic {
+	if windows == nil {
+		windows = unwatched{}
+	}
+	if incomplete == nil {
+		incomplete = unwatched{}
 	}
 	return &Traffic{
-		limits: *limits,
-		sink:   sink,
-		book:   newSubjectBook(limits.MaxNodes, limits.MaxEdges),
-		views:  newViews(limits.MaxNodes, limits.MaxEdges),
+		limits:     *limits,
+		windows:    windows,
+		incomplete: incomplete,
+		book:       newSubjectBook(limits.MaxNodes, limits.MaxEdges),
+		views:      newViews(limits.MaxNodes, limits.MaxEdges),
 	}
 }
 

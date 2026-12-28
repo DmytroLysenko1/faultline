@@ -42,7 +42,7 @@ func SummarizeCounts(pane stream.Pane, counts *Counts, observed time.Duration) W
 	if counts.Failed > counts.Requests {
 		panic(fmt.Sprintf("red: %d failed of %d requests", counts.Failed, counts.Requests))
 	}
-	if size := pane.Window.End.Sub(pane.Window.Start); observed <= 0 || observed > size {
+	if size := pane.Window.End.Sub(pane.Window.Start); observed < 0 || observed > size {
 		panic(fmt.Sprintf("red: observed %s outside the window of %s", observed, size))
 	}
 	return WindowStats{
@@ -56,7 +56,7 @@ func SummarizeCounts(pane stream.Pane, counts *Counts, observed time.Duration) W
 }
 
 func (s WindowStats) Rate() float64 {
-	if s.IsZero() {
+	if s.Observed == 0 {
 		return 0
 	}
 	return float64(s.Requests) / s.Observed.Seconds()

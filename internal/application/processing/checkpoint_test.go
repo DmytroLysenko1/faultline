@@ -143,9 +143,10 @@ func assertCommitted(t *testing.T, store *processingtest.CheckpointStore, want [
 }
 
 func committedThrough(store *processingtest.CheckpointStore) []uint64 {
-	var through []uint64
-	for _, meta := range store.Committed() {
-		through = append(through, meta.Position.Sequence)
+	committed := store.Committed()
+	through := make([]uint64, len(committed))
+	for i := range committed {
+		through[i] = committed[i].Position.Sequence
 	}
 	return through
 }

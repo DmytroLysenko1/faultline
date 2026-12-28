@@ -84,7 +84,7 @@ func TestClassifyAndLocateApplyTheSamePlacementRules(t *testing.T) {
 func placeOnce(t *testing.T, mark stream.Mark, anchor, eventAt time.Time) outcome {
 	t.Helper()
 	r := newRun(t, false)
-	r.windows.Begin(mark, anchor)
+	begin(r.windows, mark, anchor)
 	classified := r.windows.Classify(eventAt)
 	c, placement, _ := r.windows.Locate(1, eventAt)
 	if c != nil {
@@ -93,7 +93,10 @@ func placeOnce(t *testing.T, mark stream.Mark, anchor, eventAt time.Time) outcom
 	r.windows.End()
 	got := outcome{Placement: placement, Window: -1, Counts: countsOf(r.windows)}
 	farAhead := at(24 * time.Hour)
-	r.windows.Begin(stream.Mark{Time: farAhead, Known: true}, farAhead)
+	begin(r.windows, stream.Mark{
+		Time:  farAhead,
+		Known: true,
+	}, farAhead)
 	r.windows.End()
 	for key := range r.recorder.retired {
 		got.Window = key.window

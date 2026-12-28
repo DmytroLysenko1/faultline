@@ -46,6 +46,10 @@ type batchState struct {
 	anchorID  int64
 }
 
+func (b *batchState) horizonEnd(slots int64) int64 {
+	return b.firstLive + slots
+}
+
 type Windows[K comparable, C any] struct {
 	cfg      Config
 	slotsPer int64

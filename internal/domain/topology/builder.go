@@ -33,14 +33,15 @@ type Limits struct {
 }
 
 type Builder struct {
-	limits    Limits
-	Matcher   *matcher.Matcher
-	Graph     *graph.Graph
-	Traffic   *traffic.Traffic
-	sink      traffic.FinalSink
-	change    graph.Change
-	served    []int
-	published published
+	limits     Limits
+	Matcher    *matcher.Matcher
+	Graph      *graph.Graph
+	Traffic    *traffic.Traffic
+	windows    windowSink
+	incomplete incompleteSink
+	change     graph.Change
+	served     []int
+	published  published
 }
 
 func NewBuilder(limits *Limits, startedAt time.Time, options ...Option) (*Builder, error) {
@@ -70,7 +71,7 @@ func (b *Builder) fill(startedAt time.Time) error {
 	if b.Graph, err = graph.New(b.limits.graphLimits(), startedAt); err != nil {
 		return err
 	}
-	b.Traffic, err = traffic.New(b.limits.trafficLimits(), b.sink)
+	b.Traffic, err = traffic.New(b.limits.trafficLimits(), b.windows, b.incomplete)
 	return err
 }
 
@@ -111,6 +112,7 @@ func (l *Limits) trafficLimits() *traffic.Limits {
 		MaxSeries:       l.MaxSeries,
 		MaxPerService:   l.MaxOperationsPerService,
 		SketchEntries:   l.SketchEntries,
+		PairingTTL:      l.PairingTTL,
 	}
 }
 
@@ -134,7 +136,7 @@ func (b *Builder) gatherChange(received *batch.Batch) {
 }
 
 func (b *Builder) recordTraffic(received *batch.Batch, applied *graph.Applied) {
-	b.Traffic.Begin(received)
+	b.Traffic.Begin(received, b.Graph.RefusedNodesAt(b.limits.MaxNodes))
 	for i, edge := range applied.CallEdges {
 		b.Traffic.RecordCall(edge, applied.CallCallees[i], &b.change.Calls[i])
 	}

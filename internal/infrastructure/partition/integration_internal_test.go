@@ -93,7 +93,8 @@ func TestTheNextStartResumesFromTheFinalCheckpointAndDoesNotRereadWhatItCovers(t
 	first := startPartition(t, config, cluster.URLs())
 	servedWithRecords(t, first, firstTrace, cluster.URLs()...)
 	first.StopCleanly(t)
-	if through, _ := first.Logs.Event(t, eventCheckpointStopped)["committed_through"].(float64); through == 0 {
+	through, _ := first.Logs.Event(t, eventCheckpointStopped)["committed_through"].(float64)
+	if through == 0 {
 		t.Fatalf("checkpoint.stopped %v, want a committed position", first.Logs.Event(t, eventCheckpointStopped))
 	}
 
@@ -107,6 +108,17 @@ func TestTheNextStartResumesFromTheFinalCheckpointAndDoesNotRereadWhatItCovers(t
 	if resumed["found"] != true || resumed["after"] == float64(0) {
 		t.Errorf("second feed_resumed %v, want the final checkpoint found", resumed)
 	}
+	since := first.unit.resumed.Builder.Continuity().Since
+	if since.IsZero() {
+		t.Fatal("the first life left no bound")
+	}
+	if got := second.unit.resumed.Builder.Continuity().Since; !got.Equal(since) {
+		t.Errorf("the second life reads without a gap since %s, want the bound of the first life %s", got, since)
+	}
+	difftest.Assert(t, "the position the second life starts from", uint64(through), second.unit.feed.Standing().Position)
+	difftest.Assert(t, "work of the second life after its final checkpoint", processing.CheckpointStats{
+		AppliedThrough: uint64(through) + second.unit.feed.Stats().Read,
+	}, second.unit.pipeline.CheckpointStats())
 }
 
 func TestASecondPartitionRemindsWithTheHolderWhileWaitingAndTakesOverOnRelease(t *testing.T) {

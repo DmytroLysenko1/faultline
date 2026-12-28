@@ -93,19 +93,27 @@ func TestDOTLabelsShowRateErrorsAndP95OfTheSettledWindowOrElseTheLiveOne(t *test
 			Want: shown("~2.5/s err 10.0% p95 45.7ms"),
 		},
 		{
-			Name: "a final window without observed time falls back to the live one",
+			Name: "a final window without observed time still wins and leaves out only the rate",
 			Args: panes{
-				Final: pane(25, 1, 0),
+				Final: timed(pane(25, 1, 0), 45678*time.Microsecond),
+				Live:  pane(10, 0, 4*time.Second),
+			},
+			Want: shown("err 4.0% p95 45.7ms"),
+		},
+		{
+			Name: "a live window without observed time stays marked and leaves out only the rate",
+			Args: panes{
+				Live: timed(pane(10, 1, 0), 45678*time.Microsecond),
+			},
+			Want: shown("~err 10.0% p95 45.7ms"),
+		},
+		{
+			Name: "a final window with neither requests nor observed time falls back to the live one",
+			Args: panes{
+				Final: pane(0, 0, 0),
 				Live:  pane(10, 0, 4*time.Second),
 			},
 			Want: shown("~2.5/s err 0.0%"),
-		},
-		{
-			Name: "a live window without observed time shows nothing",
-			Args: panes{
-				Live: pane(10, 0, 0),
-			},
-			Want: shown(""),
 		},
 		{
 			Name: "no windows show only the counters",

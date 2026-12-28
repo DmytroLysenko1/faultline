@@ -27,6 +27,7 @@ type CheckpointMeta struct {
 	RecordVersion     uint8
 	LimitsHash        uint64
 	RulesHash         uint32
+	Continuity        topology.Continuity
 }
 
 type CheckpointWriter interface {
@@ -178,7 +179,7 @@ func (c *checkpointer) save(
 	builder *topology.Builder,
 	open writerOpener,
 ) (CheckpointStep, error) {
-	writer, err := c.writer(ctx, open)
+	writer, err := c.writer(ctx, builder, open)
 	if err != nil {
 		return CheckpointBegin, err
 	}
@@ -194,10 +195,15 @@ func (c *checkpointer) save(
 	return CheckpointClose, nil
 }
 
-func (c *checkpointer) writer(ctx context.Context, open writerOpener) (CheckpointWriter, error) {
+func (c *checkpointer) writer(
+	ctx context.Context,
+	builder *topology.Builder,
+	open writerOpener,
+) (CheckpointWriter, error) {
 	writer, err := open(ctx, &CheckpointMeta{
 		Position:   c.through,
 		ReceivedAt: c.receivedAt,
+		Continuity: builder.Continuity(),
 	})
 	if err := checkedBegin(writer, err); err != nil {
 		return nil, fmt.Errorf("begin checkpoint through %d: %w", c.through.Sequence, err)

@@ -301,7 +301,7 @@ func TestGeneratedAtFollowsTheClockBackAfterAJump(t *testing.T) {
 	})
 	ahead := services.CurrentView()
 	for seconds := range 36 {
-		services.Begin(telemetrytest.Epoch().Add(time.Duration(seconds)*time.Second), false)
+		services.Begin(telemetrytest.At(seconds), false)
 	}
 	services.Apply(&graph.Change{
 		Services: []resource.ServiceRef{
@@ -396,7 +396,7 @@ func TestEveryViewHoldsTheWholeGraphSortedAnew(t *testing.T) {
 	for scenario := range scenarios {
 		services := newTestGraph(t, restoreLimits)
 		for step := range steps {
-			services.Begin(telemetrytest.Epoch().Add(time.Duration(step)*time.Second), false)
+			services.Begin(telemetrytest.At(step), false)
 			services.Apply(new(randomChange(rng)))
 			if rng.IntN(3) == 0 {
 				continue
@@ -505,4 +505,46 @@ func fullGraph(t *testing.T, limits graph.Limits) *graph.Graph {
 	})
 	built.CurrentView()
 	return built
+}
+
+func TestAGraphRefusedServicesOnlyWhereItHadNoRoom(t *testing.T) {
+	tests := []struct {
+		Name  string
+		Args  []resource.ServiceRef
+		Limit int
+		Want  bool
+	}{
+		{
+			Name:  "at its limit, nobody refused",
+			Args:  services("frontend", "cart"),
+			Limit: 2,
+		},
+		{
+			Name:  "a third service refused at two",
+			Args:  services("frontend", "cart", "payment"),
+			Limit: 2,
+			Want:  true,
+		},
+		{
+			Name:  "a third service refused at two, asked for three",
+			Args:  services("frontend", "cart", "payment"),
+			Limit: 3,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.Name, func(t *testing.T) {
+			built := newTestGraph(t, graph.Limits{
+				MaxNodes: 2,
+				MaxEdges: 1,
+			})
+			built.Begin(telemetrytest.Epoch(), false)
+			built.Apply(&graph.Change{
+				Services: tt.Args,
+			})
+
+			if got := built.RefusedNodesAt(tt.Limit); got != tt.Want {
+				t.Errorf("RefusedNodesAt(%d) = %t, want %t", tt.Limit, got, tt.Want)
+			}
+		})
+	}
 }

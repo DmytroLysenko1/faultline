@@ -14,6 +14,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/handle"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/red"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 )
@@ -54,26 +55,40 @@ func trafficCheckpoint(t *testing.T, built *traffic.Traffic) []byte {
 
 func restoreTraffic(t *testing.T, limits *traffic.Limits, known *traffic.Subjects, data []byte) (*harness, error) {
 	t.Helper()
-	sink := &collector{}
+	log := &topologytest.WindowLog{}
 	r := checkpoint.NewReader(bytes.NewReader(data))
 	r.Begin(trafficSection)
-	restored, err := traffic.Restore(limits, sink, known, r)
+	restored, err := traffic.Restore(limits, log, log, known, r)
 	if err != nil {
 		return nil, err
 	}
 	r.End()
-	return &harness{t: t, traffic: restored, sink: sink}, r.Finish()
+	return &harness{
+		t:       t,
+		traffic: restored,
+		log:     log,
+	}, r.Finish()
 }
 
 type published struct {
-	Finals []traffic.Final
-	View   traffic.View
-	Stats  traffic.Stats
+	Windows []topologytest.LoggedWindow
+	Late    []topologytest.LoggedLateness
+	View    traffic.View
+	Stats   traffic.Stats
+}
+
+func publishedBy(h *harness) published {
+	return published{
+		Windows: h.log.Windows,
+		Late:    h.log.Late,
+		View:    h.traffic.View(),
+		Stats:   h.traffic.Stats(),
+	}
 }
 
 func continueWith(h *harness, seed uint64, from time.Time) published {
 	g := generator{rng: rand.New(rand.NewPCG(seed, seed))}
-	before := len(h.sink.finals)
+	*h.log = topologytest.WindowLog{}
 	receivedAt := from
 	for range batchesEach {
 		receivedAt = receivedAt.Add(time.Duration(g.rng.IntN(maxStepSeconds)) * time.Second)
@@ -83,11 +98,7 @@ func continueWith(h *harness, seed uint64, from time.Time) published {
 		}
 	}
 	h.flush()
-	return published{
-		Finals: h.sink.finals[before:],
-		View:   h.traffic.View(),
-		Stats:  h.traffic.Stats(),
-	}
+	return publishedBy(h)
 }
 
 func playFor(t *testing.T, seed uint64, limits *traffic.Limits, batches int) (*harness, time.Time) {
@@ -120,6 +131,7 @@ func TestRestoredTrafficContinuesLikeTheOriginal(t *testing.T) {
 		if !bytes.Equal(data, trafficCheckpoint(t, restored.traffic)) {
 			t.Fatalf("seed %d: a restored traffic writes other bytes", seed)
 		}
+		restored.traffic.Continuity = original.traffic.Continuity.Clone()
 
 		want := continueWith(original, seed+1, last)
 		got := continueWith(restored, seed+1, last)

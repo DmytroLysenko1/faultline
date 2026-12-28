@@ -8,12 +8,14 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/eventtime"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/handle"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 )
 
@@ -56,12 +58,33 @@ func TestAQuietServiceNextToANoisyOneKeepsItsOperations(t *testing.T) {
 	})
 	h.flush()
 
-	overflowCallees := make([]resource.ServiceRef, 0, 1)
-	for _, final := range h.finalsOf(traffic.SeriesOverflow) {
-		overflowCallees = append(overflowCallees, final.Series.Callee)
-	}
+	overflowCallees := lo.Map(h.rowsOf(traffic.SeriesOverflow), func(row topologytest.LoggedRow, _ int) resource.ServiceRef {
+		return row.Series.Callee
+	})
 	if diff := cmp.Diff([]resource.ServiceRef{telemetrytest.Service("cart")}, overflowCallees); diff != "" {
 		t.Errorf("callees with an overflow series (-want +got):\n%s", diff)
+	}
+}
+
+func TestAnOverflowRowNamesTheEdgeItWasCountedFor(t *testing.T) {
+	h := newHarness(t, testLimits())
+	h.batch(at(5), at(5), func() {
+		h.callPaths(1, at(1))
+		for path := range perService + 1 {
+			paid := frontendToCart(at(1), httpOperation(fmt.Sprintf("POST /pay-%d", path)), false)
+			paid.Callee = telemetrytest.Service("payment")
+			h.traffic.RecordCall(frontendPays, paymentNode, paid)
+		}
+	})
+	h.flush()
+
+	want := edgeSeries(traffic.SeriesOverflow)
+	want.Callee = telemetrytest.Service("payment")
+	named := lo.Map(h.rowsOf(traffic.SeriesOverflow), func(row topologytest.LoggedRow, _ int) topologytest.Series {
+		return row.Series
+	})
+	if diff := cmp.Diff([]topologytest.Series{want}, named); diff != "" {
+		t.Errorf("overflow rows (-want +got):\n%s", diff)
 	}
 }
 
@@ -94,12 +117,16 @@ func TestAHandlePastTheLimitsIsAWiringPanic(t *testing.T) {
 }
 
 type countingSink struct {
-	finals int
+	rows int
 }
 
-func (s *countingSink) Final(*traffic.Final) {
-	s.finals++
+func (s *countingSink) Open(time.Time, time.Time, bool, traffic.Pause) {}
+
+func (s *countingSink) Row(traffic.Row) {
+	s.rows++
 }
+
+func (s *countingSink) Close() {}
 
 func mallocs() uint64 {
 	var stats runtime.MemStats
@@ -107,12 +134,13 @@ func mallocs() uint64 {
 	return stats.Mallocs
 }
 
-func TestClosingWindowsDoesNotAllocateAFinalPerPane(t *testing.T) {
+func TestRetiringWindowsDoesNotAllocateARowPerSeries(t *testing.T) {
 	sink := &countingSink{}
-	built, err := traffic.New(testLimits(), sink)
+	built, err := traffic.New(testLimits(), sink, nil)
 	if err != nil {
 		t.Fatalf("traffic.New: %v", err)
 	}
+	built.Continuity = topologytest.KnownSince(base.Add(-longKnown))
 	h := &harness{t: t, traffic: built}
 	h.begin(base.Add(5*time.Second), base.Add(5*time.Second))
 	for edge := range testEdges {
@@ -122,11 +150,11 @@ func TestClosingWindowsDoesNotAllocateAFinalPerPane(t *testing.T) {
 	heartbeat := batch.Heartbeat(batch.AtOnce(base.Add(flushAhead)))
 
 	before := mallocs()
-	built.Begin(&heartbeat)
+	built.Begin(&heartbeat, false)
 	built.End()
 	allocated := mallocs() - before
 
-	if sink.finals < 2*testEdges || allocated >= uint64(sink.finals) {
-		t.Errorf("closing windows made %d allocations for %d finals, want fewer than one per final", allocated, sink.finals)
+	if sink.rows < 2*testEdges || allocated >= uint64(sink.rows) {
+		t.Errorf("retiring windows made %d allocations for %d rows, want fewer than one per row", allocated, sink.rows)
 	}
 }

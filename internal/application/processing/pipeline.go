@@ -135,6 +135,7 @@ func (p *Pipeline) untilFire() time.Duration {
 func (p *Pipeline) apply(deliveries []Delivery) {
 	for _, delivery := range deliveries {
 		started := p.clock.Now()
+		p.follow(delivery)
 		p.builder.Apply(delivery.Batch())
 		p.measured.Apply = max(p.measured.Apply, p.since(started))
 		p.held = append(p.held, delivery)

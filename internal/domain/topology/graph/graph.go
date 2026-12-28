@@ -159,13 +159,21 @@ func (g *Graph) addNode(service resource.ServiceRef) (added bool) {
 	if g.Hear(service) {
 		return false
 	}
-	if len(g.Nodes) >= g.Limits.MaxNodes {
+	if g.fullAt(g.Limits.MaxNodes) {
 		g.Stats.NodeOverflow++
 		return false
 	}
 	created := g.enroll(service)
 	g.Evidence[created.Handle].heard(&g.Observed)
 	return true
+}
+
+func (g *Graph) RefusedNodesAt(limit int) bool {
+	return g.Stats.NodeOverflow > 0 && g.fullAt(limit)
+}
+
+func (g *Graph) fullAt(limit int) bool {
+	return len(g.Nodes) >= limit
 }
 
 func (g *Graph) enroll(service resource.ServiceRef) *Node {

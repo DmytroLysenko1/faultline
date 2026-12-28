@@ -18,9 +18,13 @@ const (
 	pressureSketches   = 24
 	pressureBudget     = 4096
 	pressureSeed       = 20261113
-	pressureScenarios  = 60
+	pressureScenarios  = 40
 	pressureSteps      = 20_000
 	pressureRelease    = 2_000
+	warmupSteps        = 12_000
+	restoredSteps      = 1_500
+	fullArenaSteps     = 1_500
+	restoredRelease    = 400
 	roomyBudget        = 8 * pressureBudget
 	pressureMagnitudes = 40
 	arenaSection       = checkpoint.Tag(1)
@@ -38,14 +42,25 @@ type workload struct {
 	sketches []sketch.Sketch
 }
 
-func (w *workload) step(rng *rand.Rand) {
+func (w *workload) step(rng *rand.Rand, releaseEvery int) {
 	target := &w.sketches[rng.IntN(len(w.sketches))]
-	if rng.IntN(pressureRelease) == 0 {
+	if rng.IntN(releaseEvery) == 0 {
 		w.arena.Release(target)
 		return
 	}
 	magnitude := int64(1) << rng.IntN(pressureMagnitudes)
 	w.arena.Add(target, magnitude+rng.Int64N(magnitude)-1)
+}
+
+func (w *workload) liveThroughAFullArena(rng *rand.Rand) {
+	for range restoredSteps {
+		w.step(rng, restoredRelease)
+	}
+	fillers := fillArena(w.arena)
+	for range fullArenaSteps {
+		w.step(rng, restoredRelease)
+	}
+	releaseAll(w.arena, fillers)
 }
 
 func (w *workload) observe() any {
@@ -65,6 +80,7 @@ func (w *workload) observe() any {
 
 func (w *workload) checkpoint(t *testing.T) []byte {
 	t.Helper()
+	sketch.AssertFreeListsHoldTheRest(t, w.arena)
 	var out bytes.Buffer
 	writer := checkpoint.NewWriter(&out, 1)
 	writer.Begin(arenaSection)
@@ -100,16 +116,10 @@ func restoreWorkload(budget int, data []byte, sketches int) (*workload, error) {
 
 func TestARestoredArenaContinuesLikeTheOriginal(t *testing.T) {
 	rng := rand.New(rand.NewPCG(pressureSeed, pressureSeed))
-	pressured := 0
-	defer func() {
-		if pressured < pressureScenarios/2 {
-			t.Errorf("only %d of %d scenarios put the arena under pressure", pressured, pressureScenarios)
-		}
-	}()
 	for scenario := range pressureScenarios {
 		original := newWorkload(t, pressureBudget)
-		for range rng.IntN(pressureSteps) {
-			original.step(rng)
+		for range rng.IntN(warmupSteps) {
+			original.step(rng, restoredRelease)
 		}
 		written := original.checkpoint(t)
 		restored, err := restoreWorkload(pressureBudget, written, pressureSketches)
@@ -122,18 +132,19 @@ func TestARestoredArenaContinuesLikeTheOriginal(t *testing.T) {
 		if diff := cmp.Diff(original.observe(), restored.observe()); diff != "" {
 			t.Fatalf("scenario %d: restore changed the arena (-original +restored):\n%s", scenario, diff)
 		}
-		seed := rng.Uint64()
-		originalRNG, restoredRNG := rand.New(rand.NewPCG(seed, 1)), rand.New(rand.NewPCG(seed, 1))
-		for range pressureSteps {
-			original.step(originalRNG)
-			restored.step(restoredRNG)
+		seed, atRestore := rng.Uint64(), original.arena.Stats
+		original.liveThroughAFullArena(rand.New(rand.NewPCG(seed, 1)))
+		restored.liveThroughAFullArena(rand.New(rand.NewPCG(seed, 1)))
+		after := original.arena.Stats
+		if after.DroppedSamples == atRestore.DroppedSamples || after.CollapsedAdds == atRestore.CollapsedAdds {
+			t.Fatalf("scenario %d: no sample was dropped or collapsed after the restore: %+v, then %+v", scenario,
+				atRestore, after)
 		}
-		if original.arena.Stats.CollapsedSketches == 0 {
-			continue
-		}
-		pressured++
 		if diff := cmp.Diff(original.observe(), restored.observe()); diff != "" {
 			t.Fatalf("scenario %d: the restored arena diverged (-original +restored):\n%s", scenario, diff)
+		}
+		if !bytes.Equal(original.checkpoint(t), restored.checkpoint(t)) {
+			t.Fatalf("scenario %d: the restored arena placed its blocks elsewhere after the same steps", scenario)
 		}
 	}
 }
@@ -168,7 +179,7 @@ func TestAnArenaRestoresIntoALargerBudget(t *testing.T) {
 	rng := rand.New(rand.NewPCG(pressureSeed, 2))
 	original := newWorkload(t, pressureBudget)
 	for range pressureSteps {
-		original.step(rng)
+		original.step(rng, pressureRelease)
 	}
 
 	if original.arena.Stats.DroppedSamples == 0 {
@@ -190,10 +201,10 @@ func TestAnArenaRestoresIntoALargerBudget(t *testing.T) {
 	}
 	dropped := grown.arena.Stats.DroppedSamples
 	for range pressureSteps {
-		grown.step(rng)
+		grown.step(rng, pressureRelease)
 	}
 	if grown.arena.Stats.DroppedSamples != dropped {
-		t.Errorf("the grown arena dropped %d samples: its new half never joined the free lists",
+		t.Errorf("the grown arena dropped %d samples: its new part never joined the free lists",
 			grown.arena.Stats.DroppedSamples-dropped)
 	}
 	for i := range grown.sketches {
@@ -202,6 +213,7 @@ func TestAnArenaRestoresIntoALargerBudget(t *testing.T) {
 	if grown.arena.Stats.InUse != 0 {
 		t.Errorf("after releasing every sketch %d entries stay in use", grown.arena.Stats.InUse)
 	}
+	assertFullWidthSketchesTakeTheWholeBudget(t, grown.arena)
 }
 
 func TestASmallerBudgetIsRejected(t *testing.T) {

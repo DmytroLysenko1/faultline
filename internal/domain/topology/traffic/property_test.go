@@ -114,8 +114,8 @@ func TestRandomJournalsKeepTheAccountingAndLeaveNothingBehind(t *testing.T) {
 		if left != [4]int{} {
 			t.Fatalf("seed %d: [operations, series, sketch entries, owners over limit] left after a flush %v", seed, left)
 		}
-		if diff := cmp.Diff(h.sink.finals, play(t, seed, limits).sink.finals); diff != "" {
-			t.Fatalf("seed %d: a replay of the journal gave other finals (-first +replay):\n%s", seed, diff)
+		if diff := cmp.Diff(publishedBy(h), publishedBy(play(t, seed, limits))); diff != "" {
+			t.Fatalf("seed %d: a replay of the journal gave other windows (-first +replay):\n%s", seed, diff)
 		}
 	}
 }

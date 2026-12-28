@@ -40,6 +40,10 @@ func Epoch() time.Time {
 	return time.Unix(epochUnixSeconds, 0)
 }
 
+func At(second int) time.Time {
+	return Epoch().Add(time.Duration(second) * time.Second)
+}
+
 func Service(name string) resource.ServiceRef {
 	return resource.ServiceRef{
 		Namespace: Namespace,

@@ -15,11 +15,9 @@ type checkpointSource interface {
 }
 
 type Restored struct {
-	Builder    *topology.Builder
-	Through    Position
-	ReceivedAt time.Time
-	Meta       CheckpointMeta
-	Found      bool
+	Builder *topology.Builder
+	Meta    CheckpointMeta
+	Found   bool
 }
 
 type restoreRequest struct {
@@ -74,8 +72,10 @@ func (r *restoreRequest) fresh() (Restored, error) {
 	}
 	return Restored{
 		Builder: builder,
-		Through: Position{
-			Partition: r.partition,
+		Meta: CheckpointMeta{
+			Position: Position{
+				Partition: r.partition,
+			},
 		},
 	}, nil
 }
@@ -85,17 +85,15 @@ func (r *restoreRequest) restore(meta *CheckpointMeta, checkpoint io.Reader) (Re
 		return Restored{}, fmt.Errorf("%w: partition %d got the checkpoint through %d of partition %d",
 			ErrForeignCheckpoint, r.partition, meta.Position.Sequence, meta.Position.Partition)
 	}
-	builder, err := topology.RestoreBuilder(r.limits, checkpoint, r.options...)
+	builder, err := topology.RestoreBuilder(r.limits, checkpoint, meta.Continuity, r.options...)
 	if err != nil {
 		return Restored{}, fmt.Errorf("restore partition %d through %d: %w", r.partition, meta.Position.Sequence,
 			restoreFailure(err))
 	}
 	return Restored{
-		Builder:    builder,
-		Through:    meta.Position,
-		ReceivedAt: meta.ReceivedAt,
-		Meta:       *meta,
-		Found:      true,
+		Builder: builder,
+		Meta:    *meta,
+		Found:   true,
 	}, nil
 }
 

@@ -10,21 +10,17 @@ func (w *Windows[K, C]) Begin(mark Mark, anchor time.Time) {
 		w.batch.open = true
 		return
 	}
-	w.batch = w.batchAt(w.monotonicMark(mark))
+	w.advanceTo(w.monotonicMark(mark))
 	w.batch.open = true
 	w.batch.anchorID = w.clampToHorizon(w.cfg.windowID(anchor))
-	w.closeWindows()
+	w.finalizeDue()
 }
 
-func (w *Windows[K, C]) batchAt(nanos int64) batchState {
-	size := int64(w.cfg.Size)
-	dropBelow := nanos - int64(w.cfg.AllowedLateness)
-	return batchState{
-		known:     true,
-		markNanos: nanos,
-		dropBelow: dropBelow,
-		openFrom:  floorDiv(nanos, size),
-		firstLive: floorDiv(dropBelow, size),
+func (w *Windows[K, C]) advanceTo(nanos int64) {
+	unreleased := w.expiredBefore(w.batch.firstLive)
+	w.batch = w.cfg.batchAt(nanos)
+	if unreleased > 0 && w.expiredBefore(w.batch.firstLive) > unreleased {
+		panic("stream: a window expires while an expired one is not retired")
 	}
 }
 
@@ -71,15 +67,48 @@ func (w *Windows[K, C]) FireEarly(reached time.Time) {
 	}
 }
 
-func (w *Windows[K, C]) closeWindows() {
-	ordered := w.liveBucketsInOrder()
-	for _, position := range ordered {
-		w.finalizeIfDue(position)
+func (w *Windows[K, C]) Expired() (Window, bool) {
+	position, found := w.oldestLive()
+	if !found || w.buckets[position].windowID >= w.batch.firstLive {
+		return Window{}, false
 	}
-	for _, position := range ordered {
-		if w.buckets[position].windowID < w.batch.firstLive {
-			w.retire(position)
+	return w.cfg.window(w.buckets[position].windowID), true
+}
+
+func (w *Windows[K, C]) Retire(window Window) {
+	if window.ID >= w.batch.firstLive {
+		panic("stream: Retire of a window that has not expired")
+	}
+	position := int(floorMod(window.ID, w.slotsPer))
+	if b := &w.buckets[position]; b.live && b.windowID == window.ID {
+		w.retire(position)
+	}
+}
+
+func (w *Windows[K, C]) expiredBefore(firstLive int64) int {
+	count := 0
+	for position := range w.buckets {
+		if b := &w.buckets[position]; b.live && b.windowID < firstLive {
+			count++
 		}
+	}
+	return count
+}
+
+func (w *Windows[K, C]) oldestLive() (int, bool) {
+	oldest, found := 0, false
+	for position := range w.buckets {
+		b := &w.buckets[position]
+		if b.live && (!found || b.windowID < w.buckets[oldest].windowID) {
+			oldest, found = position, true
+		}
+	}
+	return oldest, found
+}
+
+func (w *Windows[K, C]) finalizeDue() {
+	for _, position := range w.liveBucketsInOrder() {
+		w.finalizeIfDue(position)
 	}
 }
 
@@ -94,7 +123,7 @@ func (w *Windows[K, C]) clampToHorizon(id int64) int64 {
 }
 
 func (w *Windows[K, C]) horizonEnd() int64 {
-	return w.batch.firstLive + w.slotsPer
+	return w.batch.horizonEnd(w.slotsPer)
 }
 
 func (w *Windows[K, C]) liveBucketsInOrder() []int {

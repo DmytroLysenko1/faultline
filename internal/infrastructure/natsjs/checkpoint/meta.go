@@ -101,6 +101,9 @@ func encodeMeta(meta *processing.CheckpointMeta) nats.Header {
 		values[index] = strconv.FormatUint(field.load(meta), decimal)
 		headers[field.name] = values[index : index+1 : index+1]
 	}
+	if meta.Continuity.Known() {
+		headers[headerWindows] = []string{continuityText(&meta.Continuity)}
+	}
 	return headers
 }
 
@@ -114,6 +117,14 @@ func decodeMeta(headers nats.Header) (processing.CheckpointMeta, error) {
 		}
 		field.store(&meta, value)
 	}
+	if _, saved := headers[headerWindows]; !saved {
+		return meta, nil
+	}
+	continuity, err := continuityOf(headers.Get(headerWindows))
+	if err != nil {
+		return processing.CheckpointMeta{}, err
+	}
+	meta.Continuity = continuity
 	return meta, nil
 }
 

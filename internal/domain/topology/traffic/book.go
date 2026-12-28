@@ -3,7 +3,6 @@ package traffic
 import (
 	"fmt"
 
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/call"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/handle"
@@ -63,24 +62,12 @@ func (b *subjectBook) owner(key operationKey) handle.Node {
 	return b.edges[key.Subject].CalleeNode
 }
 
-func (b *subjectBook) series(kind SeriesKind, subject subjectKey) SeriesKey {
-	key := SeriesKey{
-		Kind:    kind,
-		Subject: subject.Kind,
+func (b *subjectBook) services(key subjectKey) (caller, callee resource.ServiceRef) {
+	if key.Kind == SubjectNode {
+		return resource.ServiceRef{}, b.nodes[key.Subject]
 	}
-	if subject.Kind == SubjectNode {
-		key.Callee = b.nodes[subject.Subject]
-		return key
-	}
-	ends := b.edges[subject.Subject]
-	key.Caller, key.Callee = ends.Caller, ends.Callee
-	return key
-}
-
-func (b *subjectBook) operationSeries(key operationKey, op operation.Operation) SeriesKey {
-	series := b.series(SeriesOperation, key.subject())
-	series.Protocol, series.Operation = op.Protocol, op.Name
-	return series
+	ends := b.edges[key.Subject]
+	return ends.Caller, ends.Callee
 }
 
 func extended[T any](items []T, index int) []T {
