@@ -25,7 +25,7 @@ func (t *Traffic) Begin(received *batch.Batch, nodesFull bool) {
 	before, candidate := t.watermark.Current, markOf(received.Candidate())
 	current := t.watermark.Advance(received.ReceivedAt, candidate)
 	anchor := t.watermark.Anchor(candidate, received.ReceivedAt)
-	t.untimedAt = t.acceptedFrom(current, anchor)
+	t.untimedAt = t.acceptedFrom(anchor)
 	t.subjects.Begin(current, anchor)
 	t.operations.Begin(current, anchor)
 	t.overflow.Begin(current, anchor)
@@ -96,11 +96,11 @@ func (t *Traffic) eventTime(interval eventtime.Interval) time.Time {
 	return t.untimedAt
 }
 
-func (t *Traffic) acceptedFrom(current stream.Mark, anchor time.Time) time.Time {
-	if !current.Known {
+func (t *Traffic) acceptedFrom(anchor time.Time) time.Time {
+	if !t.watermark.Current.Known {
 		return anchor
 	}
-	return later(anchor, current.Time.Add(-t.limits.Windows.AllowedLateness))
+	return later(anchor, t.oldestAccepted())
 }
 
 func later(first, second time.Time) time.Time {

@@ -26,7 +26,7 @@ func (t *Traffic) recordLate(subject subjectKey, at time.Time) {
 	windows, arrival := t.limits.Windows, t.watermark.MaxReceivedAt.Time
 	lost := windows.WindowOf(at)
 	until := lost.End
-	if overdue := t.watermark.Current.Time.Add(-windows.AllowedLateness).Sub(at); overdue <= furthestLate {
+	if t.overdue(at) <= furthestLate {
 		until = windows.WindowOf(arrival).End
 	}
 	t.incomplete.Incomplete(t.book.nodes[subject.Subject], Lateness{
@@ -34,4 +34,12 @@ func (t *Traffic) recordLate(subject subjectKey, at time.Time) {
 		Until:  until,
 		By:     arrival.Sub(at),
 	})
+}
+
+func (t *Traffic) overdue(at time.Time) time.Duration {
+	return t.oldestAccepted().Sub(at)
+}
+
+func (t *Traffic) oldestAccepted() time.Time {
+	return t.watermark.Current.Time.Add(-t.limits.Windows.AllowedLateness)
 }

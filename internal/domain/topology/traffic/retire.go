@@ -95,7 +95,8 @@ func (t *Traffic) coveredFrom(from, to time.Time) time.Time {
 	if !known || to.Before(covered) {
 		covered = to
 	}
-	t.Uncovered += uint64(max(covered.Sub(from)/t.limits.Windows.Size, 0))
+	skipped := covered.Sub(from) / t.limits.Windows.Size
+	t.Uncovered += uint64(max(skipped, 0))
 	return covered
 }
 
