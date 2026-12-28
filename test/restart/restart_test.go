@@ -60,18 +60,16 @@ func killLimits() topology.Limits {
 func restored(t *testing.T, store *processingtest.CheckpointStore) (processing.Resumed, *topologytest.WindowLog) {
 	t.Helper()
 	log := &topologytest.WindowLog{}
-	found, err := processing.Restore(t.Context(), store, partition, new(killLimits()), telemetrytest.Epoch(),
-		topology.WithWindowSink(log), topology.WithIncompleteSink(log))
+	resumed, err := processing.Resume(t.Context(), store, processing.ResumeRequest{
+		Partition: partition,
+		Limits:    new(killLimits()),
+		StartedAt: telemetrytest.Epoch(),
+		Options:   []topology.Option{topology.WithWindowSink(log), topology.WithIncompleteSink(log)},
+	})
 	if err != nil {
-		t.Fatalf("Restore: %v", err)
+		t.Fatalf("Resume: %v", err)
 	}
-	return processing.Resumed{
-		Builder: found.Builder,
-		Staked: processing.Staked{
-			After: found.Through,
-		},
-		Continuity: found.Meta.Continuity,
-	}, log
+	return resumed, log
 }
 
 type lastPublisher struct {
@@ -175,8 +173,8 @@ func observed(windows *topologytest.WindowLog, publisher *lastPublisher) outcome
 func (s *scenario) killed(t *testing.T, rng *rand.Rand, log *processingtest.RetainedLog,
 ) (*processingtest.CheckpointStore, map[uint64]topologytest.WindowLog) {
 	t.Helper()
+	fresh, windows := restored(t, processingtest.NewCheckpointStore(t, log))
 	store := processingtest.NewCheckpointStore(t, log)
-	fresh, windows := restored(t, store)
 	reader := openAt(t, log, 1)
 	windowsAt := map[uint64]topologytest.WindowLog{
 		0: {},
