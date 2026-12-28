@@ -266,7 +266,7 @@ func RestoreWatermark(cfg Config, r *checkpoint.Reader) (*Watermark, error) {
 
 func (w *Watermark) check(r *checkpoint.Reader, nanos *nanoRange) {
 	if !w.candidateArrived() {
-		r.Fail("the latest candidate is later than the newest receive time")
+		r.Fail("no record arrived at or after the time of the latest candidate")
 	}
 	if !w.candidateFits() {
 		r.Fail("the watermark is not one delay behind the latest candidate")

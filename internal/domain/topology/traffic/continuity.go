@@ -128,7 +128,7 @@ func (c *Continuity) flawOf(i int) string {
 	case pause.Until.After(c.Heard):
 		return "ends after the last export"
 	case i > 0 && !pause.follows(c.Pauses[i-1]):
-		return "is not later and shorter than the one before it"
+		return "is not both later and shorter than the one before it"
 	}
 	return ""
 }

@@ -509,13 +509,13 @@ func TestASavedContinuityIsResumedOnlyIfThisProgramCouldHaveWrittenIt(t *testing
 			Name:    "a pause as long as the one before it",
 			Args:    pausedAt(700, 750, 800, 850),
 			WantErr: refused,
-			Says:    "pause 2 of 2 is not later and shorter than the one before it",
+			Says:    "pause 2 of 2 is not both later and shorter than the one before it",
 		},
 		{
 			Name:    "a pause that begins inside the one before it",
 			Args:    pausedAt(700, 750, 749, 780),
 			WantErr: refused,
-			Says:    "pause 2 of 2 is not later and shorter than the one before it",
+			Says:    "pause 2 of 2 is not both later and shorter than the one before it",
 		},
 	}
 	for _, tt := range tests {
