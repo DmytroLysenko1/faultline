@@ -39,6 +39,13 @@ type LoggedLateness struct {
 	Lateness traffic.Lateness
 }
 
+func KnownSince(at time.Time) traffic.Continuity {
+	return traffic.Continuity{
+		Since: at,
+		Heard: at,
+	}
+}
+
 type WindowLog struct {
 	Windows []LoggedWindow
 	Late    []LoggedLateness

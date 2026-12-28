@@ -232,27 +232,44 @@ func observedOf(t *testing.T, snapshot *topology.Snapshot) (live, final red.Wind
 	return live, final
 }
 
-func TestACutWindowShowsNoRate(t *testing.T) {
+func TestAWindowShowsARateOnlyWhenItIsReadWhole(t *testing.T) {
+	start := telemetrytest.Epoch()
+	type observed struct {
+		Requests   uint64
+		Early, All time.Duration
+	}
 	tests := []struct {
 		name string
-		args time.Duration
-		want time.Duration
+		args topology.Continuity
+		want observed
 	}{
 		{
+			name: "nobody knows where the reading began",
+			want: observed{
+				Requests: 3,
+			},
+		},
+		{
 			name: "the reading began inside the window",
-			args: time.Second,
+			args: topologytest.KnownSince(start.Add(1)),
+			want: observed{
+				Requests: 3,
+			},
 		},
 		{
 			name: "the reading began with the window",
-			args: 0,
-			want: redWindow,
+			args: topologytest.KnownSince(start),
+			want: observed{
+				Requests: 3,
+				Early:    9 * time.Second,
+				All:      10 * time.Second,
+			},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			start := telemetrytest.Epoch()
 			builder := newTestBuilder(t, new(topologytest.Limits()))
-			builder.RestartAt(start.Add(tt.args))
+			builder.Continue(tt.args)
 			calls := receivedAt(t, start.Add(9*time.Second), threeCallsOneFailed(t, start.Add(8*time.Second))...)
 			builder.Apply(&calls)
 			builder.Fire()
@@ -260,14 +277,16 @@ func TestACutWindowShowsNoRate(t *testing.T) {
 			flush(builder, start)
 			_, last := observedOf(t, builder.Snapshot())
 
-			if early.Requests != 3 || last.Requests != 3 {
-				t.Fatalf("got %d and %d requests, want 3 in both panes", early.Requests, last.Requests)
+			got := observed{
+				Requests: min(early.Requests, last.Requests),
+				Early:    early.Observed,
+				All:      last.Observed,
 			}
-			if tt.want == 0 && (early.Observed != 0 || early.Rate() != 0) {
-				t.Errorf("the early pane observed %s at a rate of %g, want 0 and no rate", early.Observed, early.Rate())
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("requests of the window and the time its panes observed (-want +got):\n%s", diff)
 			}
-			if last.Observed != tt.want {
-				t.Errorf("the last pane observed %s, want %s", last.Observed, tt.want)
+			if rated := early.Rate() > 0 && last.Rate() > 0; rated != (tt.want.All > 0) {
+				t.Errorf("rates %g and %g, want both only for a window read whole", early.Rate(), last.Rate())
 			}
 		})
 	}

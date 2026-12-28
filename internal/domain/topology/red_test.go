@@ -36,19 +36,15 @@ const (
 	redNetwork      = 70 * time.Millisecond
 )
 
-func knownSince() topology.Continuity {
-	longAgo := telemetrytest.Epoch().Add(-redFlushAhead)
-	return topology.Continuity{
-		Since: longAgo,
-		Heard: longAgo,
-	}
+func longKnown() topology.Continuity {
+	return topologytest.KnownSince(telemetrytest.Epoch().Add(-redFlushAhead))
 }
 
 func loggedBuilder(t *testing.T, limits *topology.Limits) (*topology.Builder, *topologytest.WindowLog) {
 	t.Helper()
 	log := &topologytest.WindowLog{}
 	builder := newTestBuilder(t, limits, topology.WithWindowSink(log), topology.WithIncompleteSink(log))
-	builder.Continue(knownSince())
+	builder.Continue(longKnown())
 	return builder, log
 }
 

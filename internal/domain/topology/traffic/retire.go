@@ -63,6 +63,7 @@ func (t *Traffic) oldestExpired() (stream.Window, bool) {
 
 func (t *Traffic) passIdle(from, to time.Time, nodesFull bool) {
 	covered := t.coveredFrom(from, to)
+	t.leaveOut(from, covered)
 	if !covered.Before(to) {
 		return
 	}
@@ -71,7 +72,9 @@ func (t *Traffic) passIdle(from, to time.Time, nodesFull bool) {
 }
 
 func (t *Traffic) retire(window stream.Window, nodesFull bool) {
-	t.recording = t.coveredFrom(window.Start, window.End).Before(window.End)
+	covered := t.coveredFrom(window.Start, window.End)
+	t.leaveOut(window.Start, covered)
+	t.recording = covered.Before(window.End)
 	if !t.recording {
 		t.release(window)
 		return
@@ -88,16 +91,18 @@ func (t *Traffic) release(window stream.Window) {
 }
 
 func (t *Traffic) coveredFrom(from, to time.Time) time.Time {
-	known, covered := t.Continuity.Known(), t.limits.CompleteFrom(t.Continuity.Since)
-	if known && !from.Before(covered) {
-		return from
+	if !t.Continuity.Known() {
+		return to
 	}
-	if !known || to.Before(covered) {
-		covered = to
+	covered := later(from, t.limits.CompleteFrom(t.Continuity.Since))
+	if covered.After(to) {
+		return to
 	}
-	skipped := covered.Sub(from) / t.limits.Windows.Size
-	t.Uncovered += uint64(max(skipped, 0))
 	return covered
+}
+
+func (t *Traffic) leaveOut(from, covered time.Time) {
+	t.uncovered += uint64(covered.Sub(from) / t.limits.Windows.Size)
 }
 
 func (t *Traffic) give(row Row) {

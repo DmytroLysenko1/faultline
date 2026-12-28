@@ -181,7 +181,7 @@ func TestWindowsBeforeTheBoundAreCountedNotOpened(t *testing.T) {
 			h.heartbeat(at(3600))
 			got := outcome{
 				Blocks:    h.blocks(),
-				Uncovered: h.traffic.Uncovered,
+				Uncovered: h.traffic.Stats().Uncovered,
 			}
 			if len(got.Blocks) == 0 {
 				got.Blocks = nil

@@ -19,16 +19,12 @@ func (t *Traffic) emitSubject(key subjectKey, pane stream.Pane, cell *red.Cell) 
 }
 
 func (t *Traffic) observed(pane stream.Pane) time.Duration {
-	if t.Continuity.Since.After(pane.Window.Start) {
+	if !t.Continuity.covers(pane.Window.Start) {
 		return 0
 	}
-	if pane.Kind == stream.PaneEarly {
-		reached := t.watermark.MaxReceivedAt.Time.Sub(pane.Window.Start)
-		return min(max(reached, t.limits.EarlyFirePeriod), t.limits.Windows.Size)
+	if pane.Kind != stream.PaneEarly {
+		return t.limits.Windows.Size
 	}
-	from := pane.Window.Start
-	if coverage := t.watermark.CoverageStart.Time; coverage.After(from) {
-		from = coverage
-	}
-	return pane.Window.End.Sub(from)
+	reached := t.watermark.MaxReceivedAt.Time.Sub(pane.Window.Start)
+	return min(max(reached, t.limits.EarlyFirePeriod), t.limits.Windows.Size)
 }

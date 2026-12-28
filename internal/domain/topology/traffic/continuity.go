@@ -60,6 +60,10 @@ func (c *Continuity) Known() bool {
 	return !c.Since.IsZero()
 }
 
+func (c *Continuity) covers(at time.Time) bool {
+	return c.Known() && !c.Since.After(at)
+}
+
 func (c *Continuity) keep(ended Pause) {
 	c.Pauses = slices.DeleteFunc(c.Pauses, func(kept Pause) bool {
 		return kept.length() <= ended.length()

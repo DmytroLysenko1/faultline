@@ -207,6 +207,10 @@ func (p *processed) at(second int) (topologytest.LoggedWindow, bool) {
 	return p.Windows[index], true
 }
 
+func (p *processed) uncovered() uint64 {
+	return p.builder.Snapshot().TrafficStats.Uncovered
+}
+
 func (p *processed) missing(from, until int) []int {
 	var absent []int
 	for second := from; second < until; second += windowSeconds {
@@ -262,7 +266,7 @@ func TestAGapMovesTheBoundary(t *testing.T) {
 	seen := processLives(t, slices.Concat(exports(5, 1000, 1400), afterAGap(exports(5, 1400, 1800))))
 
 	requireSteps(t, "windows with no data", stepsOf(1330, 1440), seen.missing(1040, 1730))
-	if got := seen.builder.Uncovered; got != 22 {
+	if got := seen.uncovered(); got != 22 {
 		t.Errorf("got %d windows counted as not covered, want 11 before the first bound and 11 around the gap", got)
 	}
 }
@@ -303,8 +307,8 @@ func TestRecordsLeftOutBeforeAFirstStartDoNotMoveItsBoundary(t *testing.T) {
 			if diff := gocmp.Diff(whole.Windows, cut.Windows); diff != "" {
 				t.Errorf("windows of a journal read from its first record and from a later one (-whole +cut):\n%s", diff)
 			}
-			if whole.builder.Uncovered != cut.builder.Uncovered {
-				t.Errorf("got %d windows counted as not covered, want %d", cut.builder.Uncovered, whole.builder.Uncovered)
+			if got, want := cut.uncovered(), whole.uncovered(); got != want {
+				t.Errorf("got %d windows counted as not covered, want %d", got, want)
 			}
 		})
 	}

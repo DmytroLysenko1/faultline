@@ -157,20 +157,6 @@ func TestFinalStaysAfterTheSeriesCloses(t *testing.T) {
 	}
 }
 
-func TestAFinalWindowIsCoveredOnlyFromTheFirstAcceptedMoment(t *testing.T) {
-	h := newHarness(t, testLimits())
-	h.batch(base.Add(5*time.Second), base.Add(5*time.Second), func() {
-		h.call(base.Add(-52*time.Second), httpOperation("GET /"), false)
-	})
-	h.flush()
-
-	coverageStart := base.Add(5*time.Second - delay - lateness)
-	want := base.Add(-50 * time.Second).Sub(coverageStart)
-	if observed := h.edgeRED().Final.Observed; observed != want {
-		t.Errorf("observed %s, want %s: no event before %v was accepted", observed, want, coverageStart)
-	}
-}
-
 func journal(h *harness, firesAfter func(second int) int) {
 	for second := range 30 {
 		at := base.Add(time.Duration(second) * time.Second)

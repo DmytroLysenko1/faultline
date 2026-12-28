@@ -71,20 +71,18 @@ func restoreTraffic(t *testing.T, limits *traffic.Limits, known *traffic.Subject
 }
 
 type published struct {
-	Windows   []topologytest.LoggedWindow
-	Late      []topologytest.LoggedLateness
-	View      traffic.View
-	Stats     traffic.Stats
-	Uncovered uint64
+	Windows []topologytest.LoggedWindow
+	Late    []topologytest.LoggedLateness
+	View    traffic.View
+	Stats   traffic.Stats
 }
 
 func publishedBy(h *harness) published {
 	return published{
-		Windows:   h.log.Windows,
-		Late:      h.log.Late,
-		View:      h.traffic.View(),
-		Stats:     h.traffic.Stats(),
-		Uncovered: h.traffic.Uncovered,
+		Windows: h.log.Windows,
+		Late:    h.log.Late,
+		View:    h.traffic.View(),
+		Stats:   h.traffic.Stats(),
 	}
 }
 

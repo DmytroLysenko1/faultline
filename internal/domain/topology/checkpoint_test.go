@@ -550,6 +550,8 @@ func TestTheClockIsAFunctionOfTheJournal(t *testing.T) {
 	for range 20 {
 		a := newAgeing(t)
 		uninterrupted := newTestBuilder(t, builderLimits())
+		a.Builder.Continue(longKnown())
+		uninterrupted.Continue(longKnown())
 		for range 200 {
 			a.Now = a.Now.Add(seconds(rng.IntN(120) - 20))
 			received := a.Batch(a.called()...)

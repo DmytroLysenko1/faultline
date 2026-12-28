@@ -214,7 +214,6 @@ func (l *Limits) overflowOptions() stream.Options {
 
 type Traffic struct {
 	Continuity Continuity
-	Uncovered  uint64
 	limits     Limits
 	watermark  *stream.Watermark
 	arena      *sketch.Arena
@@ -228,6 +227,7 @@ type Traffic struct {
 	views      views
 	untimedAt  time.Time
 	counters   counters
+	uncovered  uint64
 	recording  bool
 	turn       uint64
 }

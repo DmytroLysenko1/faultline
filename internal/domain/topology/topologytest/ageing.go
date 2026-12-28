@@ -113,6 +113,7 @@ func (a *Ageing) Restart() {
 	if err != nil {
 		a.tb.Fatalf("RestoreBuilder: %v", err)
 	}
+	builder.Continue(a.Builder.Continuity())
 	a.Builder = builder
 }
 

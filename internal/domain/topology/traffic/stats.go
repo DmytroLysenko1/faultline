@@ -28,6 +28,7 @@ type Stats struct {
 	LatencyUnknown     uint64
 	Heartbeats         uint64
 	Finals             uint64
+	Uncovered          uint64
 }
 
 func (t *Traffic) Stats() Stats {
@@ -43,6 +44,7 @@ func (t *Traffic) Stats() Stats {
 		LatencyUnknown:     t.counters.LatencyUnknown,
 		Heartbeats:         t.counters.Heartbeats,
 		Finals:             t.counters.Finals,
+		Uncovered:          t.uncovered,
 	}
 }
 
