@@ -47,7 +47,7 @@
 | Операции владельца | `cardinality.Registry` | — | Различные допущенные операции владельца; их ≤ `max_operations_per_service` | серии операций |
 | Владелец сверх лимита | `OwnersOverLimit` (везде одно имя) | — | Владелец, которому отказано в новой операции, пока число его операций не упадёт ниже лимита | — |
 | Переполнение | движок переполнения в `traffic`, имя `operation.OverflowName` | — | Серия `(субъект, __overflow__)` для событий операций сверх лимитов FR-STR-007 | вытеснение |
-| Ключ серии | `traffic.Row` | — | Семантический id серии для FR-STR-004: вид серии, стороны, протокол и имя операции | хэндл |
+| Ключ серии | `Kind` + `Subject` + `Names()` + `OperationName()` строки `traffic.Row` | — | Семантический id серии для FR-STR-004: вид серии, вид субъекта, стороны, протокол и имя операции | сама `traffic.Row` (хэндлы процесса и счётчики) |
 | Бюджет скетчей | `sketch.Arena` | — | Общий предел записей бинов всех скетчей; при исчерпании скетч сливает нижние записи | кредит журнала |
 
 ---
@@ -237,7 +237,14 @@ Watermark — **функция журнала**: всё, что его двиг�
 - у финального — `size`, всё окно;
 - у окна, которое началось раньше границы чтения (`Continuity.Since`), и у любого окна, пока граница неизвестна, — 0 у обеих панелей: часть его событий могла быть до начала чтения, частоты нет (`Rate()` даёт 0). Других правил покрытия нет: сохранённый `CoverageStart` остаётся в формате чекпоинта, `observed` его не читает. Обе величины — **функция журнала**, а не времени старта процесса: граница чтения едет с чекпоинтом в заголовке `Checkpoint-Windows`. Тест: повторный прогон журнала в новом процессе даёт те же `WindowStats`.
 
-**Детерминированный id финального результата (FR-STR-004):** `(серия, начало окна, ревизия)`. Серия (`traffic.Row`) — семантическая: **вид серии** (`Subject` / `Operation` / `Overflow`), вид субъекта, `ServiceRef` сторон, **протокол** и имя операции. Вид серии — явное поле, а не «пустое имя»: иначе серия субъекта и серия неизвестной операции (`""`) получили бы один id, и `ReplacingMergeTree` в шаге 4 схлопнул бы их (прогон pstack). Хэндлы и номера операций — локальные для процесса, в id не входят. Отнесение к `__overflow__` зависит от истории экземпляра; шаг 4 пишет переполнение отдельной серией.
+**Граница чтения и её пределы** (срез 3b-7, `traffic.Continuity`):
+- Границу восстанавливает `RestoreBuilder` вместе с телом чекпоинта, одним шагом. Правило, какая граница возможна, — у `traffic`: больше 8 пауз, пауза не короче предыдущей или последний экспорт позже самой новой записи тела — чекпоинт испорчен (`ErrCorrupt`), а не граница на веру. Начало позже всех часов тела (часы журнала шагнули назад) — граница неизвестна. Адаптер NATS знает только текст заголовка.
+- Поднятый `GRAPH_MAX_NODES` сбрасывает границу, если граф у прежнего предела отказал сервису. «Поднят, затем заполнен ровно до нового предела» не отличить от отказа без ещё одного сохранённого поля, поэтому и здесь ответ безопасный: граница неизвестна, одна дыра.
+- Часы NATS или приёма, спешащие на час при первой записи или разрыве, ставят границу на час вперёд: до неё окна не выдаются, частоты нет, рестарт этого не лечит. Вне A-03 (≤ 1 s).
+- Спан старше `10 min + watermark_delay + allowed_lateness` (при умолчаниях 11 min), потерянный в перерыве, не оставляет отметки у своего давно закрытого окна. Сам спан всё равно был бы отброшен как опоздавший, поэтому теряется только предупреждение: 0–1,4 % таких строк в замере дизайна 3b-7.
+- Поздний спан сервиса, которому граф отказал, отметки не даёт: у него нет узла. Окна после отказа несут `nodesFull`; учесть в PR 4 среза.
+
+**Детерминированный id финального результата (FR-STR-004):** `(серия, начало окна, ревизия)`. Серия — семантическая: **вид серии** (`Kind`: `SeriesSubject` / `SeriesOperation` / `SeriesOverflow`), вид субъекта (`Subject`), `ServiceRef` сторон (`Names()`), **протокол** и имя операции (`OperationName()`). Все четыре читаются из `traffic.Row`, начало окна — из `Open` приёмника; ревизии там нет: закрытое окно выдаётся один раз. Вид серии — явное поле, а не «пустое имя»: иначе серия субъекта и серия неизвестной операции (`""`) получили бы один id, и `ReplacingMergeTree` в шаге 4 схлопнул бы их (прогон pstack). Хэндлы и номера операций (`Handle`, `Operation`) — локальные для процесса, в id не входят. Отнесение к `__overflow__` зависит от истории экземпляра; шаг 4 пишет переполнение отдельной серией.
 
 **Почему на остановке окна не финализируются.** Финал при неполных данных — ложь, которую шаг 4 не исправит. Последний снимок перед выходом содержит ранние панели; состояние сохранит чекпоинт шага 5.
 
@@ -738,7 +745,7 @@ publish: Publish(Snapshot()) — ошибка → return (held не освобо
 
 - `graph export -o dot`: метка ребра — `calls N, failed M` + строка из `final` (иначе `live` с пометкой `~`): `12.3/s err 1.2% p95 45ms`; узла — `served X/s …`; числа считает `internal/cli` из proto.
 - `graph export -o json`: protojson с новыми полями (golden).
-- **Срез 9 (как сделано):** строки метки узла — имя, `served …`, `unanswered …`; ребра — `calls N, failed M`, затем строка RED. Строка RED: `[~]R/s err E%[ p95 D]`, где `R = requests / observed` и `E = 100 × min(failed, requests) / requests` с одним знаком после запятой (`E = 0` без запросов); доля, которую `%.1f` округлил бы до 0 или 100, пишется `<0.1%` / `>99.9%`, чтобы единичный отказ или единичный успех не пропадали. `p95` — только при `latency_samples > 0` и `p95 > 0`, округлён до трёх значащих цифр (`45.7ms`, `1.23s`, `512µs`); от минуты — в форме `Duration.String` (`1m1.2s`), это принято. Сводка без корректного (`CheckValid`) `observed > 0` непригодна: берётся `live`, иначе строки нет. Ответ сервера недоверенный: битые значения не ломают DOT (все строки идут через экранирование меток), а дают только неправдоподобные числа — например, крошечный `observed` даёт огромный rate; сервер остаётся источником истины для счётчиков. Низкий трафик в больших окнах показывается как `0.0/s` — счётчик `calls` рядом остаётся точным. Ревью pocock, osmani, pstack: HIGH нет; MEDIUM (доля у границ, отрицательный и пустой p95, `failed > requests`) закрыты. JSON с `live`/`final` готов с 8a; golden `demo` дополнен ребром только с `live`.
+- **Срез 9 (как сделано):** строки метки узла — имя, `served …`, `unanswered …`; ребра — `calls N, failed M`, затем строка RED. Строка RED: `[~]R/s err E%[ p95 D]`, где `R = requests / observed` и `E = 100 × min(failed, requests) / requests` с одним знаком после запятой (`E = 0` без запросов); доля, которую `%.1f` округлил бы до 0 или 100, пишется `<0.1%` / `>99.9%`, чтобы единичный отказ или единичный успех не пропадали. `p95` — только при `latency_samples > 0` и `p95 > 0`, округлён до трёх значащих цифр (`45.7ms`, `1.23s`, `512µs`); от минуты — в форме `Duration.String` (`1m1.2s`), это принято. Сводка пригодна, если `observed` корректен (`CheckValid`), не отрицателен и есть `requests > 0` или `observed > 0`; иначе берётся `live`, иначе строки нет. При `observed` 0 (окно прочитано не целиком, раздел «Покрытие окна») в строке нет только `R/s`: `err` и `p95` остаются. Ответ сервера недоверенный: битые значения не ломают DOT (все строки идут через экранирование меток), а дают только неправдоподобные числа — например, крошечный `observed` даёт огромный rate; сервер остаётся источником истины для счётчиков. Низкий трафик в больших окнах показывается как `0.0/s` — счётчик `calls` рядом остаётся точным. Ревью pocock, osmani, pstack: HIGH нет; MEDIUM (доля у границ, отрицательный и пустой p95, `failed > requests`) закрыты. JSON с `live`/`final` готов с 8a; golden `demo` дополнен ребром только с `live`.
 
 ## Демо `make demo-2`
 
@@ -910,7 +917,7 @@ publish: Publish(Snapshot()) — ошибка → return (held не освобо
 | 3 | telemetry: `eventtime`, `operation` (`Normalizer`, `Rules`, дерево), `response.Attributes` struct, нормализация в `AcceptBatch`, проверка операции в `span.New`, `batch.Heartbeat`; `spanmap`. Удаление `clock` из `AcceptBatch`, forbidigo на `batch.NewOwning`/`batch.Heartbeat` вне журнала и инкапсуляция `Batch.Spans` (пульс без спанов по построению) — в срезе 4 вместе с журналом, ставящим `ReceivedAt`; загрузка файла правил из env — в срезе 8 (до него `NewNormalizer(nil)`) | таблицы интервала и нормализации, FR-STR-006, fuzz, параллельный нормализатор, бенчмарки до/после, `span.Span` ≤ 128 B, ratio OTLP, B1, B2 |
 | 4 ✔ 10.11 | `memjournal`: `Append(spans)` с `ReceivedAt` под мьютексом, `Receive(maxWait)` с пульсом | synctest, монотонность под `-race`, goleak |
 | 5 ✔ 10.11 | `cardinality.Registry` (+ `handle` из среза 6) | FR-STR-007, утечка 0, глобальный лимит, фронты |
-| 6 | `handle`, `role.Entry`, `matcher` (`Outcome`), `call`, `graph.Applied`, `red`, `traffic`, `Builder` (`Fire`, ревизия, приёмник окон), `Snapshot`; 6d — `Builder` + `Snapshot`, 6e — replay с финалами | I10–I12, `Served`, `SeriesKey`, оракул RED (6d), I8 на `Builder` (6d), replay = golden и B4 (6e), `live`/`final` |
+| 6 | `handle`, `role.Entry`, `matcher` (`Outcome`), `call`, `graph.Applied`, `red`, `traffic`, `Builder` (`Fire`, ревизия, приёмник окон), `Snapshot`; 6d — `Builder` + `Snapshot`, 6e — replay с финалами | I10–I12, `Served`, ключ серии, оракул RED (6d), I8 на `Builder` (6d), replay = golden и B4 (6e), `live`/`final` |
 | ✔ | **Контрольная точка 1:** дамп OTel Demo → финальные панели = golden | |
 | 7 | `processing`: `Cadence`, `clock`, пульсы | каденс, I2 со сводками под `test-stress`, дренаж ≤ 2,5 s |
 | 8 | 8a — `graph.proto` + маппинг, допуск по весу ответа, `SendMaxBytes` 192 MiB, `API_RESPONSE_BUDGET`, арена 8 Mi; 8b — частичное освобождение резерва и сжатие в обёртке; 8c — env окон и лимитов, файл правил; 8d — пробы памяти и производительности, пул половинок матчера; 8e — `pipeline.stats` и self-alert | `buf breaking`, gRPC = JSON, размеры, golden вкладов, фронты |
@@ -1211,6 +1218,7 @@ type Limits struct {
 	MaxSeries       int
 	MaxPerService   int
 	SketchEntries   int
+	PairingTTL      time.Duration // для CompleteFrom; правило «больше нуля» — у matcher, его проверяет Builder до traffic
 }
 func (l *Limits) Validate() error              // Limits 80 B — по указателю (gocritic hugeParam)
 func (l *Limits) WorstCaseHeapBytes() int64    // три движка + арена + реестр + книга сервисов + сводки; проба кучи
@@ -1225,9 +1233,9 @@ func (t *Traffic) Changed() bool  // с прошлого View изменилас
 func (t *Traffic) View() View     // срезы — сами сводки traffic, без копии (срез 6d: копия — 8 MiB на снимок вне бюджета);
                                   // действительны до следующего Begin/Fire, Builder.Snapshot сразу копирует их в NodeView/EdgeView
 func (l *Limits) CompleteFrom(receivedAt time.Time) time.Time // начало первого целого окна, если чтение началось в receivedAt
-func (t *Traffic) RestartAt(receivedAt time.Time) time.Time   // начало чтения или разрыв журнала: граница заново, пауз нет
-func (t *Traffic) HeardAt(receivedAt time.Time)               // запись с данными; промежуток от 15 s — пауза, хранится до 8
-func (t *Traffic) Continue(from Continuity)                   // граница и паузы из чекпоинта
+func (c *Continuity) Follow(received *batch.Batch, adjacent bool) // одно правило на запись: новая граница, данные или ничего;
+	// adjacent — запись идёт сразу за предыдущей. Граница — позднее из StampedAt и ReceivedAt; пульс не экспорт, в том числе после разрыва
+func (t *Traffic) Resume(kept Continuity, stampedAt time.Time) error // граница и паузы из чекпоинта; невозможная — ErrCorrupt
 type View struct {
 	Nodes, Edges []SubjectRED     // индекс = хэндл
 	WindowSize   time.Duration
@@ -1243,9 +1251,9 @@ type Row struct { // действительна только во время в�
 	Operation int32 // номер операции в реестре, только у SeriesOperation
 	Counts    red.Counts
 }
-func (r *Row) Names() (caller, callee resource.ServiceRef) // у узла caller пуст
-func (r *Row) OperationName() operation.Operation          // протокол и имя, только у SeriesOperation
-func (r *Row) AppendLatency(to []byte) []byte              // корзины скетча, только у SeriesSubject
+func (r Row) Names() (caller, callee resource.ServiceRef) // у узла caller пуст
+func (r Row) OperationName() operation.Operation          // протокол и имя, только у SeriesOperation
+func (r Row) AppendLatency(to []byte) []byte              // корзины скетча, только у SeriesSubject
 type Pause struct{ From, Until time.Time }                 // нулевой Until — пауза ещё идёт
 type Continuity struct {
 	Since, Heard time.Time // начало чтения без разрывов; последняя запись с данными. Нулевой Since — граница неизвестна
@@ -1265,6 +1273,7 @@ type Stats struct {
 	SeriesLimitReached             bool                  // движок операций полон сейчас
 	Untimed, LatencyUnknown        uint64                // LatencyUnknown — принятые события субъекта без латентности, включая untimed
 	Heartbeats, Finals             uint64
+	Uncovered                      uint64 // окна раньше границы чтения, с начала процесса
 }
 // книга сервисов: хэндл узла → ServiceRef (из RecordServed и вызываемого RecordCall), ребро → (caller, callee, узел вызываемого);
 // имена строки берутся из неё, владелец операции ребра — узел вызываемого; срезы выделены под лимиты графа
@@ -1345,7 +1354,7 @@ func ResponseWeight(nodes, edges int) int64                          // конс
 - [x] FR-TOP-002 (σ ∈ {0,5; 1; 2}); 420 000 ячеек без слияния; фрагментация арены.
 - [x] I6, I7, I8 (повтор в новом процессе, пульсы) property ≥ 10⁴; I9; догоняющие данные; приёмки FR-STR-001/002.
 - [x] FR-STR-006 + fuzz + параллельный нормализатор; FR-STR-007 по субъекту; утечка реестра — 0.
-- [x] I10, I11, I12; `Served`; `SeriesKey`; `live` / `final`; replay = golden.
+- [x] I10, I11, I12; `Served`; ключ серии; `live` / `final`; replay = golden.
 
 **Конвейер и API**
 - [x] Часы журнала монотонны; пульсы; каденс; `held` по байтам; `Release` после успешного `Publish`; дренаж ≤ 2,5 s; I2 со сводками под `test-stress`; goleak.
@@ -1367,7 +1376,7 @@ func ResponseWeight(nodes, edges int) int64                          // конс
 | FR-TOP-002, скетч | `TestPercentilesOfLognormalLatencyStayWithinTwoPercent` (σ 0,5 / 1 / 2), `TestNormalLoadFitsTheBudgetWithoutCollapsing` (420 000 ячеек), `TestReleasedNarrowSketchesMergeBackIntoFullWidthBlocks` и соседние (фрагментация) |
 | I6–I9, приёмки FR-STR-001/002 | property `pkg/stream` (10 000 сценариев), `TestReplayWindowsMatchTheGolden` (I8), `TestEventFromAFastClockIsReassignedToTheBatchAnchor` и сценарии 1970 года в `pkg/stream` (I9), `TestUntimedEventAfterABacklogBatchIsPlacedAtTheLatestCandidate` (догоняющие) |
 | FR-STR-006/007 | property нормализатора (10 000 путей → одна операция), три `Fuzz*` нормализатора и правил, property реестра (10 000 сценариев, утечка 0), `TestAServedSpanOfARefusedNodeCountsOnlyAsNodeOverflow` |
-| I10–I12, `Served`, `SeriesKey`, `live`/`final` | `TestOneStatsLineBalancesI6I10AndI11`, `TestEveryRetiredWindowEqualsTheBatchRecomputation`, `TestNodesCountTheRequestsTheyServed`, `TestSeriesKeysKeepSubjectsUnnamedOperationsAndProtocolsApart`, `TestReplayFinalsHoldTheSummaryInvariants` |
+| I10–I12, `Served`, ключ серии, `live`/`final` | `TestOneStatsLineBalancesI6I10AndI11`, `TestEveryRetiredWindowEqualsTheBatchRecomputation`, `TestNodesCountTheRequestsTheyServed`, `TestSeriesKeysKeepSubjectsUnnamedOperationsAndProtocolsApart`, `TestReplayFinalsHoldTheSummaryInvariants` |
 | API | `TestProtocolsReturnTheSameGraph` (gRPC = Connect-JSON), `TestDefaultWorstCaseIsPinned`, `TestLargestAllowedGraphPassesTheClientLimit` (192 MiB) |
 | depguard, forbidigo | временные файлы в scratch: импорт `pkg/stream` в `application/processing` → `layer-application`, импорт `graph` в `cardinality` → `topology-lower-layers`, вызов `batch.Heartbeat` в `processing` → forbidigo; все три ломают `make lint` |
 | конвейер | `make test-stress` 12.11: пакеты конвейера ×200 под `-race`, остановка ×200, `pkg/stream` ×2 (один прогон под `-race` — 176 s, поэтому отдельная строка с `-count=2` и `-timeout=20m`; всего ≈ 8 min при лимите ночного CI 30 min); `TestDrainFullJournal` в `make test-probes`; goleak — `VerifyTestMain` в 10 пакетах |
