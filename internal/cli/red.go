@@ -12,7 +12,7 @@ import (
 
 const (
 	liveMarker      = "~"
-	rateFormat      = "%s%.1f/s"
+	rateFormat      = "%.1f/s"
 	errorFormat     = "err %.1f%%"
 	errorBelow      = "err <0.1%"
 	errorAbove      = "err >99.9%"
@@ -30,24 +30,33 @@ func redSummary(final, live *faultlinev1.WindowStats) string {
 	if pane == nil {
 		return ""
 	}
-	parts := []string{
-		fmt.Sprintf(rateFormat, marker, rate(pane)),
-		errorShare(pane),
+	var parts []string
+	if positive(pane.GetObserved()) {
+		parts = append(parts, fmt.Sprintf(rateFormat, rate(pane)))
 	}
+	parts = append(parts, errorShare(pane))
 	if p95, found := measuredP95(pane); found {
 		parts = append(parts, fmt.Sprintf(p95Format, rounded(p95)))
 	}
-	return strings.Join(parts, partSeparator)
+	return marker + strings.Join(parts, partSeparator)
 }
 
 func newestUsable(final, live *faultlinev1.WindowStats) (*faultlinev1.WindowStats, string) {
-	if positive(final.GetObserved()) {
+	if usable(final) {
 		return final, ""
 	}
-	if positive(live.GetObserved()) {
+	if usable(live) {
 		return live, liveMarker
 	}
 	return nil, ""
+}
+
+func usable(pane *faultlinev1.WindowStats) bool {
+	observed := pane.GetObserved()
+	if observed.CheckValid() != nil || observed.AsDuration() < 0 {
+		return false
+	}
+	return pane.GetRequests() > 0 || observed.AsDuration() > 0
 }
 
 func positive(duration *durationpb.Duration) bool {
