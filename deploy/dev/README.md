@@ -270,18 +270,20 @@ SIGTERM stops the layers in reverse: the journal reader (`tails`), OTLP, journal
 
 | What happens | One NATS server | Three servers, three replicas |
 |---|---|---|
-| the NATS process is killed | nothing confirmed is lost, with or without this setting | the same |
-| power or the operating system fails on one machine | nothing confirmed is lost: 0 in 257 simulated power cuts | nothing confirmed is lost: 0 in 31 simulated cuts of one or two machines |
-| power fails on all three at once | | give each machine its own power. A cut soon after the stream was purged can leave the stream stuck, and confirmed records in it cannot be read (NATS 2.15.4, 8 of 8 simulated cuts in that order) |
+| the NATS process is killed | nothing confirmed is lost, with or without this setting | nothing confirmed is lost; run only with a flush once a second, not with this setting |
+| power or the operating system fails on one machine | nothing confirmed was lost in 257 simulated power cuts; one more cut, made on purpose, lost everything: use ext4 or xfs, see below | nothing confirmed was lost in 31 simulated cuts of one or two machines. After a cut of two, the copies can differ for a while: in 4 of 6 cuts they still did 30 s after the start |
+| power fails on all three at once | | give each machine its own power. A cut soon after a purge can leave the stream stuck, and confirmed records in it cannot be read (NATS 2.15.4). The processor purges after each checkpoint, about every 10 s, so this moment is not rare. Simulated: 8 of 8 cuts made on purpose in that order, and 2 of 100 at varied moments |
 | the disk dies, or its volume is restored from an older copy | what was on it is lost | a disk that dies on one machine loses nothing: the others hold a copy |
 | the disk reports a flush it did not do | not protected | not protected |
 
-The simulated cuts drop every byte that was not flushed; no machine was really switched off. The kill was run on real servers. The last two rows are reasoned, not run.
+The simulated cuts drop every byte that was not flushed; no machine was really switched off. The kills were run on real servers. The last two rows are reasoned, not run.
 
-**What the disk must do.** One stream confirms about `1 / flush time` records per second on one server. An OTLP request becomes one record, so 50 000 spans per second in batches of 512 are 98 records per second. A flush must take 5 ms or less: that gives 200 records per second, twice the need. A disk that needs 10 ms, such as a hard drive, has no reserve. To measure a disk, run this in a directory on it and read the `fsync/fdatasync` percentiles:
+**Use ext4 or xfs for the disk of NATS.** When a purge empties the whole stream, NATS puts a new folder in place of the old one and does not flush the parent folder. The processor does such a purge in quiet periods. If the parent folder is flushed later and then the power fails, a file system that keeps a new folder name only after a flush of its parent can lose every record written since that purge. The simulation lost everything in the one cut made this way under that strictest rule, and nothing in 3 cuts under the rule of ext4. We have not seen our program cause the later flush. The rule of ext4 is a model, and xfs was not simulated.
+
+**What the disk must do.** One stream confirms about `1 / flush time` records per second on one server. An OTLP request becomes one record, so 50 000 spans per second in batches of 512 are 98 records per second. For one server the typical flush, the 50th percentile, must take 5 ms or less: that gives 200 records per second, twice the need. A disk that needs 10 ms, such as a hard drive, has no reserve. Three servers with this setting were not measured on three separate disks. To measure a disk, run this in a directory on it and read the 50th percentile under `fsync/fdatasync`; the test file is deleted at the end:
 
 ```sh
-fio --name=flush --directory=. --rw=write --bs=27k --size=256m --ioengine=sync --fsync=1
+fio --name=flush --directory=. --rw=write --bs=27k --size=256m --ioengine=sync --fsync=1 --unlink=1
 ```
 
 **What it costs**, measured with one server and records of 27 KB:
@@ -291,9 +293,9 @@ fio --name=flush --directory=. --rw=write --bs=27k --size=256m --ioengine=sync -
 | GitHub Linux machine, ext4 | p50 0.28 ms, p99 0.54 ms | 10 minutes, none refused; confirmed in p50 1.0 ms, p99 7 ms, the slowest 1.1 s; disk busy 4 % | 2 900 to 3 400; with a flush once a second 15 000 to 50 000 |
 | MacBook M1 Pro | 4 to 5 ms | p99 8 to 14 ms; disk busy 42 to 45 % | about 200 |
 
-At 98 records per second the Linux machine wrote about three times the size of the records to the disk.
+At 98 records per second the Linux machine wrote about three times the size of the records to the disk. On that machine NATS ran alone: no checkpoints and no faultline on the same disk. Leave a reserve for them.
 
-**Small requests need batches.** The limit counts records, not bytes. 2 000 requests per second with one span each need a flush of about 0.25 ms; at 1 ms more than half of them are refused with `RESOURCE_EXHAUSTED` (both simulated), and nothing confirmed is lost. Turn on the batch processor of the SDK or send through a Collector, in batches of 512 spans or more.
+**Small requests need batches.** The limit is mostly the number of records, not their size: the Linux machine confirmed at most 5 139 records per second of 131 bytes and 3 423 of 27 KB. Only very large writes are slower: a flush of 1 MiB took p50 5 ms there. 2 000 requests per second with one span each need a flush of about 0.25 ms; at 1 ms more than half of them are refused with `RESOURCE_EXHAUSTED` (both simulated), and nothing confirmed is lost. Turn on the batch processor of the SDK or send through a Collector, in batches of 512 spans or more.
 
 ### Memory of `all`
 
