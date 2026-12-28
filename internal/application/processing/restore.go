@@ -16,7 +16,6 @@ type checkpointSource interface {
 
 type Restored struct {
 	Builder *topology.Builder
-	Meta    CheckpointMeta
 	Found   bool
 }
 
@@ -72,11 +71,6 @@ func (r *restoreRequest) fresh() (Restored, error) {
 	}
 	return Restored{
 		Builder: builder,
-		Meta: CheckpointMeta{
-			Position: Position{
-				Partition: r.partition,
-			},
-		},
 	}, nil
 }
 
@@ -92,7 +86,6 @@ func (r *restoreRequest) restore(meta *CheckpointMeta, checkpoint io.Reader) (Re
 	}
 	return Restored{
 		Builder: builder,
-		Meta:    *meta,
 		Found:   true,
 	}, nil
 }

@@ -263,15 +263,15 @@ func (s *scenario) restarted(t *testing.T, log *processingtest.RetainedLog, stor
 func TestAKilledProcessorWithoutACheckpointRestartsFromTheFirstRecord(t *testing.T) {
 	log := processingtest.NewRetainedLog(partition, randomJournal(t, rand.New(rand.NewPCG(1, 1))))
 	store := processingtest.NewCheckpointStore(t, log)
-	restored, err := processing.Restore(t.Context(), store, partition, new(processingtest.Limits()), telemetrytest.Epoch())
+	resumed, _ := restored(t, store)
 
-	if err != nil || restored.Found {
-		t.Fatalf("Restore = %+v, %v; want a fresh start", restored, err)
+	if resumed.Found {
+		t.Fatalf("resumed = %+v, want a fresh start", resumed)
 	}
-	if _, err := log.Open(restored.Meta.Position.Next()); err != nil {
+	if _, err := log.Open(resumed.Staked.After.Next()); err != nil {
 		t.Errorf("the first record is not readable: %v", err)
 	}
-	if _, err := log.Open(restored.Meta.Position); !errors.Is(err, processingtest.ErrRetentionPassed) {
+	if _, err := log.Open(resumed.Staked.After); !errors.Is(err, processingtest.ErrRetentionPassed) {
 		t.Errorf("opening before the first record = %v, want ErrRetentionPassed", err)
 	}
 }
