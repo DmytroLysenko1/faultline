@@ -11,7 +11,6 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/eventtime"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/kind"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
@@ -63,7 +62,7 @@ func (s *skewedSender) half(t *testing.T, side kind.Kind, trace uint64, service 
 	t.Helper()
 	sent := telemetrytest.NumberedSpan(t, side, trace, fmt.Sprintf("svc-%d", service))
 	end := at.Add(s.ahead[service])
-	sent.Interval = eventtime.FromUnixNanos(uint64(end.Add(-time.Millisecond).UnixNano()), uint64(end.UnixNano()))
+	sent.Interval = topologytest.Lasting(time.Millisecond, end)
 	first := arrival{
 		at:   at.Add(s.rng.N(cutPairSpread)),
 		span: sent,
@@ -232,7 +231,7 @@ func observedOf(t *testing.T, snapshot *topology.Snapshot) (live, final red.Wind
 	return live, final
 }
 
-func TestAWindowShowsARateOnlyWhenItIsReadWhole(t *testing.T) {
+func TestAWindowShowsARateOnlyWhenTheReadingBeganBeforeIt(t *testing.T) {
 	start := telemetrytest.Epoch()
 	type observed struct {
 		Requests   uint64
@@ -286,7 +285,7 @@ func TestAWindowShowsARateOnlyWhenItIsReadWhole(t *testing.T) {
 				t.Errorf("requests of the window and the time its panes observed (-want +got):\n%s", diff)
 			}
 			if rated := early.Rate() > 0 && last.Rate() > 0; rated != (tt.want.All > 0) {
-				t.Errorf("rates %g and %g, want both only for a window read whole", early.Rate(), last.Rate())
+				t.Errorf("rates %g and %g, want both only for a window that began no earlier than the reading", early.Rate(), last.Rate())
 			}
 		})
 	}

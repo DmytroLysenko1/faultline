@@ -88,6 +88,19 @@ func newHarness(t *testing.T, limits *traffic.Limits) *harness {
 	}
 }
 
+func harnessInto(t *testing.T, sink traffic.WindowSink) *harness {
+	t.Helper()
+	built, err := traffic.New(testLimits(), sink, nil)
+	if err != nil {
+		t.Fatalf("traffic.New: %v", err)
+	}
+	built.Continuity = topologytest.KnownSince(base.Add(-longKnown))
+	return &harness{
+		t:       t,
+		traffic: built,
+	}
+}
+
 func endingAt(t *testing.T, end time.Time) span.Span {
 	t.Helper()
 	return telemetrytest.MustSpan(t, telemetrytest.ValidResource(), new(telemetrytest.FieldsWith(func(f *span.Fields) {
@@ -137,7 +150,7 @@ func (h *harness) flush() {
 }
 
 func timed(end time.Time) eventtime.Interval {
-	return eventtime.FromUnixNanos(uint64(end.Add(-callLatency).UnixNano()), uint64(end.UnixNano()))
+	return topologytest.Lasting(callLatency, end)
 }
 
 func httpOperation(name string) operation.Operation {

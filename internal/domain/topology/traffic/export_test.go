@@ -7,6 +7,8 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/stream"
 )
 
+type WindowSink = windowSink
+
 type engine interface {
 	Begin(mark stream.Mark, anchor time.Time)
 	End()
