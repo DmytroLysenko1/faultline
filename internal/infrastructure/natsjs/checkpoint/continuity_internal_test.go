@@ -90,7 +90,7 @@ func TestTheWindowsHeaderKeepsItsPauses(t *testing.T) {
 }
 
 func writtenInFull() string {
-	return strings.TrimSuffix(strings.Repeat("9223372036854775807,", 2+2*8), ",")
+	return strings.TrimSuffix(strings.Repeat("9223372036854775807,", 2+2*topology.MostPauses), ",")
 }
 
 func TestTheLongestWindowsHeaderIsStillRead(t *testing.T) {
@@ -98,8 +98,8 @@ func TestTheLongestWindowsHeaderIsStillRead(t *testing.T) {
 	if err != nil {
 		t.Fatalf("continuityOf: %v", err)
 	}
-	if got := len(read.Pauses); got != 8 {
-		t.Errorf("%d pauses read, want 8", got)
+	if got := len(read.Pauses); got != topology.MostPauses {
+		t.Errorf("%d pauses read, want %d", got, topology.MostPauses)
 	}
 }
 
@@ -160,7 +160,7 @@ func TestAMalformedWindowsHeaderIsCorrupt(t *testing.T) {
 			want: strconv.ErrRange,
 		},
 		{
-			name: "one byte longer than eight pauses in full",
+			name: "one byte longer than the most pauses in full",
 			args: writtenInFull() + ",",
 			want: errTooLong,
 		},
