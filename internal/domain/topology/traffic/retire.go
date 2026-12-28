@@ -102,7 +102,8 @@ func (t *Traffic) coveredFrom(from, to time.Time) time.Time {
 }
 
 func (t *Traffic) leaveOut(from, covered time.Time) {
-	t.uncovered += uint64(covered.Sub(from) / t.limits.Windows.Size)
+	skipped := covered.Sub(from) / t.limits.Windows.Size
+	t.uncovered += uint64(max(skipped, 0))
 }
 
 func (t *Traffic) give(row Row) {

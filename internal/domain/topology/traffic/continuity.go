@@ -30,6 +30,10 @@ func (p Pause) longEnough() bool {
 	return p.length() >= ShortestPause
 }
 
+func (p Pause) endsBy(moment time.Time) bool {
+	return p.From.Before(p.Until) && !p.Until.After(moment)
+}
+
 func (p Pause) follows(longer Pause) bool {
 	return !p.From.Before(longer.Until) && p.length() < longer.length()
 }
@@ -49,15 +53,11 @@ func (c *Continuity) covers(at time.Time) bool {
 }
 
 func (c *Continuity) Follow(received *batch.Batch, adjacent bool) {
-	if !c.Known() && received.Heartbeat {
-		return
-	}
-	if !c.Known() || !adjacent {
+	switch {
+	case c.Known() && adjacent:
+		c.hear(received)
+	case c.Known() || !received.Heartbeat:
 		c.restart(received)
-		return
-	}
-	if !received.Heartbeat {
-		c.hear(received.ReceivedAt)
 	}
 }
 
@@ -72,15 +72,18 @@ func (c *Continuity) restart(received *batch.Batch) {
 	}
 }
 
-func (c *Continuity) hear(receivedAt time.Time) {
+func (c *Continuity) hear(received *batch.Batch) {
+	if received.Heartbeat {
+		return
+	}
 	ended := Pause{
 		From:  c.Heard,
-		Until: receivedAt,
+		Until: received.ReceivedAt,
 	}
 	if ended.longEnough() {
 		c.keep(ended)
 	}
-	c.Heard = later(c.Heard, receivedAt)
+	c.Heard = later(c.Heard, received.ReceivedAt)
 }
 
 func (c *Continuity) keep(ended Pause) {
@@ -105,12 +108,14 @@ func (c *Continuity) validate() error {
 	if len(c.Pauses) > MostPauses {
 		return fmt.Errorf("%w: %d pauses, at most %d are kept", ErrBrokenContinuity, len(c.Pauses), MostPauses)
 	}
+	return c.checkPauses()
+}
+
+func (c *Continuity) checkPauses() error {
 	for i, pause := range c.Pauses {
-		if !pause.From.Before(pause.Until) || pause.Until.After(c.Heard) {
-			return fmt.Errorf("%w: pause %d is empty or ends after the last export", ErrBrokenContinuity, i)
-		}
-		if i > 0 && !pause.follows(c.Pauses[i-1]) {
-			return fmt.Errorf("%w: pause %d does not follow a longer one", ErrBrokenContinuity, i)
+		if !pause.endsBy(c.Heard) || i > 0 && !pause.follows(c.Pauses[i-1]) {
+			return fmt.Errorf("%w: pause %d is empty, ends after the last export or follows no longer one",
+				ErrBrokenContinuity, i)
 		}
 	}
 	return nil

@@ -17,7 +17,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 )
 
@@ -493,14 +492,10 @@ func TestAHeartbeatIsNoExport(t *testing.T) {
 
 func meetsAPause(journal []entry, window *topologytest.LoggedWindow) bool {
 	limits := processingtest.Limits()
-	bounds := traffic.Limits{
-		Windows:    limits.Windows,
-		PairingTTL: limits.PairingTTL,
-	}
 	closed := window.To.Add(limits.Windows.Delay + limits.Windows.AllowedLateness)
 	for i, next := range journal[1:] {
 		from, until := telemetrytest.Epoch().Add(journal[i].at), telemetrytest.Epoch().Add(next.at)
-		met := !from.After(closed) && bounds.CompleteFrom(until).After(window.From)
+		met := !from.After(closed) && topologytest.FullyReadFrom(&limits, until).After(window.From)
 		if met && until.Sub(from) >= topology.ShortestPause {
 			return true
 		}
