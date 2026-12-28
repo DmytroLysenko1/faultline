@@ -31,7 +31,7 @@ func (p Pause) longEnough() bool {
 }
 
 func (p Pause) endsBy(moment time.Time) bool {
-	return p.From.Before(p.Until) && !p.Until.After(moment)
+	return p.longEnough() && !p.Until.After(moment)
 }
 
 func (p Pause) follows(longer Pause) bool {
@@ -114,8 +114,8 @@ func (c *Continuity) validate() error {
 func (c *Continuity) checkPauses() error {
 	for i, pause := range c.Pauses {
 		if !pause.endsBy(c.Heard) || i > 0 && !pause.follows(c.Pauses[i-1]) {
-			return fmt.Errorf("%w: pause %d is empty, ends after the last export or follows no longer one",
-				ErrBrokenContinuity, i)
+			return fmt.Errorf("%w: pause %d is shorter than %s, ends after the last export or follows no longer one",
+				ErrBrokenContinuity, i, ShortestPause)
 		}
 	}
 	return nil

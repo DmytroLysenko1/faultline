@@ -480,6 +480,16 @@ func TestASavedContinuityIsResumedOnlyIfThisProgramCouldHaveWrittenIt(t *testing
 			WantErr: refused,
 		},
 		{
+			Name: "a pause of 15 s",
+			Args: pausedAt(900, 915),
+			Want: pausedAt(900, 915),
+		},
+		{
+			Name:    "a pause of 14 s",
+			Args:    pausedAt(900, 914),
+			WantErr: refused,
+		},
+		{
 			Name:    "an empty pause",
 			Args:    pausedAt(900, 900),
 			WantErr: refused,
