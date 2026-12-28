@@ -650,7 +650,7 @@ func (h *heldUploads) uploadAt(t *testing.T, moment time.Duration) *natsjstest.H
 		begun.Store(true)
 		return verdict
 	})
-	h.applyAt(t, moment)
+	h.clock.Set(h.started.Add(moment))
 	waittest.EventuallyWithin(t, "an upload began", checkpointDeadline, begun.Load)
 	return held
 }
@@ -666,11 +666,12 @@ func (h *heldUploads) refusedAt(t *testing.T, moment time.Duration) {
 
 func (h *heldUploads) land(t *testing.T, held *natsjstest.HeldFrame, moment time.Duration) {
 	t.Helper()
-	before := h.run.unit.store.Stats().Committed
+	before := h.run.unit.store.Stats()
 	h.clock.Set(h.started.Add(moment))
 	held.Release()
-	waittest.EventuallyWithin(t, "the upload is committed", checkpointDeadline, func() bool {
-		return h.run.unit.store.Stats().Committed > before
+	waittest.EventuallyWithin(t, "the upload is committed and its slot is free", checkpointDeadline, func() bool {
+		now := h.run.unit.store.Stats()
+		return now.Committed > before.Committed && now.Cycles > before.Cycles
 	})
 }
 
@@ -725,6 +726,7 @@ func TestSlowUploadsOfAHealthyPartitionNeverLookStale(t *testing.T) {
 		t.Fatalf("the config allows a cycle of %s, want at least the %s of this test", cycle, uploading)
 	}
 
+	uploads.applyAt(t, 0)
 	first := uploads.uploadAt(t, interval)
 	uploads.applyAt(t, interval+time.Second)
 	uploads.refusedAt(t, 2*interval)
