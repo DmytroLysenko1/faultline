@@ -95,7 +95,13 @@ func TestAKeptRowPanicsInsteadOfNamingAnotherOne(t *testing.T) {
 	counted := lo.Map(sink.rows, func(row traffic.Row, _ int) red.Counts {
 		return row.Counts
 	})
-	failed, served := red.Counts{Requests: 1, Failed: 1}, red.Counts{Requests: 1}
+	served := red.Counts{
+		Requests: 1,
+	}
+	failed := red.Counts{
+		Requests: 1,
+		Failed:   1,
+	}
 	if diff := cmp.Diff([]red.Counts{failed, served, failed, served}, counted); diff != "" {
 		t.Fatalf("counts of the kept rows (-want +got):\n%s", diff)
 	}
