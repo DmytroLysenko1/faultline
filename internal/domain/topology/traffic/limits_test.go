@@ -122,7 +122,7 @@ type countingSink struct {
 
 func (s *countingSink) Open(time.Time, time.Time, bool, traffic.Pause) {}
 
-func (s *countingSink) Row(*traffic.Row) {
+func (s *countingSink) Row(traffic.Row) {
 	s.rows++
 }
 

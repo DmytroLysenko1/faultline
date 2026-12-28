@@ -9,7 +9,7 @@ import (
 
 type windowSink interface {
 	Open(from, to time.Time, nodesFull bool, silent traffic.Pause)
-	Row(row *traffic.Row)
+	Row(row traffic.Row)
 	Close()
 }
 

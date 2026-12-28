@@ -229,7 +229,7 @@ type Traffic struct {
 	untimedAt  time.Time
 	counters   counters
 	recording  bool
-	row        Row
+	turn       uint64
 }
 
 func New(limits *Limits, windows windowSink, incomplete incompleteSink) (*Traffic, error) {

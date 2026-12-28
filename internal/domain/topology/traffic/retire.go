@@ -9,7 +9,7 @@ import (
 
 type windowSink interface {
 	Open(from, to time.Time, nodesFull bool, silent Pause)
-	Row(row *Row)
+	Row(row Row)
 	Close()
 }
 
@@ -17,7 +17,7 @@ type unwatched struct{}
 
 func (unwatched) Open(time.Time, time.Time, bool, Pause) {}
 
-func (unwatched) Row(*Row) {}
+func (unwatched) Row(Row) {}
 
 func (unwatched) Close() {}
 
@@ -100,11 +100,11 @@ func (t *Traffic) coveredFrom(from, to time.Time) time.Time {
 	return covered
 }
 
-func (t *Traffic) give(row *Row) {
+func (t *Traffic) give(row Row) {
 	if !t.recording {
 		return
 	}
-	t.row = *row
-	t.row.traffic = t
-	t.windows.Row(&t.row)
+	row.traffic, row.turn = t, t.turn
+	t.windows.Row(row)
+	t.turn++
 }

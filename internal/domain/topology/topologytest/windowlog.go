@@ -56,7 +56,7 @@ func (l *WindowLog) Open(from, to time.Time, nodesFull bool, silent traffic.Paus
 	})
 }
 
-func (l *WindowLog) Row(row *traffic.Row) {
+func (l *WindowLog) Row(row traffic.Row) {
 	l.mustBe(l.open, "a row outside a window")
 	last := &l.Windows[len(l.Windows)-1]
 	last.Rows = append(last.Rows, LoggedRow{
@@ -117,7 +117,7 @@ func LatencyBins(tb testing.TB, latencies ...time.Duration) []byte {
 	return arena.AppendBins(nil, &recorded)
 }
 
-func seriesOf(row *traffic.Row) Series {
+func seriesOf(row traffic.Row) Series {
 	caller, callee := row.Names()
 	return Series{
 		Kind:      row.Kind,

@@ -14,27 +14,37 @@ type Row struct {
 	Handle    int32
 	Operation int32
 	Counts    red.Counts
-	traffic   *Traffic
 	latency   *sketch.Sketch
+	traffic   *Traffic
+	turn      uint64
 }
 
-func (r *Row) Names() (caller, callee resource.ServiceRef) {
-	return r.traffic.book.services(subjectKey{
+func (r Row) owner() *Traffic {
+	if r.turn != r.traffic.turn {
+		panic("traffic: a row is read after its call")
+	}
+	return r.traffic
+}
+
+func (r Row) Names() (caller, callee resource.ServiceRef) {
+	return r.owner().book.services(subjectKey{
 		Subject: r.Handle,
 		Kind:    r.Subject,
 	})
 }
 
-func (r *Row) OperationName() operation.Operation {
+func (r Row) OperationName() operation.Operation {
+	owner := r.owner()
 	if r.Kind != SeriesOperation {
 		return operation.Operation{}
 	}
-	return r.traffic.registry.Operation(cardinality.ID(r.Operation))
+	return owner.registry.Operation(cardinality.ID(r.Operation))
 }
 
-func (r *Row) AppendLatency(to []byte) []byte {
+func (r Row) AppendLatency(to []byte) []byte {
+	owner := r.owner()
 	if r.latency == nil {
 		return to
 	}
-	return r.traffic.arena.AppendBins(to, r.latency)
+	return owner.arena.AppendBins(to, r.latency)
 }
