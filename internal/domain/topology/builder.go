@@ -138,7 +138,7 @@ func (b *Builder) gatherChange(received *batch.Batch) {
 }
 
 func (b *Builder) recordTraffic(received *batch.Batch, applied *graph.Applied) {
-	b.Traffic.Begin(received, b.refusesNodesAt(b.limits.MaxNodes))
+	b.Traffic.Begin(received, b.Graph.RefusedNodesAt(b.limits.MaxNodes))
 	b.Uncovered = b.Traffic.Uncovered
 	for i, edge := range applied.CallEdges {
 		b.Traffic.RecordCall(edge, applied.CallCallees[i], &b.change.Calls[i])
@@ -147,10 +147,6 @@ func (b *Builder) recordTraffic(received *batch.Batch, applied *graph.Applied) {
 		b.Traffic.RecordServed(node, &received.Spans[b.served[i]])
 	}
 	b.Traffic.End()
-}
-
-func (b *Builder) refusesNodesAt(limit int) bool {
-	return b.Graph.Stats.NodeOverflow > 0 && len(b.Graph.Nodes) >= limit
 }
 
 func (b *Builder) observe(index int, observed *span.Span) {

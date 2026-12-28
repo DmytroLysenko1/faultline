@@ -66,7 +66,7 @@ func RestoreBuilder(limits *Limits, in io.Reader, options ...Option) (*Builder, 
 	if err := restored.restore(r); err != nil {
 		return nil, err
 	}
-	restored.nodesRaised = saved.MaxNodes < limits.MaxNodes && restored.refusesNodesAt(saved.MaxNodes)
+	restored.nodesRaised = saved.MaxNodes < limits.MaxNodes && restored.Graph.RefusedNodesAt(saved.MaxNodes)
 	return restored, nil
 }
 
