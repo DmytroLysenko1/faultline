@@ -1,12 +1,14 @@
 package topologytest
 
 import (
+	"testing"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/red"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
+	"github.com/DmytroLysenko1/faultline/pkg/sketch"
 )
 
 type Series struct {
@@ -18,9 +20,10 @@ type Series struct {
 }
 
 type LoggedRow struct {
-	From   time.Time
-	Series Series
-	Counts red.Counts
+	From    time.Time
+	Series  Series
+	Counts  red.Counts
+	Latency []byte
 }
 
 type LoggedWindow struct {
@@ -57,9 +60,10 @@ func (l *WindowLog) Row(row *traffic.Row) {
 	l.mustBe(l.open, "a row outside a window")
 	last := &l.Windows[len(l.Windows)-1]
 	last.Rows = append(last.Rows, LoggedRow{
-		From:   last.From,
-		Series: seriesOf(row),
-		Counts: row.Counts,
+		From:    last.From,
+		Series:  seriesOf(row),
+		Counts:  row.Counts,
+		Latency: row.AppendLatency(nil),
 	})
 }
 
@@ -98,6 +102,19 @@ func (w *LoggedWindow) ServedBy(service string) uint64 {
 		}
 	}
 	return requests
+}
+
+func LatencyBins(tb testing.TB, latencies ...time.Duration) []byte {
+	tb.Helper()
+	arena, err := sketch.NewArena(sketch.MaxEntriesPerSketch)
+	if err != nil {
+		tb.Fatalf("sketch.NewArena: %v", err)
+	}
+	var recorded sketch.Sketch
+	for _, latency := range latencies {
+		arena.Add(&recorded, int64(latency))
+	}
+	return arena.AppendBins(nil, &recorded)
 }
 
 func seriesOf(row *traffic.Row) Series {

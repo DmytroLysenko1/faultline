@@ -73,9 +73,10 @@ func TestACallIsCountedForItsEdgeAndItsOperation(t *testing.T) {
 	}
 	rows := []topologytest.LoggedRow{
 		{
-			From:   base,
-			Series: subject,
-			Counts: counts,
+			From:    base,
+			Series:  subject,
+			Counts:  counts,
+			Latency: topologytest.LatencyBins(t, callLatency, callLatency),
 		},
 		{
 			From:   base,

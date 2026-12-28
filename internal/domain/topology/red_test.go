@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
@@ -31,6 +32,8 @@ const (
 	redMaxDisplaced = 5 * time.Second
 	redBatchMax     = 7
 	redReceiveLag   = 2 * time.Second
+	redLatencyMax   = 2 * time.Second
+	redNetwork      = 70 * time.Millisecond
 )
 
 func knownSince() topology.Continuity {
@@ -319,7 +322,8 @@ func TestTheWindowSinkSeesSubjectAndOperationRows(t *testing.T) {
 		Subject: traffic.SubjectNode,
 		Callee:  cart,
 	}
-	row := func(series topologytest.Series, requests, failed uint64) topologytest.LoggedRow {
+	latency := topologytest.LatencyBins(t, topologytest.TimedLatency, topologytest.TimedLatency, topologytest.TimedLatency)
+	row := func(series topologytest.Series, requests, failed uint64, latency []byte) topologytest.LoggedRow {
 		return topologytest.LoggedRow{
 			From:   start,
 			Series: series,
@@ -327,6 +331,7 @@ func TestTheWindowSinkSeesSubjectAndOperationRows(t *testing.T) {
 				Requests: requests,
 				Failed:   failed,
 			},
+			Latency: latency,
 		}
 	}
 	of := func(subject topologytest.Series, name string) topologytest.Series {
@@ -338,14 +343,14 @@ func TestTheWindowSinkSeesSubjectAndOperationRows(t *testing.T) {
 		return subject
 	}
 	want := []topologytest.LoggedRow{
-		row(edge, 3, 1),
-		row(served, 3, 1),
-		row(of(edge, "POST /cart"), 1, 0),
-		row(of(edge, "GET /checkout"), 1, 1),
-		row(of(edge, "GET /cart"), 1, 0),
-		row(of(served, "POST /cart"), 1, 0),
-		row(of(served, "GET /checkout"), 1, 1),
-		row(of(served, "GET /cart"), 1, 0),
+		row(edge, 3, 1, latency),
+		row(served, 3, 1, latency),
+		row(of(edge, "POST /cart"), 1, 0, nil),
+		row(of(edge, "GET /checkout"), 1, 1, nil),
+		row(of(edge, "GET /cart"), 1, 0, nil),
+		row(of(served, "POST /cart"), 1, 0, nil),
+		row(of(served, "GET /checkout"), 1, 1, nil),
+		row(of(served, "GET /cart"), 1, 0, nil),
 	}
 	sortRows := cmpopts.SortSlices(func(a, b topologytest.LoggedRow) int {
 		return stdcmp.Or(
@@ -390,7 +395,20 @@ type redCall struct {
 	Caller string
 	Callee string
 	End    time.Time
+	Worked time.Duration
 	Failed bool
+}
+
+func (c *redCall) waited() time.Duration {
+	return c.Worked + redNetwork
+}
+
+func (c *redCall) spans(t *testing.T) []span.Span {
+	t.Helper()
+	pair := topologytest.TimedPair(t, c.Trace, c.Caller, c.Callee, c.End, c.Failed)
+	pair[0].Interval = topologytest.Lasting(c.waited(), c.End)
+	pair[1].Interval = topologytest.Lasting(c.Worked, c.End)
+	return pair
 }
 
 func redScenario(rng *rand.Rand) []redCall {
@@ -405,6 +423,7 @@ func redScenario(rng *rand.Rand) []redCall {
 			Caller: caller,
 			Callee: callee,
 			End:    end,
+			Worked: time.Duration(rng.Int64N(int64(redLatencyMax))),
 			Failed: rng.IntN(redFailOneIn) == 0,
 		}
 		displaced[calls[i].Trace] = end.Add(time.Duration(rng.Int64N(int64(redMaxDisplaced))))
@@ -424,9 +443,9 @@ func redBatches(t *testing.T, rng *rand.Rand, calls []redCall) []batch.Batch {
 	for len(calls) > 0 {
 		size := min(len(calls), 1+rng.IntN(redBatchMax))
 		spans := make([]span.Span, 0, 2*size)
-		for _, current := range calls[:size] {
-			spans = append(spans, topologytest.TimedPair(t, current.Trace, current.Caller, current.Callee, current.End, current.Failed)...)
-			latest = later(latest, current.End)
+		for i := range calls[:size] {
+			spans = append(spans, calls[i].spans(t)...)
+			latest = later(latest, calls[i].End)
 		}
 		latest = latest.Add(time.Duration(rng.Int64N(int64(redReceiveLag))))
 		batches = append(batches, receivedAt(t, latest, spans...))
@@ -447,24 +466,32 @@ type redKey struct {
 	Start  int64
 }
 
-type redCounts struct {
+type redRow struct {
 	Requests, Failed uint64
+	Latency          []byte
+}
+
+type redTruth struct {
+	Row       redRow
+	Latencies []time.Duration
 }
 
 func windowStart(at time.Time) int64 {
 	return at.Truncate(redWindow).UnixNano()
 }
 
-func oracleRED(calls []redCall) map[redKey]redCounts {
-	truth := make(map[redKey]redCounts)
-	add := func(series topologytest.Series, current *redCall) {
+func oracleRED(t *testing.T, calls []redCall) map[redKey]redRow {
+	t.Helper()
+	truth := make(map[redKey]redTruth)
+	add := func(series topologytest.Series, current *redCall, latencies ...time.Duration) {
 		key := redKey{Series: series, Start: windowStart(current.End)}
-		counts := truth[key]
-		counts.Requests++
+		counted := truth[key]
+		counted.Row.Requests++
 		if current.Failed {
-			counts.Failed++
+			counted.Row.Failed++
 		}
-		truth[key] = counts
+		counted.Latencies = append(counted.Latencies, latencies...)
+		truth[key] = counted
 	}
 	for i := range calls {
 		current := &calls[i]
@@ -481,8 +508,8 @@ func oracleRED(calls []redCall) map[redKey]redCounts {
 			Subject: traffic.SubjectNode,
 			Callee:  callee,
 		}
-		add(edge, current)
-		add(served, current)
+		add(edge, current, current.waited())
+		add(served, current, current.Worked)
 		for _, subject := range []topologytest.Series{edge, served} {
 			subject.Kind = traffic.SeriesOperation
 			subject.Operation = operation.Operation{
@@ -492,11 +519,16 @@ func oracleRED(calls []redCall) map[redKey]redCounts {
 			add(subject, current)
 		}
 	}
-	return truth
+	return lo.MapEntries(truth, func(key redKey, counted redTruth) (redKey, redRow) {
+		if len(counted.Latencies) > 0 {
+			counted.Row.Latency = topologytest.LatencyBins(t, counted.Latencies...)
+		}
+		return key, counted.Row
+	})
 }
 
-func countedBySeries(rows []topologytest.LoggedRow) map[redKey]redCounts {
-	got := make(map[redKey]redCounts, len(rows))
+func countedBySeries(rows []topologytest.LoggedRow) map[redKey]redRow {
+	got := make(map[redKey]redRow, len(rows))
 	for i := range rows {
 		row := &rows[i]
 		key := redKey{
@@ -506,6 +538,7 @@ func countedBySeries(rows []topologytest.LoggedRow) map[redKey]redCounts {
 		counted := got[key]
 		counted.Requests += row.Counts.Requests
 		counted.Failed += row.Counts.Failed
+		counted.Latency = append(counted.Latency, row.Latency...)
 		got[key] = counted
 	}
 	return got
@@ -523,7 +556,7 @@ func TestTheRowsMatchTheOracle(t *testing.T) {
 			}
 		}
 		flush(builder, telemetrytest.Epoch().Add(redWindowsSpan*redWindow))
-		if diff := cmp.Diff(oracleRED(calls), countedBySeries(log.Rows())); diff != "" {
+		if diff := cmp.Diff(oracleRED(t, calls), countedBySeries(log.Rows())); diff != "" {
 			t.Fatalf("scenario %d: rows differ from the recount of true calls (-want +got):\n%s", scenario, diff)
 		}
 		checkFlushedAccounting(t, scenario, builder.Snapshot())

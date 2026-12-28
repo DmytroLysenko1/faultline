@@ -1,6 +1,7 @@
 package replay_test
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -57,6 +58,7 @@ type goldenRow struct {
 	WindowStart time.Time `json:"window_start"`
 	Requests    uint64    `json:"requests"`
 	Failed      uint64    `json:"failed"`
+	LatencyBins string    `json:"latency_bins,omitempty"`
 }
 
 type goldenFinal struct {
@@ -99,6 +101,7 @@ func goldenRows(t *testing.T, rows []topologytest.LoggedRow) []goldenRow {
 			WindowStart: row.From.UTC(),
 			Requests:    row.Counts.Requests,
 			Failed:      row.Counts.Failed,
+			LatencyBins: hex.EncodeToString(row.Latency),
 		}
 	})
 }

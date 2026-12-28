@@ -11,17 +11,21 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 )
 
-const timedLatency = 5 * time.Millisecond
+const TimedLatency = 5 * time.Millisecond
 
 func OperationOf(trace uint64) string {
 	names := [...]string{"GET /cart", "POST /cart", "GET /checkout"}
 	return names[trace%uint64(len(names))]
 }
 
+func Lasting(latency time.Duration, end time.Time) eventtime.Interval {
+	return eventtime.FromUnixNanos(uint64(end.Add(-latency).UnixNano()), uint64(end.UnixNano()))
+}
+
 func TimedHalf(tb testing.TB, spanKind kind.Kind, trace uint64, service string, end time.Time, failed bool) span.Span {
 	tb.Helper()
 	half := telemetrytest.NumberedSpan(tb, spanKind, trace, service)
-	half.Interval = eventtime.FromUnixNanos(uint64(end.Add(-timedLatency).UnixNano()), uint64(end.UnixNano()))
+	half.Interval = Lasting(TimedLatency, end)
 	half.Operation = operation.Operation{
 		Protocol: operation.ProtocolHTTP,
 		Name:     OperationOf(trace),

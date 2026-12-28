@@ -12,7 +12,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
-	"github.com/DmytroLysenko1/faultline/pkg/sketch"
 )
 
 type block struct {
@@ -211,65 +210,5 @@ func TestALateSpanNeverChangesAStoredWindow(t *testing.T) {
 	if len(opened) != 1 || len(stored) != 1 || stored[0].Counts.Requests != 1 || len(h.log.Late) != 1 {
 		t.Errorf("window 0–10 s opened %d times with %+v, %d late reports; want one block, one request, one report",
 			len(opened), stored, len(h.log.Late))
-	}
-}
-
-type latencySink struct {
-	bins map[traffic.SeriesKind][]byte
-	name map[traffic.SeriesKind]operation.Operation
-}
-
-func (*latencySink) Open(time.Time, time.Time, bool, traffic.Pause) {}
-
-func (s *latencySink) Row(row *traffic.Row) {
-	s.bins[row.Kind] = row.AppendLatency([]byte{0xff})
-	s.name[row.Kind] = row.OperationName()
-}
-
-func (*latencySink) Close() {}
-
-func TestARowCarriesTheLatencyOfASubjectAndTheNameOfAnOperation(t *testing.T) {
-	sink := &latencySink{
-		bins: make(map[traffic.SeriesKind][]byte),
-		name: make(map[traffic.SeriesKind]operation.Operation),
-	}
-	built, err := traffic.New(testLimits(), sink, nil)
-	if err != nil {
-		t.Fatalf("traffic.New: %v", err)
-	}
-	h := &harness{
-		t:       t,
-		traffic: built,
-		log:     &topologytest.WindowLog{},
-	}
-	built.RestartAt(base.Add(-longKnown))
-	h.batch(at(5), at(5), func() {
-		h.callPaths(perService+1, at(1))
-	})
-	h.flush()
-
-	arena, err := sketch.NewArena(sketchEntries)
-	if err != nil {
-		t.Fatalf("sketch.NewArena: %v", err)
-	}
-	var latencies sketch.Sketch
-	for range perService + 1 {
-		arena.Add(&latencies, int64(callLatency))
-	}
-	wantBins := map[traffic.SeriesKind][]byte{
-		traffic.SeriesSubject:   arena.AppendBins([]byte{0xff}, &latencies),
-		traffic.SeriesOperation: {0xff},
-		traffic.SeriesOverflow:  {0xff},
-	}
-	if diff := cmp.Diff(wantBins, sink.bins); diff != "" {
-		t.Errorf("latency by kind of row (-want +got):\n%s", diff)
-	}
-	wantNames := map[traffic.SeriesKind]operation.Operation{
-		traffic.SeriesSubject:   {},
-		traffic.SeriesOperation: httpOperation(fmt.Sprintf("GET /item-%d", perService-1)),
-		traffic.SeriesOverflow:  {},
-	}
-	if diff := cmp.Diff(wantNames, sink.name); diff != "" {
-		t.Errorf("operation by kind of row (-want +got):\n%s", diff)
 	}
 }
