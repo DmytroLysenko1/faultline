@@ -85,7 +85,7 @@ func TestAKeptRowPanicsInsteadOfNamingAnotherOne(t *testing.T) {
 		t:       t,
 		traffic: built,
 	}
-	built.RestartAt(base.Add(-longKnown))
+	built.Continuity = topologytest.KnownSince(base.Add(-longKnown))
 	h.batch(at(5), at(5), func() {
 		h.call(at(1), operation.Operation{}, true)
 		h.traffic.RecordServed(cartNode, servedBy(t, "cart", at(1), operation.Operation{}))

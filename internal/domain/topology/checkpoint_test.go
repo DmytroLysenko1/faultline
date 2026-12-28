@@ -145,9 +145,7 @@ func (j *journal) replay(t *testing.T, builder *topology.Builder, log *topologyt
 	t.Helper()
 	var observed run
 	for i := from; i < to; i++ {
-		if !j.batches[i].Heartbeat {
-			builder.HeardAt(j.batches[i].ReceivedAt)
-		}
+		builder.Follow(&j.batches[i], true)
 		builder.Apply(&j.batches[i])
 		if j.fires[i] {
 			builder.Fire()

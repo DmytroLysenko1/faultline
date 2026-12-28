@@ -109,7 +109,7 @@ func batchEnding(t *testing.T, receivedAt, latest time.Time) batch.Batch {
 func (h *harness) begin(receivedAt, latest time.Time) {
 	h.t.Helper()
 	received := batchEnding(h.t, receivedAt, latest)
-	h.traffic.HeardAt(receivedAt)
+	h.traffic.Continuity.Follow(&received, true)
 	h.traffic.Begin(&received, false)
 }
 

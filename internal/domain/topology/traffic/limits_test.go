@@ -140,7 +140,7 @@ func TestRetiringWindowsDoesNotAllocateARowPerSeries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("traffic.New: %v", err)
 	}
-	built.RestartAt(base.Add(-longKnown))
+	built.Continuity = topologytest.KnownSince(base.Add(-longKnown))
 	h := &harness{t: t, traffic: built}
 	h.begin(base.Add(5*time.Second), base.Add(5*time.Second))
 	for edge := range testEdges {

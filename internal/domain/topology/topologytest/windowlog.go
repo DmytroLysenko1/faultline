@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/red"
@@ -43,6 +44,12 @@ func KnownSince(at time.Time) traffic.Continuity {
 	return traffic.Continuity{
 		Since: at,
 		Heard: at,
+	}
+}
+
+func Export(receivedAt time.Time) *batch.Batch {
+	return &batch.Batch{
+		Times: batch.AtOnce(receivedAt),
 	}
 }
 

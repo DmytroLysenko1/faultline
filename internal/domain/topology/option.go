@@ -8,7 +8,7 @@ import (
 )
 
 type windowSink interface {
-	Open(from, to time.Time, nodesFull bool, silent traffic.Pause)
+	Open(from, to time.Time, nodesFull bool, silent Pause)
 	Row(row traffic.Row)
 	Close()
 }

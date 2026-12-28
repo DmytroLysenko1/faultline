@@ -130,9 +130,9 @@ func windowsOf(log *topologytest.WindowLog, size time.Duration) map[time.Time]se
 func windowsSince(t *testing.T, limits *topology.Limits, batches []batch.Batch, since time.Time) map[time.Time]seriesCounts {
 	t.Helper()
 	builder, log := loggedBuilder(t, limits)
-	builder.RestartAt(since)
+	builder.Continue(topologytest.KnownSince(since))
 	for i := range batches {
-		builder.HeardAt(batches[i].ReceivedAt)
+		builder.Follow(&batches[i], true)
 		builder.Apply(&batches[i])
 	}
 	return windowsOf(log, limits.Windows.Size)
@@ -370,7 +370,7 @@ func TestARaisedLimitMakesTheBoundaryUnknown(t *testing.T) {
 
 			next, _ := restored(t, &limits, checkpointOf(t, builder), builder.Continuity())
 
-			if got := next.Continuous(); got != tt.want {
+			if got := next.Traffic.Continuity.Known(); got != tt.want {
 				t.Errorf("the boundary is known: %t, want %t", got, tt.want)
 			}
 		})
@@ -381,7 +381,7 @@ func TestARaisedLimitLeavesRoomSoItsWindowsAreNotMarked(t *testing.T) {
 	builder, _, limits := fullGraph(t, "cart", "payment")
 	limits.MaxNodes++
 	next, log := restored(t, &limits, checkpointOf(t, builder), builder.Continuity())
-	next.RestartAt(telemetrytest.Epoch().Add(-time.Hour))
+	next.Traffic.Continuity = longKnown()
 
 	flush(next, telemetrytest.Epoch())
 
@@ -458,13 +458,12 @@ func silentWindow(window topologytest.LoggedWindow) bool {
 func TestTheContinuityIsACopy(t *testing.T) {
 	builder := newTestBuilder(t, new(topologytest.Limits()))
 	start := telemetrytest.Epoch()
-	builder.RestartAt(start)
-	for _, second := range []int{60, 100, 120} {
-		builder.HeardAt(start.Add(time.Duration(second) * time.Second))
+	for _, second := range []int{0, 60, 100, 120} {
+		builder.Follow(topologytest.Export(telemetrytest.At(second)), true)
 	}
 	saved := builder.Continuity()
 
-	builder.HeardAt(start.Add(150 * time.Second))
+	builder.Follow(topologytest.Export(telemetrytest.At(150)), true)
 
 	want := topology.Continuity{
 		Since: start,

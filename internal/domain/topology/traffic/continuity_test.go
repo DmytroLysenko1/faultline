@@ -8,6 +8,8 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 )
 
@@ -68,16 +70,151 @@ func TestAWindowIsCompleteFromTheFirstWindowNoLostSpanCouldReach(t *testing.T) {
 	}
 }
 
-func TestARestartNamesTheFirstCompleteWindowAndForgetsThePauses(t *testing.T) {
-	h := newHarness(t, testLimits())
-	h.hear(20, 40)
-	complete := h.traffic.RestartAt(at(47))
-	want := traffic.Continuity{
-		Since: at(47),
-		Heard: at(47),
+func times(stamped, received int) batch.Times {
+	return batch.Times{
+		ReceivedAt: at(received),
+		StampedAt:  at(stamped),
+		WrittenAt:  at(received),
 	}
-	if diff := cmp.Diff(want, h.traffic.Continuity); diff != "" || second(complete) != 80 {
-		t.Errorf("complete from %d s, want 80 s; continuity (-want +got):\n%s", second(complete), diff)
+}
+
+func TestTheBoundFollowsTheJournal(t *testing.T) {
+	type args struct {
+		From     traffic.Continuity
+		Received batch.Batch
+		Gap      bool
+	}
+	paused := traffic.Continuity{
+		Since: at(0),
+		Heard: at(50),
+		Pauses: []traffic.Pause{
+			{
+				From:  at(10),
+				Until: at(40),
+			},
+		},
+	}
+	tests := []struct {
+		Name string
+		Args args
+		Want traffic.Continuity
+	}{
+		{
+			Name: "a heartbeat settles no unknown bound",
+			Args: args{
+				Received: batch.Heartbeat(times(60, 60)),
+			},
+		},
+		{
+			Name: "a heartbeat after a gap settles no unknown bound",
+			Args: args{
+				Received: batch.Heartbeat(times(60, 60)),
+				Gap:      true,
+			},
+		},
+		{
+			Name: "the first export settles an unknown bound",
+			Args: args{
+				Received: *topologytest.Export(at(60)),
+			},
+			Want: topologytest.KnownSince(at(60)),
+		},
+		{
+			Name: "an export 14 s after the last one",
+			Args: args{
+				From:     paused,
+				Received: *topologytest.Export(at(64)),
+			},
+			Want: traffic.Continuity{
+				Since:  at(0),
+				Heard:  at(64),
+				Pauses: paused.Pauses,
+			},
+		},
+		{
+			Name: "an export 15 s after the last one ends a pause",
+			Args: args{
+				From:     paused,
+				Received: *topologytest.Export(at(65)),
+			},
+			Want: traffic.Continuity{
+				Since: at(0),
+				Heard: at(65),
+				Pauses: []traffic.Pause{
+					{
+						From:  at(10),
+						Until: at(40),
+					},
+					{
+						From:  at(50),
+						Until: at(65),
+					},
+				},
+			},
+		},
+		{
+			Name: "a heartbeat is no export",
+			Args: args{
+				From:     paused,
+				Received: batch.Heartbeat(times(90, 90)),
+			},
+			Want: paused,
+		},
+		{
+			Name: "an export after a gap moves the bound and forgets the pauses",
+			Args: args{
+				From:     paused,
+				Received: *topologytest.Export(at(90)),
+				Gap:      true,
+			},
+			Want: topologytest.KnownSince(at(90)),
+		},
+		{
+			Name: "a heartbeat after a gap moves the bound, the last export stays",
+			Args: args{
+				From:     paused,
+				Received: batch.Heartbeat(times(90, 90)),
+				Gap:      true,
+			},
+			Want: traffic.Continuity{
+				Since: at(90),
+				Heard: at(50),
+			},
+		},
+		{
+			Name: "the clock of the writer is behind the clock of the journal",
+			Args: args{
+				Received: batch.Batch{
+					Times: times(100, 40),
+				},
+			},
+			Want: traffic.Continuity{
+				Since: at(100),
+				Heard: at(40),
+			},
+		},
+		{
+			Name: "the clock of the journal is behind the last receive time",
+			Args: args{
+				From: paused,
+				Received: batch.Batch{
+					Times: times(40, 90),
+				},
+				Gap: true,
+			},
+			Want: topologytest.KnownSince(at(90)),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.Name, func(t *testing.T) {
+			got := tt.Args.From.Clone()
+
+			got.Follow(&tt.Args.Received, !tt.Args.Gap)
+
+			if diff := cmp.Diff(tt.Want, got); diff != "" {
+				t.Errorf("continuity (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 
@@ -179,7 +316,7 @@ func TestAPauseIsNamedUpToTheFirstCompleteWindowAfterIt(t *testing.T) {
 
 func (h *harness) pauseFor(lengths ...time.Duration) {
 	for _, length := range lengths {
-		h.traffic.HeardAt(h.traffic.Continuity.Heard.Add(length))
+		h.traffic.Continuity.Follow(topologytest.Export(h.traffic.Continuity.Heard.Add(length)), true)
 	}
 }
 
@@ -274,7 +411,7 @@ func TestAKeptPauseIsInTheJournal(t *testing.T) {
 func TestAStepBackOfTheClockMakesNoPause(t *testing.T) {
 	h := newHarness(t, testLimits())
 	for _, received := range []int{1, 2, -28, -27, 3, 4} {
-		h.traffic.HeardAt(at(received))
+		h.traffic.Continuity.Follow(topologytest.Export(at(received)), true)
 	}
 	if diff := cmp.Diff(traffic.Continuity{
 		Since: base.Add(-longKnown),
@@ -284,7 +421,22 @@ func TestAStepBackOfTheClockMakesNoPause(t *testing.T) {
 	}
 }
 
-func TestHearingAndRetiringAllocateNothing(t *testing.T) {
+type readingSink struct {
+	countingSink
+
+	bins    []byte
+	latency int
+}
+
+func (s *readingSink) Row(row traffic.Row) {
+	s.countingSink.Row(row)
+	row.Names()
+	row.OperationName()
+	s.bins = row.AppendLatency(s.bins[:0])
+	s.latency += len(s.bins)
+}
+
+func TestHearingRecordingAndRetiringAllocateNothing(t *testing.T) {
 	for name, step := range map[string]time.Duration{
 		"an export a second":      time.Second,
 		"an export every 20 s":    20 * time.Second,
@@ -292,18 +444,20 @@ func TestHearingAndRetiringAllocateNothing(t *testing.T) {
 		"every window is retired": windowSize,
 	} {
 		t.Run(name, func(t *testing.T) {
-			built, err := traffic.New(testLimits(), &countingSink{}, nil)
+			sink := &readingSink{}
+			built, err := traffic.New(testLimits(), sink, nil)
 			if err != nil {
 				t.Fatalf("traffic.New: %v", err)
 			}
 			now := base
-			built.RestartAt(now)
-			beats := batch.Heartbeat(batch.AtOnce(now))
+			export, served := topologytest.Export(now), servedBy(t, "cart", now, operation.Operation{})
 			beat := func() {
 				now = now.Add(step)
-				beats.Times = batch.AtOnce(now)
-				built.HeardAt(now)
-				built.Begin(&beats, false)
+				served.Interval = timed(now)
+				export.Times, export.Latest = batch.AtOnce(now), served.Interval
+				built.Continuity.Follow(export, true)
+				built.Begin(export, false)
+				built.RecordServed(cartNode, served)
 				built.End()
 			}
 			for range allocRuns {
@@ -311,6 +465,9 @@ func TestHearingAndRetiringAllocateNothing(t *testing.T) {
 			}
 			if allocations := testing.AllocsPerRun(allocRuns, beat); allocations != 0 {
 				t.Errorf("%.0f allocations a record, want 0", allocations)
+			}
+			if sink.rows == 0 || sink.latency == 0 {
+				t.Errorf("%d rows given with %d bytes of latency, want some of both", sink.rows, sink.latency)
 			}
 		})
 	}

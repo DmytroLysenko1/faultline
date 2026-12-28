@@ -121,7 +121,7 @@ func replayInto(t *testing.T, limits *topology.Limits, lines []ptrace.Traces, af
 	if err != nil {
 		t.Fatalf("NewBuilder: %v", err)
 	}
-	builder.RestartAt(clock.Now().Add(-flushAhead))
+	builder.Follow(topologytest.Export(clock.Now().Add(-flushAhead)), true)
 	journal := &collectingJournal{clock: clock}
 	accept := ingest.NewAcceptBatch(journal, nil)
 	for _, line := range lines {

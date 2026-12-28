@@ -3,10 +3,12 @@ package traffic
 import (
 	"slices"
 	"time"
+
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
 )
 
 const (
-	shortestPause = 15 * time.Second
+	ShortestPause = 15 * time.Second
 	mostPauses    = 8
 )
 
@@ -19,41 +21,14 @@ func (p Pause) length() time.Duration {
 	return p.Until.Sub(p.From)
 }
 
+func (p Pause) longEnough() bool {
+	return p.length() >= ShortestPause
+}
+
 type Continuity struct {
 	Since  time.Time
 	Heard  time.Time
 	Pauses []Pause
-}
-
-func (l *Limits) CompleteFrom(receivedAt time.Time) time.Time {
-	lastPairing := receivedAt.Add(l.PairingTTL)
-	watermark := lastPairing.Add(-l.Windows.Delay)
-	return l.Windows.FirstPastHorizon(watermark).Start
-}
-
-func (t *Traffic) Continue(from Continuity) {
-	from.Pauses = slices.Clone(from.Pauses)
-	t.Continuity = from
-}
-
-func (t *Traffic) RestartAt(receivedAt time.Time) time.Time {
-	t.Continuity = Continuity{
-		Since: receivedAt,
-		Heard: receivedAt,
-	}
-	return t.limits.CompleteFrom(receivedAt)
-}
-
-func (t *Traffic) HeardAt(receivedAt time.Time) {
-	kept := &t.Continuity
-	ended := Pause{
-		From:  kept.Heard,
-		Until: receivedAt,
-	}
-	if ended.length() >= shortestPause {
-		kept.keep(ended)
-	}
-	kept.Heard = later(kept.Heard, receivedAt)
 }
 
 func (c *Continuity) Known() bool {
@@ -64,11 +39,64 @@ func (c *Continuity) covers(at time.Time) bool {
 	return c.Known() && !c.Since.After(at)
 }
 
+func (c *Continuity) Follow(received *batch.Batch, adjacent bool) {
+	if !c.Known() && received.Heartbeat {
+		return
+	}
+	if !c.Known() || !adjacent {
+		c.restart(received)
+		return
+	}
+	if !received.Heartbeat {
+		c.hear(received.ReceivedAt)
+	}
+}
+
+func (c *Continuity) restart(received *batch.Batch) {
+	heard := received.ReceivedAt
+	if received.Heartbeat {
+		heard = c.Heard
+	}
+	*c = Continuity{
+		Since: later(received.StampedAt, received.ReceivedAt),
+		Heard: heard,
+	}
+}
+
+func (c *Continuity) hear(receivedAt time.Time) {
+	ended := Pause{
+		From:  c.Heard,
+		Until: receivedAt,
+	}
+	if ended.longEnough() {
+		c.keep(ended)
+	}
+	c.Heard = later(c.Heard, receivedAt)
+}
+
 func (c *Continuity) keep(ended Pause) {
 	c.Pauses = slices.DeleteFunc(c.Pauses, func(kept Pause) bool {
 		return kept.length() <= ended.length()
 	})
 	c.Pauses = append(c.Pauses[:min(len(c.Pauses), mostPauses-1)], ended)
+}
+
+func (c *Continuity) Clone() Continuity {
+	return Continuity{
+		Since:  c.Since,
+		Heard:  c.Heard,
+		Pauses: slices.Clone(c.Pauses),
+	}
+}
+
+func (l *Limits) CompleteFrom(receivedAt time.Time) time.Time {
+	lastPairing := receivedAt.Add(l.PairingTTL)
+	watermark := lastPairing.Add(-l.Windows.Delay)
+	return l.Windows.FirstPastHorizon(watermark).Start
+}
+
+func (t *Traffic) Continue(from Continuity) {
+	t.Continuity = from.Clone()
 }
 
 func (t *Traffic) silence(windowStart time.Time) Pause {
@@ -81,7 +109,7 @@ func (t *Traffic) silence(windowStart time.Time) Pause {
 			return ended
 		}
 	}
-	if ongoing.length() < shortestPause {
+	if !ongoing.longEnough() {
 		return Pause{}
 	}
 	return Pause{

@@ -1,6 +1,7 @@
 package processing_test
 
 import (
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"slices"
@@ -32,6 +33,17 @@ type entry struct {
 	service string
 	lost    bool
 	skipped uint64
+	behind  time.Duration
+}
+
+func (e *entry) times() batch.Times {
+	stamped := telemetrytest.Epoch().Add(e.at)
+	written := stamped.Add(-e.behind)
+	return batch.Times{
+		ReceivedAt: written,
+		StampedAt:  stamped,
+		WrittenAt:  written,
+	}
 }
 
 func seconds(count float64) time.Duration {
@@ -56,19 +68,20 @@ func (e *entry) ends() []time.Time {
 
 func (e *entry) batch(t *testing.T, trace uint64) batch.Batch {
 	t.Helper()
-	received := telemetrytest.Epoch().Add(e.at)
+	times := e.times()
 	if e.heartbeat() {
-		return batch.Heartbeat(batch.AtOnce(received))
+		return batch.Heartbeat(times)
 	}
 	made := batch.Batch{}
 	for i, end := range e.ends() {
 		one := processingtest.TimedCalls(t, trace+uint64(i), 1, processingtest.Caller, e.service, end)
 		made.Spans = append(made.Spans, one.Spans...)
 	}
-	created, err := batch.New(made.Spans, received)
+	created, err := batch.New(made.Spans, times.ReceivedAt)
 	if err != nil {
 		t.Fatalf("batch.New: %v", err)
 	}
+	created.Times = times
 	return created
 }
 
@@ -271,6 +284,31 @@ func TestAGapMovesTheBoundary(t *testing.T) {
 	}
 }
 
+func TestTheClockOfAWriterDoesNotMoveTheBoundaryBack(t *testing.T) {
+	for _, behind := range []int{0, 20, 30, 35, 45, 60, 90} {
+		t.Run(fmt.Sprintf("%d s behind", behind), func(t *testing.T) {
+			lost := exports(1, 1000, 1001)
+			slow := exports(1, 1001, 1002)
+			slow[0].behind = seconds(float64(behind))
+			slow[0].ages[0] = slow[0].behind
+			rest := exports(5, 1005, 1300)
+			whole := processLives(t, slices.Concat(exports(5, 700, 1000), lost, slow, rest))
+			cut := processLives(t, afterAGap(slices.Concat(slow, rest)))
+
+			if first := secondOf(cut.Windows[0].From); first != 1040 {
+				t.Errorf("the first stored window starts at %d, want 1040", first)
+			}
+			for i := range cut.Windows {
+				window := &cut.Windows[i]
+				full, _ := whole.at(secondOf(window.From))
+				if got, want := window.ServedBy(processingtest.Callee), full.ServedBy(processingtest.Callee); got != want {
+					t.Errorf("the window at %d holds %d requests, the whole journal has %d", secondOf(window.From), got, want)
+				}
+			}
+		})
+	}
+}
+
 func TestAFreshStateStartsWithAnUnknownBoundary(t *testing.T) {
 	seen := processLives(t, slices.Concat(heartbeats(800, 1000), exports(5, 1000, 1400)))
 
@@ -343,9 +381,9 @@ func TestABoundaryOfTheLifeBeforeIsNotWorkToSecure(t *testing.T) {
 func TestAHeartbeatNeverSettlesAnUnknownBoundary(t *testing.T) {
 	seen := processLives(t, heartbeats(800, 2000))
 
-	if len(seen.Windows) != 0 || seen.builder.Continuous() {
-		t.Errorf("got %d windows and a known boundary %t, want 0 windows and an unknown one", len(seen.Windows),
-			seen.builder.Continuous())
+	reached := seen.builder.Continuity()
+	if len(seen.Windows) != 0 || reached.Known() {
+		t.Errorf("got %d windows and a boundary at %s, want 0 windows and an unknown one", len(seen.Windows), reached.Since)
 	}
 }
 
@@ -381,6 +419,17 @@ func TestAPauseIsWrittenInItsOwnWindows(t *testing.T) {
 			until:   2300,
 			silent:  stepsOf(1330, 1930),
 			missing: stepsOf(1930, 2040),
+		},
+		{
+			name: "ends after a gap that a heartbeat found",
+			args: [][]entry{
+				slices.Concat(exports(5, 1000, 1400), heartbeats(1430, 1440), afterAGap(heartbeats(1465, 1470)),
+					exports(5, 1475, 1700)),
+			},
+			from:    1100,
+			until:   1600,
+			silent:  slices.Concat(stepsOf(1330, 1370), stepsOf(1500, 1510)),
+			missing: stepsOf(1370, 1500),
 		},
 		{
 			name: "after a growth of the traffic",

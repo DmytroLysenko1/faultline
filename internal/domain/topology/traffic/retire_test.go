@@ -144,7 +144,7 @@ func TestWindowsBeforeTheBoundAreCountedNotOpened(t *testing.T) {
 			Uncovered: 360,
 		}},
 		{Name: "the bound falls into idle windows", Args: func(built *traffic.Traffic) {
-			built.RestartAt(at(5))
+			built.Continuity = topologytest.KnownSince(at(5))
 		}, Want: outcome{
 			Blocks: []block{{
 				From: 40,
@@ -153,7 +153,7 @@ func TestWindowsBeforeTheBoundAreCountedNotOpened(t *testing.T) {
 			Uncovered: 10,
 		}},
 		{Name: "the bound is the window with traffic", Args: func(built *traffic.Traffic) {
-			built.RestartAt(at(-40))
+			built.Continuity = topologytest.KnownSince(at(-40))
 		}, Want: outcome{Blocks: []block{
 			{
 				From:  0,
@@ -166,7 +166,7 @@ func TestWindowsBeforeTheBoundAreCountedNotOpened(t *testing.T) {
 			},
 		}, Uncovered: 6}},
 		{Name: "the bound is ahead of every window", Args: func(built *traffic.Traffic) {
-			built.RestartAt(at(3600))
+			built.Continuity = topologytest.KnownSince(at(3600))
 		}, Want: outcome{
 			Uncovered: 360,
 		}},

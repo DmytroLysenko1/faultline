@@ -55,14 +55,13 @@ func quietLife(t *testing.T, builder *topology.Builder, from, until int) {
 		if second > 1000 && second < 1100 {
 			continue
 		}
-		builder.HeardAt(telemetrytest.At(second))
+		builder.Follow(topologytest.Export(telemetrytest.At(second)), true)
 		builder.Apply(new(batch.Heartbeat(batch.AtOnce(telemetrytest.At(second)))))
 	}
 }
 
 func TestTheWindowsHeaderKeepsItsPauses(t *testing.T) {
 	first := processingtest.NewBuilder(t)
-	first.RestartAt(telemetrytest.At(0))
 	quietLife(t, first, 0, 1105)
 
 	read, err := decodeMeta(encodeMeta(&processing.CheckpointMeta{

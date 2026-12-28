@@ -1,9 +1,7 @@
 package topology
 
 import (
-	"slices"
-	"time"
-
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 )
 
@@ -12,12 +10,14 @@ type (
 	Pause      = traffic.Pause
 )
 
-func (b *Builder) RestartAt(receivedAt time.Time) time.Time {
-	return b.Traffic.RestartAt(receivedAt)
+const ShortestPause = traffic.ShortestPause
+
+func (b *Builder) Follow(received *batch.Batch, adjacent bool) {
+	b.Traffic.Continuity.Follow(received, adjacent)
 }
 
-func (b *Builder) HeardAt(receivedAt time.Time) {
-	b.Traffic.HeardAt(receivedAt)
+func (b *Builder) Continuity() Continuity {
+	return b.Traffic.Continuity.Clone()
 }
 
 func (b *Builder) Continue(from Continuity) {
@@ -25,14 +25,4 @@ func (b *Builder) Continue(from Continuity) {
 		from = Continuity{}
 	}
 	b.Traffic.Continue(from)
-}
-
-func (b *Builder) Continuous() bool {
-	return b.Traffic.Continuity.Known()
-}
-
-func (b *Builder) Continuity() Continuity {
-	kept := b.Traffic.Continuity
-	kept.Pauses = slices.Clone(kept.Pauses)
-	return kept
 }
