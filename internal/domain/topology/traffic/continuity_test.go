@@ -523,6 +523,18 @@ func TestASavedContinuityIsResumedOnlyIfThisProgramCouldHaveWrittenIt(t *testing
 	}
 }
 
+func TestABoundTakenFromTheClockOfTheWriterIsResumed(t *testing.T) {
+	h := newHarness(t, testLimits())
+	h.heartbeat(at(1000))
+
+	if err := h.traffic.Resume(topologytest.KnownSince(at(1000)), at(970)); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	if diff := cmp.Diff(topologytest.KnownSince(at(1000)), h.traffic.Continuity); diff != "" {
+		t.Errorf("continuity after Resume (-want +got):\n%s", diff)
+	}
+}
+
 func TestTheLongestPauseStays(t *testing.T) {
 	h := newHarness(t, testLimits())
 	h.pauseFor(shrinking(time.Minute, 20)...)
