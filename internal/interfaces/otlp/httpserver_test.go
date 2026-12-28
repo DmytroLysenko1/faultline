@@ -2574,9 +2574,7 @@ func leaveAKeyUpdateAnswerUnread(t *testing.T, records *recordConn) {
 	if _, err := conn.Write(records.sealKeyUpdate(updateRequested)); err != nil {
 		t.Fatalf("ask for a key update: %v", err)
 	}
-	if _, err := io.ReadFull(conn, make([]byte, 1)); err != nil {
-		t.Fatalf("read the first byte of the key update answer: %v", err)
-	}
+	firstByteOf(t, conn)
 }
 
 type unreadAnswerCase struct {

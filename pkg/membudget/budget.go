@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	SharePercent = 85
+	sharePercent = 85
 	percent      = 100
 	mibFormat    = "%.1f MiB"
 )
@@ -29,27 +29,44 @@ type Process struct {
 }
 
 func Enforce(process Process, policy Policy, parts []Contribution) (Setting, error) {
-	memory, err := memoryLimit(process.Requested, policy, process.ReadCgroup)
+	container, bounded := containerLimit(process.ReadCgroup)
+	memory, err := memoryLimit(process.Requested, policy, container, bounded)
 	if err != nil {
 		return Setting{}, err
 	}
 	process.SetMemoryLimit(memory.Bytes)
-	if err := Check(parts, memory.Bytes); err != nil {
+	ceiling := &memoryCeiling{
+		Setting:   memory,
+		Container: container,
+		Policy:    policy,
+	}
+	if err := ceiling.check(parts); err != nil {
 		return Setting{}, err
 	}
 	return memory, nil
 }
 
 func Check(parts []Contribution, limit int64) error {
-	refusal := &overBudgetError{
-		Worst: Total(parts),
-		Limit: limit,
-		Parts: parts,
+	ceiling := &memoryCeiling{
+		Setting: Setting{
+			Bytes: limit,
+		},
 	}
-	if refusal.excess() <= 0 {
+	return ceiling.check(parts)
+}
+
+func (c *memoryCeiling) check(parts []Contribution) error {
+	if Headroom(parts, c.Setting.Bytes) >= 0 {
 		return nil
 	}
-	return fielderr.Refused(refusal)
+	return fielderr.Refused(&overBudgetError{
+		Parts:   parts,
+		Ceiling: c,
+	})
+}
+
+func Headroom(parts []Contribution, limit int64) int64 {
+	return limit/percent*sharePercent - Total(parts)
 }
 
 func Total(parts []Contribution) int64 {

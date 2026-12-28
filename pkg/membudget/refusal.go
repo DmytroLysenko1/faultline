@@ -11,16 +11,18 @@ import (
 )
 
 const (
-	refusalFormat = "%s: %s > %d%% of GOMEMLIMIT %s, raise it to at least %s or reduce a part: %s"
+	refusalFormat = "%s: %s > %d%% of GOMEMLIMIT %s, %s or reduce a part: %s"
+	raiseLimit    = "raise it to at least %s"
+	raiseBoth     = raiseLimit + " and the container memory above that"
+	raiseMemory   = "derived from the container memory %s, raise that memory to at least %s"
 	partFormat    = "%s %s (%s)"
 	partSeparator = ", "
 	partFixed     = "fixed"
 )
 
 type overBudgetError struct {
-	Worst int64
-	Limit int64
-	Parts []Contribution
+	Parts   []Contribution
+	Ceiling *memoryCeiling
 }
 
 func (o *overBudgetError) Error() string {
@@ -34,17 +36,24 @@ func (*overBudgetError) Unwrap() error {
 }
 
 func (o *overBudgetError) TextWith(rename func(name fielderr.Name) fielderr.Name) string {
-	return fmt.Sprintf(refusalFormat, ErrOverBudget, InMiB(o.Worst), SharePercent, InMiB(o.Limit),
-		size.Format(o.fittingLimit()), o.breakdown(rename))
+	return fmt.Sprintf(refusalFormat, ErrOverBudget, InMiB(Total(o.Parts)), sharePercent, InMiB(o.Ceiling.Setting.Bytes),
+		o.Ceiling.raise(Total(o.Parts)), o.breakdown(rename))
 }
 
-func (o *overBudgetError) excess() int64 {
-	return o.Worst - o.Limit/percent*SharePercent
+func (c *memoryCeiling) raise(worst int64) string {
+	limit := ceilDiv(worst, sharePercent) * percent
+	if c.Setting.Source == SourceCgroup {
+		return fmt.Sprintf(raiseMemory, InMiB(c.Container), size.Format(inWholeMiB(c.Policy.containerDeriving(limit))))
+	}
+	fitting := inWholeMiB(limit)
+	if c.Container > 0 && fitting > c.Container {
+		return fmt.Sprintf(raiseBoth, size.Format(fitting))
+	}
+	return fmt.Sprintf(raiseLimit, size.Format(fitting))
 }
 
-func (o *overBudgetError) fittingLimit() int64 {
-	limit := ceilDiv(o.Worst, SharePercent) * percent
-	return ceilDiv(limit, size.MiB) * size.MiB
+func inWholeMiB(bytes int64) int64 {
+	return ceilDiv(bytes, size.MiB) * size.MiB
 }
 
 func ceilDiv(dividend, divisor int64) int64 {
@@ -55,9 +64,10 @@ func (o *overBudgetError) breakdown(rename func(name fielderr.Name) fielderr.Nam
 	largestFirst := slices.SortedStableFunc(slices.Values(o.Parts), func(a, b Contribution) int {
 		return cmp.Compare(b.Bytes, a.Bytes)
 	})
+	excess := -Headroom(o.Parts, o.Ceiling.Setting.Bytes)
 	described := make([]string, 0, len(largestFirst))
 	for _, part := range largestFirst {
-		described = append(described, fmt.Sprintf(partFormat, part.Name, InMiB(part.Bytes), part.advice(o.excess(), rename)))
+		described = append(described, fmt.Sprintf(partFormat, part.Name, InMiB(part.Bytes), part.advice(excess, rename)))
 	}
 	return strings.Join(described, partSeparator)
 }

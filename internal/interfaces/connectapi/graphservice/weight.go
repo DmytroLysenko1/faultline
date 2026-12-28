@@ -59,13 +59,13 @@ func LeastResponseBudget(maxNodes, maxEdges int) int64 {
 }
 
 func checkWorstResponse(budget int64, maxNodes, maxEdges int) error {
-	worst := ResponseWeight(maxNodes, maxEdges)
-	if budget >= worst {
+	least := LeastResponseBudget(maxNodes, maxEdges)
+	if budget >= least {
 		return nil
 	}
 	return &fielderr.Error{
 		Field:  FieldResponseBudget,
-		Err:    fmt.Errorf("%d %w the worst response at the graph limits (%d)", budget, fielderr.ErrBelow, worst),
+		Err:    fmt.Errorf("%d %w the worst response at the graph limits (%d)", budget, fielderr.ErrBelow, least),
 		Inputs: []fielderr.Name{traffic.FieldMaxNodes, traffic.FieldMaxEdges},
 	}
 }

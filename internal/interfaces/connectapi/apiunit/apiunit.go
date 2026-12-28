@@ -13,10 +13,8 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
-	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 )
 
@@ -32,8 +30,6 @@ const (
 	stageListen = "http/listen"
 	stageProbe  = "http/probe_otlp"
 	stageRoutes = "http/routes"
-
-	contributionResponses = "api responses"
 
 	shutdownGrace = 2 * time.Second
 
@@ -58,8 +54,6 @@ type Config struct {
 	ResponseBudget int64
 	Tracer         tracerSource
 	Logger         *slog.Logger
-
-	leastResponseBudget int64
 }
 
 type openListener func(ctx context.Context, network, address string) (net.Listener, error)
@@ -83,12 +77,11 @@ func Layer(config *Config, routes Routes) (rolestack.Layer, error) {
 		openListener: new(net.ListenConfig).Listen,
 	}
 	return rolestack.Layer{
-		Name:          layerName,
-		Unit:          served,
-		Components:    []string{Component},
-		StopBudget:    httpstop.StopBudget(shutdownGrace),
-		Contributions: config.contributions(),
-		Listening:     served.listening,
+		Name:       layerName,
+		Unit:       served,
+		Components: []string{Component},
+		StopBudget: httpstop.StopBudget(shutdownGrace),
+		Listening:  served.listening,
 	}, nil
 }
 
@@ -98,28 +91,6 @@ func (c *Config) apartFromOTLP() error {
 		Address: c.Address,
 	}
 	return served.ApartFrom(c.OTLPProbes)
-}
-
-func (c *Config) contributions() func() []membudget.Contribution {
-	if c.ResponseBudget <= 0 {
-		return nil
-	}
-	parts := []membudget.Contribution{
-		{
-			Name:  contributionResponses,
-			Bytes: c.ResponseBudget,
-			Remedies: []membudget.Remedy{
-				membudget.LowerTo(graphservice.FieldResponseBudget, membudget.Share{
-					Bytes: c.ResponseBudget,
-					Least: c.leastResponseBudget,
-					Unit:  membudget.MiB(),
-				}),
-			},
-		},
-	}
-	return func() []membudget.Contribution {
-		return parts
-	}
 }
 
 func (u *unit) Start(ctx context.Context, sup rolestack.Supervisor) error {

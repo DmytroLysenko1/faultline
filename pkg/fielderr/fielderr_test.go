@@ -125,6 +125,23 @@ func TestAFieldErrorRendersItsFieldItsBoundAndWhatToSetInstead(t *testing.T) {
 			wantRenamed: "lower renamed.Pairing",
 		},
 		{
+			name: "a field whose rule names fields of its own",
+			args: &fielderr.Error{
+				Field: fieldTombstone,
+				Err:   namingError{},
+			},
+			want:        "owner.Tombstone: lower owner.Pairing",
+			wantRenamed: "renamed.Tombstone: lower renamed.Pairing",
+		},
+		{
+			name: "a wrapped rule keeps the text of its wrapper",
+			args: &fielderr.Error{
+				Err: fmt.Errorf("context: %w", namingError{}),
+			},
+			want:        "context: a rule read without its names",
+			wantRenamed: "context: a rule read without its names",
+		},
+		{
 			name: "a field without a rule",
 			args: &fielderr.Error{
 				Field: fieldPairing,
@@ -199,6 +216,14 @@ func TestAnUnmarkedErrorNamesItsCauseWithoutMarkingIt(t *testing.T) {
 			},
 			want:       "owner.Pairing: rule broken",
 			wantConfig: true,
+		},
+		{
+			name: "a cause that names fields of its own",
+			args: &fielderr.UnmarkedError{
+				Field: fieldTombstone,
+				Err:   namingError{},
+			},
+			want: "owner.Tombstone: lower owner.Pairing",
 		},
 		{
 			name: "no cause",

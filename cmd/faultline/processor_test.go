@@ -113,7 +113,7 @@ func TestTheProcessorCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 			args: map[string]string{
 				envMemoryLimit: "1GiB",
 			},
-			want: budgetRefusal(t, processorContributions(t), size.GiB),
+			want: budgetRefusal(t, processorContributions(t, nil), size.GiB),
 		},
 	}
 	for _, tt := range tests {
@@ -127,18 +127,20 @@ func TestTheProcessorCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 	}
 }
 
-func processorContributions(t *testing.T) []membudget.Contribution {
+func processorContributions(t *testing.T, extra map[string]string) []membudget.Contribution {
 	t.Helper()
 	logger := logtest.Logger(&logtest.Buffer{})
-	return stackOf(t)(processorStack(new(processorAtDefaults(t)), rolestack.NewLifecycle(logger), logger)).Contributions()
+	return stackOf(t)(processorStack(new(processorWith(t, extra)), rolestack.NewLifecycle(logger), logger)).Contributions()
 }
 
 func processorAtDefaults(t *testing.T) processorSetup {
 	t.Helper()
-	setup, err := loadProcessor(&process{
-		Lookup:   environment(processorEnvironment(t, nil)),
-		Hostname: podHostname,
-	}, clock.System{})
+	return processorWith(t, nil)
+}
+
+func processorWith(t *testing.T, extra map[string]string) processorSetup {
+	t.Helper()
+	setup, err := loadProcessor(processOf(processorEnvironment(t, extra)), clock.System{})
 	if err != nil {
 		t.Fatalf("loadProcessor: %v", err)
 	}
@@ -155,7 +157,7 @@ func budgetRefusal(t *testing.T, parts []membudget.Contribution, limit int64) st
 }
 
 func TestTheProcessorFitsItsMemoryBudgetAtDefaults(t *testing.T) {
-	if err := membudget.Check(processorContributions(t), defaultMemoryLimit); err != nil {
+	if err := membudget.Check(processorContributions(t, nil), defaultMemoryLimit); err != nil {
 		t.Errorf("the processor does not fit the default GOMEMLIMIT: %v", err)
 	}
 	difftest.Assert(t, "pending", processorMaxPending, processorAtDefaults(t).Partition.Limits.MaxPending)

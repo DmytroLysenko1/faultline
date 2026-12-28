@@ -27,6 +27,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
+	"github.com/DmytroLysenko1/faultline/pkg/membudget/membudgettest"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
@@ -447,10 +448,7 @@ func TestTheAdmissionTokensReserveTwoEntriesPerGrant(t *testing.T) {
 		MaxGrants:         maxGrants,
 		Logger:            logtest.Logger(&logtest.Buffer{}),
 	}, nil)
-	got := map[string]int64{}
-	for _, part := range current.Contributions() {
-		got[part.Name] = part.Bytes
-	}
+	got := membudgettest.BytesByPart(current.Contributions())
 	difftest.Assert(t, "admission tokens", int64(2*admission.EntryHeapBytes*maxGrants), got["admission tokens"])
 }
 

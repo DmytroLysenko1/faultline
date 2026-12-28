@@ -13,7 +13,7 @@ type Action string
 const (
 	ActionLower Action = "lower"
 	ActionRaise Action = "raise"
-	ActionUnset Action = "unset"
+	ActionEmpty Action = "empty"
 )
 
 const (
@@ -22,26 +22,19 @@ const (
 	alternative    = " or "
 	targetPrefix   = " to "
 	notEnoughAlone = ", not enough alone"
-	mibSuffix      = "MiB"
+	alreadyLowest  = " is already at its lowest value"
 )
 
 type Share struct {
 	Bytes int64
 	Least int64
-	Unit  size.Unit
+	Each  int64
 }
 
 type Remedy struct {
 	Action Action
 	Fields []fielderr.Name
 	Share  Share
-}
-
-func MiB() size.Unit {
-	return size.Unit{
-		Suffix: mibSuffix,
-		Bytes:  size.MiB,
-	}
 }
 
 func Lower(fields ...fielderr.Name) Remedy {
@@ -59,16 +52,16 @@ func LowerTo(field fielderr.Name, share Share) Remedy {
 	}
 }
 
-func Raise(field fielderr.Name) Remedy {
+func Raise(fields ...fielderr.Name) Remedy {
 	return Remedy{
 		Action: ActionRaise,
-		Fields: []fielderr.Name{field},
+		Fields: fields,
 	}
 }
 
-func Unset(field fielderr.Name) Remedy {
+func Empty(field fielderr.Name) Remedy {
 	return Remedy{
-		Action: ActionUnset,
+		Action: ActionEmpty,
 		Fields: []fielderr.Name{field},
 	}
 }
@@ -78,16 +71,23 @@ func (r *Remedy) text(excess int64, rename func(name fielderr.Name) fielderr.Nam
 	for _, field := range r.Fields {
 		names = append(names, string(rename(field)))
 	}
-	return string(r.Action) + wordSeparator + strings.Join(names, nameSeparator) + r.Share.target(excess)
+	named := strings.Join(names, nameSeparator)
+	if r.Share.Bytes > 0 && r.Share.Bytes <= r.Share.Least {
+		return named + alreadyLowest
+	}
+	return string(r.Action) + wordSeparator + named + r.Share.target(excess)
 }
 
 func (s Share) target(excess int64) string {
-	if s.Unit.Bytes == 0 {
+	if s.Bytes == 0 {
 		return ""
 	}
-	units := (s.Bytes - excess) / s.Unit.Bytes
-	if units*s.Unit.Bytes < max(s.Least, s.Unit.Bytes) {
+	fits := s.Bytes - excess
+	if fits < s.Least {
 		return notEnoughAlone
 	}
-	return targetPrefix + strconv.FormatInt(units, 10) + s.Unit.Suffix
+	if s.Each > 0 {
+		return targetPrefix + strconv.FormatInt(fits/s.Each, 10)
+	}
+	return targetPrefix + size.Format(max(fits/size.MiB*size.MiB, s.Least))
 }

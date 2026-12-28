@@ -13,7 +13,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
-	"github.com/DmytroLysenko1/faultline/pkg/stream"
 )
 
 type Config struct {
@@ -60,15 +59,15 @@ func (cfg *Options) lessFeedCredit() []membudget.Remedy {
 		membudget.LowerTo(FieldFeedMaxBytes, membudget.Share{
 			Bytes: cfg.FeedMaxBytes,
 			Least: MinFeedMaxBytes,
-			Unit:  membudget.MiB(),
 		}),
 	}
 }
 
 func smallerTopology() []membudget.Remedy {
+	lower, raise := topology.HeapFields()
 	return []membudget.Remedy{
-		membudget.Lower(topology.HeapFields()...),
-		membudget.Raise(stream.FieldSize),
+		membudget.Lower(lower...),
+		membudget.Raise(raise...),
 	}
 }
 

@@ -32,7 +32,7 @@ type Bound struct {
 	Value string
 }
 
-type NamedText interface {
+type namedText interface {
 	TextWith(rename func(name Name) Name) string
 }
 
@@ -119,7 +119,7 @@ func reasonOf(err error, rename func(name Name) Name) string {
 	if err == nil {
 		return noReason
 	}
-	if named, ok := err.(NamedText); ok {
+	if named, ok := err.(namedText); ok {
 		return named.TextWith(rename)
 	}
 	return err.Error()

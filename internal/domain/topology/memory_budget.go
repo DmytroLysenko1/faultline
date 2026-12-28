@@ -34,8 +34,8 @@ func GraphHeapFields() []fielderr.Name {
 	}
 }
 
-func HeapFields() []fielderr.Name {
-	return append(GraphHeapFields(),
+func HeapFields() (lower, raise []fielderr.Name) {
+	lower = append(GraphHeapFields(),
 		matcher.FieldMaxPending,
 		tombstone.FieldMaxTombstones,
 		traffic.FieldMaxSeries,
@@ -44,6 +44,7 @@ func HeapFields() []fielderr.Name {
 		stream.FieldAllowedLateness,
 		stream.FieldSlackWindows,
 	)
+	return lower, []fielderr.Name{stream.FieldSize}
 }
 
 func (l *Limits) WorstCaseHeapBytes() int64 {

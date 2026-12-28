@@ -5,7 +5,6 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
-	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
 const (
@@ -13,7 +12,6 @@ const (
 	ConnectionHeapBytes           = 80 << 10
 	RefusalHeapBaseBytes          = 12 << 20
 	RefusalHeapPerConnectionBytes = 2 << 20
-	heapPerConnection             = ConnectionHeapBytes + RefusalHeapPerConnectionBytes
 
 	growthFactor = 2
 
@@ -45,31 +43,30 @@ func WorstHeapBytes() int64 {
 }
 
 func ConnectionsHeapBytes(maxConnections int) int64 {
-	return int64(maxConnections)*heapPerConnection + RefusalHeapBaseBytes
+	return openConnectionsHeapBytes(maxConnections) + RefusalHeapBaseBytes
+}
+
+func openConnectionsHeapBytes(maxConnections int) int64 {
+	return int64(maxConnections) * (ConnectionHeapBytes + RefusalHeapPerConnectionBytes)
 }
 
 func HTTPConnectionsHeapBytes(maxConnections int) int64 {
-	return int64(maxConnections) * heapPerHTTPConnection()
-}
-
-func heapPerHTTPConnection() int64 {
-	return ConnectionHeapBytes + int64(ConnectionLimits(1).RetainedConnections())*httpRetainedBytes
+	retained := ConnectionLimits(maxConnections).RetainedConnections()
+	return int64(maxConnections)*ConnectionHeapBytes + int64(retained)*httpRetainedBytes
 }
 
 func ConnectionsShare(maxConnections int) membudget.Share {
-	return shareOf(maxConnections, heapPerConnection)
+	return shareOf(maxConnections, openConnectionsHeapBytes)
 }
 
 func HTTPConnectionsShare(maxConnections int) membudget.Share {
-	return shareOf(maxConnections, heapPerHTTPConnection())
+	return shareOf(maxConnections, HTTPConnectionsHeapBytes)
 }
 
-func shareOf(maxConnections int, perConnection int64) membudget.Share {
+func shareOf(maxConnections int, heapBytes func(connections int) int64) membudget.Share {
 	return membudget.Share{
-		Bytes: int64(maxConnections) * perConnection,
-		Least: connlimit.MinConnections * perConnection,
-		Unit: size.Unit{
-			Bytes: perConnection,
-		},
+		Bytes: heapBytes(maxConnections),
+		Least: heapBytes(connlimit.MinConnections),
+		Each:  heapBytes(1),
 	}
 }

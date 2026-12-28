@@ -202,6 +202,7 @@ func httpContributionsOf(config *Config) []membudget.Contribution {
 			Bytes: otlp.HTTPConnectionsHeapBytes(config.HTTPMaxConnections),
 			Remedies: []membudget.Remedy{
 				membudget.LowerTo(otlp.FieldHTTPMaxConnections, otlp.HTTPConnectionsShare(config.HTTPMaxConnections)),
+				membudget.Empty(otlp.FieldHTTPAddress),
 			},
 		},
 	}

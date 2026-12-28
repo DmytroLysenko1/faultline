@@ -14,12 +14,11 @@ import (
 const (
 	allHeadroomFloor      = 36 * size.MiB
 	processorArenaEntries = 8 << 20
-	percent               = 100
 )
 
 func allHeadroom(t *testing.T, values map[string]string) int64 {
 	t.Helper()
-	return defaultMemoryLimit/percent*membudget.SharePercent - membudget.Total(allContributions(t, values))
+	return membudget.Headroom(allContributions(t, values), defaultMemoryLimit)
 }
 
 func TestTheAllDefaultsKeepTheHeadroomFloorThatALargerArenaSpends(t *testing.T) {

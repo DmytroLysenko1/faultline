@@ -528,7 +528,6 @@ func TestThePartitionBudgetsItsMemoryPerPart(t *testing.T) {
 				membudget.LowerTo(FieldFeedMaxBytes, membudget.Share{
 					Bytes: 64 * size.MiB,
 					Least: 48 * size.MiB,
-					Unit:  membudget.MiB(),
 				}),
 			},
 		},

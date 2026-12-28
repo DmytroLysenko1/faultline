@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
 
@@ -45,6 +46,23 @@ func TestHTTPConnectionsHeapBytes(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("heap of the http connections (-want +got):\n%s", diff)
+	}
+}
+
+func TestTheShareOfAConnectionLimitIsItsHeap(t *testing.T) {
+	for _, connections := range []int{1, DefaultAllMaxConnections, DefaultMaxConnections, MaxMaxConnections} {
+		grpc, http := ConnectionsShare(connections), HTTPConnectionsShare(connections)
+		difftest.Assert(t, "whole share and connections times one, gRPC and HTTP", []int64{
+			ConnectionsHeapBytes(connections) - RefusalHeapBaseBytes,
+			ConnectionsHeapBytes(connections) - RefusalHeapBaseBytes,
+			HTTPConnectionsHeapBytes(connections),
+			HTTPConnectionsHeapBytes(connections),
+		}, []int64{
+			grpc.Bytes,
+			int64(connections) * grpc.Each,
+			http.Bytes,
+			int64(connections) * http.Each,
+		})
 	}
 }
 
@@ -163,7 +181,7 @@ func firstByteOf(t *testing.T, conn net.Conn) byte {
 	t.Helper()
 	first := make([]byte, 1)
 	if _, err := io.ReadFull(conn, first); err != nil {
-		t.Fatalf("read the answer to a hello: %v", err)
+		t.Fatalf("read the first byte of the answer: %v", err)
 	}
 	return first[0]
 }
