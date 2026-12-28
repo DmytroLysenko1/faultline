@@ -66,8 +66,10 @@ func restored(t *testing.T, store *processingtest.CheckpointStore) (processing.R
 		t.Fatalf("Restore: %v", err)
 	}
 	return processing.Resumed{
-		Builder:    found.Builder,
-		Through:    found.Through.Sequence,
+		Builder: found.Builder,
+		Staked: processing.Staked{
+			After: found.Through,
+		},
 		Continuity: found.Meta.Continuity,
 	}, log
 }
@@ -242,12 +244,13 @@ func (s *scenario) restarted(t *testing.T, log *processingtest.RetainedLog, stor
 ) (outcome, uint64) {
 	t.Helper()
 	resumed, windows := restored(t, store)
-	before, found := windowsAt[resumed.Through]
+	through := resumed.Staked.After.Sequence
+	before, found := windowsAt[through]
 	if !found {
-		t.Fatalf("restored through %d, which no checkpoint began at", resumed.Through)
+		t.Fatalf("restored through %d, which no checkpoint began at", through)
 	}
 	publisher := s.process(t.Context(), t, &run{
-		reader:  openAt(t, log, resumed.Through+1),
+		reader:  openAt(t, log, through+1),
 		store:   processingtest.NewCheckpointStore(t, log),
 		resumed: resumed,
 	})
@@ -256,7 +259,7 @@ func (s *scenario) restarted(t *testing.T, log *processingtest.RetainedLog, stor
 	}
 	windows.Windows = slices.Concat(before.Windows, windows.Windows)
 	windows.Late = slices.Concat(before.Late, windows.Late)
-	return observed(windows, publisher), resumed.Through
+	return observed(windows, publisher), through
 }
 
 func TestAKilledProcessorWithoutACheckpointRestartsFromTheFirstRecord(t *testing.T) {

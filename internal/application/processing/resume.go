@@ -39,7 +39,6 @@ type Resumed struct {
 	Attempts     int
 	DiscardCause error
 	Refused      *DiscardTarget
-	Through      uint64
 	Continuity   topology.Continuity
 }
 
@@ -93,7 +92,6 @@ func (r *ResumeRequest) once(ctx context.Context, store checkpointResumer) (Resu
 		Builder:    restored.Builder,
 		Staked:     staked,
 		Found:      restored.Found,
-		Through:    restored.Through.Sequence,
 		Continuity: restored.Meta.Continuity,
 	}, nil
 }

@@ -3,7 +3,7 @@ package processing
 import "github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
 
 func (p *Pipeline) ContinueFrom(resumed *Resumed) {
-	p.checkpoints.through.Sequence = resumed.Through
+	p.checkpoints.through = resumed.Staked.After
 	p.builder.Continue(resumed.Continuity)
 }
 
