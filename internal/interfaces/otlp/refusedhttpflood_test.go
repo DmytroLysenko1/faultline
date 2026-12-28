@@ -213,7 +213,11 @@ func TestARefusedHTTPFloodStaysWithinTheConnectionsBudget(t *testing.T) {
 	refusedFloodGated(t)
 	for _, row := range httpFloodRows() {
 		t.Run(row.String(), func(t *testing.T) {
-			bound := refusedFloodBound(otlp.HTTPConnectionsHeapBytes, row.MaxConnections)
+			retained := otlp.ConnectionLimits(row.MaxConnections).RetainedConnections()
+			bound := int64(retained) * otlp.HTTPRefusedConnectionBytes
+			if budget := otlp.HTTPConnectionsHeapBytes(row.MaxConnections); bound > budget {
+				t.Fatalf("the bound of %d bytes is over the connections budget of %d", bound, budget)
+			}
 			for run := range refusedFloodRuns {
 				t.Run(fmt.Sprintf("run %d", run+1), func(t *testing.T) {
 					grown := refusedHTTPFloodPeak(t, row)
