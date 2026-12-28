@@ -66,6 +66,47 @@ func (s *keepingSink) Row(row traffic.Row) {
 
 func (*keepingSink) Close() {}
 
+type prefixingSink struct {
+	alone    [][]byte
+	prefixed [][]byte
+}
+
+func (*prefixingSink) Open(time.Time, time.Time, bool, traffic.Pause) {}
+
+func (s *prefixingSink) Row(row traffic.Row) {
+	s.alone = append(s.alone, row.AppendLatency(nil))
+	s.prefixed = append(s.prefixed, row.AppendLatency([]byte("kept")))
+}
+
+func (*prefixingSink) Close() {}
+
+func TestTheLatencyOfARowGoesBehindWhatTheSinkHolds(t *testing.T) {
+	sink := &prefixingSink{}
+	built, err := traffic.New(testLimits(), sink, nil)
+	if err != nil {
+		t.Fatalf("traffic.New: %v", err)
+	}
+	h := &harness{
+		t:       t,
+		traffic: built,
+	}
+	built.Continuity = topologytest.KnownSince(base.Add(-longKnown))
+	h.batch(at(5), at(5), func() {
+		h.call(at(1), operation.Operation{}, true)
+	})
+	h.flush()
+
+	if len(sink.alone) != 2 || len(sink.alone[0]) == 0 || len(sink.alone[1]) != 0 {
+		t.Fatalf("latency of the rows = %x, want bins for the edge and none for its operation", sink.alone)
+	}
+	want := lo.Map(sink.alone, func(bins []byte, _ int) []byte {
+		return append([]byte("kept"), bins...)
+	})
+	if diff := cmp.Diff(want, sink.prefixed); diff != "" {
+		t.Errorf("latency behind a prefix (-want +got):\n%s", diff)
+	}
+}
+
 func refusesALateRead(t *testing.T, read func()) {
 	t.Helper()
 	const want = "traffic: a row is read after its call"

@@ -193,6 +193,23 @@ func TestWindowsBeforeTheBoundAreCountedNotOpened(t *testing.T) {
 	}
 }
 
+func TestAnUnknownBoundHoldsWindowsBackWithoutAllowedLateness(t *testing.T) {
+	limits := testLimits()
+	limits.Windows.AllowedLateness = 0
+	h := newHarness(t, limits)
+	h.batch(at(5), at(5), func() {
+		h.callPaths(1, at(1))
+	})
+	h.traffic.Continuity = traffic.Continuity{}
+	h.heartbeat(at(3600))
+	if opened := h.blocks(); len(opened) != 0 {
+		t.Errorf("windows given out before the start of the reading is known: %+v, want none", opened)
+	}
+	if left := h.traffic.Stats().Uncovered; left == 0 {
+		t.Error("no window counted as left out, want every window of the hour")
+	}
+}
+
 func TestALateSpanNeverChangesAStoredWindow(t *testing.T) {
 	h := newHarness(t, testLimits())
 	serve := func(end int) func() {
