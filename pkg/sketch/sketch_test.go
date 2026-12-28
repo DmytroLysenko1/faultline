@@ -189,9 +189,10 @@ func TestFullArenaMergesLowestEntriesAndKeepsHighPercentiles(t *testing.T) {
 
 func fillArena(arena *sketch.Arena) []*sketch.Sketch {
 	var fillers []*sketch.Sketch
+	alreadyDropped := arena.Stats.DroppedSamples
 	for range maxFillers(arena) {
 		fillers = append(fillers, record(arena, []int64{1}))
-		if arena.Stats.DroppedSamples != 0 {
+		if arena.Stats.DroppedSamples != alreadyDropped {
 			return fillers
 		}
 	}
@@ -362,19 +363,26 @@ func assertNarrowBurstMergesBack(t *testing.T, budget int) {
 	t.Helper()
 	arena := newArena(t, budget)
 	releaseAll(arena, fillArena(arena))
-	afterRelease := arena.Stats
 
+	assertFullWidthSketchesTakeTheWholeBudget(t, arena)
+}
+
+func assertFullWidthSketchesTakeTheWholeBudget(t *testing.T, arena *sketch.Arena) {
+	t.Helper()
+	empty := arena.Stats
 	wideValues := distinctBinValues(0, allBins)
-	for range budget / sketch.MaxEntriesPerSketch {
+	for range empty.Budget / sketch.MaxEntriesPerSketch {
 		record(arena, wideValues)
 	}
 
 	stats := arena.Stats
-	if collapsed := stats.CollapsedAdds - afterRelease.CollapsedAdds; collapsed != 0 {
-		t.Errorf("collapsed adds = %d, want 0: released neighbours were not merged back", collapsed)
+	dropped, collapsed := stats.DroppedSamples-empty.DroppedSamples, stats.CollapsedAdds-empty.CollapsedAdds
+	if dropped != 0 || collapsed != 0 {
+		t.Errorf("full-width sketches in an empty arena: dropped %d, collapsed %d; want 0 and 0: "+
+			"some blocks are not free or did not merge back", dropped, collapsed)
 	}
-	if stats.InUse != budget {
-		t.Errorf("InUse = %d, want the whole budget %d in full-width blocks", stats.InUse, budget)
+	if stats.InUse != stats.Budget {
+		t.Errorf("InUse = %d, want the whole budget %d in full-width blocks", stats.InUse, stats.Budget)
 	}
 }
 

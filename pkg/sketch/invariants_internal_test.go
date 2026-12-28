@@ -53,9 +53,15 @@ func assertArenaInvariants(t *testing.T, arena *Arena, sketches []Sketch) {
 	if capacities != arena.Stats.InUse {
 		t.Fatalf("InUse = %d, sum of capacities = %d", arena.Stats.InUse, capacities)
 	}
-	if free := freeEntries(&arena.blocks); free+capacities != arena.Stats.Budget {
-		t.Fatalf("free %d + in use %d = %d, want the budget %d: a block leaked from the free lists", free,
-			capacities, free+capacities, arena.Stats.Budget)
+	AssertFreeListsHoldTheRest(t, arena)
+}
+
+func AssertFreeListsHoldTheRest(t *testing.T, arena *Arena) {
+	t.Helper()
+	stats := arena.Stats
+	if free := freeEntries(arena); free+stats.InUse != stats.Budget {
+		t.Fatalf("free %d + in use %d = %d, want the budget %d: the free lists lost a block, repeat one or never end",
+			free, stats.InUse, free+stats.InUse, stats.Budget)
 	}
 }
 
@@ -167,10 +173,10 @@ func fillAllBlocks(t *testing.T, arena *Arena) []Sketch {
 	return nil
 }
 
-func freeEntries(b *buddy) int {
+func freeEntries(arena *Arena) int {
 	total := 0
-	for order, head := range b.heads {
-		for offset := head; offset != noBlock; offset = b.slab[offset+linkNext].link() {
+	for order, head := range arena.blocks.heads {
+		for offset := head; offset != noBlock && total <= arena.Stats.Budget; offset = arena.blocks.next(offset) {
 			total += 1 << order
 		}
 	}
@@ -193,7 +199,7 @@ func TestReleasingEverythingMergesTheSlabBackIntoOneTopBlock(t *testing.T) {
 	if head := arena.blocks.heads[arena.blocks.topOrder]; head != firstFree {
 		t.Fatalf("top-order free head = %d, want %d: released blocks did not merge up to the top order", head, firstFree)
 	}
-	if free := freeEntries(&arena.blocks); free != invariantBudget {
+	if free := freeEntries(arena); free != invariantBudget {
 		t.Errorf("free entries = %d, want %d", free, invariantBudget)
 	}
 }
