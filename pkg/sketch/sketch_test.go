@@ -1,6 +1,7 @@
 package sketch_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"math"
@@ -89,21 +90,42 @@ func TestNormalLoadFitsTheBudgetWithoutCollapsing(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			arena := newArena(t, tt.budget)
 			values := lognormalSample(2, tt.eventsPerCell*subjectCells, 1)
-			for cell := range subjectCells {
-				record(arena, values[cell*tt.eventsPerCell:(cell+1)*tt.eventsPerCell])
+			cells := make([]*sketch.Sketch, 0, subjectCells)
+			for cell := range slices.Chunk(values, tt.eventsPerCell) {
+				cells = append(cells, record(arena, cell))
 			}
 			stats := arena.Stats
 			if stats.CollapsedAdds != 0 || stats.DroppedSamples != 0 {
 				t.Fatalf("%d cells of %d events: collapsed %d, dropped %d; want 0 and 0 (in use %d of %d)", subjectCells,
 					tt.eventsPerCell, stats.CollapsedAdds, stats.DroppedSamples, stats.InUse, stats.Budget)
 			}
+			releaseAll(arena, cells)
+			assertArenaLikeNew(t, arena)
 		})
 	}
 }
 
+func assertArenaLikeNew(t *testing.T, arena *sketch.Arena) {
+	t.Helper()
+	released := &workload{
+		arena: arena,
+	}
+	unused := &workload{
+		arena: newArena(t, arena.Stats.Budget),
+	}
+	if !bytes.Equal(unused.checkpoint(t), released.checkpoint(t)) {
+		t.Errorf("after releasing every cell the arena writes other bytes than a new one: "+
+			"blocks leaked or did not merge back (in use %d)", arena.Stats.InUse)
+	}
+}
+
 func TestReleasedWideSketchesLeaveRoomForManyNarrowOnes(t *testing.T) {
-	arena := newArena(t, smallBudget)
+	arena := newArena(t, burstBudget)
 	wide := fillWithWideSketches(arena)
+	if fullWidth := burstBudget / sketch.MaxEntriesPerSketch; len(wide) != fullWidth+1 {
+		t.Fatalf("the burst ended at wide sketch %d, want %d: the first one past a budget full of the widest blocks",
+			len(wide), fullWidth+1)
+	}
 	for _, s := range wide {
 		arena.Release(s)
 	}
@@ -112,8 +134,8 @@ func TestReleasedWideSketchesLeaveRoomForManyNarrowOnes(t *testing.T) {
 		t.Fatalf("InUse after releasing every wide sketch = %d, want 0", afterBurst.InUse)
 	}
 
-	narrow := distinctBinValues(400, 16)
-	for range 200_000 {
+	narrow := distinctBinValues(400, narrowBins)
+	for range burstBudget / narrowBins {
 		record(arena, narrow)
 	}
 
@@ -123,10 +145,13 @@ func TestReleasedWideSketchesLeaveRoomForManyNarrowOnes(t *testing.T) {
 	if dropped != 0 || collapsed != 0 {
 		t.Fatalf("narrow sketches after a burst of wide ones: dropped %d, collapsed %d; want 0 and 0", dropped, collapsed)
 	}
+	if stats.InUse != burstBudget {
+		t.Errorf("InUse = %d, want the whole budget %d in narrow sketches", stats.InUse, burstBudget)
+	}
 }
 
 func fillWithWideSketches(arena *sketch.Arena) []*sketch.Sketch {
-	wideValues := distinctBinValues(100, sketch.MaxEntriesPerSketch/2+1)
+	wideValues := distinctBinValues(0, allBins)
 	var wide []*sketch.Sketch
 	for range maxFillers(arena) {
 		wide = append(wide, record(arena, wideValues))

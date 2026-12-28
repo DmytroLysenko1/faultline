@@ -18,9 +18,12 @@ const (
 	pressureSketches   = 24
 	pressureBudget     = 4096
 	pressureSeed       = 20261113
-	pressureScenarios  = 60
+	pressureScenarios  = 40
 	pressureSteps      = 20_000
 	pressureRelease    = 2_000
+	warmupSteps        = 12_000
+	restoredSteps      = 3_000
+	restoredRelease    = 400
 	roomyBudget        = 8 * pressureBudget
 	pressureMagnitudes = 40
 	arenaSection       = checkpoint.Tag(1)
@@ -38,9 +41,9 @@ type workload struct {
 	sketches []sketch.Sketch
 }
 
-func (w *workload) step(rng *rand.Rand) {
+func (w *workload) step(rng *rand.Rand, releaseEvery int) {
 	target := &w.sketches[rng.IntN(len(w.sketches))]
-	if rng.IntN(pressureRelease) == 0 {
+	if rng.IntN(releaseEvery) == 0 {
 		w.arena.Release(target)
 		return
 	}
@@ -108,8 +111,8 @@ func TestARestoredArenaContinuesLikeTheOriginal(t *testing.T) {
 	}()
 	for scenario := range pressureScenarios {
 		original := newWorkload(t, pressureBudget)
-		for range rng.IntN(pressureSteps) {
-			original.step(rng)
+		for range rng.IntN(warmupSteps) {
+			original.step(rng, restoredRelease)
 		}
 		written := original.checkpoint(t)
 		restored, err := restoreWorkload(pressureBudget, written, pressureSketches)
@@ -124,9 +127,9 @@ func TestARestoredArenaContinuesLikeTheOriginal(t *testing.T) {
 		}
 		seed := rng.Uint64()
 		originalRNG, restoredRNG := rand.New(rand.NewPCG(seed, 1)), rand.New(rand.NewPCG(seed, 1))
-		for range pressureSteps {
-			original.step(originalRNG)
-			restored.step(restoredRNG)
+		for range restoredSteps {
+			original.step(originalRNG, restoredRelease)
+			restored.step(restoredRNG, restoredRelease)
 		}
 		if original.arena.Stats.CollapsedSketches == 0 {
 			continue
@@ -134,6 +137,9 @@ func TestARestoredArenaContinuesLikeTheOriginal(t *testing.T) {
 		pressured++
 		if diff := cmp.Diff(original.observe(), restored.observe()); diff != "" {
 			t.Fatalf("scenario %d: the restored arena diverged (-original +restored):\n%s", scenario, diff)
+		}
+		if !bytes.Equal(original.checkpoint(t), restored.checkpoint(t)) {
+			t.Fatalf("scenario %d: the restored arena placed its blocks elsewhere after the same steps", scenario)
 		}
 	}
 }
@@ -168,7 +174,7 @@ func TestAnArenaRestoresIntoALargerBudget(t *testing.T) {
 	rng := rand.New(rand.NewPCG(pressureSeed, 2))
 	original := newWorkload(t, pressureBudget)
 	for range pressureSteps {
-		original.step(rng)
+		original.step(rng, pressureRelease)
 	}
 
 	if original.arena.Stats.DroppedSamples == 0 {
@@ -190,7 +196,7 @@ func TestAnArenaRestoresIntoALargerBudget(t *testing.T) {
 	}
 	dropped := grown.arena.Stats.DroppedSamples
 	for range pressureSteps {
-		grown.step(rng)
+		grown.step(rng, pressureRelease)
 	}
 	if grown.arena.Stats.DroppedSamples != dropped {
 		t.Errorf("the grown arena dropped %d samples: its new half never joined the free lists",
