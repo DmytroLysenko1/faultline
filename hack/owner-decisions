@@ -139,3 +139,5 @@ d144 map hack/placement.map internal/infrastructure/natsjs/checkpoint max 5265 5
 d145 map hack/placement.map internal/infrastructure/natsjs/natsunit concern classification - 1
 d158 tool hack/load-run-probes.sh 99d3a67d7de6 5cb5d4ec8adc
 d159 tool hack/load-run.sh 7a2579161290 fcc08125bd1b
+d160 tool hack/lib.sh 3f99cecbadb2 5fc9947b0cee
+d161 tool hack/load-run-probes.sh 5cb5d4ec8adc 28373f138658
