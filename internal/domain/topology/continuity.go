@@ -28,7 +28,7 @@ func (b *Builder) resume(kept Continuity, saved *Limits) error {
 		return err
 	}
 	if saved.MaxNodes < b.limits.MaxNodes && b.Graph.RefusedNodesAt(saved.MaxNodes) {
-		b.Traffic.Continuity = Continuity{}
+		b.Traffic.Continuity.Forget()
 	}
 	return nil
 }

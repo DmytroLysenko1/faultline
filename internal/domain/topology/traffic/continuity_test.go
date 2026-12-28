@@ -3,6 +3,7 @@ package traffic_test
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -394,6 +395,7 @@ func TestASavedContinuityIsResumedOnlyIfThisProgramCouldHaveWrittenIt(t *testing
 		Args    traffic.Continuity
 		Want    traffic.Continuity
 		WantErr []error
+		Says    string
 	}{
 		{
 			Name: "an unknown one",
@@ -478,6 +480,7 @@ func TestASavedContinuityIsResumedOnlyIfThisProgramCouldHaveWrittenIt(t *testing
 			Name:    "a pause that ends after the last export",
 			Args:    pausedAt(900, newest+1),
 			WantErr: refused,
+			Says:    "pause 1 of 1 ends after the last export",
 		},
 		{
 			Name: "a pause of 15 s",
@@ -488,26 +491,31 @@ func TestASavedContinuityIsResumedOnlyIfThisProgramCouldHaveWrittenIt(t *testing
 			Name:    "a pause of 14 s",
 			Args:    pausedAt(900, 914),
 			WantErr: refused,
+			Says:    "pause 1 of 1 is shorter than 15s",
 		},
 		{
 			Name:    "an empty pause",
 			Args:    pausedAt(900, 900),
 			WantErr: refused,
+			Says:    "pause 1 of 1 is shorter than 15s",
 		},
 		{
 			Name:    "a pause backwards",
 			Args:    pausedAt(900, 800),
 			WantErr: refused,
+			Says:    "pause 1 of 1 is shorter than 15s",
 		},
 		{
 			Name:    "a pause as long as the one before it",
 			Args:    pausedAt(700, 750, 800, 850),
 			WantErr: refused,
+			Says:    "pause 2 of 2 is not later and shorter than the one before it",
 		},
 		{
 			Name:    "a pause that begins inside the one before it",
 			Args:    pausedAt(700, 750, 749, 780),
 			WantErr: refused,
+			Says:    "pause 2 of 2 is not later and shorter than the one before it",
 		},
 	}
 	for _, tt := range tests {
@@ -526,10 +534,32 @@ func TestASavedContinuityIsResumedOnlyIfThisProgramCouldHaveWrittenIt(t *testing
 			if len(tt.WantErr) == 0 && err != nil {
 				t.Errorf("Resume: %v", err)
 			}
+			if err != nil && !strings.HasSuffix(err.Error(), tt.Says) {
+				t.Errorf("Resume: %v, want the reason %q", err, tt.Says)
+			}
 			if diff := cmp.Diff(tt.Want, h.traffic.Continuity); diff != "" {
 				t.Errorf("continuity after Resume (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+func TestTheCallerKeepsThePausesItResumedFrom(t *testing.T) {
+	saved := traffic.Continuity{
+		Since:  at(0),
+		Heard:  at(200),
+		Pauses: shorterAndShorter(3),
+	}
+	h := newHarness(t, testLimits())
+	h.heartbeat(at(200))
+	if err := h.traffic.Resume(saved, at(200)); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+
+	h.pauseFor(time.Minute)
+
+	if diff := cmp.Diff(shorterAndShorter(3), saved.Pauses); diff != "" {
+		t.Errorf("pauses of the caller after a longer one ended (-want +got):\n%s", diff)
 	}
 }
 
