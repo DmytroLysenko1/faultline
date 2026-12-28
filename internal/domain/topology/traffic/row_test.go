@@ -66,16 +66,18 @@ func (s *keepingSink) Row(row traffic.Row) {
 
 func (*keepingSink) Close() {}
 
-func panicOf(read func()) (reason any) {
+func refusesALateRead(t *testing.T, read func()) {
+	t.Helper()
+	const want = "traffic: a row is read after its call"
 	defer func() {
-		reason = recover()
+		if got := recover(); got != any(want) {
+			t.Errorf("reading a kept row: panic %v, want %q", got, want)
+		}
 	}()
 	read()
-	return nil
 }
 
 func TestAKeptRowPanicsInsteadOfNamingAnotherOne(t *testing.T) {
-	const readTooLate = "traffic: a row is read after its call"
 	sink := &keepingSink{}
 	built, err := traffic.New(testLimits(), sink, nil)
 	if err != nil {
@@ -105,20 +107,15 @@ func TestAKeptRowPanicsInsteadOfNamingAnotherOne(t *testing.T) {
 	if diff := cmp.Diff([]red.Counts{failed, served, failed, served}, counted); diff != "" {
 		t.Fatalf("counts of the kept rows (-want +got):\n%s", diff)
 	}
-	for i, row := range sink.rows {
-		got := [3]any{
-			panicOf(func() {
-				row.Names()
-			}),
-			panicOf(func() {
-				row.OperationName()
-			}),
-			panicOf(func() {
-				row.AppendLatency(nil)
-			}),
-		}
-		if diff := cmp.Diff([3]any{readTooLate, readTooLate, readTooLate}, got); diff != "" {
-			t.Errorf("row %d, read after its call: panics of Names, OperationName and AppendLatency (-want +got):\n%s", i, diff)
-		}
+	for _, row := range sink.rows {
+		refusesALateRead(t, func() {
+			row.Names()
+		})
+		refusesALateRead(t, func() {
+			row.OperationName()
+		})
+		refusesALateRead(t, func() {
+			row.AppendLatency(nil)
+		})
 	}
 }
