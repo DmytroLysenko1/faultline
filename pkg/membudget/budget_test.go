@@ -14,29 +14,8 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
 
-const overBudgetMessage = "worst-case memory exceeds the budget: 90.0 MiB > 85% of GOMEMLIMIT 100.0 MiB " +
-	"(journal 60.0 MiB, graph 30.0 MiB)"
-
-func TestBreakdownListsContributionsLargestFirstInMiB(t *testing.T) {
-	parts := []membudget.Contribution{
-		{
-			Name:  "small",
-			Bytes: 1 << 20,
-		},
-		{
-			Name:  "large",
-			Bytes: 3 << 19,
-		},
-		{
-			Name:  "largest",
-			Bytes: 5 << 20,
-		},
-	}
-	want := "largest 5.0 MiB, large 1.5 MiB, small 1.0 MiB"
-	if diff := cmp.Diff(want, membudget.Breakdown(parts)); diff != "" {
-		t.Errorf("breakdown (-want +got):\n%s", diff)
-	}
-}
+const overBudgetMessage = "worst-case memory exceeds the budget: 90.0 MiB > 85% of GOMEMLIMIT 100.0 MiB, " +
+	"raise it to at least 106MiB or reduce a part: journal 60.0 MiB (fixed), graph 30.0 MiB (fixed)"
 
 func TestEnforceAllowsEightyFivePercentOfTheLimit(t *testing.T) {
 	type want struct {

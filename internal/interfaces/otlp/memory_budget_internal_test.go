@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -25,6 +27,10 @@ const (
 	lastRecordShareBytes = 2_000
 	shortNameBytes       = 4
 	shortValueBytes      = 1
+	parkedHellos         = 32
+	oneBinder            = 1
+	manyBinders          = 3_980
+	binderBytes          = 2
 )
 
 func TestHTTPConnectionsHeapBytes(t *testing.T) {
@@ -132,4 +138,47 @@ func TestEverythingEvictedAndOpenConnectionsHoldStaysWithinTheConnectionsBudget(
 			t.Errorf("connections that hold all they can (-want +got):\n%s", diff)
 		}
 	})
+}
+
+func heapOfAParkedHello(t *testing.T, hello []byte) int64 {
+	t.Helper()
+	var perConnection int64
+	synctest.Test(t, func(t *testing.T) {
+		port := serveHTTPPort(t, portFor(parkedHellos, acceptingAll), true)
+		before := heaptest.InUse()
+		for range parkedHellos {
+			conn := port.inner.connect(t)
+			newRawClient(t, conn).sendBytes(hello)
+			if answered := firstByteOf(t, conn); answered != byte(handshakeRecord) {
+				t.Fatalf("a hello of %d bytes is answered by a record of kind %d, want a handshake", len(hello), answered)
+			}
+		}
+		synctest.Wait()
+		perConnection = (heaptest.InUse() - before) / parkedHellos
+	})
+	return perConnection
+}
+
+func firstByteOf(t *testing.T, conn net.Conn) byte {
+	t.Helper()
+	first := make([]byte, 1)
+	if _, err := io.ReadFull(conn, first); err != nil {
+		t.Fatalf("read the answer to a hello: %v", err)
+	}
+	return first[0]
+}
+
+func TestAParsedClientHelloCostsNoMoreThanItsShareOfTheBudget(t *testing.T) {
+	dense := helloOfBinders(manyBinders, 0)
+	plain := helloOfBinders(oneBinder, (manyBinders-oneBinder)*binderBytes)
+	if len(dense) != len(plain) || len(dense) > handshakeBudgetBytes {
+		t.Fatalf("hellos of %d and %d bytes, want the same size within %d", len(dense), len(plain), handshakeBudgetBytes)
+	}
+	text := int64(len(dense))
+	parsed := heapOfAParkedHello(t, dense) - heapOfAParkedHello(t, plain)
+	t.Logf("a hello of %d bytes takes %d bytes more once parsed, budget with its text %d", text, parsed, httpHelloBytes)
+	if parsed <= text || text+parsed > httpHelloBytes {
+		t.Errorf("a parsed hello of %d bytes takes %d bytes more, want more than its text and at most %d with it",
+			text, parsed, httpHelloBytes)
+	}
 }

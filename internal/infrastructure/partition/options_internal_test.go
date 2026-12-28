@@ -9,6 +9,8 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/matcher"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/tombstone"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
@@ -19,6 +21,8 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
+	"github.com/DmytroLysenko1/faultline/pkg/size"
+	"github.com/DmytroLysenko1/faultline/pkg/sketch"
 	"github.com/DmytroLysenko1/faultline/pkg/stream"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
@@ -513,26 +517,44 @@ func TestTheResumeRequestCarriesTheRecoveryTarget(t *testing.T) {
 }
 
 func TestThePartitionBudgetsItsMemoryPerPart(t *testing.T) {
+	smallerGraph := []membudget.Remedy{
+		membudget.Lower(traffic.FieldMaxNodes, traffic.FieldMaxEdges),
+	}
 	want := []membudget.Contribution{
 		{
 			Name:  "feed credit and pull",
 			Bytes: 92_274_688,
+			Remedies: []membudget.Remedy{
+				membudget.LowerTo(FieldFeedMaxBytes, membudget.Share{
+					Bytes: 64 * size.MiB,
+					Least: 48 * size.MiB,
+					Unit:  membudget.MiB(),
+				}),
+			},
 		},
 		{
 			Name:  "pairing, graph and traffic",
 			Bytes: 2_138_280,
+			Remedies: []membudget.Remedy{
+				membudget.Lower(traffic.FieldMaxNodes, traffic.FieldMaxEdges, matcher.FieldMaxPending,
+					tombstone.FieldMaxTombstones, traffic.FieldMaxSeries, sketch.FieldMaxEntries,
+					stream.FieldDelay, stream.FieldAllowedLateness, stream.FieldSlackWindows),
+				membudget.Raise(stream.FieldSize),
+			},
 		},
 		{
-			Name:  "snapshots",
-			Bytes: 220_672,
+			Name:     "snapshots",
+			Bytes:    220_672,
+			Remedies: smallerGraph,
 		},
 		{
 			Name:  "batch apply",
 			Bytes: 19_600,
 		},
 		{
-			Name:  "checkpoint",
-			Bytes: 3_229_257,
+			Name:     "checkpoint",
+			Bytes:    3_229_257,
+			Remedies: smallerGraph,
 		},
 	}
 	difftest.Assert(t, "contributions", want, testConfig(t).Contributions())

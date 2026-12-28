@@ -151,7 +151,7 @@ func budgetRefusal(t *testing.T, parts []membudget.Contribution, limit int64) st
 	if err == nil {
 		t.Fatalf("membudget.Check under %d bytes = nil, want a refusal", limit)
 	}
-	return err.Error()
+	return fieldRefusal(err).Error()
 }
 
 func TestTheProcessorFitsItsMemoryBudgetAtDefaults(t *testing.T) {

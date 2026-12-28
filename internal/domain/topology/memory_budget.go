@@ -6,7 +6,13 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/call"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/handle"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/matcher"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/tombstone"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/sketch"
+	"github.com/DmytroLysenko1/faultline/pkg/stream"
 )
 
 const (
@@ -20,6 +26,25 @@ const (
 	edgeViewBytes      = int64(unsafe.Sizeof(EdgeView{}))
 	snapshotFixedBytes = 64 << 10
 )
+
+func GraphHeapFields() []fielderr.Name {
+	return []fielderr.Name{
+		traffic.FieldMaxNodes,
+		traffic.FieldMaxEdges,
+	}
+}
+
+func HeapFields() []fielderr.Name {
+	return append(GraphHeapFields(),
+		matcher.FieldMaxPending,
+		tombstone.FieldMaxTombstones,
+		traffic.FieldMaxSeries,
+		sketch.FieldMaxEntries,
+		stream.FieldDelay,
+		stream.FieldAllowedLateness,
+		stream.FieldSlackWindows,
+	)
+}
 
 func (l *Limits) WorstCaseHeapBytes() int64 {
 	graphLimits := l.graphLimits()

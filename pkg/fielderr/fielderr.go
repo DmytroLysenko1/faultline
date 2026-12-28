@@ -32,6 +32,10 @@ type Bound struct {
 	Value string
 }
 
+type NamedText interface {
+	TextWith(rename func(name Name) Name) string
+}
+
 type Error struct {
 	Field      Name
 	Err        error
@@ -106,18 +110,17 @@ func (b Bound) render(rename func(name Name) Name) string {
 
 func (e *Error) message(rename func(name Name) Name) string {
 	if e.Field == "" {
-		return e.reason()
+		return reasonOf(e.Err, rename)
 	}
-	return string(rename(e.Field)) + fieldSeparator + e.reason()
+	return string(rename(e.Field)) + fieldSeparator + reasonOf(e.Err, rename)
 }
 
-func (e *Error) reason() string {
-	return reasonOf(e.Err)
-}
-
-func reasonOf(err error) string {
+func reasonOf(err error, rename func(name Name) Name) string {
 	if err == nil {
 		return noReason
+	}
+	if named, ok := err.(NamedText); ok {
+		return named.TextWith(rename)
 	}
 	return err.Error()
 }
@@ -136,7 +139,7 @@ func (u *UnmarkedError) Unwrap() error {
 }
 
 func (u *UnmarkedError) message(rename func(name Name) Name) string {
-	return string(rename(u.Field)) + fieldSeparator + reasonOf(u.Err)
+	return string(rename(u.Field)) + fieldSeparator + reasonOf(u.Err, rename)
 }
 
 func (*UnmarkedError) fieldNode() {}

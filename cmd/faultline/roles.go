@@ -189,7 +189,7 @@ func prepareRole[S any](current *process, recipe roleRecipe[S]) (*rolestack.Stac
 		return nil, fieldRefusal(err)
 	}
 	if err := role.EnforceMemory(roleMemory(current), memoryPolicy()); err != nil {
-		return nil, err
+		return nil, fieldRefusal(err)
 	}
 	return role, nil
 }

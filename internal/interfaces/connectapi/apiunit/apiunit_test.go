@@ -16,6 +16,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop/httpstoptest"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
@@ -313,6 +314,15 @@ func TestTheLayerBudgetCoversTheGraceAndTheCloseWait(t *testing.T) {
 	difftest.Assert(t, "stop budget", shutdownGrace+httpstop.CloseWait, current.StopBudget)
 }
 
+func lowerResponseBudget(from int64) []membudget.Remedy {
+	return []membudget.Remedy{
+		membudget.LowerTo(graphservice.FieldResponseBudget, membudget.Share{
+			Bytes: from,
+			Unit:  membudget.MiB(),
+		}),
+	}
+}
+
 func TestOnlyAResponseBudgetContributesToTheMemoryBudget(t *testing.T) {
 	tests := []struct {
 		name string
@@ -328,8 +338,9 @@ func TestOnlyAResponseBudgetContributesToTheMemoryBudget(t *testing.T) {
 			args: 1,
 			want: []membudget.Contribution{
 				{
-					Name:  "api responses",
-					Bytes: 1,
+					Name:     "api responses",
+					Bytes:    1,
+					Remedies: lowerResponseBudget(1),
 				},
 			},
 		},
@@ -338,8 +349,9 @@ func TestOnlyAResponseBudgetContributesToTheMemoryBudget(t *testing.T) {
 			args: 256 * size.MiB,
 			want: []membudget.Contribution{
 				{
-					Name:  "api responses",
-					Bytes: 256 * size.MiB,
+					Name:     "api responses",
+					Bytes:    256 * size.MiB,
+					Remedies: lowerResponseBudget(256 * size.MiB),
 				},
 			},
 		},

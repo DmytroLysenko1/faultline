@@ -1,29 +1,25 @@
 package membudget
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
-	"slices"
-	"strings"
 
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
 const (
-	SharePercent       = 85
-	percent            = 100
-	mibFormat          = "%.1f MiB"
-	contributionFormat = "%s %s"
-	contributionSep    = ", "
+	SharePercent = 85
+	percent      = 100
+	mibFormat    = "%.1f MiB"
 )
 
 var ErrOverBudget = errors.New("worst-case memory exceeds the budget")
 
 type Contribution struct {
-	Name  string
-	Bytes int64
+	Name     string
+	Bytes    int64
+	Remedies []Remedy
 }
 
 type Process struct {
@@ -45,15 +41,15 @@ func Enforce(process Process, policy Policy, parts []Contribution) (Setting, err
 }
 
 func Check(parts []Contribution, limit int64) error {
-	worst := Total(parts)
-	allowed := limit / percent * SharePercent
-	if worst <= allowed {
+	refusal := &overBudgetError{
+		Worst: Total(parts),
+		Limit: limit,
+		Parts: parts,
+	}
+	if refusal.excess() <= 0 {
 		return nil
 	}
-	return fielderr.Refused(fmt.Errorf(
-		"%w: %s > %d%% of GOMEMLIMIT %s (%s)",
-		ErrOverBudget, InMiB(worst), SharePercent,
-		InMiB(limit), Breakdown(parts)))
+	return fielderr.Refused(refusal)
 }
 
 func Total(parts []Contribution) int64 {
@@ -62,17 +58,6 @@ func Total(parts []Contribution) int64 {
 		sum += part.Bytes
 	}
 	return sum
-}
-
-func Breakdown(parts []Contribution) string {
-	sorted := slices.SortedFunc(slices.Values(parts), func(a, b Contribution) int {
-		return cmp.Compare(b.Bytes, a.Bytes)
-	})
-	described := make([]string, 0, len(sorted))
-	for _, part := range sorted {
-		described = append(described, fmt.Sprintf(contributionFormat, part.Name, InMiB(part.Bytes)))
-	}
-	return strings.Join(described, contributionSep)
 }
 
 func InMiB(bytes int64) string {

@@ -95,7 +95,7 @@ func TestARefusedFloodStaysWithinTheConnectionsBudget(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			bound := refusedFloodBound(otlp.ConnectionsHeapBytes, tt.args.maxConnections)
+			bound := otlp.ConnectionsHeapBytes(tt.args.maxConnections) - int64(tt.args.maxConnections)*otlp.ConnectionHeapBytes
 			for run := range refusedFloodRuns {
 				t.Run(fmt.Sprintf("run %d", run+1), func(t *testing.T) {
 					grown := refusedFloodPeak(t, tt.args)
@@ -109,10 +109,6 @@ func TestARefusedFloodStaysWithinTheConnectionsBudget(t *testing.T) {
 			}
 		})
 	}
-}
-
-func refusedFloodBound(budget func(maxConnections int) int64, maxConnections int) int64 {
-	return budget(maxConnections) - int64(maxConnections)*otlp.ConnectionHeapBytes
 }
 
 func refusedFloodPeak(t *testing.T, row refusedFloodRow) int64 {

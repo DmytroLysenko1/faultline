@@ -11,6 +11,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
+	"github.com/DmytroLysenko1/faultline/pkg/size"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
@@ -133,6 +134,15 @@ func TestContributionsCountHTTPConnections(t *testing.T) {
 			difftest.Assert(t, "last contribution", membudget.Contribution{
 				Name:  contributionHTTPConnections,
 				Bytes: tt.want,
+				Remedies: []membudget.Remedy{
+					membudget.LowerTo(otlp.FieldHTTPMaxConnections, membudget.Share{
+						Bytes: tt.want,
+						Least: 948_248,
+						Unit: size.Unit{
+							Bytes: 948_248,
+						},
+					}),
+				},
 			}, parts[len(parts)-1])
 		})
 	}

@@ -1,12 +1,19 @@
 package otlp
 
-import "bytes"
+import (
+	"bytes"
+
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
+	"github.com/DmytroLysenko1/faultline/pkg/membudget"
+	"github.com/DmytroLysenko1/faultline/pkg/size"
+)
 
 const (
 	ExportHeapRatio               = 11
 	ConnectionHeapBytes           = 80 << 10
 	RefusalHeapBaseBytes          = 12 << 20
 	RefusalHeapPerConnectionBytes = 2 << 20
+	heapPerConnection             = ConnectionHeapBytes + RefusalHeapPerConnectionBytes
 
 	growthFactor = 2
 
@@ -38,10 +45,31 @@ func WorstHeapBytes() int64 {
 }
 
 func ConnectionsHeapBytes(maxConnections int) int64 {
-	return int64(maxConnections)*(ConnectionHeapBytes+RefusalHeapPerConnectionBytes) + RefusalHeapBaseBytes
+	return int64(maxConnections)*heapPerConnection + RefusalHeapBaseBytes
 }
 
 func HTTPConnectionsHeapBytes(maxConnections int) int64 {
-	retained := ConnectionLimits(maxConnections).RetainedConnections()
-	return int64(maxConnections)*ConnectionHeapBytes + int64(retained)*httpRetainedBytes
+	return int64(maxConnections) * heapPerHTTPConnection()
+}
+
+func heapPerHTTPConnection() int64 {
+	return ConnectionHeapBytes + int64(ConnectionLimits(1).RetainedConnections())*httpRetainedBytes
+}
+
+func ConnectionsShare(maxConnections int) membudget.Share {
+	return shareOf(maxConnections, heapPerConnection)
+}
+
+func HTTPConnectionsShare(maxConnections int) membudget.Share {
+	return shareOf(maxConnections, heapPerHTTPConnection())
+}
+
+func shareOf(maxConnections int, perConnection int64) membudget.Share {
+	return membudget.Share{
+		Bytes: int64(maxConnections) * perConnection,
+		Least: connlimit.MinConnections * perConnection,
+		Unit: size.Unit{
+			Bytes: perConnection,
+		},
+	}
 }

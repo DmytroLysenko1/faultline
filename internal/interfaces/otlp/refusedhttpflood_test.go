@@ -43,6 +43,10 @@ const (
 	httpFloodLogsPath          = "/v1/logs"
 	httpFloodServerTarget      = "*"
 	unanswered                 = 0
+
+	httpFloodRecordBufferBytes = 64 << 10
+	httpFloodHeaderTextBytes   = 2 * 20 << 10
+	httpFloodHeldPerConnection = httpFloodRecordBufferBytes + httpFloodHeaderTextBytes
 )
 
 type httpFloodRequest struct {
@@ -213,7 +217,7 @@ func TestARefusedHTTPFloodStaysWithinTheConnectionsBudget(t *testing.T) {
 	refusedFloodGated(t)
 	for _, row := range httpFloodRows() {
 		t.Run(row.String(), func(t *testing.T) {
-			bound := refusedFloodBound(otlp.HTTPConnectionsHeapBytes, row.MaxConnections)
+			bound := int64(otlp.ConnectionLimits(row.MaxConnections).RetainedConnections()) * httpFloodHeldPerConnection
 			for run := range refusedFloodRuns {
 				t.Run(fmt.Sprintf("run %d", run+1), func(t *testing.T) {
 					grown := refusedHTTPFloodPeak(t, row)

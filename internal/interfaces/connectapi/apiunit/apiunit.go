@@ -13,6 +13,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
@@ -57,6 +58,8 @@ type Config struct {
 	ResponseBudget int64
 	Tracer         tracerSource
 	Logger         *slog.Logger
+
+	leastResponseBudget int64
 }
 
 type openListener func(ctx context.Context, network, address string) (net.Listener, error)
@@ -84,7 +87,7 @@ func Layer(config *Config, routes Routes) (rolestack.Layer, error) {
 		Unit:          served,
 		Components:    []string{Component},
 		StopBudget:    httpstop.StopBudget(shutdownGrace),
-		Contributions: contributionsOf(config.ResponseBudget),
+		Contributions: config.contributions(),
 		Listening:     served.listening,
 	}, nil
 }
@@ -97,14 +100,21 @@ func (c *Config) apartFromOTLP() error {
 	return served.ApartFrom(c.OTLPProbes)
 }
 
-func contributionsOf(responseBudget int64) func() []membudget.Contribution {
-	if responseBudget <= 0 {
+func (c *Config) contributions() func() []membudget.Contribution {
+	if c.ResponseBudget <= 0 {
 		return nil
 	}
 	parts := []membudget.Contribution{
 		{
 			Name:  contributionResponses,
-			Bytes: responseBudget,
+			Bytes: c.ResponseBudget,
+			Remedies: []membudget.Remedy{
+				membudget.LowerTo(graphservice.FieldResponseBudget, membudget.Share{
+					Bytes: c.ResponseBudget,
+					Least: c.leastResponseBudget,
+					Unit:  membudget.MiB(),
+				}),
+			},
 		},
 	}
 	return func() []membudget.Contribution {

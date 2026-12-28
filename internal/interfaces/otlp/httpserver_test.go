@@ -84,7 +84,6 @@ const (
 	shutdownPollSlack     = time.Second
 	fittingMessageBytes   = 16_000
 	fittingHelloBytes     = 8_000
-	handshakeLimitBytes   = 8_192
 	fillingMessageBytes   = 20_000
 	overfullMessageBytes  = 30_000
 	tinyRecordBytes       = 100
@@ -1472,7 +1471,7 @@ func failedHandshakeCases() []failedHandshakeCase {
 			name:   "a client hello over the handshake budget",
 			stream: unfinishedClientHello(maxClientHelloBytes),
 			want: failedHandshakeOutcome{
-				Taken:  handshakeLimitBytes,
+				Taken:  handshakeBudgetBytes,
 				Logged: 1,
 			},
 		},

@@ -19,7 +19,9 @@ type Graph struct {
 
 func GraphLayer(config *Config, graph *Graph) (rolestack.Layer, error) {
 	budgetErr := graphservice.ValidateResponseBudget(config.ResponseBudget, graph.MaxNodes, graph.MaxEdges)
-	layer, layerErr := Layer(config, WithProbes(graph.Ready, graphRoutes(graph)))
+	served := *config
+	served.leastResponseBudget = graphservice.LeastResponseBudget(graph.MaxNodes, graph.MaxEdges)
+	layer, layerErr := Layer(&served, WithProbes(graph.Ready, graphRoutes(graph)))
 	if err := errors.Join(budgetErr, layerErr); err != nil {
 		return rolestack.Layer{}, err
 	}

@@ -1,6 +1,7 @@
 package graphservice_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -9,6 +10,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
 
 const (
@@ -125,6 +127,40 @@ func TestTheWorstResponseRefusalNamesTheGraphLimitsItIsDerivedFrom(t *testing.T)
 	}
 	if diff := cmp.Diff([]fielderr.Name{traffic.FieldMaxNodes, traffic.FieldMaxEdges}, leaves[0].Inputs); diff != "" {
 		t.Errorf("inputs (-want +got):\n%s", diff)
+	}
+}
+
+func TestTheLeastResponseBudgetIsTheSmallestAccepted(t *testing.T) {
+	tests := []struct {
+		name  string
+		nodes int
+		edges int
+		want  int64
+	}{
+		{
+			name:  "a small graph takes the lowest budget",
+			nodes: smallNodes,
+			edges: smallEdges,
+			want:  1 << 20,
+		},
+		{
+			name:  "a graph at its limits takes its worst response",
+			nodes: limitNodes,
+			edges: limitEdges,
+			want:  worstAtGraphLimits,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			least := graphservice.LeastResponseBudget(tt.nodes, tt.edges)
+			difftest.Assert(t, "least budget", tt.want, least)
+			if err := graphservice.ValidateResponseBudget(least, tt.nodes, tt.edges); err != nil {
+				t.Errorf("the least budget is refused: %v", err)
+			}
+			if err := graphservice.ValidateResponseBudget(least-1, tt.nodes, tt.edges); !errors.Is(err, fielderr.ErrBelow) {
+				t.Errorf("one byte below the least budget = %v, want %v", err, fielderr.ErrBelow)
+			}
+		})
 	}
 }
 

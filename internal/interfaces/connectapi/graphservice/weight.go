@@ -54,6 +54,10 @@ func ValidateResponseBudget(budget int64, maxNodes, maxEdges int) error {
 	return checkWorstResponse(budget, maxNodes, maxEdges)
 }
 
+func LeastResponseBudget(maxNodes, maxEdges int) int64 {
+	return max(MinResponseBudget, ResponseWeight(maxNodes, maxEdges))
+}
+
 func checkWorstResponse(budget int64, maxNodes, maxEdges int) error {
 	worst := ResponseWeight(maxNodes, maxEdges)
 	if budget >= worst {
