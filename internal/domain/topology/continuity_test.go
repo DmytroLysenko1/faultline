@@ -130,7 +130,7 @@ func windowsOf(log *topologytest.WindowLog, size time.Duration) map[time.Time]se
 func windowsSince(t *testing.T, limits *topology.Limits, batches []batch.Batch, since time.Time) map[time.Time]seriesCounts {
 	t.Helper()
 	builder, log := loggedBuilder(t, limits)
-	builder.Continue(topologytest.KnownSince(since))
+	builder.Traffic.Continuity = topologytest.KnownSince(since)
 	for i := range batches {
 		builder.Follow(&batches[i], true)
 		builder.Apply(&batches[i])
@@ -269,7 +269,7 @@ func TestAWindowShowsARateOnlyWhenItIsReadWhole(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			builder := newTestBuilder(t, new(topologytest.Limits()))
-			builder.Continue(tt.args)
+			builder.Traffic.Continuity = tt.args
 			calls := receivedAt(t, start.Add(9*time.Second), threeCallsOneFailed(t, start.Add(8*time.Second))...)
 			builder.Apply(&calls)
 			builder.Fire()
@@ -432,7 +432,7 @@ func TestTheSameJournalGivesTheSameMarks(t *testing.T) {
 		j := journalWithLateSpansAndAnOutage(t, rng)
 		whole, wholeLog := loggedBuilder(t, &j.limits)
 		want := j.replay(t, whole, wholeLog, 0, len(j.batches))
-		killAt := rng.IntN(len(j.batches))
+		killAt := 1 + rng.IntN(len(j.batches)-1)
 		first, firstLog := loggedBuilder(t, &j.limits)
 		before := j.replay(t, first, firstLog, 0, killAt)
 
@@ -453,6 +453,25 @@ func TestTheSameJournalGivesTheSameMarks(t *testing.T) {
 
 func silentWindow(window topologytest.LoggedWindow) bool {
 	return window.Silent != (topology.Pause{})
+}
+
+func TestABoundTakenFromTheClockOfTheJournalSurvivesARestart(t *testing.T) {
+	limits := topologytest.Limits()
+	builder := newTestBuilder(t, &limits)
+	received := receivedAt(t, telemetrytest.At(40), topologytest.TimedPair(t, 1, "frontend", "cart", telemetrytest.At(39), false)...)
+	received.StampedAt = telemetrytest.At(100)
+	builder.Follow(&received, false)
+	builder.Apply(&received)
+
+	next, _ := restored(t, &limits, checkpointOf(t, builder), builder.Continuity())
+
+	want := topology.Continuity{
+		Since: telemetrytest.At(100),
+		Heard: telemetrytest.At(40),
+	}
+	if diff := cmp.Diff(want, next.Continuity()); diff != "" {
+		t.Errorf("continuity of the next life (-want +got):\n%s", diff)
+	}
 }
 
 func TestTheContinuityIsACopy(t *testing.T) {

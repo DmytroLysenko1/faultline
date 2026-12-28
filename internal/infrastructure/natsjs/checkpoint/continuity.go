@@ -15,10 +15,16 @@ const (
 	headerWindows    = "Checkpoint-Windows"
 	windowsSeparator = ","
 	nanosBits        = 63
+	nanosDigits      = 19
 	instantsInPair   = 2
+	mostInstants     = instantsInPair * (1 + topology.MostPauses)
+	longestText      = mostInstants*(nanosDigits+len(windowsSeparator)) - len(windowsSeparator)
 )
 
-var errOddInstants = errors.New("an odd number of instants")
+var (
+	errOddInstants = errors.New("an odd number of instants")
+	errTooLong     = errors.New("longer than any continuity we write")
+)
 
 func continuityText(kept *topology.Continuity) string {
 	fields := make([]string, 0, instantsInPair*(1+len(kept.Pauses)))
@@ -39,13 +45,16 @@ func continuityOf(raw string) (topology.Continuity, error) {
 		return topology.Continuity{}, fmt.Errorf("%w: %w: %s: %w", errCorrupt, errBadHeader, headerWindows, err)
 	}
 	kept := continuityFrom(instants)
-	if !inOrder(&kept) || continuityText(&kept) != raw {
+	if continuityText(&kept) != raw {
 		return topology.Continuity{}, fmt.Errorf("%w: %w: %s %q", errCorrupt, errBadHeader, headerWindows, raw)
 	}
 	return kept, nil
 }
 
 func instantsIn(raw string) ([]time.Time, error) {
+	if len(raw) > longestText {
+		return nil, fmt.Errorf("%w: %d bytes", errTooLong, len(raw))
+	}
 	fields := strings.Split(raw, windowsSeparator)
 	if len(fields)%instantsInPair != 0 {
 		return nil, errOddInstants
@@ -73,11 +82,4 @@ func continuityFrom(instants []time.Time) topology.Continuity {
 		})
 	}
 	return kept
-}
-
-func inOrder(kept *topology.Continuity) bool {
-	return kept.Known() && !kept.Heard.Before(kept.Since) &&
-		!slices.ContainsFunc(kept.Pauses, func(pause topology.Pause) bool {
-			return !pause.From.Before(pause.Until) || pause.Until.After(kept.Heard)
-		})
 }

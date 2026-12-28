@@ -33,16 +33,15 @@ type Limits struct {
 }
 
 type Builder struct {
-	limits      Limits
-	Matcher     *matcher.Matcher
-	Graph       *graph.Graph
-	Traffic     *traffic.Traffic
-	windows     windowSink
-	incomplete  incompleteSink
-	change      graph.Change
-	served      []int
-	published   published
-	nodesRaised bool
+	limits     Limits
+	Matcher    *matcher.Matcher
+	Graph      *graph.Graph
+	Traffic    *traffic.Traffic
+	windows    windowSink
+	incomplete incompleteSink
+	change     graph.Change
+	served     []int
+	published  published
 }
 
 func NewBuilder(limits *Limits, startedAt time.Time, options ...Option) (*Builder, error) {

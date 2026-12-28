@@ -131,7 +131,7 @@ func TestRestoredTrafficContinuesLikeTheOriginal(t *testing.T) {
 		if !bytes.Equal(data, trafficCheckpoint(t, restored.traffic)) {
 			t.Fatalf("seed %d: a restored traffic writes other bytes", seed)
 		}
-		restored.traffic.Continue(original.traffic.Continuity)
+		restored.traffic.Continuity = original.traffic.Continuity.Clone()
 
 		want := continueWith(original, seed+1, last)
 		got := continueWith(restored, seed+1, last)

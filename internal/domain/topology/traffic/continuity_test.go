@@ -1,6 +1,7 @@
 package traffic_test
 
 import (
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
+	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 )
 
 type pause struct {
@@ -360,22 +362,164 @@ func TestPausesAreBounded(t *testing.T) {
 	}
 }
 
-func TestTheCapHoldsWhateverTheImage(t *testing.T) {
-	h := newHarness(t, testLimits())
-	image := traffic.Continuity{
-		Since: at(0),
-		Heard: at(9000),
+func shorterAndShorter(count int) []traffic.Pause {
+	pauses := make([]traffic.Pause, count)
+	from := 0
+	for i := range pauses {
+		until := from + 40 - i
+		pauses[i] = traffic.Pause{
+			From:  at(from),
+			Until: at(until),
+		}
+		from = until
 	}
-	for i := range 9 {
-		image.Pauses = append(image.Pauses, traffic.Pause{
-			From:  at(900 * i),
-			Until: at(900*i + 200 - i),
+	return pauses
+}
+
+func TestASavedContinuityIsResumedOnlyIfThisProgramCouldHaveWrittenIt(t *testing.T) {
+	const newest, stamped = 1000, 1030
+	pausedAt := func(edges ...int) traffic.Continuity {
+		kept := topologytest.KnownSince(at(newest))
+		for i := 0; i < len(edges); i += 2 {
+			kept.Pauses = append(kept.Pauses, traffic.Pause{
+				From:  at(edges[i]),
+				Until: at(edges[i+1]),
+			})
+		}
+		return kept
+	}
+	refused := []error{checkpoint.ErrCorrupt, traffic.ErrBrokenContinuity}
+	tests := []struct {
+		Name    string
+		Args    traffic.Continuity
+		Want    traffic.Continuity
+		WantErr []error
+	}{
+		{
+			Name: "an unknown one",
+		},
+		{
+			Name: "the last export is the newest record",
+			Args: topologytest.KnownSince(at(newest)),
+			Want: topologytest.KnownSince(at(newest)),
+		},
+		{
+			Name:    "the last export is later than the newest record",
+			Args:    topologytest.KnownSince(at(newest).Add(1)),
+			WantErr: refused,
+		},
+		{
+			Name: "the start is the newest stamp of the journal",
+			Args: traffic.Continuity{
+				Since: at(stamped),
+				Heard: at(newest),
+			},
+			Want: traffic.Continuity{
+				Since: at(stamped),
+				Heard: at(newest),
+			},
+		},
+		{
+			Name: "the start is later than every clock of the body",
+			Args: traffic.Continuity{
+				Since: at(stamped).Add(1),
+				Heard: at(newest),
+			},
+		},
+		{
+			Name: "a start without a last export",
+			Args: traffic.Continuity{
+				Since: at(newest),
+			},
+			WantErr: refused,
+		},
+		{
+			Name: "a last export without a start",
+			Args: traffic.Continuity{
+				Heard: at(newest),
+			},
+			WantErr: refused,
+		},
+		{
+			Name: "pauses without a start",
+			Args: traffic.Continuity{
+				Pauses: shorterAndShorter(1),
+			},
+			WantErr: refused,
+		},
+		{
+			Name: "eight pauses",
+			Args: traffic.Continuity{
+				Since:  at(0),
+				Heard:  at(newest),
+				Pauses: shorterAndShorter(8),
+			},
+			Want: traffic.Continuity{
+				Since:  at(0),
+				Heard:  at(newest),
+				Pauses: shorterAndShorter(8),
+			},
+		},
+		{
+			Name: "nine pauses",
+			Args: traffic.Continuity{
+				Since:  at(0),
+				Heard:  at(newest),
+				Pauses: shorterAndShorter(9),
+			},
+			WantErr: refused,
+		},
+		{
+			Name: "a pause up to the last export",
+			Args: pausedAt(900, newest),
+			Want: pausedAt(900, newest),
+		},
+		{
+			Name:    "a pause that ends after the last export",
+			Args:    pausedAt(900, newest+1),
+			WantErr: refused,
+		},
+		{
+			Name:    "an empty pause",
+			Args:    pausedAt(900, 900),
+			WantErr: refused,
+		},
+		{
+			Name:    "a pause backwards",
+			Args:    pausedAt(900, 800),
+			WantErr: refused,
+		},
+		{
+			Name:    "a pause as long as the one before it",
+			Args:    pausedAt(700, 750, 800, 850),
+			WantErr: refused,
+		},
+		{
+			Name:    "a pause that begins inside the one before it",
+			Args:    pausedAt(700, 750, 749, 780),
+			WantErr: refused,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.Name, func(t *testing.T) {
+			h := newHarness(t, testLimits())
+			h.traffic.Continuity = traffic.Continuity{}
+			h.heartbeat(at(newest))
+
+			err := h.traffic.Resume(tt.Args, at(stamped))
+
+			for _, want := range tt.WantErr {
+				if !errors.Is(err, want) {
+					t.Errorf("Resume: %v, want %v", err, want)
+				}
+			}
+			if len(tt.WantErr) == 0 && err != nil {
+				t.Errorf("Resume: %v", err)
+			}
+			if diff := cmp.Diff(tt.Want, h.traffic.Continuity); diff != "" {
+				t.Errorf("continuity after Resume (-want +got):\n%s", diff)
+			}
 		})
-	}
-	h.traffic.Continue(image)
-	h.pauseFor(shrinking(3*time.Minute, 1000)...)
-	if got := len(h.traffic.Continuity.Pauses); got != 8 {
-		t.Errorf("%d pauses kept after an image with 9 and a thousand shorter ones, want 8", got)
 	}
 }
 

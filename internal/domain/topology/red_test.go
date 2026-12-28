@@ -44,7 +44,7 @@ func loggedBuilder(t *testing.T, limits *topology.Limits) (*topology.Builder, *t
 	t.Helper()
 	log := &topologytest.WindowLog{}
 	builder := newTestBuilder(t, limits, topology.WithWindowSink(log), topology.WithIncompleteSink(log))
-	builder.Continue(longKnown())
+	builder.Traffic.Continuity = longKnown()
 	return builder, log
 }
 

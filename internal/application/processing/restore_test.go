@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	gocmp "github.com/google/go-cmp/cmp"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/processing/processingtest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 )
 
 var (
@@ -28,10 +31,10 @@ func TestRestoreWithoutACheckpointStartsEmptyAtTheFirstPosition(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
-	if restored.Found || !restored.ReceivedAt.IsZero() {
+	if restored.Found || !restored.Meta.ReceivedAt.IsZero() {
 		t.Errorf("restored = %+v, want nothing found", restored)
 	}
-	if got, want := restored.Through.Next(), (processing.Position{
+	if got, want := restored.Meta.Position.Next(), (processing.Position{
 		Partition: partition,
 		Sequence:  1,
 	}); got != want {
@@ -54,11 +57,9 @@ func TestRestoreContinuesFromTheCommittedCheckpoint(t *testing.T) {
 	committed := store.Committed()
 	last := committed[len(committed)-1]
 	want := processing.Restored{
-		Builder:    restored.Builder,
-		Through:    last.Position,
-		ReceivedAt: last.ReceivedAt,
-		Meta:       last,
-		Found:      true,
+		Builder: restored.Builder,
+		Meta:    last,
+		Found:   true,
 	}
 	if diff := gocmp.Diff(want, restored, gocmp.Comparer(sameBuilder)); diff != "" {
 		t.Errorf("restored (-want +got):\n%s", diff)
@@ -122,6 +123,17 @@ func TestAnIncompatibleCheckpointFailsClosed(t *testing.T) {
 			args: func(t *testing.T, store *processingtest.CheckpointStore, _ *topology.Limits) {
 				rewrite(t, store, func(_ *processing.CheckpointMeta, data []byte) []byte {
 					return data[:len(data)/2]
+				})
+			},
+			wantErr:     topology.ErrCheckpointCorrupt,
+			discardable: true,
+		},
+		{
+			name: "a last export later than every record of the checkpoint",
+			args: func(t *testing.T, store *processingtest.CheckpointStore, _ *topology.Limits) {
+				rewrite(t, store, func(meta *processing.CheckpointMeta, data []byte) []byte {
+					meta.Continuity = topologytest.KnownSince(time.Unix(0, math.MaxInt64))
+					return data
 				})
 			},
 			wantErr:     topology.ErrCheckpointCorrupt,

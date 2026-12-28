@@ -173,12 +173,11 @@ func restored(t *testing.T, limits *topology.Limits, data []byte, from topology.
 ) {
 	t.Helper()
 	log := &topologytest.WindowLog{}
-	builder, err := topology.RestoreBuilder(limits, bytes.NewReader(data), topology.WithWindowSink(log),
+	builder, err := topology.RestoreBuilder(limits, bytes.NewReader(data), from, topology.WithWindowSink(log),
 		topology.WithIncompleteSink(log))
 	if err != nil {
 		t.Fatalf("RestoreBuilder: %v", err)
 	}
-	builder.Continue(from)
 	return builder, log
 }
 
@@ -189,7 +188,7 @@ func TestKilledProcessorProducesTheSameWindowsAsAnUninterruptedRun(t *testing.T)
 		whole, wholeLog := loggedBuilder(t, &j.limits)
 		uninterrupted := j.replay(t, whole, wholeLog, 0, len(j.batches))
 
-		killAt := rng.IntN(len(j.batches) + 1)
+		killAt := 1 + rng.IntN(len(j.batches))
 		first, firstLog := loggedBuilder(t, &j.limits)
 		before := j.replay(t, first, firstLog, 0, killAt)
 		data, continuity := checkpointOf(t, first), first.Continuity()
@@ -216,7 +215,7 @@ func TestACheckpointIsAFunctionOfTheState(t *testing.T) {
 	for scenario := range killScenarios / 3 {
 		j := randomJournal(t, rng)
 		builder, log := loggedBuilder(t, &j.limits)
-		j.replay(t, builder, log, 0, rng.IntN(len(j.batches)+1))
+		j.replay(t, builder, log, 0, 1+rng.IntN(len(j.batches)))
 		data := checkpointOf(t, builder)
 
 		back, _ := restored(t, &j.limits, data, builder.Continuity())
@@ -270,7 +269,7 @@ func TestEveryShrunkLimitIsIncompatible(t *testing.T) {
 			limits := builderLimits()
 			tt.change(limits)
 
-			_, err := topology.RestoreBuilder(limits, bytes.NewReader(data))
+			_, err := topology.RestoreBuilder(limits, bytes.NewReader(data), topology.Continuity{})
 
 			if !errors.Is(err, topology.ErrCheckpointIncompatible) {
 				t.Errorf("err = %v, want ErrCheckpointIncompatible", err)
@@ -322,7 +321,7 @@ func TestLongerTTLsAndAnotherEarlyFirePeriodAreAccepted(t *testing.T) {
 	limits.PairingTTL, limits.TombstoneTTL = 2*limits.PairingTTL, 2*limits.TombstoneTTL
 	limits.EarlyFirePeriod /= 2
 
-	if _, err := topology.RestoreBuilder(limits, bytes.NewReader(data)); err != nil {
+	if _, err := topology.RestoreBuilder(limits, bytes.NewReader(data), topology.Continuity{}); err != nil {
 		t.Errorf("RestoreBuilder: %v", err)
 	}
 }
@@ -407,7 +406,7 @@ func TestAnotherVersionIsIncompatible(t *testing.T) {
 		data := steadyCheckpoint(t)
 		binary.LittleEndian.PutUint32(data[4:], version)
 
-		_, err := topology.RestoreBuilder(builderLimits(), bytes.NewReader(data))
+		_, err := topology.RestoreBuilder(builderLimits(), bytes.NewReader(data), topology.Continuity{})
 
 		if !errors.Is(err, topology.ErrCheckpointIncompatible) || !strings.Contains(err.Error(), want) {
 			t.Errorf("err = %v, want ErrCheckpointIncompatible with %q", err, want)
@@ -424,7 +423,7 @@ func upgraded(t *testing.T) *ageing {
 		t.Fatalf("read the version 1 checkpoint: %v", err)
 	}
 	a := newAgeing(t)
-	if a.Builder, err = topology.RestoreBuilder(&a.Limits, bytes.NewReader(image)); err != nil {
+	if a.Builder, err = topology.RestoreBuilder(&a.Limits, bytes.NewReader(image), topology.Continuity{}); err != nil {
 		t.Fatalf("restore the version 1 checkpoint: %v", err)
 	}
 	a.Now = a.Now.Add(30 * time.Minute)
@@ -548,8 +547,8 @@ func TestTheClockIsAFunctionOfTheJournal(t *testing.T) {
 	for range 20 {
 		a := newAgeing(t)
 		uninterrupted := newTestBuilder(t, builderLimits())
-		a.Builder.Continue(longKnown())
-		uninterrupted.Continue(longKnown())
+		a.Builder.Traffic.Continuity = longKnown()
+		uninterrupted.Traffic.Continuity = longKnown()
 		for range 200 {
 			a.Now = a.Now.Add(seconds(rng.IntN(120) - 20))
 			received := a.Batch(a.called()...)
@@ -660,7 +659,7 @@ func TestADamagedCheckpointIsRejected(t *testing.T) {
 		damaged = append(damaged, flipped)
 	}
 	for i, input := range damaged {
-		_, err := topology.RestoreBuilder(builderLimits(), bytes.NewReader(input))
+		_, err := topology.RestoreBuilder(builderLimits(), bytes.NewReader(input), topology.Continuity{})
 		if !errors.Is(err, topology.ErrCheckpointCorrupt) && !errors.Is(err, topology.ErrCheckpointIncompatible) {
 			t.Errorf("damage %d: err = %v, want a corrupt or incompatible checkpoint", i, err)
 		}
@@ -826,7 +825,7 @@ func TestSectionsFromAnotherBuilderAreRefused(t *testing.T) {
 		t.Fatalf("%d sections, want 5", len(parts))
 	}
 	for _, section := range []int{3, 4} {
-		_, err := topology.RestoreBuilder(builderLimits(), bytes.NewReader(spliced(own, other, section)))
+		_, err := topology.RestoreBuilder(builderLimits(), bytes.NewReader(spliced(own, other, section)), topology.Continuity{})
 		if !errors.Is(err, topology.ErrCheckpointCorrupt) {
 			t.Errorf("section %d from another builder: err = %v, want ErrCheckpointCorrupt", section+1, err)
 		}
@@ -956,7 +955,7 @@ func forgedImages(tb testing.TB) []forgedImage {
 		},
 	}
 	for _, forgery := range forgeries {
-		builder, err := topology.RestoreBuilder(builderLimits(), bytes.NewReader(stored))
+		builder, err := topology.RestoreBuilder(builderLimits(), bytes.NewReader(stored), topology.Continuity{})
 		if err != nil {
 			tb.Fatalf("restore the steady checkpoint: %v", err)
 		}
@@ -1073,7 +1072,7 @@ func mustRunOn(t *testing.T, builder *topology.Builder) {
 func TestAForgedCheckpointIsRefusedOrRunsOn(t *testing.T) {
 	for _, tt := range forgedImages(t) {
 		t.Run(tt.name, func(t *testing.T) {
-			builder, err := topology.RestoreBuilder(builderLimits(), bytes.NewReader(tt.image))
+			builder, err := topology.RestoreBuilder(builderLimits(), bytes.NewReader(tt.image), topology.Continuity{})
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
@@ -1086,7 +1085,7 @@ func TestAForgedCheckpointIsRefusedOrRunsOn(t *testing.T) {
 
 func mustRunOnOrBeRefused(t *testing.T, image []byte) {
 	t.Helper()
-	if builder, err := topology.RestoreBuilder(builderLimits(), bytes.NewReader(image)); err == nil {
+	if builder, err := topology.RestoreBuilder(builderLimits(), bytes.NewReader(image), topology.Continuity{}); err == nil {
 		mustRunOn(t, builder)
 	}
 }
@@ -1140,7 +1139,7 @@ func BenchmarkRestoreBuilder(b *testing.B) {
 		b.Fatal(err)
 	}
 	for b.Loop() {
-		if _, err := topology.RestoreBuilder(builderLimits(), bytes.NewReader(out.Bytes())); err != nil {
+		if _, err := topology.RestoreBuilder(builderLimits(), bytes.NewReader(out.Bytes()), topology.Continuity{}); err != nil {
 			b.Fatal(err)
 		}
 	}

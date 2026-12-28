@@ -268,10 +268,10 @@ func TestAKilledProcessorWithoutACheckpointRestartsFromTheFirstRecord(t *testing
 	if err != nil || restored.Found {
 		t.Fatalf("Restore = %+v, %v; want a fresh start", restored, err)
 	}
-	if _, err := log.Open(restored.Through.Next()); err != nil {
+	if _, err := log.Open(restored.Meta.Position.Next()); err != nil {
 		t.Errorf("the first record is not readable: %v", err)
 	}
-	if _, err := log.Open(restored.Through); !errors.Is(err, processingtest.ErrRetentionPassed) {
+	if _, err := log.Open(restored.Meta.Position); !errors.Is(err, processingtest.ErrRetentionPassed) {
 		t.Errorf("opening before the first record = %v, want ErrRetentionPassed", err)
 	}
 }

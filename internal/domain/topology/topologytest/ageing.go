@@ -109,11 +109,10 @@ func (a *Ageing) Restart() {
 	if err := a.Builder.WriteCheckpoint(&image); err != nil {
 		a.tb.Fatalf("WriteCheckpoint: %v", err)
 	}
-	builder, err := topology.RestoreBuilder(&a.Limits, &image)
+	builder, err := topology.RestoreBuilder(&a.Limits, &image, a.Builder.Continuity())
 	if err != nil {
 		a.tb.Fatalf("RestoreBuilder: %v", err)
 	}
-	builder.Continue(a.Builder.Continuity())
 	a.Builder = builder
 }
 

@@ -56,7 +56,7 @@ func section(w *checkpoint.Writer, tag checkpoint.Tag, write func(*checkpoint.Wr
 	w.End()
 }
 
-func RestoreBuilder(limits *Limits, in io.Reader, options ...Option) (*Builder, error) {
+func RestoreBuilder(limits *Limits, in io.Reader, kept Continuity, options ...Option) (*Builder, error) {
 	r := checkpoint.NewReader(in)
 	saved, err := compatible(limits, r)
 	if err != nil {
@@ -66,7 +66,9 @@ func RestoreBuilder(limits *Limits, in io.Reader, options ...Option) (*Builder, 
 	if err := restored.restore(r); err != nil {
 		return nil, err
 	}
-	restored.nodesRaised = saved.MaxNodes < limits.MaxNodes && restored.Graph.RefusedNodesAt(saved.MaxNodes)
+	if err := restored.resume(kept, saved); err != nil {
+		return nil, err
+	}
 	return restored, nil
 }
 

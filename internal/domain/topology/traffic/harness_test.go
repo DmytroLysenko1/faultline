@@ -77,10 +77,10 @@ func newHarness(t *testing.T, limits *traffic.Limits) *harness {
 	if err != nil {
 		t.Fatalf("traffic.New: %v", err)
 	}
-	built.Continue(traffic.Continuity{
+	built.Continuity = traffic.Continuity{
 		Since: base.Add(-longKnown),
 		Heard: base,
-	})
+	}
 	return &harness{
 		t:       t,
 		traffic: built,

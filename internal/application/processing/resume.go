@@ -39,7 +39,6 @@ type Resumed struct {
 	Attempts     int
 	DiscardCause error
 	Refused      *DiscardTarget
-	Continuity   topology.Continuity
 }
 
 func (r *Resumed) Discardable(err error) bool {
@@ -89,10 +88,9 @@ func (r *ResumeRequest) once(ctx context.Context, store checkpointResumer) (Resu
 		return Resumed{}, fmt.Errorf("stake partition %d: %w", r.Partition, err)
 	}
 	return Resumed{
-		Builder:    restored.Builder,
-		Staked:     staked,
-		Found:      restored.Found,
-		Continuity: restored.Meta.Continuity,
+		Builder: restored.Builder,
+		Staked:  staked,
+		Found:   restored.Found,
 	}, nil
 }
 

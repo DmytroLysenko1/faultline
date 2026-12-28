@@ -139,7 +139,7 @@ func TestWindowsBeforeTheBoundAreCountedNotOpened(t *testing.T) {
 		Want outcome
 	}{
 		{Name: "the bound is unknown", Args: func(built *traffic.Traffic) {
-			built.Continue(traffic.Continuity{})
+			built.Continuity = traffic.Continuity{}
 		}, Want: outcome{
 			Uncovered: 360,
 		}},

@@ -1,8 +1,10 @@
 package checkpoint
 
 import (
+	"bytes"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,7 +19,7 @@ import (
 )
 
 func TestTheBoundaryIsAnOptionalHeader(t *testing.T) {
-	t.Run("an image of the binary before the header", func(t *testing.T) {
+	t.Run("an image without the header", func(t *testing.T) {
 		meta, err := decodeMeta(headersOf(&storedObject{
 			epoch:    testEpoch,
 			position: 3,
@@ -25,18 +27,9 @@ func TestTheBoundaryIsAnOptionalHeader(t *testing.T) {
 		if err != nil {
 			t.Fatalf("decodeMeta: %v", err)
 		}
-		if meta.Position.Sequence != 3 {
-			t.Errorf("the image is through %d, want 3", meta.Position.Sequence)
-		}
-	})
-	t.Run("rollback", func(t *testing.T) {
-		written := headersOf(&storedObject{
-			epoch:    testEpoch,
-			position: 3,
-		})
-		meta, _ := decodeMeta(written)
-		if meta.Continuity.Known() {
-			t.Errorf("without the header the boundary reads as %+v, want an unknown one", meta.Continuity)
+		if meta.Position.Sequence != 3 || meta.Continuity.Known() {
+			t.Errorf("the image is through %d with the boundary %+v, want 3 and an unknown one", meta.Position.Sequence,
+				meta.Continuity)
 		}
 	})
 	t.Run("an unknown boundary writes no header", func(t *testing.T) {
@@ -63,6 +56,10 @@ func quietLife(t *testing.T, builder *topology.Builder, from, until int) {
 func TestTheWindowsHeaderKeepsItsPauses(t *testing.T) {
 	first := processingtest.NewBuilder(t)
 	quietLife(t, first, 0, 1105)
+	var image bytes.Buffer
+	if err := first.WriteCheckpoint(&image); err != nil {
+		t.Fatalf("WriteCheckpoint: %v", err)
+	}
 
 	read, err := decodeMeta(encodeMeta(&processing.CheckpointMeta{
 		Continuity: first.Continuity(),
@@ -71,8 +68,10 @@ func TestTheWindowsHeaderKeepsItsPauses(t *testing.T) {
 		t.Fatalf("decodeMeta: %v", err)
 	}
 	log := &topologytest.WindowLog{}
-	second := processingtest.NewBuilder(t, topology.WithWindowSink(log))
-	second.Continue(read.Continuity)
+	second, err := topology.RestoreBuilder(new(processingtest.Limits()), &image, read.Continuity, topology.WithWindowSink(log))
+	if err != nil {
+		t.Fatalf("RestoreBuilder: %v", err)
+	}
 	quietLife(t, second, 1105, 1400)
 
 	var named []int
@@ -87,6 +86,20 @@ func TestTheWindowsHeaderKeepsItsPauses(t *testing.T) {
 	want := []int{1040, 1050, 1060, 1070, 1080, 1090, 1100, 1110, 1120, 1130}
 	if diff := cmp.Diff(want, named); diff != "" {
 		t.Errorf("windows with the pause of the life before (-want +got):\n%s", diff)
+	}
+}
+
+func writtenInFull() string {
+	return strings.TrimSuffix(strings.Repeat("9223372036854775807,", 2+2*8), ",")
+}
+
+func TestTheLongestWindowsHeaderIsStillRead(t *testing.T) {
+	read, err := continuityOf(writtenInFull())
+	if err != nil {
+		t.Fatalf("continuityOf: %v", err)
+	}
+	if got := len(read.Pauses); got != 8 {
+		t.Errorf("%d pauses read, want 8", got)
 	}
 }
 
@@ -147,29 +160,9 @@ func TestAMalformedWindowsHeaderIsCorrupt(t *testing.T) {
 			want: strconv.ErrRange,
 		},
 		{
-			name: "an unknown start",
-			args: "0,7",
-			want: errBadHeader,
-		},
-		{
-			name: "heard before the start",
-			args: "7,5",
-			want: errBadHeader,
-		},
-		{
-			name: "an empty pause",
-			args: "5,9,6,6",
-			want: errBadHeader,
-		},
-		{
-			name: "a pause backwards",
-			args: "5,9,8,6",
-			want: errBadHeader,
-		},
-		{
-			name: "a pause that ends after the last export",
-			args: "5,9,6,10",
-			want: errBadHeader,
+			name: "one byte longer than eight pauses in full",
+			args: writtenInFull() + ",",
+			want: errTooLong,
 		},
 	}
 	for _, tt := range tests {
