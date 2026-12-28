@@ -148,7 +148,7 @@ func (b *Builder) restoreGraph(r *checkpoint.Reader) error {
 }
 
 func (b *Builder) restoreTraffic(r *checkpoint.Reader) error {
-	restored, err := traffic.Restore(b.limits.trafficLimits(), b.windows, b.incomplete, subjectsOf(b.Graph), r)
+	restored, err := traffic.Restore(b.limits.TrafficLimits(), b.windows, b.incomplete, subjectsOf(b.Graph), r)
 	b.Traffic = restored
 	return err
 }

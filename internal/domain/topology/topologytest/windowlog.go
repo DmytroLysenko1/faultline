@@ -7,7 +7,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/red"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	"github.com/DmytroLysenko1/faultline/pkg/sketch"
@@ -46,14 +45,6 @@ func KnownSince(at time.Time) traffic.Continuity {
 		Since: at,
 		Heard: at,
 	}
-}
-
-func FullyReadFrom(limits *topology.Limits, receivedAt time.Time) time.Time {
-	kept := traffic.Limits{
-		Windows:    limits.Windows,
-		PairingTTL: limits.PairingTTL,
-	}
-	return kept.CompleteFrom(receivedAt)
 }
 
 func Export(receivedAt time.Time) *batch.Batch {

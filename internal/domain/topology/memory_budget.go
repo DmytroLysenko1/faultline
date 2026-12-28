@@ -51,7 +51,7 @@ func (l *Limits) WorstCaseHeapBytes() int64 {
 	graphLimits := l.graphLimits()
 	rebuilt := rebuiltViewCopies * graphLimits.ViewHeapBytes()
 	return l.matcherLimits().WorstCaseHeapBytes() + graphLimits.WorstCaseHeapBytes() + rebuilt +
-		l.trafficLimits().WorstCaseHeapBytes()
+		l.TrafficLimits().WorstCaseHeapBytes()
 }
 
 func (l *Limits) ViewHeapBytes() int64 {
@@ -78,6 +78,6 @@ func (l *Limits) worstSectionBytes() map[checkpoint.Tag]int64 {
 	return map[checkpoint.Tag]int64{
 		sectionMatcher: l.matcherLimits().WorstCheckpointBytes(),
 		sectionGraph:   l.graphLimits().WorstCheckpointBytes(),
-		sectionTraffic: l.trafficLimits().WorstCheckpointBytes(),
+		sectionTraffic: l.TrafficLimits().WorstCheckpointBytes(),
 	}
 }

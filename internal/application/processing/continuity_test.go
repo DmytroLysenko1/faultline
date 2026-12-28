@@ -492,11 +492,11 @@ func TestAHeartbeatIsNoExport(t *testing.T) {
 
 func meetsAPause(journal []entry, window *topologytest.LoggedWindow) bool {
 	limits := processingtest.Limits()
-	closed := window.To.Add(limits.Windows.Delay + limits.Windows.AllowedLateness)
 	for i, next := range journal[1:] {
 		from, until := telemetrytest.Epoch().Add(journal[i].at), telemetrytest.Epoch().Add(next.at)
-		met := !from.After(closed) && topologytest.FullyReadFrom(&limits, until).After(window.From)
-		if met && until.Sub(from) >= topology.ShortestPause {
+		open := !limits.Windows.OldestAccepted(limits.Windows.WatermarkAt(from)).After(window.To)
+		cut := limits.TrafficLimits().CompleteFrom(until).After(window.From)
+		if open && cut && until.Sub(from) >= topology.ShortestPause {
 			return true
 		}
 	}
