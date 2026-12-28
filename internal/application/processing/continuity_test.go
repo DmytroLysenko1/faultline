@@ -143,7 +143,7 @@ func (p *processed) deliveries(t *testing.T, journal []entry) [][]processing.Del
 	return iterations
 }
 
-func (p *processed) live(t *testing.T, journal []entry) {
+func (p *processed) resume(t *testing.T) processing.Resumed {
 	t.Helper()
 	resumed, err := processing.Resume(t.Context(), p.store, processing.ResumeRequest{
 		Partition: partition,
@@ -154,7 +154,12 @@ func (p *processed) live(t *testing.T, journal []entry) {
 	if err != nil {
 		t.Fatalf("Resume: %v", err)
 	}
-	p.builder, p.store = resumed.Builder, processingtest.NewCheckpointStore(t, nil)
+	p.builder = resumed.Builder
+	return resumed
+}
+
+func (p *processed) pipeline(t *testing.T, resumed *processing.Resumed, journal []entry) *processing.Pipeline {
+	t.Helper()
 	pipeline, err := processing.NewPipeline(processingtest.NewIterationFeed(p.deliveries(t, journal)...), resumed.Builder,
 		&lastPublisher{}, p.store, &clocktest.Stepping{
 			At:   telemetrytest.Epoch(),
@@ -168,8 +173,15 @@ func (p *processed) live(t *testing.T, journal []entry) {
 	if err != nil {
 		t.Fatalf("NewPipeline: %v", err)
 	}
-	pipeline.ContinueFrom(&resumed)
-	if err := pipeline.Run(t.Context()); err != nil {
+	pipeline.ContinueFrom(resumed)
+	return pipeline
+}
+
+func (p *processed) live(t *testing.T, journal []entry) {
+	t.Helper()
+	resumed := p.resume(t)
+	p.store = processingtest.NewCheckpointStore(t, nil)
+	if err := p.pipeline(t, &resumed, journal).Run(t.Context()); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 }
@@ -263,6 +275,64 @@ func TestAFreshStateStartsWithAnUnknownBoundary(t *testing.T) {
 	}
 	if first := secondOf(seen.Windows[0].From); first != 1040 {
 		t.Errorf("the first stored window starts at %d, want 1040", first)
+	}
+}
+
+func TestRecordsLeftOutBeforeAFirstStartDoNotMoveItsBoundary(t *testing.T) {
+	tests := []struct {
+		name string
+		args []entry
+	}{
+		{
+			name: "data first",
+			args: exports(60, 1000, 1600),
+		},
+		{
+			name: "heartbeats first",
+			args: slices.Concat(heartbeats(800, 1000), exports(60, 1000, 1600)),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			whole := processLives(t, tt.args)
+			cut := processLives(t, afterAGap(slices.Clone(tt.args)))
+
+			if first := secondOf(cut.Windows[0].From); first != 1040 {
+				t.Errorf("the first stored window starts at %d, want 1040", first)
+			}
+			if diff := gocmp.Diff(whole.Windows, cut.Windows); diff != "" {
+				t.Errorf("windows of a journal read from its first record and from a later one (-whole +cut):\n%s", diff)
+			}
+			if whole.builder.Uncovered != cut.builder.Uncovered {
+				t.Errorf("got %d windows counted as not covered, want %d", cut.builder.Uncovered, whole.builder.Uncovered)
+			}
+		})
+	}
+}
+
+func TestABoundaryOfTheLifeBeforeIsNotWorkToSecure(t *testing.T) {
+	seen := processLives(t, exports(5, 1000, 1100))
+	resumed := seen.resume(t)
+	secured := processing.CheckpointStats{
+		AppliedThrough: 20,
+	}
+
+	idle := seen.pipeline(t, &resumed, nil)
+	if diff := gocmp.Diff(secured, idle.CheckpointStats()); diff != "" {
+		t.Errorf("stats before the first record (-want +got):\n%s", diff)
+	}
+	if err := idle.Run(t.Context()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	if diff := gocmp.Diff(secured, idle.CheckpointStats()); diff != "" {
+		t.Errorf("stats of a life without a record (-want +got):\n%s", diff)
+	}
+	if got := committedThrough(seen.store); !slices.Equal(got, []uint64{20}) {
+		t.Errorf("checkpoints through %v, want only the one of the life before, through 20", got)
+	}
+	if got, want := seen.builder.Continuity().Since, telemetrytest.At(1000); !got.Equal(want) {
+		t.Errorf("the life reads without a gap since %s, want %s", got, want)
 	}
 }
 

@@ -479,7 +479,16 @@ func TestADiscardOverAPurgedJournalStartsWithoutADoubt(t *testing.T) {
 	if err := second.unit.follow(&purged); !errors.Is(err, tail.ErrRecordsGone) {
 		t.Errorf("follow after a foreign purge = %v, want %v", err, tail.ErrRecordsGone)
 	}
+	appended := time.Now()
+	finishesOneMore(t, second, secondTrace, cluster.URLs()...)
 	second.StopCleanly(t)
+	if since := second.unit.resumed.Builder.Continuity().Since; since.Before(appended) {
+		t.Errorf("the bound of the new life is %s, want its first record, written after %s", since, appended)
+	}
+	difftest.Assert(t, "records missing behind the start", uint64(0), second.unit.feed.Stats().SequenceGapRecords)
+	difftest.Assert(t, "work of the new life after its final checkpoint", processing.CheckpointStats{
+		AppliedThrough: left.Last + 1,
+	}, second.unit.pipeline.CheckpointStats())
 }
 
 func TestTheLayerJudgesWhatItsOwnFollowerRead(t *testing.T) {
