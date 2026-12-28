@@ -39,6 +39,12 @@ type Setting struct {
 	Source Source
 }
 
+type memoryCeiling struct {
+	Setting   Setting
+	Container int64
+	Policy    Policy
+}
+
 var (
 	ErrMemoryLimitOff       = errors.New("GOMEMLIMIT=off disables the memory budget")
 	ErrMemoryLimitInvalid   = errors.New("invalid GOMEMLIMIT")
@@ -54,11 +60,10 @@ func (p Policy) valid() bool {
 	return p.Default >= size.MiB && p.PodMemory >= size.MiB
 }
 
-func memoryLimit(requested Requested, policy Policy, readCgroup func() ([]byte, error)) (Setting, error) {
+func memoryLimit(requested Requested, policy Policy, container int64, bounded bool) (Setting, error) {
 	if !policy.valid() {
 		return Setting{}, ErrPolicyInvalid
 	}
-	container, bounded := containerLimit(readCgroup)
 	if !requested.Set {
 		return policy.derivedLimit(container, bounded), nil
 	}
@@ -91,6 +96,10 @@ func (p Policy) derivedLimit(container int64, bounded bool) Setting {
 		Bytes:  p.Default,
 		Source: SourceDefault,
 	}
+}
+
+func (p Policy) containerDeriving(limit int64) int64 {
+	return ceilDiv(limit, p.Default/size.MiB) * (p.PodMemory / size.MiB)
 }
 
 func parseMemoryLimit(raw string) (int64, error) {

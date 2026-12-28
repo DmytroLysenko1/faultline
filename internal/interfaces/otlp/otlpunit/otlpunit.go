@@ -181,6 +181,9 @@ func contributionsOf(config *Config) []membudget.Contribution {
 		{
 			Name:  contributionConnections,
 			Bytes: otlp.ConnectionsHeapBytes(config.MaxConnections),
+			Remedies: []membudget.Remedy{
+				membudget.LowerTo(otlp.FieldMaxConnections, otlp.ConnectionsShare(config.MaxConnections)),
+			},
 		},
 		{
 			Name:  "admission tokens",
@@ -197,6 +200,10 @@ func httpContributionsOf(config *Config) []membudget.Contribution {
 		{
 			Name:  contributionHTTPConnections,
 			Bytes: otlp.HTTPConnectionsHeapBytes(config.HTTPMaxConnections),
+			Remedies: []membudget.Remedy{
+				membudget.LowerTo(otlp.FieldHTTPMaxConnections, otlp.HTTPConnectionsShare(config.HTTPMaxConnections)),
+				membudget.Empty(otlp.FieldHTTPAddress),
+			},
 		},
 	}
 }

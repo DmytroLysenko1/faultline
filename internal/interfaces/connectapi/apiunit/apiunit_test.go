@@ -20,9 +20,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop/httpstoptest"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
-	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
-	"github.com/DmytroLysenko1/faultline/pkg/size"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
@@ -311,49 +309,6 @@ func TestAFailedCloseJoinsTheForcedStopLine(t *testing.T) {
 func TestTheLayerBudgetCoversTheGraceAndTheCloseWait(t *testing.T) {
 	current := layerOn(t, netaddr.ListenAddress{}, &logtest.Buffer{})
 	difftest.Assert(t, "stop budget", shutdownGrace+httpstop.CloseWait, current.StopBudget)
-}
-
-func TestOnlyAResponseBudgetContributesToTheMemoryBudget(t *testing.T) {
-	tests := []struct {
-		name string
-		args int64
-		want []membudget.Contribution
-	}{
-		{
-			name: "no response budget",
-			want: nil,
-		},
-		{
-			name: "a one-byte response budget",
-			args: 1,
-			want: []membudget.Contribution{
-				{
-					Name:  "api responses",
-					Bytes: 1,
-				},
-			},
-		},
-		{
-			name: "a response budget",
-			args: 256 * size.MiB,
-			want: []membudget.Contribution{
-				{
-					Name:  "api responses",
-					Bytes: 256 * size.MiB,
-				},
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			role := &rolestack.Stack{
-				Layers: []rolestack.Layer{builtLayer(t, &Config{
-					ResponseBudget: tt.args,
-				}, apiunittest.HealthRoutes)},
-			}
-			difftest.Assert(t, "contributions", tt.want, role.Contributions())
-		})
-	}
 }
 
 func TestTheRoutesAnswerHealthAndReadinessNextToTheirOwn(t *testing.T) {

@@ -146,15 +146,13 @@ func TestTheOTLPPortOpensOnlyWithServing(t *testing.T) {
 	difftest.Assert(t, "canceled stage", natsunit.StageAwaitStreams, logs.Event(t, rolestack.EventStartCanceled)["stage"])
 }
 
-func ingesterContributions(t *testing.T) []membudget.Contribution {
+func ingesterContributions(t *testing.T, extra map[string]string) []membudget.Contribution {
 	t.Helper()
-	current := &process{
-		Lookup: environment(withIdentity(t, map[string]string{
-			envNATSURL: testNATSURL,
-		}, rights.IngesterName)),
-		Hostname: podHostname,
+	values := map[string]string{
+		envNATSURL: testNATSURL,
 	}
-	setup, err := loadIngester(current, clock.System{})
+	maps.Copy(values, extra)
+	setup, err := loadIngester(processOf(withIdentity(t, values, rights.IngesterName)), clock.System{})
 	if err != nil {
 		t.Fatalf("loadIngester: %v", err)
 	}
@@ -163,7 +161,7 @@ func ingesterContributions(t *testing.T) []membudget.Contribution {
 }
 
 func TestTheIngesterFitsItsMemoryBudgetAtDefaults(t *testing.T) {
-	if err := membudget.Check(ingesterContributions(t), defaultMemoryLimit); err != nil {
+	if err := membudget.Check(ingesterContributions(t, nil), defaultMemoryLimit); err != nil {
 		t.Errorf("the ingester does not fit the default GOMEMLIMIT: %v", err)
 	}
 }
@@ -185,7 +183,7 @@ func TestTheIngesterCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
 				envNATSURL:     testNATSURL,
 				envMemoryLimit: "512MiB",
 			},
-			want: budgetRefusal(t, ingesterContributions(t), ingesterTightLimit),
+			want: budgetRefusal(t, ingesterContributions(t, nil), ingesterTightLimit),
 		},
 	}
 	for _, tt := range tests {

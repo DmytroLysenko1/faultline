@@ -28,25 +28,52 @@ func (c *Config) Contributions() []membudget.Contribution {
 	view := options.Limits.ViewHeapBytes()
 	return []membudget.Contribution{
 		{
-			Name:  "feed credit and pull",
-			Bytes: options.FeedMaxBytes + feedPullMaxBytes + natsjs.MaxMessageBytes,
+			Name:     "feed credit and pull",
+			Bytes:    options.FeedMaxBytes + feedPullMaxBytes + natsjs.MaxMessageBytes,
+			Remedies: options.lessFeedCredit(),
 		},
 		{
-			Name:  "pairing, graph and traffic",
-			Bytes: options.Limits.WorstCaseHeapBytes(),
+			Name:     "pairing, graph and traffic",
+			Bytes:    options.Limits.WorstCaseHeapBytes(),
+			Remedies: smallerTopology(),
 		},
 		{
-			Name:  "snapshots",
-			Bytes: (memgraph.HeldSnapshots + processing.HeldSnapshots) * view,
+			Name:     "snapshots",
+			Bytes:    (memgraph.HeldSnapshots + processing.HeldSnapshots) * view,
+			Remedies: smallerGraph(),
 		},
 		{
 			Name:  "batch apply",
 			Bytes: topology.ApplyHeapBytes(c.MaxSpansPerRequest),
 		},
 		{
-			Name:  "checkpoint",
-			Bytes: checkpoint.WorstHeapBytes() + options.Limits.CheckpointIndexBytes(),
+			Name:     "checkpoint",
+			Bytes:    checkpoint.WorstHeapBytes() + options.Limits.CheckpointIndexBytes(),
+			Remedies: smallerGraph(),
 		},
+	}
+}
+
+func (cfg *Options) lessFeedCredit() []membudget.Remedy {
+	return []membudget.Remedy{
+		membudget.LowerTo(FieldFeedMaxBytes, membudget.Share{
+			Bytes: cfg.FeedMaxBytes,
+			Least: MinFeedMaxBytes,
+		}),
+	}
+}
+
+func smallerTopology() []membudget.Remedy {
+	lower, raise := topology.HeapFields()
+	return []membudget.Remedy{
+		membudget.Lower(lower...),
+		membudget.Raise(raise...),
+	}
+}
+
+func smallerGraph() []membudget.Remedy {
+	return []membudget.Remedy{
+		membudget.Lower(topology.GraphHeapFields()...),
 	}
 }
 

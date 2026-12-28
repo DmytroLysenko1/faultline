@@ -8,7 +8,10 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
+	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 )
+
+const contributionResponses = "api responses"
 
 type Graph struct {
 	Service  *graphservice.Handler
@@ -23,7 +26,26 @@ func GraphLayer(config *Config, graph *Graph) (rolestack.Layer, error) {
 	if err := errors.Join(budgetErr, layerErr); err != nil {
 		return rolestack.Layer{}, err
 	}
+	responses := graph.responses(config.ResponseBudget)
+	layer.Contributions = func() []membudget.Contribution {
+		return responses
+	}
 	return layer, nil
+}
+
+func (g *Graph) responses(budget int64) []membudget.Contribution {
+	return []membudget.Contribution{
+		{
+			Name:  contributionResponses,
+			Bytes: budget,
+			Remedies: []membudget.Remedy{
+				membudget.LowerTo(graphservice.FieldResponseBudget, membudget.Share{
+					Bytes: budget,
+					Least: graphservice.LeastResponseBudget(g.MaxNodes, g.MaxEdges),
+				}),
+			},
+		},
+	}
 }
 
 func graphRoutes(graph *Graph) MuxRoutes {

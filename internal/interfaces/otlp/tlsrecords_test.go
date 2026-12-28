@@ -57,6 +57,16 @@ const (
 	sequenceBytes         = 8
 	recordOverheadBytes   = 17
 	expectedTrafficCipher = tls.TLS_AES_128_GCM_SHA256
+	helloRandomBytes      = 32
+	ticketAgeBytes        = 4
+	keyShareBytes         = 32
+	keyShareByte          = 9
+	groupsExtension       = 10
+	signaturesExtension   = 13
+	paddingExtension      = 21
+	preSharedKeyExtension = 41
+	versionsExtension     = 43
+	keyShareExtension     = 51
 )
 
 type recordConn struct {
@@ -138,6 +148,36 @@ func unfinishedClientHello(sent int) []byte {
 		stream = append(stream, part...)
 	}
 	return stream
+}
+
+func sized(content []byte) []byte {
+	return append(binary.BigEndian.AppendUint16(nil, uint16(len(content))), content...)
+}
+
+func helloExtension(kind uint16, content []byte) []byte {
+	return append(binary.BigEndian.AppendUint16(nil, kind), sized(content)...)
+}
+
+func helloOfBinders(binders, paddingBytes int) []byte {
+	identity := append(sized([]byte{1}), make([]byte, ticketAgeBytes)...)
+	share := append(binary.BigEndian.AppendUint16(nil, uint16(tls.X25519)), sized(bytes.Repeat([]byte{keyShareByte}, keyShareBytes))...)
+	extensions := slices.Concat(
+		helloExtension(versionsExtension, append([]byte{2}, binary.BigEndian.AppendUint16(nil, tls.VersionTLS13)...)),
+		helloExtension(groupsExtension, sized(binary.BigEndian.AppendUint16(nil, uint16(tls.X25519)))),
+		helloExtension(signaturesExtension, sized(binary.BigEndian.AppendUint16(nil, uint16(tls.ECDSAWithP256AndSHA256)))),
+		helloExtension(keyShareExtension, sized(share)),
+		helloExtension(paddingExtension, make([]byte, paddingBytes)),
+		helloExtension(preSharedKeyExtension, append(sized(identity), sized(bytes.Repeat([]byte{1, 1}, binders))...)),
+	)
+	hello := slices.Concat(
+		binary.BigEndian.AppendUint16(nil, tls.VersionTLS12),
+		make([]byte, helloRandomBytes+1),
+		sized(binary.BigEndian.AppendUint16(nil, expectedTrafficCipher)),
+		[]byte{1, 0},
+		sized(extensions),
+	)
+	message := append(messageHeader(clientHelloMessage, len(hello)), hello...)
+	return append(recordHeader(handshakeRecord, len(message)), message...)
 }
 
 func recordHeader(kind recordKind, length int) []byte {

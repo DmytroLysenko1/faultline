@@ -33,6 +33,16 @@ var renames = map[fielderr.Name]fielderr.Name{
 	fieldCertFile:  "renamed.CertFile",
 }
 
+type namingError struct{}
+
+func (namingError) Error() string {
+	return "a rule read without its names"
+}
+
+func (namingError) TextWith(rename func(name fielderr.Name) fielderr.Name) string {
+	return "lower " + string(rename(fieldPairing))
+}
+
 func renamed(name fielderr.Name) fielderr.Name {
 	return renames[name]
 }
@@ -105,6 +115,31 @@ func TestAFieldErrorRendersItsFieldItsBoundAndWhatToSetInstead(t *testing.T) {
 			},
 			want:        "rule broken",
 			wantRenamed: "rule broken",
+		},
+		{
+			name: "a rule that names fields of its own",
+			args: &fielderr.Error{
+				Err: namingError{},
+			},
+			want:        "lower owner.Pairing",
+			wantRenamed: "lower renamed.Pairing",
+		},
+		{
+			name: "a field whose rule names fields of its own",
+			args: &fielderr.Error{
+				Field: fieldTombstone,
+				Err:   namingError{},
+			},
+			want:        "owner.Tombstone: lower owner.Pairing",
+			wantRenamed: "renamed.Tombstone: lower renamed.Pairing",
+		},
+		{
+			name: "a wrapped rule keeps the text of its wrapper",
+			args: &fielderr.Error{
+				Err: fmt.Errorf("context: %w", namingError{}),
+			},
+			want:        "context: a rule read without its names",
+			wantRenamed: "context: a rule read without its names",
 		},
 		{
 			name: "a field without a rule",
@@ -181,6 +216,14 @@ func TestAnUnmarkedErrorNamesItsCauseWithoutMarkingIt(t *testing.T) {
 			},
 			want:       "owner.Pairing: rule broken",
 			wantConfig: true,
+		},
+		{
+			name: "a cause that names fields of its own",
+			args: &fielderr.UnmarkedError{
+				Field: fieldTombstone,
+				Err:   namingError{},
+			},
+			want: "owner.Tombstone: lower owner.Pairing",
 		},
 		{
 			name: "no cause",

@@ -1,29 +1,25 @@
 package membudget
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
-	"slices"
-	"strings"
 
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
 const (
-	SharePercent       = 85
-	percent            = 100
-	mibFormat          = "%.1f MiB"
-	contributionFormat = "%s %s"
-	contributionSep    = ", "
+	sharePercent = 85
+	percent      = 100
+	mibFormat    = "%.1f MiB"
 )
 
 var ErrOverBudget = errors.New("worst-case memory exceeds the budget")
 
 type Contribution struct {
-	Name  string
-	Bytes int64
+	Name     string
+	Bytes    int64
+	Remedies []Remedy
 }
 
 type Process struct {
@@ -33,27 +29,44 @@ type Process struct {
 }
 
 func Enforce(process Process, policy Policy, parts []Contribution) (Setting, error) {
-	memory, err := memoryLimit(process.Requested, policy, process.ReadCgroup)
+	container, bounded := containerLimit(process.ReadCgroup)
+	memory, err := memoryLimit(process.Requested, policy, container, bounded)
 	if err != nil {
 		return Setting{}, err
 	}
 	process.SetMemoryLimit(memory.Bytes)
-	if err := Check(parts, memory.Bytes); err != nil {
+	ceiling := &memoryCeiling{
+		Setting:   memory,
+		Container: container,
+		Policy:    policy,
+	}
+	if err := ceiling.check(parts); err != nil {
 		return Setting{}, err
 	}
 	return memory, nil
 }
 
 func Check(parts []Contribution, limit int64) error {
-	worst := Total(parts)
-	allowed := limit / percent * SharePercent
-	if worst <= allowed {
+	ceiling := &memoryCeiling{
+		Setting: Setting{
+			Bytes: limit,
+		},
+	}
+	return ceiling.check(parts)
+}
+
+func (c *memoryCeiling) check(parts []Contribution) error {
+	if Headroom(parts, c.Setting.Bytes) >= 0 {
 		return nil
 	}
-	return fielderr.Refused(fmt.Errorf(
-		"%w: %s > %d%% of GOMEMLIMIT %s (%s)",
-		ErrOverBudget, InMiB(worst), SharePercent,
-		InMiB(limit), Breakdown(parts)))
+	return fielderr.Refused(&overBudgetError{
+		Parts:   parts,
+		Ceiling: c,
+	})
+}
+
+func Headroom(parts []Contribution, limit int64) int64 {
+	return limit/percent*sharePercent - Total(parts)
 }
 
 func Total(parts []Contribution) int64 {
@@ -62,17 +75,6 @@ func Total(parts []Contribution) int64 {
 		sum += part.Bytes
 	}
 	return sum
-}
-
-func Breakdown(parts []Contribution) string {
-	sorted := slices.SortedFunc(slices.Values(parts), func(a, b Contribution) int {
-		return cmp.Compare(b.Bytes, a.Bytes)
-	})
-	described := make([]string, 0, len(sorted))
-	for _, part := range sorted {
-		described = append(described, fmt.Sprintf(contributionFormat, part.Name, InMiB(part.Bytes)))
-	}
-	return strings.Join(described, contributionSep)
 }
 
 func InMiB(bytes int64) string {

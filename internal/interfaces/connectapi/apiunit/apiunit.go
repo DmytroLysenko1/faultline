@@ -15,7 +15,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/httpstop"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
-	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 )
 
@@ -31,8 +30,6 @@ const (
 	stageListen = "http/listen"
 	stageProbe  = "http/probe_otlp"
 	stageRoutes = "http/routes"
-
-	contributionResponses = "api responses"
 
 	shutdownGrace = 2 * time.Second
 
@@ -80,12 +77,11 @@ func Layer(config *Config, routes Routes) (rolestack.Layer, error) {
 		openListener: new(net.ListenConfig).Listen,
 	}
 	return rolestack.Layer{
-		Name:          layerName,
-		Unit:          served,
-		Components:    []string{Component},
-		StopBudget:    httpstop.StopBudget(shutdownGrace),
-		Contributions: contributionsOf(config.ResponseBudget),
-		Listening:     served.listening,
+		Name:       layerName,
+		Unit:       served,
+		Components: []string{Component},
+		StopBudget: httpstop.StopBudget(shutdownGrace),
+		Listening:  served.listening,
 	}, nil
 }
 
@@ -95,21 +91,6 @@ func (c *Config) apartFromOTLP() error {
 		Address: c.Address,
 	}
 	return served.ApartFrom(c.OTLPProbes)
-}
-
-func contributionsOf(responseBudget int64) func() []membudget.Contribution {
-	if responseBudget <= 0 {
-		return nil
-	}
-	parts := []membudget.Contribution{
-		{
-			Name:  contributionResponses,
-			Bytes: responseBudget,
-		},
-	}
-	return func() []membudget.Contribution {
-		return parts
-	}
 }
 
 func (u *unit) Start(ctx context.Context, sup rolestack.Supervisor) error {

@@ -84,6 +84,9 @@ func contribution(endpoint string) []membudget.Contribution {
 		{
 			Name:  "self-tracing",
 			Bytes: selftrace.WorstHeapBytes(),
+			Remedies: []membudget.Remedy{
+				membudget.Empty(FieldEndpoint),
+			},
 		},
 	}
 }

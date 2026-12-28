@@ -19,6 +19,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
@@ -218,4 +219,36 @@ func fieldOf(err error) fielderr.Name {
 		return ""
 	}
 	return invalid.Field
+}
+
+func TestTheGraphLayerBudgetsItsResponses(t *testing.T) {
+	const (
+		budget           = 256 << 20
+		leastAtTheLimits = 25_802_560
+	)
+	logger := logtest.Logger(&logtest.Buffer{})
+	layer, err := GraphLayer(&Config{
+		ResponseBudget: budget,
+		Logger:         logger,
+	}, &Graph{
+		Service:  graphservice.NewHandler(oneServiceGraph{}, logger),
+		MaxNodes: limitNodes,
+		MaxEdges: limitEdges,
+	})
+	if err != nil {
+		t.Fatalf("GraphLayer: %v", err)
+	}
+	want := []membudget.Contribution{
+		{
+			Name:  "api responses",
+			Bytes: budget,
+			Remedies: []membudget.Remedy{
+				membudget.LowerTo(graphservice.FieldResponseBudget, membudget.Share{
+					Bytes: budget,
+					Least: leastAtTheLimits,
+				}),
+			},
+		},
+	}
+	difftest.Assert(t, "contributions", want, layer.Contributions())
 }

@@ -393,7 +393,7 @@ func TestTheAllRoleFitsTheDefaultMemoryLimitWithEveryProcessorAndIngesterContrib
 	if err := membudget.Check(parts, defaultMemoryLimit); err != nil {
 		t.Errorf("all does not fit the default GOMEMLIMIT: %v", err)
 	}
-	want := slices.Compact(contributionNames(append(processorContributions(t), ingesterContributions(t)...)))
+	want := slices.Compact(contributionNames(append(processorContributions(t, nil), ingesterContributions(t, nil)...)))
 	difftest.Assert(t, "all contributions by name, each once", want, contributionNames(parts))
 }
 

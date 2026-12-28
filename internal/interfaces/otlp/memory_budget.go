@@ -1,6 +1,11 @@
 package otlp
 
-import "bytes"
+import (
+	"bytes"
+
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
+	"github.com/DmytroLysenko1/faultline/pkg/membudget"
+)
 
 const (
 	ExportHeapRatio               = 11
@@ -38,10 +43,30 @@ func WorstHeapBytes() int64 {
 }
 
 func ConnectionsHeapBytes(maxConnections int) int64 {
-	return int64(maxConnections)*(ConnectionHeapBytes+RefusalHeapPerConnectionBytes) + RefusalHeapBaseBytes
+	return openConnectionsHeapBytes(maxConnections) + RefusalHeapBaseBytes
+}
+
+func openConnectionsHeapBytes(maxConnections int) int64 {
+	return int64(maxConnections) * (ConnectionHeapBytes + RefusalHeapPerConnectionBytes)
 }
 
 func HTTPConnectionsHeapBytes(maxConnections int) int64 {
 	retained := ConnectionLimits(maxConnections).RetainedConnections()
 	return int64(maxConnections)*ConnectionHeapBytes + int64(retained)*httpRetainedBytes
+}
+
+func ConnectionsShare(maxConnections int) membudget.Share {
+	return shareOf(maxConnections, openConnectionsHeapBytes)
+}
+
+func HTTPConnectionsShare(maxConnections int) membudget.Share {
+	return shareOf(maxConnections, HTTPConnectionsHeapBytes)
+}
+
+func shareOf(maxConnections int, heapBytes func(connections int) int64) membudget.Share {
+	return membudget.Share{
+		Bytes: heapBytes(maxConnections),
+		Least: heapBytes(connlimit.MinConnections),
+		Each:  heapBytes(1),
+	}
 }
