@@ -8,7 +8,7 @@ import (
 )
 
 func (t *Traffic) emitSubject(key subjectKey, pane stream.Pane, cell *red.Cell) {
-	stats := red.Summarize(t.arena, pane, cell, t.observed(pane))
+	stats := red.Summarize(t.arena, pane, cell, t.observed(pane.Window.Start))
 	target := t.views.of(key)
 	if pane.Kind == stream.PaneEarly {
 		t.views.offerLive(target, stats)
@@ -18,13 +18,10 @@ func (t *Traffic) emitSubject(key subjectKey, pane stream.Pane, cell *red.Cell) 
 	t.views.offerFinal(target, stats)
 }
 
-func (t *Traffic) observed(pane stream.Pane) time.Duration {
-	if !t.Continuity.covers(pane.Window.Start) {
+func (t *Traffic) observed(windowStart time.Time) time.Duration {
+	if !t.Continuity.covers(windowStart) {
 		return 0
 	}
-	if pane.Kind != stream.PaneEarly {
-		return t.limits.Windows.Size
-	}
-	reached := t.watermark.MaxReceivedAt.Time.Sub(pane.Window.Start)
+	reached := t.watermark.MaxReceivedAt.Time.Sub(windowStart)
 	return min(max(reached, t.limits.EarlyFirePeriod), t.limits.Windows.Size)
 }
