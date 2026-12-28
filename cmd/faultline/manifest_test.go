@@ -52,6 +52,7 @@ const (
 	natsMaxPayloadKey  = "max_payload"
 	natsStoreDirKey    = "store_dir"
 	natsSyncKey        = "sync_interval"
+	natsSyncShortKey   = "sync"
 	natsSyncEveryWrite = "always"
 	manifestEnvMissing = "the manifest does not set it"
 	sharedScript       = "lib.sh"
@@ -498,12 +499,24 @@ func TestEveryShippedNATSConfirmsARecordOnlyOnceItIsOnTheDisk(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := natsSetting[string](t, tt.args(t), natsJetStreamKey, natsSyncKey)
-			if diff := cmp.Diff(natsSyncEveryWrite, got); diff != "" {
-				t.Errorf("%s.%s (-want +got):\n%s", natsJetStreamKey, natsSyncKey, diff)
+			want := map[string]any{
+				natsSyncKey: natsSyncEveryWrite,
+			}
+			got := natsFlushSettings(t, tt.args(t))
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("flush settings of %s (-want +got):\n%s", natsJetStreamKey, diff)
 			}
 		})
 	}
+}
+
+func natsFlushSettings(t *testing.T, settings map[string]any) map[string]any {
+	t.Helper()
+	section := maps.Clone(natsSetting[map[string]any](t, settings, natsJetStreamKey))
+	maps.DeleteFunc(section, func(key string, _ any) bool {
+		return !strings.EqualFold(key, natsSyncKey) && !strings.EqualFold(key, natsSyncShortKey)
+	})
+	return section
 }
 
 func skeletonNATSSettings(t *testing.T) map[string]any {
