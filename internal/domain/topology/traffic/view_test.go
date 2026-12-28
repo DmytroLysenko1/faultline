@@ -159,9 +159,8 @@ func TestFinalStaysAfterTheSeriesCloses(t *testing.T) {
 
 func journal(h *harness, firesAfter func(second int) int) {
 	for second := range 30 {
-		at := base.Add(time.Duration(second) * time.Second)
-		h.batch(at, at, func() {
-			h.call(at.Add(-time.Second), httpOperation("GET /"), second%3 == 0)
+		h.batch(at(second), at(second), func() {
+			h.call(at(second-1), httpOperation("GET /"), second%3 == 0)
 		})
 		for range firesAfter(second) {
 			h.traffic.Fire()

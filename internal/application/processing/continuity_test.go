@@ -17,6 +17,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 )
 
@@ -491,11 +492,16 @@ func TestAHeartbeatIsNoExport(t *testing.T) {
 }
 
 func meetsAPause(journal []entry, window *topologytest.LoggedWindow) bool {
-	heardBefore := window.To.Add(time.Minute)
+	limits := processingtest.Limits()
+	bounds := traffic.Limits{
+		Windows:    limits.Windows,
+		PairingTTL: limits.PairingTTL,
+	}
+	closed := window.To.Add(limits.Windows.Delay + limits.Windows.AllowedLateness)
 	for i, next := range journal[1:] {
-		last := telemetrytest.Epoch().Add(journal[i].at)
-		reach := telemetrytest.At((secondOf(telemetrytest.Epoch().Add(next.at))/windowSeconds + 4) * windowSeconds)
-		if next.at-journal[i].at >= 15*time.Second && !last.After(heardBefore) && reach.After(window.From) {
+		from, until := telemetrytest.Epoch().Add(journal[i].at), telemetrytest.Epoch().Add(next.at)
+		met := !from.After(closed) && bounds.CompleteFrom(until).After(window.From)
+		if met && until.Sub(from) >= topology.ShortestPause {
 			return true
 		}
 	}
@@ -636,7 +642,7 @@ func TestLateSpansLostInAnOutageAreMarked(t *testing.T) {
 	}
 }
 
-func TestAnAttackerMarksHisServiceOnly(t *testing.T) {
+func TestAnOldSpanMarksOnlyTheServiceItNames(t *testing.T) {
 	journal := exports(1, 1000, 5000)
 	for _, second := range []int{2000, 2600, 3200, 3800} {
 		journal[second-1000].ages, journal[second-1000].service = []time.Duration{10 * time.Minute}, slowService

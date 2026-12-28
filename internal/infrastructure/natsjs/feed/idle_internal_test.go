@@ -10,6 +10,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 )
 
 const (
@@ -339,8 +340,8 @@ func TestAHeartbeatComesWithAnExportOrAfterAPause(t *testing.T) {
 					t.Fatal("the quiet partition got no heartbeat")
 				}
 				for _, pulse := range pulses {
-					if after := sinceExport(exports, pulse.WrittenAt); after != 0 && after < 15*time.Second {
-						t.Errorf("a heartbeat came %s after an export, want 0s, or 15s and more", after)
+					if after := sinceExport(exports, pulse.WrittenAt); after != 0 && after < topology.ShortestPause {
+						t.Errorf("a heartbeat came %s after an export, want 0s, or %s and more", after, topology.ShortestPause)
 					}
 				}
 			})

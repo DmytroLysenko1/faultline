@@ -41,10 +41,10 @@ const (
 	frontendCart = handle.Edge(0)
 )
 
-var base = time.Unix(1_700_000_000, 0)
+var base = telemetrytest.Epoch()
 
 func at(second int) time.Time {
-	return base.Add(time.Duration(second) * time.Second)
+	return telemetrytest.At(second)
 }
 
 func second(moment time.Time) int {

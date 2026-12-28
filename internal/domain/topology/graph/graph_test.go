@@ -301,7 +301,7 @@ func TestGeneratedAtFollowsTheClockBackAfterAJump(t *testing.T) {
 	})
 	ahead := services.CurrentView()
 	for seconds := range 36 {
-		services.Begin(telemetrytest.Epoch().Add(time.Duration(seconds)*time.Second), false)
+		services.Begin(telemetrytest.At(seconds), false)
 	}
 	services.Apply(&graph.Change{
 		Services: []resource.ServiceRef{
@@ -396,7 +396,7 @@ func TestEveryViewHoldsTheWholeGraphSortedAnew(t *testing.T) {
 	for scenario := range scenarios {
 		services := newTestGraph(t, restoreLimits)
 		for step := range steps {
-			services.Begin(telemetrytest.Epoch().Add(time.Duration(step)*time.Second), false)
+			services.Begin(telemetrytest.At(step), false)
 			services.Apply(new(randomChange(rng)))
 			if rng.IntN(3) == 0 {
 				continue
