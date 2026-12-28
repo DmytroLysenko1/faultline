@@ -66,6 +66,28 @@ func TestAQuietServiceNextToANoisyOneKeepsItsOperations(t *testing.T) {
 	}
 }
 
+func TestAnOverflowRowNamesTheEdgeItWasCountedFor(t *testing.T) {
+	h := newHarness(t, testLimits())
+	h.batch(at(5), at(5), func() {
+		h.callPaths(1, at(1))
+		for path := range perService + 1 {
+			paid := frontendToCart(at(1), httpOperation(fmt.Sprintf("POST /pay-%d", path)), false)
+			paid.Callee = telemetrytest.Service("payment")
+			h.traffic.RecordCall(frontendPays, paymentNode, paid)
+		}
+	})
+	h.flush()
+
+	want := edgeSeries(traffic.SeriesOverflow)
+	want.Callee = telemetrytest.Service("payment")
+	named := lo.Map(h.rowsOf(traffic.SeriesOverflow), func(row topologytest.LoggedRow, _ int) topologytest.Series {
+		return row.Series
+	})
+	if diff := cmp.Diff([]topologytest.Series{want}, named); diff != "" {
+		t.Errorf("overflow rows (-want +got):\n%s", diff)
+	}
+}
+
 func TestAnUntimedSpanOfAnOldCatchUpBatchIsNotLostAsLate(t *testing.T) {
 	h := newHarness(t, testLimits())
 	h.batch(base.Add(200*time.Second), base.Add(200*time.Second), func() {})

@@ -72,6 +72,10 @@ func TestProtocolViolationsPanic(t *testing.T) {
 			openAt(r, at(0))
 			r.windows.Retire(config.WindowOf(at(0)))
 		}},
+		{name: "Retire of the first live window", args: func(r *run) {
+			openAt(r, at(0))
+			r.windows.Retire(r.windows.FirstLive(at(0)))
+		}},
 		{name: "a second window expires before the first is retired", args: func(r *run) {
 			openAt(r, at(0))
 			openAt(r, at(10*time.Second))
@@ -147,6 +151,18 @@ func TestAnExpiredWindowWaitsForItsRetirement(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("a window from its expiry to its release (-want +got):\n%s", diff)
+	}
+}
+
+func TestRetiringAnOlderWindowLeavesTheNewerOneInItsSlot(t *testing.T) {
+	r := newRun(t, false)
+	ring := time.Duration(config.Slots()) * windowSize
+	openAt(r, at(0))
+
+	r.windows.Retire(config.WindowOf(at(-ring)))
+
+	if len(r.recorder.retired) != 0 || !r.windows.Has(1) {
+		t.Errorf("retiring the window one ring earlier released %v; want the live window kept", r.recorder.retired)
 	}
 }
 

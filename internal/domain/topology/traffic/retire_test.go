@@ -70,6 +70,35 @@ func TestAWindowClosesOnceAcrossTheThreeEngines(t *testing.T) {
 	}
 }
 
+func TestWindowsCloseInOrderWhenOnlyTheLaterOneOverflows(t *testing.T) {
+	h := newHarness(t, testLimits())
+	h.batch(at(15), at(15), func() {
+		h.callPaths(perService, at(2))
+		h.call(at(12), httpOperation("GET /one-too-many"), false)
+	})
+	h.heartbeat(at(80))
+	const subject, op, overflow = traffic.SeriesSubject, traffic.SeriesOperation, traffic.SeriesOverflow
+	want := []block{
+		{
+			From: -50,
+			To:   0,
+		},
+		{
+			From:  0,
+			To:    10,
+			Kinds: []traffic.SeriesKind{subject, op, op, op},
+		},
+		{
+			From:  10,
+			To:    20,
+			Kinds: []traffic.SeriesKind{subject, overflow},
+		},
+	}
+	if diff := cmp.Diff(want, h.blocks()); diff != "" {
+		t.Errorf("blocks of two windows, the later one with an overflow (-want +got):\n%s", diff)
+	}
+}
+
 func TestIdleWindowsBecomeOneEmptyBlock(t *testing.T) {
 	h := newHarness(t, testLimits())
 	h.batch(at(5), at(5), func() {

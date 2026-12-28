@@ -2,6 +2,7 @@ package checkpoint
 
 import (
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -94,66 +95,82 @@ func TestAMalformedWindowsHeaderIsCorrupt(t *testing.T) {
 	tests := []struct {
 		name string
 		args string
+		want error
 	}{
 		{
 			name: "empty",
 			args: "",
+			want: errOddInstants,
 		},
 		{
 			name: "one instant",
 			args: "5",
+			want: errOddInstants,
 		},
 		{
 			name: "half a pause",
 			args: "5,9,6",
+			want: errOddInstants,
 		},
 		{
 			name: "a word",
 			args: "5,later",
+			want: strconv.ErrSyntax,
 		},
 		{
 			name: "a leading zero",
 			args: "05,7",
+			want: errBadHeader,
 		},
 		{
 			name: "a sign",
 			args: "+5,7",
+			want: strconv.ErrSyntax,
 		},
 		{
 			name: "a space",
 			args: "5, 7",
+			want: strconv.ErrSyntax,
 		},
 		{
 			name: "a comma at the end",
 			args: "5,7,",
+			want: errOddInstants,
 		},
 		{
 			name: "another separator",
 			args: "5-7",
+			want: errOddInstants,
 		},
 		{
 			name: "beyond the clock",
 			args: "5,9223372036854775808",
+			want: strconv.ErrRange,
 		},
 		{
 			name: "an unknown start",
 			args: "0,7",
+			want: errBadHeader,
 		},
 		{
 			name: "heard before the start",
 			args: "7,5",
+			want: errBadHeader,
 		},
 		{
 			name: "an empty pause",
 			args: "5,9,6,6",
+			want: errBadHeader,
 		},
 		{
 			name: "a pause backwards",
 			args: "5,9,8,6",
+			want: errBadHeader,
 		},
 		{
 			name: "a pause that ends after the last export",
 			args: "5,9,6,10",
+			want: errBadHeader,
 		},
 	}
 	for _, tt := range tests {
@@ -166,8 +183,8 @@ func TestAMalformedWindowsHeaderIsCorrupt(t *testing.T) {
 
 			meta, err := decodeMeta(headers)
 
-			if !errors.Is(err, errCorrupt) || !errors.Is(err, errBadHeader) {
-				t.Errorf("decodeMeta(%q) = %+v, %v, want %v", tt.args, meta.Continuity, err, errCorrupt)
+			if !errors.Is(err, errCorrupt) || !errors.Is(err, errBadHeader) || !errors.Is(err, tt.want) {
+				t.Errorf("decodeMeta(%q) = %+v, %v, want %v because of %v", tt.args, meta.Continuity, err, errCorrupt, tt.want)
 			}
 		})
 	}

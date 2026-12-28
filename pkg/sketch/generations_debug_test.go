@@ -17,6 +17,11 @@ func TestUsingAStaleCopyOfASketchPanics(t *testing.T) {
 		{name: "add through a copy kept after release", stale: copyAfterRelease, use: addThrough},
 		{name: "release through a copy kept after release", stale: copyAfterRelease, use: releaseThrough},
 		{name: "percentiles through a copy kept after release", stale: copyAfterRelease, use: percentilesThrough},
+		{
+			name:  "bins through a copy kept after release",
+			stale: copyAfterRelease,
+			use:   binsThrough,
+		},
 		{name: "add through a copy of a live sketch that changed since", stale: copyOfChangedLive, use: addThrough},
 	}
 	for _, tt := range tests {
@@ -58,4 +63,8 @@ func releaseThrough(arena *sketch.Arena, s *sketch.Sketch) {
 
 func percentilesThrough(arena *sketch.Arena, s *sketch.Sketch) {
 	_, _ = arena.Percentiles(s)
+}
+
+func binsThrough(arena *sketch.Arena, s *sketch.Sketch) {
+	_ = arena.AppendBins(nil, s)
 }

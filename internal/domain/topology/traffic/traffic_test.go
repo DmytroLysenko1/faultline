@@ -268,13 +268,13 @@ func TestEventsOfSubjectsTheGraphRefusedAreNotRecorded(t *testing.T) {
 func TestHeartbeatsAndFinalsAreCounted(t *testing.T) {
 	h := newHarness(t, testLimits())
 	h.batch(base.Add(5*time.Second), base.Add(5*time.Second), func() {
-		h.call(base.Add(time.Second), httpOperation("GET /"), false)
+		h.callPaths(perService+1, at(1))
 	})
 	h.flush()
 
 	stats := h.traffic.Stats()
 	got := [2]uint64{stats.Heartbeats, stats.Finals}
-	if diff := cmp.Diff([2]uint64{1, 2}, got); diff != "" {
+	if diff := cmp.Diff([2]uint64{1, 5}, got); diff != "" {
 		t.Errorf("[heartbeats, finals] (-want +got):\n%s", diff)
 	}
 }

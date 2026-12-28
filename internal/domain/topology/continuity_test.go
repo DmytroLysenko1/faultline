@@ -358,6 +358,24 @@ func TestARaisedLimitMakesTheBoundaryUnknown(t *testing.T) {
 	}
 }
 
+func TestARaisedLimitLeavesRoomSoItsWindowsAreNotMarked(t *testing.T) {
+	builder, _, limits := fullGraph(t, "cart", "payment")
+	limits.MaxNodes++
+	next, log := restored(t, &limits, checkpointOf(t, builder), builder.Continuity())
+	next.RestartAt(telemetrytest.Epoch().Add(-time.Hour))
+
+	flush(next, telemetrytest.Epoch())
+
+	if len(log.Windows) == 0 {
+		t.Fatal("no window was closed")
+	}
+	for _, window := range log.Windows {
+		if window.NodesFull {
+			t.Errorf("the window at %s is marked full, want room for one more service", window.From)
+		}
+	}
+}
+
 const (
 	markSeed    = 21
 	markLives   = 20

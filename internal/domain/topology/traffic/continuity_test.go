@@ -81,6 +81,26 @@ func TestARestartNamesTheFirstCompleteWindowAndForgetsThePauses(t *testing.T) {
 	}
 }
 
+func (h *harness) hearUndated(seconds ...int) {
+	h.t.Helper()
+	for _, each := range seconds {
+		h.batch(at(each), time.Unix(0, 0), func() {})
+	}
+}
+
+func TestAPauseBeforeTheFirstDatedSpanIsNamed(t *testing.T) {
+	h := newHarness(t, testLimits())
+	h.hearUndated(0, 30)
+	h.hear(everySecond(31, 131)...)
+	want := make(map[int]pause)
+	for start := -30; start < 70; start += 10 {
+		want[start] = pause{0, 30}
+	}
+	if diff := cmp.Diff(want, h.silences()); diff != "" {
+		t.Errorf("pauses named by the windows (-want +got):\n%s", diff)
+	}
+}
+
 func TestTheLongerPauseIsNamed(t *testing.T) {
 	tests := []struct {
 		Name string
