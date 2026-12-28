@@ -3,6 +3,7 @@ package stream_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"testing"
@@ -215,7 +216,12 @@ func TestAWatermarkCheckpointHoldsOnlyTimesOfAnInt64OfNanoseconds(t *testing.T) 
 		{
 			name: "received 1 ns before the earliest time",
 			change: func(watermark *stream.Watermark) {
-				watermark.MaxReceivedAt.Time = time.Unix(0, math.MinInt64).Add(-1)
+				*watermark = stream.Watermark{
+					MaxReceivedAt: stream.Mark{
+						Time:  time.Unix(0, math.MinInt64).Add(-1),
+						Known: true,
+					},
+				}
 			},
 			wantErr: checkpoint.ErrCorrupt,
 		},
@@ -275,6 +281,12 @@ func TestAWatermarkCheckpointRefusesAWatermarkOffItsLatestCandidate(t *testing.T
 				CoverageStart: watermark.CoverageStart,
 			}
 		},
+		"a candidate 1 ns after the newest receive time": func(watermark *stream.Watermark) {
+			watermark.MaxReceivedAt.Time = watermark.Current.Time.Add(delay - 1)
+		},
+		"a candidate without a receive time": func(watermark *stream.Watermark) {
+			watermark.MaxReceivedAt = stream.Mark{}
+		},
 	}
 	for name, change := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -282,6 +294,89 @@ func TestAWatermarkCheckpointRefusesAWatermarkOffItsLatestCandidate(t *testing.T
 				t.Errorf("err = %v, want ErrCorrupt", err)
 			}
 		})
+	}
+}
+
+func watermarkBytes(t *testing.T, watermark *stream.Watermark) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	w := checkpoint.NewWriter(&out, 1)
+	w.Begin(windowsSection)
+	watermark.WriteCheckpoint(w)
+	w.End()
+	if err := w.Err(); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	return out.Bytes()
+}
+
+func TestAWatermarkThatOnlyAdvancedIsRestored(t *testing.T) {
+	known := func(moment time.Time) stream.Mark {
+		return stream.Mark{
+			Time:  moment,
+			Known: true,
+		}
+	}
+	tests := []struct {
+		name    string
+		advance func(watermark *stream.Watermark)
+	}{
+		{
+			name: "no record yet",
+			advance: func(*stream.Watermark) {
+			},
+		},
+		{
+			name: "a record without a time",
+			advance: func(watermark *stream.Watermark) {
+				watermark.Advance(at(0), stream.Mark{})
+			},
+		},
+		{
+			name: "a candidate at its receive time",
+			advance: func(watermark *stream.Watermark) {
+				watermark.Advance(at(0), known(at(0)))
+			},
+		},
+		{
+			name: "a candidate ahead of its receive time",
+			advance: func(watermark *stream.Watermark) {
+				watermark.Advance(at(0), known(at(time.Minute)))
+			},
+		},
+		{
+			name: "the receive clock steps back",
+			advance: func(watermark *stream.Watermark) {
+				watermark.Advance(at(time.Minute), known(at(time.Minute)))
+				watermark.Advance(at(0), known(at(time.Hour)))
+			},
+		},
+	}
+	for _, tt := range tests {
+		for _, behind := range []time.Duration{0, delay} {
+			t.Run(fmt.Sprintf("%s, delay %s", tt.name, behind), func(t *testing.T) {
+				delayed := config
+				delayed.Delay = behind
+				original, err := stream.NewWatermark(delayed)
+				if err != nil {
+					t.Fatalf("NewWatermark: %v", err)
+				}
+				tt.advance(original)
+				written := watermarkBytes(t, original)
+				reader := checkpoint.NewReader(bytes.NewReader(written))
+				reader.Begin(windowsSection)
+
+				restored, err := stream.RestoreWatermark(delayed, reader)
+
+				reader.End()
+				if err := errors.Join(err, reader.Finish()); err != nil {
+					t.Fatalf("restore: %v", err)
+				}
+				if !bytes.Equal(written, watermarkBytes(t, restored)) {
+					t.Error("the restored watermark writes other bytes")
+				}
+			})
+		}
 	}
 }
 

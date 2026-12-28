@@ -26,6 +26,10 @@ func (t *Traffic) MoveOneEngine(name string, by time.Duration) {
 	engines[name].End()
 }
 
+func (t *Traffic) MoveNewestReceiveTime(by time.Duration) {
+	t.watermark.MaxReceivedAt.Time = t.watermark.MaxReceivedAt.Time.Add(by)
+}
+
 func (t *Traffic) ForgetNode(node int) {
 	t.book.nodes[node] = resource.ServiceRef{}
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/handle"
@@ -189,6 +190,90 @@ func TestTrafficRefusesAnEngineThatStandsAheadOfTheWatermark(t *testing.T) {
 
 			if !errors.Is(err, checkpoint.ErrCorrupt) {
 				t.Errorf("err = %v, want ErrCorrupt", err)
+			}
+		})
+	}
+}
+
+func frontendAndCart() *traffic.Subjects {
+	return &traffic.Subjects{
+		Nodes: []resource.ServiceRef{telemetrytest.Service("frontend"), telemetrytest.Service("cart")},
+		Edges: []traffic.EdgeSubject{
+			{
+				Caller: frontendNode,
+				Callee: cartNode,
+			},
+		},
+	}
+}
+
+func TestALateRowAfterARestoreShowsTheRateOfItsWholeWindow(t *testing.T) {
+	type args struct {
+		delay time.Duration
+		moved time.Duration
+	}
+	tests := []struct {
+		name    string
+		args    args
+		wantErr error
+	}{
+		{
+			name: "as written",
+			args: args{
+				delay: delay,
+			},
+		},
+		{
+			name: "as written with zero delay",
+		},
+		{
+			name: "the newest receive time is 1 ns before the latest candidate",
+			args: args{
+				delay: delay,
+				moved: -1,
+			},
+			wantErr: checkpoint.ErrCorrupt,
+		},
+		{
+			name: "the newest receive time lies before the closed window ended",
+			args: args{
+				delay: delay,
+				moved: at(2).Sub(at(10).Add(delay)),
+			},
+			wantErr: checkpoint.ErrCorrupt,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			limits := testLimits()
+			limits.Windows.Delay = tt.args.delay
+			closed := at(10).Add(tt.args.delay)
+			original := newHarness(t, limits)
+			record := func(h *harness) func() {
+				return func() {
+					h.call(at(1), operation.Operation{}, false)
+				}
+			}
+			original.batch(at(1), at(1), record(original))
+			original.heartbeat(closed)
+			original.traffic.MoveNewestReceiveTime(tt.args.moved)
+
+			restored, err := restoreTraffic(t, limits, frontendAndCart(), trafficCheckpoint(t, original.traffic))
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Errorf("err = %v, want %v", err, tt.wantErr)
+			}
+			if err != nil {
+				return
+			}
+			if err := restored.traffic.Resume(original.traffic.Continuity, closed); err != nil {
+				t.Fatalf("Resume: %v", err)
+			}
+			restored.batch(at(2), at(1), record(restored))
+			late := restored.traffic.View().Edges[frontendCart].Final
+			if late.Kind != red.PaneLate || late.Requests != 2 || late.Rate() != 0.2 {
+				t.Errorf("two calls in a closed window of 10 s: kind %v, %d requests, %.2f/s; want late, 2 and 0.20/s",
+					late.Kind, late.Requests, late.Rate())
 			}
 		})
 	}
