@@ -123,8 +123,7 @@ func (c *Continuity) checkPauses() error {
 
 func (l *Limits) CompleteFrom(receivedAt time.Time) time.Time {
 	lastPairing := receivedAt.Add(l.PairingTTL)
-	watermark := lastPairing.Add(-l.Windows.Delay)
-	return l.Windows.FirstPastHorizon(watermark).Start
+	return l.Windows.FirstPastHorizon(l.Windows.WatermarkAt(lastPairing)).Start
 }
 
 func (t *Traffic) Resume(kept Continuity, stampedAt time.Time) error {

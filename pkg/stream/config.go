@@ -100,6 +100,10 @@ func (c Config) WindowOf(t time.Time) Window {
 	return c.window(c.windowID(t))
 }
 
+func (c Config) WatermarkAt(newest time.Time) time.Time {
+	return newest.Add(-c.Delay)
+}
+
 func (c Config) OldestAccepted(mark time.Time) time.Time {
 	return time.Unix(0, c.standingAt(mark).dropBelow)
 }
