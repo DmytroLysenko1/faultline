@@ -41,5 +41,5 @@ func (t *Traffic) overdue(at time.Time) time.Duration {
 }
 
 func (t *Traffic) oldestAccepted() time.Time {
-	return t.watermark.Current.Time.Add(-t.limits.Windows.AllowedLateness)
+	return t.limits.Windows.OldestAccepted(t.watermark.Current.Time)
 }

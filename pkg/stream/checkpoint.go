@@ -132,7 +132,7 @@ func (x *windowsRestore[K, C]) read(r *checkpoint.Reader) {
 func (x *windowsRestore[K, C]) readBatch(r *checkpoint.Reader) {
 	known, markNanos := r.Bool(), r.Int()
 	if known {
-		x.windows.batch = x.windows.batchAt(markNanos)
+		x.windows.batch = x.windows.cfg.batchAt(markNanos)
 	}
 }
 

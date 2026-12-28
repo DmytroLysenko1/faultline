@@ -38,7 +38,7 @@ func (t *Traffic) retireExpired(before stream.Mark, nodesFull bool) {
 }
 
 func (t *Traffic) firstLive(mark stream.Mark) time.Time {
-	return t.subjects.FirstLive(mark.Time).Start
+	return t.limits.Windows.FirstLive(mark.Time).Start
 }
 
 type expiredWindow struct {

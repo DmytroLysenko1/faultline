@@ -100,6 +100,36 @@ func (c Config) WindowOf(t time.Time) Window {
 	return c.window(c.windowID(t))
 }
 
+func (c Config) OldestAccepted(mark time.Time) time.Time {
+	return time.Unix(0, c.standingAt(mark).dropBelow)
+}
+
+func (c Config) FirstLive(mark time.Time) Window {
+	return c.window(c.standingAt(mark).firstLive)
+}
+
+func (c Config) FirstPastHorizon(mark time.Time) Window {
+	standing := c.standingAt(mark)
+	return c.window(standing.horizonEnd(int64(c.Slots())))
+}
+
+func (c Config) standingAt(mark time.Time) batchState {
+	nanos := int64Nanos()
+	return c.batchAt(nanos.saturated(mark))
+}
+
+func (c Config) batchAt(nanos int64) batchState {
+	size := int64(c.Size)
+	dropBelow := nanos - int64(c.AllowedLateness)
+	return batchState{
+		known:     true,
+		markNanos: nanos,
+		dropBelow: dropBelow,
+		openFrom:  floorDiv(nanos, size),
+		firstLive: floorDiv(dropBelow, size),
+	}
+}
+
 func (c Config) windowID(t time.Time) int64 {
 	return floorDiv(t.UnixNano(), int64(c.Size))
 }

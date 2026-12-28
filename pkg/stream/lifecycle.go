@@ -18,21 +18,9 @@ func (w *Windows[K, C]) Begin(mark Mark, anchor time.Time) {
 
 func (w *Windows[K, C]) advanceTo(nanos int64) {
 	unreleased := w.expiredBefore(w.batch.firstLive)
-	w.batch = w.batchAt(nanos)
+	w.batch = w.cfg.batchAt(nanos)
 	if unreleased > 0 && w.expiredBefore(w.batch.firstLive) > unreleased {
 		panic("stream: a window expires while an expired one is not retired")
-	}
-}
-
-func (w *Windows[K, C]) batchAt(nanos int64) batchState {
-	size := int64(w.cfg.Size)
-	dropBelow := nanos - int64(w.cfg.AllowedLateness)
-	return batchState{
-		known:     true,
-		markNanos: nanos,
-		dropBelow: dropBelow,
-		openFrom:  floorDiv(nanos, size),
-		firstLive: floorDiv(dropBelow, size),
 	}
 }
 
@@ -97,10 +85,6 @@ func (w *Windows[K, C]) Retire(window Window) {
 	}
 }
 
-func (w *Windows[K, C]) FirstLive(mark time.Time) Window {
-	return w.cfg.window(w.batchAt(w.nanos.saturated(mark)).firstLive)
-}
-
 func (w *Windows[K, C]) expiredBefore(firstLive int64) int {
 	count := 0
 	for position := range w.buckets {
@@ -139,7 +123,7 @@ func (w *Windows[K, C]) clampToHorizon(id int64) int64 {
 }
 
 func (w *Windows[K, C]) horizonEnd() int64 {
-	return w.batch.firstLive + w.slotsPer
+	return w.batch.horizonEnd(w.slotsPer)
 }
 
 func (w *Windows[K, C]) liveBucketsInOrder() []int {

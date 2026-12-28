@@ -26,11 +26,9 @@ type Continuity struct {
 }
 
 func (l *Limits) CompleteFrom(receivedAt time.Time) time.Time {
-	windows := l.Windows
 	lastPairing := receivedAt.Add(l.PairingTTL)
-	oldestAccepted := lastPairing.Add(-windows.Delay - windows.AllowedLateness)
-	horizon := time.Duration(windows.Slots()) * windows.Size
-	return windows.WindowOf(oldestAccepted).Start.Add(horizon)
+	watermark := lastPairing.Add(-l.Windows.Delay)
+	return l.Windows.FirstPastHorizon(watermark).Start
 }
 
 func (t *Traffic) Continue(from Continuity) {
