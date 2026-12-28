@@ -93,6 +93,13 @@ func TestARefusalSaysWhatToDoAboutEveryPart(t *testing.T) {
 				"connections 35.0 MiB (lower PORT_CONNECTIONS to 2), rest 0.0 MiB (fixed)",
 		},
 		{
+			name:  "the limit that fits is a whole number of MiB",
+			limit: 99 * size.MiB,
+			parts: []membudget.Contribution{fixed(85 * size.MiB)},
+			want: "worst-case memory exceeds the budget: 85.0 MiB > 85% of GOMEMLIMIT 99.0 MiB, " +
+				"raise it to at least 100MiB or reduce a part: rest 85.0 MiB (fixed)",
+		},
+		{
 			name:  "the lowest allowed values still fit",
 			limit: 100 * size.MiB,
 			parts: []membudget.Contribution{connections(2), credit(50 * size.MiB), fixed(12 * size.MiB)},
