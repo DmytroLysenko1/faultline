@@ -13,6 +13,8 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
@@ -113,6 +115,18 @@ func TestProvisionExitsTwoOnADriftAndReportsATimeoutOnlyForACallItsBudgetCut(t *
 			},
 		},
 		{
+			name: "no room as the budget ran out",
+			args: args{
+				err:   fmt.Errorf("ensure stream DLQ: %w: no definite second answer: %w", natsjstest.NoRoom(t), context.DeadlineExceeded),
+				spent: true,
+			},
+			want: verdict{
+				Code: rolestack.ExitConfig,
+				Refusal: "provision ran out of its budget: ensure stream DLQ: " + refusedByOne +
+					": no definite second answer: context deadline exceeded" + needOfOne,
+			},
+		},
+		{
 			name: "a probe on a closed connection",
 			args: args{
 				err: fmt.Errorf("probe stream creation: %w", nats.ErrConnectionClosed),
@@ -138,9 +152,7 @@ func TestProvisionExitsTwoOnADriftAndReportsATimeoutOnlyForACallItsBudgetCut(t *
 			ctx := budgetCtx(t, tt.args.spent)
 			logs := &logtest.Buffer{}
 
-			config := &Config{
-				Logger: logtest.Logger(logs),
-			}
+			config := fullConfig(t, rights.ProvisionerName, natsjstest.RefusedURL, logtest.Logger(logs), onePartition)
 
 			code, refusal := failure(ctx, config, timedOut(ctx, tt.args.err))
 

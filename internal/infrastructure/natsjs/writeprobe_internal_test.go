@@ -672,3 +672,19 @@ func TestAProbeEndsWithTheLastDenialWithoutAWait(t *testing.T) {
 		})
 	}
 }
+
+func TestTheScopeOfACutLinkIsNotTheOneOfASingleServer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		link := &Link{
+			NATS:       cutFromACluster(t),
+			Violations: &Violations{},
+		}
+
+		scope, err := ScopeOf(t.Context(), link)
+
+		difftest.Assert(t, "scope", ProbeScope{}, scope)
+		if !errors.Is(err, nats.ErrReconnectBufExceeded) {
+			t.Fatalf("ScopeOf = %v, want %v", err, nats.ErrReconnectBufExceeded)
+		}
+	})
+}

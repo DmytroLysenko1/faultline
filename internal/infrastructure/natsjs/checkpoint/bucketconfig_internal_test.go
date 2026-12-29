@@ -10,6 +10,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
 
 const (
@@ -92,6 +93,41 @@ func TestTheBucketsAreWhatNATSWouldCreateButReadAtTheLeader(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTheListedStreamsAreTheOnesProvisionCreates(t *testing.T) {
+	url := natsjstest.Start(t, 1).URLs()[0]
+	js := connect(t, url)
+	options := testOptions()
+	if _, err := ensureBuckets(t.Context(), js, options, dedupWindow); err != nil {
+		t.Fatalf("ensure buckets: %v", err)
+	}
+
+	listed := StreamConfigs(options)
+
+	var created []jetstream.StreamConfig
+	for _, name := range natsjstest.StreamNames(t, url) {
+		created = append(created, streamConfigOf(t, js, name))
+	}
+	difftest.Assert(t, "limits and windows", limitsOf(created), limitsOf(listed))
+}
+
+type streamLimit struct {
+	Name     string
+	MaxBytes int64
+	Window   time.Duration
+}
+
+func limitsOf(configs []jetstream.StreamConfig) []streamLimit {
+	limits := make([]streamLimit, 0, len(configs))
+	for i := range configs {
+		limits = append(limits, streamLimit{
+			Name:     configs[i].Name,
+			MaxBytes: configs[i].MaxBytes,
+			Window:   configs[i].Duplicates,
+		})
+	}
+	return limits
 }
 
 func streamConfigOf(t *testing.T, js jetstream.JetStream, name string) jetstream.StreamConfig {

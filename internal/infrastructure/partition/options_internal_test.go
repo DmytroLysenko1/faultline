@@ -13,6 +13,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/tombstone"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/feed"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/lease"
@@ -514,6 +515,18 @@ func TestTheResumeRequestCarriesTheRecoveryTarget(t *testing.T) {
 			Checkpoint: testCheckpointName,
 		},
 	}, resumeRequest(&options, startedAt))
+}
+
+func TestTheStreamsGetSmallerByLowerLimitsAndALongerWindow(t *testing.T) {
+	want := []membudget.Remedy{
+		membudget.Lower(natsjs.FieldStreamSize),
+		membudget.Lower(traffic.FieldMaxNodes, traffic.FieldMaxEdges, matcher.FieldMaxPending,
+			tombstone.FieldMaxTombstones, traffic.FieldMaxSeries, sketch.FieldMaxEntries,
+			stream.FieldDelay, stream.FieldAllowedLateness, stream.FieldSlackWindows),
+		membudget.Raise(stream.FieldSize),
+	}
+
+	difftest.Assert(t, "remedies", want, SmallerStreams())
 }
 
 func TestThePartitionBudgetsItsMemoryPerPart(t *testing.T) {

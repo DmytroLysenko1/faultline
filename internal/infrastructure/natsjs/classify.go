@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/nats-io/nats.go"
@@ -114,6 +115,12 @@ var codeReasons = map[jetstream.ErrorCode]Reason{
 	codeNoLimits:             ReasonAccountLimits,
 	codeDuplicateInProcess:   ReasonInProcess,
 }
+
+const (
+	placementNoStorage = "insufficient storage"
+	placementOffline   = "peer offline"
+	placementUnknown   = "miscellaneous issue"
+)
 
 const (
 	storeFullBytes    = "maximum bytes exceeded"
@@ -230,6 +237,18 @@ func PurgeDenied(err error) bool {
 func HasCode(err error, code jetstream.ErrorCode) bool {
 	apiErr, isAPI := errors.AsType[*jetstream.APIError](err)
 	return isAPI && apiErr.ErrorCode == code
+}
+
+func Full(err error) bool {
+	apiErr, isAPI := errors.AsType[*jetstream.APIError](err)
+	return isAPI && (apiErr.ErrorCode == codeStorageResources ||
+		apiErr.ErrorCode == codeNoSuitablePeers && placementFull(apiErr.Description))
+}
+
+func placementFull(description string) bool {
+	return strings.Contains(description, placementNoStorage) &&
+		!strings.Contains(description, placementOffline) &&
+		!strings.Contains(description, placementUnknown)
 }
 
 func Replied(err error) bool {

@@ -64,6 +64,11 @@ func TestEnsureRetriesOnlyWhatPassesOnItsOwn(t *testing.T) {
 		{name: "no metadata leader", args: apiError(codeClusterUnavailable, "JetStream system temporarily unavailable"),
 			want: true},
 		{name: "peers still offline", args: apiError(codeNoSuitablePeers, "no suitable peers for placement"), want: true},
+		{
+			name: "the servers are full",
+			args: apiError(codeNoSuitablePeers, "no suitable peers for placement, insufficient storage"),
+			want: false,
+		},
 		{name: "a stepped down leader", args: apiError(codeNotLeader, "not leader"), want: true},
 		{name: "a busy server", args: apiError(codeTooManyRequests, "too many requests"), want: true},
 		{name: "request timeout", args: nats.ErrTimeout, want: true},

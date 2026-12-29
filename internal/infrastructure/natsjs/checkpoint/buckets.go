@@ -174,6 +174,15 @@ func bucketWants(options *Options, window time.Duration) []bucketWant {
 	}
 }
 
+func StreamConfigs(options *Options) []jetstream.StreamConfig {
+	wants := bucketWants(options, dedupWindow)
+	configs := make([]jetstream.StreamConfig, 0, len(wants))
+	for i := range wants {
+		configs = append(configs, wants[i].config)
+	}
+	return configs
+}
+
 func prepareBuckets(
 	ctx context.Context,
 	js jetstream.JetStream,
@@ -201,10 +210,7 @@ func ensureStream(ctx context.Context, js jetstream.JetStream, want *bucketWant)
 }
 
 func createStream(ctx context.Context, js jetstream.JetStream, want *bucketWant) ([]natsjs.Drift, error) {
-	refusal := retrying(ctx, func(attempt context.Context) error {
-		_, err := js.CreateStream(attempt, want.config)
-		return err
-	})
+	refusal := natsjs.CreateStream(ctx, js, &want.config)
 	if refusal == nil {
 		return nil, nil
 	}

@@ -35,6 +35,7 @@ type Config struct {
 	Topology       natsjs.Topology
 	Checkpoint     *checkpoint.Options
 	Lease          *lease.Options
+	SizeAdvice     string
 	Logger         *slog.Logger
 }
 
@@ -111,17 +112,21 @@ func failure(ctx context.Context, config *Config, err error) (rolestack.ExitCode
 	return natsexit.Render(ctx, err, &natsexit.Rendering{
 		Stage:          command,
 		InboxPrefixEnv: config.InboxPrefixEnv,
-		Rules:          failureRules(),
+		Rules:          failureRules(config),
 		Logger:         config.Logger,
 		HintBreak:      hintBreak,
 	})
 }
 
-func failureRules() []rolestack.Rule {
+func failureRules(config *Config) []rolestack.Rule {
 	return []rolestack.Rule{
 		{
 			Applies: createDenied,
 			Outcome: createDeniedOutcome,
+		},
+		{
+			Applies: withoutRoom,
+			Outcome: withoutRoomOutcome(config),
 		},
 		{
 			Applies: budgetSpent,

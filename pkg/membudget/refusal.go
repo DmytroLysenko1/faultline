@@ -15,7 +15,7 @@ const (
 	raiseLimit    = "raise it to at least %s"
 	raiseBoth     = raiseLimit + " and the container memory above that"
 	raiseMemory   = "derived from the container memory %s, raise that memory to at least %s"
-	partFormat    = "%s %s (%s)"
+	partAdvice    = " (%s)"
 	partSeparator = ", "
 	partFixed     = "fixed"
 )
@@ -43,16 +43,16 @@ func (o *overBudgetError) TextWith(rename func(name fielderr.Name) fielderr.Name
 func (c *memoryCeiling) raise(worst int64) string {
 	limit := ceilDiv(worst, sharePercent) * percent
 	if c.Setting.Source == SourceCgroup {
-		return fmt.Sprintf(raiseMemory, InMiB(c.Container), size.Format(inWholeMiB(c.Policy.containerDeriving(limit))))
+		return fmt.Sprintf(raiseMemory, InMiB(c.Container), size.Format(InWholeMiB(c.Policy.containerDeriving(limit))))
 	}
-	fitting := inWholeMiB(limit)
+	fitting := InWholeMiB(limit)
 	if c.Container > 0 && fitting > c.Container {
 		return fmt.Sprintf(raiseBoth, size.Format(fitting))
 	}
 	return fmt.Sprintf(raiseLimit, size.Format(fitting))
 }
 
-func inWholeMiB(bytes int64) int64 {
+func InWholeMiB(bytes int64) int64 {
 	return ceilDiv(bytes, size.MiB) * size.MiB
 }
 
@@ -61,24 +61,23 @@ func ceilDiv(dividend, divisor int64) int64 {
 }
 
 func (o *overBudgetError) breakdown(rename func(name fielderr.Name) fielderr.Name) string {
-	largestFirst := slices.SortedStableFunc(slices.Values(o.Parts), func(a, b Contribution) int {
+	excess := -Headroom(o.Parts, o.Ceiling.Setting.Bytes)
+	return LargestFirst(o.Parts, func(part *Contribution) string {
+		return part.Sized() + fmt.Sprintf(partAdvice, cmp.Or(advice(part.Remedies, excess, rename), partFixed))
+	})
+}
+
+func LargestFirst(parts []Contribution, describe func(part *Contribution) string) string {
+	sorted := slices.SortedStableFunc(slices.Values(parts), func(a, b Contribution) int {
 		return cmp.Compare(b.Bytes, a.Bytes)
 	})
-	excess := -Headroom(o.Parts, o.Ceiling.Setting.Bytes)
-	described := make([]string, 0, len(largestFirst))
-	for _, part := range largestFirst {
-		described = append(described, fmt.Sprintf(partFormat, part.Name, InMiB(part.Bytes), part.advice(excess, rename)))
+	described := make([]string, 0, len(sorted))
+	for i := range sorted {
+		described = append(described, describe(&sorted[i]))
 	}
 	return strings.Join(described, partSeparator)
 }
 
-func (c *Contribution) advice(excess int64, rename func(name fielderr.Name) fielderr.Name) string {
-	if len(c.Remedies) == 0 {
-		return partFixed
-	}
-	advice := make([]string, 0, len(c.Remedies))
-	for _, remedy := range c.Remedies {
-		advice = append(advice, remedy.text(excess, rename))
-	}
-	return strings.Join(advice, alternative)
+func (c *Contribution) Sized() string {
+	return c.Name + wordSeparator + InMiB(c.Bytes)
 }

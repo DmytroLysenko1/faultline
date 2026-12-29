@@ -71,6 +71,10 @@ func smallerTopology() []membudget.Remedy {
 	}
 }
 
+func SmallerStreams() []membudget.Remedy {
+	return append([]membudget.Remedy{membudget.Lower(natsjs.FieldStreamSize)}, smallerTopology()...)
+}
+
 func smallerGraph() []membudget.Remedy {
 	return []membudget.Remedy{
 		membudget.Lower(topology.GraphHeapFields()...),

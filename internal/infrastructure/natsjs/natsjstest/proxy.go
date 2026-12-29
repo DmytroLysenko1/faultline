@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -23,7 +24,7 @@ import (
 
 const CodeStreamUnreadable jetstream.ErrorCode = 10049
 
-const NoRoomAnswer = `{"error":{"code":503,"err_code":10047,"description":"insufficient storage resources available"}}`
+const NoRoomAnswer = `{"error":{"code":500,"err_code":10047,"description":"insufficient storage resources available"}}`
 
 const (
 	streamMissingAnswer    = `{"error":{"code":404,"err_code":10059,"description":"stream not found"}}`
@@ -100,6 +101,17 @@ func Answer(payload []byte) Verdict {
 		kind:    answerReply,
 		payload: slices.Clone(payload),
 	}
+}
+
+func NoRoom(tb testing.TB) error {
+	tb.Helper()
+	var answer struct {
+		Error *jetstream.APIError `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(NoRoomAnswer), &answer); err != nil {
+		tb.Fatalf("decode the refusal for room: %v", err)
+	}
+	return answer.Error
 }
 
 func Hold() (Verdict, *HeldFrame) {

@@ -20,9 +20,11 @@ import (
 )
 
 const (
-	silentInfo = `INFO {"server_id":"silent","version":"2.12.0","proto":1,"headers":true,"max_payload":1048576}` + "\r\n"
-	silentPong = "PONG\r\n"
-	silentPing = "PING"
+	silentAlone  = `INFO {"server_id":"silent","version":"2.12.0","proto":1,"headers":true,"max_payload":1048576`
+	silentInfo   = silentAlone + "}\r\n"
+	silentMember = silentAlone + `,"cluster":"silent"}` + "\r\n"
+	silentPong   = "PONG\r\n"
+	silentPing   = "PING"
 )
 
 const (
@@ -39,6 +41,7 @@ var errSilentServerGone = errors.New("the silent server is gone")
 
 type SilentServer struct {
 	NATS   *nats.Conn
+	info   string
 	conn   net.Conn
 	dialed atomic.Bool
 	served sync.WaitGroup
@@ -49,8 +52,20 @@ type SilentServer struct {
 
 func ConnectSilent(tb testing.TB, options ...nats.Option) *SilentServer {
 	tb.Helper()
+	return connectSilent(tb, silentInfo, options)
+}
+
+func ConnectSilentMember(tb testing.TB) *SilentServer {
+	tb.Helper()
+	return connectSilent(tb, silentMember, nil)
+}
+
+func connectSilent(tb testing.TB, info string, options []nats.Option) *SilentServer {
+	tb.Helper()
 	KeepPooledTimersInTheirBubble(tb)
-	silent := &SilentServer{}
+	silent := &SilentServer{
+		info: info,
+	}
 	defaults := []nats.Option{
 		nats.ReconnectBufSize(noReconnectBuffer),
 		nats.MaxReconnects(reconnectForever),
@@ -136,7 +151,7 @@ func (d silentDialer) Dial(string, string) (net.Conn, error) {
 }
 
 func (s *SilentServer) answerOnlyPings(conn net.Conn) {
-	sent := Greet(conn)
+	sent := greetWith(conn, s.info)
 	var gone error
 	for gone == nil {
 		gone = s.answerNext(conn, sent)
@@ -157,8 +172,12 @@ func (s *SilentServer) answerNext(conn net.Conn, sent *bufio.Reader) error {
 }
 
 func Greet(server net.Conn) *bufio.Reader {
+	return greetWith(server, silentInfo)
+}
+
+func greetWith(server net.Conn, info string) *bufio.Reader {
 	lines := bufio.NewReader(server)
-	_, gone := io.WriteString(server, silentInfo)
+	_, gone := io.WriteString(server, info)
 	greeted := false
 	for gone == nil && !greeted {
 		var line string

@@ -173,7 +173,7 @@ type userInfoError struct {
 }
 
 func ScopeOf(ctx context.Context, link *Link) (ProbeScope, error) {
-	if link.NATS.ConnectedClusterName() == "" {
+	if oneServer(link.NATS) {
 		return ProbeScope{}, nil
 	}
 	data, err := requestUserInfo(ctx, link)

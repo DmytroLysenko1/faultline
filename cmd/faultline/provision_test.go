@@ -1,7 +1,11 @@
 package main
 
 import (
+	"slices"
+	"strings"
 	"testing"
+
+	"github.com/nats-io/nats-server/v2/server"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
@@ -94,4 +98,31 @@ func TestAnIngesterWithCredsWaitsWithTheProvisionHint(t *testing.T) {
 	notify.Send()
 
 	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
+}
+
+func TestProvisionWithoutRoomEndsWithOneLineThatNamesTheSettings(t *testing.T) {
+	fileStore := natsSetting[int64](t, skeletonNATSSettings(t), natsJetStreamKey, natsFileStoreKey)
+	url := startNATS(t, singleNATSNode, func(options *server.Options) {
+		options.JetStreamMaxStore = fileStore
+	}).URLs()[0]
+
+	got := provisionWithValues(provisionerValues(t, url, map[string]string{
+		envStreamMaxBytes: "4GiB",
+	}))
+
+	said := slices.DeleteFunc(strings.Split(strings.TrimSpace(got.Stderr), "\n"), func(line string) bool {
+		return strings.HasPrefix(line, "{")
+	})
+	settings := []string{
+		envStreamMaxBytes, envGraphMaxNodes, envGraphMaxEdges, envPairingMaxPending, envTombstoneMax, envMaxSeries,
+		envSketchEntries, envWatermarkDelay, envAllowedLateness, envSlackWindows, envWindowSize,
+	}
+	unnamed := slices.DeleteFunc(settings, func(setting string) bool {
+		return strings.Contains(strings.Join(said, "\n"), setting)
+	})
+	difftest.Assert(t, "code, lines that are not log records, settings not named", []any{exitConfig, 1, []string{}}, []any{
+		got.Code,
+		len(said),
+		unnamed,
+	})
 }
