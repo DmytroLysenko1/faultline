@@ -334,17 +334,21 @@ func cutFromACluster(t *testing.T) *nats.Conn {
 }
 
 type scriptedLink struct {
-	connected []bool
-	cluster   string
+	before  bool
+	after   bool
+	cluster string
+	named   bool
 }
 
 func (s *scriptedLink) IsConnected() bool {
-	connected := s.connected[0]
-	s.connected = s.connected[1:]
-	return connected
+	if s.named {
+		return s.after
+	}
+	return s.before
 }
 
 func (s *scriptedLink) ConnectedClusterName() string {
+	s.named = true
 	return s.cluster
 }
 
@@ -357,27 +361,29 @@ func TestOnlyALinkThatHeldWhileTheClusterWasReadIsOneServer(t *testing.T) {
 		{
 			name: "connected all the time and no cluster is named",
 			args: &scriptedLink{
-				connected: []bool{true, true},
+				before: true,
+				after:  true,
 			},
 			want: true,
 		},
 		{
 			name: "connected to a cluster",
 			args: &scriptedLink{
-				connected: []bool{true, true},
-				cluster:   "silent",
+				before:  true,
+				after:   true,
+				cluster: "silent",
 			},
 		},
 		{
 			name: "it came back after the name was read",
 			args: &scriptedLink{
-				connected: []bool{false, true},
+				after: true,
 			},
 		},
 		{
 			name: "it was cut before the name was read",
 			args: &scriptedLink{
-				connected: []bool{true, false},
+				before: true,
 			},
 		},
 	}

@@ -44,6 +44,8 @@ const (
 	needOfTwo = " — the streams need 1233MiB when one server holds them all " +
 		"(DLQ 1024.0 MiB, SPANS_P0 64.0 MiB, SPANS_P1 64.0 MiB, OBJ_checkpoints_p0 40.0 MiB, OBJ_checkpoints_p1 40.0 MiB)" +
 		whatToSet
+	needOfRaised = " — the streams need 1139MiB when one server holds them all " +
+		"(DLQ 1024.0 MiB, SPANS_P0 74.0 MiB, OBJ_checkpoints_p0 40.0 MiB)" + whatToSet
 	whatToSet = ", next to everything else reserved there: " +
 		"raise max_file_store of every NATS server or " + smallerStreams + "; " +
 		"NATS takes a lower limit only while max_file_store covers what is reserved, " +
@@ -290,13 +292,32 @@ func TestSpaceMovesBetweenStreamsWhenTheLowerLimitGoesFirst(t *testing.T) {
 
 	difftest.Assert(t, "both at once, the lower limit, then the raised one", []provisioned{
 		{
-			Code: rolestack.ExitConfig,
-			Refusal: "ensure stream SPANS_P0: " + refusedByOne + " — the streams need 1139MiB when one server holds them all " +
-				"(DLQ 1024.0 MiB, SPANS_P0 74.0 MiB, OBJ_checkpoints_p0 40.0 MiB)" + whatToSet,
+			Code:    rolestack.ExitConfig,
+			Refusal: "ensure stream SPANS_P0: " + refusedByOne + needOfRaised,
 		},
 		{},
 		{},
 	}, []provisioned{together, lower, then})
+}
+
+func TestARaisedLimitThatOneOfThreeServersCannotHoldIsRefusedByTheSecondRunAtTheLatest(t *testing.T) {
+	stores := []int64{printedByOne + twoPartitions*movedBytes, printedByOne + twoPartitions*movedBytes, printedByOne}
+	cluster := rightstest.StartNATS(t, threeNodes, func(options *server.Options) {
+		options.JetStreamMaxStore = stores[0]
+		stores = stores[1:]
+	})
+	logs := &logtest.Buffer{}
+	config := fullConfig(t, rights.ProvisionerName, cluster.URLs()[0], logtest.Logger(logs), onePartition)
+	mustProvision(t, replicated(config, threeCopies), logs)
+	config.Topology.MaxBytesPerPartition = rightstest.StreamBytes + movedBytes
+
+	provisionOnce(t, config)
+	second := provisionOnce(t, config)
+
+	difftest.Assert(t, "code and refusal of the second run", provisioned{
+		Code:    rolestack.ExitConfig,
+		Refusal: "ensure stream SPANS_P0: " + refusedByOne + needOfRaised,
+	}, second)
 }
 
 func TestAStreamWithoutALimitIsNotInTheNeed(t *testing.T) {
