@@ -4,9 +4,14 @@ import (
 	"math"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/red"
 )
+
+type ServiceNaming func(index int) resource.ServiceRef
 
 func WorstSummary(kind red.PaneKind) red.WindowStats {
 	return red.WindowStats{
@@ -37,4 +42,38 @@ func WithWorstRED(snapshot *topology.Snapshot) *topology.Snapshot {
 	snapshot.Watermark = time.Unix(0, math.MaxInt64)
 	snapshot.WatermarkKnown = true
 	return snapshot
+}
+
+func WorstSnapshot(naming ServiceNaming, nodeCount, edgeCount int) *topology.Snapshot {
+	nodes := worstNodes(naming, nodeCount)
+	edges := make([]topology.EdgeView, 0, edgeCount)
+	for i := range edgeCount {
+		source := i % nodeCount
+		target := (source + 1 + i/nodeCount) % nodeCount
+		edges = append(edges, topology.EdgeView{
+			Source:      nodes[source].ID,
+			Target:      nodes[target].ID,
+			Calls:       math.MaxUint64,
+			FailedCalls: math.MaxUint64,
+		})
+	}
+	return WithWorstRED(&topology.Snapshot{
+		Revision:    math.MaxUint64,
+		GeneratedAt: telemetrytest.Epoch(),
+		Nodes:       nodes,
+		Edges:       edges,
+	})
+}
+
+func worstNodes(naming ServiceNaming, count int) []topology.NodeView {
+	nodes := make([]topology.NodeView, 0, count)
+	for i := range count {
+		node := graph.NewNode(naming(i))
+		node.UnansweredCalls = math.MaxUint64
+		node.UnansweredFailedCalls = math.MaxUint64
+		nodes = append(nodes, topology.NodeView{
+			Node: node,
+		})
+	}
+	return nodes
 }

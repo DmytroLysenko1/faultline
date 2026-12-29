@@ -2,13 +2,12 @@
 
 package connectapi_test
 
-import "testing"
+import (
+	"testing"
 
-const (
-	maxConfiguredNodes = 20_000
-	maxConfiguredEdges = 100_000
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 )
 
 func TestLargestAllowedGraphFitsTheSendLimit(t *testing.T) {
-	checkWorstGraph(t, maxConfiguredNodes, maxConfiguredEdges)
+	checkWorstGraph(t, traffic.MaxServedNodes, traffic.MaxServedEdges)
 }

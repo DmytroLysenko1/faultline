@@ -5,7 +5,6 @@ package connectapi_test
 import (
 	"fmt"
 	"io"
-	"math"
 	"math/rand/v2"
 	"net/http"
 	"runtime"
@@ -19,7 +18,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	faultlinev1 "github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
@@ -39,9 +37,7 @@ const (
 	mebibyte           = 1 << 20
 )
 
-type serviceNaming func(index int) resource.ServiceRef
-
-func randomServices() serviceNaming {
+func randomServices() topologytest.ServiceNaming {
 	source := rand.New(rand.NewPCG(randomSeed, randomSeed))
 	random := func(length int) string {
 		var text strings.Builder
@@ -57,32 +53,6 @@ func randomServices() serviceNaming {
 			Name:      random(resource.MaxServiceNameBytes-randomSuffixDigits) + suffix,
 		}
 	}
-}
-
-func snapshotOf(naming serviceNaming) *topology.Snapshot {
-	nodes := make([]topology.NodeView, 0, probeNodes)
-	for index := range probeNodes {
-		node := graph.NewNode(naming(index))
-		node.UnansweredCalls = math.MaxUint64
-		node.UnansweredFailedCalls = math.MaxUint64
-		nodes = append(nodes, topology.NodeView{Node: node})
-	}
-	edges := make([]topology.EdgeView, 0, probeEdges)
-	for index := range probeEdges {
-		source := index % probeNodes
-		target := (source + 1 + index/probeNodes) % probeNodes
-		edges = append(edges, topology.EdgeView{
-			Source:      nodes[source].ID,
-			Target:      nodes[target].ID,
-			Calls:       math.MaxUint64,
-			FailedCalls: math.MaxUint64,
-		})
-	}
-	return topologytest.WithWorstRED(&topology.Snapshot{
-		Revision: math.MaxUint64,
-		Nodes:    nodes,
-		Edges:    edges,
-	})
 }
 
 func serverPeak(t *testing.T, snapshot *topology.Snapshot, encoding string) int64 {
@@ -129,7 +99,7 @@ func discardResponse(t *testing.T, address string, client *http.Client, encoding
 
 func TestWorstCaseHeapCoversOneGetGraphOnTheRealHandler(t *testing.T) {
 	type args struct {
-		naming   serviceNaming
+		naming   topologytest.ServiceNaming
 		encoding string
 	}
 	model := graphservice.ResponseWeight(probeNodes, probeEdges)
@@ -168,7 +138,7 @@ func TestWorstCaseHeapCoversOneGetGraphOnTheRealHandler(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
-			snapshot := snapshotOf(tt.Args.naming)
+			snapshot := topologytest.WorstSnapshot(tt.Args.naming, probeNodes, probeEdges)
 			treeAndJSON := treeAndJSONBytes(t, snapshot)
 			peak := serverPeak(t, snapshot, tt.Args.encoding)
 			t.Logf("server held %.1f MiB, model %.1f MiB", float64(peak)/mebibyte, float64(model)/mebibyte)
@@ -201,7 +171,7 @@ func treeBytes(t *testing.T, snapshot *topology.Snapshot) uint64 {
 }
 
 func TestResponseTreeModelCoversTheWorstMapping(t *testing.T) {
-	snapshot := snapshotOf(randomServices())
+	snapshot := topologytest.WorstSnapshot(randomServices(), probeNodes, probeEdges)
 	grown := treeBytes(t, snapshot)
 	runtime.KeepAlive(snapshot)
 	if model := graphservice.ResponseTreeBytes(probeNodes, probeEdges); int64(grown) > model {
@@ -221,7 +191,7 @@ func treeAndJSONBytes(t *testing.T, snapshot *topology.Snapshot) int64 {
 }
 
 func TestASlowReaderHoldsOnlyTheWrittenWeight(t *testing.T) {
-	snapshot := snapshotOf(randomServices())
+	snapshot := topologytest.WorstSnapshot(randomServices(), probeNodes, probeEdges)
 	written := graphservice.WrittenWeight(probeNodes, probeEdges)
 	treeAndJSON := treeAndJSONBytes(t, snapshot)
 	tests := []struct {

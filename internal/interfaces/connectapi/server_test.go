@@ -18,6 +18,8 @@ import (
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/hpack"
 
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 )
@@ -229,7 +231,7 @@ func TestAChangedSendTimeoutMovesBothLimits(t *testing.T) {
 				options.Timeout = changedTimeout
 				options.SendTimeout = changedSend
 				server := servePipes(t, &staticReader{
-					Snapshot: snapshotOfNodes(slowClientNodes),
+					Snapshot: topologytest.WorstSnapshot(telemetrytest.WorstService, slowClientNodes, 0),
 				}, options)
 				postInBackground(t, tt.args(t, server), largeGraphRequest(t))
 				server.Served.checkAfter(t, 1, tt.want)

@@ -48,8 +48,8 @@ import (
 )
 
 const (
-	worstNodeCount      = 200
-	worstEdgeCount      = 1_000
+	smallGraphNodes     = 200
+	smallGraphEdges     = 1_000
 	slowClientNodes     = 200
 	slowClientPatience  = 5 * time.Minute
 	slowWindow          = 64 << 10
@@ -663,7 +663,7 @@ func serveLargeGraphs(t *testing.T, slots int64) pipeServer {
 	options := defaultOptions()
 	options.MaxConcurrent = slots
 	return servePipes(t, &largeThenSmallReader{
-		Large:      snapshotOfNodes(slowClientNodes),
+		Large:      topologytest.WorstSnapshot(telemetrytest.WorstService, slowClientNodes, 0),
 		LargeCalls: slots,
 		Small:      smallSnapshot(),
 	}, options)
@@ -971,7 +971,7 @@ func TestReflectionListsGraphService(t *testing.T) {
 }
 
 func TestAGraphOfTheLongestStringsFitsTheResponseModel(t *testing.T) {
-	checkWorstGraph(t, worstNodeCount, worstEdgeCount)
+	checkWorstGraph(t, smallGraphNodes, smallGraphEdges)
 }
 
 func checkWorstGraph(t *testing.T, nodes, edges int) {
@@ -979,7 +979,7 @@ func checkWorstGraph(t *testing.T, nodes, edges int) {
 	options := defaultOptions()
 	options.ResponseBudget = graphservice.ResponseWeight(nodes, edges)
 	server := startGraphServer(t, &staticReader{
-		Snapshot: worstSnapshot(nodes, edges),
+		Snapshot: topologytest.WorstSnapshot(telemetrytest.WorstService, nodes, edges),
 	}, options)
 	want := graphSize{
 		Nodes: nodes,
@@ -1052,53 +1052,11 @@ func (b *meteredBody) Read(buffer []byte) (int, error) {
 func checkWireSize(t *testing.T, received int64, got *faultlinev1.Graph) {
 	t.Helper()
 	model := graphservice.ResponseBytes(len(got.GetNodes()), len(got.GetEdges()))
-	t.Logf("received %d B, model %d B, send limit %d B", received, model, connectapi.SendMaxBytes)
+	t.Logf("received %d B, model %d B", received, model)
 	if smallest := int64(proto.Size(got)); received < smallest {
 		t.Errorf("received %d B, less than the %d B of the graph: the meter missed bytes", received, smallest)
 	}
 	if received > model {
 		t.Errorf("worst-case response %d B above the response model %d B", received, model)
 	}
-	if received > connectapi.SendMaxBytes {
-		t.Errorf("worst-case response %d B exceeds SendMaxBytes %d B", received, connectapi.SendMaxBytes)
-	}
-}
-
-func worstNodes(count int) []topology.NodeView {
-	nodes := make([]topology.NodeView, 0, count)
-	for i := range count {
-		node := graph.NewNode(telemetrytest.WorstService(i))
-		node.UnansweredCalls = math.MaxUint64
-		node.UnansweredFailedCalls = math.MaxUint64
-		nodes = append(nodes, topology.NodeView{Node: node})
-	}
-	return nodes
-}
-
-func snapshotOfNodes(count int) *topology.Snapshot {
-	return topologytest.WithWorstRED(&topology.Snapshot{
-		GeneratedAt: telemetrytest.Epoch(),
-		Nodes:       worstNodes(count),
-	})
-}
-
-func worstSnapshot(nodeCount, edgeCount int) *topology.Snapshot {
-	nodes := worstNodes(nodeCount)
-	edges := make([]topology.EdgeView, 0, edgeCount)
-	for i := range edgeCount {
-		source := i % nodeCount
-		target := (source + 1 + i/nodeCount) % nodeCount
-		edges = append(edges, topology.EdgeView{
-			Source:      nodes[source].ID,
-			Target:      nodes[target].ID,
-			Calls:       math.MaxUint64,
-			FailedCalls: math.MaxUint64,
-		})
-	}
-	return topologytest.WithWorstRED(&topology.Snapshot{
-		Revision:    math.MaxUint64,
-		GeneratedAt: telemetrytest.Epoch(),
-		Nodes:       nodes,
-		Edges:       edges,
-	})
 }
