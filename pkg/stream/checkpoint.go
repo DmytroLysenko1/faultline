@@ -294,7 +294,7 @@ func (w *Watermark) candidateArrived() bool {
 	if !w.maxCandidate.Known {
 		return true
 	}
-	return w.MaxReceivedAt.Known && !w.maxCandidate.Time.After(w.MaxReceivedAt.Time)
+	return w.MaxReceivedAt.Known && notAfter(w.maxCandidate, w.MaxReceivedAt.Time).Time.Equal(w.maxCandidate.Time)
 }
 
 func (w *Watermark) candidateFits() bool {
