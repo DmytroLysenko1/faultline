@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -30,6 +31,7 @@ import (
 	framed "github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
@@ -397,22 +399,57 @@ type terminalArgs struct {
 	pointerEpoch uint64
 }
 
-func (w *world) uploadsOver(t *testing.T, name string) *natsjs.Link {
+type loggedReads struct {
+	jetstream.Stream
+
+	log    *slog.Logger
+	number atomic.Int64
+}
+
+func (r *loggedReads) GetMsg(
+	ctx context.Context,
+	sequence uint64,
+	options ...jetstream.GetMsgOpt,
+) (*jetstream.RawStreamMsg, error) {
+	read := r.log.With("number", r.number.Add(1), "sequence", sequence)
+	read.Info("read asked")
+	found, err := r.Stream.GetMsg(ctx, sequence, options...)
+	read.Info("read answered", "error", err)
+	return found, err
+}
+
+func (w *world) readsWithoutBase64(t *testing.T) jetstream.Stream {
+	t.Helper()
+	name := objStreamPrefix + w.options.objectBucket()
+	stream, err := w.operator.Stream(t.Context(), name)
+	if err != nil {
+		t.Fatalf("operator bucket: %v", err)
+	}
+	config := stream.CachedInfo().Config
+	config.AllowDirect = true
+	direct, err := w.operator.UpdateStream(t.Context(), config)
+	if err != nil {
+		t.Fatalf("allow direct reads of %s: %v", name, err)
+	}
+	return direct
+}
+
+func (w *world) uploadsOver(t *testing.T, name string) (*natsjs.Link, *logtest.Buffer) {
 	t.Helper()
 	link := natsunittest.DialAs(t, w.proxy.URL(), natsjstest.WriteCreds(t), name).Publish
 	data, err := jetstream.New(link.NATS)
 	if err != nil {
 		t.Fatalf("jetstream: %v", err)
 	}
-	read, err := w.operator.Stream(t.Context(), objStreamPrefix+w.options.objectBucket())
-	if err != nil {
-		t.Fatalf("operator bucket: %v", err)
-	}
+	reads := &logtest.Buffer{}
 	w.store.buckets.data = data
-	w.store.buckets.read = read
+	w.store.buckets.read = &loggedReads{
+		Stream: w.readsWithoutBase64(t),
+		log:    slog.New(slog.NewJSONHandler(reads, nil)),
+	}
 	w.store.chunkBytes = overSocketBuffers
 	w.store.options.VerifyRate = patientReadBack
-	return link
+	return link, reads
 }
 
 func imageWithSectionsOf(t *testing.T, size int) []byte {
@@ -434,7 +471,7 @@ func imageWithSectionsOf(t *testing.T, size int) []byte {
 
 func TestAnUploadSurvivesAServerThatPausesLongerThanTheWriteBudget(t *testing.T) {
 	w := startWorld(t)
-	link := w.uploadsOver(t, pausedClient)
+	link, reads := w.uploadsOver(t, pausedClient)
 	sink, _ := w.started(t)
 	paused := newGate(t)
 	w.holdFirst(paused, natsjstest.Prefixed(pauseSubject))
@@ -451,10 +488,10 @@ func TestAnUploadSurvivesAServerThatPausesLongerThanTheWriteBudget(t *testing.T)
 
 	paused.release()
 
-	stats := w.settled(t, func(stats *Stats) bool {
-		return stats.Cycles > 0
-	})
-	if stats.Committed != 1 {
+	waittest.EventuallyLogged(t, "the paused upload settled", func() bool {
+		return w.store.Stats().Cycles > 0
+	}, reads)
+	if stats := w.store.Stats(); stats.Committed != 1 {
 		t.Errorf("the paused upload was not committed: %s", droppedText(stats))
 	}
 }
