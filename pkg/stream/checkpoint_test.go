@@ -12,6 +12,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
+	"github.com/DmytroLysenko1/faultline/pkg/checkpoint/checkpointtest"
 	"github.com/DmytroLysenko1/faultline/pkg/stream"
 )
 
@@ -297,19 +298,6 @@ func TestAWatermarkCheckpointRefusesAWatermarkOffItsLatestCandidate(t *testing.T
 	}
 }
 
-func watermarkBytes(t *testing.T, watermark *stream.Watermark) []byte {
-	t.Helper()
-	var out bytes.Buffer
-	w := checkpoint.NewWriter(&out, 1)
-	w.Begin(windowsSection)
-	watermark.WriteCheckpoint(w)
-	w.End()
-	if err := w.Err(); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	return out.Bytes()
-}
-
 func TestAWatermarkThatOnlyAdvancedIsRestored(t *testing.T) {
 	known := func(moment time.Time) stream.Mark {
 		return stream.Mark{
@@ -362,7 +350,7 @@ func TestAWatermarkThatOnlyAdvancedIsRestored(t *testing.T) {
 					t.Fatalf("NewWatermark: %v", err)
 				}
 				tt.advance(original)
-				written := watermarkBytes(t, original)
+				written := checkpointtest.Section(t, 1, windowsSection, original.WriteCheckpoint)
 				reader := checkpoint.NewReader(bytes.NewReader(written))
 				reader.Begin(windowsSection)
 
@@ -372,7 +360,7 @@ func TestAWatermarkThatOnlyAdvancedIsRestored(t *testing.T) {
 				if err := errors.Join(err, reader.Finish()); err != nil {
 					t.Fatalf("restore: %v", err)
 				}
-				if !bytes.Equal(written, watermarkBytes(t, restored)) {
+				if !bytes.Equal(written, checkpointtest.Section(t, 1, windowsSection, restored.WriteCheckpoint)) {
 					t.Error("the restored watermark writes other bytes")
 				}
 			})

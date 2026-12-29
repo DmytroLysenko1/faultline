@@ -12,6 +12,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/cardinality"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/handle"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
+	"github.com/DmytroLysenko1/faultline/pkg/checkpoint/checkpointtest"
 )
 
 const (
@@ -64,19 +65,6 @@ func (run *registryRun) steps(rng *rand.Rand, count int) registryLog {
 	return log
 }
 
-func registryCheckpoint(t *testing.T, registry *cardinality.Registry) []byte {
-	t.Helper()
-	var out bytes.Buffer
-	w := checkpoint.NewWriter(&out, 1)
-	w.Begin(registrySection)
-	registry.WriteCheckpoint(w)
-	w.End()
-	if err := w.Err(); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	return out.Bytes()
-}
-
 func restoreRegistry(limit int, data []byte) (*cardinality.Registry, error) {
 	r := checkpoint.NewReader(bytes.NewReader(data))
 	r.Begin(registrySection)
@@ -97,12 +85,12 @@ func TestARestoredRegistryContinuesLikeTheOriginal(t *testing.T) {
 		}
 		original := &registryRun{registry: registry}
 		original.steps(rng, rng.IntN(restoreSteps))
-		data := registryCheckpoint(t, registry)
+		data := checkpointtest.Section(t, 1, registrySection, registry.WriteCheckpoint)
 		restoredRegistry, err := restoreRegistry(smallLimit, data)
 		if err != nil {
 			t.Fatalf("scenario %d: restore: %v", scenario, err)
 		}
-		if !bytes.Equal(data, registryCheckpoint(t, restoredRegistry)) {
+		if !bytes.Equal(data, checkpointtest.Section(t, 1, registrySection, restoredRegistry.WriteCheckpoint)) {
 			t.Fatalf("scenario %d: a restored registry writes other bytes", scenario)
 		}
 		restored := &registryRun{registry: restoredRegistry, held: append([]holding(nil), original.held...)}

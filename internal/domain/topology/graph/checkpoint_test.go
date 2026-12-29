@@ -20,6 +20,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/handle"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/role"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
+	"github.com/DmytroLysenko1/faultline/pkg/checkpoint/checkpointtest"
 )
 
 const (
@@ -93,15 +94,7 @@ func applyChanges(g *graph.Graph, rng *rand.Rand, from time.Time, count int) (gr
 
 func graphCheckpoint(t *testing.T, g *graph.Graph) []byte {
 	t.Helper()
-	var out bytes.Buffer
-	w := checkpoint.NewWriter(&out, clock.FirstAgeingVersion)
-	w.Begin(graphSection)
-	g.WriteCheckpoint(w)
-	w.End()
-	if err := w.Err(); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	return out.Bytes()
+	return checkpointtest.Section(t, clock.FirstAgeingVersion, graphSection, g.WriteCheckpoint)
 }
 
 func restoreGraph(limits graph.Limits, data []byte) (*graph.Graph, error) {

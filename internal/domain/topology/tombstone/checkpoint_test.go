@@ -13,6 +13,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/role"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/tombstone"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
+	"github.com/DmytroLysenko1/faultline/pkg/checkpoint/checkpointtest"
 )
 
 const (
@@ -52,19 +53,6 @@ func steps(set *tombstone.Set, rng *rand.Rand, now *time.Duration, count int) se
 	return log
 }
 
-func setCheckpoint(t *testing.T, set *tombstone.Set) []byte {
-	t.Helper()
-	var out bytes.Buffer
-	w := checkpoint.NewWriter(&out, 1)
-	w.Begin(tombstoneSection)
-	set.WriteCheckpoint(w)
-	w.End()
-	if err := w.Err(); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	return out.Bytes()
-}
-
 func restoreSet(limit int, data []byte) (tombstone.Set, error) {
 	r := checkpoint.NewReader(bytes.NewReader(data))
 	r.Begin(tombstoneSection)
@@ -85,12 +73,12 @@ func TestARestoredSetSuppressesAndExpiresLikeTheOriginal(t *testing.T) {
 		}
 		var now time.Duration
 		steps(&original, rng, &now, rng.IntN(restoreSteps))
-		data := setCheckpoint(t, &original)
+		data := checkpointtest.Section(t, 1, tombstoneSection, original.WriteCheckpoint)
 		restored, err := restoreSet(restoreLimit, data)
 		if err != nil {
 			t.Fatalf("scenario %d: restore: %v", scenario, err)
 		}
-		if !bytes.Equal(data, setCheckpoint(t, &restored)) {
+		if !bytes.Equal(data, checkpointtest.Section(t, 1, tombstoneSection, restored.WriteCheckpoint)) {
 			t.Fatalf("scenario %d: a restored set writes other bytes", scenario)
 		}
 		seed := rng.Uint64()
