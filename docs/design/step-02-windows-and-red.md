@@ -981,6 +981,8 @@ type Config struct {
 func (c Config) Validate() error
 func (c Config) Slots() int
 func (c Config) WindowOf(t time.Time) Window
+func (c Config) WatermarkAt(newest time.Time) time.Time  // newest − Delay; одно правило для Advance, проверки чекпоинта и CompleteFrom
+func (c Config) OldestAccepted(mark time.Time) time.Time // mark − AllowedLateness: спан старше отбрасывается
 
 type Window struct {
 	ID         int64
@@ -1003,7 +1005,7 @@ type Mark struct {
 	Known bool
 }
 
-type Watermark struct { Current, MaxReceivedAt, CoverageStart Mark; /* delay, lateness, maxCandidate — внутренние */ } // CoverageStart — watermark первого пакета − lateness
+type Watermark struct { Current, MaxReceivedAt, CoverageStart Mark; /* cfg, maxCandidate — внутренние */ } // CoverageStart — watermark первого пакета − lateness
 func NewWatermark(cfg Config) (*Watermark, error)              // партиций до шага 3 нет
 func (w *Watermark) Advance(receivedAt time.Time, candidate Mark) Mark // кандидат пакета или пульса, прижатый к receivedAt (I9); Known=false — watermark не двигается
 func (w *Watermark) Anchor(batchCandidate Mark, receivedAt time.Time) time.Time // кандидат пакета, иначе max кандидат, иначе receivedAt
@@ -1236,6 +1238,7 @@ func (t *Traffic) View() View     // срезы — сами сводки traffi
 func (l *Limits) CompleteFrom(receivedAt time.Time) time.Time // начало первого целого окна, если чтение началось в receivedAt
 func (c *Continuity) Follow(received *batch.Batch, adjacent bool) // одно правило на запись: новая граница, данные или ничего;
 	// adjacent — запись идёт сразу за предыдущей. Граница — позднее из StampedAt и ReceivedAt; пульс не экспорт, в том числе после разрыва
+func (c *Continuity) Forget() // граница становится неизвестной, паузы забыты
 func (t *Traffic) Resume(kept Continuity, stampedAt time.Time) error // граница и паузы из чекпоинта; невозможная — ErrCorrupt
 type View struct {
 	Nodes, Edges []SubjectRED     // индекс = хэндл
