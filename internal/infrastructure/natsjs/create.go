@@ -3,6 +3,7 @@ package natsjs
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -25,7 +26,7 @@ func CreateStream(ctx context.Context, js jetstream.JetStream, want *jetstream.S
 	if definite(second) {
 		return second
 	}
-	return fmt.Errorf("%w: no second answer: %w", refusal, cmp.Or(ctx.Err(), second))
+	return fmt.Errorf("%w: %w", refusal, undecided(ctx, second))
 }
 
 type clusterLink interface {
@@ -39,6 +40,14 @@ func oneServer(link clusterLink) bool {
 
 func definite(answer error) bool {
 	return answer == nil || Replied(answer) && !Temporary(answer)
+}
+
+func undecided(ctx context.Context, second error) error {
+	last := cmp.Or(ctx.Err(), second)
+	if answer, answered := errors.AsType[*jetstream.APIError](second); answered {
+		last = fmt.Errorf("%w: %w", answer, last)
+	}
+	return fmt.Errorf("no definite second answer: %w", last)
 }
 
 func createOnFreshReports(ctx context.Context, js jetstream.JetStream, want *jetstream.StreamConfig) error {

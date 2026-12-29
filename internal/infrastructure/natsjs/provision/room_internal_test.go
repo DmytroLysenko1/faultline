@@ -35,6 +35,8 @@ const (
 	neededByThree    = threePartitions*(rightstest.StreamBytes+checkpointBucketBytes) + natsjs.DeadLetterMaxBytes
 	printedByOne     = 1129 << 20
 	movedBytes       = 10 << 20
+	fillerBytes      = twoPartitions * movedBytes
+	fillerStream     = "FILLER"
 	unevenBytes      = rightstest.StreamBytes - 1
 	ownerOnly        = 0o600
 
@@ -302,30 +304,99 @@ func TestSpaceMovesBetweenStreamsWhenTheLowerLimitGoesFirst(t *testing.T) {
 	}, []provisioned{together, lower, then})
 }
 
-func TestARaisedLimitReachesEveryServerOnceTheOneWithoutRoomGetsIt(t *testing.T) {
-	enough := int64(printedByOne + twoPartitions*movedBytes)
-	stores := []int64{enough, enough, printedByOne}
-	var small *server.Options
+type unequalServers struct {
+	cluster *natsjstest.Cluster
+	config  *Config
+	logs    *logtest.Buffer
+	stream  string
+	behind  int
+	raised  int64
+}
+
+func TestTheNextRunRaisesAJournalOnTheServerThatGotRoomMeanwhile(t *testing.T) {
+	servers := raisedOnTwoOfThree(t, "SPANS_P0", func(config *Config) int64 {
+		config.Topology.MaxBytesPerPartition = rightstest.StreamBytes + movedBytes
+		return config.Topology.MaxBytesPerPartition
+	})
+	natsjstest.DropStream(t, servers.cluster.URLs()[0], fillerStream)
+
+	mustProvision(t, servers.config, servers.logs)
+
+	servers.awaitTheRaisedLimit(t)
+}
+
+func TestARestartWithRoomRaisesABucketThatTheNextRunDoesNotAskFor(t *testing.T) {
+	servers := raisedOnTwoOfThree(t, objectStreamP0, func(config *Config) int64 {
+		config.Checkpoint.MaxBytes = checkpointBucketBytes + movedBytes
+		return config.Checkpoint.MaxBytes
+	})
+	natsjstest.DropStream(t, servers.cluster.URLs()[0], fillerStream)
+
+	servers.cluster.Stop(servers.behind)
+	servers.cluster.Restart(servers.behind)
+	servers.cluster.AwaitLeader()
+
+	servers.awaitTheRaisedLimit(t)
+	mustProvision(t, servers.config, servers.logs)
+}
+
+func raisedOnTwoOfThree(t *testing.T, stream string, raise func(config *Config) int64) *unequalServers {
+	t.Helper()
 	cluster := rightstest.StartNATS(t, threeNodes, func(options *server.Options) {
-		small = options
-		options.JetStreamMaxStore = stores[0]
-		stores = stores[1:]
+		options.JetStreamMaxStore = printedByOne + fillerBytes
+		options.Tags.Add(options.ServerName)
 	})
 	logs := &logtest.Buffer{}
-	config := fullConfig(t, rights.ProvisionerName, cluster.URLs()[0], logtest.Logger(logs), onePartition)
-	mustProvision(t, replicated(config, threeCopies), logs)
-	config.Topology.MaxBytesPerPartition = rightstest.StreamBytes + movedBytes
-	provisionOnce(t, config)
-	cluster.Stop(threeNodes - 1)
-	small.JetStreamMaxStore = enough
-	cluster.Restart(threeNodes - 1)
-	cluster.AwaitLeader()
-
+	url := cluster.URLs()[0]
+	config := replicated(fullConfig(t, rights.ProvisionerName, url, logtest.Logger(logs), onePartition), threeCopies)
 	mustProvision(t, config, logs)
+	info, _ := natsjstest.StreamInfo(t, url, stream)
+	behind := slices.IndexFunc(cluster.Servers, func(running *server.Server) bool {
+		return !running.JetStreamIsLeader() && running.Name() != info.Cluster.Leader
+	})
+	fill(t, url, cluster.Servers[behind].Name())
+	half := slices.Repeat([]int64{info.Config.MaxBytes}, threeNodes)
+	raised := raise(config)
+	for node := range half {
+		if node != behind {
+			half[node] = raised
+		}
+	}
 
-	const raised = rightstest.StreamBytes + movedBytes
+	provisionOnce(t, config)
+
+	waittest.Eventually(t, "the old limit on the server without room only", func() bool {
+		return slices.Equal(half, limitOnEachServer(t, cluster, stream))
+	})
+	return &unequalServers{
+		cluster: cluster,
+		config:  config,
+		logs:    logs,
+		stream:  stream,
+		behind:  behind,
+		raised:  raised,
+	}
+}
+
+func fill(t *testing.T, url, node string) {
+	t.Helper()
+	_, err := natsjstest.JetStream(t, url).CreateStream(t.Context(), jetstream.StreamConfig{
+		Name:     fillerStream,
+		MaxBytes: fillerBytes,
+		Placement: &jetstream.Placement{
+			Tags: []string{node},
+		},
+	})
+	if err != nil {
+		t.Fatalf("fill %s: %v", node, err)
+	}
+}
+
+func (s *unequalServers) awaitTheRaisedLimit(t *testing.T) {
+	t.Helper()
+	want := slices.Repeat([]int64{s.raised}, threeNodes)
 	waittest.Eventually(t, "the raised limit on every server", func() bool {
-		return slices.Equal([]int64{raised, raised, raised}, limitOnEachServer(t, cluster, "SPANS_P0"))
+		return slices.Equal(want, limitOnEachServer(t, s.cluster, s.stream))
 	})
 }
 

@@ -30,7 +30,7 @@ func withoutRoomOutcome(config *Config) func(*rolestack.Observed) rolestack.Outc
 		listed := membudget.LargestFirst(limits, (*membudget.Contribution).Sized)
 		return rolestack.Outcome{
 			Code: rolestack.ExitConfig,
-			Hint: fmt.Sprintf(roomHint, size.Format(enough), listed, config.Smaller),
+			Hint: fmt.Sprintf(roomHint, size.Format(enough), listed, config.SizeAdvice),
 		}
 	}
 }

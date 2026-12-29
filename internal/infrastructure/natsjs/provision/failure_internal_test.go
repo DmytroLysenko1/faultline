@@ -117,13 +117,13 @@ func TestProvisionExitsTwoOnADriftAndReportsATimeoutOnlyForACallItsBudgetCut(t *
 		{
 			name: "no room as the budget ran out",
 			args: args{
-				err:   fmt.Errorf("ensure stream DLQ: %w: no second answer: %w", natsjstest.NoRoom(t), context.DeadlineExceeded),
+				err:   fmt.Errorf("ensure stream DLQ: %w: no definite second answer: %w", natsjstest.NoRoom(t), context.DeadlineExceeded),
 				spent: true,
 			},
 			want: verdict{
 				Code: rolestack.ExitConfig,
 				Refusal: "provision ran out of its budget: ensure stream DLQ: " + refusedByOne +
-					": no second answer: context deadline exceeded" + needOfOne,
+					": no definite second answer: context deadline exceeded" + needOfOne,
 			},
 		},
 		{

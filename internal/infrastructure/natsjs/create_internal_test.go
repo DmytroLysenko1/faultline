@@ -180,7 +180,7 @@ func TestAStreamWithALimitIsCreatedInAClusterOnlyOnFreshReports(t *testing.T) {
 				Ended: 3200 * time.Millisecond,
 				Refusal: "nats: nats: API error: code=503 err_code=10005 " +
 					"description=no suitable peers for placement, insufficient storage: " +
-					"no second answer: context deadline exceeded",
+					"no definite second answer: context deadline exceeded",
 				Full: true,
 			},
 		},
@@ -195,7 +195,8 @@ func TestAStreamWithALimitIsCreatedInAClusterOnlyOnFreshReports(t *testing.T) {
 				Ended: 3200 * time.Millisecond,
 				Refusal: "nats: nats: API error: code=503 err_code=10005 " +
 					"description=no suitable peers for placement, insufficient storage: " +
-					"no second answer: context deadline exceeded",
+					"no definite second answer: nats: API error: code=503 err_code=10008 " +
+					"description=JetStream system temporarily unavailable: context deadline exceeded",
 				Full: true,
 			},
 		},
@@ -210,7 +211,7 @@ func TestAStreamWithALimitIsCreatedInAClusterOnlyOnFreshReports(t *testing.T) {
 				Ended: 3 * time.Second,
 				Refusal: "nats: nats: API error: code=503 err_code=10005 " +
 					"description=no suitable peers for placement, insufficient storage: " +
-					"no second answer: nats: connection closed",
+					"no definite second answer: nats: connection closed",
 				Full: true,
 			},
 		},
@@ -237,7 +238,7 @@ func TestAStreamWithALimitIsCreatedInAClusterOnlyOnFreshReports(t *testing.T) {
 				Ended: 2 * time.Second,
 				Refusal: "nats: nats: API error: code=503 err_code=10005 " +
 					"description=no suitable peers for placement, insufficient storage: " +
-					"no second answer: context canceled",
+					"no definite second answer: context canceled",
 				Full: true,
 			},
 		},
@@ -274,7 +275,7 @@ func TestAStreamWithALimitIsCreatedInAClusterOnlyOnFreshReports(t *testing.T) {
 				Ended: 2 * time.Second,
 				Refusal: "nats: nats: API error: code=503 err_code=10005 " +
 					"description=no suitable peers for placement, insufficient storage: " +
-					"no second answer: context deadline exceeded",
+					"no definite second answer: context deadline exceeded",
 				Full: true,
 			},
 		},
@@ -456,6 +457,7 @@ func TestNATSStillNamesTheReasonsThatAreNotForSpace(t *testing.T) {
 		}
 	}
 	withoutTheOthers := threeCopies(t, js, "SECOND")
+	t.Logf("NATS says %v; %v", atItsLimit, withoutTheOthers)
 
 	difftest.Assert(t, "full when another server has no room", []bool{false, false}, []bool{
 		placementFull(difftest.ErrText(atItsLimit) + ", insufficient storage"),

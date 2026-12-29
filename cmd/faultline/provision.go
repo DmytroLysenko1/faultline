@@ -38,7 +38,7 @@ func provisionConfig(
 		Topology:       cfg.Streams,
 		Checkpoint:     cfg.ProvisionCheckpoint(),
 		Lease:          cfg.Lease(logger),
-		Smaller:        membudget.Advice(partition.SmallerStreams(), fieldEnv().rename),
+		SizeAdvice:     membudget.Advice(partition.SmallerStreams(), fieldEnv().rename),
 		Logger:         logger,
 	}
 }
