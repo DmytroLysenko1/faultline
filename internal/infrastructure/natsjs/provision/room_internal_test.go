@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
 const (
@@ -33,7 +35,7 @@ const (
 	neededByThree    = threePartitions*(rightstest.StreamBytes+checkpointBucketBytes) + natsjs.DeadLetterMaxBytes
 	printedByOne     = 1129 << 20
 	movedBytes       = 10 << 20
-	unevenBytes      = 100_000_000
+	unevenBytes      = rightstest.StreamBytes - 1
 	ownerOnly        = 0o600
 
 	refusedByOne     = "nats: API error: code=500 err_code=10047 description=insufficient storage resources available"
@@ -176,8 +178,8 @@ func TestTheNeedOfTheRefusalIsEnoughWhenItIsTypedIntoTheConfigOfNATS(t *testing.
 
 	difftest.Assert(t, "code and refusal", provisioned{
 		Code: rolestack.ExitConfig,
-		Refusal: bucketRefused + refusedByOne + " — the streams need 1160MiB when one server holds them all " +
-			"(DLQ 1024.0 MiB, SPANS_P0 95.4 MiB, OBJ_checkpoints_p0 40.0 MiB)" + whatToSet,
+		Refusal: bucketRefused + refusedByOne + " — the streams need 1128MiB when one server holds them all " +
+			"(DLQ 1024.0 MiB, SPANS_P0 64.0 MiB, OBJ_checkpoints_p0 40.0 MiB)" + whatToSet,
 	}, refused)
 	raised := rightstest.StartNATS(t, singleNode, storing(readByNATS(t, printedNeed(refused.Refusal)))).URLs()[0]
 	config = fullConfig(t, rights.ProvisionerName, raised, logtest.Logger(logs), onePartition)
@@ -300,9 +302,12 @@ func TestSpaceMovesBetweenStreamsWhenTheLowerLimitGoesFirst(t *testing.T) {
 	}, []provisioned{together, lower, then})
 }
 
-func TestARaisedLimitThatOneOfThreeServersCannotHoldIsRefusedByTheSecondRunAtTheLatest(t *testing.T) {
-	stores := []int64{printedByOne + twoPartitions*movedBytes, printedByOne + twoPartitions*movedBytes, printedByOne}
+func TestARaisedLimitReachesEveryServerOnceTheOneWithoutRoomGetsIt(t *testing.T) {
+	enough := int64(printedByOne + twoPartitions*movedBytes)
+	stores := []int64{enough, enough, printedByOne}
+	var small *server.Options
 	cluster := rightstest.StartNATS(t, threeNodes, func(options *server.Options) {
+		small = options
 		options.JetStreamMaxStore = stores[0]
 		stores = stores[1:]
 	})
@@ -310,14 +315,41 @@ func TestARaisedLimitThatOneOfThreeServersCannotHoldIsRefusedByTheSecondRunAtThe
 	config := fullConfig(t, rights.ProvisionerName, cluster.URLs()[0], logtest.Logger(logs), onePartition)
 	mustProvision(t, replicated(config, threeCopies), logs)
 	config.Topology.MaxBytesPerPartition = rightstest.StreamBytes + movedBytes
-
 	provisionOnce(t, config)
-	second := provisionOnce(t, config)
+	cluster.Stop(threeNodes - 1)
+	small.JetStreamMaxStore = enough
+	cluster.Restart(threeNodes - 1)
+	cluster.AwaitLeader()
 
-	difftest.Assert(t, "code and refusal of the second run", provisioned{
-		Code:    rolestack.ExitConfig,
-		Refusal: "ensure stream SPANS_P0: " + refusedByOne + needOfRaised,
-	}, second)
+	mustProvision(t, config, logs)
+
+	const raised = rightstest.StreamBytes + movedBytes
+	waittest.Eventually(t, "the raised limit on every server", func() bool {
+		return slices.Equal([]int64{raised, raised, raised}, limitOnEachServer(t, cluster, "SPANS_P0"))
+	})
+}
+
+func limitOnEachServer(t *testing.T, cluster *natsjstest.Cluster, stream string) []int64 {
+	t.Helper()
+	var limits []int64
+	for _, running := range cluster.Servers {
+		info, err := running.Jsz(&server.JSzOptions{
+			Accounts: true,
+			Streams:  true,
+			Config:   true,
+		})
+		if err != nil {
+			t.Fatalf("read the streams of %s: %v", running.Name(), err)
+		}
+		for _, account := range info.AccountDetails {
+			for i := range account.Streams {
+				if account.Streams[i].Name == stream {
+					limits = append(limits, account.Streams[i].Config.MaxBytes)
+				}
+			}
+		}
+	}
+	return limits
 }
 
 func TestAStreamWithoutALimitIsNotInTheNeed(t *testing.T) {

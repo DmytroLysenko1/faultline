@@ -395,3 +395,15 @@ func TestTheAdvisedMemoryIsTheLeastTheNextStartAccepts(t *testing.T) {
 		})
 	}
 }
+
+func TestAnAdviceWithoutAnExcessAsksForNothingLess(t *testing.T) {
+	advice := membudget.Advice([]membudget.Remedy{
+		membudget.LowerTo(fieldCredit, membudget.Share{
+			Bytes: 2 * size.MiB,
+			Least: size.MiB,
+		}),
+		membudget.Raise(fieldWindow),
+	}, inCapitals)
+
+	difftest.Assert(t, "advice", "lower FEED_CREDIT to 2MiB or raise STREAM_WINDOW", advice)
+}
