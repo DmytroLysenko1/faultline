@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -24,9 +25,17 @@ const (
 	anyPort      = -1
 	nodeFormat   = "n%d"
 	routeScheme  = "nats-route"
+
+	nodesWithoutTwoQuorums = 3
 )
 
-var errStartFailed = errors.New("nats server stopped during start")
+var (
+	errStartFailed   = errors.New("nats server stopped during start")
+	errNoMetaLeader  = errors.New("no running server leads the metadata group")
+	errCountDiffers  = errors.New("the metadata leader does not count as many nodes as run")
+	errNodeBehind    = errors.New("a node has not caught up with the metadata leader")
+	errJetStreamDown = errors.New("JetStream is not enabled")
+)
 
 type Cluster struct {
 	tb         testing.TB
@@ -44,6 +53,9 @@ func Start(tb testing.TB, nodes int, configure ...func(*server.Options)) *Cluste
 	store := tb.TempDir()
 	tb.Cleanup(cluster.stopAll)
 	for node := range nodes {
+		if node >= nodesWithoutTwoQuorums {
+			cluster.AwaitLeader()
+		}
 		options := cluster.memberOptions(store, node, nodes, configure)
 		if nodes > 1 {
 			cluster.inspectWith(options)
@@ -144,7 +156,7 @@ func (c *Cluster) Restart(node int) {
 
 func (c *Cluster) AwaitLeader() {
 	c.tb.Helper()
-	waittest.EventuallyEvery(c.tb, "a JetStream metadata leader", SettleWithin, leaderPoll, c.hasLeader)
+	waittest.SettleEvery(c.tb, "a JetStream metadata leader of every node", SettleWithin, leaderPoll, c.leaderOfEveryNode)
 }
 
 func (c *Cluster) awaitReady(node int) {
@@ -181,16 +193,38 @@ func (c *Cluster) run(node int) {
 	c.logs[node] = log
 }
 
-func (c *Cluster) hasLeader() bool {
+func (c *Cluster) leaderOfEveryNode() error {
 	if len(c.Servers) == 1 {
-		return c.Servers[0].JetStreamEnabled()
+		return jetStreamRuns(c.Servers[0])
 	}
-	for _, running := range c.Servers {
-		if up(running) && running.JetStreamIsLeader() {
-			return len(running.JetStreamClusterPeers()) == c.running()
-		}
+	position := slices.IndexFunc(c.Servers, leadsMetadata)
+	if position < 0 {
+		return errNoMetaLeader
 	}
-	return false
+	leader := c.Servers[position]
+	counted := slices.Sorted(slices.Values(leader.JetStreamClusterPeers()))
+	if running := c.running(); len(counted) != running {
+		return fmt.Errorf("%w: %s counts %v, %d running", errCountDiffers, leader.Name(), counted, running)
+	}
+	if behind := slices.IndexFunc(c.Servers, lagsBehind); behind >= 0 {
+		return fmt.Errorf("%w: %s", errNodeBehind, c.Servers[behind].Name())
+	}
+	return nil
+}
+
+func jetStreamRuns(single *server.Server) error {
+	if !single.JetStreamEnabled() {
+		return errJetStreamDown
+	}
+	return nil
+}
+
+func leadsMetadata(node *server.Server) bool {
+	return up(node) && node.JetStreamIsLeader()
+}
+
+func lagsBehind(node *server.Server) bool {
+	return up(node) && !node.JetStreamIsCurrent()
 }
 
 func (c *Cluster) running() int {

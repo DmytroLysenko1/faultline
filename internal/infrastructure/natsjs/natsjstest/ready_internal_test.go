@@ -173,15 +173,7 @@ func TestReadyNamesWhyANodeDidNotStart(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cluster := &Cluster{
-				tb: t,
-			}
-			t.Cleanup(cluster.stopAll)
-			options := nodeOptions(t.TempDir(), 0)
-			tt.args(options)
-			cluster.launch(0, options)
-
-			err := cluster.ready(0)
+			err := launched(t, tt.args).ready(0)
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("ready = %v, want %v", err, tt.wantErr)
