@@ -81,13 +81,13 @@ func (r Reason) retryable() bool {
 
 const (
 	codeAccountLimits        jetstream.ErrorCode = 10002
-	codeNoSuitablePeers      jetstream.ErrorCode = 10005
+	CodeNoSuitablePeers      jetstream.ErrorCode = 10005
 	codeClusterUnavailable   jetstream.ErrorCode = 10008
 	codeNotLeader            jetstream.ErrorCode = 10009
 	codeMaximumConsumers     jetstream.ErrorCode = 10026
 	codeTooManyRequests      jetstream.ErrorCode = 10167
 	codeInsufficientResource jetstream.ErrorCode = 10023
-	codeStorageResources     jetstream.ErrorCode = 10047
+	CodeStorageResources     jetstream.ErrorCode = 10047
 	codeMessageTooLarge      jetstream.ErrorCode = 10054
 	codeStreamMismatch       jetstream.ErrorCode = 10060
 	codeStoreFailed          jetstream.ErrorCode = 10077
@@ -101,12 +101,12 @@ const (
 var codeReasons = map[jetstream.ErrorCode]Reason{
 	codeAccountLimits:        ReasonAccountLimits,
 	codeMaximumConsumers:     ReasonAccountLimits,
-	codeNoSuitablePeers:      ReasonInsufficientResources,
+	CodeNoSuitablePeers:      ReasonInsufficientResources,
 	codeClusterUnavailable:   ReasonNoResponders,
 	codeNotLeader:            ReasonNoResponders,
 	codeTooManyRequests:      ReasonNoResponders,
 	codeInsufficientResource: ReasonInsufficientResources,
-	codeStorageResources:     ReasonInsufficientResources,
+	CodeStorageResources:     ReasonInsufficientResources,
 	codeMessageTooLarge:      ReasonTooLarge,
 	codeStreamMismatch:       ReasonStreamMismatch,
 	codeHeaderTooLarge:       ReasonTooLarge,

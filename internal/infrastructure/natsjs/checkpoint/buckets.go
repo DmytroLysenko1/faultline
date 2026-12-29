@@ -174,6 +174,15 @@ func bucketWants(options *Options, window time.Duration) []bucketWant {
 	}
 }
 
+func (o *Options) StreamConfigs() []jetstream.StreamConfig {
+	wants := bucketWants(o, dedupWindow)
+	configs := make([]jetstream.StreamConfig, 0, len(wants))
+	for i := range wants {
+		configs = append(configs, wants[i].config)
+	}
+	return configs
+}
+
 func prepareBuckets(
 	ctx context.Context,
 	js jetstream.JetStream,

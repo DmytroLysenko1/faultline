@@ -154,6 +154,17 @@ The skeleton runs one `faultline all` pod (the image entrypoint) and one NATS po
 
 `faultline provision` creates or updates the streams `SPANS_*`, `DLQ` and the checkpoint and lease buckets to exactly the wanted limits from the same variables as the roles (`CHECKPOINT_DIR` included), then exits 0; two runs at once converge. It runs once after NATS is up and before the roles with the `provisioner` creds; creds that cannot create streams exit 2 with `these creds cannot create streams — use the provisioner creds`. A stream shrunk below what it holds logs Warn `provision.shrunk_below_usage{diff, bucket, want, used, ratio}` (nothing is evicted, publishing waits for the reader); a checkpoint bucket that holds more than wanted keeps its current limit with Warn `provision.used_above_want{diff, bucket, want, used, ratio}` (`used` is what the bucket holds, `ratio` = used / want), and the next provision after the space is freed sets the wanted limit. Without `NATS_CREDS_FILE` the roles keep creating the topology themselves. In the demo `make demo-1` runs it as the Job `faultline-provision` (`deploy/dev/provision-job.yaml`, outside the kustomization: a Job is immutable, so each run deletes and creates it; the Secret `faultline-provisioner-creds`, the ConfigMap `faultline-topology` and an `emptyDir` for `CHECKPOINT_DIR`).
 
+### streams: room for the limits
+
+Before it creates a stream that is missing, `faultline provision` asks NATS to reserve in one piece everything the limits still need: it creates the stream `zz-room` of that size and deletes it at once. NATS on three servers does not refuse this by itself: it checks every new stream against reports that are up to a second old, so streams created one after another pass even when they do not fit together. When they fill up, every stream stops at once, and the clean-up with them.
+
+- **No room:** nothing is created, code 2, and the last line names the need on each server, stream by stream, how much of it is not reserved yet, and the settings to change. The number NATS has is not in it: the `provisioner` may not read it. The size of `OBJ_checkpoints_p<n>` follows from `SKETCH_MAX_ENTRIES`, `PAIRING_MAX_PENDING`, `TOMBSTONE_MAX` and `MAX_SERIES`.
+- **Warn `provision.room_unproven{need, error, hint}`:** NATS did not reserve it, but that does not prove that the streams do not fit: there are more servers than copies, so the streams may spread, a server is offline, there are five copies, or the check got no answer. `provision` goes on. Compare `need` with `max_file_store` of every server yourself.
+- **All streams exist:** nothing is checked in advance. NATS judges a raised limit itself, and its refusal ends with the same line. When `max_file_store` was lowered under what is already reserved, NATS refuses every change, also a smaller limit: raise it back, run `provision` with the smaller limits, then lower it.
+- **Not seen:** the free space of the disk under `max_file_store`, and streams without a limit, such as the token and lease buckets or those of other programs.
+
+A `zz-room` left by a killed `provision` keeps its space until the next `faultline provision`, or `nats stream rm zz-room`.
+
 ### streams: changing partitions or replicas
 
 `provision` cannot change an immutable field: it exits 2 with Error `nats.topology_drift{diff}`.

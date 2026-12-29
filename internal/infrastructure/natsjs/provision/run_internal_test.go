@@ -84,7 +84,8 @@ func fullConfig(t *testing.T, user string, url string, logger *slog.Logger, part
 			LostAfter:   leaseLostAfter,
 			Logger:      logger,
 		},
-		Logger: logger,
+		SizeEnvs: []string{journalSizeEnv, bucketSizeEnv},
+		Logger:   logger,
 	}
 }
 
@@ -353,12 +354,12 @@ func TestProvisionAcceptsABucketThatIsAlreadyThereOnATightVolume(t *testing.T) {
 	}{
 		{
 			name:        "another provision creates it between the read and the create",
-			args:        natsjstest.StreamMissing(objectStreamP0, 1),
+			args:        missingAfterTheRoomCheck(1),
 			provisioned: true,
 		},
 		{
 			name:        "the read after the refused create does not see it yet",
-			args:        natsjstest.StreamMissing(objectStreamP0, 2),
+			args:        missingAfterTheRoomCheck(2),
 			provisioned: true,
 		},
 		{
@@ -385,6 +386,17 @@ func TestProvisionAcceptsABucketThatIsAlreadyThereOnATightVolume(t *testing.T) {
 				provisionedStream(t, url, objectStreamP0).Config.MaxBytes,
 			})
 		})
+	}
+}
+
+func missingAfterTheRoomCheck(times int64) func(*natsjstest.Frame) natsjstest.Verdict {
+	missing := natsjstest.StreamMissing(objectStreamP0, times)
+	var checked atomic.Bool
+	return func(f *natsjstest.Frame) natsjstest.Verdict {
+		if f.Subject == natsjstest.StreamInfoAPIPrefix+objectStreamP0 && checked.CompareAndSwap(false, true) {
+			return natsjstest.Forward()
+		}
+		return missing(f)
 	}
 }
 
@@ -415,7 +427,7 @@ func assertRefusalNames(t *testing.T, got provisioned, name string) {
 	t.Helper()
 	want := rolestack.ExitOK
 	if name != "" {
-		want = rolestack.ExitFailure
+		want = rolestack.ExitConfig
 	}
 	difftest.Assert(t, "exit code and a refusal only when it failed", []any{want, name != ""}, []any{
 		got.Code,

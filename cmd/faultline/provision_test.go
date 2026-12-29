@@ -1,11 +1,15 @@
 package main
 
 import (
+	"strings"
 	"testing"
+
+	"github.com/nats-io/nats-server/v2/server"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
@@ -19,6 +23,7 @@ const (
 	provisionArg         = "provision"
 	streamsNotReadyEvent = "nats.streams_not_ready"
 	provisionerInstance  = "provisioner"
+	devFileStore         = 5_000_000_000
 )
 
 type provisionRun struct {
@@ -94,4 +99,24 @@ func TestAnIngesterWithCredsWaitsWithTheProvisionHint(t *testing.T) {
 	notify.Send()
 
 	rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
+}
+
+func TestProvisionWithoutRoomEndsWithOneLineThatNamesTheSettings(t *testing.T) {
+	url := startNATS(t, singleNATSNode, func(options *server.Options) {
+		options.JetStreamMaxStore = devFileStore
+	}).URLs()[0]
+
+	got := provisionWithValues(provisionerValues(t, url, map[string]string{
+		envStreamMaxBytes: "4GiB",
+	}))
+
+	lines := strings.Split(strings.TrimSpace(got.Stderr), "\n")
+	refusal := lines[len(lines)-1]
+	difftest.Assert(t, "code, start and end of the last line, and the streams", []any{exitConfig, true, true, []string(nil)}, []any{
+		got.Code,
+		strings.HasPrefix(refusal, "NATS has no room for the streams: "),
+		strings.HasSuffix(refusal, " — lower STREAM_MAX_BYTES or SKETCH_MAX_ENTRIES, or raise max_file_store of every "+
+			"NATS server (or the storage limit of the account, if it has one)"),
+		natsjstest.StreamNames(t, url),
+	})
 }

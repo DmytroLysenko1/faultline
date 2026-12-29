@@ -191,7 +191,7 @@ func (c *Conn) VerifyTopology(ctx context.Context, topology Topology) (Verificat
 		return Verification{}, err
 	}
 	var verified Verification
-	configs := topology.configs()
+	configs := topology.StreamConfigs()
 	for i := range configs {
 		found, err := verifyStream(ctx, js, &configs[i])
 		if err != nil {
@@ -209,7 +209,7 @@ func (c *Conn) OverUsed(ctx context.Context, topology Topology) ([]Drift, error)
 		return nil, err
 	}
 	var overused []Drift
-	configs := topology.configs()
+	configs := topology.StreamConfigs()
 	for i := range configs {
 		info, err := StreamInfo(ctx, js, configs[i].Name)
 		if err != nil {
@@ -528,5 +528,5 @@ func Temporary(err error) bool {
 	}
 	failure := Classify(err)
 	return failure.Reason.retryable() ||
-		failure.Code == uint16(codeNoSuitablePeers)
+		failure.Code == uint16(CodeNoSuitablePeers)
 }
