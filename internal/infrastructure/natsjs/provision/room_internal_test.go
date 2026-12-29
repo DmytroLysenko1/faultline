@@ -1,6 +1,8 @@
 package provision
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/nats-io/nats-server/v2/server"
@@ -12,6 +14,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
+	"github.com/DmytroLysenko1/faultline/pkg/size"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
@@ -113,7 +116,7 @@ func TestAProvisionWithoutRoomPromisesNothingThatDoesNotFit(t *testing.T) {
 			},
 		},
 		{
-			name: "two servers with one copy, and the dead letter stream fits on neither",
+			name: "two servers with one copy and no place for the dead letter stream",
 			args: args{
 				nodes:      twoNodes,
 				store:      natsjs.DeadLetterMaxBytes - 1,
@@ -148,33 +151,35 @@ func TestAProvisionWithoutRoomPromisesNothingThatDoesNotFit(t *testing.T) {
 	}
 }
 
-func TestTheNeedOfTheRefusalIsEnoughWhenItIsSet(t *testing.T) {
-	tests := []struct {
-		name  string
-		nodes int
-		store int64
-	}{
-		{
-			name:  "one server with the printed size",
-			nodes: singleNode,
-			store: printedByOne,
-		},
-		{
-			name:  "three servers with not a byte to spare",
-			nodes: threeNodes,
-			store: neededByOne,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			url := rightstest.StartNATS(t, tt.nodes, storing(tt.store)).URLs()[0]
-			logs := &logtest.Buffer{}
-			config := replicated(fullConfig(t, rights.ProvisionerName, url, logtest.Logger(logs), onePartition), tt.nodes)
+func TestTheNeedOfTheRefusalIsEnoughWhenItIsTypedBack(t *testing.T) {
+	logs := &logtest.Buffer{}
+	tight := rightstest.StartNATS(t, singleNode, storing(neededByOne-1)).URLs()[0]
+	refused := provisionOnce(t, fullConfig(t, rights.ProvisionerName, tight, logtest.Logger(logs), onePartition))
 
-			mustProvision(t, config, logs)
-			mustProvision(t, config, logs)
-		})
+	raised := rightstest.StartNATS(t, singleNode, storing(printedNeed(t, refused.Refusal))).URLs()[0]
+	config := fullConfig(t, rights.ProvisionerName, raised, logtest.Logger(logs), onePartition)
+
+	mustProvision(t, config, logs)
+	mustProvision(t, config, logs)
+}
+
+func printedNeed(t *testing.T, refusal string) int64 {
+	t.Helper()
+	_, need, _ := strings.Cut(refusal, "the streams need ")
+	var mebibytes float64
+	if _, err := fmt.Sscanf(need, "%f MiB", &mebibytes); err != nil {
+		t.Fatalf("read the need in %q: %v", refusal, err)
 	}
+	return int64(mebibytes * size.MiB)
+}
+
+func TestThreeServersWithNotAByteToSpareTakeEveryStream(t *testing.T) {
+	url := rightstest.StartNATS(t, threeNodes, storing(neededByOne)).URLs()[0]
+	logs := &logtest.Buffer{}
+	config := replicated(fullConfig(t, rights.ProvisionerName, url, logtest.Logger(logs), onePartition), threeCopies)
+
+	mustProvision(t, config, logs)
+	mustProvision(t, config, logs)
 }
 
 func TestAStorageLimitOfTheAccountIsRefusedWithTheNeed(t *testing.T) {

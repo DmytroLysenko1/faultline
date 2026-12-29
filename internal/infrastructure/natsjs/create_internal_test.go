@@ -2,6 +2,7 @@ package natsjs
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -18,6 +19,8 @@ const (
 	callerMinutes = 2 * time.Minute
 )
 
+var errNotExpected = errors.New("asked more often than expected")
+
 type scriptedCreates struct {
 	jetstream.JetStream
 	conn    *nats.Conn
@@ -32,6 +35,9 @@ func (s *scriptedCreates) Conn() *nats.Conn {
 
 func (s *scriptedCreates) CreateStream(context.Context, jetstream.StreamConfig) (jetstream.Stream, error) {
 	s.asked = append(s.asked, time.Since(s.started))
+	if len(s.answers) == 0 {
+		return nil, errNotExpected
+	}
 	answer := s.answers[0]
 	s.answers = s.answers[1:]
 	return nil, answer
@@ -130,6 +136,19 @@ func TestAStreamWithALimitIsCreatedInAClusterOnlyOnFreshReports(t *testing.T) {
 			want: createOutcome{
 				Asked: []time.Duration{1500 * time.Millisecond, 1600 * time.Millisecond},
 				Ended: 1600 * time.Millisecond,
+			},
+		},
+		{
+			name:    "a cluster refuses for another reason",
+			cluster: true,
+			bytes:   limitedBytes,
+			within:  callerMinutes,
+			answers: []error{apiError(codeMessageTooLarge, "no suitable peers for placement, insufficient storage")},
+			want: createOutcome{
+				Asked: []time.Duration{1500 * time.Millisecond},
+				Ended: 1500 * time.Millisecond,
+				Refusal: "nats: nats: API error: code=503 err_code=10054 " +
+					"description=no suitable peers for placement, insufficient storage",
 			},
 		},
 		{
