@@ -3,6 +3,7 @@ SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
 export GOTOOLCHAIN := auto
+export GORACE := suppressions="$(CURDIR)/hack/race-suppressions.txt"
 
 BIN := $(CURDIR)/bin
 
