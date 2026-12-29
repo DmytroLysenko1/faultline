@@ -268,12 +268,33 @@ func TestOnlyARefusalForSpaceMeansFull(t *testing.T) {
 		args string
 		want bool
 	}{
-		{name: "every server is full", args: "insufficient storage", want: true},
-		{name: "one is full and the zone of another is taken", args: "insufficient storage, server tag not unique", want: true},
-		{name: "one is full and another is left out by a tag", args: "exclude tag set, insufficient storage", want: true},
-		{name: "one is full and another has not reported yet", args: "peer offline, insufficient storage"},
-		{name: "one is full and another is not known yet", args: "insufficient storage, miscellaneous issue"},
-		{name: "only the zones are taken", args: "server tag not unique"},
+		{
+			name: "every server is full",
+			args: "insufficient storage",
+			want: true,
+		},
+		{
+			name: "one is full and the zone of another is taken",
+			args: "insufficient storage, server tag not unique",
+			want: true,
+		},
+		{
+			name: "one is full and another is left out by a tag",
+			args: "exclude tag set, insufficient storage",
+			want: true,
+		},
+		{
+			name: "one is full and another has not reported yet",
+			args: "peer offline, insufficient storage",
+		},
+		{
+			name: "one is full and another is not known yet",
+			args: "insufficient storage, miscellaneous issue",
+		},
+		{
+			name: "only the zones are taken",
+			args: "server tag not unique",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
