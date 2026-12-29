@@ -36,9 +36,9 @@ func decoded(t *testing.T, data []byte) (record.Header, []span.Span) {
 
 func TestDecodeReturnsTheEncodedSpans(t *testing.T) {
 	endOnly := minimalSpan(5)
-	endOnly.Interval = eventtime.FromUnixNanos(0, endAt(0))
+	endOnly.Interval = eventtime.FromUnixNanos(0, writtenNanos())
 	zeroLatency := minimalSpan(6)
-	zeroLatency.Interval = eventtime.FromUnixNanos(endAt(0), endAt(0))
+	zeroLatency.Interval = eventtime.FromUnixNanos(writtenNanos(), writtenNanos())
 	longest := fullSpan(7)
 	longest.Service.Name = strings.Repeat("ж", resource.MaxServiceNameBytes/2)
 	longest.Operation.Name = strings.Repeat("o", operation.MaxNameBytes)
