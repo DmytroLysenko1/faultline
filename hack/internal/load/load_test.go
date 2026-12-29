@@ -5,7 +5,9 @@ import (
 	"errors"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,6 +20,8 @@ const (
 	treeRoot  = "testdata/tree"
 	modRoot   = "testdata/mod"
 	looseRoot = "testdata/loose"
+
+	foreignRoot = "testdata/foreign"
 )
 
 type summary struct {
@@ -267,19 +271,65 @@ func TestLoadWithoutGoModIsLoose(t *testing.T) {
 	}
 }
 
-func TestLooseTypeChecksAgainstTheStandardLibrary(t *testing.T) {
-	got, err := Loose(t.Context(), looseRoot, []string{"p/p.go"})
-	if err != nil {
-		t.Fatalf("err = %v", err)
-	}
-	var uses []string
-	for identifier, object := range got[0].Info.Uses {
+func importedNames(info *types.Info) []string {
+	names := map[string]bool{}
+	for identifier, object := range info.Uses {
 		if object.Pkg() != nil {
-			uses = append(uses, object.Pkg().Path()+"."+identifier.Name)
+			names[object.Pkg().Path()+"."+identifier.Name] = true
 		}
 	}
-	if !slices.Contains(uses, "strings.ToLower") {
-		t.Errorf("uses = %v, want strings.ToLower resolved", uses)
+	return slices.Sorted(maps.Keys(names))
+}
+
+func TestLooseResolvesEveryImportOfAFolder(t *testing.T) {
+	tests := []struct {
+		name  string
+		root  string
+		files []string
+		want  []string
+	}{
+		{
+			name:  "only the standard library",
+			root:  looseRoot,
+			files: []string{"p/p.go"},
+			want:  []string{"strings.ToLower"},
+		},
+		{
+			name:  "only a module",
+			root:  foreignRoot,
+			files: []string{"only/only.go"},
+			want:  []string{"golang.org/x/sync/errgroup.Group"},
+		},
+		{
+			name:  "a module only in the second file",
+			root:  foreignRoot,
+			files: []string{"mixed/first.go", "mixed/second.go"},
+			want: []string{
+				"context.Background",
+				"golang.org/x/sync/errgroup.WithContext",
+				"os.Exit",
+			},
+		},
+		{
+			name:  "an import that does not exist leaves the others resolved",
+			root:  foreignRoot,
+			files: []string{"missing/missing.go"},
+			want:  []string{"os.Exit"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Loose(t.Context(), tt.root, tt.files)
+			if err != nil {
+				t.Fatalf("err = %v", err)
+			}
+			resolved := importedNames(got[0].Info)
+			for _, want := range tt.want {
+				if !slices.Contains(resolved, want) {
+					t.Errorf("uses = %v, want %s resolved", resolved, want)
+				}
+			}
+		})
 	}
 }
 
