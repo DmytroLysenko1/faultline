@@ -25,7 +25,16 @@ const (
 	heartbeatEvery   = 35
 	spanBeforeExport = time.Millisecond
 	slowService      = "slow"
+	mostServices     = 8
+	mostSpansAtOnce  = 1000
 )
+
+func fewServices() topology.Limits {
+	limits := processingtest.Limits()
+	limits.MaxNodes, limits.MaxEdges = mostServices, mostServices
+	limits.MaxPending, limits.MaxTombstones = mostSpansAtOnce, mostSpansAtOnce
+	return limits
+}
 
 type entry struct {
 	at      time.Duration
@@ -160,7 +169,7 @@ func (p *processed) resume(t *testing.T) processing.Resumed {
 	t.Helper()
 	resumed, err := processing.Resume(t.Context(), p.store, processing.ResumeRequest{
 		Partition: partition,
-		Limits:    new(processingtest.Limits()),
+		Limits:    new(fewServices()),
 		StartedAt: telemetrytest.Epoch(),
 		Options:   []topology.Option{topology.WithWindowSink(p), topology.WithIncompleteSink(p)},
 	})
@@ -491,7 +500,7 @@ func TestAHeartbeatIsNoExport(t *testing.T) {
 }
 
 func meetsAPause(journal []entry, window *topologytest.LoggedWindow) bool {
-	limits := processingtest.Limits()
+	limits := fewServices()
 	for i, next := range journal[1:] {
 		from, until := telemetrytest.Epoch().Add(journal[i].at), telemetrytest.Epoch().Add(next.at)
 		open := !limits.Windows.OldestAccepted(limits.Windows.WatermarkAt(from)).After(window.To)
