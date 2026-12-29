@@ -3,12 +3,15 @@ package load
 import (
 	"context"
 	"errors"
+	"go/ast"
+	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
 	"io/fs"
 	"maps"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -266,6 +269,44 @@ func TestLoadWithoutGoModIsLoose(t *testing.T) {
 			}
 			if diff := cmp.Diff(tt.want, summarize(got)); diff != "" {
 				t.Errorf("mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestAFolderReadsSourceOnlyWhenAnImportHasNoCompiledData(t *testing.T) {
+	tests := []struct {
+		name  string
+		files []string
+		want  string
+	}{
+		{
+			name:  "only the standard library",
+			files: []string{looseRoot + "/p/p.go"},
+			want:  compiledImporter,
+		},
+		{
+			name:  "a module in the second file",
+			files: []string{foreignRoot + "/mixed/first.go", foreignRoot + "/mixed/second.go"},
+			want:  sourceImporter,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fset := token.NewFileSet()
+			files := make([]*ast.File, 0, len(tt.files))
+			for _, path := range tt.files {
+				file, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
+				if err != nil {
+					t.Fatalf("parse %s: %v", path, err)
+				}
+				files = append(files, file)
+			}
+
+			got := reflect.TypeOf(importerFor(fset, files))
+
+			if want := reflect.TypeOf(importer.ForCompiler(fset, tt.want, nil)); got != want {
+				t.Errorf("importer = %v, want %v", got, want)
 			}
 		})
 	}
