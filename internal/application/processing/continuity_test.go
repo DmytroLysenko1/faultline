@@ -25,14 +25,14 @@ const (
 	heartbeatEvery   = 35
 	spanBeforeExport = time.Millisecond
 	slowService      = "slow"
-	mostServices     = 8
-	mostSpansAtOnce  = 1000
+	graphRoom        = 8
+	spanRoom         = 1000
 )
 
 func fewServices() topology.Limits {
 	limits := processingtest.Limits()
-	limits.MaxNodes, limits.MaxEdges = mostServices, mostServices
-	limits.MaxPending, limits.MaxTombstones = mostSpansAtOnce, mostSpansAtOnce
+	limits.MaxNodes, limits.MaxEdges = graphRoom, graphRoom
+	limits.MaxPending, limits.MaxTombstones = spanRoom, spanRoom
 	return limits
 }
 

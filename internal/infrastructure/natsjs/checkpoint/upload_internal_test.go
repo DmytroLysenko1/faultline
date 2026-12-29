@@ -31,7 +31,6 @@ import (
 	framed "github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
-	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
@@ -55,6 +54,7 @@ const (
 	patientReadBack    = 32 << 10
 	overSocketBuffers  = 6 << 20
 	largeSection       = overSocketBuffers / 4
+	sectionOverChunk   = chunkSize / 4
 	replicatedConflict = `{"error":{"code":400,"err_code":10164,"description":"wrong last sequence"}}`
 )
 
@@ -399,14 +399,30 @@ type terminalArgs struct {
 	pointerEpoch uint64
 }
 
-type loggedReads struct {
+type readPath string
+
+const (
+	directRead readPath = "direct"
+	jsonRead   readPath = "json"
+)
+
+func pathOf(found *jetstream.RawStreamMsg) readPath {
+	if found.Header.Get(jetstream.StreamHeader) == "" {
+		return jsonRead
+	}
+	return directRead
+}
+
+type watchedReads struct {
 	jetstream.Stream
 
+	t      *testing.T
 	log    *slog.Logger
+	want   readPath
 	number atomic.Int64
 }
 
-func (r *loggedReads) GetMsg(
+func (r *watchedReads) GetMsg(
 	ctx context.Context,
 	sequence uint64,
 	options ...jetstream.GetMsgOpt,
@@ -414,42 +430,48 @@ func (r *loggedReads) GetMsg(
 	read := r.log.With("number", r.number.Add(1), "sequence", sequence)
 	read.Info("read asked")
 	found, err := r.Stream.GetMsg(ctx, sequence, options...)
-	read.Info("read answered", "error", err)
-	return found, err
+	if err != nil {
+		read.Info("read failed", "error", err)
+		return nil, err
+	}
+	path := pathOf(found)
+	read.Info("read answered", "path", path, "bytes", len(found.Data))
+	if path != r.want {
+		r.t.Errorf("the read of %d was a %s one, want a %s one", sequence, path, r.want)
+	}
+	return found, nil
 }
 
-func (w *world) readsWithoutBase64(t *testing.T) jetstream.Stream {
+func (w *world) watchReads(t *testing.T, read jetstream.Stream, want readPath) {
 	t.Helper()
-	name := objStreamPrefix + w.options.objectBucket()
-	stream, err := w.operator.Stream(t.Context(), name)
-	if err != nil {
-		t.Fatalf("operator bucket: %v", err)
+	w.store.buckets.read = &watchedReads{
+		Stream: read,
+		t:      t,
+		log:    slog.New(slog.NewJSONHandler(t.Output(), nil)),
+		want:   want,
 	}
-	config := stream.CachedInfo().Config
-	config.AllowDirect = true
-	direct, err := w.operator.UpdateStream(t.Context(), config)
-	if err != nil {
-		t.Fatalf("allow direct reads of %s: %v", name, err)
-	}
-	return direct
 }
 
-func (w *world) uploadsOver(t *testing.T, name string) (*natsjs.Link, *logtest.Buffer) {
+func (w *world) allowDirectReads(t *testing.T) {
+	t.Helper()
+	natsjstest.EditStream(t, w.proxy.URL(), w.store.buckets.object, func(config *jetstream.StreamConfig) {
+		config.AllowDirect = true
+	})
+}
+
+func (w *world) uploadsOver(t *testing.T, name string) *natsjs.Link {
 	t.Helper()
 	link := natsunittest.DialAs(t, w.proxy.URL(), natsjstest.WriteCreds(t), name).Publish
 	data, err := jetstream.New(link.NATS)
 	if err != nil {
 		t.Fatalf("jetstream: %v", err)
 	}
-	reads := &logtest.Buffer{}
+	w.allowDirectReads(t)
+	w.watchReads(t, w.objectStream(t), directRead)
 	w.store.buckets.data = data
-	w.store.buckets.read = &loggedReads{
-		Stream: w.readsWithoutBase64(t),
-		log:    slog.New(slog.NewJSONHandler(reads, nil)),
-	}
 	w.store.chunkBytes = overSocketBuffers
 	w.store.options.VerifyRate = patientReadBack
-	return link, reads
+	return link
 }
 
 func imageWithSectionsOf(t *testing.T, size int) []byte {
@@ -471,7 +493,7 @@ func imageWithSectionsOf(t *testing.T, size int) []byte {
 
 func TestAnUploadSurvivesAServerThatPausesLongerThanTheWriteBudget(t *testing.T) {
 	w := startWorld(t)
-	link, reads := w.uploadsOver(t, pausedClient)
+	link := w.uploadsOver(t, pausedClient)
 	sink, _ := w.started(t)
 	paused := newGate(t)
 	w.holdFirst(paused, natsjstest.Prefixed(pauseSubject))
@@ -488,11 +510,29 @@ func TestAnUploadSurvivesAServerThatPausesLongerThanTheWriteBudget(t *testing.T)
 
 	paused.release()
 
-	waittest.EventuallyLogged(t, "the paused upload settled", func() bool {
-		return w.store.Stats().Cycles > 0
-	}, reads)
-	if stats := w.store.Stats(); stats.Committed != 1 {
+	stats := w.settled(t, func(stats *Stats) bool {
+		return stats.Cycles > 0
+	})
+	if stats.Committed != 1 {
 		t.Errorf("the paused upload was not committed: %s", droppedText(stats))
+	}
+}
+
+func TestAnImageOfMoreThanOneProductChunkIsReadBackAndCommitted(t *testing.T) {
+	w := startWorld(t)
+	w.store.chunkBytes = chunkSize
+	w.store.options.VerifyRate = patientReadBack
+	w.watchReads(t, w.store.buckets.read, jsonRead)
+	sink, _ := w.started(t)
+	if err := spoolCheckpoint(t, sink, firstPosition, imageWithSectionsOf(t, sectionOverChunk)); err != nil {
+		t.Fatalf("spool: %v", err)
+	}
+
+	stats := w.settled(t, func(stats *Stats) bool {
+		return stats.Cycles > 0
+	})
+	if stats.Committed != 1 {
+		t.Errorf("the image was not committed: %s", droppedText(stats))
 	}
 }
 

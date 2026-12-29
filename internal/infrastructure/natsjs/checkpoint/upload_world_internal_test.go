@@ -24,7 +24,7 @@ import (
 
 const (
 	uploadChunk    = 512
-	settleWithin   = 20 * time.Second
+	settleWithin   = waittest.Within
 	settlePoll     = 10 * time.Millisecond
 	stopWithin     = 6 * time.Second
 	tightStop      = 1500 * time.Millisecond
