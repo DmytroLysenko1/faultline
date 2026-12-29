@@ -30,10 +30,6 @@ func (p Pause) longEnough() bool {
 	return p.length() >= ShortestPause
 }
 
-func (p Pause) endsBy(moment time.Time) bool {
-	return p.longEnough() && !p.Until.After(moment)
-}
-
 func (p Pause) follows(longer Pause) bool {
 	return !p.From.Before(longer.Until) && p.length() < longer.length()
 }
@@ -50,6 +46,10 @@ func (c *Continuity) Known() bool {
 
 func (c *Continuity) covers(at time.Time) bool {
 	return c.Known() && !c.Since.After(at)
+}
+
+func (c *Continuity) Forget() {
+	*c = Continuity{}
 }
 
 func (c *Continuity) Follow(received *batch.Batch, adjacent bool) {
@@ -112,19 +112,30 @@ func (c *Continuity) validate() error {
 }
 
 func (c *Continuity) checkPauses() error {
-	for i, pause := range c.Pauses {
-		if !pause.endsBy(c.Heard) || i > 0 && !pause.follows(c.Pauses[i-1]) {
-			return fmt.Errorf("%w: pause %d is shorter than %s, ends after the last export or follows no longer one",
-				ErrBrokenContinuity, i, ShortestPause)
+	for i := range c.Pauses {
+		if flaw := c.flawOf(i); flaw != "" {
+			return fmt.Errorf("%w: pause %d of %d %s", ErrBrokenContinuity, i+1, len(c.Pauses), flaw)
 		}
 	}
 	return nil
 }
 
+func (c *Continuity) flawOf(i int) string {
+	pause := c.Pauses[i]
+	switch {
+	case !pause.longEnough():
+		return fmt.Sprintf("is shorter than %s", ShortestPause)
+	case pause.Until.After(c.Heard):
+		return "ends after the last export"
+	case i > 0 && !pause.follows(c.Pauses[i-1]):
+		return "is not both later and shorter than the one before it"
+	}
+	return ""
+}
+
 func (l *Limits) CompleteFrom(receivedAt time.Time) time.Time {
 	lastPairing := receivedAt.Add(l.PairingTTL)
-	watermark := lastPairing.Add(-l.Windows.Delay)
-	return l.Windows.FirstPastHorizon(watermark).Start
+	return l.Windows.FirstPastHorizon(l.Windows.WatermarkAt(lastPairing)).Start
 }
 
 func (t *Traffic) Resume(kept Continuity, stampedAt time.Time) error {
@@ -137,7 +148,7 @@ func (t *Traffic) Resume(kept Continuity, stampedAt time.Time) error {
 			ErrBrokenContinuity, kept.Heard, receivedAt)
 	}
 	if kept.Since.After(later(receivedAt, stampedAt)) {
-		kept = Continuity{}
+		kept.Forget()
 	}
 	t.Continuity = kept.Clone()
 	return nil

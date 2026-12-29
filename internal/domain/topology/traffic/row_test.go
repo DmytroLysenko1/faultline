@@ -82,15 +82,7 @@ func (*prefixingSink) Close() {}
 
 func TestTheLatencyOfARowGoesBehindWhatTheSinkHolds(t *testing.T) {
 	sink := &prefixingSink{}
-	built, err := traffic.New(testLimits(), sink, nil)
-	if err != nil {
-		t.Fatalf("traffic.New: %v", err)
-	}
-	h := &harness{
-		t:       t,
-		traffic: built,
-	}
-	built.Continuity = topologytest.KnownSince(base.Add(-longKnown))
+	h := harnessInto(t, testLimits(), sink, nil)
 	h.batch(at(5), at(5), func() {
 		h.call(at(1), operation.Operation{}, true)
 	})
@@ -120,15 +112,7 @@ func refusesALateRead(t *testing.T, read func()) {
 
 func TestAKeptRowPanicsInsteadOfNamingAnotherOne(t *testing.T) {
 	sink := &keepingSink{}
-	built, err := traffic.New(testLimits(), sink, nil)
-	if err != nil {
-		t.Fatalf("traffic.New: %v", err)
-	}
-	h := &harness{
-		t:       t,
-		traffic: built,
-	}
-	built.Continuity = topologytest.KnownSince(base.Add(-longKnown))
+	h := harnessInto(t, testLimits(), sink, nil)
 	h.batch(at(5), at(5), func() {
 		h.call(at(1), operation.Operation{}, true)
 		h.traffic.RecordServed(cartNode, servedBy(t, "cart", at(1), operation.Operation{}))

@@ -20,6 +20,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/handle"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/role"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
+	"github.com/DmytroLysenko1/faultline/pkg/checkpoint/checkpointtest"
 )
 
 const (
@@ -93,15 +94,7 @@ func applyChanges(g *graph.Graph, rng *rand.Rand, from time.Time, count int) (gr
 
 func graphCheckpoint(t *testing.T, g *graph.Graph) []byte {
 	t.Helper()
-	var out bytes.Buffer
-	w := checkpoint.NewWriter(&out, clock.FirstAgeingVersion)
-	w.Begin(graphSection)
-	g.WriteCheckpoint(w)
-	w.End()
-	if err := w.Err(); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	return out.Bytes()
+	return checkpointtest.Section(t, clock.FirstAgeingVersion, graphSection, g.WriteCheckpoint)
 }
 
 func restoreGraph(limits graph.Limits, data []byte) (*graph.Graph, error) {
@@ -174,36 +167,34 @@ func TestAGraphCheckpointNeedsRoomForItsNodesAndEdges(t *testing.T) {
 	}
 }
 
-func rawGraph(nodes []resource.ServiceRef, edges [][2]int) []byte {
-	var out bytes.Buffer
-	w := checkpoint.NewWriter(&out, 1)
-	w.Begin(graphSection)
-	for range 3 {
+func rawGraph(t *testing.T, nodes []resource.ServiceRef, edges [][2]int) []byte {
+	t.Helper()
+	return checkpointtest.Section(t, 1, graphSection, func(w *checkpoint.Writer) {
+		for range 3 {
+			w.Uint(0)
+		}
+		w.Bool(true)
+		w.Time(time.Time{})
+		w.Bool(false)
+		w.Time(time.Time{})
+		w.Duration(0)
 		w.Uint(0)
-	}
-	w.Bool(true)
-	w.Time(time.Time{})
-	w.Bool(false)
-	w.Time(time.Time{})
-	w.Duration(0)
-	w.Uint(0)
-	w.Time(time.Time{})
-	w.Count(len(nodes))
-	for _, node := range nodes {
-		node.WriteCheckpoint(w)
-		w.Uint(0)
-		w.Uint(0)
-		w.Uint(0)
-	}
-	w.Count(len(edges))
-	for _, edge := range edges {
-		w.Count(edge[0])
-		w.Count(edge[1])
-		w.Uint(0)
-		w.Uint(0)
-	}
-	w.End()
-	return out.Bytes()
+		w.Time(time.Time{})
+		w.Count(len(nodes))
+		for _, node := range nodes {
+			node.WriteCheckpoint(w)
+			w.Uint(0)
+			w.Uint(0)
+			w.Uint(0)
+		}
+		w.Count(len(edges))
+		for _, edge := range edges {
+			w.Count(edge[0])
+			w.Count(edge[1])
+			w.Uint(0)
+			w.Uint(0)
+		}
+	})
 }
 
 func TestAGraphCheckpointRefusesRepeatsAndUnknownNodes(t *testing.T) {
@@ -218,12 +209,12 @@ func TestAGraphCheckpointRefusesRepeatsAndUnknownNodes(t *testing.T) {
 		{name: "an edge to a node that is not there", nodes: []resource.ServiceRef{a}, edges: [][2]int{{0, 1}}},
 		{name: "a service without a name", nodes: []resource.ServiceRef{{Namespace: "shop"}}},
 	}
-	if _, err := restoreGraph(restoreLimits, rawGraph([]resource.ServiceRef{a, b}, [][2]int{{0, 1}})); err != nil {
+	if _, err := restoreGraph(restoreLimits, rawGraph(t, []resource.ServiceRef{a, b}, [][2]int{{0, 1}})); err != nil {
 		t.Fatalf("a valid raw graph: %v", err)
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := restoreGraph(restoreLimits, rawGraph(tt.nodes, tt.edges))
+			_, err := restoreGraph(restoreLimits, rawGraph(t, tt.nodes, tt.edges))
 
 			if !errors.Is(err, checkpoint.ErrCorrupt) {
 				t.Errorf("err = %v, want ErrCorrupt", err)

@@ -67,7 +67,7 @@ func corruptions() []struct {
 			r.spans[0].end = nil
 		}},
 		{name: "latency not shorter than the end", mutate: func(r *rawRecord) {
-			r.spans[0].latency = binary.AppendUvarint(nil, endAt(0))
+			r.spans[0].latency = binary.AppendUvarint(nil, writtenNanos())
 		}},
 		{name: "end past int64", mutate: func(r *rawRecord) {
 			r.spans[0].end = binary.LittleEndian.AppendUint64(nil, math.MaxUint64)

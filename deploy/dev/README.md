@@ -100,7 +100,7 @@ tmp/bin/faultctl graph export -o json --server http://127.0.0.1:18080 \
 tmp/bin/faultctl graph export -o dot --server http://127.0.0.1:18080 | dot -Tsvg > graph.svg
 ```
 
-In DOT an edge reads `calls N, failed M` and under it `R/s err E% p95 D` of its last final window; `R/s` is left out when the window has requests but no observed time (`observed` is 0: the window began before the point the processor reads from, after a first start or a gap in the journal), while `E` and `D` stay; a line starting with `~` comes from the still-open window. A node reads `served …` the same way. `grpcurl` needs the `-max-msg-sz 201326592` shown above for a graph at the limits (192 MiB send limit).
+In DOT an edge reads `calls N, failed M` and under it `R/s err E% p95 D` of its last final window; `R/s` is left out when the window has requests but no observed time, while `E` and `D` stay. `observed` is 0 when the window began before the point the processor reads from, or when that point is unknown. This happens after a first start, a gap in the journal, an upgrade from a checkpoint without the `Checkpoint-Windows` header, a raised `GRAPH_MAX_NODES` when the graph had refused a service, and a restart after the clock of the journal stepped back, when the saved start lies after every time in the checkpoint. A window gets its rate again once it begins after that point. A line starting with `~` comes from the still-open window. A node reads `served …` the same way. `grpcurl` needs the `-max-msg-sz 201326592` shown above for a graph at the limits (192 MiB send limit).
 
 `make demo-check DEMO_CHECK_FLAGS=-red` re-runs the step 2 check on the saved graph and log.
 

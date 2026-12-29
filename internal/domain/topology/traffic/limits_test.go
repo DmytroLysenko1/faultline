@@ -136,12 +136,8 @@ func mallocs() uint64 {
 
 func TestRetiringWindowsDoesNotAllocateARowPerSeries(t *testing.T) {
 	sink := &countingSink{}
-	built, err := traffic.New(testLimits(), sink, nil)
-	if err != nil {
-		t.Fatalf("traffic.New: %v", err)
-	}
-	built.Continuity = topologytest.KnownSince(base.Add(-longKnown))
-	h := &harness{t: t, traffic: built}
+	h := harnessInto(t, testLimits(), sink, nil)
+	built := h.traffic
 	h.begin(base.Add(5*time.Second), base.Add(5*time.Second))
 	for edge := range testEdges {
 		built.RecordCall(handle.Edge(edge), cartNode, frontendToCart(base.Add(time.Second), httpOperation("GET /"), false))

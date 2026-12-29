@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/eventtime"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
@@ -58,7 +58,7 @@ func TestWorstRecordStaysUnderTheGuard(t *testing.T) {
 	allOptional := func(n uint64) span.Span {
 		observed := fullSpan(n)
 		observed.Service.Namespace, observed.Service.Name, observed.Operation.Name = "n", "s", "o"
-		observed.Interval = eventtime.FromUnixNanos(endAt(-time.Millisecond), endAt(0))
+		observed.Interval = topologytest.Lasting(time.Millisecond, writtenAt)
 		return observed
 	}
 	distinctNames := func(n uint64) span.Span {

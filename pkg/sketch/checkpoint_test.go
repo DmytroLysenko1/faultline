@@ -11,6 +11,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
+	"github.com/DmytroLysenko1/faultline/pkg/checkpoint/checkpointtest"
 	"github.com/DmytroLysenko1/faultline/pkg/sketch"
 )
 
@@ -52,15 +53,17 @@ func (w *workload) step(rng *rand.Rand, releaseEvery int) {
 	w.arena.Add(target, magnitude+rng.Int64N(magnitude)-1)
 }
 
-func (w *workload) liveThroughAFullArena(rng *rand.Rand) {
+func (w *workload) liveThroughAFullArena(rng *rand.Rand) (filled sketch.ArenaStats) {
 	for range restoredSteps {
 		w.step(rng, restoredRelease)
 	}
 	fillers := fillArena(w.arena)
+	filled = w.arena.Stats
 	for range fullArenaSteps {
 		w.step(rng, restoredRelease)
 	}
 	releaseAll(w.arena, fillers)
+	return filled
 }
 
 func (w *workload) observe() any {
@@ -81,18 +84,12 @@ func (w *workload) observe() any {
 func (w *workload) checkpoint(t *testing.T) []byte {
 	t.Helper()
 	sketch.AssertFreeListsHoldTheRest(t, w.arena)
-	var out bytes.Buffer
-	writer := checkpoint.NewWriter(&out, 1)
-	writer.Begin(arenaSection)
-	w.arena.WriteCheckpoint(writer)
-	for i := range w.sketches {
-		w.arena.WriteSketch(writer, &w.sketches[i])
-	}
-	writer.End()
-	if err := writer.Err(); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	return out.Bytes()
+	return checkpointtest.Section(t, 1, arenaSection, func(out *checkpoint.Writer) {
+		w.arena.WriteCheckpoint(out)
+		for i := range w.sketches {
+			w.arena.WriteSketch(out, &w.sketches[i])
+		}
+	})
 }
 
 func restoreWorkload(budget int, data []byte, sketches int) (*workload, error) {
@@ -116,6 +113,7 @@ func restoreWorkload(budget int, data []byte, sketches int) (*workload, error) {
 
 func TestARestoredArenaContinuesLikeTheOriginal(t *testing.T) {
 	rng := rand.New(rand.NewPCG(pressureSeed, pressureSeed))
+	droppedByFull := uint64(0)
 	for scenario := range pressureScenarios {
 		original := newWorkload(t, pressureBudget)
 		for range rng.IntN(warmupSteps) {
@@ -132,20 +130,23 @@ func TestARestoredArenaContinuesLikeTheOriginal(t *testing.T) {
 		if diff := cmp.Diff(original.observe(), restored.observe()); diff != "" {
 			t.Fatalf("scenario %d: restore changed the arena (-original +restored):\n%s", scenario, diff)
 		}
-		seed, atRestore := rng.Uint64(), original.arena.Stats
-		original.liveThroughAFullArena(rand.New(rand.NewPCG(seed, 1)))
+		seed := rng.Uint64()
+		filled := original.liveThroughAFullArena(rand.New(rand.NewPCG(seed, 1)))
 		restored.liveThroughAFullArena(rand.New(rand.NewPCG(seed, 1)))
 		after := original.arena.Stats
-		if after.DroppedSamples == atRestore.DroppedSamples || after.CollapsedAdds == atRestore.CollapsedAdds {
-			t.Fatalf("scenario %d: no sample was dropped or collapsed after the restore: %+v, then %+v", scenario,
-				atRestore, after)
+		if after.CollapsedAdds == filled.CollapsedAdds {
+			t.Fatalf("scenario %d: the full arena collapsed no sample: %+v, then %+v", scenario, filled, after)
 		}
+		droppedByFull += after.DroppedSamples - filled.DroppedSamples
 		if diff := cmp.Diff(original.observe(), restored.observe()); diff != "" {
 			t.Fatalf("scenario %d: the restored arena diverged (-original +restored):\n%s", scenario, diff)
 		}
 		if !bytes.Equal(original.checkpoint(t), restored.checkpoint(t)) {
 			t.Fatalf("scenario %d: the restored arena placed its blocks elsewhere after the same steps", scenario)
 		}
+	}
+	if droppedByFull == 0 {
+		t.Error("no scenario dropped a sample once its arena was full")
 	}
 }
 

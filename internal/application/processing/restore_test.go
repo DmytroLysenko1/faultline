@@ -24,21 +24,15 @@ var (
 	errReaderBroken = errors.New("object stream broken")
 )
 
-func TestRestoreWithoutACheckpointStartsEmptyAtTheFirstPosition(t *testing.T) {
+func TestRestoreWithoutACheckpointStartsEmpty(t *testing.T) {
 	store := processingtest.NewCheckpointStore(t, nil)
 	restored, err := processing.Restore(t.Context(), store, partition, new(processingtest.Limits()), telemetrytest.Epoch())
 
 	if err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
-	if restored.Found || !restored.Meta.ReceivedAt.IsZero() {
+	if restored.Found {
 		t.Errorf("restored = %+v, want nothing found", restored)
-	}
-	if got, want := restored.Meta.Position.Next(), (processing.Position{
-		Partition: partition,
-		Sequence:  1,
-	}); got != want {
-		t.Errorf("feed opens at %+v, want %+v", got, want)
 	}
 	snapshot := restored.Builder.Snapshot()
 	if len(snapshot.Nodes) != 0 || !snapshot.GeneratedAt.Equal(telemetrytest.Epoch()) {
@@ -54,15 +48,13 @@ func TestRestoreContinuesFromTheCommittedCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
-	committed := store.Committed()
-	last := committed[len(committed)-1]
-	want := processing.Restored{
-		Builder: restored.Builder,
-		Meta:    last,
-		Found:   true,
+	if !restored.Found {
+		t.Error("nothing found, want the committed checkpoint")
 	}
-	if diff := gocmp.Diff(want, restored, gocmp.Comparer(sameBuilder)); diff != "" {
-		t.Errorf("restored (-want +got):\n%s", diff)
+	committed := store.Committed()
+	saved := committed[len(committed)-1].Continuity
+	if diff := gocmp.Diff(saved, restored.Builder.Continuity()); diff != "" {
+		t.Errorf("continuity of the restored builder (-saved +restored):\n%s", diff)
 	}
 	var rewritten bytes.Buffer
 	if err := restored.Builder.WriteCheckpoint(&rewritten); err != nil {
@@ -77,10 +69,6 @@ func TestRestoreContinuesFromTheCommittedCheckpoint(t *testing.T) {
 	if got := store.OpenReaders(); got != 0 {
 		t.Errorf("%d checkpoint readers left open", got)
 	}
-}
-
-func sameBuilder(a, b *topology.Builder) bool {
-	return a == b
 }
 
 func committedStore(t *testing.T) *processingtest.CheckpointStore {

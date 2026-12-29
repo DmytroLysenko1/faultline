@@ -9,7 +9,6 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/processing"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/eventtime"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/kind"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
@@ -181,7 +180,7 @@ func TimedPairs(tb testing.TB, firstTrace uint64, count int, end time.Time) batc
 
 func TimedCalls(tb testing.TB, firstTrace uint64, count int, caller, callee string, end time.Time) batch.Batch {
 	tb.Helper()
-	interval := eventtime.FromUnixNanos(uint64(end.Add(-callLatency).UnixNano()), uint64(end.UnixNano()))
+	interval := topologytest.Lasting(callLatency, end)
 	spans := make([]span.Span, 0, spansPerPair*count)
 	for offset := range count {
 		for _, half := range pair(tb, firstTrace+uint64(offset), caller, callee) {

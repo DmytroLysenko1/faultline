@@ -19,7 +19,6 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/eventtime"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
@@ -109,7 +108,7 @@ func variedBatches(t *testing.T, rng *rand.Rand) []batch.Batch {
 		latency := time.Duration(1 + rng.Int64N(variedLatencyMax))
 		operation := fmt.Sprintf("GET /op/%d", rng.IntN(variedOperations))
 		for k := range pair {
-			pair[k].Interval = eventtime.FromUnixNanos(uint64(end.Add(-latency).UnixNano()), uint64(end.UnixNano()))
+			pair[k].Interval = topologytest.Lasting(latency, end)
 			pair[k].Operation.Name = operation
 		}
 		batches = append(batches, receivedAt(t, arrival, pair...))

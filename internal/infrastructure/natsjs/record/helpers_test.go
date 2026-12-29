@@ -9,12 +9,12 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/batch"
-	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/eventtime"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/ids"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/kind"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
 )
 
@@ -39,8 +39,8 @@ func spanIDOf(n uint64) ids.SpanID {
 	return id
 }
 
-func endAt(offset time.Duration) uint64 {
-	return uint64(writtenAt.Add(offset).UnixNano())
+func writtenNanos() uint64 {
+	return uint64(writtenAt.UnixNano())
 }
 
 func fullSpan(n uint64) span.Span {
@@ -52,7 +52,7 @@ func fullSpan(n uint64) span.Span {
 		TraceID:      traceOf(n),
 		SpanID:       spanIDOf(2*n + 1),
 		ParentSpanID: spanIDOf(2 * n),
-		Interval:     eventtime.FromUnixNanos(endAt(-5*time.Millisecond), endAt(0)),
+		Interval:     topologytest.Lasting(5*time.Millisecond, writtenAt),
 		Operation: operation.Operation{
 			Protocol: operation.ProtocolHTTP,
 			Name:     "GET /api/cart",
@@ -78,7 +78,7 @@ func syntheticSpans(count, services, operations int, seed uint64) []span.Span {
 	spans := make([]span.Span, 0, count)
 	for i := range count {
 		service := rng.IntN(services)
-		end := endAt(time.Duration(i) * time.Microsecond)
+		end := writtenAt.Add(time.Duration(i) * time.Microsecond)
 		spans = append(spans, span.Span{
 			Service: resource.ServiceRef{
 				Namespace: fmt.Sprintf("ns-%02d", service%40),
@@ -87,7 +87,7 @@ func syntheticSpans(count, services, operations int, seed uint64) []span.Span {
 			TraceID:      traceOf(uint64(i/8) + seed*1_000_000),
 			SpanID:       spanIDOf(uint64(i) + 1),
 			ParentSpanID: spanIDOf(uint64(i)),
-			Interval:     eventtime.FromUnixNanos(end-uint64(rng.IntN(50_000_000)+1), end),
+			Interval:     topologytest.Lasting(time.Duration(rng.IntN(50_000_000)+1), end),
 			Operation: operation.Operation{
 				Protocol: operation.ProtocolHTTP,
 				Name:     fmt.Sprintf("GET /api/v1/svc%03d/op%03d", service, rng.IntN(operations)),
@@ -167,7 +167,7 @@ func validRawSpan() span.Span {
 		},
 		TraceID:  traceOf(1),
 		SpanID:   spanIDOf(2),
-		Interval: eventtime.FromUnixNanos(endAt(0)-1000, endAt(0)),
+		Interval: topologytest.Lasting(time.Microsecond, writtenAt),
 		Operation: operation.Operation{
 			Protocol: operation.ProtocolHTTP,
 			Name:     "GET /api/cart",
@@ -194,7 +194,7 @@ func validRaw() rawRecord {
 				protocol: 1,
 				trace:    traceOf(1),
 				id:       spanIDOf(2),
-				end:      binary.LittleEndian.AppendUint64(nil, endAt(0)),
+				end:      binary.LittleEndian.AppendUint64(nil, writtenNanos()),
 				latency:  binary.AppendUvarint(nil, 1000),
 				indexes:  [3]uint64{0, 1, 2},
 			},

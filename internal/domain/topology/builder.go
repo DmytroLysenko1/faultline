@@ -71,7 +71,7 @@ func (b *Builder) fill(startedAt time.Time) error {
 	if b.Graph, err = graph.New(b.limits.graphLimits(), startedAt); err != nil {
 		return err
 	}
-	b.Traffic, err = traffic.New(b.limits.trafficLimits(), b.windows, b.incomplete)
+	b.Traffic, err = traffic.New(b.limits.TrafficLimits(), b.windows, b.incomplete)
 	return err
 }
 
@@ -80,11 +80,11 @@ func (b *Builder) lose(half call.Lost) {
 }
 
 func (l *Limits) Validate() error {
-	return errors.Join(l.matcherLimits().Validate(), l.trafficLimits().Validate())
+	return errors.Join(l.matcherLimits().Validate(), l.TrafficLimits().Validate())
 }
 
 func (l *Limits) ValidateServed() error {
-	return errors.Join(l.matcherLimits().ValidateServed(), l.trafficLimits().ValidateServed())
+	return errors.Join(l.matcherLimits().ValidateServed(), l.TrafficLimits().ValidateServed())
 }
 
 func (l *Limits) matcherLimits() matcher.Limits {
@@ -103,7 +103,7 @@ func (l *Limits) graphLimits() graph.Limits {
 	}
 }
 
-func (l *Limits) trafficLimits() *traffic.Limits {
+func (l *Limits) TrafficLimits() *traffic.Limits {
 	return &traffic.Limits{
 		Windows:         l.Windows,
 		EarlyFirePeriod: l.EarlyFirePeriod,

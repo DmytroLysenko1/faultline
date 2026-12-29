@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
+	"github.com/DmytroLysenko1/faultline/pkg/checkpoint/checkpointtest"
 )
 
 const regressionBudget = 1 << 12
@@ -22,13 +23,10 @@ func checkpointOne(t *testing.T, damage func(a *Arena, s *Sketch)) []byte {
 	}
 	AssertFreeListsHoldTheRest(t, arena)
 	damage(arena, &s)
-	var out bytes.Buffer
-	w := checkpoint.NewWriter(&out, 1)
-	w.Begin(1)
-	arena.WriteCheckpoint(w)
-	arena.WriteSketch(w, &s)
-	w.End()
-	return out.Bytes()
+	return checkpointtest.Section(t, 1, 1, func(w *checkpoint.Writer) {
+		arena.WriteCheckpoint(w)
+		arena.WriteSketch(w, &s)
+	})
 }
 
 func restoreOne(data []byte) error {

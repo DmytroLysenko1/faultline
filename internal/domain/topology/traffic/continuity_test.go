@@ -2,7 +2,9 @@ package traffic_test
 
 import (
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -394,6 +396,7 @@ func TestASavedContinuityIsResumedOnlyIfThisProgramCouldHaveWrittenIt(t *testing
 		Args    traffic.Continuity
 		Want    traffic.Continuity
 		WantErr []error
+		Says    string
 	}{
 		{
 			Name: "an unknown one",
@@ -407,6 +410,7 @@ func TestASavedContinuityIsResumedOnlyIfThisProgramCouldHaveWrittenIt(t *testing
 			Name:    "the last export is later than the newest record",
 			Args:    topologytest.KnownSince(at(newest).Add(1)),
 			WantErr: refused,
+			Says:    fmt.Sprintf("the newest record at %s", at(newest)),
 		},
 		{
 			Name: "the start is the newest stamp of the journal",
@@ -432,6 +436,7 @@ func TestASavedContinuityIsResumedOnlyIfThisProgramCouldHaveWrittenIt(t *testing
 				Since: at(newest),
 			},
 			WantErr: refused,
+			Says:    "only one of its start and its last export is known",
 		},
 		{
 			Name: "a last export without a start",
@@ -439,6 +444,7 @@ func TestASavedContinuityIsResumedOnlyIfThisProgramCouldHaveWrittenIt(t *testing
 				Heard: at(newest),
 			},
 			WantErr: refused,
+			Says:    "only one of its start and its last export is known",
 		},
 		{
 			Name: "pauses without a start",
@@ -446,6 +452,7 @@ func TestASavedContinuityIsResumedOnlyIfThisProgramCouldHaveWrittenIt(t *testing
 				Pauses: shorterAndShorter(1),
 			},
 			WantErr: refused,
+			Says:    "pause 1 of 1 ends after the last export",
 		},
 		{
 			Name: "eight pauses",
@@ -468,6 +475,7 @@ func TestASavedContinuityIsResumedOnlyIfThisProgramCouldHaveWrittenIt(t *testing
 				Pauses: shorterAndShorter(9),
 			},
 			WantErr: refused,
+			Says:    "9 pauses, at most 8 are kept",
 		},
 		{
 			Name: "a pause up to the last export",
@@ -478,6 +486,7 @@ func TestASavedContinuityIsResumedOnlyIfThisProgramCouldHaveWrittenIt(t *testing
 			Name:    "a pause that ends after the last export",
 			Args:    pausedAt(900, newest+1),
 			WantErr: refused,
+			Says:    "pause 1 of 1 ends after the last export",
 		},
 		{
 			Name: "a pause of 15 s",
@@ -488,30 +497,50 @@ func TestASavedContinuityIsResumedOnlyIfThisProgramCouldHaveWrittenIt(t *testing
 			Name:    "a pause of 14 s",
 			Args:    pausedAt(900, 914),
 			WantErr: refused,
+			Says:    "pause 1 of 1 is shorter than 15s",
 		},
 		{
 			Name:    "an empty pause",
 			Args:    pausedAt(900, 900),
 			WantErr: refused,
+			Says:    "pause 1 of 1 is shorter than 15s",
 		},
 		{
 			Name:    "a pause backwards",
 			Args:    pausedAt(900, 800),
 			WantErr: refused,
+			Says:    "pause 1 of 1 is shorter than 15s",
+		},
+		{
+			Name:    "a pause of 6 s that ends after the last export",
+			Args:    pausedAt(newest-5, newest+1),
+			WantErr: refused,
+			Says:    "pause 1 of 1 is shorter than 15s",
+		},
+		{
+			Name:    "a third pause longer than the second but not than the first",
+			Args:    pausedAt(600, 700, 750, 780, 800, 850),
+			WantErr: refused,
+			Says:    "pause 3 of 3 is not both later and shorter than the one before it",
 		},
 		{
 			Name:    "a pause as long as the one before it",
 			Args:    pausedAt(700, 750, 800, 850),
 			WantErr: refused,
+			Says:    "pause 2 of 2 is not both later and shorter than the one before it",
 		},
 		{
 			Name:    "a pause that begins inside the one before it",
 			Args:    pausedAt(700, 750, 749, 780),
 			WantErr: refused,
+			Says:    "pause 2 of 2 is not both later and shorter than the one before it",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
+			if len(tt.WantErr) != 0 && tt.Says == "" {
+				t.Fatal("a refused row must say its reason")
+			}
 			h := newHarness(t, testLimits())
 			h.traffic.Continuity = traffic.Continuity{}
 			h.heartbeat(at(newest))
@@ -526,10 +555,32 @@ func TestASavedContinuityIsResumedOnlyIfThisProgramCouldHaveWrittenIt(t *testing
 			if len(tt.WantErr) == 0 && err != nil {
 				t.Errorf("Resume: %v", err)
 			}
+			if err != nil && !strings.HasSuffix(err.Error(), tt.Says) {
+				t.Errorf("Resume: %v, want the reason %q", err, tt.Says)
+			}
 			if diff := cmp.Diff(tt.Want, h.traffic.Continuity); diff != "" {
 				t.Errorf("continuity after Resume (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+func TestTheCallerKeepsThePausesItResumedFrom(t *testing.T) {
+	saved := traffic.Continuity{
+		Since:  at(0),
+		Heard:  at(200),
+		Pauses: shorterAndShorter(3),
+	}
+	h := newHarness(t, testLimits())
+	h.heartbeat(at(200))
+	if err := h.traffic.Resume(saved, at(200)); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+
+	h.pauseFor(time.Minute)
+
+	if diff := cmp.Diff(shorterAndShorter(3), saved.Pauses); diff != "" {
+		t.Errorf("pauses of the caller after a longer one ended (-want +got):\n%s", diff)
 	}
 }
 

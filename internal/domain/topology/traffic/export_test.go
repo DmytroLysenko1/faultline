@@ -7,6 +7,11 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/stream"
 )
 
+type (
+	WindowSink     = windowSink
+	IncompleteSink = incompleteSink
+)
+
 type engine interface {
 	Begin(mark stream.Mark, anchor time.Time)
 	End()
@@ -24,6 +29,10 @@ func (t *Traffic) MoveOneEngine(name string, by time.Duration) {
 	}
 	engines[name].Begin(ahead, ahead.Time)
 	engines[name].End()
+}
+
+func (t *Traffic) MoveNewestReceiveTime(by time.Duration) {
+	t.watermark.MaxReceivedAt.Time = t.watermark.MaxReceivedAt.Time.Add(by)
 }
 
 func (t *Traffic) ForgetNode(node int) {

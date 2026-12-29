@@ -12,6 +12,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/cardinality"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/handle"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
+	"github.com/DmytroLysenko1/faultline/pkg/checkpoint/checkpointtest"
 )
 
 const (
@@ -64,19 +65,6 @@ func (run *registryRun) steps(rng *rand.Rand, count int) registryLog {
 	return log
 }
 
-func registryCheckpoint(t *testing.T, registry *cardinality.Registry) []byte {
-	t.Helper()
-	var out bytes.Buffer
-	w := checkpoint.NewWriter(&out, 1)
-	w.Begin(registrySection)
-	registry.WriteCheckpoint(w)
-	w.End()
-	if err := w.Err(); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	return out.Bytes()
-}
-
 func restoreRegistry(limit int, data []byte) (*cardinality.Registry, error) {
 	r := checkpoint.NewReader(bytes.NewReader(data))
 	r.Begin(registrySection)
@@ -97,12 +85,12 @@ func TestARestoredRegistryContinuesLikeTheOriginal(t *testing.T) {
 		}
 		original := &registryRun{registry: registry}
 		original.steps(rng, rng.IntN(restoreSteps))
-		data := registryCheckpoint(t, registry)
+		data := checkpointtest.Section(t, 1, registrySection, registry.WriteCheckpoint)
 		restoredRegistry, err := restoreRegistry(smallLimit, data)
 		if err != nil {
 			t.Fatalf("scenario %d: restore: %v", scenario, err)
 		}
-		if !bytes.Equal(data, registryCheckpoint(t, restoredRegistry)) {
+		if !bytes.Equal(data, checkpointtest.Section(t, 1, registrySection, restoredRegistry.WriteCheckpoint)) {
 			t.Fatalf("scenario %d: a restored registry writes other bytes", scenario)
 		}
 		restored := &registryRun{registry: restoredRegistry, held: append([]holding(nil), original.held...)}
@@ -137,33 +125,33 @@ type rawEntry struct {
 	name                  string
 }
 
-func rawRegistry(next int, live []rawEntry, free, over []int) []byte {
-	var out bytes.Buffer
-	w := checkpoint.NewWriter(&out, 1)
-	w.Begin(registrySection)
-	w.Count(next)
-	w.Count(len(live))
-	for _, e := range live {
-		w.Count(e.id)
-		w.Count(e.owner)
-		operation.Operation{Protocol: operation.ProtocolHTTP, Name: e.name}.WriteCheckpoint(w)
-		w.Count(e.references)
-	}
-	for _, list := range [][]int{free, over} {
-		w.Count(len(list))
-		for _, value := range list {
-			w.Count(value)
+func rawRegistry(next int, live []rawEntry, free, over []int) func(w *checkpoint.Writer) {
+	return func(w *checkpoint.Writer) {
+		w.Count(next)
+		w.Count(len(live))
+		for _, e := range live {
+			w.Count(e.id)
+			w.Count(e.owner)
+			operation.Operation{
+				Protocol: operation.ProtocolHTTP,
+				Name:     e.name,
+			}.WriteCheckpoint(w)
+			w.Count(e.references)
+		}
+		for _, list := range [][]int{free, over} {
+			w.Count(len(list))
+			for _, value := range list {
+				w.Count(value)
+			}
 		}
 	}
-	w.End()
-	return out.Bytes()
 }
 
 func TestARegistryCheckpointRefusesWhatCannotBeLive(t *testing.T) {
 	get := rawEntry{id: 0, owner: 0, references: 1, name: "GET /"}
 	tests := []struct {
 		name string
-		data []byte
+		data func(w *checkpoint.Writer)
 	}{
 		{name: "ids out of order", data: rawRegistry(2, []rawEntry{{id: 1, references: 1, name: "a"}, get}, nil, nil)},
 		{name: "the same operation twice", data: rawRegistry(2, []rawEntry{get, {id: 1, references: 1, name: "GET /"}},
@@ -178,12 +166,13 @@ func TestARegistryCheckpointRefusesWhatCannotBeLive(t *testing.T) {
 		{name: "an owner over the limit twice", data: rawRegistry(1, []rawEntry{get}, nil, []int{2, 2})},
 		{name: "an invalid operation", data: rawRegistry(1, []rawEntry{{id: 0, references: 1, name: ""}}, nil, nil)},
 	}
-	if _, err := restoreRegistry(smallLimit, rawRegistry(2, []rawEntry{get}, []int{1}, []int{2})); err != nil {
+	valid := checkpointtest.Section(t, 1, registrySection, rawRegistry(2, []rawEntry{get}, []int{1}, []int{2}))
+	if _, err := restoreRegistry(smallLimit, valid); err != nil {
 		t.Fatalf("a valid raw registry: %v", err)
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := restoreRegistry(smallLimit, tt.data)
+			_, err := restoreRegistry(smallLimit, checkpointtest.Section(t, 1, registrySection, tt.data))
 
 			if !errors.Is(err, checkpoint.ErrCorrupt) {
 				t.Errorf("err = %v, want ErrCorrupt", err)
@@ -193,7 +182,7 @@ func TestARegistryCheckpointRefusesWhatCannotBeLive(t *testing.T) {
 }
 
 func TestARegistryRestoreRefusesInvalidLimits(t *testing.T) {
-	_, err := restoreRegistry(0, rawRegistry(0, nil, nil, nil))
+	_, err := restoreRegistry(0, checkpointtest.Section(t, 1, registrySection, rawRegistry(0, nil, nil, nil)))
 
 	if !errors.Is(err, cardinality.ErrInvalidLimits) {
 		t.Errorf("err = %v, want ErrInvalidLimits", err)

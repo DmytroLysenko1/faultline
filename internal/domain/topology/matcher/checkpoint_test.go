@@ -16,6 +16,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/matcher"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
+	"github.com/DmytroLysenko1/faultline/pkg/checkpoint/checkpointtest"
 )
 
 const (
@@ -49,15 +50,7 @@ func (l *pairingLog) feed(pairing *matcher.Matcher, steps []topologytest.Step) {
 
 func matcherCheckpoint(t *testing.T, pairing *matcher.Matcher) []byte {
 	t.Helper()
-	var out bytes.Buffer
-	w := checkpoint.NewWriter(&out, clock.FirstAgeingVersion)
-	w.Begin(matcherSection)
-	pairing.WriteCheckpoint(w)
-	w.End()
-	if err := w.Err(); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	return out.Bytes()
+	return checkpointtest.Section(t, clock.FirstAgeingVersion, matcherSection, pairing.WriteCheckpoint)
 }
 
 func restoreMatcher(limits matcher.Limits, lost func(call.Lost), data []byte) (*matcher.Matcher, error) {

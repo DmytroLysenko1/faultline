@@ -3,7 +3,6 @@ package stream
 import (
 	"fmt"
 	"math"
-	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 )
@@ -261,18 +260,21 @@ func RestoreWatermark(cfg Config, r *checkpoint.Reader) (*Watermark, error) {
 	} {
 		*mark = readMark(r, &nanos)
 	}
-	w.check(r, cfg.Size, &nanos)
+	w.check(r, &nanos)
 	return w, nil
 }
 
-func (w *Watermark) check(r *checkpoint.Reader, size time.Duration, nanos *nanoRange) {
+func (w *Watermark) check(r *checkpoint.Reader, nanos *nanoRange) {
+	if !w.candidateArrived() {
+		r.Fail("no record arrived at or after the time of the latest candidate")
+	}
 	if !w.candidateFits() {
 		r.Fail("the watermark is not one delay behind the latest candidate")
 	}
 	if !w.coverageFits() {
 		r.Fail("the coverage starts after the watermark")
 	}
-	if !w.firstWindowFits(size, nanos) {
+	if !w.firstWindowFits(nanos) {
 		r.Fail("the coverage leaves no room for its first window")
 	}
 }
@@ -288,20 +290,27 @@ func readMark(r *checkpoint.Reader, nanos *nanoRange) Mark {
 	return mark
 }
 
+func (w *Watermark) candidateArrived() bool {
+	if !w.maxCandidate.Known {
+		return true
+	}
+	return w.MaxReceivedAt.Known && notAfter(w.maxCandidate, w.MaxReceivedAt.Time).Time.Equal(w.maxCandidate.Time)
+}
+
 func (w *Watermark) candidateFits() bool {
 	if !w.maxCandidate.Known || !w.Current.Known {
 		return w.maxCandidate.Known == w.Current.Known
 	}
-	return w.maxCandidate.Time.Add(-w.delay).Equal(w.Current.Time)
+	return w.cfg.WatermarkAt(w.maxCandidate.Time).Equal(w.Current.Time)
 }
 
-func (w *Watermark) firstWindowFits(size time.Duration, nanos *nanoRange) bool {
-	return !w.CoverageStart.Known || nanos.holds(w.CoverageStart.Time.Add(-size))
+func (w *Watermark) firstWindowFits(nanos *nanoRange) bool {
+	return !w.CoverageStart.Known || nanos.holds(w.CoverageStart.Time.Add(-w.cfg.Size))
 }
 
 func (w *Watermark) coverageFits() bool {
 	if !w.CoverageStart.Known || !w.Current.Known {
 		return w.CoverageStart.Known == w.Current.Known
 	}
-	return !w.CoverageStart.Time.After(w.Current.Time.Add(-w.lateness))
+	return !w.CoverageStart.Time.After(w.Current.Time.Add(-w.cfg.AllowedLateness))
 }

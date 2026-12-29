@@ -8,8 +8,7 @@ type Mark struct {
 }
 
 type Watermark struct {
-	delay         time.Duration
-	lateness      time.Duration
+	cfg           Config
 	Current       Mark
 	MaxReceivedAt Mark
 	CoverageStart Mark
@@ -21,8 +20,7 @@ func NewWatermark(cfg Config) (*Watermark, error) {
 		return nil, err
 	}
 	return &Watermark{
-		delay:    cfg.Delay,
-		lateness: cfg.AllowedLateness,
+		cfg: cfg,
 	}, nil
 }
 
@@ -33,10 +31,10 @@ func (w *Watermark) Advance(receivedAt time.Time, candidate Mark) Mark {
 	}
 	candidate = notAfter(candidate, receivedAt)
 	w.maxCandidate = later(w.maxCandidate, candidate.Time)
-	w.Current = later(w.Current, candidate.Time.Add(-w.delay))
+	w.Current = later(w.Current, w.cfg.WatermarkAt(candidate.Time))
 	if !w.CoverageStart.Known {
 		w.CoverageStart = Mark{
-			Time:  w.Current.Time.Add(-w.lateness),
+			Time:  w.Current.Time.Add(-w.cfg.AllowedLateness),
 			Known: true,
 		}
 	}
