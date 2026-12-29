@@ -82,7 +82,7 @@ func (*prefixingSink) Close() {}
 
 func TestTheLatencyOfARowGoesBehindWhatTheSinkHolds(t *testing.T) {
 	sink := &prefixingSink{}
-	h := harnessInto(t, sink)
+	h := harnessInto(t, testLimits(), sink, nil)
 	h.batch(at(5), at(5), func() {
 		h.call(at(1), operation.Operation{}, true)
 	})
@@ -112,7 +112,7 @@ func refusesALateRead(t *testing.T, read func()) {
 
 func TestAKeptRowPanicsInsteadOfNamingAnotherOne(t *testing.T) {
 	sink := &keepingSink{}
-	h := harnessInto(t, sink)
+	h := harnessInto(t, testLimits(), sink, nil)
 	h.batch(at(5), at(5), func() {
 		h.call(at(1), operation.Operation{}, true)
 		h.traffic.RecordServed(cartNode, servedBy(t, "cart", at(1), operation.Operation{}))

@@ -73,7 +73,19 @@ type harness struct {
 func newHarness(t *testing.T, limits *traffic.Limits) *harness {
 	t.Helper()
 	log := &topologytest.WindowLog{}
-	built, err := traffic.New(limits, log, log)
+	h := harnessInto(t, limits, log, log)
+	h.log = log
+	return h
+}
+
+func harnessInto(
+	t *testing.T,
+	limits *traffic.Limits,
+	windows traffic.WindowSink,
+	incomplete traffic.IncompleteSink,
+) *harness {
+	t.Helper()
+	built, err := traffic.New(limits, windows, incomplete)
 	if err != nil {
 		t.Fatalf("traffic.New: %v", err)
 	}
@@ -81,20 +93,6 @@ func newHarness(t *testing.T, limits *traffic.Limits) *harness {
 		Since: base.Add(-longKnown),
 		Heard: base,
 	}
-	return &harness{
-		t:       t,
-		traffic: built,
-		log:     log,
-	}
-}
-
-func harnessInto(t *testing.T, sink traffic.WindowSink) *harness {
-	t.Helper()
-	built, err := traffic.New(testLimits(), sink, nil)
-	if err != nil {
-		t.Fatalf("traffic.New: %v", err)
-	}
-	built.Continuity = topologytest.KnownSince(base.Add(-longKnown))
 	return &harness{
 		t:       t,
 		traffic: built,

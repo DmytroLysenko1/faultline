@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"strings"
 	"testing"
 	"time"
 
@@ -44,16 +45,10 @@ func (cellFormat) ReadCell(r *checkpoint.Reader, c *cell) {
 
 func checkpointOf(t *testing.T, r *run) []byte {
 	t.Helper()
-	var out bytes.Buffer
-	w := checkpoint.NewWriter(&out, 1)
-	w.Begin(windowsSection)
-	r.watermark.WriteCheckpoint(w)
-	r.windows.WriteCheckpoint(w, cellFormat{})
-	w.End()
-	if err := w.Err(); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	return out.Bytes()
+	return checkpointtest.Section(t, 1, windowsSection, func(w *checkpoint.Writer) {
+		r.watermark.WriteCheckpoint(w)
+		r.windows.WriteCheckpoint(w, cellFormat{})
+	})
 }
 
 func restoreRun(t *testing.T, data []byte, options stream.Options) (*run, error) {
@@ -199,7 +194,7 @@ func TestAWatermarkCheckpointHoldsOnlyTimesOfAnInt64OfNanoseconds(t *testing.T) 
 	tests := []struct {
 		name    string
 		change  func(watermark *stream.Watermark)
-		wantErr error
+		refusal string
 	}{
 		{
 			name: "received at the latest time",
@@ -212,7 +207,7 @@ func TestAWatermarkCheckpointHoldsOnlyTimesOfAnInt64OfNanoseconds(t *testing.T) 
 			change: func(watermark *stream.Watermark) {
 				watermark.MaxReceivedAt.Time = latest.Add(1)
 			},
-			wantErr: checkpoint.ErrCorrupt,
+			refusal: "a watermark time is out of range",
 		},
 		{
 			name: "received 1 ns before the earliest time",
@@ -224,7 +219,7 @@ func TestAWatermarkCheckpointHoldsOnlyTimesOfAnInt64OfNanoseconds(t *testing.T) 
 					},
 				}
 			},
-			wantErr: checkpoint.ErrCorrupt,
+			refusal: "a watermark time is out of range",
 		},
 		{
 			name: "the candidate alone 1 ns after the latest time",
@@ -236,7 +231,7 @@ func TestAWatermarkCheckpointHoldsOnlyTimesOfAnInt64OfNanoseconds(t *testing.T) 
 				})
 				watermark.MaxReceivedAt = received
 			},
-			wantErr: checkpoint.ErrCorrupt,
+			refusal: "a watermark time is out of range",
 		},
 		{
 			name: "covered since one window after the earliest time",
@@ -249,15 +244,19 @@ func TestAWatermarkCheckpointHoldsOnlyTimesOfAnInt64OfNanoseconds(t *testing.T) 
 			change: func(watermark *stream.Watermark) {
 				watermark.CoverageStart.Time = time.Unix(0, math.MinInt64).Add(windowSize - 1)
 			},
-			wantErr: checkpoint.ErrCorrupt,
+			refusal: "the coverage leaves no room for its first window",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := restoreWatermark(t, tt.change)
 
-			if !errors.Is(err, tt.wantErr) {
-				t.Errorf("err = %v, want %v", err, tt.wantErr)
+			var want error
+			if tt.refusal != "" {
+				want = checkpoint.ErrCorrupt
+			}
+			if !errors.Is(err, want) || err != nil && !strings.HasSuffix(err.Error(), tt.refusal) {
+				t.Errorf("err = %v, want %v with the reason %q", err, want, tt.refusal)
 			}
 		})
 	}

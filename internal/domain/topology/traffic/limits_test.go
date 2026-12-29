@@ -136,7 +136,7 @@ func mallocs() uint64 {
 
 func TestRetiringWindowsDoesNotAllocateARowPerSeries(t *testing.T) {
 	sink := &countingSink{}
-	h := harnessInto(t, sink)
+	h := harnessInto(t, testLimits(), sink, nil)
 	built := h.traffic
 	h.begin(base.Add(5*time.Second), base.Add(5*time.Second))
 	for edge := range testEdges {
