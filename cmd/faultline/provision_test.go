@@ -23,7 +23,7 @@ const (
 	provisionArg         = "provision"
 	streamsNotReadyEvent = "nats.streams_not_ready"
 	provisionerInstance  = "provisioner"
-	devFileStore         = 5_000_000_000
+	devFileStore         = 5 << 30
 )
 
 type provisionRun struct {

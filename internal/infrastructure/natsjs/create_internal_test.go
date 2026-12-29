@@ -56,7 +56,7 @@ func TestAStreamWithALimitIsCreatedInAClusterOnlyOnFreshReports(t *testing.T) {
 	overAccount := apiError(codeStorageResources, "insufficient storage resources available")
 	tests := []struct {
 		name    string
-		cluster bool
+		conn    func(t *testing.T) *nats.Conn
 		bytes   int64
 		within  time.Duration
 		answers []error
@@ -64,7 +64,7 @@ func TestAStreamWithALimitIsCreatedInAClusterOnlyOnFreshReports(t *testing.T) {
 	}{
 		{
 			name:    "a cluster has room",
-			cluster: true,
+			conn:    connectedToACluster,
 			bytes:   limitedBytes,
 			within:  callerMinutes,
 			answers: []error{nil},
@@ -75,6 +75,7 @@ func TestAStreamWithALimitIsCreatedInAClusterOnlyOnFreshReports(t *testing.T) {
 		},
 		{
 			name:    "one server judges at once",
+			conn:    connectedToOneServer,
 			bytes:   limitedBytes,
 			within:  callerMinutes,
 			answers: []error{nil},
@@ -84,7 +85,7 @@ func TestAStreamWithALimitIsCreatedInAClusterOnlyOnFreshReports(t *testing.T) {
 		},
 		{
 			name:    "a stream without a limit reserves nothing",
-			cluster: true,
+			conn:    connectedToACluster,
 			within:  callerMinutes,
 			answers: []error{nil},
 			want: createOutcome{
@@ -93,7 +94,7 @@ func TestAStreamWithALimitIsCreatedInAClusterOnlyOnFreshReports(t *testing.T) {
 		},
 		{
 			name:    "a report of freed space comes late",
-			cluster: true,
+			conn:    connectedToACluster,
 			bytes:   limitedBytes,
 			within:  callerMinutes,
 			answers: []error{full, nil},
@@ -104,7 +105,7 @@ func TestAStreamWithALimitIsCreatedInAClusterOnlyOnFreshReports(t *testing.T) {
 		},
 		{
 			name:    "the servers stay full",
-			cluster: true,
+			conn:    connectedToACluster,
 			bytes:   limitedBytes,
 			within:  callerMinutes,
 			answers: []error{full, full},
@@ -118,6 +119,7 @@ func TestAStreamWithALimitIsCreatedInAClusterOnlyOnFreshReports(t *testing.T) {
 		},
 		{
 			name:    "one server is full",
+			conn:    connectedToOneServer,
 			bytes:   limitedBytes,
 			within:  callerMinutes,
 			answers: []error{overAccount},
@@ -129,7 +131,7 @@ func TestAStreamWithALimitIsCreatedInAClusterOnlyOnFreshReports(t *testing.T) {
 		},
 		{
 			name:    "a server that never reported comes back",
-			cluster: true,
+			conn:    connectedToACluster,
 			bytes:   limitedBytes,
 			within:  callerMinutes,
 			answers: []error{offline, nil},
@@ -140,7 +142,7 @@ func TestAStreamWithALimitIsCreatedInAClusterOnlyOnFreshReports(t *testing.T) {
 		},
 		{
 			name:    "a cluster refuses for another reason",
-			cluster: true,
+			conn:    connectedToACluster,
 			bytes:   limitedBytes,
 			within:  callerMinutes,
 			answers: []error{apiError(codeMessageTooLarge, "no suitable peers for placement, insufficient storage")},
@@ -152,10 +154,48 @@ func TestAStreamWithALimitIsCreatedInAClusterOnlyOnFreshReports(t *testing.T) {
 			},
 		},
 		{
-			name:    "the caller has no time for the first report",
-			cluster: true,
+			name:    "the link is down and nobody knows whether it is a cluster",
+			conn:    cutFromACluster,
 			bytes:   limitedBytes,
-			within:  time.Second,
+			within:  callerMinutes,
+			answers: []error{full, nil},
+			want: createOutcome{
+				Asked: []time.Duration{1500 * time.Millisecond, 3 * time.Second},
+				Ended: 3 * time.Second,
+			},
+		},
+		{
+			name:    "the second question is never answered and the first refusal is still heard",
+			conn:    connectedToACluster,
+			bytes:   limitedBytes,
+			within:  3200 * time.Millisecond,
+			answers: []error{full, context.DeadlineExceeded, context.DeadlineExceeded},
+			want: createOutcome{
+				Asked: []time.Duration{1500 * time.Millisecond, 3 * time.Second, 3100 * time.Millisecond},
+				Ended: 3200 * time.Millisecond,
+				Refusal: "nats: nats: API error: code=503 err_code=10005 " +
+					"description=no suitable peers for placement, insufficient storage: " +
+					"no second answer: context deadline exceeded",
+				Full: true,
+			},
+		},
+		{
+			name:    "the second answer has another reason",
+			conn:    connectedToACluster,
+			bytes:   limitedBytes,
+			within:  callerMinutes,
+			answers: []error{full, apiError(codeMessageTooLarge, "changed")},
+			want: createOutcome{
+				Asked:   []time.Duration{1500 * time.Millisecond, 3 * time.Second},
+				Ended:   3 * time.Second,
+				Refusal: "nats: nats: API error: code=503 err_code=10054 description=changed",
+			},
+		},
+		{
+			name:   "the caller has no time for the first report",
+			conn:   connectedToACluster,
+			bytes:  limitedBytes,
+			within: time.Second,
 			want: createOutcome{
 				Ended:   time.Second,
 				Refusal: "context deadline exceeded",
@@ -163,7 +203,7 @@ func TestAStreamWithALimitIsCreatedInAClusterOnlyOnFreshReports(t *testing.T) {
 		},
 		{
 			name:    "the caller has no time for a second question and still hears the refusal",
-			cluster: true,
+			conn:    connectedToACluster,
 			bytes:   limitedBytes,
 			within:  2 * time.Second,
 			answers: []error{full},
@@ -172,7 +212,7 @@ func TestAStreamWithALimitIsCreatedInAClusterOnlyOnFreshReports(t *testing.T) {
 				Ended: 2 * time.Second,
 				Refusal: "nats: nats: API error: code=503 err_code=10005 " +
 					"description=no suitable peers for placement, insufficient storage: " +
-					"not asked again: context deadline exceeded",
+					"no second answer: context deadline exceeded",
 				Full: true,
 			},
 		},
@@ -181,7 +221,7 @@ func TestAStreamWithALimitIsCreatedInAClusterOnlyOnFreshReports(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				js := &scriptedCreates{
-					conn:    connectedTo(t, tt.cluster),
+					conn:    tt.conn(t),
 					answers: tt.answers,
 				}
 				ctx, cancel := context.WithTimeout(t.Context(), tt.within)
@@ -203,10 +243,41 @@ func TestAStreamWithALimitIsCreatedInAClusterOnlyOnFreshReports(t *testing.T) {
 	}
 }
 
-func connectedTo(t *testing.T, cluster bool) *nats.Conn {
+func connectedToACluster(t *testing.T) *nats.Conn {
 	t.Helper()
-	if cluster {
-		return natsjstest.ConnectSilentMember(t).NATS
-	}
+	return natsjstest.ConnectSilentMember(t).NATS
+}
+
+func connectedToOneServer(t *testing.T) *nats.Conn {
+	t.Helper()
 	return natsjstest.ConnectSilent(t).NATS
+}
+
+func cutFromACluster(t *testing.T) *nats.Conn {
+	t.Helper()
+	member := natsjstest.ConnectSilentMember(t)
+	member.Leave(t)
+	synctest.Wait()
+	return member.NATS
+}
+
+func TestOnlyARefusalForSpaceMeansFull(t *testing.T) {
+	const prefix = "no suitable peers for placement, "
+	tests := []struct {
+		name string
+		args string
+		want bool
+	}{
+		{name: "every server is full", args: "insufficient storage", want: true},
+		{name: "one is full and the zone of another is taken", args: "insufficient storage, server tag not unique", want: true},
+		{name: "one is full and another is left out by a tag", args: "exclude tag set, insufficient storage", want: true},
+		{name: "one is full and another has not reported yet", args: "peer offline, insufficient storage"},
+		{name: "one is full and another is not known yet", args: "insufficient storage, miscellaneous issue"},
+		{name: "only the zones are taken", args: "server tag not unique"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			difftest.Assert(t, "full", tt.want, Full(apiError(codeNoSuitablePeers, prefix+tt.args)))
+		})
+	}
 }

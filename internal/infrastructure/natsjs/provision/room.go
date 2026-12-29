@@ -33,7 +33,7 @@ func withoutRoomOutcome(config *Config) func(*rolestack.Observed) rolestack.Outc
 		enough := (membudget.Total(limits)/size.MiB + 1) * size.MiB
 		return rolestack.Outcome{
 			Code: rolestack.ExitConfig,
-			Hint: fmt.Sprintf(roomHint, membudget.InMiB(enough), largestFirst(limits),
+			Hint: fmt.Sprintf(roomHint, size.Format(enough), largestFirst(limits),
 				strings.Join(config.SizeEnvs, settingBreak)),
 		}
 	}

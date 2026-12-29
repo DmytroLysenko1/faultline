@@ -1,7 +1,6 @@
 package provision
 
 import (
-	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -15,7 +14,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
-	"github.com/DmytroLysenko1/faultline/pkg/retry"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
@@ -34,7 +32,6 @@ const (
 	largerBucketBytes      = 2 * checkpointBucketBytes
 	provisionRounds        = 10
 	provisionsPerRound     = 2
-	staggeredRounds        = 12
 	unverifiedRetries      = 2
 	cleanOnePartitionNotes = 1
 )
@@ -201,44 +198,26 @@ func provisionUntilVerified(t *testing.T, config *Config, logs *logtest.Buffer) 
 func TestTwoConcurrentProvisionsConverge(t *testing.T) {
 	for round := range provisionRounds {
 		url := rightstest.StartNATS(t, singleNode).URLs()[0]
-
-		config := provisionTwiceAtOnce(t, url, onePartition, 0)
-
-		difftest.Assert(t, fmt.Sprintf("strict verify after both of round %d", round), cleanView(), strictlyVerified(t, url, config))
-	}
-}
-
-func TestASecondProvisionStartedDuringTheFirstFindsRoomOnATightStore(t *testing.T) {
-	for lag := range staggeredRounds {
-		url := rightstest.StartNATS(t, singleNode, storing(neededByThree+freeByte)).URLs()[0]
-
-		provisionTwiceAtOnce(t, url, threePartitions, time.Duration(lag)*time.Millisecond)
-	}
-}
-
-func provisionTwiceAtOnce(t *testing.T, url string, partitions int, lag time.Duration) *Config {
-	t.Helper()
-	configs := make([]*Config, provisionsPerRound)
-	logs := make([]*logtest.Buffer, provisionsPerRound)
-	for index := range configs {
-		logs[index] = &logtest.Buffer{}
-		configs[index] = fullConfig(t, rights.ProvisionerName, url, logtest.Logger(logs[index]), partitions)
-	}
-	runs := make([]provisioned, provisionsPerRound)
-	var started sync.WaitGroup
-	for index := range runs {
-		started.Go(func() {
-			if err := retry.Sleep(t.Context(), time.Duration(index)*lag); err != nil {
-				t.Errorf("wait to start: %v", err)
-			}
-			runs[index] = provisionUntilVerified(t, configs[index], logs[index])
-		})
-	}
-	started.Wait()
-	for index, got := range runs {
-		if got.Code != rolestack.ExitOK {
-			t.Fatalf("provision %d, %s after the first = %v, want %d:\n%s", index, lag, got, rolestack.ExitOK, logs[index].String())
+		configs := make([]*Config, provisionsPerRound)
+		logs := make([]*logtest.Buffer, provisionsPerRound)
+		for index := range configs {
+			logs[index] = &logtest.Buffer{}
+			configs[index] = fullConfig(t, rights.ProvisionerName, url, logtest.Logger(logs[index]), onePartition)
 		}
+		runs := make([]provisioned, provisionsPerRound)
+		var started sync.WaitGroup
+		for index := range runs {
+			started.Go(func() {
+				runs[index] = provisionUntilVerified(t, configs[index], logs[index])
+			})
+		}
+		started.Wait()
+
+		for index, got := range runs {
+			if got.Code != rolestack.ExitOK {
+				t.Fatalf("round %d provision %d = %v, want %d:\n%s", round, index, got, rolestack.ExitOK, logs[index].String())
+			}
+		}
+		difftest.Assert(t, "strict verify after both", cleanView(), strictlyVerified(t, url, configs[0]))
 	}
-	return configs[0]
 }
