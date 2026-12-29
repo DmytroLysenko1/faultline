@@ -26,13 +26,14 @@ const (
 	nodeFormat   = "n%d"
 	routeScheme  = "nats-route"
 
-	nodesOfOneElection = 3
+	nodesWithoutTwoQuorums = 3
 )
 
 var (
 	errStartFailed   = errors.New("nats server stopped during start")
 	errNoMetaLeader  = errors.New("no running server leads the metadata group")
-	errNodesLeftOut  = errors.New("the metadata leader leaves nodes out of the group")
+	errCountDiffers  = errors.New("the metadata leader does not count as many nodes as run")
+	errNodeBehind    = errors.New("a node has not caught up with the metadata leader")
 	errJetStreamDown = errors.New("JetStream is not enabled")
 )
 
@@ -52,7 +53,7 @@ func Start(tb testing.TB, nodes int, configure ...func(*server.Options)) *Cluste
 	store := tb.TempDir()
 	tb.Cleanup(cluster.stopAll)
 	for node := range nodes {
-		if node >= nodesOfOneElection {
+		if node >= nodesWithoutTwoQuorums {
 			cluster.AwaitLeader()
 		}
 		options := cluster.memberOptions(store, node, nodes, configure)
@@ -196,13 +197,17 @@ func (c *Cluster) leaderOfEveryNode() error {
 	if len(c.Servers) == 1 {
 		return jetStreamRuns(c.Servers[0])
 	}
-	leader := slices.IndexFunc(c.Servers, leadsMetadata)
-	if leader < 0 {
+	position := slices.IndexFunc(c.Servers, leadsMetadata)
+	if position < 0 {
 		return errNoMetaLeader
 	}
-	members := c.Servers[leader].JetStreamClusterPeers()
-	if len(members) != c.running() {
-		return fmt.Errorf("%w: %s counts %v of %d running", errNodesLeftOut, NodeName(leader), members, c.running())
+	leader := c.Servers[position]
+	counted := slices.Sorted(slices.Values(leader.JetStreamClusterPeers()))
+	if running := c.running(); len(counted) != running {
+		return fmt.Errorf("%w: %s counts %v, %d running", errCountDiffers, leader.Name(), counted, running)
+	}
+	if behind := slices.IndexFunc(c.Servers, lagsBehind); behind >= 0 {
+		return fmt.Errorf("%w: %s", errNodeBehind, c.Servers[behind].Name())
 	}
 	return nil
 }
@@ -216,6 +221,10 @@ func jetStreamRuns(single *server.Server) error {
 
 func leadsMetadata(node *server.Server) bool {
 	return up(node) && node.JetStreamIsLeader()
+}
+
+func lagsBehind(node *server.Server) bool {
+	return up(node) && !node.JetStreamIsCurrent()
 }
 
 func (c *Cluster) running() int {

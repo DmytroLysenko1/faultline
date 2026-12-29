@@ -8,43 +8,75 @@ import (
 	"github.com/nats-io/nats-server/v2/server"
 )
 
-func TestLeaderOfEveryNodeTellsNoLeaderFromANodeLeftOut(t *testing.T) {
+type readiness struct {
+	name     string
+	args     []*server.Server
+	wantErr  error
+	wantText string
+}
+
+func TestLeaderOfEveryNodeSaysHowTheGroupDiffersFromTheRunningNodes(t *testing.T) {
 	group := Start(t, clusterNodes).Servers
 	leader := slices.IndexFunc(group, leadsMetadata)
 	if leader < 0 {
 		t.Fatalf("no leader of %d nodes right after Start", clusterNodes)
 	}
-	followers := slices.Delete(slices.Clone(group), leader, leader+1)
-	outsider := Start(t, 1).Servers
-	tests := []struct {
-		name    string
-		args    []*server.Server
-		wantErr error
-	}{
+	follower := (leader + 1) % clusterNodes
+	withoutFollower := slices.Delete(slices.Clone(group), follower, follower+1)
+	outsider := startedWithoutJetStream(t)
+	leaderCounts := "the metadata leader does not count as many nodes as run: " + group[leader].Name() + " counts [n0 n1 n2]"
+
+	assertReadiness(t, []readiness{
 		{
 			name: "the leader counts every running node",
 			args: group,
 		},
 		{
-			name:    "no node leads",
-			args:    followers,
-			wantErr: errNoMetaLeader,
+			name:     "a running node is not in the group of the leader",
+			args:     slices.Concat(group, outsider),
+			wantErr:  errCountDiffers,
+			wantText: leaderCounts + ", 4 running",
 		},
 		{
-			name:    "a running node is not in the group of the leader",
-			args:    slices.Concat(group, outsider),
-			wantErr: errNodesLeftOut,
+			name:     "the leader counts a node that does not run",
+			args:     withoutFollower,
+			wantErr:  errCountDiffers,
+			wantText: leaderCounts + ", 2 running",
+		},
+		{
+			name:     "a running node does not have the log of the leader",
+			args:     slices.Concat(withoutFollower, outsider),
+			wantErr:  errNodeBehind,
+			wantText: "a node has not caught up with the metadata leader: n0",
+		},
+	})
+}
+
+func TestLeaderOfEveryNodeWithoutACluster(t *testing.T) {
+	withoutJetStream := startedWithoutJetStream(t)
+
+	assertReadiness(t, []readiness{
+		{
+			name:     "no node leads",
+			args:     slices.Concat(withoutJetStream, withoutJetStream),
+			wantErr:  errNoMetaLeader,
+			wantText: "no running server leads the metadata group",
 		},
 		{
 			name: "a single node with JetStream",
-			args: outsider,
+			args: Start(t, 1).Servers,
 		},
 		{
-			name:    "a single node without JetStream",
-			args:    []*server.Server{startedWithoutJetStream(t)},
-			wantErr: errJetStreamDown,
+			name:     "a single node without JetStream",
+			args:     withoutJetStream,
+			wantErr:  errJetStreamDown,
+			wantText: "JetStream is not enabled",
 		},
-	}
+	})
+}
+
+func assertReadiness(t *testing.T, tests []readiness) {
+	t.Helper()
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cluster := &Cluster{
@@ -52,22 +84,35 @@ func TestLeaderOfEveryNodeTellsNoLeaderFromANodeLeftOut(t *testing.T) {
 				Servers: tt.args,
 			}
 
-			if err := cluster.leaderOfEveryNode(); !errors.Is(err, tt.wantErr) {
-				t.Errorf("leaderOfEveryNode = %v, want %v", err, tt.wantErr)
+			err := cluster.leaderOfEveryNode()
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("leaderOfEveryNode = %v, want %v", err, tt.wantErr)
+			}
+			if err != nil && err.Error() != tt.wantText {
+				t.Errorf("leaderOfEveryNode says %q, want %q", err, tt.wantText)
 			}
 		})
 	}
 }
 
-func startedWithoutJetStream(t *testing.T) *server.Server {
+func startedWithoutJetStream(t *testing.T) []*server.Server {
+	t.Helper()
+	cluster := launched(t, func(options *server.Options) {
+		options.JetStream = false
+	})
+	cluster.awaitReady(0)
+	return cluster.Servers
+}
+
+func launched(t *testing.T, change func(options *server.Options)) *Cluster {
 	t.Helper()
 	cluster := &Cluster{
 		tb: t,
 	}
 	t.Cleanup(cluster.stopAll)
 	options := nodeOptions(t.TempDir(), 0)
-	options.JetStream = false
+	change(options)
 	cluster.launch(0, options)
-	cluster.awaitReady(0)
-	return cluster.Servers[0]
+	return cluster
 }

@@ -634,13 +634,13 @@ internal/infrastructure/natsjs/feed TestUnreleasedNeverWrapsWhileTheFeedStillHan
 internal/infrastructure/natsjs/journal - 22.352
 internal/infrastructure/natsjs/lease - 50.202
 internal/infrastructure/natsjs/natsexit - 1.11
-internal/infrastructure/natsjs/natsjstest - 17.878
+internal/infrastructure/natsjs/natsjstest - 28.992
 internal/infrastructure/natsjs/natsunit - 49.005
 internal/infrastructure/natsjs/provision - 38.124
 internal/infrastructure/natsjs/record - 24.867
 internal/infrastructure/natsjs/rights - 6.072
 internal/infrastructure/natsjs/streamwait - 1.229
-internal/infrastructure/natsjs/tokens - 76.747
+internal/infrastructure/natsjs/tokens - 76.996
 internal/infrastructure/natsjs/tokens/tokensrun - 4.333
 internal/infrastructure/natsjs/tokens/tokensunit - 1.462
 internal/infrastructure/partition - 82.175
