@@ -22,10 +22,9 @@ func Provision(ctx context.Context, conn *natsjs.Conn, options *Options) ([]nats
 	}
 	control, err := conn.ControlJetStream()
 	if err != nil {
-		return nil, translate(err)
+		return nil, err
 	}
-	overused, err := ensureBuckets(ctx, control, options, dedupWindow)
-	return overused, translate(err)
+	return ensureBuckets(ctx, control, options, dedupWindow)
 }
 
 func ensureBuckets(

@@ -47,6 +47,7 @@ const (
 	oversizedObjectBytes  = 4 << 30
 	fieldMaxAge           = "max_age"
 	fieldUsed             = "used"
+	bucketRefused         = "bucket " + objectStreamP0 + ": "
 	runbookSection        = "runbook streams: changing partitions or replicas"
 	fittingBucketBytes    = checkpointBucketBytes + checkpointBucketBytes/4
 	unfittingBucketBytes  = 2 * checkpointBucketBytes
@@ -314,12 +315,12 @@ func TestProvisionTwiceOnAVolumeWithRoomForOneCheckpointBucket(t *testing.T) {
 			name:    "a larger checkpoint bucket the volume has no room for",
 			args:    unfittingBucketBytes,
 			want:    checkpointBucketBytes,
-			wantErr: objectStreamP0,
+			wantErr: bucketRefused,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			url := rightstest.StartNATS(t, singleNode, onATightVolume).URLs()[0]
+			url := rightstest.StartNATS(t, singleNode, storing(tightStoreBytes)).URLs()[0]
 			logs := &logtest.Buffer{}
 			config := fullConfig(t, rights.ProvisionerName, url, logtest.Logger(logs), onePartition)
 			mustProvision(t, config, logs)
@@ -339,11 +340,11 @@ func TestProvisionTwiceOnAVolumeWithRoomForOneCheckpointBucket(t *testing.T) {
 }
 
 func TestAFirstProvisionWithoutRoomNamesTheBucket(t *testing.T) {
-	url := rightstest.StartNATS(t, singleNode, onATightVolume).URLs()[0]
+	url := rightstest.StartNATS(t, singleNode, storing(tightStoreBytes)).URLs()[0]
 	config := fullConfig(t, rights.ProvisionerName, url, logtest.Logger(&logtest.Buffer{}), onePartition)
 	config.Checkpoint.MaxBytes = unfittingBucketBytes
 
-	assertRefusalNames(t, provisionOnce(t, config), objectStreamP0)
+	assertRefusalNames(t, provisionOnce(t, config), bucketRefused)
 }
 
 func TestProvisionAcceptsABucketThatIsAlreadyThereOnATightVolume(t *testing.T) {
@@ -354,12 +355,12 @@ func TestProvisionAcceptsABucketThatIsAlreadyThereOnATightVolume(t *testing.T) {
 	}{
 		{
 			name:        "another provision creates it between the read and the create",
-			args:        missingAfterTheRoomCheck(1),
+			args:        natsjstest.StreamMissing(objectStreamP0, 1),
 			provisioned: true,
 		},
 		{
 			name:        "the read after the refused create does not see it yet",
-			args:        missingAfterTheRoomCheck(2),
+			args:        natsjstest.StreamMissing(objectStreamP0, 2),
 			provisioned: true,
 		},
 		{
@@ -369,7 +370,7 @@ func TestProvisionAcceptsABucketThatIsAlreadyThereOnATightVolume(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			url := rightstest.StartNATS(t, singleNode, onATightVolume).URLs()[0]
+			url := rightstest.StartNATS(t, singleNode, storing(tightStoreBytes)).URLs()[0]
 			logs := &logtest.Buffer{}
 			if tt.provisioned {
 				mustProvision(t, fullConfig(t, rights.ProvisionerName, url, logtest.Logger(logs), onePartition), logs)
@@ -389,19 +390,10 @@ func TestProvisionAcceptsABucketThatIsAlreadyThereOnATightVolume(t *testing.T) {
 	}
 }
 
-func missingAfterTheRoomCheck(times int64) func(*natsjstest.Frame) natsjstest.Verdict {
-	missing := natsjstest.StreamMissing(objectStreamP0, times)
-	var checked atomic.Bool
-	return func(f *natsjstest.Frame) natsjstest.Verdict {
-		if f.Subject == natsjstest.StreamInfoAPIPrefix+objectStreamP0 && checked.CompareAndSwap(false, true) {
-			return natsjstest.Forward()
-		}
-		return missing(f)
+func storing(bytes int64) func(*server.Options) {
+	return func(options *server.Options) {
+		options.JetStreamMaxStore = bytes
 	}
-}
-
-func onATightVolume(options *server.Options) {
-	options.JetStreamMaxStore = tightStoreBytes
 }
 
 func forwarded(*natsjstest.Frame) natsjstest.Verdict {

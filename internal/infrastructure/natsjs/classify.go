@@ -81,13 +81,13 @@ func (r Reason) retryable() bool {
 
 const (
 	codeAccountLimits        jetstream.ErrorCode = 10002
-	CodeNoSuitablePeers      jetstream.ErrorCode = 10005
+	codeNoSuitablePeers      jetstream.ErrorCode = 10005
 	codeClusterUnavailable   jetstream.ErrorCode = 10008
 	codeNotLeader            jetstream.ErrorCode = 10009
 	codeMaximumConsumers     jetstream.ErrorCode = 10026
 	codeTooManyRequests      jetstream.ErrorCode = 10167
 	codeInsufficientResource jetstream.ErrorCode = 10023
-	CodeStorageResources     jetstream.ErrorCode = 10047
+	codeStorageResources     jetstream.ErrorCode = 10047
 	codeMessageTooLarge      jetstream.ErrorCode = 10054
 	codeStreamMismatch       jetstream.ErrorCode = 10060
 	codeStoreFailed          jetstream.ErrorCode = 10077
@@ -101,12 +101,12 @@ const (
 var codeReasons = map[jetstream.ErrorCode]Reason{
 	codeAccountLimits:        ReasonAccountLimits,
 	codeMaximumConsumers:     ReasonAccountLimits,
-	CodeNoSuitablePeers:      ReasonInsufficientResources,
+	codeNoSuitablePeers:      ReasonInsufficientResources,
 	codeClusterUnavailable:   ReasonNoResponders,
 	codeNotLeader:            ReasonNoResponders,
 	codeTooManyRequests:      ReasonNoResponders,
 	codeInsufficientResource: ReasonInsufficientResources,
-	CodeStorageResources:     ReasonInsufficientResources,
+	codeStorageResources:     ReasonInsufficientResources,
 	codeMessageTooLarge:      ReasonTooLarge,
 	codeStreamMismatch:       ReasonStreamMismatch,
 	codeHeaderTooLarge:       ReasonTooLarge,
@@ -114,6 +114,8 @@ var codeReasons = map[jetstream.ErrorCode]Reason{
 	codeNoLimits:             ReasonAccountLimits,
 	codeDuplicateInProcess:   ReasonInProcess,
 }
+
+const placementFull = "no suitable peers for placement, insufficient storage"
 
 const (
 	storeFullBytes    = "maximum bytes exceeded"
@@ -230,6 +232,12 @@ func PurgeDenied(err error) bool {
 func HasCode(err error, code jetstream.ErrorCode) bool {
 	apiErr, isAPI := errors.AsType[*jetstream.APIError](err)
 	return isAPI && apiErr.ErrorCode == code
+}
+
+func Full(err error) bool {
+	apiErr, isAPI := errors.AsType[*jetstream.APIError](err)
+	return isAPI && (apiErr.ErrorCode == codeStorageResources ||
+		apiErr.ErrorCode == codeNoSuitablePeers && apiErr.Description == placementFull)
 }
 
 func Replied(err error) bool {

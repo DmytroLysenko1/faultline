@@ -37,7 +37,13 @@ func provisionConfig(
 		Topology:       cfg.Streams,
 		Checkpoint:     cfg.ProvisionCheckpoint(),
 		Lease:          cfg.Lease(logger),
-		SizeEnvs:       []string{envStreamMaxBytes, envSketchEntries},
-		Logger:         logger,
+		SizeEnvs: []string{
+			envStreamMaxBytes,
+			envSketchEntries,
+			envPairingMaxPending,
+			envTombstoneMax,
+			envMaxSeries,
+		},
+		Logger: logger,
 	}
 }

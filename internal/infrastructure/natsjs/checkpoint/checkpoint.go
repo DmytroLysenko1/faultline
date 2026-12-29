@@ -160,10 +160,6 @@ func (o *Options) objectBucket() string {
 	return fmt.Sprintf(objectBucketFormat, o.Partition)
 }
 
-func (o *Options) ObjectStream() string {
-	return objStreamPrefix + o.objectBucket()
-}
-
 func (o *Options) pointerKey() string {
 	return natsjs.PartitionLabel(o.Partition)
 }

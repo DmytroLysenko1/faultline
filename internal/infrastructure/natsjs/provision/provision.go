@@ -73,10 +73,6 @@ func provisionOver(ctx context.Context, conn *natsjs.Conn, config *Config) error
 	if err := natsjs.CheckStreamCreate(ctx, conn.Control); err != nil {
 		return err
 	}
-	return provisionInRoom(ctx, conn, config)
-}
-
-func provisionStreamsAndBuckets(ctx context.Context, conn *natsjs.Conn, config *Config) error {
 	if err := provisionStreams(ctx, conn, config.Topology, config.Logger); err != nil {
 		return err
 	}
@@ -130,7 +126,7 @@ func failureRules(config *Config) []rolestack.Rule {
 		},
 		{
 			Applies: withoutRoom,
-			Outcome: withoutRoomOutcome(config.SizeEnvs),
+			Outcome: withoutRoomOutcome(config),
 		},
 		{
 			Applies: budgetSpent,

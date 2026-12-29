@@ -9,18 +9,22 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 	"go.uber.org/goleak"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 )
 
 const (
 	topologyDriftEvent  = "nats.topology_drift"
 	timedOutEvent       = "provision.timed_out"
 	authUnresolvedEvent = "nats.auth_probe_unresolved"
+	natsURLScheme       = "nats://"
 	streamCreateDenied  = "these creds cannot create streams — use the provisioner creds"
 )
 
@@ -113,6 +117,18 @@ func TestProvisionExitsTwoOnADriftAndReportsATimeoutOnlyForACallItsBudgetCut(t *
 			},
 		},
 		{
+			name: "no room as the budget ran out",
+			args: args{
+				err:   fmt.Errorf("ensure stream DLQ: %w: not asked again: %w", fullServer(), context.DeadlineExceeded),
+				spent: true,
+			},
+			want: verdict{
+				Code: rolestack.ExitConfig,
+				Refusal: "provision ran out of its budget: ensure stream DLQ: " + refusedByOne +
+					": not asked again: context deadline exceeded" + needOfOne,
+			},
+		},
+		{
 			name: "a probe on a closed connection",
 			args: args{
 				err: fmt.Errorf("probe stream creation: %w", nats.ErrConnectionClosed),
@@ -138,9 +154,7 @@ func TestProvisionExitsTwoOnADriftAndReportsATimeoutOnlyForACallItsBudgetCut(t *
 			ctx := budgetCtx(t, tt.args.spent)
 			logs := &logtest.Buffer{}
 
-			config := &Config{
-				Logger: logtest.Logger(logs),
-			}
+			config := fullConfig(t, rights.ProvisionerName, natsURLScheme+porttest.Refused, logtest.Logger(logs), onePartition)
 
 			code, refusal := failure(ctx, config, timedOut(ctx, tt.args.err))
 
@@ -153,6 +167,14 @@ func TestProvisionExitsTwoOnADriftAndReportsATimeoutOnlyForACallItsBudgetCut(t *
 				t.Errorf("outcome (-want +got):\n%s\n%s", diff, logs.String())
 			}
 		})
+	}
+}
+
+func fullServer() error {
+	return &jetstream.APIError{
+		Code:        serverError,
+		ErrorCode:   storageResources,
+		Description: "insufficient storage resources available",
 	}
 }
 

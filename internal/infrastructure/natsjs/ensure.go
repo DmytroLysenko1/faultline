@@ -292,10 +292,7 @@ func (w writer) createOrUpdate(ctx context.Context, next plan) error {
 }
 
 func (w writer) create(ctx context.Context, want *jetstream.StreamConfig) error {
-	refusal := retrying(ctx, func(attempt context.Context) error {
-		_, err := w.js.CreateStream(attempt, *want)
-		return err
-	})
+	refusal := CreateStream(ctx, w.js, want)
 	if refusal == nil {
 		return nil
 	}
@@ -528,5 +525,5 @@ func Temporary(err error) bool {
 	}
 	failure := Classify(err)
 	return failure.Reason.retryable() ||
-		failure.Code == uint16(CodeNoSuitablePeers)
+		failure.Code == uint16(codeNoSuitablePeers) && !Full(err)
 }
