@@ -1,7 +1,9 @@
 package provision
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -15,6 +17,7 @@ import (
 
 const (
 	settingBreak = " or "
+	limitBreak   = ", "
 	roomHint     = "the streams need %s when one server holds them all (%s), next to everything else reserved there: " +
 		"raise max_file_store of every NATS server or lower %s; NATS takes a lower limit only while max_file_store " +
 		"covers what is reserved, and a storage limit of the account counts every copy"
@@ -30,10 +33,21 @@ func withoutRoomOutcome(config *Config) func(*rolestack.Observed) rolestack.Outc
 		enough := (membudget.Total(limits)/size.MiB + 1) * size.MiB
 		return rolestack.Outcome{
 			Code: rolestack.ExitConfig,
-			Hint: fmt.Sprintf(roomHint, membudget.InMiB(enough), membudget.Breakdown(limits),
+			Hint: fmt.Sprintf(roomHint, membudget.InMiB(enough), largestFirst(limits),
 				strings.Join(config.SizeEnvs, settingBreak)),
 		}
 	}
+}
+
+func largestFirst(limits []membudget.Contribution) string {
+	sorted := slices.SortedStableFunc(slices.Values(limits), func(a, b membudget.Contribution) int {
+		return cmp.Compare(b.Bytes, a.Bytes)
+	})
+	described := make([]string, 0, len(sorted))
+	for _, limit := range sorted {
+		described = append(described, limit.Name+" "+membudget.InMiB(limit.Bytes))
+	}
+	return strings.Join(described, limitBreak)
 }
 
 func streamLimits(config *Config) []membudget.Contribution {
