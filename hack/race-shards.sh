@@ -23,6 +23,15 @@ cd "$(git rev-parse --show-toplevel)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
+suppressions=hack/race-suppressions.txt
+server=github.com/nats-io/nats-server/v2
+required="$(go list -m -f '{{.Path}} {{.Version}}{{with .Replace}} => {{.Path}} {{.Version}}{{end}}' "$server")"
+if ! grep -qxF "# $required" "$suppressions"; then
+	echo "race-shards: go.mod gives $required, but $suppressions does not name exactly this" >&2
+	echo "race-shards: if this server has the fix, delete $suppressions, this check and the GORACE line of the Makefile, otherwise name the server in the first line of the file" >&2
+	exit 1
+fi
+
 module="$(go list -m)"
 sharded=()
 for spec in $RACE_SHARDS; do
