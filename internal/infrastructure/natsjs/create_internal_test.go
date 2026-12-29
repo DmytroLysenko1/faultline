@@ -307,12 +307,13 @@ func TestAStreamWithALimitIsCreatedInAClusterOnlyOnFreshReports(t *testing.T) {
 
 func endingAfter(t *testing.T, within time.Duration, stopped bool) (context.Context, context.CancelFunc) {
 	t.Helper()
+	timed, end := context.WithTimeout(t.Context(), within)
 	if !stopped {
-		return context.WithTimeout(t.Context(), within)
+		return timed, end
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	time.AfterFunc(within, cancel)
-	return ctx, cancel
+	ctx, stop := context.WithCancel(t.Context())
+	context.AfterFunc(timed, stop)
+	return ctx, end
 }
 
 func connectedToACluster(t *testing.T) *nats.Conn {
