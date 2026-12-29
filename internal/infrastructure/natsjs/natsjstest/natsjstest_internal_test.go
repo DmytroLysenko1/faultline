@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/nats-io/nats-server/v2/server"
+
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 )
 
 type readiness struct {
@@ -24,6 +26,7 @@ func TestLeaderOfEveryNodeSaysHowTheGroupDiffersFromTheRunningNodes(t *testing.T
 	follower := (leader + 1) % clusterNodes
 	withoutFollower := slices.Delete(slices.Clone(group), follower, follower+1)
 	outsider := startedWithoutJetStream(t)
+	behind := neverHadALeader(t)
 	leaderCounts := "the metadata leader does not count as many nodes as run: " + group[leader].Name() + " counts [n0 n1 n2]"
 
 	assertReadiness(t, []readiness{
@@ -45,9 +48,9 @@ func TestLeaderOfEveryNodeSaysHowTheGroupDiffersFromTheRunningNodes(t *testing.T
 		},
 		{
 			name:     "a running node does not have the log of the leader",
-			args:     slices.Concat(withoutFollower, outsider),
+			args:     slices.Concat(withoutFollower, behind),
 			wantErr:  errNodeBehind,
-			wantText: "a node has not caught up with the metadata leader: n0",
+			wantText: "a node has not caught up with the metadata leader: behind",
 		},
 	})
 }
@@ -100,6 +103,16 @@ func startedWithoutJetStream(t *testing.T) []*server.Server {
 	t.Helper()
 	cluster := launched(t, func(options *server.Options) {
 		options.JetStream = false
+	})
+	cluster.awaitReady(0)
+	return cluster.Servers
+}
+
+func neverHadALeader(t *testing.T) []*server.Server {
+	t.Helper()
+	cluster := launched(t, func(options *server.Options) {
+		joinCluster(options, porttest.Refused)
+		options.ServerName = "behind"
 	})
 	cluster.awaitReady(0)
 	return cluster.Servers
