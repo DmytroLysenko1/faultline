@@ -96,7 +96,8 @@ func TestTheBucketsAreWhatNATSWouldCreateButReadAtTheLeader(t *testing.T) {
 }
 
 func TestTheListedStreamsAreTheOnesProvisionCreates(t *testing.T) {
-	js := connect(t, natsjstest.Start(t, 1).URLs()[0])
+	url := natsjstest.Start(t, 1).URLs()[0]
+	js := connect(t, url)
 	options := testOptions()
 	if _, err := ensureBuckets(t.Context(), js, options, dedupWindow); err != nil {
 		t.Fatalf("ensure buckets: %v", err)
@@ -104,9 +105,9 @@ func TestTheListedStreamsAreTheOnesProvisionCreates(t *testing.T) {
 
 	listed := StreamConfigs(options)
 
-	created := make([]jetstream.StreamConfig, 0, len(listed))
-	for i := range listed {
-		created = append(created, streamConfigOf(t, js, listed[i].Name))
+	var created []jetstream.StreamConfig
+	for _, name := range natsjstest.StreamNames(t, url) {
+		created = append(created, streamConfigOf(t, js, name))
 	}
 	difftest.Assert(t, "limits and windows", limitsOf(created), limitsOf(listed))
 }

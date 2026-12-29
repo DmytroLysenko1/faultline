@@ -66,6 +66,18 @@ func Empty(field fielderr.Name) Remedy {
 	}
 }
 
+func Advice(remedies []Remedy, rename func(name fielderr.Name) fielderr.Name) string {
+	return advice(remedies, 0, rename)
+}
+
+func advice(remedies []Remedy, excess int64, rename func(name fielderr.Name) fielderr.Name) string {
+	texts := make([]string, 0, len(remedies))
+	for i := range remedies {
+		texts = append(texts, remedies[i].text(excess, rename))
+	}
+	return strings.Join(texts, alternative)
+}
+
 func (r *Remedy) text(excess int64, rename func(name fielderr.Name) fielderr.Name) string {
 	names := make([]string, 0, len(r.Fields))
 	for _, field := range r.Fields {

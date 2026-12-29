@@ -11,7 +11,6 @@ import (
 	"time"
 
 	gocmp "github.com/google/go-cmp/cmp"
-	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 )
 
@@ -46,10 +45,6 @@ type laggingStreams struct {
 	config        jetstream.StreamConfig
 	reads         int
 	updates       int
-}
-
-func (l *laggingStreams) Conn() *nats.Conn {
-	return &nats.Conn{}
 }
 
 func (l *laggingStreams) Stream(ctx context.Context, _ string) (jetstream.Stream, error) {

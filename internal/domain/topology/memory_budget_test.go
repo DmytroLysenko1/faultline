@@ -3,6 +3,8 @@ package topology_test
 import (
 	"fmt"
 	"math"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,7 +23,14 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/call"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/matcher"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/tombstone"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/sketch"
+	"github.com/DmytroLysenko1/faultline/pkg/stream"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
 
 const (
@@ -419,57 +428,55 @@ func matcherSectionBytes(t *testing.T, limits *topology.Limits) int64 {
 	return sectionBytes(writeTB(t, filledTB(t, limits)))[topology.SectionMatcher]
 }
 
-func TestTheWorstImageGrowsWithEveryLimitItCovers(t *testing.T) {
-	tests := []struct {
-		name  string
-		raise func(l *topology.Limits)
-	}{
-		{
-			name: "pending halves",
-			raise: func(l *topology.Limits) {
-				l.MaxPending *= 2
-			},
-		},
-		{
-			name: "tombstones",
-			raise: func(l *topology.Limits) {
-				l.MaxTombstones *= 2
-			},
-		},
-		{
-			name: "nodes",
-			raise: func(l *topology.Limits) {
-				l.MaxNodes *= 2
-			},
-		},
-		{
-			name: "edges",
-			raise: func(l *topology.Limits) {
-				l.MaxEdges *= 2
-			},
-		},
-		{
-			name: "series",
-			raise: func(l *topology.Limits) {
-				l.MaxSeries *= 2
-			},
-		},
-		{
-			name: "sketch entries",
-			raise: func(l *topology.Limits) {
-				l.SketchEntries *= 2
-			},
-		},
+func TestTheSettingsNamedForTheMemoryAreTheOnesThatSizeTheWorstImage(t *testing.T) {
+	named := map[string]fielderr.Name{
+		"MaxNodes":                traffic.FieldMaxNodes,
+		"MaxEdges":                traffic.FieldMaxEdges,
+		"MaxPending":              matcher.FieldMaxPending,
+		"MaxTombstones":           tombstone.FieldMaxTombstones,
+		"MaxSeries":               traffic.FieldMaxSeries,
+		"SketchEntries":           sketch.FieldMaxEntries,
+		"Windows.Delay":           stream.FieldDelay,
+		"Windows.AllowedLateness": stream.FieldAllowedLateness,
+		"Windows.SlackWindows":    stream.FieldSlackWindows,
+		"Windows.Size":            stream.FieldSize,
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			base := builderLimits()
-			raised := builderLimits()
-			tt.raise(raised)
+	before := builderLimits().WorstCheckpointBytes()
+	var grow, shrink []fielderr.Name
+	for path, index := range settingsOf(reflect.TypeFor[topology.Limits]()) {
+		doubled := builderLimits()
+		value := reflect.ValueOf(doubled).Elem().FieldByIndex(index)
+		value.SetInt(value.Int() * 2)
+		name, known := named[path]
+		if !known {
+			name = fielderr.Name(path)
+		}
+		after := doubled.WorstCheckpointBytes()
+		if after > before {
+			grow = append(grow, name)
+		}
+		if after < before {
+			shrink = append(shrink, name)
+		}
+	}
 
-			if before, after := base.WorstCheckpointBytes(), raised.WorstCheckpointBytes(); after <= before {
-				t.Fatalf("worst image %d after raising %s, want more than %d", after, tt.name, before)
-			}
-		})
+	lower, raise := topology.HeapFields()
+
+	difftest.Assert(t, "settings to lower", slices.Sorted(slices.Values(grow)), slices.Sorted(slices.Values(lower)))
+	difftest.Assert(t, "settings to raise", shrink, raise)
+}
+
+func settingsOf(owner reflect.Type) map[string][]int {
+	settings := map[string][]int{}
+	for i := range owner.NumField() {
+		field := owner.Field(i)
+		if field.Type.Kind() != reflect.Struct {
+			settings[field.Name] = []int{i}
+			continue
+		}
+		for name, inner := range settingsOf(field.Type) {
+			settings[field.Name+"."+name] = append([]int{i}, inner...)
+		}
 	}
+	return settings
 }

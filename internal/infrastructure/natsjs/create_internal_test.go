@@ -3,10 +3,12 @@ package natsjs
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -17,6 +19,7 @@ import (
 const (
 	limitedBytes  = 1 << 30
 	callerMinutes = 2 * time.Minute
+	threeServers  = 3
 )
 
 var errNotExpected = errors.New("asked more often than expected")
@@ -54,11 +57,13 @@ func TestAStreamWithALimitIsCreatedInAClusterOnlyOnFreshReports(t *testing.T) {
 	full := apiError(codeNoSuitablePeers, "no suitable peers for placement, insufficient storage")
 	offline := apiError(codeNoSuitablePeers, "no suitable peers for placement, peer offline, insufficient storage")
 	overAccount := apiError(codeStorageResources, "insufficient storage resources available")
+	noLeader := apiError(codeClusterUnavailable, "JetStream system temporarily unavailable")
 	tests := []struct {
 		name    string
 		conn    func(t *testing.T) *nats.Conn
 		bytes   int64
 		within  time.Duration
+		stopped bool
 		answers []error
 		want    createOutcome
 	}{
@@ -180,6 +185,63 @@ func TestAStreamWithALimitIsCreatedInAClusterOnlyOnFreshReports(t *testing.T) {
 			},
 		},
 		{
+			name:    "the second question hears only that the leader is gone and the first refusal is still heard",
+			conn:    connectedToACluster,
+			bytes:   limitedBytes,
+			within:  3200 * time.Millisecond,
+			answers: []error{full, noLeader, noLeader},
+			want: createOutcome{
+				Asked: []time.Duration{1500 * time.Millisecond, 3 * time.Second, 3100 * time.Millisecond},
+				Ended: 3200 * time.Millisecond,
+				Refusal: "nats: nats: API error: code=503 err_code=10005 " +
+					"description=no suitable peers for placement, insufficient storage: " +
+					"no second answer: context deadline exceeded",
+				Full: true,
+			},
+		},
+		{
+			name:    "the connection closes before the second question and the first refusal is still heard",
+			conn:    connectedToACluster,
+			bytes:   limitedBytes,
+			within:  callerMinutes,
+			answers: []error{full, nats.ErrConnectionClosed},
+			want: createOutcome{
+				Asked: []time.Duration{1500 * time.Millisecond, 3 * time.Second},
+				Ended: 3 * time.Second,
+				Refusal: "nats: nats: API error: code=503 err_code=10005 " +
+					"description=no suitable peers for placement, insufficient storage: " +
+					"no second answer: nats: connection closed",
+				Full: true,
+			},
+		},
+		{
+			name:    "the run is stopped before the first question",
+			conn:    connectedToACluster,
+			bytes:   limitedBytes,
+			within:  time.Second,
+			stopped: true,
+			want: createOutcome{
+				Ended:   time.Second,
+				Refusal: "context canceled",
+			},
+		},
+		{
+			name:    "the run is stopped before the second question and the refusal is still heard",
+			conn:    connectedToACluster,
+			bytes:   limitedBytes,
+			within:  2 * time.Second,
+			stopped: true,
+			answers: []error{full},
+			want: createOutcome{
+				Asked: []time.Duration{1500 * time.Millisecond},
+				Ended: 2 * time.Second,
+				Refusal: "nats: nats: API error: code=503 err_code=10005 " +
+					"description=no suitable peers for placement, insufficient storage: " +
+					"no second answer: context canceled",
+				Full: true,
+			},
+		},
+		{
 			name:    "the second answer has another reason",
 			conn:    connectedToACluster,
 			bytes:   limitedBytes,
@@ -224,7 +286,7 @@ func TestAStreamWithALimitIsCreatedInAClusterOnlyOnFreshReports(t *testing.T) {
 					conn:    tt.conn(t),
 					answers: tt.answers,
 				}
-				ctx, cancel := context.WithTimeout(t.Context(), tt.within)
+				ctx, cancel := endingAfter(t, tt.within, tt.stopped)
 				defer cancel()
 				js.started = time.Now()
 
@@ -243,6 +305,16 @@ func TestAStreamWithALimitIsCreatedInAClusterOnlyOnFreshReports(t *testing.T) {
 	}
 }
 
+func endingAfter(t *testing.T, within time.Duration, stopped bool) (context.Context, context.CancelFunc) {
+	t.Helper()
+	if !stopped {
+		return context.WithTimeout(t.Context(), within)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(within, cancel)
+	return ctx, cancel
+}
+
 func connectedToACluster(t *testing.T) *nats.Conn {
 	t.Helper()
 	return natsjstest.ConnectSilentMember(t).NATS
@@ -259,6 +331,61 @@ func cutFromACluster(t *testing.T) *nats.Conn {
 	member.Leave(t)
 	synctest.Wait()
 	return member.NATS
+}
+
+type scriptedLink struct {
+	connected []bool
+	cluster   string
+}
+
+func (s *scriptedLink) IsConnected() bool {
+	connected := s.connected[0]
+	s.connected = s.connected[1:]
+	return connected
+}
+
+func (s *scriptedLink) ConnectedClusterName() string {
+	return s.cluster
+}
+
+func TestOnlyALinkThatHeldWhileTheClusterWasReadIsOneServer(t *testing.T) {
+	tests := []struct {
+		name string
+		args *scriptedLink
+		want bool
+	}{
+		{
+			name: "connected all the time and no cluster is named",
+			args: &scriptedLink{
+				connected: []bool{true, true},
+			},
+			want: true,
+		},
+		{
+			name: "connected to a cluster",
+			args: &scriptedLink{
+				connected: []bool{true, true},
+				cluster:   "silent",
+			},
+		},
+		{
+			name: "it came back after the name was read",
+			args: &scriptedLink{
+				connected: []bool{false, true},
+			},
+		},
+		{
+			name: "it was cut before the name was read",
+			args: &scriptedLink{
+				connected: []bool{true, false},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			difftest.Assert(t, "one server", tt.want, oneServer(tt.args))
+		})
+	}
 }
 
 func TestOnlyARefusalForSpaceMeansFull(t *testing.T) {
@@ -301,4 +428,39 @@ func TestOnlyARefusalForSpaceMeansFull(t *testing.T) {
 			difftest.Assert(t, "full", tt.want, Full(apiError(codeNoSuitablePeers, prefix+tt.args)))
 		})
 	}
+}
+
+func TestNATSStillNamesTheReasonsThatAreNotForSpace(t *testing.T) {
+	cluster := natsjstest.Start(t, threeServers, func(options *server.Options) {
+		options.JetStreamLimits.MaxHAAssets = 1
+	})
+	leader := slices.IndexFunc(cluster.Servers, (*server.Server).JetStreamIsLeader)
+	url := cluster.Servers[leader].ClientURL()
+	js := natsjstest.JetStream(t, url)
+	if refusal := threeCopies(t, js, "FIRST"); refusal != nil {
+		t.Fatalf("create the first stream: %v", refusal)
+	}
+
+	atItsLimit := threeCopies(t, js, "SECOND")
+	natsjstest.DropStream(t, url, "FIRST")
+	for node := range cluster.Servers {
+		if node != leader {
+			cluster.Stop(node)
+		}
+	}
+	withoutTheOthers := threeCopies(t, js, "SECOND")
+
+	difftest.Assert(t, "answers of NATS", []string{
+		"nats: API error: code=400 err_code=10005 description=no suitable peers for placement, miscellaneous issue",
+		"nats: API error: code=400 err_code=10005 description=no suitable peers for placement, peer offline",
+	}, []string{difftest.ErrText(atItsLimit), difftest.ErrText(withoutTheOthers)})
+}
+
+func threeCopies(t *testing.T, js jetstream.JetStream, name string) error {
+	t.Helper()
+	_, err := js.CreateStream(t.Context(), jetstream.StreamConfig{
+		Name:     name,
+		Replicas: threeServers,
+	})
+	return err
 }

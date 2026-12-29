@@ -23,7 +23,6 @@ const (
 	provisionArg         = "provision"
 	streamsNotReadyEvent = "nats.streams_not_ready"
 	provisionerInstance  = "provisioner"
-	devFileStore         = 5 << 30
 )
 
 type provisionRun struct {
@@ -102,8 +101,9 @@ func TestAnIngesterWithCredsWaitsWithTheProvisionHint(t *testing.T) {
 }
 
 func TestProvisionWithoutRoomEndsWithOneLineThatNamesTheSettings(t *testing.T) {
+	fileStore := natsSetting[int64](t, skeletonNATSSettings(t), natsJetStreamKey, natsFileStoreKey)
 	url := startNATS(t, singleNATSNode, func(options *server.Options) {
-		options.JetStreamMaxStore = devFileStore
+		options.JetStreamMaxStore = fileStore
 	}).URLs()[0]
 
 	got := provisionWithValues(provisionerValues(t, url, map[string]string{
@@ -113,9 +113,12 @@ func TestProvisionWithoutRoomEndsWithOneLineThatNamesTheSettings(t *testing.T) {
 	said := slices.DeleteFunc(strings.Split(strings.TrimSpace(got.Stderr), "\n"), func(line string) bool {
 		return strings.HasPrefix(line, "{")
 	})
-	settings := []string{envStreamMaxBytes, envSketchEntries, envPairingMaxPending, envTombstoneMax, envMaxSeries}
+	settings := []string{
+		envStreamMaxBytes, envGraphMaxNodes, envGraphMaxEdges, envPairingMaxPending, envTombstoneMax, envMaxSeries,
+		envSketchEntries, envWatermarkDelay, envAllowedLateness, envSlackWindows, envWindowSize,
+	}
 	unnamed := slices.DeleteFunc(settings, func(setting string) bool {
-		return strings.Contains(got.Stderr, setting)
+		return strings.Contains(strings.Join(said, "\n"), setting)
 	})
 	difftest.Assert(t, "code, lines that are not log records, settings not named", []any{exitConfig, 1, []string{}}, []any{
 		got.Code,

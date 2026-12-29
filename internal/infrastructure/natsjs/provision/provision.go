@@ -35,7 +35,7 @@ type Config struct {
 	Topology       natsjs.Topology
 	Checkpoint     *checkpoint.Options
 	Lease          *lease.Options
-	SizeEnvs       []string
+	Smaller        string
 	Logger         *slog.Logger
 }
 

@@ -85,8 +85,8 @@ func fullConfig(t *testing.T, user string, url string, logger *slog.Logger, part
 			LostAfter:   leaseLostAfter,
 			Logger:      logger,
 		},
-		SizeEnvs: []string{journalSizeEnv, bucketSizeEnv},
-		Logger:   logger,
+		Smaller: smallerStreams,
+		Logger:  logger,
 	}
 }
 

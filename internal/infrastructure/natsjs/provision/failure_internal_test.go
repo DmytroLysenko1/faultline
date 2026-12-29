@@ -9,7 +9,6 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/nats-io/nats.go"
-	"github.com/nats-io/nats.go/jetstream"
 	"go.uber.org/goleak"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
@@ -118,7 +117,7 @@ func TestProvisionExitsTwoOnADriftAndReportsATimeoutOnlyForACallItsBudgetCut(t *
 		{
 			name: "no room as the budget ran out",
 			args: args{
-				err:   fmt.Errorf("ensure stream DLQ: %w: no second answer: %w", fullServer(), context.DeadlineExceeded),
+				err:   fmt.Errorf("ensure stream DLQ: %w: no second answer: %w", natsjstest.NoRoom(t), context.DeadlineExceeded),
 				spent: true,
 			},
 			want: verdict{
@@ -166,14 +165,6 @@ func TestProvisionExitsTwoOnADriftAndReportsATimeoutOnlyForACallItsBudgetCut(t *
 				t.Errorf("outcome (-want +got):\n%s\n%s", diff, logs.String())
 			}
 		})
-	}
-}
-
-func fullServer() error {
-	return &jetstream.APIError{
-		Code:        serverError,
-		ErrorCode:   storageResources,
-		Description: "insufficient storage resources available",
 	}
 }
 

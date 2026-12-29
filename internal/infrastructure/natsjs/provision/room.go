@@ -1,10 +1,7 @@
 package provision
 
 import (
-	"cmp"
 	"fmt"
-	"slices"
-	"strings"
 
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -16,10 +13,9 @@ import (
 )
 
 const (
-	settingBreak = " or "
-	limitBreak   = ", "
-	roomHint     = "the streams need %s when one server holds them all (%s), next to everything else reserved there: " +
-		"raise max_file_store of every NATS server or lower %s; NATS takes a lower limit only while max_file_store " +
+	freeByte = 1
+	roomHint = "the streams need %s when one server holds them all (%s), next to everything else reserved there: " +
+		"raise max_file_store of every NATS server or %s; NATS takes a lower limit only while max_file_store " +
 		"covers what is reserved, and a storage limit of the account counts every copy"
 )
 
@@ -30,23 +26,13 @@ func withoutRoom(seen *rolestack.Observed) bool {
 func withoutRoomOutcome(config *Config) func(*rolestack.Observed) rolestack.Outcome {
 	return func(*rolestack.Observed) rolestack.Outcome {
 		limits := streamLimits(config)
-		enough := (membudget.Total(limits)/size.MiB + 1) * size.MiB
+		enough := membudget.InWholeMiB(membudget.Total(limits) + freeByte)
+		listed := membudget.LargestFirst(limits, (*membudget.Contribution).Sized)
 		return rolestack.Outcome{
 			Code: rolestack.ExitConfig,
-			Hint: fmt.Sprintf(roomHint, size.Format(enough), largestFirst(limits), strings.Join(config.SizeEnvs, settingBreak)),
+			Hint: fmt.Sprintf(roomHint, size.Format(enough), listed, config.Smaller),
 		}
 	}
-}
-
-func largestFirst(limits []membudget.Contribution) string {
-	sorted := slices.SortedStableFunc(slices.Values(limits), func(a, b membudget.Contribution) int {
-		return cmp.Compare(b.Bytes, a.Bytes)
-	})
-	described := make([]string, 0, len(sorted))
-	for _, limit := range sorted {
-		described = append(described, limit.Name+" "+membudget.InMiB(limit.Bytes))
-	}
-	return strings.Join(described, limitBreak)
 }
 
 func streamLimits(config *Config) []membudget.Contribution {

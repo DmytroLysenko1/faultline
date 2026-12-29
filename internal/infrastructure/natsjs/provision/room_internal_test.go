@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/nats-io/nats-server/v2/server"
@@ -27,17 +28,13 @@ const (
 	oneCopy          = 1
 	threeCopies      = 3
 	unlimitedAccount = -1
-	journalSizeEnv   = "STREAM_MAX_BYTES"
-	bucketSizeEnv    = "SKETCH_MAX_ENTRIES"
-	freeByte         = 1
+	smallerStreams   = "lower STREAM_MAX_BYTES or raise WINDOW_SIZE"
 	neededByOne      = rightstest.StreamBytes + natsjs.DeadLetterMaxBytes + checkpointBucketBytes
 	neededByThree    = threePartitions*(rightstest.StreamBytes+checkpointBucketBytes) + natsjs.DeadLetterMaxBytes
 	printedByOne     = 1129 << 20
 	movedBytes       = 10 << 20
-	serverError      = 500
+	unevenBytes      = 100_000_000
 	ownerOnly        = 0o600
-
-	storageResources jetstream.ErrorCode = 10047
 
 	refusedByOne     = "nats: API error: code=500 err_code=10047 description=insufficient storage resources available"
 	refusedByCluster = "nats: API error: code=400 err_code=10005 " +
@@ -48,7 +45,7 @@ const (
 		"(DLQ 1024.0 MiB, SPANS_P0 64.0 MiB, SPANS_P1 64.0 MiB, OBJ_checkpoints_p0 40.0 MiB, OBJ_checkpoints_p1 40.0 MiB)" +
 		whatToSet
 	whatToSet = ", next to everything else reserved there: " +
-		"raise max_file_store of every NATS server or lower STREAM_MAX_BYTES or SKETCH_MAX_ENTRIES; " +
+		"raise max_file_store of every NATS server or " + smallerStreams + "; " +
 		"NATS takes a lower limit only while max_file_store covers what is reserved, " +
 		"and a storage limit of the account counts every copy"
 )
@@ -104,6 +101,19 @@ func TestAProvisionWithoutRoomPromisesNothingThatDoesNotFit(t *testing.T) {
 			},
 		},
 		{
+			name: "three servers are one byte short for the last bucket of two",
+			args: args{
+				nodes:      threeNodes,
+				store:      neededByOne + rightstest.StreamBytes + checkpointBucketBytes - 1,
+				partitions: twoPartitions,
+				copies:     threeCopies,
+			},
+			want: want{
+				refusal: "bucket OBJ_checkpoints_p1: " + refusedByCluster + needOfTwo,
+				created: []string{"DLQ", "KV_checkpoint_pointers", "OBJ_checkpoints_p0", "SPANS_P0", "SPANS_P1"},
+			},
+		},
+		{
 			name: "one of three servers is stopped",
 			args: args{
 				nodes:      threeNodes,
@@ -155,11 +165,21 @@ func TestAProvisionWithoutRoomPromisesNothingThatDoesNotFit(t *testing.T) {
 
 func TestTheNeedOfTheRefusalIsEnoughWhenItIsTypedIntoTheConfigOfNATS(t *testing.T) {
 	logs := &logtest.Buffer{}
-	tight := rightstest.StartNATS(t, singleNode, storing(neededByOne-1)).URLs()[0]
-	refused := provisionOnce(t, fullConfig(t, rights.ProvisionerName, tight, logtest.Logger(logs), onePartition))
+	needed := int64(unevenBytes + natsjs.DeadLetterMaxBytes + checkpointBucketBytes)
+	tight := rightstest.StartNATS(t, singleNode, storing(needed-1)).URLs()[0]
+	config := fullConfig(t, rights.ProvisionerName, tight, logtest.Logger(logs), onePartition)
+	config.Topology.MaxBytesPerPartition = unevenBytes
 
+	refused := provisionOnce(t, config)
+
+	difftest.Assert(t, "code and refusal", provisioned{
+		Code: rolestack.ExitConfig,
+		Refusal: bucketRefused + refusedByOne + " — the streams need 1160MiB when one server holds them all " +
+			"(DLQ 1024.0 MiB, SPANS_P0 95.4 MiB, OBJ_checkpoints_p0 40.0 MiB)" + whatToSet,
+	}, refused)
 	raised := rightstest.StartNATS(t, singleNode, storing(readByNATS(t, printedNeed(refused.Refusal)))).URLs()[0]
-	config := fullConfig(t, rights.ProvisionerName, raised, logtest.Logger(logs), onePartition)
+	config = fullConfig(t, rights.ProvisionerName, raised, logtest.Logger(logs), onePartition)
+	config.Topology.MaxBytesPerPartition = unevenBytes
 
 	mustProvision(t, config, logs)
 	mustProvision(t, config, logs)
@@ -268,9 +288,15 @@ func TestSpaceMovesBetweenStreamsWhenTheLowerLimitGoesFirst(t *testing.T) {
 	config.Topology.MaxBytesPerPartition = rightstest.StreamBytes + movedBytes
 	then := provisionOnce(t, config)
 
-	difftest.Assert(t, "both at once, the lower limit, then the raised one", []rolestack.ExitCode{
-		rolestack.ExitConfig, rolestack.ExitOK, rolestack.ExitOK,
-	}, []rolestack.ExitCode{together.Code, lower.Code, then.Code})
+	difftest.Assert(t, "both at once, the lower limit, then the raised one", []provisioned{
+		{
+			Code: rolestack.ExitConfig,
+			Refusal: "ensure stream SPANS_P0: " + refusedByOne + " — the streams need 1139MiB when one server holds them all " +
+				"(DLQ 1024.0 MiB, SPANS_P0 74.0 MiB, OBJ_checkpoints_p0 40.0 MiB)" + whatToSet,
+		},
+		{},
+		{},
+	}, []provisioned{together, lower, then})
 }
 
 func TestAStreamWithoutALimitIsNotInTheNeed(t *testing.T) {
@@ -285,7 +311,7 @@ func TestAStreamWithoutALimitIsNotInTheNeed(t *testing.T) {
 
 func TestASecondProvisionThatFinishesDuringTheFirstLeavesRoomOnATightStore(t *testing.T) {
 	streams := []string{
-		"SPANS_P0", "SPANS_P1", "SPANS_P2", "DLQ", "KV_checkpoint_pointers", objectStreamP0, "OBJ_checkpoints_p2", "KV_leases",
+		"SPANS_P0", "SPANS_P1", "SPANS_P2", "DLQ", objectStreamP0, "OBJ_checkpoints_p1", "OBJ_checkpoints_p2",
 	}
 	for _, stream := range streams {
 		t.Run("before the create of "+stream, func(t *testing.T) {
@@ -293,10 +319,17 @@ func TestASecondProvisionThatFinishesDuringTheFirstLeavesRoomOnATightStore(t *te
 			proxy := natsjstest.StartProxy(t, url)
 			verdict, held := natsjstest.Hold()
 			reached := make(chan struct{})
-			proxy.Intercept(natsjstest.OnceOn(natsjstest.StreamCreateAPIPrefix+stream, func() natsjstest.Verdict {
+			reach := sync.OnceFunc(func() {
 				close(reached)
+			})
+			creates := natsjstest.Prefixed(natsjstest.StreamCreateAPIPrefix + stream)
+			proxy.Intercept(func(f *natsjstest.Frame) natsjstest.Verdict {
+				if !creates(f) {
+					return natsjstest.Forward()
+				}
+				reach()
 				return verdict
-			}))
+			})
 			logs := &logtest.Buffer{}
 			first := fullConfig(t, rights.ProvisionerName, proxy.URL(), logtest.Logger(logs), threePartitions)
 			second := fullConfig(t, rights.ProvisionerName, url, logtest.Logger(logs), threePartitions)

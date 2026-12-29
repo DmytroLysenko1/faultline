@@ -8,6 +8,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/provision"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/partition"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 )
 
 const commandProvision = "provision"
@@ -37,13 +38,7 @@ func provisionConfig(
 		Topology:       cfg.Streams,
 		Checkpoint:     cfg.ProvisionCheckpoint(),
 		Lease:          cfg.Lease(logger),
-		SizeEnvs: []string{
-			envStreamMaxBytes,
-			envSketchEntries,
-			envPairingMaxPending,
-			envTombstoneMax,
-			envMaxSeries,
-		},
-		Logger: logger,
+		Smaller:        membudget.Advice(partition.SmallerStreams(), fieldEnv().rename),
+		Logger:         logger,
 	}
 }

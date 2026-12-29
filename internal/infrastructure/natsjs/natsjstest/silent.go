@@ -20,8 +20,9 @@ import (
 )
 
 const (
-	silentInfo   = `INFO {"server_id":"silent","version":"2.12.0","proto":1,"headers":true,"max_payload":1048576}` + "\r\n"
-	silentMember = `INFO {"server_id":"silent","version":"2.12.0","proto":1,"headers":true,"cluster":"silent"}` + "\r\n"
+	silentAlone  = `INFO {"server_id":"silent","version":"2.12.0","proto":1,"headers":true,"max_payload":1048576`
+	silentInfo   = silentAlone + "}\r\n"
+	silentMember = silentAlone + `,"cluster":"silent"}` + "\r\n"
 	silentPong   = "PONG\r\n"
 	silentPing   = "PING"
 )
