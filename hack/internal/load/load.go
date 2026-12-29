@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"golang.org/x/tools/go/packages"
@@ -30,6 +31,9 @@ const (
 	EveryPackage = "./..."
 	targetOS     = "GOOS=linux"
 	targetArch   = "GOARCH=amd64"
+
+	compiledImporter = "gc"
+	sourceImporter   = "source"
 )
 
 var (
@@ -258,11 +262,38 @@ func checkDir(fset *token.FileSet, root, dir string, paths []string) (Package, e
 		Selections: map[*ast.SelectorExpr]*types.Selection{},
 	}
 	config := types.Config{
-		Importer: importer.ForCompiler(fset, "source", nil),
+		Importer: importerFor(fset, pkg.Files),
 		Error:    func(error) {},
 	}
 	_, _ = config.Check(pkg.Path, fset, pkg.Files, pkg.Info)
 	return pkg, nil
+}
+
+func importerFor(fset *token.FileSet, files []*ast.File) types.Importer {
+	compiled := importer.ForCompiler(fset, compiledImporter, nil)
+	if importsEvery(compiled, files) {
+		return compiled
+	}
+	return importer.ForCompiler(fset, sourceImporter, nil)
+}
+
+func importsEvery(compiled types.Importer, files []*ast.File) bool {
+	for _, file := range files {
+		if !importsAll(compiled, file.Imports) {
+			return false
+		}
+	}
+	return true
+}
+
+func importsAll(compiled types.Importer, specs []*ast.ImportSpec) bool {
+	return !slices.ContainsFunc(specs, func(spec *ast.ImportSpec) bool {
+		path, err := strconv.Unquote(spec.Path.Value)
+		if err == nil {
+			_, err = compiled.Import(path)
+		}
+		return err != nil
+	})
 }
 
 func Absolute(root string) (string, error) {

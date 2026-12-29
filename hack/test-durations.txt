@@ -166,7 +166,7 @@ hack/leakguard - 46.008
 hack/linestyle - 1.029
 hack/mutateowner - 11.415
 hack/natsaccounts - 3.994
-hack/placement - 146.743
+hack/placement - 35.2
 hack/ruleowner - 44.286
 hack/sleeps - 47.481
 hack/ssot - 104.468
