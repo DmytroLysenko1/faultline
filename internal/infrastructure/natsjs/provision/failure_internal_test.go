@@ -14,17 +14,16 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
-	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 )
 
 const (
 	topologyDriftEvent  = "nats.topology_drift"
 	timedOutEvent       = "provision.timed_out"
 	authUnresolvedEvent = "nats.auth_probe_unresolved"
-	natsURLScheme       = "nats://"
 	streamCreateDenied  = "these creds cannot create streams — use the provisioner creds"
 )
 
@@ -154,7 +153,7 @@ func TestProvisionExitsTwoOnADriftAndReportsATimeoutOnlyForACallItsBudgetCut(t *
 			ctx := budgetCtx(t, tt.args.spent)
 			logs := &logtest.Buffer{}
 
-			config := fullConfig(t, rights.ProvisionerName, natsURLScheme+porttest.Refused, logtest.Logger(logs), onePartition)
+			config := fullConfig(t, rights.ProvisionerName, natsjstest.RefusedURL, logtest.Logger(logs), onePartition)
 
 			code, refusal := failure(ctx, config, timedOut(ctx, tt.args.err))
 
