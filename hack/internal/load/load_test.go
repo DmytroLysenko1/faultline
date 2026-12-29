@@ -3,20 +3,18 @@ package load
 import (
 	"context"
 	"errors"
-	"go/ast"
-	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
 	"io/fs"
-	"maps"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/filetest"
 )
 
 const (
@@ -25,6 +23,13 @@ const (
 	looseRoot = "testdata/loose"
 
 	foreignRoot = "testdata/foreign"
+)
+
+type origin string
+
+const (
+	fromCompiledData origin = "compiled data"
+	fromSource       origin = "source"
 )
 
 type summary struct {
@@ -274,52 +279,34 @@ func TestLoadWithoutGoModIsLoose(t *testing.T) {
 	}
 }
 
-func TestAFolderReadsSourceOnlyWhenAnImportHasNoCompiledData(t *testing.T) {
-	tests := []struct {
-		name  string
-		files []string
-		want  string
-	}{
-		{
-			name:  "only the standard library",
-			files: []string{looseRoot + "/p/p.go"},
-			want:  compiledImporter,
-		},
-		{
-			name:  "a module in the second file",
-			files: []string{foreignRoot + "/mixed/first.go", foreignRoot + "/mixed/second.go"},
-			want:  sourceImporter,
-		},
+func originOf(pkg *types.Package) origin {
+	fileScopes := pkg.Scope().NumChildren()
+	if fileScopes > 0 {
+		return fromSource
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			fset := token.NewFileSet()
-			files := make([]*ast.File, 0, len(tt.files))
-			for _, path := range tt.files {
-				file, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
-				if err != nil {
-					t.Fatalf("parse %s: %v", path, err)
-				}
-				files = append(files, file)
-			}
-
-			got := reflect.TypeOf(importerFor(fset, files))
-
-			if want := reflect.TypeOf(importer.ForCompiler(fset, tt.want, nil)); got != want {
-				t.Errorf("importer = %v, want %v", got, want)
-			}
-		})
-	}
+	return fromCompiledData
 }
 
-func importedNames(info *types.Info) []string {
-	names := map[string]bool{}
-	for identifier, object := range info.Uses {
-		if object.Pkg() != nil {
-			names[object.Pkg().Path()+"."+identifier.Name] = true
+func importedNames(pkg Package) map[string]origin {
+	names := map[string]origin{}
+	for identifier, object := range pkg.Info.Uses {
+		owner := object.Pkg()
+		if owner != nil && owner.Path() != pkg.Path {
+			names[owner.Path()+"."+identifier.Name] = originOf(owner)
 		}
 	}
-	return slices.Sorted(maps.Keys(names))
+	return names
+}
+
+func assertImportedNames(t *testing.T, root string, files []string, want map[string]origin) {
+	t.Helper()
+	got, err := Loose(t.Context(), root, files)
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if diff := cmp.Diff(want, importedNames(got[0])); diff != "" {
+		t.Errorf("imported names mismatch (-want +got):\n%s", diff)
+	}
 }
 
 func TestLooseResolvesEveryImportOfAFolder(t *testing.T) {
@@ -327,49 +314,96 @@ func TestLooseResolvesEveryImportOfAFolder(t *testing.T) {
 		name  string
 		root  string
 		files []string
-		want  []string
+		want  map[string]origin
 	}{
 		{
 			name:  "only the standard library",
 			root:  looseRoot,
 			files: []string{"p/p.go"},
-			want:  []string{"strings.ToLower"},
+			want: map[string]origin{
+				"strings.ToLower": fromCompiledData,
+			},
 		},
 		{
 			name:  "only a module",
 			root:  foreignRoot,
 			files: []string{"only/only.go"},
-			want:  []string{"golang.org/x/sync/errgroup.Group"},
+			want: map[string]origin{
+				"golang.org/x/sync/errgroup.Group": fromSource,
+			},
 		},
 		{
 			name:  "a module only in the second file",
 			root:  foreignRoot,
 			files: []string{"mixed/first.go", "mixed/second.go"},
-			want: []string{
-				"context.Background",
-				"golang.org/x/sync/errgroup.WithContext",
-				"os.Exit",
+			want: map[string]origin{
+				"context.Background":                     fromSource,
+				"golang.org/x/sync/errgroup.Group":       fromSource,
+				"golang.org/x/sync/errgroup.WithContext": fromSource,
+				"os.Exit":                                fromSource,
 			},
 		},
 		{
-			name:  "an import that does not exist leaves the others resolved",
+			name:  "an import that does not exist leaves the others read from source",
 			root:  foreignRoot,
 			files: []string{"missing/missing.go"},
-			want:  []string{"os.Exit"},
+			want: map[string]origin{
+				"os.Exit": fromSource,
+			},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := Loose(t.Context(), tt.root, tt.files)
-			if err != nil {
-				t.Fatalf("err = %v", err)
-			}
-			resolved := importedNames(got[0].Info)
-			for _, want := range tt.want {
-				if !slices.Contains(resolved, want) {
-					t.Errorf("uses = %v, want %s resolved", resolved, want)
-				}
-			}
+			assertImportedNames(t, tt.root, tt.files, tt.want)
+		})
+	}
+}
+
+func TestLooseAsksEveryImportOfEveryFile(t *testing.T) {
+	tests := []struct {
+		name   string
+		first  string
+		second string
+		want   map[string]origin
+	}{
+		{
+			name:   "a module only in the first file",
+			first:  "package app\n\nimport \"golang.org/x/sync/errgroup\"\n\nvar Start = errgroup.WithContext\n",
+			second: "package app\n\nimport \"os\"\n\nvar Leave = os.Exit\n",
+			want: map[string]origin{
+				"golang.org/x/sync/errgroup.WithContext": fromSource,
+				"os.Exit":                                fromSource,
+			},
+		},
+		{
+			name:   "a module before a standard import",
+			first:  "package app\n\nimport \"strings\"\n\nvar Low = strings.ToLower\n",
+			second: "package app\n\nimport (\n\t\"golang.org/x/sync/errgroup\"\n\t\"os\"\n)\n\nvar (\n\tStart = errgroup.WithContext\n\tLeave = os.Exit\n)\n",
+			want: map[string]origin{
+				"golang.org/x/sync/errgroup.WithContext": fromSource,
+				"os.Exit":                                fromSource,
+				"strings.ToLower":                        fromSource,
+			},
+		},
+		{
+			name:   "several files with several standard imports",
+			first:  "package app\n\nimport (\n\t\"os\"\n\t\"strings\"\n)\n\nvar (\n\tLeave = os.Exit\n\tLow   = strings.ToLower\n)\n",
+			second: "package app\n\nimport (\n\t\"context\"\n\t\"errors\"\n)\n\nvar (\n\tRoot = context.Background\n\tJoin = errors.Join\n)\n",
+			want: map[string]origin{
+				"context.Background": fromCompiledData,
+				"errors.Join":        fromCompiledData,
+				"os.Exit":            fromCompiledData,
+				"strings.ToLower":    fromCompiledData,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			filetest.WriteAt(t, filepath.Join(root, "first.go"), []byte(tt.first))
+			filetest.WriteAt(t, filepath.Join(root, "second.go"), []byte(tt.second))
+
+			assertImportedNames(t, root, []string{"first.go", "second.go"}, tt.want)
 		})
 	}
 }
