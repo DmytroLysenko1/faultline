@@ -456,10 +456,10 @@ func TestNATSStillNamesTheReasonsThatAreNotForSpace(t *testing.T) {
 	}
 	withoutTheOthers := threeCopies(t, js, "SECOND")
 
-	difftest.Assert(t, "answers of NATS", []string{
-		"nats: API error: code=400 err_code=10005 description=no suitable peers for placement, miscellaneous issue",
-		"nats: API error: code=400 err_code=10005 description=no suitable peers for placement, peer offline",
-	}, []string{difftest.ErrText(atItsLimit), difftest.ErrText(withoutTheOthers)})
+	difftest.Assert(t, "full when another server has no room", []bool{false, false}, []bool{
+		placementFull(difftest.ErrText(atItsLimit) + ", insufficient storage"),
+		placementFull(difftest.ErrText(withoutTheOthers) + ", insufficient storage"),
+	})
 }
 
 func threeCopies(t *testing.T, js jetstream.JetStream, name string) error {
