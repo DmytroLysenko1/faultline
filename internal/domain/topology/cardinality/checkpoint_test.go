@@ -125,26 +125,24 @@ type rawEntry struct {
 	name                  string
 }
 
-func rawRegistry(next int, live []rawEntry, free, over []int) []byte {
-	var out bytes.Buffer
-	w := checkpoint.NewWriter(&out, 1)
-	w.Begin(registrySection)
-	w.Count(next)
-	w.Count(len(live))
-	for _, e := range live {
-		w.Count(e.id)
-		w.Count(e.owner)
-		operation.Operation{Protocol: operation.ProtocolHTTP, Name: e.name}.WriteCheckpoint(w)
-		w.Count(e.references)
-	}
-	for _, list := range [][]int{free, over} {
-		w.Count(len(list))
-		for _, value := range list {
-			w.Count(value)
+func rawRegistry(t *testing.T, next int, live []rawEntry, free, over []int) []byte {
+	t.Helper()
+	return checkpointtest.Section(t, 1, registrySection, func(w *checkpoint.Writer) {
+		w.Count(next)
+		w.Count(len(live))
+		for _, e := range live {
+			w.Count(e.id)
+			w.Count(e.owner)
+			operation.Operation{Protocol: operation.ProtocolHTTP, Name: e.name}.WriteCheckpoint(w)
+			w.Count(e.references)
 		}
-	}
-	w.End()
-	return out.Bytes()
+		for _, list := range [][]int{free, over} {
+			w.Count(len(list))
+			for _, value := range list {
+				w.Count(value)
+			}
+		}
+	})
 }
 
 func TestARegistryCheckpointRefusesWhatCannotBeLive(t *testing.T) {
@@ -153,20 +151,20 @@ func TestARegistryCheckpointRefusesWhatCannotBeLive(t *testing.T) {
 		name string
 		data []byte
 	}{
-		{name: "ids out of order", data: rawRegistry(2, []rawEntry{{id: 1, references: 1, name: "a"}, get}, nil, nil)},
-		{name: "the same operation twice", data: rawRegistry(2, []rawEntry{get, {id: 1, references: 1, name: "GET /"}},
+		{name: "ids out of order", data: rawRegistry(t, 2, []rawEntry{{id: 1, references: 1, name: "a"}, get}, nil, nil)},
+		{name: "the same operation twice", data: rawRegistry(t, 2, []rawEntry{get, {id: 1, references: 1, name: "GET /"}},
 			nil, nil)},
-		{name: "an unreferenced operation", data: rawRegistry(1, []rawEntry{{id: 0, references: 0, name: "a"}}, nil, nil)},
-		{name: "an owner past its limit", data: rawRegistry(3, []rawEntry{
+		{name: "an unreferenced operation", data: rawRegistry(t, 1, []rawEntry{{id: 0, references: 0, name: "a"}}, nil, nil)},
+		{name: "an owner past its limit", data: rawRegistry(t, 3, []rawEntry{
 			{id: 0, references: 1, name: "a"}, {id: 1, references: 1, name: "b"}, {id: 2, references: 1, name: "c"},
 		}, nil, nil)},
-		{name: "a free id that is live", data: rawRegistry(2, []rawEntry{get}, []int{0}, nil)},
-		{name: "a free id twice", data: rawRegistry(3, []rawEntry{get}, []int{1, 1}, nil)},
-		{name: "free ids that do not complete the live ones", data: rawRegistry(3, []rawEntry{get}, []int{1}, nil)},
-		{name: "an owner over the limit twice", data: rawRegistry(1, []rawEntry{get}, nil, []int{2, 2})},
-		{name: "an invalid operation", data: rawRegistry(1, []rawEntry{{id: 0, references: 1, name: ""}}, nil, nil)},
+		{name: "a free id that is live", data: rawRegistry(t, 2, []rawEntry{get}, []int{0}, nil)},
+		{name: "a free id twice", data: rawRegistry(t, 3, []rawEntry{get}, []int{1, 1}, nil)},
+		{name: "free ids that do not complete the live ones", data: rawRegistry(t, 3, []rawEntry{get}, []int{1}, nil)},
+		{name: "an owner over the limit twice", data: rawRegistry(t, 1, []rawEntry{get}, nil, []int{2, 2})},
+		{name: "an invalid operation", data: rawRegistry(t, 1, []rawEntry{{id: 0, references: 1, name: ""}}, nil, nil)},
 	}
-	if _, err := restoreRegistry(smallLimit, rawRegistry(2, []rawEntry{get}, []int{1}, []int{2})); err != nil {
+	if _, err := restoreRegistry(smallLimit, rawRegistry(t, 2, []rawEntry{get}, []int{1}, []int{2})); err != nil {
 		t.Fatalf("a valid raw registry: %v", err)
 	}
 	for _, tt := range tests {
@@ -181,7 +179,7 @@ func TestARegistryCheckpointRefusesWhatCannotBeLive(t *testing.T) {
 }
 
 func TestARegistryRestoreRefusesInvalidLimits(t *testing.T) {
-	_, err := restoreRegistry(0, rawRegistry(0, nil, nil, nil))
+	_, err := restoreRegistry(0, rawRegistry(t, 0, nil, nil, nil))
 
 	if !errors.Is(err, cardinality.ErrInvalidLimits) {
 		t.Errorf("err = %v, want ErrInvalidLimits", err)

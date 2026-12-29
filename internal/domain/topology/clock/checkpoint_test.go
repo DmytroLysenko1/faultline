@@ -12,33 +12,37 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
+	"github.com/DmytroLysenko1/faultline/pkg/checkpoint/checkpointtest"
 )
 
 const clockSection = checkpoint.Tag(1)
 
-func throughCheckpoint[T any](write func(w *checkpoint.Writer), read func(r *checkpoint.Reader) T) (T, error) {
-	return throughVersion(clock.FirstAgeingVersion, write, read)
+func throughCheckpoint[T any](
+	t *testing.T,
+	write func(w *checkpoint.Writer),
+	read func(r *checkpoint.Reader) T,
+) (T, error) {
+	t.Helper()
+	return throughVersion(t, clock.FirstAgeingVersion, write, read)
 }
 
 func throughVersion[T any](
+	t *testing.T,
 	version uint32,
 	write func(w *checkpoint.Writer),
 	read func(r *checkpoint.Reader) T,
 ) (T, error) {
-	var out bytes.Buffer
-	w := checkpoint.NewWriter(&out, version)
-	w.Begin(clockSection)
-	write(w)
-	w.End()
-	r := checkpoint.NewReader(&out)
+	t.Helper()
+	r := checkpoint.NewReader(bytes.NewReader(checkpointtest.Section(t, version, clockSection, write)))
 	r.Begin(clockSection)
 	restored := read(r)
 	r.End()
 	return restored, r.Finish()
 }
 
-func restoreClock(write func(w *checkpoint.Writer)) (clock.Stopwatch, error) {
-	return throughCheckpoint(write, clock.Restore)
+func restoreClock(t *testing.T, write func(w *checkpoint.Writer)) (clock.Stopwatch, error) {
+	t.Helper()
+	return throughCheckpoint(t, write, clock.Restore)
 }
 
 func TestARestoredClockKeepsItsEpochAndNeverGoesBack(t *testing.T) {
@@ -60,7 +64,7 @@ func TestARestoredClockKeepsItsEpochAndNeverGoesBack(t *testing.T) {
 				original.Advance(telemetrytest.Epoch().Add(offset))
 			}
 
-			restored, err := restoreClock(original.WriteCheckpoint)
+			restored, err := restoreClock(t, original.WriteCheckpoint)
 
 			if err != nil {
 				t.Fatalf("restore: %v", err)
@@ -138,7 +142,7 @@ func TestAClockCheckpointIsAcceptedWhileItCanRunOn(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := restoreClock(tt.stored.WriteCheckpoint); !errors.Is(err, tt.wantErr) {
+			if _, err := restoreClock(t, tt.stored.WriteCheckpoint); !errors.Is(err, tt.wantErr) {
 				t.Errorf("err = %v, want %v", err, tt.wantErr)
 			}
 		})
@@ -153,7 +157,7 @@ func TestAVersion1CheckpointHasNoObservationClockAndNoReadings(t *testing.T) {
 	}
 	epoch := telemetrytest.Epoch()
 
-	got, err := throughVersion(1, func(w *checkpoint.Writer) {
+	got, err := throughVersion(t, 1, func(w *checkpoint.Writer) {
 		w.Bool(true)
 		w.Time(epoch)
 		w.Duration(time.Hour)

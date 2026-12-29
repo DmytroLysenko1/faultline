@@ -8,15 +8,12 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
+	"github.com/DmytroLysenko1/faultline/pkg/checkpoint/checkpointtest"
 )
 
-func readService(write func(w *checkpoint.Writer)) (resource.ServiceRef, error) {
-	var out bytes.Buffer
-	w := checkpoint.NewWriter(&out, 1)
-	w.Begin(1)
-	write(w)
-	w.End()
-	r := checkpoint.NewReader(&out)
+func readService(t *testing.T, write func(w *checkpoint.Writer)) (resource.ServiceRef, error) {
+	t.Helper()
+	r := checkpoint.NewReader(bytes.NewReader(checkpointtest.Section(t, 1, 1, write)))
 	r.Begin(1)
 	read := resource.ReadServiceRef(r)
 	r.End()
@@ -50,7 +47,7 @@ func TestAServiceRefReadsBackAndRefusesWhatResourceWouldRefuse(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := readService(tt.write)
+			got, err := readService(t, tt.write)
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)

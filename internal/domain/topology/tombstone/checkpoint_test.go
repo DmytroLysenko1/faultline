@@ -98,20 +98,18 @@ type rawEntry struct {
 	scope    uint64
 }
 
-func rawSet(entries ...rawEntry) []byte {
-	var out bytes.Buffer
-	w := checkpoint.NewWriter(&out, 1)
-	w.Begin(tombstoneSection)
-	w.Count(len(entries))
-	for _, e := range entries {
-		key := keyOf(e.key)
-		w.Fixed(key.TraceID[:])
-		w.Fixed(key.ID[:])
-		w.Duration(e.deadline)
-		w.Uint(e.scope)
-	}
-	w.End()
-	return out.Bytes()
+func rawSet(t *testing.T, entries ...rawEntry) []byte {
+	t.Helper()
+	return checkpointtest.Section(t, 1, tombstoneSection, func(w *checkpoint.Writer) {
+		w.Count(len(entries))
+		for _, e := range entries {
+			key := keyOf(e.key)
+			w.Fixed(key.TraceID[:])
+			w.Fixed(key.ID[:])
+			w.Duration(e.deadline)
+			w.Uint(e.scope)
+		}
+	})
 }
 
 func TestASetCheckpointRefusesWhatExpireCouldNotHandle(t *testing.T) {
@@ -121,13 +119,13 @@ func TestASetCheckpointRefusesWhatExpireCouldNotHandle(t *testing.T) {
 		limit   int
 		wantErr error
 	}{
-		{name: "a repeated key", data: rawSet(rawEntry{key: 1}, rawEntry{key: 1, deadline: 1}), limit: restoreLimit,
+		{name: "a repeated key", data: rawSet(t, rawEntry{key: 1}, rawEntry{key: 1, deadline: 1}), limit: restoreLimit,
 			wantErr: checkpoint.ErrCorrupt},
-		{name: "deadlines out of order", data: rawSet(rawEntry{key: 1, deadline: 2}, rawEntry{key: 2, deadline: 1}),
+		{name: "deadlines out of order", data: rawSet(t, rawEntry{key: 1, deadline: 2}, rawEntry{key: 2, deadline: 1}),
 			limit: restoreLimit, wantErr: checkpoint.ErrCorrupt},
 		{
 			name: "the latest deadline",
-			data: rawSet(rawEntry{
+			data: rawSet(t, rawEntry{
 				key:      1,
 				deadline: latestDeadline,
 			}),
@@ -135,18 +133,18 @@ func TestASetCheckpointRefusesWhatExpireCouldNotHandle(t *testing.T) {
 		},
 		{
 			name: "a deadline after the latest",
-			data: rawSet(rawEntry{
+			data: rawSet(t, rawEntry{
 				key:      1,
 				deadline: latestDeadline + 1,
 			}),
 			limit:   restoreLimit,
 			wantErr: checkpoint.ErrCorrupt,
 		},
-		{name: "an unknown scope", data: rawSet(rawEntry{key: 1, scope: 2}), limit: restoreLimit,
+		{name: "an unknown scope", data: rawSet(t, rawEntry{key: 1, scope: 2}), limit: restoreLimit,
 			wantErr: checkpoint.ErrCorrupt},
-		{name: "more entries than the limit", data: rawSet(rawEntry{key: 1}, rawEntry{key: 2, deadline: 1}), limit: 1,
+		{name: "more entries than the limit", data: rawSet(t, rawEntry{key: 1}, rawEntry{key: 2, deadline: 1}), limit: 1,
 			wantErr: checkpoint.ErrCorrupt},
-		{name: "an invalid limit", data: rawSet(), limit: 0, wantErr: tombstone.ErrInvalidLimit},
+		{name: "an invalid limit", data: rawSet(t), limit: 0, wantErr: tombstone.ErrInvalidLimit},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

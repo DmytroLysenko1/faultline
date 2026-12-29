@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
+	"github.com/DmytroLysenko1/faultline/pkg/checkpoint/checkpointtest"
 )
 
 type countSink struct{}
@@ -45,12 +46,10 @@ func liveWindows(t *testing.T) *Windows[int, uint64] {
 
 func restoreFrom(t *testing.T, w *Windows[int, uint64]) error {
 	t.Helper()
-	var out bytes.Buffer
-	writer := checkpoint.NewWriter(&out, 1)
-	writer.Begin(1)
-	w.WriteCheckpoint(writer, countFormat{})
-	writer.End()
-	reader := checkpoint.NewReader(&out)
+	written := checkpointtest.Section(t, 1, 1, func(out *checkpoint.Writer) {
+		w.WriteCheckpoint(out, countFormat{})
+	})
+	reader := checkpoint.NewReader(bytes.NewReader(written))
 	reader.Begin(1)
 	if _, err := Restore[int, uint64](internalConfig, Options{Capacity: internalCapacity}, countSink{}, reader,
 		countFormat{}); err != nil {

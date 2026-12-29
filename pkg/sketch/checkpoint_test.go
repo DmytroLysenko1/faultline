@@ -11,6 +11,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
+	"github.com/DmytroLysenko1/faultline/pkg/checkpoint/checkpointtest"
 	"github.com/DmytroLysenko1/faultline/pkg/sketch"
 )
 
@@ -83,18 +84,12 @@ func (w *workload) observe() any {
 func (w *workload) checkpoint(t *testing.T) []byte {
 	t.Helper()
 	sketch.AssertFreeListsHoldTheRest(t, w.arena)
-	var out bytes.Buffer
-	writer := checkpoint.NewWriter(&out, 1)
-	writer.Begin(arenaSection)
-	w.arena.WriteCheckpoint(writer)
-	for i := range w.sketches {
-		w.arena.WriteSketch(writer, &w.sketches[i])
-	}
-	writer.End()
-	if err := writer.Err(); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	return out.Bytes()
+	return checkpointtest.Section(t, 1, arenaSection, func(out *checkpoint.Writer) {
+		w.arena.WriteCheckpoint(out)
+		for i := range w.sketches {
+			w.arena.WriteSketch(out, &w.sketches[i])
+		}
+	})
 }
 
 func restoreWorkload(budget int, data []byte, sketches int) (*workload, error) {

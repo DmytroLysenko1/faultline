@@ -25,8 +25,9 @@ func heartbeats(observed *clock.Observed, offsets ...time.Duration) {
 	}
 }
 
-func restoreObserved(observed *clock.Observed) (clock.Observed, error) {
-	return throughCheckpoint(observed.WriteCheckpoint, clock.RestoreObserved)
+func restoreObserved(t *testing.T, observed *clock.Observed) (clock.Observed, error) {
+	t.Helper()
+	return throughCheckpoint(t, observed.WriteCheckpoint, clock.RestoreObserved)
 }
 
 func TestObservedAdvance(t *testing.T) {
@@ -227,7 +228,7 @@ func TestAClockSetBackDuringHeartbeatsMarksTheResumeAfterARestore(t *testing.T) 
 	var observed clock.Observed
 	data(&observed, 0, 30*time.Second, 60*time.Second, 90*time.Second, 120*time.Second)
 	heartbeats(&observed, 10*time.Second, 45*time.Second)
-	restored, err := restoreObserved(&observed)
+	restored, err := restoreObserved(t, &observed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,7 +404,7 @@ func TestObservedCheckpointRefusesValuesOutOfRange(t *testing.T) {
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			if _, err := restoreObserved(&tt.observed); !errors.Is(err, tt.wantErr) {
+			if _, err := restoreObserved(t, &tt.observed); !errors.Is(err, tt.wantErr) {
 				t.Errorf("err = %v, want %v", err, tt.wantErr)
 			}
 		})

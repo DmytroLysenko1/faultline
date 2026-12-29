@@ -11,18 +11,15 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/red"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
+	"github.com/DmytroLysenko1/faultline/pkg/checkpoint/checkpointtest"
 	"github.com/DmytroLysenko1/faultline/pkg/sketch"
 )
 
 const redArena = 1 << 12
 
-func roundTrip(write func(w *checkpoint.Writer), read func(r *checkpoint.Reader)) error {
-	var out bytes.Buffer
-	w := checkpoint.NewWriter(&out, 1)
-	w.Begin(1)
-	write(w)
-	w.End()
-	r := checkpoint.NewReader(&out)
+func roundTrip(t *testing.T, write func(w *checkpoint.Writer), read func(r *checkpoint.Reader)) error {
+	t.Helper()
+	r := checkpoint.NewReader(bytes.NewReader(checkpointtest.Section(t, 1, 1, write)))
 	r.Begin(1)
 	read(r)
 	r.End()
@@ -49,7 +46,7 @@ func TestACellComesBackWithItsCountsAndLatencies(t *testing.T) {
 	var restored red.Cell
 	var restore *sketch.ArenaRestore
 
-	err = roundTrip(func(w *checkpoint.Writer) {
+	err = roundTrip(t, func(w *checkpoint.Writer) {
 		arena.WriteCheckpoint(w)
 		original.WriteCheckpoint(w, arena)
 	}, func(r *checkpoint.Reader) {
@@ -76,7 +73,7 @@ func TestWindowStatsComeBackField(t *testing.T) {
 	}
 	var restored red.WindowStats
 
-	err := roundTrip(original.WriteCheckpoint, func(r *checkpoint.Reader) {
+	err := roundTrip(t, original.WriteCheckpoint, func(r *checkpoint.Reader) {
 		restored = red.ReadWindowStats(r)
 	})
 
@@ -112,7 +109,7 @@ func TestCountsThatCannotBeAreRefused(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := roundTrip(tt.write, tt.read)
+			err := roundTrip(t, tt.write, tt.read)
 
 			if !errors.Is(err, checkpoint.ErrCorrupt) {
 				t.Errorf("err = %v, want ErrCorrupt", err)
