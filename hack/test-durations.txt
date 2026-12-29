@@ -647,7 +647,7 @@ internal/infrastructure/partition - 82.175
 internal/infrastructure/routerules - 1.208
 internal/infrastructure/selftrace - 1.036
 internal/infrastructure/selftrace/selftraceunit - 1.104
-internal/interfaces/connectapi - 201.015
+internal/interfaces/connectapi - 3.173
 internal/interfaces/connectapi/apiunit - 1.116
 internal/interfaces/connectapi/graphmap - 1.078
 internal/interfaces/connectapi/graphservice - 10.706
