@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -24,9 +25,16 @@ const (
 	anyPort      = -1
 	nodeFormat   = "n%d"
 	routeScheme  = "nats-route"
+
+	nodesOfOneElection = 3
 )
 
-var errStartFailed = errors.New("nats server stopped during start")
+var (
+	errStartFailed   = errors.New("nats server stopped during start")
+	errNoMetaLeader  = errors.New("no running server leads the metadata group")
+	errNodesLeftOut  = errors.New("the metadata leader leaves nodes out of the group")
+	errJetStreamDown = errors.New("JetStream is not enabled")
+)
 
 type Cluster struct {
 	tb         testing.TB
@@ -44,6 +52,9 @@ func Start(tb testing.TB, nodes int, configure ...func(*server.Options)) *Cluste
 	store := tb.TempDir()
 	tb.Cleanup(cluster.stopAll)
 	for node := range nodes {
+		if node >= nodesOfOneElection {
+			cluster.AwaitLeader()
+		}
 		options := cluster.memberOptions(store, node, nodes, configure)
 		if nodes > 1 {
 			cluster.inspectWith(options)
@@ -144,7 +155,7 @@ func (c *Cluster) Restart(node int) {
 
 func (c *Cluster) AwaitLeader() {
 	c.tb.Helper()
-	waittest.EventuallyEvery(c.tb, "a JetStream metadata leader", SettleWithin, leaderPoll, c.hasLeader)
+	waittest.SettleEvery(c.tb, "a JetStream metadata leader of every node", SettleWithin, leaderPoll, c.leaderOfEveryNode)
 }
 
 func (c *Cluster) awaitReady(node int) {
@@ -181,16 +192,30 @@ func (c *Cluster) run(node int) {
 	c.logs[node] = log
 }
 
-func (c *Cluster) hasLeader() bool {
+func (c *Cluster) leaderOfEveryNode() error {
 	if len(c.Servers) == 1 {
-		return c.Servers[0].JetStreamEnabled()
+		return jetStreamRuns(c.Servers[0])
 	}
-	for _, running := range c.Servers {
-		if up(running) && running.JetStreamIsLeader() {
-			return len(running.JetStreamClusterPeers()) == c.running()
-		}
+	leader := slices.IndexFunc(c.Servers, leadsMetadata)
+	if leader < 0 {
+		return errNoMetaLeader
 	}
-	return false
+	members := c.Servers[leader].JetStreamClusterPeers()
+	if len(members) != c.running() {
+		return fmt.Errorf("%w: %s counts %v of %d running", errNodesLeftOut, NodeName(leader), members, c.running())
+	}
+	return nil
+}
+
+func jetStreamRuns(single *server.Server) error {
+	if !single.JetStreamEnabled() {
+		return errJetStreamDown
+	}
+	return nil
+}
+
+func leadsMetadata(node *server.Server) bool {
+	return up(node) && node.JetStreamIsLeader()
 }
 
 func (c *Cluster) running() int {
