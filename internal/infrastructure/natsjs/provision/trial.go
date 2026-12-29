@@ -13,14 +13,11 @@ import (
 )
 
 const (
-	trialStream       = "zz-room"
-	trialSettleWithin = 3 * time.Second
-	trialFreeWithin   = 3 * time.Second
-	trialAttempt      = time.Second
-	trialFirstWait    = 100 * time.Millisecond
-	trialMaxWait      = time.Second
-	withoutLimit      = -1
-	oneMoreCopy       = 1
+	trialStream     = "zz-room"
+	trialAttempt    = 2 * time.Second
+	trialFreeWithin = 3 * time.Second
+	trialFreeWait   = 100 * time.Millisecond
+	oneMoreCopy     = 1
 
 	codeSingleServer jetstream.ErrorCode = 10074
 
@@ -30,18 +27,9 @@ const (
 
 var errTrialKept = errors.New("the stream of the room check may still hold its space, run faultline provision again")
 
-type roomVerdict uint8
-
-const (
-	roomFailed roomVerdict = iota
-	roomFits
-	roomMissing
-	roomUnproven
-)
-
 type roomAnswer struct {
-	Verdict roomVerdict
-	Cause   error
+	Unproven bool
+	Cause    error
 }
 
 type roomTrial struct {
@@ -53,11 +41,12 @@ func (t roomTrial) run(ctx context.Context, bytes int64) roomAnswer {
 	if err := t.free(ctx); err != nil {
 		return unprovenBy(ctx, err)
 	}
-	refusal := t.hold(ctx, bytes, t.replicas)
+	refusal := t.hold(ctx, &jetstream.StreamConfig{
+		MaxBytes: bytes,
+		Replicas: t.replicas,
+	})
 	if refusal == nil {
-		return roomAnswer{
-			Verdict: roomFits,
-		}
+		return roomAnswer{}
 	}
 	return t.judge(ctx, refusal)
 }
@@ -66,7 +55,9 @@ func (t roomTrial) judge(ctx context.Context, refusal error) roomAnswer {
 	if !storageRefused(refusal) {
 		return unprovenBy(ctx, refusal)
 	}
-	spare := t.hold(ctx, withoutLimit, t.replicas+oneMoreCopy)
+	spare := t.hold(ctx, &jetstream.StreamConfig{
+		Replicas: t.replicas + oneMoreCopy,
+	})
 	if errors.Is(spare, errTrialKept) {
 		return unprovenBy(ctx, spare)
 	}
@@ -74,37 +65,40 @@ func (t roomTrial) judge(ctx context.Context, refusal error) roomAnswer {
 		return unprovenBy(ctx, refusal)
 	}
 	return roomAnswer{
-		Verdict: roomMissing,
-		Cause:   refusal,
+		Cause: refusal,
 	}
 }
 
 func unprovenBy(ctx context.Context, cause error) roomAnswer {
 	if errors.Is(cause, errTrialKept) {
 		return roomAnswer{
-			Verdict: roomFailed,
-			Cause:   cause,
+			Cause: cause,
 		}
 	}
-	if err := ctx.Err(); err != nil {
+	if err := stopped(ctx.Err()); err != nil {
 		return roomAnswer{
-			Verdict: roomFailed,
-			Cause:   fmt.Errorf("check the room for the streams: %w", err),
+			Cause: err,
 		}
 	}
 	return roomAnswer{
-		Verdict: roomUnproven,
-		Cause:   cause,
+		Unproven: true,
+		Cause:    cause,
 	}
 }
 
-func (t roomTrial) hold(ctx context.Context, bytes int64, replicas int) error {
+func stopped(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("check the room for the streams: %w", err)
+}
+
+func (t roomTrial) hold(ctx context.Context, config *jetstream.StreamConfig) error {
+	config.Name = trialStream
 	whole := context.WithoutCancel(ctx)
-	refusal := t.create(whole, &jetstream.StreamConfig{
-		Name:     trialStream,
-		Storage:  jetstream.FileStorage,
-		MaxBytes: bytes,
-		Replicas: replicas,
+	refusal := retry.Attempt(whole, trialAttempt, func(attempt context.Context) error {
+		_, err := t.js.CreateStream(attempt, *config)
+		return err
 	})
 	if err := t.free(whole); err != nil {
 		return fmt.Errorf("%w: %w", errTrialKept, err)
@@ -112,42 +106,26 @@ func (t roomTrial) hold(ctx context.Context, bytes int64, replicas int) error {
 	return refusal
 }
 
-func (t roomTrial) create(ctx context.Context, config *jetstream.StreamConfig) error {
-	return lastTry(ctx, trialSettleWithin, &retry.Policy{
-		Attempt:   trialSettleWithin,
-		FirstWait: trialFirstWait,
-		MaxWait:   trialMaxWait,
-		Retryable: everyServerFull,
-	}, func(attempt context.Context) error {
-		_, err := t.js.CreateStream(attempt, *config)
-		return err
-	})
-}
-
 func (t roomTrial) free(ctx context.Context) error {
-	err := lastTry(ctx, trialFreeWithin, &retry.Policy{
-		Attempt:   trialAttempt,
-		FirstWait: trialFirstWait,
-		MaxWait:   trialMaxWait,
-		Retryable: natsjs.Temporary,
-	}, func(attempt context.Context) error {
-		return t.js.DeleteStream(attempt, trialStream)
+	var last error
+	err := retry.Attempt(ctx, trialFreeWithin, func(window context.Context) error {
+		return retry.Do(window, &retry.Policy{
+			Attempt:   trialAttempt,
+			FirstWait: trialFreeWait,
+			MaxWait:   trialFreeWait,
+			Retryable: natsjs.Temporary,
+		}, func(attempt context.Context) error {
+			last = t.js.DeleteStream(attempt, trialStream)
+			return last
+		})
 	})
 	if errors.Is(err, jetstream.ErrStreamNotFound) {
 		return nil
 	}
-	return err
-}
-
-func lastTry(ctx context.Context, within time.Duration, policy *retry.Policy, call func(context.Context) error) error {
-	var last error
-	_ = retry.Attempt(ctx, within, func(window context.Context) error {
-		return retry.Do(window, policy, func(attempt context.Context) error {
-			last = call(attempt)
-			return last
-		})
-	})
-	return last
+	if err != nil {
+		return last
+	}
+	return nil
 }
 
 func storageRefused(err error) bool {

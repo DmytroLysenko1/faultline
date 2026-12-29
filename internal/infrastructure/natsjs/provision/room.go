@@ -5,19 +5,20 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
+	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
+	"github.com/DmytroLysenko1/faultline/pkg/retry"
 )
 
 const (
 	eventRoomUnproven = "provision.room_unproven"
-	roomRounds        = 2
+	lateReport        = 2 * time.Second
 	listBreak         = ", "
 	settingBreak      = " or "
 	hintRaiseStore    = "raise max_file_store of every NATS server (or the storage limit of the account, if it has one)"
@@ -37,6 +38,7 @@ type room struct {
 	js     jetstream.JetStream
 	trial  roomTrial
 	config *Config
+	create func(ctx context.Context) error
 }
 
 func provisionInRoom(ctx context.Context, conn *natsjs.Conn, config *Config) error {
@@ -44,64 +46,67 @@ func provisionInRoom(ctx context.Context, conn *natsjs.Conn, config *Config) err
 	if err != nil {
 		return err
 	}
-	space := room{
+	space := newRoom(js, config, func(ctx context.Context) error {
+		return provisionStreamsAndBuckets(ctx, conn, config)
+	})
+	return space.provision(ctx)
+}
+
+func newRoom(js jetstream.JetStream, config *Config, create func(ctx context.Context) error) *room {
+	return &room{
 		js: js,
 		trial: roomTrial{
 			js:       js,
 			replicas: config.Topology.Replicas,
 		},
 		config: config,
+		create: create,
 	}
-	return space.provision(ctx, conn)
 }
 
-func (r *room) provision(ctx context.Context, conn *natsjs.Conn) error {
-	var wanted demand
-	var err error
-	for range roomRounds {
-		wanted, err = r.round(ctx, conn)
-		if !takenSinceProven(err) {
-			return err
-		}
+func (r *room) provision(ctx context.Context) error {
+	refusal := r.round(ctx)
+	if !errors.Is(refusal, errNoRoom) {
+		return refusal
 	}
-	return wanted.refusal(err)
-}
-
-func takenSinceProven(err error) bool {
-	return storageRefused(err) && !errors.Is(err, errNoRoom)
-}
-
-func (r *room) round(ctx context.Context, conn *natsjs.Conn) (demand, error) {
-	wanted, err := r.prove(ctx)
-	if err != nil {
-		return wanted, err
+	if err := waitForReports(ctx, refusal); err != nil {
+		return err
 	}
-	return wanted, provisionStreamsAndBuckets(ctx, conn, r.config)
+	return r.round(ctx)
 }
 
-func (r *room) prove(ctx context.Context) (demand, error) {
+func waitForReports(ctx context.Context, refusal error) error {
+	if !everyServerFull(refusal) {
+		return nil
+	}
+	return stopped(retry.Sleep(ctx, lateReport))
+}
+
+func (r *room) round(ctx context.Context) error {
 	wanted, err := r.demand(ctx)
-	for err == nil && wanted.unproven() {
-		answer := r.trial.run(ctx, wanted.missing)
-		if answer.Verdict != roomMissing {
-			err = r.settle(ctx, &wanted, answer)
-			return wanted, err
-		}
-		wanted, err = r.smaller(ctx, &wanted, answer.Cause)
+	if err != nil {
+		return err
 	}
-	return wanted, err
+	err = r.fill(ctx, &wanted)
+	if storageRefused(err) {
+		return fmt.Errorf("%w: %s; NATS has less and does not say how much: %w", errNoRoom, &wanted, err)
+	}
+	return err
 }
 
-func (r *room) smaller(ctx context.Context, before *demand, cause error) (demand, error) {
-	now, err := r.demand(ctx)
-	if err == nil && now.missing >= before.missing {
-		err = now.refusal(cause)
+func (r *room) fill(ctx context.Context, wanted *demand) error {
+	if err := r.prove(ctx, wanted); err != nil {
+		return err
 	}
-	return now, err
+	return r.create(ctx)
 }
 
-func (r *room) settle(ctx context.Context, wanted *demand, answer roomAnswer) error {
-	if answer.Verdict != roomUnproven {
+func (r *room) prove(ctx context.Context, wanted *demand) error {
+	if !wanted.creates || wanted.missing <= 0 {
+		return nil
+	}
+	answer := r.trial.run(ctx, wanted.missing)
+	if !answer.Unproven {
 		return answer.Cause
 	}
 	r.config.Logger.LogAttrs(ctx, slog.LevelWarn, eventRoomUnproven,
@@ -125,13 +130,15 @@ func (r *room) demand(ctx context.Context) (demand, error) {
 }
 
 func limitedStreams(config *Config) []jetstream.StreamConfig {
-	configs := config.Topology.StreamConfigs()
+	streams := config.Topology.StreamConfigs()
 	for partition := range config.Topology.Partitions {
-		configs = append(configs, partitionCheckpoint(config.Checkpoint, uint16(partition)).StreamConfigs()...)
+		options := partitionCheckpoint(config.Checkpoint, uint16(partition))
+		streams = append(streams, jetstream.StreamConfig{
+			Name:     options.ObjectStream(),
+			MaxBytes: options.MaxBytes,
+		})
 	}
-	return slices.DeleteFunc(configs, func(stream jetstream.StreamConfig) bool {
-		return stream.MaxBytes <= 0
-	})
+	return streams
 }
 
 func (d *demand) add(ctx context.Context, js jetstream.JetStream, stream *jetstream.StreamConfig) error {
@@ -145,16 +152,8 @@ func (d *demand) add(ctx context.Context, js jetstream.JetStream, stream *jetstr
 	if err != nil {
 		return err
 	}
-	d.missing -= max(info.Config.MaxBytes, 0)
+	d.missing -= info.Config.MaxBytes
 	return nil
-}
-
-func (d *demand) unproven() bool {
-	return d.creates && d.missing > 0
-}
-
-func (d *demand) refusal(cause error) error {
-	return fmt.Errorf("%w: %s; NATS has less and does not say how much: %w", errNoRoom, d, cause)
 }
 
 func (d *demand) String() string {

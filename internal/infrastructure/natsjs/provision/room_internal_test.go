@@ -1,17 +1,23 @@
 package provision
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/checkpoint"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/rights/rightstest"
@@ -20,6 +26,7 @@ import (
 )
 
 const (
+	twoNodes         = 2
 	threeNodes       = 3
 	unlimitedAccount = -1
 	journalSizeEnv   = "STREAM_MAX_BYTES"
@@ -42,9 +49,9 @@ const (
 
 	peerOffline = `{"error":{"code":400,"err_code":10005,` +
 		`"description":"no suitable peers for placement, peer offline, insufficient storage"}}`
-	everyServerFullAnswer = `{"error":{"code":400,"err_code":10005,` +
-		`"description":"no suitable peers for placement, insufficient storage"}}`
 )
+
+var errReadBroken = errors.New("stream read broken")
 
 func storing(bytes int64) func(*server.Options) {
 	return func(options *server.Options) {
@@ -186,7 +193,7 @@ func limitAccount(t *testing.T, cluster *natsjstest.Cluster, bytes int64) {
 }
 
 func TestStreamsThatFitOnlySpreadOverTheServersAreNotRefused(t *testing.T) {
-	url := rightstest.StartNATS(t, threeNodes, storing(neededBytes-1)).URLs()[0]
+	url := rightstest.StartNATS(t, twoNodes, storing(neededBytes-1)).URLs()[0]
 	logs := &logtest.Buffer{}
 	config := fullConfig(t, rights.ProvisionerName, url, logtest.Logger(logs), onePartition)
 
@@ -228,11 +235,6 @@ func TestAnAnswerThatDoesNotProveMissingRoomDoesNotRefuse(t *testing.T) {
 			args: dropped(trialDelete),
 			want: context.DeadlineExceeded.Error(),
 		},
-		{
-			name: "the check gets no answer",
-			args: dropped(trialCreate),
-			want: context.DeadlineExceeded.Error(),
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -272,20 +274,6 @@ func dropped(subject string) func(*natsjstest.Frame) natsjstest.Verdict {
 		}
 		return natsjstest.Drop()
 	}
-}
-
-func TestAReportOfTheServersThatIsLateDoesNotRefuse(t *testing.T) {
-	url := rightstest.StartNATS(t, threeNodes, storing(neededBytes)).URLs()[0]
-	proxy := natsjstest.StartProxy(t, url)
-	proxy.Intercept(natsjstest.OnceOn(trialCreate, func() natsjstest.Verdict {
-		return natsjstest.Answer([]byte(everyServerFullAnswer))
-	}))
-	logs := &logtest.Buffer{}
-
-	config := fullConfig(t, rights.ProvisionerName, proxy.URL(), logtest.Logger(logs), onePartition)
-	mustProvision(t, replicated(config, threeNodes), logs)
-
-	difftest.Assert(t, "warnings", 0, len(logs.All(t, eventRoomUnproven)))
 }
 
 func TestAProvisionAfterAKilledRoomCheckFreesItsSpace(t *testing.T) {
@@ -404,6 +392,13 @@ func TestALimitLoweredUnderTheReservedSpaceIsRefusedWithTheNeed(t *testing.T) {
 
 	got := provisionOnce(t, fullConfig(t, rights.ProvisionerName, cluster.URLs()[0], logtest.Logger(logs), onePartition))
 
+	lowered := fullConfig(t, rights.ProvisionerName, cluster.URLs()[0], logtest.Logger(logs), onePartition)
+	lowered.Topology.MaxBytesPerPartition = rightstest.StreamBytes / 2
+	difftest.Assert(t, "the refusal of a lower limit",
+		"NATS has no room for the streams: 1096.0 MiB needed on each server "+
+			"(SPANS_P0 32.0 MiB, DLQ 1024.0 MiB, OBJ_checkpoints_p0 40.0 MiB), 0.0 MiB of it not reserved yet; "+
+			"NATS has less and does not say how much: ensure stream SPANS_P0: "+refusedByOne+whatToSet,
+		provisionOnce(t, lowered).Refusal)
 	difftest.Assert(t, "code, refusal and the streams kept", []any{
 		provisioned{
 			Code: rolestack.ExitConfig,
@@ -414,4 +409,147 @@ func TestALimitLoweredUnderTheReservedSpaceIsRefusedWithTheNeed(t *testing.T) {
 		},
 		before,
 	}, []any{got, natsjstest.StreamNames(t, cluster.URLs()[0])})
+}
+
+func TestAStreamThatTakesTheSpaceAnotherOneGivesBackIsNotRefused(t *testing.T) {
+	url := rightstest.StartNATS(t, singleNode, storing(neededBytes+freeByte)).URLs()[0]
+	logs := &logtest.Buffer{}
+	config := fullConfig(t, rights.ProvisionerName, url, logtest.Logger(logs), onePartition)
+	mustProvision(t, config, logs)
+	if err := natsjstest.JetStream(t, url).DeleteStream(t.Context(), objectStreamP0); err != nil {
+		t.Fatalf("delete %s: %v", objectStreamP0, err)
+	}
+	createStream(t, url, foreignStream, checkpointBucketBytes+freeByte)
+	config.Topology.MaxBytesPerPartition = rightstest.StreamBytes - checkpointBucketBytes
+
+	mustProvision(t, config, logs)
+
+	difftest.Assert(t, "warnings", 0, len(logs.All(t, eventRoomUnproven)))
+}
+
+type roomResult struct {
+	Trials  []asked
+	Ended   time.Duration
+	Created int
+	Refusal string
+}
+
+func provisionScripted(t *testing.T, js *scriptedStreams, within time.Duration) roomResult {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), within)
+	defer cancel()
+	topology := rightstest.Topology()
+	topology.Partitions = onePartition
+	topology.Replicas = threeNodes
+	created := 0
+	space := newRoom(js, &Config{
+		Topology: topology,
+		Checkpoint: &checkpoint.Options{
+			MaxBytes: checkpointBucketBytes,
+		},
+	}, func(context.Context) error {
+		created++
+		return nil
+	})
+	refusal := space.provision(ctx)
+	return roomResult{
+		Trials: slices.DeleteFunc(js.asked, func(call asked) bool {
+			return call.Replicas != threeNodes
+		}),
+		Ended:   time.Since(js.started),
+		Created: created,
+		Refusal: difftest.ErrText(refusal),
+	}
+}
+
+func TestARefusalIsCheckedOnceMore(t *testing.T) {
+	first := asked{
+		Call:     "create zz-room",
+		Bytes:    1182793728,
+		Replicas: 3,
+	}
+	threeAreFull := []error{everyServerIsFull(), noFourthServer(), everyServerIsFull(), noFourthServer()}
+	tests := []struct {
+		name    string
+		reads   []error
+		creates []error
+		stop    time.Duration
+		want    roomResult
+	}{
+		{
+			name:    "three servers are full after two seconds too",
+			reads:   notFound(6),
+			creates: threeAreFull,
+			want: roomResult{
+				Trials:  []asked{first, later(first, 2*time.Second)},
+				Ended:   2 * time.Second,
+				Refusal: neededFresh + refusedByThree,
+			},
+		},
+		{
+			name:    "the report of a server was late",
+			reads:   notFound(6),
+			creates: []error{everyServerIsFull(), noFourthServer(), nil},
+			want: roomResult{
+				Trials:  []asked{first, later(first, 2*time.Second)},
+				Ended:   2 * time.Second,
+				Created: 1,
+			},
+		},
+		{
+			name:    "one server has no reports to wait for",
+			reads:   notFound(6),
+			creates: []error{oneServerIsFull(), onlyOneServer(), oneServerIsFull(), onlyOneServer()},
+			want: roomResult{
+				Trials:  []asked{first, first},
+				Refusal: neededFresh + refusedByOne,
+			},
+		},
+		{
+			name:    "the run is stopped during the wait",
+			reads:   notFound(6),
+			creates: threeAreFull,
+			stop:    time.Second,
+			want: roomResult{
+				Trials:  []asked{first},
+				Ended:   time.Second,
+				Refusal: "check the room for the streams: context deadline exceeded",
+			},
+		},
+		{
+			name:    "the streams cannot be read any more",
+			reads:   append(notFound(5), errReadBroken),
+			creates: threeAreFull,
+			want: roomResult{
+				Trials:  []asked{first},
+				Ended:   2 * time.Second,
+				Refusal: "read stream OBJ_checkpoints_p0: stream read broken",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				js := script()
+				js.reads, js.creates, js.deletes = tt.reads, tt.creates, notFound(6)
+
+				got := provisionScripted(t, js, cmp.Or(tt.stop, time.Minute))
+
+				difftest.Assert(t, "trials, end, creates and refusal", tt.want, got)
+			})
+		})
+	}
+}
+
+func TestStreamsThatCannotBeReadStopTheProvisionBeforeAnyTrial(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		js := script()
+		js.reads = []error{jetstream.ErrStreamNotFound, errReadBroken}
+
+		got := provisionScripted(t, js, time.Minute)
+
+		difftest.Assert(t, "trials, end, creates and refusal", roomResult{
+			Refusal: "read stream DLQ: stream read broken",
+		}, got)
+	})
 }

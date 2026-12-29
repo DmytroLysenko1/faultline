@@ -81,7 +81,7 @@ func bindOnce(ctx context.Context, control, data jetstream.JetStream, options *O
 		data:     data,
 		stream:   options.Topology.Stream(options.Partition),
 		prefix:   objSubjectPrefix + options.objectBucket(),
-		object:   objStreamPrefix + options.objectBucket(),
+		object:   options.ObjectStream(),
 	}, nil
 }
 
@@ -141,7 +141,7 @@ func pointerConfig(replicas int) jetstream.StreamConfig {
 func objectConfig(options *Options, window time.Duration) jetstream.StreamConfig {
 	bucket := objSubjectPrefix + options.objectBucket()
 	return jetstream.StreamConfig{
-		Name: objStreamPrefix + options.objectBucket(),
+		Name: options.ObjectStream(),
 		Subjects: []string{
 			bucket + chunkSubjectPart + subjectWildcardGT,
 			bucket + metaSubjectPart + subjectWildcardGT,
@@ -172,15 +172,6 @@ func bucketWants(options *Options, window time.Duration) []bucketWant {
 			holdsObjects: true,
 		},
 	}
-}
-
-func (o *Options) StreamConfigs() []jetstream.StreamConfig {
-	wants := bucketWants(o, dedupWindow)
-	configs := make([]jetstream.StreamConfig, 0, len(wants))
-	for i := range wants {
-		configs = append(configs, wants[i].config)
-	}
-	return configs
 }
 
 func prepareBuckets(
