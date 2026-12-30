@@ -54,13 +54,17 @@ func admissionGroup(stats admission.Stats) slog.Attr {
 		slog.Int("in_use", stats.InUse),
 		slog.Int("active_tokens", stats.ActiveTokens),
 		slog.Uint64("admitted", stats.Admitted),
-		slog.Group("rejected",
-			slog.Uint64("share", stats.Rejected[admission.ReasonShare]),
-			slog.Uint64("slots", stats.Rejected[admission.ReasonSlots]),
-			slog.Uint64("rate", stats.Rejected[admission.ReasonRate]),
-		),
+		notAdmittedGroup(stats),
 		slog.Uint64("too_slow", stats.TooSlow),
 	)
+}
+
+func notAdmittedGroup(stats admission.Stats) slog.Attr {
+	attrs := make([]any, 0, len(stats.Rejected))
+	for reason := range admission.ReasonCount {
+		attrs = append(attrs, slog.Uint64(reason.String(), stats.Rejected[reason]))
+	}
+	return slog.Group("rejected", attrs...)
 }
 
 func connectionsGroup(name string, stats connlimit.Stats) slog.Attr {
