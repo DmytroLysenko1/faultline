@@ -121,6 +121,26 @@ func TestParseUnsignedAcceptsOnlyDecimalDigitsWithinInt64(t *testing.T) {
 			wantErr: size.ErrNotDigits,
 		},
 		{
+			name:    "a plus sign",
+			args:    "+1",
+			wantErr: size.ErrNotDigits,
+		},
+		{
+			name:    "an underscore between digits",
+			args:    "1_000",
+			wantErr: size.ErrNotDigits,
+		},
+		{
+			name:    "a space before the digits",
+			args:    " 1",
+			wantErr: size.ErrNotDigits,
+		},
+		{
+			name:    "a digit that is not ASCII",
+			args:    "٣",
+			wantErr: size.ErrNotDigits,
+		},
+		{
 			name:    "a trailing letter",
 			args:    "1x",
 			wantErr: size.ErrNotDigits,

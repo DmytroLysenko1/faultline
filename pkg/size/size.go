@@ -9,11 +9,12 @@ import (
 )
 
 const (
-	digits = "0123456789"
-	KiB    = 1 << 10
-	MiB    = 1 << 20
-	GiB    = 1 << 30
-	TiB    = 1 << 40
+	KiB = 1 << 10
+	MiB = 1 << 20
+	GiB = 1 << 30
+	TiB = 1 << 40
+
+	positiveInt64Bits = 63
 )
 
 var (
@@ -58,14 +59,14 @@ func RuntimeUnits() []Unit {
 }
 
 func ParseUnsigned(raw string) (int64, error) {
-	if raw == "" || strings.Trim(raw, digits) != "" {
-		return 0, ErrNotDigits
-	}
-	value, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil {
+	value, err := strconv.ParseUint(raw, 10, positiveInt64Bits)
+	if errors.Is(err, strconv.ErrRange) {
 		return 0, fmt.Errorf("%w: %w", ErrOverflow, err)
 	}
-	return value, nil
+	if err != nil {
+		return 0, ErrNotDigits
+	}
+	return int64(value), nil
 }
 
 func Parse(raw string, units []Unit) (int64, error) {
