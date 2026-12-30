@@ -1018,6 +1018,9 @@ func postGRPC(t *testing.T, client *http.Client, body []byte) string {
 	return otlptest.GRPCStatus(response)
 }
 
+const secondMessageLogged = "rpc error: code = Internal desc = grpc: failed to unmarshal the received message: " +
+	"a call carries one export request, this one sent a second message"
+
 func TestEveryBodyRefusedForGoodOnGRPCIsCountedAndLogged(t *testing.T) {
 	tests := []struct {
 		name string
@@ -1033,6 +1036,7 @@ func TestEveryBodyRefusedForGoodOnGRPCIsCountedAndLogged(t *testing.T) {
 				Records: []map[string]any{
 					{
 						"reason":   "body_too_large",
+						"error":    "rpc error: code = ResourceExhausted desc = grpc: received message after decompression larger than max 4194304",
 						"token_id": "testtokenid2",
 					},
 				},
@@ -1047,6 +1051,7 @@ func TestEveryBodyRefusedForGoodOnGRPCIsCountedAndLogged(t *testing.T) {
 				Records: []map[string]any{
 					{
 						"reason":   "unreadable",
+						"error":    "rpc error: code = Internal desc = grpc: failed to decompress the message: gzip: invalid header",
 						"token_id": "testtokenid2",
 					},
 				},
@@ -1061,6 +1066,25 @@ func TestEveryBodyRefusedForGoodOnGRPCIsCountedAndLogged(t *testing.T) {
 				Records: []map[string]any{
 					{
 						"reason":   "second_message",
+						"error":    secondMessageLogged,
+						"token_id": "testtokenid2",
+					},
+				},
+			},
+		},
+		{
+			name: "a second message is refused before it is decoded",
+			args: slices.Concat(
+				otlptest.GRPCMessage(t, nil, false),
+				otlptest.GRPCMessage(t, otlptest.Message(resourceSpansField, []byte{truncatedTag}), false),
+			),
+			want: refusedBody{
+				GRPCStatus:  "13",
+				Undecodable: 2,
+				Records: []map[string]any{
+					{
+						"reason":   "second_message",
+						"error":    secondMessageLogged,
 						"token_id": "testtokenid2",
 					},
 				},
@@ -1075,6 +1099,7 @@ func TestEveryBodyRefusedForGoodOnGRPCIsCountedAndLogged(t *testing.T) {
 				Records: []map[string]any{
 					{
 						"reason": "malformed",
+						"error":  "malformed OTLP request",
 					},
 				},
 			},
@@ -1106,7 +1131,7 @@ func refusedTwice(t *testing.T, body []byte) refusedBody {
 	refused := refusedBody{
 		GRPCStatus:  answered,
 		Undecodable: received.Stats().Undecodable,
-		Records:     logtest.Picked(logs.All(t, "otlp.export.decode_rejected"), "reason", "token_id"),
+		Records:     logtest.Picked(logs.All(t, "otlp.export.decode_rejected"), "reason", "error", "token_id"),
 	}
 	if err := errors.Join(received.Close(), serving.result()); err != nil {
 		t.Errorf("stop the ingest: %v", err)

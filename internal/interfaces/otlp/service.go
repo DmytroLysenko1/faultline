@@ -27,6 +27,8 @@ const (
 	traceServiceProto = "opentelemetry/proto/collector/trace/v1/trace_service.proto"
 )
 
+var errSecondMessage = errors.New("a call carries one export request, this one sent a second message")
+
 type answeredError struct {
 	error
 	refusal string
@@ -64,11 +66,16 @@ type grpcCodec struct {
 }
 
 func (c grpcCodec) Unmarshal(data mem.BufferSlice, value any) error {
-	err := c.Codec.Unmarshal(data, value)
-	if request, ok := value.(*grpcRequest); ok {
-		request.decoded = request.decoded || err == nil
-		request.reported = err != nil
+	request, ok := value.(*grpcRequest)
+	if !ok {
+		return c.Codec.Unmarshal(data, value)
 	}
+	if request.decoded {
+		return errSecondMessage
+	}
+	err := c.Codec.Unmarshal(data, value)
+	request.decoded = err == nil
+	request.reported = err != nil
 	return err
 }
 
