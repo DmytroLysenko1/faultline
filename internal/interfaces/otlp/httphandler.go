@@ -236,6 +236,31 @@ func (x httpExchange) stopReading(ctx context.Context, controller *http.Response
 	}
 }
 
+func (x httpExchange) exit(ctx context.Context, controller *http.ResponseController) {
+	recovered := recover()
+	if recovered == nil {
+		x.answered(ctx, controller)
+		return
+	}
+	x.countPanic(ctx, recovered)
+	x.abortConnection(ctx, controller)
+}
+
+func (x httpExchange) answered(ctx context.Context, controller *http.ResponseController) {
+	if x.closesAfterAnswer(ctx) {
+		x.abortConnection(ctx, controller)
+	}
+}
+
+func (x httpExchange) closesAfterAnswer(ctx context.Context) bool {
+	return !x.body.atEOF || readingCut(ctx)
+}
+
+func (x httpExchange) abortConnection(ctx context.Context, controller *http.ResponseController) {
+	x.stopReading(ctx, controller)
+	panic(http.ErrAbortHandler)
+}
+
 func (x httpExchange) countPanic(ctx context.Context, recovered any) {
 	if isAbort(recovered) {
 		return
