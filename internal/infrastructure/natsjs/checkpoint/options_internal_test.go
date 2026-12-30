@@ -104,6 +104,20 @@ func TestAPointerIsTrustedOnlyWhenEveryFieldMakesSense(t *testing.T) {
 		{name: "a name at another position", change: func(r *objectRef) { r.Position = 43 },
 			wantErr: errCorrupt},
 		{name: "no nuid", change: func(r *objectRef) { r.NUID = "" }, wantErr: errCorrupt},
+		{
+			name: "a nuid that names every object",
+			change: func(r *objectRef) {
+				r.NUID = ">"
+			},
+			wantErr: errCorrupt,
+		},
+		{
+			name: "a nuid of two tokens",
+			change: func(r *objectRef) {
+				r.NUID = "N.N"
+			},
+			wantErr: errCorrupt,
+		},
 		{name: "empty", change: func(r *objectRef) { r.Size = 0 }, wantErr: errCorrupt},
 		{
 			name: "as large as the limit",

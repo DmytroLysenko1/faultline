@@ -158,7 +158,7 @@ func (r *objectRef) check(maxBytes int64) error {
 }
 
 func (r *objectRef) checkContent() error {
-	if r.NUID == "" || r.Size == 0 {
+	if !namesOneSubject(r.NUID) || r.Size == 0 {
 		return fmt.Errorf("%w: pointer object %q of %d bytes, nuid %q", errCorrupt, r.Name, r.Size, r.NUID)
 	}
 	return nil

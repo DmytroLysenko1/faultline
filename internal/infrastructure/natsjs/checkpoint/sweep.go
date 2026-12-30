@@ -18,6 +18,7 @@ import (
 const (
 	sweepCallBudget = 5 * time.Second
 	sweepBudget     = 10 * time.Second
+	subjectSpecials = ".*> \t\r\n"
 )
 
 var (
@@ -200,8 +201,11 @@ func (w *sweeper) storedMeta(ctx context.Context, subject, encoded string) (stor
 		return storedMeta{}, fmt.Errorf("%w: %s: %w", errUnreadableMeta, subject, err)
 	}
 	name, err := base64.URLEncoding.DecodeString(encoded)
-	if err != nil || body.NUID == "" {
-		return storedMeta{}, fmt.Errorf("%w: %s: name or nuid: %w", errUnreadableMeta, subject, err)
+	if err != nil {
+		return storedMeta{}, fmt.Errorf("%w: %s: name: %w", errUnreadableMeta, subject, err)
+	}
+	if !namesOneSubject(body.NUID) {
+		return storedMeta{}, fmt.Errorf("%w: %s: nuid %q", errUnreadableMeta, subject, body.NUID)
 	}
 	return storedMeta{
 		subject: subject,
@@ -325,6 +329,10 @@ func sweepCall(ctx context.Context, call func(call context.Context) error) error
 
 func (s *Store) subjectPrefix() string {
 	return objSubjectPrefix + s.options.objectBucket()
+}
+
+func namesOneSubject(nuid string) bool {
+	return nuid != "" && !strings.ContainsAny(nuid, subjectSpecials)
 }
 
 func (s *Store) chunkSubject(nuid string) string {
