@@ -59,7 +59,7 @@ func (l *Lease) noteSuspension(ctx context.Context) {
 	l.options.Logger.LogAttrs(ctx, level, message,
 		slog.String("key", l.key),
 		slog.Uint64("epoch", l.Epoch),
-		slog.Duration("renew_age", l.sinceRenewal()),
+		slog.Float64("renew_age_seconds", l.sinceRenewal().Seconds()),
 	)
 }
 
