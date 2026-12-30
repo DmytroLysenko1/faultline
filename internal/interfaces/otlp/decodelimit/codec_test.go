@@ -218,6 +218,9 @@ func TestCodecDelegatesMessagesItDoesNotOwn(t *testing.T) {
 	if diff := cmp.Diff(original.AsDuration(), decoded.AsDuration()); diff != "" {
 		t.Errorf("delegated round trip (-want +got):\n%s", diff)
 	}
+	if err := codec.Unmarshal(mem.BufferSlice{mem.SliceBuffer("\xff")}, decoded); err == nil {
+		t.Error("Unmarshal of a broken message = nil, want the error of the standard codec")
+	}
 	if diff := cmp.Diff("proto", codec.Name()); diff != "" {
 		t.Errorf("codec name (-want +got):\n%s", diff)
 	}
