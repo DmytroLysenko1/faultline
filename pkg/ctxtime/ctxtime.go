@@ -43,6 +43,15 @@ func FinishedWithin(ctx context.Context, run func() error) (bool, error) {
 	case err := <-finished:
 		return true, err
 	case <-ctx.Done():
+		return finishedAtTheEnd(ctx, finished)
+	}
+}
+
+func finishedAtTheEnd(ctx context.Context, finished <-chan error) (bool, error) {
+	select {
+	case err := <-finished:
+		return true, err
+	default:
 		return false, ctx.Err()
 	}
 }
