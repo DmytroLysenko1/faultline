@@ -149,3 +149,12 @@ d171 tool hack/internal/load/testdata/foreign/missing/missing.go - 79b4c10d916f
 d172 tool hack/internal/load/testdata/foreign/mixed/first.go - 7008d51281ce
 d173 tool hack/internal/load/testdata/foreign/mixed/second.go - a30e80b92e0a
 d174 tool hack/internal/load/testdata/foreign/only/only.go - e4b294d979f6
+d240 map hack/placement.map internal/interfaces/otlp/throttle layer interfaces -
+d241 golangci .golangci.yml depguard.deny[] connectrpc.com/otelconnect 562 560
+d242 golangci .golangci.yml depguard.deny[] github.com/DmytroLysenko1/faultline/internal/infrastructure 503 501
+d243 golangci .golangci.yml depguard.deny[] go.opentelemetry.io/contrib 562 560
+d244 golangci .golangci.yml depguard.deny[] go.opentelemetry.io/otel 562 560
+d245 tool hack/democheck/graph.go 73dc9e2ee547 f98af7c62427
+d246 tool hack/load-run-probes.sh 28373f138658 983b3af8637e
+d247 tool hack/load-run.sh fcc08125bd1b 6f0ba1b7b3e1
+d248 make Makefile f34a3305ee12 d9b5dda2125b
