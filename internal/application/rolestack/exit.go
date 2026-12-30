@@ -16,6 +16,7 @@ const (
 	reasonLeaseLost    = "lease_lost"
 	stageStopping      = "stopping"
 	hintKey            = "hint"
+	followupKey        = "followup"
 )
 
 type Observed struct {
@@ -112,7 +113,7 @@ func unitOutcome(seen *Observed) Outcome {
 	}
 	outcome.Level = slog.LevelWarn
 	outcome.Event = EventStartFailed
-	outcome.Attrs = append(stageAttrs(seen, seen.Err), slog.Bool("followup", true))
+	outcome.Attrs = append(stageAttrs(seen, seen.Err), slog.Bool(followupKey, true))
 	return outcome
 }
 

@@ -38,7 +38,7 @@ func (w *StreamWait) withHint(details ...any) []any {
 	if w.Hint == NoHint {
 		return details
 	}
-	return append(details, "hint", string(w.Hint))
+	return append(details, hintKey, string(w.Hint))
 }
 
 type WaitLog struct {

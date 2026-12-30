@@ -179,7 +179,7 @@ func (s *supervisor) logExit(exit *UnitExitError, opens bool) {
 		s.logger.Error(EventComponentExit, "component", exit.Component, "error", exit)
 		return
 	}
-	s.logger.Warn(EventComponentExit, "component", exit.Component, "error", exit, "followup", true)
+	s.logger.Warn(EventComponentExit, "component", exit.Component, "error", exit, followupKey, true)
 }
 
 func (s *supervisor) stopping(names ...string) {

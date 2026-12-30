@@ -127,7 +127,7 @@ func reportStopFailures(
 		"error", errors.Join(lo.Map(failures, failureCause)...),
 	}
 	if report.followup {
-		logger.WarnContext(context.WithoutCancel(ctx), EventStopFailed, append(attrs, "followup", true)...)
+		logger.WarnContext(context.WithoutCancel(ctx), EventStopFailed, append(attrs, followupKey, true)...)
 		return
 	}
 	logger.ErrorContext(context.WithoutCancel(ctx), EventStopFailed, attrs...)

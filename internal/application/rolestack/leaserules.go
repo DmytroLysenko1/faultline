@@ -53,7 +53,7 @@ func leaseFollowupOutcome(seen *Observed) Outcome {
 		Reason: ReasonComponentExit,
 		Level:  slog.LevelWarn,
 		Event:  EventLeaseLost,
-		Attrs:  append(leaseAttrs(StageOf(seen), partitionOf(seen.Err), seen.Err), slog.Bool("followup", true)),
+		Attrs:  append(leaseAttrs(StageOf(seen), partitionOf(seen.Err), seen.Err), slog.Bool(followupKey, true)),
 	}
 }
 
@@ -175,7 +175,7 @@ func leaseLostOutcome(loss *leaseLoss, owed bool) Outcome {
 		return outcome
 	}
 	outcome.Level = slog.LevelWarn
-	outcome.Attrs = append(outcome.Attrs, slog.Bool("followup", true))
+	outcome.Attrs = append(outcome.Attrs, slog.Bool(followupKey, true))
 	return outcome
 }
 
