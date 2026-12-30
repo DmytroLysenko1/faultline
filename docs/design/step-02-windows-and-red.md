@@ -35,7 +35,7 @@
 | Watermark | `stream.Watermark` | `Graph.watermark` | `max(prev, кандидат пакета − watermark_delay)`; функция журнала; не убывает | событийное время |
 | Кандидат пакета | `batch.Batch.Candidate()` | — | `min(ReceivedAt, max t спанов пакета с известным временем)`; у пакета без таких спанов кандидата нет; у пульса — `ReceivedAt` | — |
 | Опоздание | — | — | `watermark − t` в момент раскладки события | задержка доставки |
-| Вид панели | `stream.PaneKind` → `red.PaneKind` | `PaneKind` | `EARLY` — предварительный результат; `ON_TIME` — финальный при проходе watermark через конец окна; `LATE` — обновлённый финальный | — |
+| Вид панели | `stream.PaneKind` (в домене — псевдоним `red.PaneKind`) | `PaneKind` | `EARLY` — предварительный результат; `ON_TIME` — финальный при проходе watermark через конец окна; `LATE` — обновлённый финальный | — |
 | Панель | `stream.Pane` | — | Метаданные выдачи: окно, вид, ревизия | сводка |
 | Сводка окна | `red.WindowStats` | `WindowStats` | VO результата окна: запросы, ошибки, p50/p95/p99, покрытие | панель |
 | Ревизия окна | `stream.Pane.Revision` | `WindowStats.revision` | `ON_TIME` = 1, каждый `LATE` +1; `EARLY` — 0 | ревизия снимка |
@@ -312,7 +312,7 @@ type Cell struct {            // red.Cell — ячейка субъекта; б�
 }
 ```
 
-`red.WindowStats` — VO с публичными полями (`StartUnixNano`, `Kind` → `red.PaneKind`, `Revision`, `Requests`, `Failed`, `LatencySamples`, `P50`, `P95`, `P99`, `Observed`; правило проекта: тип, который читают другие пакеты, — публичные поля без геттеров); методы `Rate()`, `ErrorRatio()` (0 при нуле), `HasLatency()`, `IsZero()`. Создаётся только `red.Summarize` и `red.SummarizeCounts`; инварианты: `Failed ≤ Requests`, `LatencySamples ≤ Requests`, `P50 ≤ P95 ≤ P99`, `0 ≤ Observed ≤ size` (0 — окно началось раньше границы чтения или граница неизвестна). `red.PaneKind` — доменная копия `stream.PaneKind`, чтобы `connectapi` не импортировал `pkg/stream`.
+`red.WindowStats` — VO с публичными полями (`StartUnixNano`, `Kind` → `red.PaneKind`, `Revision`, `Requests`, `Failed`, `LatencySamples`, `P50`, `P95`, `P99`, `Observed`; правило проекта: тип, который читают другие пакеты, — публичные поля без геттеров); методы `Rate()`, `ErrorRatio()` (0 при нуле), `HasLatency()`, `IsZero()`. Создаётся только `red.Summarize` и `red.SummarizeCounts`; инварианты: `Failed ≤ Requests`, `LatencySamples ≤ Requests`, `P50 ≤ P95 ≤ P99`, `0 ≤ Observed ≤ size` (0 — окно началось раньше границы чтения или граница неизвестна). `red.PaneKind` — псевдоним `stream.PaneKind`: номера 1, 2, 3 записаны один раз в `pkg/stream` (они попадают в чекпоинт), а `connectapi` не импортирует `pkg/stream`.
 
 ### Операции: нормализация (FR-STR-006)
 
@@ -1201,7 +1201,7 @@ type Cell struct {
 }
 func (c *Cell) Record(arena *sketch.Arena, failed bool, latency time.Duration, latencyKnown bool)
 func (c *Cell) Release(arena *sketch.Arena) // возвращает блок скетча и обнуляет ячейку; traffic меняет ячейки только через Record и Release (срез 6b)
-type PaneKind uint8 // PaneEarly, PaneOnTime, PaneLate
+type PaneKind = stream.PaneKind // PaneEarly, PaneOnTime, PaneLate
 type WindowStats struct { /* unexported */ }
 func Summarize(arena *sketch.Arena, pane stream.Pane, cell *Cell, observed time.Duration) WindowStats
 func SummarizeCounts(pane stream.Pane, counts *Counts, observed time.Duration) WindowStats
