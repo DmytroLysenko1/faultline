@@ -38,7 +38,7 @@ const (
 	clearReports    = 2
 	countHold       = time.Hour
 	oneReport       = 1
-	limitReached    = 1
+	flagSet         = 1
 )
 
 type verdict uint8
@@ -242,7 +242,7 @@ func flagOf[T any](source func(*Sample) *T, flag func(*T) bool) reader {
 			return Reading{}, verdictLow
 		}
 		return Reading{
-			Value: limitReached,
+			Value: flagSet,
 		}, verdictHigh
 	})
 }
