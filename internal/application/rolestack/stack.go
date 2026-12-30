@@ -244,6 +244,14 @@ type StopFailure struct {
 	Err   error
 }
 
+func (f StopFailure) cause() error {
+	return fmt.Errorf("%s: %w", f.Layer, f.Err)
+}
+
+func (f StopFailure) lostItsLease() bool {
+	return carriesLeaseLoss(f.Err)
+}
+
 type layerSupervisor struct {
 	sup        *supervisor
 	layer      string

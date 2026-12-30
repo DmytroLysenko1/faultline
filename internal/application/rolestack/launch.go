@@ -3,10 +3,7 @@ package rolestack
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
-
-	"github.com/samber/lo"
 )
 
 const EventStopFailed = "lifecycle.stop_failed"
@@ -121,11 +118,7 @@ func reportStopFailures(
 	if len(failures) == 0 {
 		return
 	}
-	attrs := []any{
-		"state", string(report.state),
-		"layers", lo.Map(failures, failedLayer),
-		"error", errors.Join(lo.Map(failures, failureCause)...),
-	}
+	attrs := stopFailureAttrs(failures, report.state)
 	if report.followup {
 		logger.WarnContext(context.WithoutCancel(ctx), EventStopFailed, append(attrs, followupKey, true)...)
 		return
@@ -133,10 +126,16 @@ func reportStopFailures(
 	logger.ErrorContext(context.WithoutCancel(ctx), EventStopFailed, attrs...)
 }
 
-func failedLayer(failure StopFailure, _ int) string {
-	return failure.Layer
-}
-
-func failureCause(failure StopFailure, _ int) error {
-	return fmt.Errorf("%s: %w", failure.Layer, failure.Err)
+func stopFailureAttrs(failures []StopFailure, state State) []any {
+	layers := make([]string, 0, len(failures))
+	causes := make([]error, 0, len(failures))
+	for _, failure := range failures {
+		layers = append(layers, failure.Layer)
+		causes = append(causes, failure.cause())
+	}
+	return []any{
+		"state", string(state),
+		"layers", layers,
+		"error", errors.Join(causes...),
+	}
 }

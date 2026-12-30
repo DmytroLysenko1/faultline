@@ -149,19 +149,15 @@ func leaseLossIn(exit keptLeaseExit, snapshotStage string, failures []StopFailur
 			err:       exit.err,
 		}
 	}
-	index := slices.IndexFunc(failures, lostItsLease)
+	index := slices.IndexFunc(failures, StopFailure.lostItsLease)
 	if index < 0 {
 		return nil
 	}
 	return &leaseLoss{
 		stage:     stageStopping,
 		partition: failures[index].Layer,
-		err:       failureCause(failures[index], index),
+		err:       failures[index].cause(),
 	}
-}
-
-func lostItsLease(failure StopFailure) bool {
-	return carriesLeaseLoss(failure.Err)
 }
 
 func leaseLostOutcome(loss *leaseLoss, owed bool) Outcome {
