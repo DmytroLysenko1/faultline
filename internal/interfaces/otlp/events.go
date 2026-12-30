@@ -233,14 +233,7 @@ func (e *events) throttled(
 }
 
 func (e *events) unavailable(ctx context.Context, err error) {
-	suppressed, admitted := e.outages.Admit(0)
-	if !admitted {
-		return
-	}
-	e.logger.LogAttrs(ctx, slog.LevelError, "otlp.export.unavailable", withTrace(ctx,
-		slog.Any("error", err),
-		slog.Int64("suppressed_requests", suppressed.Events),
-	)...)
+	e.throttled(ctx, e.outages, slog.LevelError, "otlp.export.unavailable", err)
 }
 
 func (e *events) Write(written []byte) (int, error) {
