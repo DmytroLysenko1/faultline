@@ -3,6 +3,7 @@ package tokens
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -156,7 +157,7 @@ func request(ctx context.Context, nc *nats.Conn, subject string, body, answer an
 		return fmt.Errorf("request %s: %w", subject, err)
 	}
 	if err := json.Unmarshal(reply.Data, answer); err != nil {
-		return fmt.Errorf("answer of %s: %w", subject, errMalformedAnswer)
+		return fmt.Errorf("answer of %s: %w", subject, errors.Join(errMalformedAnswer, err))
 	}
 	return nil
 }
