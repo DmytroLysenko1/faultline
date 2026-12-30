@@ -111,25 +111,27 @@ func (a *Arena) insert(s *Sketch, position int, index uint16) {
 
 func (a *Arena) collapseInto(s *Sketch, position int, index uint16) {
 	entries := a.entries(s)
-	if s.hasBlock() && position == 0 {
-		a.markCollapsed(s)
-		a.incrementEntry(s, entries, 0)
-		return
-	}
-	if !s.hasBlock() || !foldFits(entries) {
+	if !s.hasBlock() || !foldFits(entries, position) {
 		a.Stats.DroppedSamples++
 		return
 	}
 	a.markCollapsed(s)
+	if position <= 1 {
+		entries[0] = entryKey(max(entries[0].index(), index)).plus(entries[0].count())
+		a.incrementEntry(s, entries, 0)
+		return
+	}
 	entries[1] = entries[1].plus(entries[0].count())
 	copy(entries, entries[1:])
 	s.length--
 	a.insert(s, position-1, index)
 }
 
-func foldFits(entries []entry) bool {
-	return len(entries) < 2 ||
-		entries[1].count() <= countMask-entries[0].count()
+func foldFits(entries []entry, position int) bool {
+	if position <= 1 {
+		return entries[0].count() < countMask
+	}
+	return entries[1].count() <= countMask-entries[0].count()
 }
 
 func (a *Arena) markCollapsed(s *Sketch) {
