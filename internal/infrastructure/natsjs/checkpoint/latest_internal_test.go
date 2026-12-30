@@ -18,7 +18,10 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 )
 
-const refusedWithin = 3 * time.Second
+const (
+	refusedWithin = 3 * time.Second
+	unparsedMeta  = `{"name":`
+)
 
 func TestLatestRestoresTheCheckpointThePointerNames(t *testing.T) {
 	w := startWorld(t)
@@ -153,6 +156,34 @@ func TestLatestRefusesWhatItCannotTrust(t *testing.T) {
 				t.Fatalf("Latest: err = %v, must not be %v", err, tt.notErr)
 			}
 		})
+	}
+}
+
+func TestACheckpointWithAnUnreadableDescriptionIsCorruptAndCanBeDiscarded(t *testing.T) {
+	w := startWorld(t)
+	ref := w.putObject(t, olderEpoch, restoredAt, imageOf(imageBytes))
+	w.publishRaw(t, w.metaSubject(ref.Name), []byte(unparsedMeta))
+	w.setPointer(t, &pointerValue{
+		Version: pointerVersion,
+		Epoch:   olderEpoch,
+		Current: ref,
+	})
+
+	err := processingtest.LatestErr(w.store.Latest(t.Context(), testPartition))
+	target, named := w.store.Refused(t.Context())
+
+	if !errors.Is(err, processing.ErrCheckpointUnusable) || errors.Is(err, processing.ErrCheckpointUnavailable) {
+		t.Fatalf("Latest = %v, want only %v", err, processing.ErrCheckpointUnusable)
+	}
+	want := processing.DiscardTarget{
+		Partition:  testPartition,
+		Checkpoint: ref.NUID,
+	}
+	if diff := cmp.Diff(want, target); diff != "" || !named {
+		t.Fatalf("discard target, named %t (-want +got):\n%s", named, diff)
+	}
+	if _, err := w.store.Discard(t.Context(), target); err != nil {
+		t.Errorf("Discard = %v, want the damaged checkpoint put aside", err)
 	}
 }
 

@@ -292,6 +292,9 @@ func (s *Store) infoOf(ctx context.Context, name string) (*jetstream.ObjectInfo,
 	if errors.Is(err, jetstream.ErrObjectNotFound) {
 		return nil, errNoObject
 	}
+	if errors.Is(err, jetstream.ErrBadObjectMeta) {
+		return nil, fmt.Errorf("%w: description of object %q: %w", errCorrupt, name, err)
+	}
 	return info, bucketFailure(err)
 }
 
