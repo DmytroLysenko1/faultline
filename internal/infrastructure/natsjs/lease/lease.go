@@ -7,13 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
-	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 )
@@ -96,7 +96,7 @@ func (o *Options) validateOwner() error {
 
 func (o *Options) validatePositive() error {
 	timing := []time.Duration{o.TTL, o.RenewEvery, o.RetryEvery, o.AttemptTime, o.LostAfter}
-	if lo.SomeBy(timing, func(timing time.Duration) bool {
+	if slices.ContainsFunc(timing, func(timing time.Duration) bool {
 		return timing <= 0
 	}) {
 		return fmt.Errorf("%w: every timing must be positive", ErrInvalidOptions)

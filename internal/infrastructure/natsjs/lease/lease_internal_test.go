@@ -310,6 +310,20 @@ func TestOptionsRefuseTimingsThatCannotKeepOneHolder(t *testing.T) {
 		{Name: "partition outside the topology", Args: func(o *Options) { o.Partition = onePartition },
 			WantErr: ErrInvalidOptions},
 		{Name: "zero timing", Args: func(o *Options) { o.RetryEvery = 0 }, WantErr: ErrInvalidOptions},
+		{
+			Name: "a renewal without a pause",
+			Args: func(o *Options) {
+				o.RenewEvery = 0
+			},
+			WantErr: ErrInvalidOptions,
+		},
+		{
+			Name: "an attempt without time",
+			Args: func(o *Options) {
+				o.AttemptTime = 0
+			},
+			WantErr: ErrInvalidOptions,
+		},
 		{Name: "attempt longer than the retry", Args: func(o *Options) { o.AttemptTime = 2 * time.Second },
 			WantErr: ErrInvalidOptions},
 		{Name: "key outlives Valid by less than the clock margin", Args: func(o *Options) { o.TTL = 24 * time.Second },

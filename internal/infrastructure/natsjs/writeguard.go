@@ -2,7 +2,6 @@ package natsjs
 
 import (
 	"context"
-	"slices"
 	"time"
 
 	"github.com/samber/lo"
@@ -71,8 +70,11 @@ func (g *WriteGuard) arm(retry <-chan time.Time, links []*Link) <-chan time.Time
 	if retry != nil {
 		return retry
 	}
-
-	return time.After(g.Jitter(slices.Max(lo.Map(due, g.delayOf))))
+	var delay time.Duration
+	for _, link := range due {
+		delay = max(delay, g.delayOf(link))
+	}
+	return time.After(g.Jitter(delay))
 }
 
 func (g *WriteGuard) retryDue(links []*Link) []*Link {
@@ -81,7 +83,7 @@ func (g *WriteGuard) retryDue(links []*Link) []*Link {
 	})
 }
 
-func (g *WriteGuard) delayOf(link *Link, _ int) time.Duration {
+func (g *WriteGuard) delayOf(link *Link) time.Duration {
 	streak := link.UnresolvedStreak.Load()
 	return min(g.RetryFirst<<min(streak-1, maxRetryShift), RetryMax, g.Period)
 }
