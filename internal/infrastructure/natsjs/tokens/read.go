@@ -17,6 +17,8 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 )
 
+const publishHeaders = 3
+
 var (
 	ErrBucketMissing = errors.New("token bucket missing")
 	ErrBucketDrift   = errors.New("token bucket configuration drifted")
@@ -123,20 +125,15 @@ func (r bucketReader) readKey(ctx context.Context, subject string) (credential.G
 }
 
 func published(entry rawEntry, id credential.ID) bool {
-	want := map[string]string{
-		jetstream.MsgIDHeader:               string(id),
-		jetstream.ExpectedStreamHeader:      StreamName,
-		jetstream.ExpectedLastSubjSeqHeader: strconv.Itoa(emptySubject),
-	}
-	if len(entry.Header) != len(want) {
-		return false
-	}
-	for key, value := range want {
-		if values := entry.Header[key]; len(values) != 1 || values[0] != value {
-			return false
-		}
-	}
-	return true
+	return len(entry.Header) == publishHeaders &&
+		holdsOnly(entry.Header, jetstream.MsgIDHeader, string(id)) &&
+		holdsOnly(entry.Header, jetstream.ExpectedStreamHeader, StreamName) &&
+		holdsOnly(entry.Header, jetstream.ExpectedLastSubjSeqHeader, strconv.Itoa(emptySubject))
+}
+
+func holdsOnly(header nats.Header, key, value string) bool {
+	values := header[key]
+	return len(values) == 1 && values[0] == value
 }
 
 func (r bucketReader) lookup(ctx context.Context, subject string) (rawEntry, bool, error) {
