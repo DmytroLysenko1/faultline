@@ -39,9 +39,14 @@ type Setting struct {
 	Source Source
 }
 
+type containerMemory struct {
+	Bytes   int64
+	Bounded bool
+}
+
 type memoryCeiling struct {
 	Setting   Setting
-	Container int64
+	Container containerMemory
 	Policy    Policy
 }
 
@@ -60,23 +65,19 @@ func (p Policy) valid() bool {
 	return p.Default >= size.MiB && p.PodMemory >= size.MiB
 }
 
-func memoryLimit(requested Requested, policy Policy, container int64, bounded bool) (Setting, error) {
+func (r Requested) setting(policy Policy, container containerMemory) (Setting, error) {
 	if !policy.valid() {
 		return Setting{}, ErrPolicyInvalid
 	}
-	if !requested.Set {
-		return policy.derivedLimit(container, bounded), nil
+	if !r.Set {
+		return policy.derivedLimit(container), nil
 	}
-	return requestedLimit(requested.Value, container, bounded)
-}
-
-func requestedLimit(raw string, container int64, bounded bool) (Setting, error) {
-	limit, err := parseMemoryLimit(raw)
+	limit, err := parseMemoryLimit(r.Value)
 	if err != nil {
 		return Setting{}, fielderr.Refused(err)
 	}
-	if bounded && limit > container {
-		above := fmt.Errorf("%w: %s > %s", ErrMemoryLimitContainer, size.Format(limit), size.Format(container))
+	if container.exceededBy(limit) {
+		above := fmt.Errorf("%w: %s > %s", ErrMemoryLimitContainer, size.Format(limit), size.Format(container.Bytes))
 		return Setting{}, fielderr.Refused(above)
 	}
 	return Setting{
@@ -85,10 +86,14 @@ func requestedLimit(raw string, container int64, bounded bool) (Setting, error) 
 	}, nil
 }
 
-func (p Policy) derivedLimit(container int64, bounded bool) Setting {
-	if bounded {
+func (c containerMemory) exceededBy(limit int64) bool {
+	return c.Bounded && limit > c.Bytes
+}
+
+func (p Policy) derivedLimit(container containerMemory) Setting {
+	if container.Bounded {
 		return Setting{
-			Bytes:  container / (p.PodMemory / size.MiB) * (p.Default / size.MiB),
+			Bytes:  container.Bytes / (p.PodMemory / size.MiB) * (p.Default / size.MiB),
 			Source: SourceCgroup,
 		}
 	}
@@ -116,18 +121,21 @@ func parseMemoryLimit(raw string) (int64, error) {
 	return limit, nil
 }
 
-func containerLimit(readCgroup func() ([]byte, error)) (int64, bool) {
+func containerLimit(readCgroup func() ([]byte, error)) containerMemory {
 	content, err := readCgroup()
 	if err != nil {
-		return 0, false
+		return containerMemory{}
 	}
 	value := string(bytes.TrimSpace(content))
 	if value == cgroupUnlimited {
-		return 0, false
+		return containerMemory{}
 	}
 	limit, err := size.ParseUnsigned(value)
 	if err != nil || limit == 0 {
-		return 0, false
+		return containerMemory{}
 	}
-	return limit, true
+	return containerMemory{
+		Bytes:   limit,
+		Bounded: true,
+	}
 }

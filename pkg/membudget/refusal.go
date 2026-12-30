@@ -40,10 +40,10 @@ func (o *overBudgetError) TextWith(rename func(name fielderr.Name) fielderr.Name
 func (c *memoryCeiling) raise(worst int64) string {
 	limit := ceilDiv(worst, sharePercent) * percent
 	if c.Setting.Source == SourceCgroup {
-		return fmt.Sprintf(raiseMemory, InMiB(c.Container), size.Format(InWholeMiB(c.Policy.containerDeriving(limit))))
+		return fmt.Sprintf(raiseMemory, InMiB(c.Container.Bytes), size.Format(InWholeMiB(c.Policy.containerDeriving(limit))))
 	}
 	fitting := InWholeMiB(limit)
-	if c.Container > 0 && fitting > c.Container {
+	if c.Container.exceededBy(fitting) {
 		return fmt.Sprintf(raiseBoth, size.Format(fitting))
 	}
 	return fmt.Sprintf(raiseLimit, size.Format(fitting))

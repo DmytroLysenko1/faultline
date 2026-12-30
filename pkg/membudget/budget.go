@@ -29,8 +29,8 @@ type Process struct {
 }
 
 func Enforce(process Process, policy Policy, parts []Contribution) (Setting, error) {
-	container, bounded := containerLimit(process.ReadCgroup)
-	memory, err := memoryLimit(process.Requested, policy, container, bounded)
+	container := containerLimit(process.ReadCgroup)
+	memory, err := process.Requested.setting(policy, container)
 	if err != nil {
 		return Setting{}, err
 	}
