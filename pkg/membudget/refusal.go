@@ -16,7 +16,6 @@ const (
 	raiseBoth     = raiseLimit + " and the container memory above that"
 	raiseMemory   = "derived from the container memory %s, raise that memory to at least %s"
 	partAdvice    = " (%s)"
-	partSeparator = ", "
 	partFixed     = "fixed"
 )
 
@@ -73,7 +72,7 @@ func LargestFirst(parts []Contribution, describe func(part *Contribution) string
 	for i := range sorted {
 		described = append(described, describe(&sorted[i]))
 	}
-	return strings.Join(described, partSeparator)
+	return strings.Join(described, listSeparator)
 }
 
 func (c *Contribution) Sized() string {
