@@ -120,3 +120,44 @@ func TestSuppressedCountRestartsAfterEachWrittenRecord(t *testing.T) {
 		t.Errorf("record after a quiet interval reports old suppressions (-want +got):\n%s", diff)
 	}
 }
+
+func TestADrainReportsTheSuppressedOnceAndKeepsTheInterval(t *testing.T) {
+	clock := clocktest.NewManual(time.Unix(0, 0))
+	gate := throttle.New(interval, clock)
+	admit(gate, 1)
+	admit(gate, 2)
+	admit(gate, 5)
+	drained := []throttle.Suppressed{
+		gate.Drain(),
+		gate.Drain(),
+	}
+	clock.Advance(halfInterval)
+	got := []admission{
+		admit(gate, 7),
+	}
+	clock.Advance(halfInterval)
+	got = append(got, admit(gate, 11))
+	wantDrained := []throttle.Suppressed{
+		{
+			Events: 2,
+			Weight: 7,
+		},
+		{},
+	}
+	if diff := cmp.Diff(wantDrained, drained); diff != "" {
+		t.Errorf("two drains in a row (-want +got):\n%s", diff)
+	}
+	want := []admission{
+		{},
+		{
+			Suppressed: throttle.Suppressed{
+				Events: 1,
+				Weight: 7,
+			},
+			Admitted: true,
+		},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("admissions after a drain (-want +got):\n%s", diff)
+	}
+}

@@ -51,3 +51,11 @@ func (t *Throttle) Admit(weight int64) (Suppressed, bool) {
 	t.last = now
 	return suppressed, true
 }
+
+func (t *Throttle) Drain() Suppressed {
+	t.lock.Lock()
+	defer t.lock.Unlock()
+	suppressed := t.pending
+	t.pending = Suppressed{}
+	return suppressed
+}

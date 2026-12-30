@@ -13,6 +13,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/pkg/retry"
+	"github.com/DmytroLysenko1/faultline/pkg/throttle"
 )
 
 const (
@@ -40,35 +41,33 @@ type failureCounter struct {
 }
 
 type checkLog struct {
-	next       map[string]time.Time
-	suppressed map[string]uint64
+	clock clock
+	gates map[string]*throttle.Throttle
 }
 
-func newCheckLog() checkLog {
+func newCheckLog(clock clock) checkLog {
 	return checkLog{
-		next:       map[string]time.Time{},
-		suppressed: map[string]uint64{},
+		clock: clock,
+		gates: map[string]*throttle.Throttle{},
 	}
 }
 
-func (l *checkLog) admit(reason string, now time.Time) (uint64, bool) {
-	if now.Before(l.next[reason]) {
-		l.suppressed[reason]++
-		return 0, false
+func (l *checkLog) admit(reason string) (int64, bool) {
+	gate := l.gates[reason]
+	if gate == nil {
+		gate = throttle.New(checkLogInterval, l.clock)
+		l.gates[reason] = gate
 	}
-	suppressed := l.suppressed[reason]
-	l.next[reason] = now.Add(checkLogInterval)
-	l.suppressed[reason] = 0
-	return suppressed, true
+	suppressed, admitted := gate.Admit(1)
+	return suppressed.Events, admitted
 }
 
 func (l *checkLog) drain() []any {
-	reasons := slices.Sorted(maps.Keys(l.suppressed))
-	suppressed := lo.FilterMap(reasons, func(reason string, _ int) (any, bool) {
-		return slog.Uint64(reason, l.suppressed[reason]), l.suppressed[reason] > 0
+	reasons := slices.Sorted(maps.Keys(l.gates))
+	return lo.FilterMap(reasons, func(reason string, _ int) (any, bool) {
+		suppressed := l.gates[reason].Drain()
+		return slog.Int64(reason, suppressed.Events), suppressed.Events > 0
 	})
-	clear(l.suppressed)
-	return suppressed
 }
 
 var failureCounters = []failureCounter{
@@ -173,7 +172,7 @@ func (d *Directory) reread(ctx context.Context) (bucketEntries, error) {
 	defer cancel()
 	started := d.clock.Now()
 	entries, verdict, err := d.entries(rereadCtx)
-	d.timeReread(started)
+	d.timeReread(d.clock.Now().Sub(started))
 	if err != nil {
 		if d.failsStart(err) {
 			d.noteDifferences(&verdict)
@@ -186,17 +185,15 @@ func (d *Directory) reread(ctx context.Context) (bucketEntries, error) {
 	return entries, d.accept(&verdict, started)
 }
 
-func (d *Directory) timeReread(started time.Time) {
-	now := d.clock.Now()
-	took := now.Sub(started)
+func (d *Directory) timeReread(took time.Duration) {
 	d.stats.rereadDuration.Store(int64(took))
 	if took > d.options.RereadTime/slowRereadDivisor {
-		d.warnSlowReread(took, now)
+		d.warnSlowReread(took)
 	}
 }
 
-func (d *Directory) warnSlowReread(took time.Duration, now time.Time) {
-	suppressed, admitted := d.checks.admit(reasonSlowReread, now)
+func (d *Directory) warnSlowReread(took time.Duration) {
+	suppressed, admitted := d.checks.admit(reasonSlowReread)
 	if !admitted {
 		return
 	}
@@ -242,7 +239,7 @@ func (d *Directory) failed(ctx context.Context, err error) {
 }
 
 func (d *Directory) warnFailed(reason string, err error) {
-	suppressed, admitted := d.checks.admit(reason, d.clock.Now())
+	suppressed, admitted := d.checks.admit(reason)
 	if !admitted {
 		return
 	}
