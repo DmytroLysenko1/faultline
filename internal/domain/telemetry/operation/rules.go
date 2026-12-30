@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	MaxTemplateBytes    = MaxNameBytes - len(methodOther) - len(" ")
+	MaxTemplateBytes    = MaxNameBytes - len(longestMethod) - len(" ")
 	MaxRoutesPerService = 256
 	MaxRoutes           = 4096
 	MaxMatchVisits      = 256

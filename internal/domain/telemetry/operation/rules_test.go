@@ -73,9 +73,19 @@ func TestNewRulesRejectsInvalidRules(t *testing.T) {
 			want: &operation.RuleError{Service: 0, Route: 1, Reason: `segment "b?c" holds a query or fragment character`}},
 		{name: "control character", args: single("/a\x01"),
 			want: &operation.RuleError{Service: 0, Route: 1, Reason: "is not printable UTF-8"}},
-		{name: "too long for the longest method prefix", args: single("/" + strings.Repeat("a", operation.MaxTemplateBytes)),
-			want: &operation.RuleError{Service: 0, Route: 1, Reason: "longer than 249 bytes"}},
-		{name: "longest template", args: single("/" + strings.Repeat("a", operation.MaxTemplateBytes-1))},
+		{
+			name: "too long for the longest method prefix",
+			args: single("/" + strings.Repeat("a", 248)),
+			want: &operation.RuleError{
+				Service: 0,
+				Route:   1,
+				Reason:  "longer than 248 bytes",
+			},
+		},
+		{
+			name: "longest template",
+			args: single("/" + strings.Repeat("a", 247)),
+		},
 		{name: "too many segments", args: single(strings.Repeat("/a", operation.MaxPathSegments+1)),
 			want: &operation.RuleError{Service: 0, Route: 1, Reason: "more than 32 segments"}},
 		{name: "same shape with other parameter names", args: []operation.ServiceRoutes{{Service: cart,
@@ -91,6 +101,28 @@ func TestNewRulesRejectsInvalidRules(t *testing.T) {
 			}
 			if tt.want != nil && !errors.Is(err, operation.ErrInvalidRules) {
 				t.Fatalf("NewRules() = %v, want it to wrap ErrInvalidRules", err)
+			}
+		})
+	}
+}
+
+func TestTheLongestTemplateIsNotCutBehindAnyMethod(t *testing.T) {
+	template := "/{" + strings.Repeat("a", 245) + "}"
+	rules, err := operation.NewRules([]operation.ServiceRoutes{{
+		Service: catalog,
+		Routes:  []string{template},
+	}})
+	if err != nil {
+		t.Fatalf("NewRules: %v", err)
+	}
+	for _, method := range []string{"GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH", "_OTHER"} {
+		t.Run(method, func(t *testing.T) {
+			got := normalize(t, rules, &operation.Facts{
+				HTTPMethod: method,
+				Path:       "/x",
+			})
+			if diff := cmp.Diff(httpOp(method+" "+template), got); diff != "" {
+				t.Errorf("operation (-want +got):\n%s", diff)
 			}
 		})
 	}

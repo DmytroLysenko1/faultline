@@ -13,6 +13,7 @@ const (
 	methodTrace   httpMethod = "TRACE"
 	methodPatch   httpMethod = "PATCH"
 	methodOther   httpMethod = "_OTHER"
+	longestMethod            = methodOptions
 )
 
 func canonicalMethod(raw string) httpMethod {

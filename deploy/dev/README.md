@@ -132,6 +132,7 @@ The skeleton runs one `faultline all` pod (the image entrypoint) and one NATS po
 | two of `OTLP_GRPC_ADDR`, `OTLP_HTTP_ADDR`, `API_ADDR` and `PPROF_ADDR` name one port (port 0 is never shared; `processor` opens no OTLP port and compares only `API_ADDR` and `PPROF_ADDR`) | one line on stderr naming both variables: `OTLP_HTTP_ADDR: "127.0.0.1:4317" shares port 4317 and must differ from OTLP_GRPC_ADDR ("127.0.0.1:4317")` | code 2 |
 | only one of `OTLP_TLS_CERT_FILE`/`OTLP_TLS_KEY_FILE`, or only one of `NATS_TLS_CERT_FILE`/`NATS_TLS_KEY_FILE` | one line on stderr naming the missing variable | code 2 |
 | `OTLP_TLS_CERT_FILE`/`OTLP_TLS_KEY_FILE` do not hold a certificate and a matching key in PEM | one line on stderr naming the variable, before the socket is opened | code 2 |
+| a route template in `ROUTE_RULES_FILE` is longer than 248 bytes (249 was accepted before) | one line on stderr naming the variable, the file and the rule: `… longer than 248 bytes`; shorten the template | code 2 |
 | with `NATS_CREDS_FILE`: `TOKENS_API_PREFIX` or `NATS_INBOX_PREFIX` is not set (a role or the provision Job; `faultline tokens` needs neither) | one line on stderr naming the variable: `NATS_INBOX_PREFIX: required` | code 2 |
 | `TOKENS_API_PREFIX` is neither of the two prefixes | one line on stderr: `TOKENS_API_PREFIX: unknown tokens API prefix "<value>", want $JS.API. or $JS.TOKENS.` | code 2 |
 | `NATS_WRITE_PROBE` is set, whatever the value | one line on stderr: `NATS_WRITE_PROBE: removed, the write probe always enforces` | code 2 |
