@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/google/go-cmp/cmp"
@@ -73,7 +74,7 @@ func admittedServer(t *testing.T, query *gatedQuery, budget int64) *httptest.Ser
 			<-query.gate
 		}
 	})
-	admitted, err := graphservice.NewAdmission(budget, apiunittest.Refusals(t, silentLogger()), holding)
+	admitted, err := graphservice.NewAdmission(budget, apiunittest.Unserved(t, silentLogger()), holding)
 	if err != nil {
 		t.Fatalf("NewAdmission: %v", err)
 	}
@@ -103,7 +104,7 @@ func hasRetryInfo(err error) bool {
 	for _, detail := range failure.Details() {
 		value, err := detail.Value()
 		if retry, isRetry := value.(*errdetails.RetryInfo); err == nil && isRetry {
-			return retry.GetRetryDelay().AsDuration() == limit.RetryDelay
+			return retry.GetRetryDelay().AsDuration() == time.Second
 		}
 	}
 	return false
@@ -161,12 +162,12 @@ func TestAHeldReservationTurnsAwayTheNextResponse(t *testing.T) {
 
 func TestAFullBudgetIsCountedAndLogged(t *testing.T) {
 	logs := &logtest.Buffer{}
-	refusals := apiunittest.Refusals(t, logtest.Logger(logs))
+	unserved := apiunittest.Unserved(t, logtest.Logger(logs))
 	var refused error
 	next := http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
 		refused = graphservice.Reserve(request.Context(), admissionNodes, 0)
 	})
-	admission, err := graphservice.NewAdmission(admissionWeight(), refusals, next)
+	admission, err := graphservice.NewAdmission(admissionWeight(), unserved, next)
 	if err != nil {
 		t.Fatalf("NewAdmission: %v", err)
 	}
@@ -178,11 +179,11 @@ func TestAFullBudgetIsCountedAndLogged(t *testing.T) {
 	if !errors.Is(refused, graphservice.ErrBusy) {
 		t.Errorf("Reserve with a full budget = %v, want %v", refused, graphservice.ErrBusy)
 	}
-	difftest.Assert(t, "refusals", limit.Stats{
+	difftest.Assert(t, "unserved", limit.Stats{
 		Refused: [limit.ReasonCount]uint64{
 			limit.ReasonResponseBudget: 1,
 		},
-	}, refusals.Stats())
+	}, unserved.Stats())
 	difftest.Assert(t, "the busy line", map[string]any{
 		"reason":    "response_budget",
 		"procedure": target,
@@ -224,7 +225,7 @@ func TestNewAdmissionRejectsABudgetWithoutRoom(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
-			_, err := graphservice.NewAdmission(tt.Args, apiunittest.Refusals(t, silentLogger()), http.NotFoundHandler())
+			_, err := graphservice.NewAdmission(tt.Args, apiunittest.Unserved(t, silentLogger()), http.NotFoundHandler())
 			if !errors.Is(err, tt.WantErr) {
 				t.Fatalf("NewAdmission(%d) = %v, want %v", tt.Args, err, tt.WantErr)
 			}

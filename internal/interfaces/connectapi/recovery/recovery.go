@@ -45,9 +45,14 @@ func (l *linesByType) of(recovered any) *throttle.Throttle {
 	return lines
 }
 
-func Handler(clock timeSource, logger *slog.Logger) func(context.Context, connect.Spec, http.Header, any) error {
+func Handler(
+	unserved *limit.Unserved,
+	clock timeSource,
+	logger *slog.Logger,
+) func(context.Context, connect.Spec, http.Header, any) error {
 	lines := newLinesByType(clock)
 	return func(ctx context.Context, spec connect.Spec, _ http.Header, recovered any) error {
+		unserved.Panicked()
 		lines.of(recovered).Log(ctx, logger, slog.LevelError, "api.panic", func(suppressed throttle.Suppressed) []slog.Attr {
 			caught := recovery.Recovered(recovered)
 			return []slog.Attr{

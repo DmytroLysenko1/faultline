@@ -25,9 +25,9 @@ type Graph struct {
 
 func GraphLayer(config *Config, graph *Graph) (rolestack.Layer, error) {
 	budgetErr := graphservice.ValidateResponseBudget(config.ResponseBudget, graph.MaxNodes, graph.MaxEdges)
-	refusals, refusalsErr := limit.NewRefusals(config.Clock, config.Logger)
-	layer, layerErr := Layer(config, WithProbes(graph.Ready, graphRoutes(graph, refusals)))
-	if err := errors.Join(budgetErr, refusalsErr, layerErr); err != nil {
+	unserved, unservedErr := limit.NewUnserved(config.Clock, config.Logger)
+	layer, layerErr := Layer(config, WithProbes(graph.Ready, graphRoutes(graph, unserved)))
+	if err := errors.Join(budgetErr, unservedErr, layerErr); err != nil {
 		return rolestack.Layer{}, err
 	}
 	responses := graph.responses(config.ResponseBudget)
@@ -35,17 +35,9 @@ func GraphLayer(config *Config, graph *Graph) (rolestack.Layer, error) {
 		return responses
 	}
 	layer.StatsGroups = func(context.Context) []slog.Attr {
-		return []slog.Attr{refusedGroup(refusals.Stats())}
+		return []slog.Attr{slog.Group(Component, append(unserved.Stats().Groups(), graph.Service.FailureGroup())...)}
 	}
 	return layer, nil
-}
-
-func refusedGroup(stats limit.Stats) slog.Attr {
-	refused := make([]any, 0, len(stats.Refused))
-	for reason := range limit.ReasonCount {
-		refused = append(refused, slog.Uint64(reason.String(), stats.Refused[reason]))
-	}
-	return slog.Group(Component, slog.Group("refused", refused...))
 }
 
 func (g *Graph) responses(budget int64) []membudget.Contribution {
@@ -63,9 +55,9 @@ func (g *Graph) responses(budget int64) []membudget.Contribution {
 	}
 }
 
-func graphRoutes(graph *Graph, refusals *limit.Refusals) MuxRoutes {
+func graphRoutes(graph *Graph, unserved *limit.Unserved) MuxRoutes {
 	return func(options *connectapi.Options) (*http.ServeMux, error) {
-		options.Refusals = refusals
+		options.Unserved = unserved
 		mux, err := connectapi.NewMux(graph.Service, options)
 		if err != nil {
 			return nil, fmt.Errorf("build api: %w", err)

@@ -53,7 +53,7 @@ func connectRequest(t *testing.T) *http.Request {
 
 func newHandler(t *testing.T, next http.Handler, maxConcurrent int64, logger *slog.Logger) *limit.Handler {
 	t.Helper()
-	return limit.New(next, maxConcurrent, apiunittest.Refusals(t, logger))
+	return limit.New(next, maxConcurrent, apiunittest.Unserved(t, logger))
 }
 
 func silentLogger() *slog.Logger {

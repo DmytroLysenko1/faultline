@@ -16,15 +16,15 @@ type Handler struct {
 	Next     http.Handler
 	Slots    *semaphore.Weighted
 	Errors   *connect.ErrorWriter
-	Refusals *Refusals
+	Unserved *Unserved
 }
 
-func New(next http.Handler, maxConcurrent int64, refusals *Refusals) *Handler {
+func New(next http.Handler, maxConcurrent int64, unserved *Unserved) *Handler {
 	return &Handler{
 		Next:     next,
 		Slots:    semaphore.NewWeighted(maxConcurrent),
 		Errors:   connect.NewErrorWriter(),
-		Refusals: refusals,
+		Unserved: unserved,
 	}
 }
 
@@ -38,8 +38,8 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 }
 
 func (h *Handler) reject(response http.ResponseWriter, request *http.Request) {
-	refusal := h.Refusals.Refuse(request.Context(), ReasonSlots, request.URL.Path, ErrTooManyRequests)
+	refusal := h.Unserved.Refuse(request.Context(), ReasonSlots, request.URL.Path, ErrTooManyRequests)
 	if err := h.Errors.Write(response, request, refusal); err != nil {
-		h.Refusals.WriteFailed(request.Context(), request.URL.Path, err)
+		h.Unserved.RefusalNotWritten(request.Context(), request.URL.Path, err)
 	}
 }

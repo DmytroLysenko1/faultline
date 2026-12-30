@@ -188,18 +188,23 @@ func TestARepeatedFailureIsLoggedOncePerInterval(t *testing.T) {
 	handler := graphservice.NewHandler(&fakeQuery{
 		Err: errQueryBroken,
 	}, clock, logtest.Logger(logs))
-	for _, wait := range []time.Duration{0, 0, 0, limit.LogInterval} {
+	for _, wait := range []time.Duration{0, 0, limit.LogInterval - time.Nanosecond, time.Nanosecond} {
 		clock.Advance(wait)
 		if _, err := getGraph(t, handler); !errors.Is(err, graphservice.ErrInternal) {
 			t.Errorf("err = %v, want %v", err, graphservice.ErrInternal)
 		}
 	}
-	got := logtest.Values(logs.All(t, "api.get_graph_failed"), "suppressed_requests")
-	difftest.Assert(t, "suppressed lines", []any{float64(0), float64(2)}, got)
+	want := []map[string]any{
+		failureLine("other", 0),
+		failureLine("other", 2),
+	}
+	got := logtest.Picked(logs.All(t, "api.get_graph_failed"), "level", "cause", "suppressed_requests")
+	difftest.Assert(t, "failure lines", want, got)
 }
 
 func failureLine(cause string, suppressed float64) map[string]any {
 	return map[string]any{
+		"level":               logtest.LevelError,
 		"cause":               cause,
 		"suppressed_requests": suppressed,
 	}
@@ -235,8 +240,15 @@ func TestAFailureOfAnotherCauseIsLoggedAtOnce(t *testing.T) {
 		failureLine("other", 0),
 		failureLine("no_graph", 2),
 	}
-	got := logtest.Picked(logs.All(t, "api.get_graph_failed"), "cause", "suppressed_requests")
+	got := logtest.Picked(logs.All(t, "api.get_graph_failed"), "level", "cause", "suppressed_requests")
 	difftest.Assert(t, "failure lines", want, got)
+	difftest.Assert(t, "failures", map[string]any{
+		"failed": map[string]any{
+			"no_graph":      uint64(4),
+			"dangling_edge": uint64(1),
+			"other":         uint64(1),
+		},
+	}, logtest.AttrValues([]slog.Attr{handler.FailureGroup()}))
 }
 
 func silentLogger() *slog.Logger {

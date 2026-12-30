@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect"
@@ -61,6 +62,7 @@ type Handler struct {
 	Query    graphQuery
 	Failures [CauseCount]*throttle.Throttle
 	Logger   *slog.Logger
+	failed   [CauseCount]atomic.Uint64
 }
 
 func NewHandler(graphs graphQuery, clock timeSource, logger *slog.Logger) *Handler {
@@ -105,13 +107,22 @@ func (h *Handler) connectError(ctx context.Context, err error) error {
 	case errors.Is(err, context.DeadlineExceeded):
 		return connect.NewError(connect.CodeDeadlineExceeded, context.DeadlineExceeded)
 	default:
-		h.logFailure(ctx, err)
+		h.fail(ctx, err)
 		return connect.NewError(connect.CodeInternal, ErrInternal)
 	}
 }
 
-func (h *Handler) logFailure(ctx context.Context, err error) {
+func (h *Handler) FailureGroup() slog.Attr {
+	failed := make([]any, 0, len(h.failed))
+	for cause := range CauseCount {
+		failed = append(failed, slog.Uint64(cause.String(), h.failed[cause].Load()))
+	}
+	return slog.Group("failed", failed...)
+}
+
+func (h *Handler) fail(ctx context.Context, err error) {
 	cause := causeOf(err)
+	h.failed[cause].Add(1)
 	h.Failures[cause].Log(ctx, h.Logger, slog.LevelError, "api.get_graph_failed",
 		func(suppressed throttle.Suppressed) []slog.Attr {
 			return []slog.Attr{slog.String("cause", cause.String()), slog.Any("error", err), suppressed.Requests()}

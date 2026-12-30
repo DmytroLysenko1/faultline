@@ -20,15 +20,15 @@ func (NoopTracer) TracerProvider() trace.TracerProvider {
 	return noop.NewTracerProvider()
 }
 
-func Refusals(tb testing.TB, logger *slog.Logger) *limit.Refusals {
+func Unserved(tb testing.TB, logger *slog.Logger) *limit.Unserved {
 	tb.Helper()
-	refusals, err := limit.NewRefusals(clocktest.Fixed{
+	unserved, err := limit.NewUnserved(clocktest.Fixed{
 		At: time.Unix(0, 0),
 	}, logger)
 	if err != nil {
-		tb.Fatalf("NewRefusals: %v", err)
+		tb.Fatalf("NewUnserved: %v", err)
 	}
-	return refusals
+	return unserved
 }
 
 func HealthRoutes(*connectapi.Options) (http.Handler, error) {

@@ -6,10 +6,12 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"connectrpc.com/connect"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/query"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
@@ -95,7 +97,7 @@ func routesTo(t *testing.T, service *graphservice.Handler, logger *slog.Logger) 
 		return true
 	}, graphRoutes(&Graph{
 		Service: service,
-	}, apiunittest.Refusals(t, logger)))
+	}, apiunittest.Unserved(t, logger)))
 }
 
 type graphAnswer struct {
@@ -210,9 +212,71 @@ func TestTheGraphLayerReportsTheRequestsItRefused(t *testing.T) {
 				"slots":           uint64(1),
 				"response_budget": uint64(0),
 			},
+			"deadline_exceeded": map[string]any{
+				"body":   uint64(0),
+				"graph":  uint64(0),
+				"answer": uint64(0),
+			},
+			"panics": uint64(0),
+			"failed": map[string]any{
+				"no_graph":      uint64(0),
+				"dangling_edge": uint64(0),
+				"other":         uint64(0),
+			},
 		},
 	}
 	difftest.Assert(t, "stats of the api", want, logtest.AttrValues(layer.StatsGroups(t.Context())))
+}
+
+type failsThenPanics struct {
+	asked atomic.Int64
+}
+
+func (g *failsThenPanics) Execute(ctx context.Context) (*topology.Snapshot, error) {
+	if g.asked.Add(1) == 1 {
+		return nil, query.ErrNoGraph
+	}
+	return panickingGraph{}.Execute(ctx)
+}
+
+func TestTheGraphLayerReportsItsFailuresAndPanics(t *testing.T) {
+	logs := &logtest.Buffer{}
+	logger := logtest.Logger(logs)
+	layer, err := GraphLayer(&Config{
+		Address:        porttest.LoopbackAddress(),
+		ResponseBudget: graphResponseBudget,
+		Tracer:         apiunittest.NoopTracer{},
+		Clock:          clock.System{},
+		Logger:         logger,
+	}, &Graph{
+		Service: graphservice.NewHandler(&failsThenPanics{}, clock.System{}, logger),
+	})
+	if err != nil {
+		t.Fatalf("GraphLayer: %v", err)
+	}
+	running := rolestacktest.Run(t, logs, layer)
+	client := &http.Client{}
+	address := rolestacktest.ListeningAddress(t, logs.Records(t), Component)
+	graphs := faultlinev1connect.NewGraphServiceClient(client, "http://"+address)
+	for range 3 {
+		_, failed := graphs.GetGraph(t.Context(), connect.NewRequest(&faultlinev1.GetGraphRequest{}))
+		difftest.Assert(t, "code of the answer", connect.CodeInternal, connect.CodeOf(failed))
+	}
+	client.CloseIdleConnections()
+	rolestacktest.AssertCode(t, running.Stop(), rolestack.ExitOK, logs)
+	want := map[string]any{
+		"panics": uint64(2),
+		"failed": map[string]any{
+			"no_graph":      uint64(1),
+			"dangling_edge": uint64(0),
+			"other":         uint64(0),
+		},
+	}
+	stats, grouped := logtest.AttrValues(layer.StatsGroups(t.Context()))["api"].(map[string]any)
+	if !grouped {
+		t.Fatalf("the stats have no group of the api")
+	}
+	difftest.Assert(t, "failures of the api", want, logtest.PickedValues(stats, "panics", "failed"))
 }
 
 func TestTheGraphLayerNeedsAClock(t *testing.T) {

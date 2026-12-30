@@ -13,6 +13,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/limit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/recovery"
@@ -23,7 +24,8 @@ import (
 
 func TestPanicBecomesInternalAndIsLogged(t *testing.T) {
 	var logs bytes.Buffer
-	handle := recovery.Handler(clocktest.Fixed{}, slog.New(slog.NewTextHandler(&logs, nil)))
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	handle := recovery.Handler(apiunittest.Unserved(t, logger), clocktest.Fixed{}, logger)
 	err := handle(t.Context(), connect.Spec{
 		Procedure: faultlinev1connect.GraphServiceGetGraphProcedure,
 	}, http.Header{}, "boom: secret detail")
@@ -55,23 +57,34 @@ func TestPanicBecomesInternalAndIsLogged(t *testing.T) {
 func TestARepeatedPanicIsLoggedOncePerInterval(t *testing.T) {
 	logs := &logtest.Buffer{}
 	clock := clocktest.NewManual(time.Unix(0, 0))
-	handle := recovery.Handler(clock, logtest.Logger(logs))
-	for _, wait := range []time.Duration{0, 0, 0, limit.LogInterval} {
+	logger := logtest.Logger(logs)
+	unserved := apiunittest.Unserved(t, logger)
+	handle := recovery.Handler(unserved, clock, logger)
+	for _, wait := range []time.Duration{0, 0, limit.LogInterval - time.Nanosecond, time.Nanosecond} {
 		clock.Advance(wait)
 		err := handle(t.Context(), connect.Spec{}, http.Header{}, "boom")
 		if !errors.Is(err, graphservice.ErrInternal) {
 			t.Errorf("err = %v, want %v", err, graphservice.ErrInternal)
 		}
 	}
-	got := logtest.Values(logs.All(t, "api.panic"), "suppressed_requests")
-	difftest.Assert(t, "suppressed lines", []any{float64(0), float64(2)}, got)
+	want := []map[string]any{
+		panicLine("string", 0),
+		panicLine("string", 2),
+	}
+	got := logtest.Picked(logs.All(t, "api.panic"), "level", "type", "suppressed_requests")
+	difftest.Assert(t, "panic lines", want, got)
+	difftest.Assert(t, "unserved", limit.Stats{
+		Panics: 4,
+	}, unserved.Stats())
 }
 
 func TestAPanicOfAnotherTypeIsLoggedAtOnce(t *testing.T) {
 	const notAString = 7
 	logs := &logtest.Buffer{}
 	clock := clocktest.NewManual(time.Unix(0, 0))
-	handle := recovery.Handler(clock, logtest.Logger(logs))
+	logger := logtest.Logger(logs)
+	unserved := apiunittest.Unserved(t, logger)
+	handle := recovery.Handler(unserved, clock, logger)
 	for _, recovered := range []any{"boom", "boom", notAString, "boom"} {
 		err := handle(t.Context(), connect.Spec{}, http.Header{}, recovered)
 		if !errors.Is(err, graphservice.ErrInternal) {
@@ -87,12 +100,16 @@ func TestAPanicOfAnotherTypeIsLoggedAtOnce(t *testing.T) {
 		panicLine("int", 0),
 		panicLine("string", 2),
 	}
-	got := logtest.Picked(logs.All(t, "api.panic"), "type", "suppressed_requests")
+	got := logtest.Picked(logs.All(t, "api.panic"), "level", "type", "suppressed_requests")
 	difftest.Assert(t, "panic lines", want, got)
+	difftest.Assert(t, "unserved", limit.Stats{
+		Panics: 5,
+	}, unserved.Stats())
 }
 
 func panicLine(panicType string, suppressed float64) map[string]any {
 	return map[string]any{
+		"level":               logtest.LevelError,
 		"type":                panicType,
 		"suppressed_requests": suppressed,
 	}

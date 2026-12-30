@@ -76,7 +76,7 @@ func slowServer(t *testing.T, http2 bool) (*httptest.Server, *graphservice.Admis
 	_, handler := faultlinev1connect.NewGraphServiceHandler(service)
 	admission, err := graphservice.NewAdmission(
 		graphservice.ResponseWeight(slowNodes, 0),
-		apiunittest.Refusals(t, silentLogger()),
+		apiunittest.Unserved(t, silentLogger()),
 		handler,
 	)
 	if err != nil {

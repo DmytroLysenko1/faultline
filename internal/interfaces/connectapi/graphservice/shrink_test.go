@@ -92,9 +92,9 @@ func TestTheFirstWriteKeepsOnlyWhatTheResponseStillHolds(t *testing.T) {
 				}
 				got.WrittenTwice = freeBytes(admission)
 			})
-			refusals := apiunittest.Refusals(t, silentLogger())
+			unserved := apiunittest.Unserved(t, silentLogger())
 			var err error
-			if admission, err = graphservice.NewAdmission(weight, refusals, next); err != nil {
+			if admission, err = graphservice.NewAdmission(weight, unserved, next); err != nil {
 				t.Fatalf("NewAdmission: %v", err)
 			}
 			admission.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil))
@@ -116,7 +116,7 @@ func TestTheAdmittedWriterUnwrapsAndFlushesToTheServerWriter(t *testing.T) {
 			flusher.Flush()
 		}
 	})
-	admission, err := graphservice.NewAdmission(1, apiunittest.Refusals(t, silentLogger()), next)
+	admission, err := graphservice.NewAdmission(1, apiunittest.Unserved(t, silentLogger()), next)
 	if err != nil {
 		t.Fatalf("NewAdmission: %v", err)
 	}
@@ -139,7 +139,7 @@ func TestTheAdmittedWriterDoesNotCopyTheBody(t *testing.T) {
 		}
 		allocated = heaptest.Allocated() - before
 	})
-	admission, err := graphservice.NewAdmission(1, apiunittest.Refusals(t, silentLogger()), next)
+	admission, err := graphservice.NewAdmission(1, apiunittest.Unserved(t, silentLogger()), next)
 	if err != nil {
 		t.Fatalf("NewAdmission: %v", err)
 	}
