@@ -39,11 +39,12 @@ const (
 	partitionLayer      = 1
 	readAfterResume     = 2
 	recoveryPrefix      = testRecoveryEnv + "="
-	discardHintPrefix   = recoveryPrefix + "discard:p0:"
-	acquireStage        = "p0/acquire"
-	stepPrefix          = "p0/"
-	leaseLostCause      = "partition lease lost"
-	pointerEpochField   = "epoch"
+	nodesBackHintPrefix = "put NODES_VARIABLE back to at least 100, the saved graph is kept; " +
+		"only to start with an empty graph set " + recoveryPrefix + "discard:p0:"
+	acquireStage      = "p0/acquire"
+	stepPrefix        = "p0/"
+	leaseLostCause    = "partition lease lost"
+	pointerEpochField = "epoch"
 )
 
 func TestAPartitionServesAndReleasesItsLeaseOnSigterm(t *testing.T) {
@@ -183,7 +184,8 @@ func TestASignalWhileWaitingForTheLeaseIsCodeZero(t *testing.T) {
 func discardTargetOf(t *testing.T, refused *partitionRun) *processing.DiscardTarget {
 	t.Helper()
 	hint, _ := refused.Logs.Event(t, eventRestoreFailed)["hint"].(string)
-	target, err := parseRecovery(strings.TrimPrefix(hint, recoveryPrefix), 0)
+	_, discard, _ := strings.Cut(hint, recoveryPrefix)
+	target, err := parseRecovery(discard, 0)
 	if err != nil {
 		t.Fatalf("parse the hint %q: %v", hint, err)
 	}
@@ -202,7 +204,7 @@ func TestAnIncompatibleCheckpointFailsClosedAndItsHintDiscardsIt(t *testing.T) {
 	rolestacktest.AssertCode(t, <-refused.Done, rolestack.ExitFailure, refused.Logs)
 	failed := refused.Logs.Event(t, eventRestoreFailed)
 	hint, _ := failed["hint"].(string)
-	if failed["stage"] != resumeStage || failed["discardable"] != true || !strings.HasPrefix(hint, discardHintPrefix) {
+	if failed["stage"] != resumeStage || failed["discardable"] != true || !strings.HasPrefix(hint, nodesBackHintPrefix) {
 		t.Fatalf("restore_failed %v, want a discardable failure with its hint", failed)
 	}
 	logtest.AssertErrors(t, refused.Logs, eventRestoreFailed)
@@ -415,7 +417,7 @@ func TestAStaleRecoveryTargetKeepsTheCauseAndADiscardableHint(t *testing.T) {
 	failed := refused.Logs.Event(t, eventRestoreFailed)
 	hint, _ := failed["hint"].(string)
 	cause, _ := failed["cause"].(string)
-	current := strings.HasPrefix(hint, discardHintPrefix) && !strings.HasSuffix(hint, testCheckpointName)
+	current := strings.HasPrefix(hint, nodesBackHintPrefix) && !strings.HasSuffix(hint, testCheckpointName)
 	if failed["discardable"] != true || !current {
 		t.Errorf("restore_failed %v, want discardable with a hint naming the current checkpoint", failed)
 	}

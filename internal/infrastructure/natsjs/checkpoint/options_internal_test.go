@@ -105,6 +105,12 @@ func TestAPointerIsTrustedOnlyWhenEveryFieldMakesSense(t *testing.T) {
 			wantErr: errCorrupt},
 		{name: "no nuid", change: func(r *objectRef) { r.NUID = "" }, wantErr: errCorrupt},
 		{name: "empty", change: func(r *objectRef) { r.Size = 0 }, wantErr: errCorrupt},
+		{
+			name: "as large as the limit",
+			change: func(r *objectRef) {
+				r.Size = testMaxBytes
+			},
+		},
 		{name: "larger than the bucket", change: func(r *objectRef) { r.Size = testMaxBytes + 1 },
 			wantErr: errCorrupt},
 		{name: "a digest without its prefix", change: func(r *objectRef) { r.Digest = r.Digest[len(digestPrefix):] },
@@ -112,6 +118,11 @@ func TestAPointerIsTrustedOnlyWhenEveryFieldMakesSense(t *testing.T) {
 		{name: "a short digest", change: func(r *objectRef) { r.Digest = digestPrefix + "AAAA" },
 			wantErr: errCorrupt},
 		{name: "not json", data: "{", wantErr: errCorrupt},
+		{
+			name:    "a version that was never written",
+			data:    `{"v":0,"epoch":1}`,
+			wantErr: errCorrupt,
+		},
 		{name: "a bad stream creation time", data: `{"v":1,"epoch":1,"stream_created":"yesterday"}`,
 			wantErr: errCorrupt},
 	}

@@ -316,7 +316,7 @@ func (u *unit) resume(ctx context.Context) error {
 			Err:         err,
 			Attempts:    resumed.Attempts,
 			Discardable: resumed.Discardable(err),
-			Hint:        recoveryHint(u.config.Options.RecoveryEnv, resumed.Refused),
+			Hint:        u.config.Options.recoveryHint(resumed.Refused, err),
 		}
 	}
 	u.resumed = resumed

@@ -92,6 +92,7 @@ func loadPartition(lookup lookupFunc) (partition.Options, error) {
 		CheckpointInterval: reader.rawDuration(envCheckpointInterval, defaultCheckpointInterval),
 		CheckpointDir:      reader.path(envCheckpointDir),
 		RecoveryEnv:        envRecovery,
+		SettingEnv:         fieldEnv(),
 	}
 	cfg.Recovery = reader.recovery(envRecovery, cfg.ParseRecovery)
 	return cfg, reader.err()

@@ -145,7 +145,8 @@ The skeleton runs one `faultline all` pod (the image entrypoint) and one NATS po
 | the token bucket config lets grants in or hides them (`tokens.ErrBucketDrift`) | Error `lifecycle.start_failed` with the hint to run `faultline tokens init` and, if it reports that the bucket needs recreating, [the runbook](#tokens--recreate-the-bucket) | code 1 |
 | a link of the role may write the token bucket: a stream or account JetStream API call on `KV_ingest_tokens` (in a cluster also `ACCOUNT.STREAM.MOVE` / `CANCEL_MOVE`) or a token key is not denied | Error `nats.write_not_denied{stage=conn/write_probe, link, open, hint}`: `link` names the first such link, `open` the subjects its permissions let through | code 2 |
 | the write probe got no answer within 2 s for some subject of a link, or could not read the user's account in a cluster | Error `nats.write_probe_unresolved{stage=conn/write_probe, link, unresolved, hint}`: `link` names the link, `unresolved` the subjects without an answer; the start is held up to 2 s per link | code 1 |
-| the checkpoint cannot be restored | Error `checkpoint.restore_failed{hint="CHECKPOINT_RECOVERY=discard:p0:…"}` | code 1 |
+| the checkpoint is damaged or lost | Error `checkpoint.restore_failed{hint="CHECKPOINT_RECOVERY=discard:p0:…"}` | code 1 |
+| the checkpoint is good, but a limit was lowered, a window setting was changed or a newer image wrote it | Error `checkpoint.restore_failed{cause, hint}`: the hint says first how to keep the graph (`put MAX_SERIES back to at least 100000`, or start the newer image), do that; the `CHECKPOINT_RECOVERY=discard:p0:…` after it deletes the saved graph | code 1 |
 | another program holds the port of `PPROF_ADDR` | Error `lifecycle.start_failed{stage=pprof/listen}`, `error` names the address; the role does not start without this port, set `PPROF_ADDR` to a free one or leave it empty | code 1 |
 | a port is open | Info `lifecycle.listening{layer, component, address}`, one line per listener at every `LOG_LEVEL`: `component` is `pprof`, `api`, `otlp` or `otlp-http`, `address` is the address the socket holds, also when the variable names port 0 | — |
 | everything is up | Info `lifecycle.state{state=serving}`, `/readyz` 200 | — |
@@ -355,7 +356,7 @@ go tool trace trace.out
 
 ### Upgrading from the image before the `all` defaults changed
 
-A checkpoint written by `all` with the earlier defaults (`TOMBSTONE_TTL=1m`, `SKETCH_MAX_ENTRIES=8388608`) does not restore with the new ones: the start logs Error `checkpoint.restore_failed` with a hint. Set the hinted `CHECKPOINT_RECOVERY=discard:p0:…` once, let the pod start with an empty graph, then remove the variable. Going back to the old values is not an option at the default `GOMEMLIMIT`: the 8 Mi arena does not fit the budget.
+A checkpoint written by `all` with the earlier defaults (`TOMBSTONE_TTL=1m`, `SKETCH_MAX_ENTRIES=8388608`) does not restore with the new ones: the start logs Error `checkpoint.restore_failed` with a hint. The hint first says to put both values back; that keeps the graph, but the 8 Mi arena does not fit the default `GOMEMLIMIT`, so it also needs a larger one (the refusal names the smallest that fits). Without that memory set the hinted `CHECKPOINT_RECOVERY=discard:p0:…` once, let the pod start with an empty graph, then remove the variable.
 
 ### Upgrading to the checkpoint format version 2
 

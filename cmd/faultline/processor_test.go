@@ -10,6 +10,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
@@ -73,12 +74,43 @@ func TestLoadPartitionDefaultsAndRecovery(t *testing.T) {
 		CheckpointDir:      dir,
 		RecoveryEnv:        envRecovery,
 	}
-	if diff := cmp.Diff(want, cfg, cmpopts.IgnoreFields(partition.Options{}, "Recovery")); diff != "" {
+	if diff := cmp.Diff(want, cfg, cmpopts.IgnoreFields(partition.Options{}, "Recovery", "SettingEnv")); diff != "" {
 		t.Errorf("config (-want +got):\n%s", diff)
 	}
 	if cfg.Recovery == nil || cfg.Recovery.FirstSeq != 7 {
 		t.Errorf("recovery %v, want none@7 of p0", cfg.Recovery)
 	}
+}
+
+func TestEveryLimitOfACheckpointIsKnownByItsVariable(t *testing.T) {
+	cfg, err := loadPartition(environment(map[string]string{
+		envCheckpointDir: t.TempDir(),
+	}))
+	if err != nil {
+		t.Fatalf("loadPartition: %v", err)
+	}
+	want := map[fielderr.Name]string{
+		"stream.Size":               "WINDOW_SIZE",
+		"stream.Delay":              "WATERMARK_DELAY",
+		"stream.AllowedLateness":    "ALLOWED_LATENESS",
+		"stream.SlackWindows":       "HORIZON_SLACK_WINDOWS",
+		"matcher.TTL":               "PAIRING_TTL",
+		"matcher.MaxPending":        "PAIRING_MAX_PENDING",
+		"matcher.TombstoneTTL":      "TOMBSTONE_TTL",
+		"tombstone.MaxTombstones":   "TOMBSTONE_MAX",
+		"traffic.MaxNodes":          "GRAPH_MAX_NODES",
+		"traffic.MaxEdges":          "GRAPH_MAX_EDGES",
+		"traffic.MaxSeries":         "MAX_SERIES",
+		"cardinality.MaxPerService": "MAX_OPERATIONS_PER_SERVICE",
+		"sketch.MaxEntries":         "SKETCH_MAX_ENTRIES",
+	}
+
+	got := map[fielderr.Name]string{}
+	for field := range want {
+		got[field] = cfg.SettingEnv[field]
+	}
+
+	difftest.Assert(t, "variables of the limits", want, got)
 }
 
 func TestTheProcessorCommandRefusesItsConfigWithCodeTwo(t *testing.T) {
