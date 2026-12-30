@@ -8,16 +8,21 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 )
 
-const publishHeaders = 3
+const (
+	publishHeaders = 3
+	parallelReads  = 8
+)
 
 var (
 	ErrBucketMissing = errors.New("token bucket missing")
@@ -44,6 +49,8 @@ type bucketEntries struct {
 	Grants  credential.Grants
 	Invalid []string
 }
+
+type readKey func(ctx context.Context, subject string) (credential.Grant, bool, error)
 
 type infoRequest struct {
 	SubjectsFilter string `json:"subjects_filter,omitempty"`
@@ -76,7 +83,7 @@ func (r bucketReader) readEntries(ctx context.Context) (bucketEntries, configVer
 	if info.State.NumSubjects > MaxGrants || len(info.State.Subjects) > MaxGrants {
 		return bucketEntries{}, verdict, fmt.Errorf("%d keys, limit %d: %w", info.State.NumSubjects, MaxGrants, ErrTooManyKeys)
 	}
-	entries, err := r.readKeys(ctx, slices.Sorted(maps.Keys(info.State.Subjects)))
+	entries, err := collectEntries(ctx, slices.Sorted(maps.Keys(info.State.Subjects)), r.readKey)
 	if err != nil {
 		return bucketEntries{}, verdict, err
 	}
@@ -84,27 +91,64 @@ func (r bucketReader) readEntries(ctx context.Context) (bucketEntries, configVer
 	return entries, verdict, nil
 }
 
-func (r bucketReader) readKeys(ctx context.Context, subjects []string) (bucketEntries, error) {
-	entries := bucketEntries{
-		Grants: credential.Grants{},
-	}
+func collectEntries(ctx context.Context, subjects []string, read readKey) (bucketEntries, error) {
+	found := newKeyCollector(read)
+	readers, readersCtx := errgroup.WithContext(ctx)
+	readers.SetLimit(parallelReads)
 	for _, subject := range subjects {
-		grant, found, err := r.readKey(ctx, subject)
-		if err != nil && !errors.Is(err, errInvalidEntry) {
-			return bucketEntries{}, err
-		}
-		entries.add(subject, &grant, found, err)
+		readers.Go(func() error {
+			return found.collect(readersCtx, subject)
+		})
 	}
-	return entries, nil
+	if err := readers.Wait(); err != nil {
+		return bucketEntries{}, fmt.Errorf("read %d keys: %w", len(subjects), err)
+	}
+	return found.inOrder(), nil
 }
 
-func (e *bucketEntries) add(subject string, grant *credential.Grant, found bool, err error) {
+type keyCollector struct {
+	read    readKey
+	lock    sync.Mutex
+	grants  credential.Grants
+	invalid []string
+}
+
+func newKeyCollector(read readKey) *keyCollector {
+	return &keyCollector{
+		read:   read,
+		grants: credential.Grants{},
+	}
+}
+
+func (c *keyCollector) collect(ctx context.Context, subject string) error {
+	grant, present, err := c.read(ctx, subject)
+	if err != nil && !errors.Is(err, errInvalidEntry) {
+		return err
+	}
+	c.add(subject, &grant, present, err)
+	return nil
+}
+
+func (c *keyCollector) add(subject string, grant *credential.Grant, present bool, err error) {
+	c.lock.Lock()
+	defer c.lock.Unlock()
 	if err != nil {
-		e.Invalid = append(e.Invalid, entryName(subject))
+		c.invalid = append(c.invalid, subject)
 		return
 	}
-	if found {
-		e.Grants[grant.ID] = *grant
+	if present {
+		c.grants[grant.ID] = *grant
+	}
+}
+
+func (c *keyCollector) inOrder() bucketEntries {
+	slices.Sort(c.invalid)
+	for index, subject := range c.invalid {
+		c.invalid[index] = entryName(subject)
+	}
+	return bucketEntries{
+		Grants:  c.grants,
+		Invalid: c.invalid,
 	}
 }
 
