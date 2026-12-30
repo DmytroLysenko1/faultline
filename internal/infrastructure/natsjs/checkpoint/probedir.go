@@ -6,8 +6,10 @@ import (
 	"os"
 )
 
+const probePattern = ".writable-*" + spoolSuffix
+
 func ProbeDir(dir string) error {
-	probe, err := os.CreateTemp(dir, ".writable-*")
+	probe, err := os.CreateTemp(dir, probePattern)
 	if err != nil {
 		return fmt.Errorf("probe write: %w", err)
 	}
