@@ -12,6 +12,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/recovery"
 )
 
@@ -24,8 +25,8 @@ func TestPanicBecomesInternalAndIsLogged(t *testing.T) {
 	if diff := cmp.Diff(connect.CodeInternal, connect.CodeOf(err)); diff != "" {
 		t.Errorf("code mismatch (-want +got):\n%s", diff)
 	}
-	if !errors.Is(err, recovery.ErrPanic) {
-		t.Errorf("err = %v, want %v", err, recovery.ErrPanic)
+	if !errors.Is(err, graphservice.ErrInternal) {
+		t.Errorf("err = %v, want %v", err, graphservice.ErrInternal)
 	}
 	if strings.Contains(err.Error(), "secret detail") {
 		t.Errorf("the panic value leaked to the client: %v", err)

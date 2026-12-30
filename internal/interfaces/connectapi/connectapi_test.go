@@ -42,7 +42,6 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/limit"
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/recovery"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
@@ -450,7 +449,8 @@ func TestPanicBecomesInternalAndServerKeepsServing(t *testing.T) {
 	if diff := cmp.Diff(connect.CodeInternal, connect.CodeOf(err)); diff != "" {
 		t.Fatalf("code mismatch (-want +got):\n%s", diff)
 	}
-	if !strings.Contains(err.Error(), recovery.ErrPanic.Error()) || strings.Contains(err.Error(), errReaderPanicked.Error()) {
+	message := err.Error()
+	if !strings.Contains(message, graphservice.ErrInternal.Error()) || strings.Contains(message, errReaderPanicked.Error()) {
 		t.Errorf("err = %v, want the generic panic message without the panic value", err)
 	}
 	if _, err := getGraph(t.Context(), graphClient); err != nil {

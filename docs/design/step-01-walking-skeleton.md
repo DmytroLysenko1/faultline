@@ -74,7 +74,7 @@ cmd/faultctl → internal/cli: graph export -o dot|json
 | `internal/interfaces/connectapi` | `NewMux` (хэндлер + grpcreflect, `limit` на `GetGraph` и на каждой версии reflection), `NewServer` (единственный владелец пределов чтения и записи), `Health`, `Options`, `DefaultOptions` | `gen`, `connectapi/*` |
 | `internal/interfaces/connectapi/graphservice` | `Handler` (`GetGraph`, карта ошибок в коды, лог `INTERNAL`), порт `graphQuery`, `ErrInternal` | `topology`, `gen`, `graphmap` |
 | `internal/interfaces/connectapi/limit` | HTTP-обёртка: ≤ N одновременных запросов; `Refusals` — единственное место отказа (`RESOURCE_EXHAUSTED` + `RetryInfo`, счётчик по причинам, Warn `api.busy`) для слота и для бюджета ответов | `connect`, `semaphore`, `throttle` |
-| `internal/interfaces/connectapi/recovery` | `Handler` для `connect.WithRecover`: паника → `INTERNAL` с общим текстом `ErrPanic`, Error-лог со стеком | `connect` |
+| `internal/interfaces/connectapi/recovery` | `Handler` для `connect.WithRecover`: паника → `INTERNAL` с тем же текстом `graphservice.ErrInternal`, что у сбоя, Error-лог со стеком | `connect`, `graphservice` |
 | `internal/interfaces/connectapi/graphmap` | `Graph`: `Snapshot` → `faultline.v1.Graph`, `ErrDanglingEdge` | `topology`, `gen` |
 | `internal/interfaces/connectapi/timeout` | `Interceptor`: unary-дедлайн | `connect` |
 | `memjournal` (удалён в срезе 4) | `Journal`: очередь пакетов в памяти, ограниченная по байтам (`Batch.Footprint()`) и по числу пакетов; `Limits`, `Stats`, `ErrInvalidLimits`, `ErrInvalidMax` | `telemetry`, `ingest`, `processing` (sentinel'ы портов) |
