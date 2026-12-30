@@ -315,7 +315,7 @@ func TestClosingTheReaderStopsAReadWaitingOnAnElection(t *testing.T) {
 	})
 	done := make(chan error, 1)
 	go func() {
-		_, err := new(bytes.Buffer).ReadFrom(reader)
+		_, err := readToEnd(reader)
 		done <- err
 	}()
 	select {

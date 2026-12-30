@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"math/rand/v2"
 	"strconv"
 	"sync"
@@ -370,7 +369,7 @@ func (w *world) laterHolder(t *testing.T) *Store {
 	if err != nil {
 		t.Fatalf("Latest of the next holder: %v", err)
 	}
-	if _, err := io.Copy(io.Discard, reader); err != nil {
+	if _, err := readToEnd(reader); err != nil {
 		t.Fatalf("read the latest of the next holder: %v", err)
 	}
 	if err := reader.Close(); err != nil {
@@ -540,7 +539,7 @@ func (w *world) restarted(t *testing.T) (*Sink, *fakeRetention) {
 	if err != nil {
 		t.Fatalf("Latest: %v", err)
 	}
-	if _, err := io.Copy(io.Discard, reader); err != nil {
+	if _, err := readToEnd(reader); err != nil {
 		t.Fatalf("read the latest: %v", err)
 	}
 	if err := reader.Close(); err != nil {

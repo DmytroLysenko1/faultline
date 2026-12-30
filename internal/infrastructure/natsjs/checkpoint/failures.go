@@ -70,10 +70,11 @@ func translate(err error) error {
 	if err == nil {
 		return nil
 	}
-	if found := slices.IndexFunc(translations(), func(t translation) bool {
+	known := translations()
+	if found := slices.IndexFunc(known, func(t translation) bool {
 		return errors.Is(err, t.cause)
 	}); found >= 0 {
-		return errors.Join(translations()[found].layer, err)
+		return errors.Join(known[found].layer, err)
 	}
 	if stopCaused(err) {
 		return unavailable(err)

@@ -22,7 +22,7 @@ func readSome(t *testing.T, reader io.Reader) {
 
 func drain(t *testing.T, reader io.Reader) {
 	t.Helper()
-	if _, err := io.Copy(io.Discard, reader); err != nil {
+	if _, err := readToEnd(reader); err != nil {
 		t.Fatalf("read to the end: %v", err)
 	}
 }
@@ -119,7 +119,7 @@ func TestDiscardAfterAMovedReadIsRefused(t *testing.T) {
 		StreamCreated: w.streamCreated(t).Format(createdLayout), Current: moved})
 	w.purgeChunks(t, ref.NUID)
 
-	_, readErr := io.Copy(io.Discard, reader)
+	_, readErr := readToEnd(reader)
 	_, discardErr := w.store.Discard(t.Context(), processing.DiscardTarget{
 		Partition:  testPartition,
 		Checkpoint: ref.NUID,
@@ -214,7 +214,7 @@ func TestACloseThatWinsTheEndOfTheReadIsNoEnd(t *testing.T) {
 		return found, err
 	}
 
-	_, err := io.Copy(io.Discard, reader)
+	_, err := readToEnd(reader)
 	_, stakeErr := w.store.Stake(t.Context())
 
 	if !errors.Is(err, processing.ErrCheckpointUnusable) {
