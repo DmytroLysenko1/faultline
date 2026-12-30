@@ -172,6 +172,7 @@ NATS promises every stream the space of its limit. When it promises more than `m
 `provision` cannot change an immutable field: it exits 2 with Error `nats.topology_drift{diff}`.
 
 - `STREAM_REPLICAS`, no loss: with the `provisioner` creds run `nats stream edit <stream> --replicas N` for every `SPANS_P<n>`, `DLQ`, `KV_checkpoint_pointers`, every `OBJ_checkpoints_p<n>` and `KV_leases`, then `faultline provision`; edit every stream named in `diff`, repeat until `faultline provision` exits 0.
+- A checkpoint bucket with a `max age` set by hand (`diff` says `… has max age 1h0m0s; want 0s`): NATS would delete the saved graph, or the pointer to it, once it is that old, so the roles and `provision` refuse the bucket, and `provision` does not repair it. With the `provisioner` creds run `nats stream edit <stream> --max-age 0` for the stream `diff` names, then `faultline provision`; the saved graph stays.
 - `PARTITIONS` or the storage of a stream: stop the roles, delete **all** `SPANS_*` streams (`nats stream rm SPANS_P<n>`; `PARTITIONS` changes the metadata of every stream), run `faultline provision`, start the roles. **The spans not yet read from a deleted stream are lost.** The processor restores from the last checkpoint if its bucket survived.
 - A stream without `config_version` (created before the topology was versioned) exits 2 the same way and is fixed by the same deletion.
 
