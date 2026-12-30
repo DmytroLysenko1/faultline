@@ -1,6 +1,7 @@
 package operation
 
 import (
+	"strings"
 	"unicode"
 	"unicode/utf8"
 )
@@ -45,6 +46,45 @@ func (n *name) writeRune(s string) int {
 	}
 	n.writeBytes(s[:size])
 	return size
+}
+
+func (n *name) writeRPC(service, method string) {
+	if service == "" || strings.Contains(method, "/") {
+		n.writeBareMethod(method)
+		return
+	}
+	n.writeString(service)
+	n.writeBytes("/")
+	n.writeString(method)
+}
+
+func (n *name) writeBareMethod(method string) {
+	if method == "" || method == OverflowName {
+		n.writeBytes("/")
+	}
+	n.writeString(method)
+}
+
+func (n *name) writeTemplate(items []string) {
+	if len(items) == 0 {
+		n.writeBytes(rootPath)
+		return
+	}
+	for _, segment := range items {
+		if n.truncated {
+			return
+		}
+		n.writeSegment(segment)
+	}
+}
+
+func (n *name) writeSegment(segment string) {
+	n.writeBytes("/")
+	if isIdentifier(segment) {
+		n.writeBytes(identifier)
+		return
+	}
+	n.writeString(segment)
 }
 
 func (n *name) writeBytes(s string) {

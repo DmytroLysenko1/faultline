@@ -83,6 +83,16 @@ func TestNormalizePicksTheFirstMatchingRule(t *testing.T) {
 			want: httpOp("GET /1http:/h/a")},
 		{name: "scheme separator inside a query is not a scheme",
 			args: operation.Facts{HTTPMethod: "GET", URL: "/rel?to=http://x/y/9"}, want: httpOp("GET /rel")},
+		{
+			name: "RPC method without a service",
+			args: operation.Facts{
+				RPCMethod: "GetProduct",
+			},
+			want: operation.Operation{
+				Protocol: operation.ProtocolRPC,
+				Name:     "GetProduct",
+			},
+		},
 		{name: "RPC method of only a slash", args: operation.Facts{RPCMethod: "/"},
 			want: operation.Operation{Protocol: operation.ProtocolRPC, Name: "/"}},
 		{name: "RPC method with several leading slashes", args: operation.Facts{RPCMethod: "//svc/M"},

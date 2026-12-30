@@ -1,5 +1,7 @@
 package operation
 
+import "strings"
+
 const (
 	attrHTTPRequestMethod = "http.request.method"
 	attrHTTPMethod        = "http.method"
@@ -82,4 +84,8 @@ func (f *Facts) deprecatedField(key string) *string {
 		return &f.RPCSystem
 	}
 	return nil
+}
+
+func (f *Facts) rpc() (service, method string) {
+	return strings.TrimLeft(f.RPCService, "/"), strings.TrimLeft(f.RPCMethod, "/")
 }
