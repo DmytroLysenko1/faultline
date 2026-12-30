@@ -76,15 +76,6 @@ func finalFailure(errs []error) error {
 	return nil
 }
 
-func firstFailure(errs []error) error {
-	for _, err := range errs {
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func firstMatching(errs []error, target error) error {
 	for _, err := range errs {
 		if errors.Is(err, target) {

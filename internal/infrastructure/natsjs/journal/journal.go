@@ -1,6 +1,7 @@
 package journal
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -195,7 +196,7 @@ func (j *Journal) budget(ctx context.Context) (time.Duration, error) {
 }
 
 func (j *Journal) outcome(ctx context.Context, errs []error) error {
-	failure := firstFailure(errs)
+	failure := cmp.Or(errs...)
 	if failure == nil {
 		return nil
 	}
