@@ -86,7 +86,7 @@ func TestTheGraphIsServedWithTheBudgetAndTheTracerOfTheLayer(t *testing.T) {
 
 func routesOf(t *testing.T, logger *slog.Logger) Routes {
 	t.Helper()
-	return routesTo(t, graphservice.NewHandler(oneServiceGraph{}, logger), logger)
+	return routesTo(t, graphservice.NewHandler(oneServiceGraph{}, clock.System{}, logger), logger)
 }
 
 func routesTo(t *testing.T, service *graphservice.Handler, logger *slog.Logger) Routes {
@@ -113,7 +113,7 @@ func TestTheGraphLayerServesTheGraphNextToItsReadiness(t *testing.T) {
 		Clock:          clock.System{},
 		Logger:         logger,
 	}, &Graph{
-		Service: graphservice.NewHandler(oneServiceGraph{}, logger),
+		Service: graphservice.NewHandler(oneServiceGraph{}, clock.System{}, logger),
 		Ready: func() bool {
 			return false
 		},
@@ -188,7 +188,7 @@ func TestTheGraphLayerReportsTheRequestsItRefused(t *testing.T) {
 		Clock:          clock.System{},
 		Logger:         logger,
 	}, &Graph{
-		Service: graphservice.NewHandler(held, logger),
+		Service: graphservice.NewHandler(held, clock.System{}, logger),
 	})
 	if err != nil {
 		t.Fatalf("GraphLayer: %v", err)
@@ -221,7 +221,7 @@ func TestTheGraphLayerNeedsAClock(t *testing.T) {
 		ResponseBudget: graphResponseBudget,
 		Logger:         logger,
 	}, &Graph{
-		Service: graphservice.NewHandler(oneServiceGraph{}, logger),
+		Service: graphservice.NewHandler(oneServiceGraph{}, clock.System{}, logger),
 	})
 	if !errors.Is(err, limit.ErrDependencyMissing) {
 		t.Errorf("GraphLayer without a clock = %v, want %v", err, limit.ErrDependencyMissing)
@@ -267,7 +267,7 @@ func TestTheGraphLayerRefusesABudgetBelowTheWorstResponseAtItsLimits(t *testing.
 				Clock:          clock.System{},
 				Logger:         logger,
 			}, &Graph{
-				Service:  graphservice.NewHandler(oneServiceGraph{}, logger),
+				Service:  graphservice.NewHandler(oneServiceGraph{}, clock.System{}, logger),
 				MaxNodes: limitNodes,
 				MaxEdges: limitEdges,
 			})
@@ -292,7 +292,7 @@ func TestTheGraphLayerReportsItsBudgetAndItsAddressTogether(t *testing.T) {
 		Clock:          clock.System{},
 		Logger:         logger,
 	}, &Graph{
-		Service:  graphservice.NewHandler(oneServiceGraph{}, logger),
+		Service:  graphservice.NewHandler(oneServiceGraph{}, clock.System{}, logger),
 		MaxNodes: limitNodes,
 		MaxEdges: limitEdges,
 	})
@@ -328,7 +328,7 @@ func TestTheGraphLayerBudgetsItsResponses(t *testing.T) {
 		Clock:          clock.System{},
 		Logger:         logger,
 	}, &Graph{
-		Service:  graphservice.NewHandler(oneServiceGraph{}, logger),
+		Service:  graphservice.NewHandler(oneServiceGraph{}, clock.System{}, logger),
 		MaxNodes: limitNodes,
 		MaxEdges: limitEdges,
 	})

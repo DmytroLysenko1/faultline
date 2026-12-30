@@ -22,6 +22,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/limit"
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
@@ -61,7 +62,7 @@ func (q *gatedQuery) holdsThisCall() bool {
 
 func admittedServer(t *testing.T, query *gatedQuery, budget int64) *httptest.Server {
 	t.Helper()
-	_, handler := faultlinev1connect.NewGraphServiceHandler(graphservice.NewHandler(query, silentLogger()),
+	_, handler := faultlinev1connect.NewGraphServiceHandler(graphservice.NewHandler(query, clocktest.Fixed{}, silentLogger()),
 		connect.WithRecover(func(context.Context, connect.Spec, http.Header, any) error {
 			return connect.NewError(connect.CodeInternal, graphservice.ErrInternal)
 		}))
@@ -202,7 +203,8 @@ func TestAPanickingResponseStillReleasesItsWeight(t *testing.T) {
 }
 
 func TestAHandlerWithoutAdmissionFailsClosed(t *testing.T) {
-	_, handler := faultlinev1connect.NewGraphServiceHandler(graphservice.NewHandler(&gatedQuery{}, silentLogger()))
+	service := graphservice.NewHandler(&gatedQuery{}, clocktest.Fixed{}, silentLogger())
+	_, handler := faultlinev1connect.NewGraphServiceHandler(service)
 	server := porttest.UnstartedServer(t, handler)
 	server.Start()
 	if err := call(t.Context(), server); codeOf(err) != connect.CodeInternal {

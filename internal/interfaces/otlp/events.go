@@ -99,7 +99,7 @@ func newEvents(options Options) *events {
 
 func (e *events) panicked(ctx context.Context, kind panicKind, caught *recovery.PanicError) {
 	e.panicCount.Add(1)
-	suppressed, admitted := e.panics[kind].Admit(0)
+	suppressed, admitted := e.panics[kind].Admit()
 	if !admitted {
 		return
 	}
@@ -138,7 +138,7 @@ func (e *events) admissionRejected(ctx context.Context, _ credential.ID, err err
 		e.internal(ctx, err)
 		return
 	}
-	suppressed, admitted := e.admissions[rejection.Reason].Admit(0)
+	suppressed, admitted := e.admissions[rejection.Reason].Admit()
 	if !admitted {
 		return
 	}
@@ -166,7 +166,7 @@ func topHolderAttributes(rejection admission.RejectionError) []slog.Attr {
 }
 
 func (e *events) bodyTooSlow(ctx context.Context, id credential.ID, _ error) {
-	suppressed, admitted := e.slowBodies.Admit(0)
+	suppressed, admitted := e.slowBodies.Admit()
 	if !admitted {
 		return
 	}
@@ -185,7 +185,7 @@ func (e *events) accepted(ctx context.Context, result ingest.AcceptResult) {
 	if result.Rejected == 0 {
 		return
 	}
-	suppressed, admitted := e.rejected.Admit(int64(result.Rejected))
+	suppressed, admitted := e.rejected.AdmitWeight(int64(result.Rejected))
 	if !admitted {
 		return
 	}
@@ -198,7 +198,7 @@ func (e *events) accepted(ctx context.Context, result ingest.AcceptResult) {
 }
 
 func (e *events) overloaded(ctx context.Context, _ error) {
-	suppressed, admitted := e.overloads.Admit(0)
+	suppressed, admitted := e.overloads.Admit()
 	if !admitted {
 		return
 	}
@@ -222,7 +222,7 @@ func (e *events) throttled(
 	message string,
 	err error,
 ) {
-	suppressed, admitted := gate.Admit(0)
+	suppressed, admitted := gate.Admit()
 	if !admitted {
 		return
 	}
@@ -240,7 +240,7 @@ func (e *events) Write(written []byte) (int, error) {
 	e.serverErrors.Add(1)
 	line := string(bytes.TrimSpace(written))
 	kind := e.serverLineKindOf(line)
-	suppressed, admitted := kind.gate.Admit(0)
+	suppressed, admitted := kind.gate.Admit()
 	if !admitted {
 		return len(written), nil
 	}
@@ -279,7 +279,7 @@ func (e *events) interrupted(ctx context.Context, err error) {
 
 func (e *events) undecoded() (suppressed throttle.Suppressed, admitted bool) {
 	e.undecodable.Add(1)
-	return e.rejections.Admit(0)
+	return e.rejections.Admit()
 }
 
 func (e *events) bodyRefused(ctx context.Context, id credential.ID, answered answeredError) {

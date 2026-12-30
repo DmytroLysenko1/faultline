@@ -19,6 +19,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/timeout"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/tracing"
 	"github.com/DmytroLysenko1/faultline/pkg/size"
+	"github.com/DmytroLysenko1/faultline/pkg/throttle"
 )
 
 var ErrDependencyMissing = errors.New("a dependency of the api options is missing")
@@ -77,9 +78,10 @@ func NewMux(graphs faultlinev1connect.GraphServiceHandler, options *Options) (*h
 		return nil, fmt.Errorf("admit %s: %w", faultlinev1connect.GraphServiceGetGraphProcedure, err)
 	}
 	prompt := &promptBody{
-		Next:   admitted,
-		Clock:  options.Clock,
-		Logger: options.Logger,
+		Next:     admitted,
+		Clock:    options.Clock,
+		Logger:   options.Logger,
+		Failures: throttle.New(limit.LogInterval, options.Clock),
 	}
 	mux.Handle(faultlinev1connect.GraphServiceGetGraphProcedure, limit.New(prompt, options.MaxConcurrent, options.Refusals))
 	mountReflection(mux, options)
@@ -107,13 +109,13 @@ func graphOptions(options *Options) []connect.HandlerOption {
 		zippedAnswers(),
 		connect.WithSendMaxBytes(options.SendMaxBytes),
 		connect.WithReadMaxBytes(options.ReadMaxBytes),
-		connect.WithRecover(recovery.Handler(options.Logger)),
+		connect.WithRecover(recovery.Handler(options.Clock, options.Logger)),
 	}
 }
 
 func reflectionOptions(options *Options) []connect.HandlerOption {
 	return []connect.HandlerOption{
 		connect.WithReadMaxBytes(options.ReadMaxBytes),
-		connect.WithRecover(recovery.Handler(options.Logger)),
+		connect.WithRecover(recovery.Handler(options.Clock, options.Logger)),
 	}
 }

@@ -4,30 +4,74 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	"connectrpc.com/connect"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/query"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	faultlinev1 "github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphmap"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/limit"
+	"github.com/DmytroLysenko1/faultline/pkg/throttle"
 )
 
 var ErrInternal = errors.New("internal error")
+
+type Cause uint8
+
+const (
+	CauseNoGraph Cause = iota
+	CauseDanglingEdge
+	CauseOther
+	CauseCount
+)
+
+func (c Cause) String() string {
+	switch c {
+	case CauseNoGraph:
+		return "no_graph"
+	case CauseDanglingEdge:
+		return "dangling_edge"
+	default:
+		return "other"
+	}
+}
+
+func causeOf(err error) Cause {
+	switch {
+	case errors.Is(err, query.ErrNoGraph):
+		return CauseNoGraph
+	case errors.Is(err, graphmap.ErrDanglingEdge):
+		return CauseDanglingEdge
+	default:
+		return CauseOther
+	}
+}
 
 type graphQuery interface {
 	Execute(ctx context.Context) (*topology.Snapshot, error)
 }
 
-type Handler struct {
-	Query  graphQuery
-	Logger *slog.Logger
+type timeSource interface {
+	Now() time.Time
 }
 
-func NewHandler(query graphQuery, logger *slog.Logger) *Handler {
-	return &Handler{
-		Query:  query,
+type Handler struct {
+	Query    graphQuery
+	Failures [CauseCount]*throttle.Throttle
+	Logger   *slog.Logger
+}
+
+func NewHandler(graphs graphQuery, clock timeSource, logger *slog.Logger) *Handler {
+	handler := &Handler{
+		Query:  graphs,
 		Logger: logger,
 	}
+	for cause := range CauseCount {
+		handler.Failures[cause] = throttle.New(limit.LogInterval, clock)
+	}
+	return handler
 }
 
 func (h *Handler) GetGraph(
@@ -61,7 +105,15 @@ func (h *Handler) connectError(ctx context.Context, err error) error {
 	case errors.Is(err, context.DeadlineExceeded):
 		return connect.NewError(connect.CodeDeadlineExceeded, context.DeadlineExceeded)
 	default:
-		h.Logger.ErrorContext(ctx, "api.get_graph_failed", slog.String("error", err.Error()))
+		h.logFailure(ctx, err)
 		return connect.NewError(connect.CodeInternal, ErrInternal)
 	}
+}
+
+func (h *Handler) logFailure(ctx context.Context, err error) {
+	cause := causeOf(err)
+	h.Failures[cause].Log(ctx, h.Logger, slog.LevelError, "api.get_graph_failed",
+		func(suppressed throttle.Suppressed) []slog.Attr {
+			return []slog.Attr{slog.String("cause", cause.String()), slog.Any("error", err), suppressed.Requests()}
+		})
 }

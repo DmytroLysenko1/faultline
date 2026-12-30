@@ -1,6 +1,7 @@
 package throttle_test
 
 import (
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/throttle"
 )
 
@@ -25,7 +27,7 @@ type admission struct {
 }
 
 func admit(gate *throttle.Throttle, weight int64) admission {
-	suppressed, admitted := gate.Admit(weight)
+	suppressed, admitted := gate.AdmitWeight(weight)
 	return admission{
 		Suppressed: suppressed,
 		Admitted:   admitted,
@@ -90,7 +92,7 @@ func TestConcurrentAdmitsLoseNoEvent(t *testing.T) {
 	for range concurrentCallers {
 		callers.Go(func() {
 			for range callsPerCaller {
-				if _, ok := gate.Admit(1); ok {
+				if _, ok := gate.Admit(); ok {
 					admitted.Add(1)
 				}
 			}
@@ -159,5 +161,43 @@ func TestADrainReportsTheSuppressedOnceAndKeepsTheInterval(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("admissions after a drain (-want +got):\n%s", diff)
+	}
+}
+
+func TestALineIsBuiltOnlyWhenItIsWritten(t *testing.T) {
+	logs := &logtest.Buffer{}
+	logger := logtest.Logger(logs)
+	clock := clocktest.NewManual(time.Unix(0, 0))
+	gate := throttle.New(interval, clock)
+	var built []throttle.Suppressed
+	for _, wait := range []time.Duration{0, 0, 0, interval} {
+		clock.Advance(wait)
+		gate.Log(t.Context(), logger, slog.LevelWarn, "gate.closed", func(suppressed throttle.Suppressed) []slog.Attr {
+			built = append(built, suppressed)
+			return []slog.Attr{suppressed.Requests()}
+		})
+	}
+	want := []map[string]any{
+		{
+			"level":               logtest.LevelWarn,
+			"suppressed_requests": float64(0),
+		},
+		{
+			"level":               logtest.LevelWarn,
+			"suppressed_requests": float64(2),
+		},
+	}
+	got := logtest.Picked(logs.All(t, "gate.closed"), "level", "suppressed_requests")
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("written lines (-want +got):\n%s", diff)
+	}
+	wantBuilt := []throttle.Suppressed{
+		{},
+		{
+			Events: 2,
+		},
+	}
+	if diff := cmp.Diff(wantBuilt, built); diff != "" {
+		t.Errorf("built lines (-want +got):\n%s", diff)
 	}
 }

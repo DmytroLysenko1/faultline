@@ -58,7 +58,7 @@ func (l *checkLog) admit(reason string) (int64, bool) {
 		gate = throttle.New(checkLogInterval, l.clock)
 		l.gates[reason] = gate
 	}
-	suppressed, admitted := gate.Admit(1)
+	suppressed, admitted := gate.Admit()
 	return suppressed.Events, admitted
 }
 

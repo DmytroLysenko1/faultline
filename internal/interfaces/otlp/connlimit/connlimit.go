@@ -273,7 +273,7 @@ func (l *Listener) forget(conn *trackedConn) {
 }
 
 func (l *Listener) warnRefused(peer net.Addr, refusal admittance) {
-	suppressed, admitted := l.refusals.Admit(0)
+	suppressed, admitted := l.refusals.Admit()
 	if !admitted {
 		return
 	}

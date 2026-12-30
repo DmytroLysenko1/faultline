@@ -181,7 +181,7 @@ func graphAPILayer(
 		Clock:          clock,
 		Logger:         logger,
 	}, &apiunit.Graph{
-		Service:  graphservice.NewHandler(query.NewGetGraph(graph), logger),
+		Service:  graphservice.NewHandler(query.NewGetGraph(graph), clock, logger),
 		Ready:    ready,
 		MaxNodes: limits.Topology.MaxNodes,
 		MaxEdges: limits.Topology.MaxEdges,

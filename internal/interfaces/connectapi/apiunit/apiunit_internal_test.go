@@ -69,7 +69,8 @@ func TestAPanicOfTheAPIReachesTheLogOfTheLayer(t *testing.T) {
 		Clock:          clock.System{},
 		Logger:         logtest.Logger(logs),
 	}
-	built, err := config.newServer(routesTo(t, graphservice.NewHandler(panickingGraph{}, slog.New(slog.DiscardHandler)), config.Logger))
+	service := graphservice.NewHandler(panickingGraph{}, clock.System{}, slog.New(slog.DiscardHandler))
+	built, err := config.newServer(routesTo(t, service, config.Logger))
 	if err != nil {
 		t.Fatalf("newServer: %v", err)
 	}

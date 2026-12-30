@@ -44,6 +44,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/limit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
@@ -209,7 +210,7 @@ func newMux(tb testing.TB, graphs reader, options *connectapi.Options) *http.Ser
 	served := *options
 	served.Refusals = apiunittest.Refusals(tb, options.Logger)
 	served.Clock = clock.System{}
-	mux, err := connectapi.NewMux(graphservice.NewHandler(query.NewGetGraph(graphs), options.Logger), &served)
+	mux, err := connectapi.NewMux(graphservice.NewHandler(query.NewGetGraph(graphs), clock.System{}, options.Logger), &served)
 	if err != nil {
 		tb.Fatalf("NewMux: %v", err)
 	}
@@ -483,7 +484,7 @@ func TestDefaultOptions(t *testing.T) {
 }
 
 func TestAnAPIWithoutRefusalsOrAClockIsNotBuilt(t *testing.T) {
-	handler := graphservice.NewHandler(query.NewGetGraph(&staticReader{}), silentLogger())
+	handler := graphservice.NewHandler(query.NewGetGraph(&staticReader{}), clock.System{}, silentLogger())
 	withoutRefusals := defaultOptions()
 	withoutRefusals.Clock = clock.System{}
 	withoutClock := defaultOptions()
@@ -797,6 +798,26 @@ func TestSlowRequestBodyReleasesTheSlot(t *testing.T) {
 				server.checkFreeSlot(t)
 			})
 		})
+	}
+}
+
+func TestABodyWithoutADeadlineIsReportedOnce(t *testing.T) {
+	logs := &logtest.Buffer{}
+	mux := newMux(t, &staticReader{
+		Snapshot: smallSnapshot(),
+	}, new(connectapi.DefaultOptions(logtest.Logger(logs))))
+	for range 2 {
+		mux.ServeHTTP(httptest.NewRecorder(), graphRequest(t, strings.NewReader("{}")))
+	}
+	want := []map[string]any{
+		{
+			"procedure": faultlinev1connect.GraphServiceGetGraphProcedure,
+			"error":     http.ErrNotSupported.Error(),
+		},
+	}
+	got := logtest.Picked(logs.All(t, "api.body_deadline_failed"), "procedure", "error")
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("lines (-want +got):\n%s", diff)
 	}
 }
 

@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	RetryDelay      = time.Second
-	BusyLogInterval = 10 * time.Second
+	RetryDelay  = time.Second
+	LogInterval = 10 * time.Second
 )
 
 var ErrDependencyMissing = errors.New("clock or logger of the api refusals is missing")
@@ -70,33 +70,30 @@ func NewRefusals(clock clock, logger *slog.Logger) (*Refusals, error) {
 	refusals := &Refusals{
 		Logger: logger,
 		Retry:  retry,
-		failed: throttle.New(BusyLogInterval, clock),
+		failed: throttle.New(LogInterval, clock),
 	}
 	for reason := range ReasonCount {
-		refusals.busy[reason] = throttle.New(BusyLogInterval, clock)
+		refusals.busy[reason] = throttle.New(LogInterval, clock)
 	}
 	return refusals, nil
 }
 
 func (r *Refusals) Refuse(ctx context.Context, reason Reason, procedure string, cause error) error {
 	r.counts[reason].Add(1)
-	r.warn(ctx, r.busy[reason], "api.busy", slog.String("reason", reason.String()), slog.String("procedure", procedure))
+	r.warn(ctx, r.busy[reason], "api.busy", procedure, slog.String("reason", reason.String()))
 	failure := connect.NewError(connect.CodeResourceExhausted, cause)
 	failure.AddDetail(r.Retry)
 	return failure
 }
 
 func (r *Refusals) WriteFailed(ctx context.Context, procedure string, err error) {
-	r.warn(ctx, r.failed, "api.reject_write_failed", slog.String("procedure", procedure), slog.String("error", err.Error()))
+	r.warn(ctx, r.failed, "api.reject_write_failed", procedure, slog.Any("error", err))
 }
 
-func (r *Refusals) warn(ctx context.Context, lines *throttle.Throttle, event string, attrs ...slog.Attr) {
-	suppressed, admitted := lines.Admit(0)
-	if !admitted {
-		return
-	}
-	attrs = append(attrs, slog.Int64("suppressed_requests", suppressed.Events))
-	r.Logger.LogAttrs(ctx, slog.LevelWarn, event, attrs...)
+func (r *Refusals) warn(ctx context.Context, lines *throttle.Throttle, event, procedure string, cause slog.Attr) {
+	lines.Log(ctx, r.Logger, slog.LevelWarn, event, func(suppressed throttle.Suppressed) []slog.Attr {
+		return []slog.Attr{cause, slog.String("procedure", procedure), suppressed.Requests()}
+	})
 }
 
 func (r *Refusals) Stats() Stats {

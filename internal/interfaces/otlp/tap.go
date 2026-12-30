@@ -166,7 +166,7 @@ func (*Tap) stale(_ context.Context, _ error) {}
 
 func (t *Tap) failure(ctx context.Context, err error) {
 	t.failed.Add(1)
-	suppressed, admitted := t.failures.Admit(0)
+	suppressed, admitted := t.failures.Admit()
 	if !admitted {
 		return
 	}
@@ -177,7 +177,7 @@ func (t *Tap) failure(ctx context.Context, err error) {
 }
 
 func (t *Tap) warnRejected(ctx context.Context, reason string, id credential.ID) {
-	suppressed, admitted := t.rejections[reason].Admit(0)
+	suppressed, admitted := t.rejections[reason].Admit()
 	if !admitted {
 		return
 	}
