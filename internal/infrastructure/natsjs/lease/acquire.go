@@ -94,7 +94,7 @@ func (l *Lease) abandon(ctx context.Context) {
 	l.released.Store(true)
 	releasing, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
 	defer cancel()
-	if !l.reclaimOwnWrite(releasing) {
+	if err := l.reclaimOwnWrite(releasing); err != nil {
 		return
 	}
 	if err := l.deleteAt(releasing, l.key, l.revision); err != nil {
@@ -111,12 +111,17 @@ func (l *Lease) claimOnce(ctx context.Context, sent time.Duration) bool {
 		return true
 	}
 	l.remember(ctx, err)
-	if !errors.Is(err, jetstream.ErrKeyExists) || !l.reclaimOwnWrite(attempt) {
+	if !errors.Is(err, jetstream.ErrKeyExists) {
+		return false
+	}
+	if err := l.reclaimOwnWrite(attempt); err != nil {
+		l.remember(ctx, err)
 		return false
 	}
 	sent = l.now()
 	revision, err = l.store.Update(attempt, l.key, l.token, l.revision)
 	if err != nil {
+		l.attempt = fmt.Errorf("retake the key this instance wrote: %w", err)
 		return false
 	}
 	l.claimed(sent, revision)

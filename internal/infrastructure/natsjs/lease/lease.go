@@ -201,8 +201,8 @@ func (l *Lease) wrote(sent time.Duration, revision uint64) {
 }
 
 func (l *Lease) adoptOwnWrite(ctx context.Context) bool {
-	revision, own := l.ownRevision(ctx)
-	if !own || revision <= l.revision {
+	revision, err := l.ownRevision(ctx)
+	if err != nil || revision <= l.revision {
 		return false
 	}
 	l.revision = revision
@@ -210,28 +210,28 @@ func (l *Lease) adoptOwnWrite(ctx context.Context) bool {
 	return true
 }
 
-func (l *Lease) reclaimOwnWrite(ctx context.Context) bool {
-	revision, own := l.ownRevision(ctx)
-	if !own {
-		return false
+func (l *Lease) reclaimOwnWrite(ctx context.Context) error {
+	revision, err := l.ownRevision(ctx)
+	if err != nil {
+		return err
 	}
 	if revision > l.revision {
 		l.counters.lostWrites.Add(1)
 	}
 	l.revision = revision
-	return true
+	return nil
 }
 
-func (l *Lease) ownRevision(ctx context.Context) (uint64, bool) {
+func (l *Lease) ownRevision(ctx context.Context) (uint64, error) {
 	found, err := l.store.Get(ctx, l.key)
 	if err != nil {
-		return 0, false
+		return 0, fmt.Errorf("read the holder of the key: %w", err)
 	}
 	if !bytes.Equal(found.Value(), l.token) {
 		l.attempt = &HeldError{
 			Holder: string(found.Value()),
 		}
-		return 0, false
+		return 0, l.attempt
 	}
-	return found.Revision(), true
+	return found.Revision(), nil
 }

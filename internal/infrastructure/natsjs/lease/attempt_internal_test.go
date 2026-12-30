@@ -48,3 +48,50 @@ func TestAClaimCutByItsDeadlineKeepsTheFailureBeforeIt(t *testing.T) {
 		}
 	})
 }
+
+func TestAClaimThatFoundItsOwnKeyNamesTheFailureAfterIt(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    func(store *fakeStore)
+		wantErr error
+	}{
+		{
+			name: "the retake is refused",
+			args: func(store *fakeStore) {
+				store.failNext(applyAndHang, answer, noStream)
+			},
+			wantErr: jetstream.ErrNoStreamResponse,
+		},
+		{
+			name: "the retake gets no answer before the claim ends",
+			args: func(store *fakeStore) {
+				store.failNext(applyAndHang, answer, hang)
+			},
+			wantErr: context.DeadlineExceeded,
+		},
+		{
+			name: "the holder cannot be read",
+			args: func(store *fakeStore) {
+				store.failNext(applyAndHang, answer)
+				store.failAlways(noStream)
+			},
+			wantErr: jetstream.ErrBucketNotFound,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				store := newFakeStore(productionTTL)
+				tt.args(store)
+				ctx, cancel := context.WithTimeout(t.Context(), productionRetry+justBefore)
+				defer cancel()
+
+				_, err := claim(ctx, store, store.Delete, productionTTL, productionOptions())
+
+				if !errors.Is(err, tt.wantErr) || errors.Is(err, jetstream.ErrKeyExists) {
+					t.Errorf("claim = %v, want %v and not that the key exists", err, tt.wantErr)
+				}
+			})
+		})
+	}
+}
