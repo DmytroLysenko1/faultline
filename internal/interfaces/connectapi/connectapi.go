@@ -18,6 +18,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/recovery"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/timeout"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/tracing"
+	"github.com/DmytroLysenko1/faultline/pkg/size"
 )
 
 var ErrDependencyMissing = errors.New("a dependency of the api options is missing")
@@ -25,11 +26,11 @@ var ErrDependencyMissing = errors.New("a dependency of the api options is missin
 const (
 	RequestTimeout          = 30 * time.Second
 	SendTimeout             = 30 * time.Second
-	SendMaxBytes            = 192 << 20
-	ReadMaxBytes            = 1 << 20
+	SendMaxBytes            = 192 * size.MiB
+	ReadMaxBytes            = size.MiB
 	MaxConcurrentGetGraph   = 4
 	MaxConcurrentReflection = 2
-	DefaultResponseBudget   = 256 << 20
+	DefaultResponseBudget   = 256 * size.MiB
 
 	tracerName = "github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 )

@@ -15,7 +15,7 @@ const FieldResponseBudget fielderr.Name = "graphservice.ResponseBudget"
 const (
 	nodeResponseBytes      = 3_392
 	edgeResponseBytes      = 816
-	responseEnvelopeBytes  = 1 << 10
+	responseEnvelopeBytes  = size.KiB
 	nodeTreeBytes          = 1_072
 	edgeTreeBytes          = 960
 	marshalPeakNumerator   = 5
