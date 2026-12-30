@@ -138,7 +138,7 @@ func (t Topology) validate(bounds *topologyBounds) error {
 		ValidateReplicas(t.Replicas),
 		bounds.maxBytes.Check(t.MaxBytesPerPartition),
 		bounds.duplicateWindow.Check(t.DuplicateWindow),
-		t.checkVersion(),
+		fielderr.Counts(FieldConfigVersion).Positive().Within(ErrInvalidTopology).Check(t.ConfigVersion),
 		t.checkCompression(),
 	)
 }
@@ -186,17 +186,6 @@ func ValidateReplicas(replicas int) error {
 		return &fielderr.Error{
 			Field: FieldReplicas,
 			Err:   fmt.Errorf("%d %w 1, 3 or 5", replicas, errReplicaCount),
-			Kind:  ErrInvalidTopology,
-		}
-	}
-	return nil
-}
-
-func (t Topology) checkVersion() error {
-	if t.ConfigVersion < 1 {
-		return &fielderr.Error{
-			Field: FieldConfigVersion,
-			Err:   fmt.Errorf("%d %w", t.ConfigVersion, fielderr.ErrNotPositive),
 			Kind:  ErrInvalidTopology,
 		}
 	}

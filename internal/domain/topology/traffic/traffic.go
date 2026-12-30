@@ -95,7 +95,11 @@ func (l *Limits) validate(limits *bounds) error {
 		limits.slack.Check(l.Windows.SlackWindows),
 		l.checkDivisor(),
 		l.Windows.Validate(),
-		cmp.Or(l.checkEarlyFirePositive(), limits.earlyFire.Check(l.EarlyFirePeriod), l.checkEarlyFireWithinWindow()),
+		cmp.Or(
+			fielderr.Durations(FieldEarlyFirePeriod).Positive().Check(l.EarlyFirePeriod),
+			limits.earlyFire.Check(l.EarlyFirePeriod),
+			l.checkEarlyFireWithinWindow(),
+		),
 		l.checkCapacities(limits),
 		cmp.Or(sketch.ValidateBudget(l.SketchEntries), limits.sketch.Check(l.SketchEntries)),
 	)
@@ -132,16 +136,6 @@ func (l *Limits) checkEarlyFireWithinWindow() error {
 	}
 }
 
-func (l *Limits) checkEarlyFirePositive() error {
-	if l.EarlyFirePeriod > 0 {
-		return nil
-	}
-	return &fielderr.Error{
-		Field: FieldEarlyFirePeriod,
-		Err:   fmt.Errorf("%s %w", l.EarlyFirePeriod, fielderr.ErrNotPositive),
-	}
-}
-
 func (l *Limits) checkCapacities(limits *bounds) error {
 	nodes := cmp.Or(checkCapacity(FieldMaxNodes, l.MaxNodes), limits.nodes.Check(l.MaxNodes))
 	edges := cmp.Or(checkCapacity(FieldMaxEdges, l.MaxEdges), limits.edges.Check(l.MaxEdges))
@@ -160,11 +154,8 @@ func (l *Limits) perService() cardinality.Limits {
 }
 
 func checkCapacity(field fielderr.Name, capacity int) error {
-	if capacity < 1 {
-		return &fielderr.Error{
-			Field: field,
-			Err:   fmt.Errorf("%d %w", capacity, fielderr.ErrNotPositive),
-		}
+	if err := fielderr.Counts(field).Positive().Check(capacity); err != nil {
+		return err
 	}
 	if capacity > stream.MaxCapacity {
 		return &fielderr.Error{
