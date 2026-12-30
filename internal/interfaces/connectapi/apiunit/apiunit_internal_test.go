@@ -78,9 +78,9 @@ func TestAPanicOfTheAPIReachesTheLogOfTheLayer(t *testing.T) {
 	difftest.Assert(t, "code of the answer", connect.CodeInternal, connect.CodeOf(err))
 	want := []map[string]any{
 		{
-			"msg":   "api.panic",
-			"panic": "no graph",
+			"msg":  "api.panic",
+			"type": "string",
 		},
 	}
-	difftest.Assert(t, "log of the layer", want, logtest.Picked(logs.Records(t), "msg", "panic"))
+	difftest.Assert(t, "log of the layer", want, logtest.Picked(logs.Records(t), "msg", "type"))
 }

@@ -30,10 +30,13 @@ func TestPanicBecomesInternalAndIsLogged(t *testing.T) {
 	if strings.Contains(err.Error(), "secret detail") {
 		t.Errorf("the panic value leaked to the client: %v", err)
 	}
+	if strings.Contains(logs.String(), "secret detail") {
+		t.Errorf("the panic value leaked to the log: %s", logs.String())
+	}
 	wantFragments := []string{
 		"api.panic",
 		"procedure=" + faultlinev1connect.GraphServiceGetGraphProcedure,
-		"boom: secret detail",
+		"type=string",
 		"stack=",
 	}
 	for _, want := range wantFragments {

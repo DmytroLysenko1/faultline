@@ -363,7 +363,7 @@ Gateway: `connectrpc.com/grpcreflect` включён, поэтому приём�
 | `context.Canceled` / `context.DeadlineExceeded` | `CANCELLED` / `DEADLINE_EXCEEDED` с голым текстом ошибки ctx, без внутренней цепочки обёрток |
 | 5-й одновременный `GetGraph` или 3-й поток reflection одной версии (`connectapi/limit`) | `RESOURCE_EXHAUSTED` + `RetryInfo{1s}`, Warn `api.busy` |
 | запрос > `ReadMaxBytes` или ответ > `SendMaxBytes` (Connect) | `RESOURCE_EXHAUSTED` |
-| паника хэндлера (`connectapi/recovery`) | `INTERNAL` с общим текстом, Error-лог `api.panic` со стеком; процесс жив |
+| паника хэндлера (`connectapi/recovery`) | `INTERNAL` с общим текстом, Error-лог `api.panic` с типом паники (без значения) и стеком; процесс жив |
 | прочее (`memgraph.ErrNoSnapshot`, `graphmap.ErrDanglingEdge`) | `INTERNAL` с общим текстом `ErrInternal`, причина только в Error-логе `api.get_graph_failed` |
 
 Circuit breaker не нужен: исходящих зависимостей нет.
