@@ -20,6 +20,7 @@ import (
 
 const (
 	checkFailedEvent     = "tokens.check_failed"
+	slowRereadEvent      = "tokens.slow_reread"
 	checksOnAFrozenClock = 8
 )
 
@@ -341,6 +342,24 @@ func TestTheFirstLoadLogsTheBucketEpoch(t *testing.T) {
 		if diff := gocmp.Diff([]any{true, float64(2)}, got); diff != "" {
 			t.Errorf("bucket epoch (-want +got):\n%s", diff)
 		}
+	})
+}
+
+func TestASlowRereadWarnsWithItsTimeInSeconds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w, _ := seeded(t, 1)
+		w.rereadDelay = 3 * time.Second
+		logs := &logtest.Buffer{}
+
+		startLogged(t, w, logs, wallclock.System{})
+
+		difftest.Assert(t, "warnings of a slow reread", []map[string]any{
+			{
+				"level":          logtest.LevelWarn,
+				"took_seconds":   float64(3),
+				"budget_seconds": float64(5),
+			},
+		}, logtest.Picked(logs.All(t, slowRereadEvent), "level", "took_seconds", "budget_seconds"))
 	})
 }
 

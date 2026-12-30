@@ -158,7 +158,7 @@ func (d *Directory) reread(ctx context.Context) (bucketEntries, error) {
 func (d *Directory) timeReread(took time.Duration) {
 	d.stats.rereadDuration.Store(int64(took))
 	if took > d.options.RereadTime/slowRereadDivisor {
-		d.logger.Warn("tokens.slow_reread", "took", took, "budget", d.options.RereadTime)
+		d.logger.Warn("tokens.slow_reread", "took_seconds", took.Seconds(), "budget_seconds", d.options.RereadTime.Seconds())
 	}
 }
 
