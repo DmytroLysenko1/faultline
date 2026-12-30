@@ -7,10 +7,9 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	faultlinev1 "github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphmap"
-
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 )
 
 var ErrInternal = errors.New("internal error")
