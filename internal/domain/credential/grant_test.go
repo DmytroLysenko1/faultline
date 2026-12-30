@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -165,6 +166,63 @@ func TestNewGrantRefusesAnInvalidGrant(t *testing.T) {
 			}
 			if diff := cmp.Diff(tt.want, got, byText()); diff != "" {
 				t.Errorf("mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestAGrantIsTheSameWhenItsIDTenantAndDigestMatch(t *testing.T) {
+	_, grant := generated(t, sequentialID(), markerSecret(), tenanttest.Tenant)
+	_, stranger := generated(t, []byte("zzzzzzzzzzzz"), otherSecret(), tenanttest.Tenant)
+	tests := []struct {
+		name   string
+		change func(g *credential.Grant)
+		want   bool
+	}{
+		{
+			name:   "nothing changed",
+			change: func(*credential.Grant) {},
+			want:   true,
+		},
+		{
+			name: "issued a minute later",
+			change: func(g *credential.Grant) {
+				g.IssuedAt = g.IssuedAt.Add(time.Minute)
+			},
+			want: true,
+		},
+		{
+			name: "another id",
+			change: func(g *credential.Grant) {
+				g.ID = stranger.ID
+			},
+		},
+		{
+			name: "another tenant",
+			change: func(g *credential.Grant) {
+				g.Tenant = otherTenant
+			},
+		},
+		{
+			name: "another digest",
+			change: func(g *credential.Grant) {
+				g.Digest = stranger.Digest
+			},
+		},
+		{
+			name: "no digest",
+			change: func(g *credential.Grant) {
+				g.Digest = credential.Digest{}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			other := grant
+			tt.change(&other)
+
+			if got := grant.SameAs(&other); got != tt.want {
+				t.Errorf("SameAs = %t, want %t", got, tt.want)
 			}
 		})
 	}

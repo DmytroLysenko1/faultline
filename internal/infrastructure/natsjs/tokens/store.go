@@ -258,10 +258,10 @@ func (s *Store) withdraw(ctx context.Context, id credential.ID) error {
 }
 
 func ownership(grant, stored *credential.Grant) keyState {
-	if stored.Tenant != grant.Tenant || !stored.Digest.Equal(grant.Digest) {
-		return keyForeign
+	if stored.SameAs(grant) {
+		return keyOwn
 	}
-	return keyOwn
+	return keyForeign
 }
 
 type attempts struct {
