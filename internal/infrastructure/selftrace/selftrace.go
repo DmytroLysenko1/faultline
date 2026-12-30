@@ -6,10 +6,10 @@ import (
 	"log/slog"
 	"time"
 
-	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
 )
@@ -20,9 +20,8 @@ const (
 	ExportTimeout = 90 * time.Millisecond
 	SpanHeapBytes = 2 << 10
 
-	heldBatches    = 2
-	serviceNameKey = "service.name"
-	serviceName    = "self"
+	heldBatches = 2
+	serviceName = "self"
 )
 
 type flusher interface {
@@ -73,7 +72,7 @@ func withExporter(exporter sdktrace.SpanExporter, logger *slog.Logger) *Tracing 
 			sdktrace.WithBatchTimeout(BatchTimeout),
 			sdktrace.WithExportTimeout(ExportTimeout),
 		),
-		sdktrace.WithResource(resource.NewSchemaless(attribute.String(serviceNameKey, serviceName))),
+		sdktrace.WithResource(resource.NewSchemaless(semconv.ServiceName(serviceName))),
 	)
 	return &Tracing{
 		provider: provider,

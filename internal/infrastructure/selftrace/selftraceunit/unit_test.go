@@ -14,7 +14,6 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack/rolestacktest"
-	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/selftrace/selftraceunit/selftraceunittest"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr/fielderrtest"
@@ -149,7 +148,7 @@ func TestTheTracingContributionFollowsTheEndpoint(t *testing.T) {
 		{
 			Name: "enabled",
 			Args: enabledEndpoint,
-			Want: selftrace.WorstHeapBytes(),
+			Want: 2 << 20,
 		},
 	}
 	for _, tt := range tests {
