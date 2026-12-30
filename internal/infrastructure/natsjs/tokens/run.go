@@ -24,9 +24,12 @@ const (
 )
 
 type epoch struct {
-	covered   bucketState
-	regressed bool
-	next      time.Time
+	covered bucketState
+	next    time.Time
+}
+
+func (e *epoch) replacedBy(state bucketState) bool {
+	return !e.covered.Created.IsZero() && !state.Created.Equal(e.covered.Created)
 }
 
 type failureCounter struct {
@@ -38,6 +41,33 @@ type failureCounter struct {
 type checkLog struct {
 	next       map[string]time.Time
 	suppressed map[string]uint64
+}
+
+func newCheckLog() checkLog {
+	return checkLog{
+		next:       map[string]time.Time{},
+		suppressed: map[string]uint64{},
+	}
+}
+
+func (l *checkLog) admit(reason string, now time.Time) (uint64, bool) {
+	if now.Before(l.next[reason]) {
+		l.suppressed[reason]++
+		return 0, false
+	}
+	suppressed := l.suppressed[reason]
+	l.next[reason] = now.Add(checkLogInterval)
+	l.suppressed[reason] = 0
+	return suppressed, true
+}
+
+func (l *checkLog) drain() []any {
+	reasons := slices.Sorted(maps.Keys(l.suppressed))
+	suppressed := lo.FilterMap(reasons, func(reason string, _ int) (any, bool) {
+		return slog.Uint64(reason, l.suppressed[reason]), l.suppressed[reason] > 0
+	})
+	clear(l.suppressed)
+	return suppressed
 }
 
 var failureCounters = []failureCounter{
@@ -197,14 +227,10 @@ func (d *Directory) failed(ctx context.Context, err error) {
 }
 
 func (d *Directory) warnFailed(reason string, err error) {
-	now := d.clock.Now()
-	if now.Before(d.checks.next[reason]) {
-		d.checks.suppressed[reason]++
+	suppressed, admitted := d.checks.admit(reason, d.clock.Now())
+	if !admitted {
 		return
 	}
-	suppressed := d.checks.suppressed[reason]
-	d.checks.next[reason] = now.Add(checkLogInterval)
-	d.checks.suppressed[reason] = 0
 	d.logger.Warn("tokens.check_failed", "reason", reason, "suppressed", suppressed, "error", err)
 }
 
@@ -223,32 +249,28 @@ func (d *Directory) regressedAt(state bucketState, asked time.Time) bool {
 }
 
 func (d *Directory) followEpoch(state bucketState) {
-	covered := d.epoch.covered
-	if covered.Created.IsZero() || state.Created.Equal(covered.Created) {
+	if !d.epoch.replacedBy(state) {
 		return
 	}
 	d.stats.epochChanges.Add(1)
-	d.logger.Error("tokens.bucket_epoch_changed", "was", covered.Created, "now", state.Created)
-	d.epoch = epoch{
-		next: d.epoch.next,
-	}
+	d.logger.Error("tokens.bucket_epoch_changed", "was", d.epoch.covered.Created, "now", state.Created)
+	d.epoch.covered = bucketState{}
 	d.stats.regressed.Store(false)
 }
 
 func (d *Directory) regressedBy(state bucketState) bool {
-	if !d.epoch.regressed && rolledBack(state, d.epoch.covered) {
-		d.epoch.regressed = true
-		d.stats.regressed.Store(true)
+	if rolledBack(state, d.epoch.covered) && d.stats.regressed.CompareAndSwap(false, true) {
 		d.logger.Error("tokens.sequence_regressed",
 			"last_seq", state.LastSeq,
 			"covered_last_seq", d.epoch.covered.LastSeq,
 		)
 	}
-	if d.epoch.regressed {
-		d.stats.regressedChecks.Add(1)
-		d.stats.checkFailures.Add(1)
+	if !d.stats.regressed.Load() {
+		return false
 	}
-	return d.epoch.regressed
+	d.stats.regressedChecks.Add(1)
+	d.stats.checkFailures.Add(1)
+	return true
 }
 
 func (d *Directory) refresh(sent time.Time) {
@@ -260,14 +282,10 @@ func (d *Directory) refresh(sent time.Time) {
 }
 
 func (d *Directory) reportRecovery() {
-	reasons := slices.Sorted(maps.Keys(d.checks.suppressed))
-	suppressed := lo.FilterMap(reasons, func(reason string, _ int) (any, bool) {
-		return slog.Uint64(reason, d.checks.suppressed[reason]), d.checks.suppressed[reason] > 0
-	})
+	suppressed := d.checks.drain()
 	if len(suppressed) == 0 {
 		return
 	}
-	clear(d.checks.suppressed)
 	d.logger.Info("tokens.check_recovered", slog.Group("suppressed", suppressed...))
 }
 

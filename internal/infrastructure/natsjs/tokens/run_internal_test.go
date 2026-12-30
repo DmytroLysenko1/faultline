@@ -551,6 +551,9 @@ func TestARegressedBucketIsNeitherReadAgainNorTrustedWhenItLooksWellAgain(t *tes
 		w.change(func(w *world) { w.lastSeq++ })
 		time.Sleep(2 * reload)
 		stats := r.directory.Stats()
+		if diff := gocmp.Diff([]uint64{16, 16, 16}, []uint64{stats.Checks, stats.RegressedChecks, stats.CheckFailures}); diff != "" {
+			t.Errorf("checks, regressed ones and failed ones (-want +got):\n%s", diff)
+		}
 		if !stats.Regressed || r.age() <= 3*reload || time.Since(stats.StateReadAt) > reload {
 			t.Errorf("stats %+v, age %s; want a regression that stays, read again by every check, and no refresh", stats, r.age())
 		}

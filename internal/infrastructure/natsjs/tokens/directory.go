@@ -152,10 +152,7 @@ func newDirectory(state readState, entries readEntries, options *DirectoryOption
 		options: *options,
 		logger:  loggerOf(options.Logger),
 		clock:   options.Clock,
-		checks: checkLog{
-			next:       map[string]time.Time{},
-			suppressed: map[string]uint64{},
-		},
+		checks:  newCheckLog(),
 	}
 	directory.current.Store(&snapshot{})
 	return directory, nil
