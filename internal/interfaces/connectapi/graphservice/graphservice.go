@@ -6,13 +6,9 @@ import (
 	"log/slog"
 
 	"connectrpc.com/connect"
-	"google.golang.org/genproto/googleapis/rpc/errdetails"
-	"google.golang.org/protobuf/types/known/durationpb"
 
 	faultlinev1 "github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphmap"
-
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/limit"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 )
@@ -58,7 +54,7 @@ func (h *Handler) GetGraph(
 func (h *Handler) connectError(ctx context.Context, err error) error {
 	switch {
 	case errors.Is(err, ErrBusy):
-		return busy()
+		return err
 	case errors.Is(err, ErrTooLarge):
 		return connect.NewError(connect.CodeFailedPrecondition, ErrTooLarge)
 	case errors.Is(err, context.Canceled):
@@ -69,16 +65,4 @@ func (h *Handler) connectError(ctx context.Context, err error) error {
 		h.Logger.ErrorContext(ctx, "api.get_graph_failed", slog.String("error", err.Error()))
 		return connect.NewError(connect.CodeInternal, ErrInternal)
 	}
-}
-
-func busy() error {
-	failure := connect.NewError(connect.CodeResourceExhausted, ErrBusy)
-	retry, err := connect.NewErrorDetail(&errdetails.RetryInfo{
-		RetryDelay: durationpb.New(limit.RetryDelay),
-	})
-	if err != nil {
-		return connect.NewError(connect.CodeInternal, ErrInternal)
-	}
-	failure.AddDetail(retry)
-	return failure
 }

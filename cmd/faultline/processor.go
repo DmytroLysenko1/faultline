@@ -143,7 +143,7 @@ func processingStack(
 	partitionOptions := partitionConfig(&setup.Partition, setup.Clock, logger)
 	processor, follow, processorErr := partition.ObservedLayer(partitionOptions, conns, graph, life)
 	ready := role.Readiness()
-	api, apiErr := graphAPILayer(&setup.Config, &setup.Graph, tracer, graph, ready, recipe.OTLPProbes, logger)
+	api, apiErr := graphAPILayer(&setup.Config, &setup.Graph, tracer, graph, ready, recipe.OTLPProbes, setup.Clock, logger)
 	ingest, ingestErr := recipe.Ingest(conns, life, logger)
 	profiles, profilesErr := profilingLayers(&setup.Config, recipe.OTLPProbes, setup.Clock, logger)
 	if err := errors.Join(tracingErr, connErr, processorErr, apiErr, ingestErr, profilesErr); err != nil {
@@ -170,6 +170,7 @@ func graphAPILayer(
 	graph *memgraph.Store,
 	ready func() bool,
 	otlpProbes []netaddr.Listener,
+	clock timeSource,
 	logger *slog.Logger,
 ) (rolestack.Layer, error) {
 	return apiunit.GraphLayer(&apiunit.Config{
@@ -177,6 +178,7 @@ func graphAPILayer(
 		OTLPProbes:     otlpProbes,
 		ResponseBudget: limits.APIResponseBudget,
 		Tracer:         tracer,
+		Clock:          clock,
 		Logger:         logger,
 	}, &apiunit.Graph{
 		Service:  graphservice.NewHandler(query.NewGetGraph(graph), logger),

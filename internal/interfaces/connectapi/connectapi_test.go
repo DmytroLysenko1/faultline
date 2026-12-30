@@ -39,6 +39,7 @@ import (
 	faultlinev1 "github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/limit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/recovery"
@@ -205,7 +206,9 @@ func transports() []transport {
 
 func newMux(tb testing.TB, graphs reader, options *connectapi.Options) *http.ServeMux {
 	tb.Helper()
-	mux, err := connectapi.NewMux(graphservice.NewHandler(query.NewGetGraph(graphs), options.Logger), options)
+	served := *options
+	served.Refusals = apiunittest.Refusals(tb, options.Logger)
+	mux, err := connectapi.NewMux(graphservice.NewHandler(query.NewGetGraph(graphs), options.Logger), &served)
 	if err != nil {
 		tb.Fatalf("NewMux: %v", err)
 	}
@@ -474,6 +477,13 @@ func TestDefaultOptions(t *testing.T) {
 	}
 	if got.Logger != logger {
 		t.Errorf("options carry another logger")
+	}
+}
+
+func TestAnAPIWithoutRefusalsIsNotBuilt(t *testing.T) {
+	handler := graphservice.NewHandler(query.NewGetGraph(&staticReader{}), silentLogger())
+	if _, err := connectapi.NewMux(handler, defaultOptions()); !errors.Is(err, connectapi.ErrDependencyMissing) {
+		t.Errorf("NewMux without refusals = %v, want %v", err, connectapi.ErrDependencyMissing)
 	}
 }
 

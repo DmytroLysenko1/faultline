@@ -3,7 +3,9 @@ package apiunit
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
+	"sync"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -18,6 +20,8 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/limit"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 	"github.com/DmytroLysenko1/faultline/pkg/netaddr"
@@ -60,7 +64,7 @@ func TestTheGraphIsServedWithTheBudgetAndTheTracerOfTheLayer(t *testing.T) {
 		Tracer:         tracer,
 		Logger:         logger,
 	}
-	built, err := config.newServer(routesOf(graphservice.NewHandler(oneServiceGraph{}, logger)))
+	built, err := config.newServer(routesOf(t, logger))
 	if err != nil {
 		t.Fatalf("newServer: %v", err)
 	}
@@ -79,12 +83,18 @@ func TestTheGraphIsServedWithTheBudgetAndTheTracerOfTheLayer(t *testing.T) {
 	difftest.Assert(t, "GetGraph under a one-byte budget", want, got)
 }
 
-func routesOf(service *graphservice.Handler) Routes {
+func routesOf(t *testing.T, logger *slog.Logger) Routes {
+	t.Helper()
+	return routesTo(t, graphservice.NewHandler(oneServiceGraph{}, logger), logger)
+}
+
+func routesTo(t *testing.T, service *graphservice.Handler, logger *slog.Logger) Routes {
+	t.Helper()
 	return WithProbes(func() bool {
 		return true
 	}, graphRoutes(&Graph{
 		Service: service,
-	}))
+	}, apiunittest.Refusals(t, logger)))
 }
 
 type graphAnswer struct {
@@ -99,6 +109,7 @@ func TestTheGraphLayerServesTheGraphNextToItsReadiness(t *testing.T) {
 		Address:        porttest.LoopbackAddress(),
 		ResponseBudget: graphResponseBudget,
 		Tracer:         apiunittest.NoopTracer{},
+		Clock:          clock.System{},
 		Logger:         logger,
 	}, &Graph{
 		Service: graphservice.NewHandler(oneServiceGraph{}, logger),
@@ -135,6 +146,87 @@ func servicesOf(t *testing.T, client *http.Client, address string) int {
 	return len(response.Msg.GetGraph().GetNodes())
 }
 
+type heldGraph struct {
+	Entered chan struct{}
+	Release chan struct{}
+}
+
+func (g heldGraph) Execute(ctx context.Context) (*topology.Snapshot, error) {
+	g.Entered <- struct{}{}
+	<-g.Release
+	return oneServiceGraph{}.Execute(ctx)
+}
+
+func (g heldGraph) askedOncePerSlot(t *testing.T, client faultlinev1connect.GraphServiceClient) *sync.WaitGroup {
+	t.Helper()
+	asked := &sync.WaitGroup{}
+	for range connectapi.MaxConcurrentGetGraph {
+		asked.Go(func() {
+			if _, err := client.GetGraph(t.Context(), connect.NewRequest(&faultlinev1.GetGraphRequest{})); err != nil {
+				t.Errorf("GetGraph in a slot: %v", err)
+			}
+		})
+	}
+	for range connectapi.MaxConcurrentGetGraph {
+		<-g.Entered
+	}
+	return asked
+}
+
+func TestTheGraphLayerReportsTheRequestsItRefused(t *testing.T) {
+	logs := &logtest.Buffer{}
+	logger := logtest.Logger(logs)
+	held := heldGraph{
+		Entered: make(chan struct{}),
+		Release: make(chan struct{}),
+	}
+	layer, err := GraphLayer(&Config{
+		Address:        porttest.LoopbackAddress(),
+		ResponseBudget: graphResponseBudget,
+		Tracer:         apiunittest.NoopTracer{},
+		Clock:          clock.System{},
+		Logger:         logger,
+	}, &Graph{
+		Service: graphservice.NewHandler(held, logger),
+	})
+	if err != nil {
+		t.Fatalf("GraphLayer: %v", err)
+	}
+	running := rolestacktest.Run(t, logs, layer)
+	client := &http.Client{}
+	address := rolestacktest.ListeningAddress(t, logs.Records(t), Component)
+	graphs := faultlinev1connect.NewGraphServiceClient(client, "http://"+address)
+	asked := held.askedOncePerSlot(t, graphs)
+	_, refused := graphs.GetGraph(t.Context(), connect.NewRequest(&faultlinev1.GetGraphRequest{}))
+	close(held.Release)
+	asked.Wait()
+	client.CloseIdleConnections()
+	rolestacktest.AssertCode(t, running.Stop(), rolestack.ExitOK, logs)
+	difftest.Assert(t, "code past the last slot", connect.CodeResourceExhausted, connect.CodeOf(refused))
+	want := map[string]any{
+		"api": map[string]any{
+			"refused": map[string]any{
+				"slots":           uint64(1),
+				"response_budget": uint64(0),
+			},
+		},
+	}
+	difftest.Assert(t, "stats of the api", want, logtest.AttrValues(layer.StatsGroups(t.Context())))
+}
+
+func TestTheGraphLayerNeedsAClock(t *testing.T) {
+	logger := logtest.Logger(&logtest.Buffer{})
+	_, err := GraphLayer(&Config{
+		ResponseBudget: graphResponseBudget,
+		Logger:         logger,
+	}, &Graph{
+		Service: graphservice.NewHandler(oneServiceGraph{}, logger),
+	})
+	if !errors.Is(err, limit.ErrDependencyMissing) {
+		t.Errorf("GraphLayer without a clock = %v, want %v", err, limit.ErrDependencyMissing)
+	}
+}
+
 func TestAGraphServerWithoutAResponseBudgetIsRefused(t *testing.T) {
 	logger := logtest.Logger(&logtest.Buffer{})
 	config := &Config{
@@ -142,7 +234,7 @@ func TestAGraphServerWithoutAResponseBudgetIsRefused(t *testing.T) {
 		Tracer:         apiunittest.NoopTracer{},
 		Logger:         logger,
 	}
-	_, err := config.newServer(routesOf(graphservice.NewHandler(oneServiceGraph{}, logger)))
+	_, err := config.newServer(routesOf(t, logger))
 	if !errors.Is(err, graphservice.ErrInvalidBudget) {
 		t.Errorf("newServer with a %d-byte budget = %v, want %v", noResponseBudget, err, graphservice.ErrInvalidBudget)
 	}
@@ -170,6 +262,7 @@ func TestTheGraphLayerRefusesABudgetBelowTheWorstResponseAtItsLimits(t *testing.
 			logger := logtest.Logger(&logtest.Buffer{})
 			_, err := GraphLayer(&Config{
 				ResponseBudget: tt.args,
+				Clock:          clock.System{},
 				Logger:         logger,
 			}, &Graph{
 				Service:  graphservice.NewHandler(oneServiceGraph{}, logger),
@@ -194,6 +287,7 @@ func TestTheGraphLayerReportsItsBudgetAndItsAddressTogether(t *testing.T) {
 		Address:        shared,
 		OTLPProbes:     []netaddr.Listener{otlpAt(shared)},
 		ResponseBudget: tooSmallResponseBudget,
+		Clock:          clock.System{},
 		Logger:         logger,
 	}, &Graph{
 		Service:  graphservice.NewHandler(oneServiceGraph{}, logger),
@@ -229,6 +323,7 @@ func TestTheGraphLayerBudgetsItsResponses(t *testing.T) {
 	logger := logtest.Logger(&logtest.Buffer{})
 	layer, err := GraphLayer(&Config{
 		ResponseBudget: budget,
+		Clock:          clock.System{},
 		Logger:         logger,
 	}, &Graph{
 		Service:  graphservice.NewHandler(oneServiceGraph{}, logger),

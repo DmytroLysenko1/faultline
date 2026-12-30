@@ -48,11 +48,16 @@ type tracerSource interface {
 	TracerProvider() trace.TracerProvider
 }
 
+type timeSource interface {
+	Now() time.Time
+}
+
 type Config struct {
 	Address        netaddr.ListenAddress
 	OTLPProbes     []netaddr.Listener
 	ResponseBudget int64
 	Tracer         tracerSource
+	Clock          timeSource
 	Logger         *slog.Logger
 }
 

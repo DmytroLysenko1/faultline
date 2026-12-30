@@ -15,6 +15,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
@@ -65,9 +66,10 @@ func TestAPanicOfTheAPIReachesTheLogOfTheLayer(t *testing.T) {
 	config := &Config{
 		ResponseBudget: graphResponseBudget,
 		Tracer:         apiunittest.NoopTracer{},
+		Clock:          clock.System{},
 		Logger:         logtest.Logger(logs),
 	}
-	built, err := config.newServer(routesOf(graphservice.NewHandler(panickingGraph{}, slog.New(slog.DiscardHandler))))
+	built, err := config.newServer(routesTo(t, graphservice.NewHandler(panickingGraph{}, slog.New(slog.DiscardHandler)), config.Logger))
 	if err != nil {
 		t.Fatalf("newServer: %v", err)
 	}

@@ -73,7 +73,7 @@ cmd/faultctl → internal/cli: graph export -o dot|json
 | `internal/infrastructure/memgraph` | `Store` (`atomic.Pointer[topology.Snapshot]`), `ErrNilSnapshot`, `ErrNoSnapshot` | `topology` |
 | `internal/interfaces/connectapi` | `NewMux` (хэндлер + grpcreflect, `limit` на `GetGraph` и на каждой версии reflection), `NewServer` (единственный владелец пределов чтения и записи), `Health`, `Options`, `DefaultOptions` | `gen`, `connectapi/*` |
 | `internal/interfaces/connectapi/graphservice` | `Handler` (`GetGraph`, карта ошибок в коды, лог `INTERNAL`), порт `graphQuery`, `ErrInternal` | `topology`, `gen`, `graphmap` |
-| `internal/interfaces/connectapi/limit` | HTTP-обёртка: ≤ N одновременных запросов, отказ `RESOURCE_EXHAUSTED` + `RetryInfo` и Warn `api.busy` | `connect`, `semaphore` |
+| `internal/interfaces/connectapi/limit` | HTTP-обёртка: ≤ N одновременных запросов; `Refusals` — единственное место отказа (`RESOURCE_EXHAUSTED` + `RetryInfo`, счётчик по причинам, Warn `api.busy`) для слота и для бюджета ответов | `connect`, `semaphore`, `throttle` |
 | `internal/interfaces/connectapi/recovery` | `Handler` для `connect.WithRecover`: паника → `INTERNAL` с общим текстом `ErrPanic`, Error-лог со стеком | `connect` |
 | `internal/interfaces/connectapi/graphmap` | `Graph`: `Snapshot` → `faultline.v1.Graph`, `ErrDanglingEdge` | `topology`, `gen` |
 | `internal/interfaces/connectapi/timeout` | `Interceptor`: unary-дедлайн | `connect` |
@@ -361,7 +361,7 @@ Gateway: `connectrpc.com/grpcreflect` включён, поэтому приём�
 | Ошибка | Код |
 |---|---|
 | `context.Canceled` / `context.DeadlineExceeded` | `CANCELLED` / `DEADLINE_EXCEEDED` с голым текстом ошибки ctx, без внутренней цепочки обёрток |
-| 5-й одновременный `GetGraph` или 3-й поток reflection одной версии (`connectapi/limit`) | `RESOURCE_EXHAUSTED` + `RetryInfo{1s}`, Warn `api.busy` |
+| 5-й одновременный `GetGraph` или 3-й поток reflection одной версии (`connectapi/limit`) | `RESOURCE_EXHAUSTED` + `RetryInfo{1s}`, Warn `api.busy` не чаще раза в 10 s |
 | запрос > `ReadMaxBytes` или ответ > `SendMaxBytes` (Connect) | `RESOURCE_EXHAUSTED` |
 | паника хэндлера (`connectapi/recovery`) | `INTERNAL` с общим текстом, Error-лог `api.panic` с типом паники (без значения) и стеком; процесс жив |
 | прочее (`memgraph.ErrNoSnapshot`, `graphmap.ErrDanglingEdge`) | `INTERNAL` с общим текстом `ErrInternal`, причина только в Error-логе `api.get_graph_failed` |

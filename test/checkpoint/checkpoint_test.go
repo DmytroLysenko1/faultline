@@ -30,6 +30,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/journaltest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
@@ -107,7 +108,9 @@ func (s *system) startPipeline(t *testing.T) *memgraph.Store {
 func startAPI(t *testing.T, store *memgraph.Store) faultlinev1connect.GraphServiceClient {
 	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
-	mux, err := connectapi.NewMux(graphservice.NewHandler(query.NewGetGraph(store), logger), new(connectapi.DefaultOptions(logger)))
+	options := connectapi.DefaultOptions(logger)
+	options.Refusals = apiunittest.Refusals(t, logger)
+	mux, err := connectapi.NewMux(graphservice.NewHandler(query.NewGetGraph(store), logger), &options)
 	if err != nil {
 		t.Fatalf("NewMux: %v", err)
 	}

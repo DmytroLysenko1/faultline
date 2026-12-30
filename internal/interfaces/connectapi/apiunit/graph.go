@@ -1,13 +1,16 @@
 package apiunit
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/limit"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 )
 
@@ -22,15 +25,27 @@ type Graph struct {
 
 func GraphLayer(config *Config, graph *Graph) (rolestack.Layer, error) {
 	budgetErr := graphservice.ValidateResponseBudget(config.ResponseBudget, graph.MaxNodes, graph.MaxEdges)
-	layer, layerErr := Layer(config, WithProbes(graph.Ready, graphRoutes(graph)))
-	if err := errors.Join(budgetErr, layerErr); err != nil {
+	refusals, refusalsErr := limit.NewRefusals(config.Clock, config.Logger)
+	layer, layerErr := Layer(config, WithProbes(graph.Ready, graphRoutes(graph, refusals)))
+	if err := errors.Join(budgetErr, refusalsErr, layerErr); err != nil {
 		return rolestack.Layer{}, err
 	}
 	responses := graph.responses(config.ResponseBudget)
 	layer.Contributions = func() []membudget.Contribution {
 		return responses
 	}
+	layer.StatsGroups = func(context.Context) []slog.Attr {
+		return []slog.Attr{refusedGroup(refusals.Stats())}
+	}
 	return layer, nil
+}
+
+func refusedGroup(stats limit.Stats) slog.Attr {
+	refused := make([]any, 0, len(stats.Refused))
+	for reason := range limit.ReasonCount {
+		refused = append(refused, slog.Uint64(reason.String(), stats.Refused[reason]))
+	}
+	return slog.Group(Component, slog.Group("refused", refused...))
 }
 
 func (g *Graph) responses(budget int64) []membudget.Contribution {
@@ -48,8 +63,9 @@ func (g *Graph) responses(budget int64) []membudget.Contribution {
 	}
 }
 
-func graphRoutes(graph *Graph) MuxRoutes {
+func graphRoutes(graph *Graph, refusals *limit.Refusals) MuxRoutes {
 	return func(options *connectapi.Options) (*http.ServeMux, error) {
+		options.Refusals = refusals
 		mux, err := connectapi.NewMux(graph.Service, options)
 		if err != nil {
 			return nil, fmt.Errorf("build api: %w", err)
