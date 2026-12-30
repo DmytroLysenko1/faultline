@@ -21,6 +21,7 @@ const (
 	slowRereadDivisor = 2
 	checkLogInterval  = 10 * time.Second
 	reasonUnavailable = "unavailable"
+	reasonSlowReread  = "slow_reread"
 )
 
 type epoch struct {
@@ -172,7 +173,7 @@ func (d *Directory) reread(ctx context.Context) (bucketEntries, error) {
 	defer cancel()
 	started := d.clock.Now()
 	entries, verdict, err := d.entries(rereadCtx)
-	d.timeReread(d.clock.Now().Sub(started))
+	d.timeReread(started)
 	if err != nil {
 		if d.failsStart(err) {
 			d.noteDifferences(&verdict)
@@ -185,11 +186,25 @@ func (d *Directory) reread(ctx context.Context) (bucketEntries, error) {
 	return entries, d.accept(&verdict, started)
 }
 
-func (d *Directory) timeReread(took time.Duration) {
+func (d *Directory) timeReread(started time.Time) {
+	now := d.clock.Now()
+	took := now.Sub(started)
 	d.stats.rereadDuration.Store(int64(took))
 	if took > d.options.RereadTime/slowRereadDivisor {
-		d.logger.Warn("tokens.slow_reread", "took_seconds", took.Seconds(), "budget_seconds", d.options.RereadTime.Seconds())
+		d.warnSlowReread(took, now)
 	}
+}
+
+func (d *Directory) warnSlowReread(took time.Duration, now time.Time) {
+	suppressed, admitted := d.checks.admit(reasonSlowReread, now)
+	if !admitted {
+		return
+	}
+	d.logger.Warn("tokens.slow_reread",
+		"took_seconds", took.Seconds(),
+		"budget_seconds", d.options.RereadTime.Seconds(),
+		"suppressed", suppressed,
+	)
 }
 
 func (d *Directory) accept(verdict *configVerdict, asked time.Time) error {

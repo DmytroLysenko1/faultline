@@ -363,6 +363,31 @@ func TestASlowRereadWarnsWithItsTimeInSeconds(t *testing.T) {
 	})
 }
 
+func TestRepeatedSlowRereadsWarnOncePerInterval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w, _ := seeded(t, 1)
+		logs := &logtest.Buffer{}
+		_, began := startLogged(t, w, logs, wallclock.System{})
+		w.issue(new(testGrant(t, 2)))
+		w.change(func(w *world) {
+			w.rereadDelay = rereadTime
+		})
+
+		time.Sleep(reload + 3*(rereadTime+retryEvery))
+		synctest.Wait()
+
+		difftest.Assert(t, "warnings of three slow rereads", []warned{
+			{
+				At: 20 * time.Second,
+			},
+			{
+				Suppressed: 1,
+				At:         34 * time.Second,
+			},
+		}, warnings(t, logs, slowRereadEvent, began))
+	})
+}
+
 func TestAChangedNumberOfInvalidEntriesWarnsOnceWithTenNamesAtMost(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w, _ := seeded(t, 1)
