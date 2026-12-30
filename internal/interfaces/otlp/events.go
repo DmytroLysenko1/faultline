@@ -24,6 +24,11 @@ const (
 	reasonMalformed    = "malformed"
 	reasonUnclassified = "unclassified"
 
+	reasonSecondMessage = "second_message"
+	reasonUnreadable    = "unreadable"
+
+	eventDecodeRejected = "otlp.export.decode_rejected"
+
 	handshakeFailurePrefix = "http: TLS handshake error"
 )
 
@@ -279,9 +284,30 @@ func (e *events) interrupted(ctx context.Context, err error) {
 	e.logger.LogAttrs(ctx, slog.LevelDebug, "otlp.export.interrupted", withTrace(ctx, slog.Any("error", err))...)
 }
 
-func (e *events) decodeRejected(rejected decodelimit.Rejection) {
+func (e *events) undecoded() (suppressed throttle.Suppressed, admitted bool) {
 	e.undecodable.Add(1)
-	suppressed, admitted := e.rejections.Admit(0)
+	return e.rejections.Admit(0)
+}
+
+func (e *events) bodyRefused(ctx context.Context, id credential.ID, answered answeredError) {
+	if answered.refusal == "" {
+		return
+	}
+	suppressed, admitted := e.undecoded()
+	if !admitted {
+		return
+	}
+	e.logger.LogAttrs(ctx, slog.LevelWarn, eventDecodeRejected, withTrace(ctx,
+		slog.String("reason", answered.refusal),
+		slog.Any("error", answered.error),
+		slog.String("token_id", string(id)),
+		slog.String("peer", peerOf(ctx)),
+		slog.Int64("suppressed_requests", suppressed.Events),
+	)...)
+}
+
+func (e *events) decodeRejected(rejected decodelimit.Rejection) {
+	suppressed, admitted := e.undecoded()
 	if !admitted {
 		return
 	}
@@ -293,7 +319,7 @@ func (e *events) decodeRejected(rejected decodelimit.Rejection) {
 	if errors.Is(rejected.Class, decodelimit.ErrTooHeavy) {
 		attributes = append(attributes, slog.Int64("weight", rejected.Weight), slog.Int64("limit", MaxDecodedBytes))
 	}
-	e.logger.Warn("otlp.export.decode_rejected", attributes...)
+	e.logger.Warn(eventDecodeRejected, attributes...)
 }
 
 func decodeReason(class error) string {

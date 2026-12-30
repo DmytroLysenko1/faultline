@@ -1,9 +1,11 @@
 package otlp
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -40,6 +42,7 @@ const (
 	withinTheWindow     = ActiveTokenWindow - time.Second
 	pastTheWindow       = ActiveTokenWindow + time.Second
 	quietPeriods        = 7
+	memoryOrigin        = "http://bufconn"
 )
 
 var (
@@ -966,4 +969,147 @@ func TestAPanicOutsideRunIsAnInternalAnswerOnGRPC(t *testing.T) {
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("handler panic (-want +got):\n%s", diff)
 	}
+}
+
+type refusedBody struct {
+	GRPCStatus  string
+	Undecodable uint64
+	Records     []map[string]any
+}
+
+func postTwice(t *testing.T, listener *otlptest.MemoryListener, body []byte) string {
+	t.Helper()
+	protocols := &http.Protocols{}
+	protocols.SetUnencryptedHTTP2(true)
+	transport := &http.Transport{
+		Protocols: protocols,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return listener.DialContext(ctx)
+		},
+	}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{
+		Transport: transport,
+	}
+	postGRPC(t, client, body)
+	return postGRPC(t, client, body)
+}
+
+func postGRPC(t *testing.T, client *http.Client, body []byte) string {
+	t.Helper()
+	post, err := http.NewRequestWithContext(t.Context(), http.MethodPost, memoryOrigin+exportFullMethod, bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("build the request: %v", err)
+	}
+	post.Header.Set(authorizationHeader, bearerOf(otlptest.Token))
+	post.Header.Set("Content-Type", "application/grpc")
+	post.Header.Set("Te", "trailers")
+	post.Header.Set("Grpc-Encoding", "gzip")
+	response, err := client.Do(post)
+	if err != nil {
+		t.Fatalf("send the request: %v", err)
+	}
+	if _, err := io.Copy(io.Discard, response.Body); err != nil {
+		t.Fatalf("read the answer: %v", err)
+	}
+	if err := response.Body.Close(); err != nil {
+		t.Fatalf("close the answer: %v", err)
+	}
+	return otlptest.GRPCStatus(response)
+}
+
+func TestEveryBodyRefusedForGoodOnGRPCIsCountedAndLogged(t *testing.T) {
+	tests := []struct {
+		name string
+		args []byte
+		want refusedBody
+	}{
+		{
+			name: "a body over the limit",
+			args: otlptest.GRPCMessage(t, otlptest.Gzip(t, make([]byte, MaxRecvMsgBytes+1)), true),
+			want: refusedBody{
+				GRPCStatus:  "8",
+				Undecodable: 2,
+				Records: []map[string]any{
+					{
+						"reason":   "body_too_large",
+						"token_id": "testtokenid2",
+					},
+				},
+			},
+		},
+		{
+			name: "a broken gzip body",
+			args: otlptest.GRPCMessage(t, []byte("not gzip at all"), true),
+			want: refusedBody{
+				GRPCStatus:  "13",
+				Undecodable: 2,
+				Records: []map[string]any{
+					{
+						"reason":   "unreadable",
+						"token_id": "testtokenid2",
+					},
+				},
+			},
+		},
+		{
+			name: "a second message in one call",
+			args: slices.Repeat(otlptest.GRPCMessage(t, nil, false), 2),
+			want: refusedBody{
+				GRPCStatus:  "13",
+				Undecodable: 2,
+				Records: []map[string]any{
+					{
+						"reason":   "second_message",
+						"token_id": "testtokenid2",
+					},
+				},
+			},
+		},
+		{
+			name: "a malformed body is counted once per request",
+			args: otlptest.GRPCMessage(t, otlptest.Message(resourceSpansField, []byte{truncatedTag}), false),
+			want: refusedBody{
+				GRPCStatus:  "13",
+				Undecodable: 2,
+				Records: []map[string]any{
+					{
+						"reason": "malformed",
+					},
+				},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				if diff := cmp.Diff(tt.want, refusedTwice(t, tt.args)); diff != "" {
+					t.Errorf("two refused requests (-want +got):\n%s", diff)
+				}
+			})
+		})
+	}
+}
+
+func refusedTwice(t *testing.T, body []byte) refusedBody {
+	t.Helper()
+	logs := &logtest.Buffer{}
+	setup := portFor(1, acceptingAll)
+	setup.logs = slog.NewJSONHandler(logs, nil)
+	inner := otlptest.ListenInMemory(listenerBufferBytes)
+	received := ingestOn(t.Context(), t, setup, Guards{
+		GRPC: otlptest.Limited(t, inner, ConnectionLimits(setup.maxConnections), wallclock.System{}),
+	})
+	serving := start(received.ServeGRPC)
+	answered := postTwice(t, inner, body)
+	synctest.Wait()
+	refused := refusedBody{
+		GRPCStatus:  answered,
+		Undecodable: received.Stats().Undecodable,
+		Records:     logtest.Picked(logs.All(t, "otlp.export.decode_rejected"), "reason", "token_id"),
+	}
+	if err := errors.Join(received.Close(), serving.result()); err != nil {
+		t.Errorf("stop the ingest: %v", err)
+	}
+	return refused
 }

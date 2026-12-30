@@ -64,7 +64,9 @@ func serveGRPC(server *grpc.Server, listener net.Listener) error {
 func serverOptions(guards Guards, codec *decodelimit.Codec, options Options) []grpc.ServerOption {
 	return []grpc.ServerOption{
 		grpc.InTapHandle(guards.Tap.handle),
-		grpc.ForceServerCodecV2(codec),
+		grpc.ForceServerCodecV2(grpcCodec{
+			Codec: codec,
+		}),
 		grpc.MaxRecvMsgSize(MaxRecvMsgBytes),
 		grpc.MaxHeaderListSize(MaxHeaderListBytes),
 		grpc.MaxConcurrentStreams(MaxConcurrentStreams),

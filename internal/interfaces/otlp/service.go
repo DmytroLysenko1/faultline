@@ -8,12 +8,16 @@ import (
 
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/mem"
 	"google.golang.org/grpc/peer"
+	"google.golang.org/grpc/status"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/application/ingestauth"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/decodelimit"
 	"github.com/DmytroLysenko1/faultline/pkg/recovery"
 )
 
@@ -25,6 +29,47 @@ const (
 
 type answeredError struct {
 	error
+	refusal string
+}
+
+type grpcRequest struct {
+	ptraceotlp.ExportRequest
+	decoded  bool
+	reported bool
+}
+
+func (r *grpcRequest) refusalOf(err error) string {
+	if r.reported {
+		return ""
+	}
+	switch status.Code(err) {
+	case codes.ResourceExhausted:
+		return refusedBodyTooLarge.String()
+	case codes.Internal:
+		return r.unreadable()
+	default:
+		return ""
+	}
+}
+
+func (r *grpcRequest) unreadable() string {
+	if r.decoded {
+		return reasonSecondMessage
+	}
+	return reasonUnreadable
+}
+
+type grpcCodec struct {
+	*decodelimit.Codec
+}
+
+func (c grpcCodec) Unmarshal(data mem.BufferSlice, value any) error {
+	err := c.Codec.Unmarshal(data, value)
+	if request, ok := value.(*grpcRequest); ok {
+		request.decoded = request.decoded || err == nil
+		request.reported = err != nil
+	}
+	return err
 }
 
 type exportAcceptor interface {
@@ -108,11 +153,16 @@ func (g guardedExport) panicked(ctx context.Context, caught *recovery.PanicError
 func grpcBody(held verdict, decode func(any) error) exportBody {
 	return exportBody{
 		read: func() (ptraceotlp.ExportRequest, error) {
-			request := ptraceotlp.NewExportRequest()
-			if err := decode(request); err != nil {
-				return request, answeredError{err}
+			request := &grpcRequest{
+				ExportRequest: ptraceotlp.NewExportRequest(),
 			}
-			return request, nil
+			if err := decode(request); err != nil {
+				return request.ExportRequest, answeredError{
+					error:   err,
+					refusal: request.refusalOf(err),
+				}
+			}
+			return request.ExportRequest, nil
 		},
 		abort: func() {
 			held.cancel(admission.ErrSlotHeldTooLong)
@@ -125,6 +175,7 @@ func (g guardedExport) fail(ctx context.Context, principal ingestauth.Principal,
 		return g.refuse(ctx, principal, err)
 	}
 	if answered, found := errors.AsType[answeredError](err); found {
+		g.events.bodyRefused(ctx, principal.TokenID, answered)
 		return answered.error
 	}
 	outcome := failureOf(err)
