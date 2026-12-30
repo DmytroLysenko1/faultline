@@ -106,6 +106,15 @@ func (s *Set) removeOldest() {
 	s.Size--
 }
 
+func (s *Set) reserve(size int) {
+	capacity := minCapacity
+	for capacity < size {
+		capacity *= growthFactor
+	}
+	s.ScopeByKey = make(map[ids.CallKey]Scope, size)
+	s.Ring = make([]Entry, min(capacity, s.Limit))
+}
+
 func (s *Set) grow() {
 	if s.Size < len(s.Ring) {
 		return

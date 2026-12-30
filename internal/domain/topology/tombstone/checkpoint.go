@@ -28,6 +28,7 @@ func Restore(limit int, latest time.Duration, r *checkpoint.Reader) (Set, error)
 		return Set{}, err
 	}
 	size, previous := r.Count(limit), time.Duration(math.MinInt64)
+	restored.reserve(size)
 	for range size {
 		previous = restored.readEntry(r, previous)
 	}

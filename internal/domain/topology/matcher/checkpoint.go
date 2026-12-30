@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/eventtime"
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/ids"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/operation"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/call"
@@ -76,6 +77,7 @@ func (s *Stats) counters() []*uint64 {
 
 func (m *Matcher) readQueue(r *checkpoint.Reader) {
 	pending, previous := r.Count(m.Limits.MaxPending), time.Duration(math.MinInt64)
+	m.PendingByKey = make(map[ids.CallKey]int, pending)
 	for range pending {
 		previous = m.readPending(r, previous)
 	}
