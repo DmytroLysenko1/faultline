@@ -62,6 +62,7 @@ func TestTheGraphIsServedWithTheBudgetAndTheTracerOfTheLayer(t *testing.T) {
 	config := &Config{
 		ResponseBudget: tooSmallResponseBudget,
 		Tracer:         tracer,
+		Clock:          clock.System{},
 		Logger:         logger,
 	}
 	built, err := config.newServer(routesOf(t, logger))
@@ -232,6 +233,7 @@ func TestAGraphServerWithoutAResponseBudgetIsRefused(t *testing.T) {
 	config := &Config{
 		ResponseBudget: noResponseBudget,
 		Tracer:         apiunittest.NoopTracer{},
+		Clock:          clock.System{},
 		Logger:         logger,
 	}
 	_, err := config.newServer(routesOf(t, logger))

@@ -110,6 +110,7 @@ func startAPI(t *testing.T, store *memgraph.Store) faultlinev1connect.GraphServi
 	logger := slog.New(slog.DiscardHandler)
 	options := connectapi.DefaultOptions(logger)
 	options.Refusals = apiunittest.Refusals(t, logger)
+	options.Clock = clock.System{}
 	mux, err := connectapi.NewMux(graphservice.NewHandler(query.NewGetGraph(store), logger), &options)
 	if err != nil {
 		t.Fatalf("NewMux: %v", err)

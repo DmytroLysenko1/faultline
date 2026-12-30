@@ -43,6 +43,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/limit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
@@ -207,6 +208,7 @@ func newMux(tb testing.TB, graphs reader, options *connectapi.Options) *http.Ser
 	tb.Helper()
 	served := *options
 	served.Refusals = apiunittest.Refusals(tb, options.Logger)
+	served.Clock = clock.System{}
 	mux, err := connectapi.NewMux(graphservice.NewHandler(query.NewGetGraph(graphs), options.Logger), &served)
 	if err != nil {
 		tb.Fatalf("NewMux: %v", err)
@@ -480,10 +482,16 @@ func TestDefaultOptions(t *testing.T) {
 	}
 }
 
-func TestAnAPIWithoutRefusalsIsNotBuilt(t *testing.T) {
+func TestAnAPIWithoutRefusalsOrAClockIsNotBuilt(t *testing.T) {
 	handler := graphservice.NewHandler(query.NewGetGraph(&staticReader{}), silentLogger())
-	if _, err := connectapi.NewMux(handler, defaultOptions()); !errors.Is(err, connectapi.ErrDependencyMissing) {
-		t.Errorf("NewMux without refusals = %v, want %v", err, connectapi.ErrDependencyMissing)
+	withoutRefusals := defaultOptions()
+	withoutRefusals.Clock = clock.System{}
+	withoutClock := defaultOptions()
+	withoutClock.Refusals = apiunittest.Refusals(t, silentLogger())
+	for _, options := range []*connectapi.Options{withoutRefusals, withoutClock} {
+		if _, err := connectapi.NewMux(handler, options); !errors.Is(err, connectapi.ErrDependencyMissing) {
+			t.Errorf("NewMux = %v, want %v", err, connectapi.ErrDependencyMissing)
+		}
 	}
 }
 
@@ -769,23 +777,66 @@ func (s pipeServer) checkFreeSlot(t *testing.T) {
 }
 
 func TestSlowRequestBodyReleasesTheSlot(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		options := defaultOptions()
-		options.MaxConcurrent = 1
-		server := servePipes(t, &staticReader{
-			Snapshot: smallSnapshot(),
-		}, options)
-		body, writer := io.Pipe()
-		postInBackground(t, server.transport(t, speakHTTP1), graphRequest(t, body))
-		t.Cleanup(func() {
-			if err := writer.Close(); err != nil {
-				t.Logf("close body writer: %v", err)
-			}
+	for major, speak := range httpVersions() {
+		t.Run(fmt.Sprintf("http%d", major), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				options := defaultOptions()
+				options.MaxConcurrent = 1
+				server := servePipes(t, &staticReader{
+					Snapshot: smallSnapshot(),
+				}, options)
+				body, writer := io.Pipe()
+				postInBackground(t, server.transport(t, speak), graphRequest(t, body))
+				t.Cleanup(func() {
+					if err := writer.Close(); err != nil {
+						t.Logf("close body writer: %v", err)
+					}
+				})
+				server.Served.checkAfter(t, 1, 5*time.Second)
+				server.Spoken.check(t, major)
+				server.checkFreeSlot(t)
+			})
 		})
-		server.Served.checkAfter(t, 1, connectapi.ReadTimeout)
-		server.Spoken.check(t, 1)
-		server.checkFreeSlot(t)
-	})
+	}
+}
+
+func checkAnswered(t *testing.T, graphs reader, speak func(*http.Protocols), contentType, body string) {
+	t.Helper()
+	server := servePipes(t, graphs, defaultOptions())
+	request := graphRequest(t, strings.NewReader(body))
+	request.Header.Set("Content-Type", contentType)
+	response, err := server.transport(t, speak).RoundTrip(request)
+	if err != nil {
+		t.Fatalf("GetGraph: %v", err)
+	}
+	defer closeBody(t, response)
+	if diff := cmp.Diff(http.StatusOK, response.StatusCode); diff != "" {
+		t.Errorf("status of a slow answer (-want +got):\n%s", diff)
+	}
+}
+
+func TestASlowAnswerOutlivesTheTimeOfTheBody(t *testing.T) {
+	bodies := map[string]string{
+		"application/proto": "",
+		"application/json":  "{}",
+	}
+	for contentType, body := range bodies {
+		for major, speak := range httpVersions() {
+			t.Run(fmt.Sprintf("%s over http%d", contentType, major), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					graphs := &blockingReader{
+						Snapshot: smallSnapshot(),
+						Entered:  make(chan struct{}, 1),
+						Release:  make(chan struct{}),
+					}
+					time.AfterFunc(2*connectapi.GraphBodyTimeout, func() {
+						close(graphs.Release)
+					})
+					checkAnswered(t, graphs, speak, contentType, body)
+				})
+			})
+		}
+	}
 }
 
 func postInBackground(t *testing.T, transport *http.Transport, request *http.Request) {

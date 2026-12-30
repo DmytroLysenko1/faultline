@@ -120,6 +120,7 @@ func (c *Config) newServer(routes Routes) (*http.Server, error) {
 	options := connectapi.DefaultOptions(c.Logger)
 	options.TracerProvider = c.Tracer.TracerProvider()
 	options.ResponseBudget = c.ResponseBudget
+	options.Clock = c.Clock
 	handler, err := routes(&options)
 	if err != nil {
 		return nil, err

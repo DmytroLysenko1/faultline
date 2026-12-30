@@ -46,6 +46,7 @@ type Options struct {
 	MaxConcurrentReflection int64
 	ResponseBudget          int64
 	Refusals                *limit.Refusals
+	Clock                   timeSource
 	Logger                  *slog.Logger
 	TracerProvider          trace.TracerProvider
 }
@@ -65,7 +66,7 @@ func DefaultOptions(logger *slog.Logger) Options {
 }
 
 func NewMux(graphs faultlinev1connect.GraphServiceHandler, options *Options) (*http.ServeMux, error) {
-	if options.Refusals == nil {
+	if options.Refusals == nil || options.Clock == nil {
 		return nil, ErrDependencyMissing
 	}
 	mux := http.NewServeMux()
@@ -75,7 +76,12 @@ func NewMux(graphs faultlinev1connect.GraphServiceHandler, options *Options) (*h
 	if err != nil {
 		return nil, fmt.Errorf("admit %s: %w", faultlinev1connect.GraphServiceGetGraphProcedure, err)
 	}
-	mux.Handle(faultlinev1connect.GraphServiceGetGraphProcedure, limit.New(admitted, options.MaxConcurrent, options.Refusals))
+	prompt := &promptBody{
+		Next:   admitted,
+		Clock:  options.Clock,
+		Logger: options.Logger,
+	}
+	mux.Handle(faultlinev1connect.GraphServiceGetGraphProcedure, limit.New(prompt, options.MaxConcurrent, options.Refusals))
 	mountReflection(mux, options)
 	return mux, nil
 }
