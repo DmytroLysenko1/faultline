@@ -31,9 +31,7 @@ func TestIdleExitsZeroOnlyAfterTheSignal(t *testing.T) {
 		notify.Send()
 		got.Exit = <-exits
 
-		want := idleOutcome{
-			Exit: exitOK,
-		}
+		want := idleOutcome{}
 		if diff := cmp.Diff(want, got); diff != "" {
 			t.Errorf("idle (-want +got):\n%s", diff)
 		}

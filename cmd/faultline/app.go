@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
+	"strings"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/tokenscli"
@@ -12,17 +13,24 @@ import (
 )
 
 const (
-	commandAll  = "all"
-	usageHead   = "usage: faultline all | ingester | processor | provision | "
-	usageTail   = " | idle"
-	exitOK      = int(rolestack.ExitOK)
-	exitFailure = int(rolestack.ExitFailure)
+	commandAll     = "all"
+	usagePrefix    = "usage: faultline "
+	usageSeparator = " | "
+	exitOK         = int(rolestack.ExitOK)
+	exitFailure    = int(rolestack.ExitFailure)
 )
 
 var errUsage = cliusage.Refused(usage())
 
 func usage() string {
-	return usageHead + commandTokens + " " + tokenscli.ActionNames() + usageTail
+	return usagePrefix + strings.Join([]string{
+		commandAll,
+		commandIngester,
+		commandProcessor,
+		commandProvision,
+		commandTokens + " " + tokenscli.ActionNames(),
+		commandIdle,
+	}, usageSeparator)
 }
 
 type process struct {
