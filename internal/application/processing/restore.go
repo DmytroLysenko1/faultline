@@ -26,24 +26,11 @@ type restoreRequest struct {
 	options   []topology.Option
 }
 
-func Restore(
-	ctx context.Context,
-	source checkpointSource,
-	partition uint16,
-	limits *topology.Limits,
-	startedAt time.Time,
-	options ...topology.Option,
-) (Restored, error) {
-	request := restoreRequest{
-		partition: partition,
-		limits:    limits,
-		startedAt: startedAt,
-		options:   options,
-	}
-	meta, checkpoint, err := source.Latest(ctx, partition)
-	restored, err := request.from(&meta, checkpoint, err)
+func (r *restoreRequest) latest(ctx context.Context, source checkpointSource) (Restored, error) {
+	meta, checkpoint, err := source.Latest(ctx, r.partition)
+	restored, err := r.from(&meta, checkpoint, err)
 	if checkpoint != nil {
-		err = request.closeInto(checkpoint, err)
+		err = r.closeInto(checkpoint, err)
 	}
 	if err != nil {
 		return Restored{}, err

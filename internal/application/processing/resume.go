@@ -79,7 +79,7 @@ func refusedTarget(ctx context.Context, store checkpointResumer, err error) *Dis
 }
 
 func (r *ResumeRequest) once(ctx context.Context, store checkpointResumer) (Resumed, error) {
-	restored, err := Restore(ctx, store, r.Partition, r.Limits, r.StartedAt, r.Options...)
+	restored, err := r.restoreRequest().latest(ctx, store)
 	if err != nil {
 		return r.afterFailure(ctx, store, err)
 	}

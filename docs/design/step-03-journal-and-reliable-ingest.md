@@ -77,7 +77,7 @@ NATS JetStream: P стримов SPANS_P<n> (Limits или Interest — по с�
                 [3b] KV ingest_tokens
 
 РОЛЬ processor (на каждую свою партицию; в шаге 3 — одна) ──────────────────────────────────────────────
-аренда processor.p<n> (kv.Create → эпоха) ──► checkpoint.Store.Latest(p<n>) → processing.Restore ──► topology.RestoreBuilder (или пустой)
+аренда processor.p<n> (kv.Create → эпоха) ──► checkpoint.Store.Latest(p<n>) → processing.Resume ──► topology.RestoreBuilder (или пустой)
 natsjs/feed.Feed: чтение с позиции чекпоинта + 1 ── насос: заголовок → кредит → Decode → ReceivedAt → доставка
      обслуживание: аренда, личность стрима, пульс (CAS, только догнав стрим)
 processing.Pipeline ◄── [spanFeed].Receive ── Apply → Fire → Snapshot → Publish → Release (только кредит)
