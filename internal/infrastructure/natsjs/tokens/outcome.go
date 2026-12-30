@@ -133,14 +133,10 @@ func byReason(rules map[natsjs.Reason]next, err error) next {
 }
 
 func freshSettled(state keyState) next {
-	switch state {
-	case keyForeign:
-		return fail(tokenadmin.ErrIDTaken)
-	case keyAbsent, keyPresent, keyOwn, keyUnreadable:
+	if state == keyUnreadable {
 		return done()
-	case keyInvalid:
 	}
-	return fail(tokenadmin.ErrOutcomeUnknown)
+	return registerSettled(state, moveFail)
 }
 
 func registerSettled(state keyState, ifAbsent move) next {

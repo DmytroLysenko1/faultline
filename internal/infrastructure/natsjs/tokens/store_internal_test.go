@@ -1,10 +1,13 @@
 package tokens
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/DmytroLysenko1/faultline/internal/application/tokenadmin"
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
+	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/natsjstest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
 
@@ -35,5 +38,24 @@ func TestListNamesTheInvalidEntriesAndNeverATokenUsedAsAKey(t *testing.T) {
 	}, []any{
 		ids(listing.Grants),
 		listing.Invalid,
+	})
+}
+
+func TestATokenGoneRightAfterItsAcknowledgedWriteIsNoSuccess(t *testing.T) {
+	l := startLossy(t)
+	store := openStore(t, l.conn)
+	grant := testGrant(t, 42)
+	l.proxy.Intercept(once(natsjstest.StreamMsgGetAPIPrefix, func() natsjstest.Verdict {
+		if _, err := purge(t.Context(), l.raw, StreamName, keyOf(grant.ID)); err != nil {
+			t.Errorf("purge before the read-back: %v", err)
+		}
+		return natsjstest.Forward()
+	}))
+
+	err := store.Register(settleContext(t, settleTime), &grant)
+
+	difftest.Assert(t, "unknown outcome, never a plain refusal", []any{true, false}, []any{
+		errors.Is(err, tokenadmin.ErrOutcomeUnknown),
+		tokenadmin.WriteRefused(err),
 	})
 }
