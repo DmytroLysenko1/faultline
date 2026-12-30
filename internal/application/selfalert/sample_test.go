@@ -27,6 +27,7 @@ const (
 
 	pairingEvicted    = 61
 	tombstonesEvicted = 62
+	leftOutOfGraph    = 216
 )
 
 func crowd(count int) []resource.ServiceRef {
@@ -66,6 +67,9 @@ func observedSnapshot(owners []resource.ServiceRef, watermarkKnown bool) *topolo
 	snapshot.PairingStats.EvictedCaller = 63
 	snapshot.PairingStats.Expired = 64
 	snapshot.PairingStats.TombstoneEvicted = tombstonesEvicted
+	snapshot.GraphStats.GraphOverflow = 71
+	snapshot.GraphStats.UnansweredOverflow = 72
+	snapshot.GraphStats.NodeOverflow = 73
 	return snapshot
 }
 
@@ -85,6 +89,7 @@ func observedSample(owners []resource.ServiceRef, watermarkKnown bool) *selfaler
 				DroppedSamples:    droppedSamples,
 				PairingEvicted:    pairingEvicted,
 				TombstonesEvicted: tombstonesEvicted,
+				LeftOutOfGraph:    leftOutOfGraph,
 			},
 		},
 		Tokens: &selfalert.Tokens{
@@ -164,6 +169,7 @@ func TestASampleCountsOnlyWhatGrewSinceTheRestoredTotals(t *testing.T) {
 				DroppedSamples:    40,
 				PairingEvicted:    60,
 				TombstonesEvicted: 60,
+				LeftOutOfGraph:    200,
 			},
 			want: selfalert.Totals{
 				Offered:           2,
@@ -172,6 +178,7 @@ func TestASampleCountsOnlyWhatGrewSinceTheRestoredTotals(t *testing.T) {
 				DroppedSamples:    3,
 				PairingEvicted:    1,
 				TombstonesEvicted: 2,
+				LeftOutOfGraph:    16,
 			},
 		},
 		{
@@ -183,6 +190,7 @@ func TestASampleCountsOnlyWhatGrewSinceTheRestoredTotals(t *testing.T) {
 				DroppedSamples:    1_000,
 				PairingEvicted:    1_000,
 				TombstonesEvicted: 1_000,
+				LeftOutOfGraph:    1_000,
 			},
 			want: selfalert.TotalsOf(observedSnapshot(nil, true)),
 		},

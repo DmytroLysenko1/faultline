@@ -575,6 +575,7 @@ func TestEveryRolePrintsExactlyItsAlerts(t *testing.T) {
 		"windows.sketch_budget_exhausted",
 		"pairing.saturated",
 		"pairing.tombstones_evicting",
+		"graph.limit_reached",
 		"feed.lag_high",
 		"journal.sequence_gap",
 		"journal.poison_records",

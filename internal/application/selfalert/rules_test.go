@@ -267,3 +267,16 @@ func TestPairingEvictionsRaiseTheirOwnAlerts(t *testing.T) {
 		})
 	}
 }
+
+func TestServicesAndCallsLeftOutOfAFullGraphRaiseOneAlert(t *testing.T) {
+	leftOut := counted(selfalert.Totals{
+		LeftOutOfGraph: 1,
+	})
+
+	got := replay([]selfalert.Sample{counted(selfalert.Totals{}), leftOut, leftOut, leftOut})
+
+	want := [][]outcome{nil, raised("graph.limit_reached"), nil, cleared("graph.limit_reached", false)}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("transitions per report (-want +got):\n%s", diff)
+	}
+}

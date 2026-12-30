@@ -40,6 +40,7 @@ type Totals struct {
 	DroppedSamples    uint64
 	PairingEvicted    uint64
 	TombstonesEvicted uint64
+	LeftOutOfGraph    uint64
 }
 
 type Tokens struct {
@@ -88,7 +89,7 @@ type Stream struct {
 }
 
 func TotalsOf(snapshot *topology.Snapshot) Totals {
-	traffic, pairing := &snapshot.TrafficStats, &snapshot.PairingStats
+	traffic, pairing, limited := &snapshot.TrafficStats, &snapshot.PairingStats, &snapshot.GraphStats
 	return Totals{
 		Offered:           traffic.Subjects.Offered,
 		Reassigned:        traffic.Subjects.Reassigned,
@@ -96,6 +97,7 @@ func TotalsOf(snapshot *topology.Snapshot) Totals {
 		DroppedSamples:    traffic.Sketch.DroppedSamples,
 		PairingEvicted:    pairing.Evicted,
 		TombstonesEvicted: pairing.TombstoneEvicted,
+		LeftOutOfGraph:    limited.GraphOverflow + limited.UnansweredOverflow + limited.NodeOverflow,
 	}
 }
 
@@ -107,6 +109,7 @@ func (t Totals) since(restored Totals) Totals {
 		DroppedSamples:    grown(t.DroppedSamples, restored.DroppedSamples),
 		PairingEvicted:    grown(t.PairingEvicted, restored.PairingEvicted),
 		TombstonesEvicted: grown(t.TombstonesEvicted, restored.TombstonesEvicted),
+		LeftOutOfGraph:    grown(t.LeftOutOfGraph, restored.LeftOutOfGraph),
 	}
 }
 

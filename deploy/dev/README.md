@@ -207,7 +207,7 @@ faultline watches itself and logs one line when an alert starts (Warn, `state=ra
 | `ok` | the last answer of the source was good |
 | `unknown` | nothing proves either: the source has not answered yet or its answer is too old, a ratio has too little traffic, or a bad value has not lasted long enough to raise the alert |
 
-`ingester` prints 10 alerts (`auth.*`, `nats.*` and `journal.stream_near_full`), `processor` 16 (`windows.*`, `pairing.*`, `feed.lag_high`, the other `journal.*`, `checkpoint.stale` and `nats.*`), `all` prints all 23. Every replica judges for itself, so one cause can raise the same alert on each `ingester`. The `auth.*` alerts, `nats.write_not_denied` and `nats.write_probe_stale` are explained under [Tokens](#tokens).
+`ingester` prints 10 alerts (`auth.*`, `nats.*` and `journal.stream_near_full`), `processor` 17 (`windows.*`, `pairing.*`, `graph.limit_reached`, `feed.lag_high`, the other `journal.*`, `checkpoint.stale` and `nats.*`), `all` prints all 24. Every replica judges for itself, so one cause can raise the same alert on each `ingester`. The `auth.*` alerts, `nats.write_not_denied` and `nats.write_probe_stale` are explained under [Tokens](#tokens).
 
 When several are on, start with the first of them in this list: `auth.token_directory_stale` (all ingest is refused), `nats.state_unread` (the roles are blind, the alerts about the journal rest on it), `journal.stream_near_full` (soon all ingest is refused), `journal.sequence_gap` (records are lost), `feed.lag_high`, `checkpoint.stale`, `journal.poison_records`, `windows.watermark_lag_high`, then the rest.
 
@@ -222,6 +222,7 @@ When several are on, start with the first of them in this list: `auth.token_dire
 | `journal.heartbeat_conflict_unread` | the idle heartbeat met a record that the feed has not read (`feed.heartbeat_conflicts_unread`): windows of a silent stream are not closed | is `feed.read` growing? If not, the consumer is stuck: restart the processor, it resumes from its checkpoint |
 | `pairing.saturated` | more calls wait for their second half than `max_pending`, the oldest were dropped (`pairing.evicted`): edges are missing calls | raise `PAIRING_MAX_PENDING` together with `GOMEMLIMIT`, or shorten `PAIRING_TTL` |
 | `pairing.tombstones_evicting` | the memory of finished calls is full (`pairing.tombstone_evicted`): a span sent twice may be counted twice | shorten `TOMBSTONE_TTL`, or raise `TOMBSTONE_MAX` together with `GOMEMLIMIT` |
+| `graph.limit_reached` | the graph holds as many services or edges as it may, and in the last report new ones were left out: the map is not complete (`graph.node_overflow`, `graph.graph_overflow` and `graph.unanswered_overflow` count what was left out) | does a sender put a pod id or another changing value into `service.name`? Correct that first. If all services are real, raise `GRAPH_MAX_NODES` or `GRAPH_MAX_EDGES` together with `GOMEMLIMIT` |
 | `windows.watermark_lag_high` | the event time stands still or is far behind the clock | does traffic arrive (`ingest.accepted_spans`), is `feed.read` growing? |
 | `windows.late_drop_ratio_high` | more than 1 % of the calls came after their window had closed | the senders' queues and retries; `WATERMARK_DELAY` |
 | `windows.clock_skew_ratio_high` | more than 1 % of the calls carry a time ahead of the clock | NTP on the hosts that send |
