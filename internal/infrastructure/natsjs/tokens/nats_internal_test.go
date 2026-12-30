@@ -64,9 +64,9 @@ type bed struct {
 	js      jetstream.JetStream
 }
 
-func startBed(t *testing.T, nodes int) *bed {
+func startBed(t *testing.T, nodes int, configure ...func(*server.Options)) *bed {
 	t.Helper()
-	cluster := natsjstest.Start(t, nodes)
+	cluster := natsjstest.Start(t, nodes, configure...)
 	js := natsjstest.JetStream(t, strings.Join(cluster.URLs(), ","))
 	return &bed{
 		cluster: cluster,

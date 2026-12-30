@@ -23,14 +23,27 @@ const (
 
 var issuedAt = time.Date(2026, time.November, 21, 12, 0, 0, 123, time.UTC)
 
+type generatedToken struct {
+	Token credential.IngestToken
+	Grant credential.Grant
+}
+
 func testGrant(t *testing.T, seed byte) credential.Grant {
 	t.Helper()
+	return testToken(t, seed).Grant
+}
+
+func testToken(t *testing.T, seed byte) generatedToken {
+	t.Helper()
 	random := slices.Concat([]byte{seed, seed >> idSymbolBits}, bytes.Repeat([]byte{seed}, tokenBytes-idSeedBytes))
-	_, grant, err := credential.Generate(bytes.NewReader(random), tenanttest.Tenant, issuedAt)
+	token, grant, err := credential.Generate(bytes.NewReader(random), tenanttest.Tenant, issuedAt)
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
-	return grant
+	return generatedToken{
+		Token: token,
+		Grant: grant,
+	}
 }
 
 func digestText(t *testing.T, grant *credential.Grant) string {

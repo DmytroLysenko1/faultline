@@ -207,6 +207,11 @@ func start(t *testing.T, w *world) *running {
 	if err := directory.load(t.Context()); err != nil {
 		t.Fatalf("load: %v", err)
 	}
+	return keepChecking(t, directory)
+}
+
+func keepChecking(t *testing.T, directory *Directory) *running {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	r := &running{
 		directory: directory,
