@@ -22,6 +22,7 @@ stop_seconds=30
 ready_seconds=120
 poll_seconds=0.2
 settled_polls=3
+cut_mark='"incomplete":true'
 cgroup_root=/sys/fs/cgroup/system.slice
 started=()
 fault_nodes=()
@@ -337,11 +338,14 @@ stop_program() {
 	for name in "${program_units[@]}"; do
 		sudo systemctl stop "load-$name.service" 2>/dev/null || true
 		[[ "$(state_of "$name")" == inactive ]] || stopped+=("$name on TERM")
+		if grep -q "$cut_mark" "$out/$name.log"; then
+			log "the stop budget of $name cut its final statistics, the line is not used and final_stats will not pass"
+		fi
 	done
 }
 
 last_stats() {
-	grep '"msg":"pipeline.stats"' "$out/$1.log" | tail -n 1 || true
+	grep '"msg":"pipeline.stats"' "$out/$1.log" | grep -v "$cut_mark" | tail -n 1 || true
 }
 
 describe_run() {

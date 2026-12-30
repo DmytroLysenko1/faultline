@@ -178,18 +178,29 @@ func (u *statsUnit) filled(ctx context.Context, sample *selfalert.Sample) bool {
 }
 
 func (u *statsUnit) report(ctx context.Context, final bool) {
+	groups, whole := u.groups(ctx)
+	if !whole && !final {
+		return
+	}
 	attrs := []slog.Attr{slog.Bool("final", final)}
+	if !whole {
+		attrs = append(attrs, slog.Bool("incomplete", true))
+	}
+	attrs = append(attrs, groups...)
+	attrs = append(attrs, alertsGroup(u.alerts.Alerts()))
+	u.logger.LogAttrs(ctx, slog.LevelInfo, EventPipelineStats, attrs...)
+}
+
+func (u *statsUnit) groups(ctx context.Context) ([]slog.Attr, bool) {
+	var collected []slog.Attr
 	layers := u.layers()
 	for index := range layers {
 		if ctx.Err() != nil {
-			return
+			return collected, false
 		}
-		groups := layers[index].StatsGroups
-		if groups == nil {
-			continue
+		if groups := layers[index].StatsGroups; groups != nil {
+			collected = append(collected, groups(ctx)...)
 		}
-		attrs = append(attrs, groups(ctx)...)
 	}
-	attrs = append(attrs, alertsGroup(u.alerts.Alerts()))
-	u.logger.LogAttrs(ctx, slog.LevelInfo, EventPipelineStats, attrs...)
+	return collected, true
 }

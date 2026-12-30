@@ -90,6 +90,40 @@ func balancedStats(t *testing.T, matched uint64, statsRevision uint64) string {
 	})
 }
 
+func unbalancedStats(t *testing.T) string {
+	t.Helper()
+	return statsLog(t, map[string]any{
+		"revision": revision - 1,
+		"pairing": map[string]uint64{
+			"observed": 10,
+			"matched":  4,
+		},
+	})
+}
+
+func cutStats(t *testing.T) string {
+	t.Helper()
+	return statsLog(t, map[string]any{
+		"final":      true,
+		"incomplete": true,
+	})
+}
+
+func linesThatOnlyMentionStats() string {
+	return `{"msg":"lifecycle.state","hint":"the counts are in pipeline.stats"}` + "\n" + "pipeline.stats cut in the mid"
+}
+
+func statsOfAnotherShape(t *testing.T) string {
+	t.Helper()
+	return statsLog(t, map[string]any{
+		"revision": "seven",
+		"pairing": map[string]uint64{
+			"observed": 2,
+			"matched":  1,
+		},
+	})
+}
+
 func renderGraph(t *testing.T, built *faultlinev1.Graph) string {
 	t.Helper()
 	var out bytes.Buffer
@@ -194,16 +228,66 @@ func TestDemoCheckVerdicts(t *testing.T) {
 		{
 			Name: "I1 does not balance",
 			Args: func(t *testing.T) fixture {
-				stats := statsLog(t, map[string]any{
-					"revision": revision - 1,
-					"pairing":  map[string]uint64{"observed": 10, "matched": 4},
-				})
-				return fixture{edges: passingEdges(), stats: stats}
+				return fixture{
+					edges: passingEdges(),
+					stats: unbalancedStats(t),
+				}
 			},
-			Want: outcome{Code: exitFailed, Lines: []string{
-				"I1 observed != 2*matched+duplicate+unpairable+evicted+expired+pending: 10 != 8",
-				"2/2 required, 1 optional, 3 edges, I1 broken, I3 skipped",
-			}},
+			Want: outcome{
+				Code: exitFailed,
+				Lines: []string{
+					"I1 observed != 2*matched+duplicate+unpairable+evicted+expired+pending: 10 != 8",
+					"2/2 required, 1 optional, 3 edges, I1 broken, I3 skipped",
+				},
+			},
+		},
+		{
+			Name: "a cut stats line does not hide the unbalanced whole line before it",
+			Args: func(t *testing.T) fixture {
+				return fixture{
+					edges: passingEdges(),
+					stats: unbalancedStats(t) + cutStats(t),
+				}
+			},
+			Want: outcome{
+				Code: exitFailed,
+				Lines: []string{
+					"I1 observed != 2*matched+duplicate+unpairable+evicted+expired+pending: 10 != 8",
+					"2/2 required, 1 optional, 3 edges, I1 broken, I3 skipped",
+				},
+			},
+		},
+		{
+			Name: "lines that only mention the statistics do not replace them",
+			Args: func(t *testing.T) fixture {
+				return fixture{
+					edges: passingEdges(),
+					stats: unbalancedStats(t) + linesThatOnlyMentionStats(),
+				}
+			},
+			Want: outcome{
+				Code: exitFailed,
+				Lines: []string{
+					"I1 observed != 2*matched+duplicate+unpairable+evicted+expired+pending: 10 != 8",
+					"2/2 required, 1 optional, 3 edges, I1 broken, I3 skipped",
+				},
+			},
+		},
+		{
+			Name: "a stats line with a field of another type does not replace the whole line before it",
+			Args: func(t *testing.T) fixture {
+				return fixture{
+					edges: passingEdges(),
+					stats: unbalancedStats(t) + statsOfAnotherShape(t),
+				}
+			},
+			Want: outcome{
+				Code: exitFailed,
+				Lines: []string{
+					"I1 observed != 2*matched+duplicate+unpairable+evicted+expired+pending: 10 != 8",
+					"2/2 required, 1 optional, 3 edges, I1 broken, I3 skipped",
+				},
+			},
 		},
 		{
 			Name: "I3 does not balance on the same revision",
@@ -279,6 +363,14 @@ func TestDemoCheckRejectsBrokenInput(t *testing.T) {
 		Want string
 	}{
 		{Name: "no pipeline.stats in the log", Args: fixture{edges: passingEdges(), stats: "{}\n"}, Want: errNoStats.Error()},
+		{
+			Name: "every pipeline.stats line in the log is cut",
+			Args: fixture{
+				edges: passingEdges(),
+				stats: cutStats(t),
+			},
+			Want: errNoStats.Error(),
+		},
 		{Name: "graph is not JSON", Args: fixture{graph: "{not json", stats: "{}\n"}, Want: "parse graph"},
 		{
 			Name: "optional edge without a reason",

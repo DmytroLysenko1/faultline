@@ -33,7 +33,7 @@ A passing run ends with:
 demo-1: demo passed; graph in tmp/demo/graph.json
 ```
 
-The optional count changes from run to run. I3 (the sum of edge calls equals `matched − graph_overflow`) is checked only when the last `pipeline.stats` record has the same revision as the exported graph; under live traffic the graph usually moves on between the two, so `skipped` is normal.
+The optional count changes from run to run. I3 (the sum of edge calls equals `matched − graph_overflow`) is checked only when the last whole `pipeline.stats` record has the same revision as the exported graph; under live traffic the graph usually moves on between the two, so `skipped` is normal.
 
 Expect a large share of `expired` halves in `pipeline.stats`: the load generator calls `frontend-proxy` without client spans, and Envoy's client spans to some upstreams get no server span back. These are visible as `unanswered_calls` on the caller node and never become edges.
 
@@ -77,7 +77,7 @@ make demo-2
 The same steps as `make demo-1`, logged as `demo-2: …`, with two stricter checks (`democheck -red`):
 
 1. The poll in step 6 waits, still for up to 5 minutes, until every required edge also has a **final** window with `requests > 0` and `latency_samples > 0`, and every service that receives a required edge has a final window of its own. With the default 10 s windows and 30 s watermark delay the first finals appear about 40 s after traffic starts.
-2. The full check also reads the last `pipeline.stats` line and checks, from that one line:
+2. The full check also reads the last whole `pipeline.stats` line (a line with `incomplete=true` is left out) and checks, from that one line:
    - I6 — for each engine (`subjects`, `operations`, `overflow`): `offered = on_time + late_accepted + late_dropped + no_watermark`;
    - I10 — `graph.calls_total + graph.served_total = windows.subjects.offered`;
    - I11 — `operations.offered + overflow.offered = subjects.offered`, `operations.late_dropped = subjects.late_dropped`, `operations.series ≤ operations.capacity`;
@@ -202,7 +202,7 @@ A newer `config_version` means the image is older than the topology: roll the im
 
 ### Self-alerts
 
-faultline watches itself and logs one line when an alert starts (Warn, `state=raised`) and one when it ends (Info, `state=cleared`). The name of the alert is the `msg` of the line. Every `pipeline.stats` line, once in 30 s, also carries the group `alerts` with the state of every alert of the role:
+faultline watches itself and logs one line when an alert starts (Warn, `state=raised`) and one when it ends (Info, `state=cleared`). The name of the alert is the `msg` of the line. Every `pipeline.stats` line, once in 30 s, also carries the group `alerts` with the state of every alert of the role. The last line of a stopping process has `final=true`; `incomplete=true` beside it means that the stop budget ended first and some groups are missing. The states of an alert:
 
 | State | What it says |
 |---|---|

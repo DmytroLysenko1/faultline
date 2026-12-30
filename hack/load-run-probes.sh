@@ -100,7 +100,7 @@ stand_in_for_the_machine() {
 		stop)
 			[[ "$now" == active ]] || return 0
 			[[ -z "$survives" ]] || return 1
-			jq -c '{msg: "pipeline.stats"} + ., {msg: "pipeline.stopped"}' "$fixture/stats.json" >>"$out/${unit:5:${#unit}-13}.log"
+			jq -c "{msg: \"pipeline.stats\"} + ($stats_at_stop), {msg: \"pipeline.stopped\"}" "$fixture/stats.json" >>"$out/${unit:5:${#unit}-13}.log"
 			command rm "$box/units/$unit"
 			[[ "$unit" != "load-$stops_badly.service" ]] || echo failed >"$box/units/$unit"
 			;;
@@ -121,7 +121,7 @@ chain() {
 		set -e
 		export fixture box shown_late=0 no_result="" loadgen_code=0
 		machine=Linux cpus=4 taken_port="" silent_queue="" rm_fails="" silent_port=none queue_until=0 dead_letter="" leader=nats-1 cut_until=0
-		dies=none dies_at=0 dies_without_an_error="" no_answer="" survives="" stops_badly="" stopped_at=""
+		dies=none dies_at=0 dies_without_an_error="" no_answer="" survives="" stops_badly="" stopped_at="" stats_at_stop=.
 		export TMPDIR="$box/a bin" LOAD_TOOLS="$box/a bin" LOAD_PROGRAM="$box/a bin" LOAD_RATE=5 LOAD_FAULTS="20:kill-all" LOAD_EXPECT=retries
 		# shellcheck disable=SC2163
 		(($# == 0)) || export "$@"
@@ -258,6 +258,12 @@ if chosen; then
 	stopped "a bad end on TERM is named" "ingester on TERM"
 fi
 run "systemd does not answer" "systemd does not tell the state of generator, exit 1" no_answer=yes
+run "the final statistics are cut" "false final_stats=wrong, exit 1" stats_at_stop='(.final = false), (.incomplete = true)'
+if chosen; then
+	said "the cut statistics are explained" "the stop budget of all cut its final statistics, the line is not used and final_stats will not pass" \
+		"$(sed -n 's/^[0-9:]* load: \(the stop budget .*\)/\1/p' "$box/stderr")"
+fi
+run "only cut statistics" "false observed=no data, final_stats=no data, nothing_after_export=no data, exit 1" stats_at_stop='.incomplete = true'
 run "a process outlives KILL" "all still runs after KILL, exit 1, left: load-all.service load-generator.service load-nats-0.service" survives=yes
 run "the load ended before the last fault" "false faults=wrong, exit 1" LOAD_FAULTS="20:kill-all 500:stop-nats"
 run "an unknown fault" "unknown fault kill-everything, exit 1" LOAD_FAULTS="20:kill-everything"
