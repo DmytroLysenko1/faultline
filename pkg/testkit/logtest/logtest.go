@@ -1,7 +1,6 @@
 package logtest
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -58,11 +57,10 @@ func (b *Buffer) Records(t *testing.T) []map[string]any {
 	var records []map[string]any
 	written := b.buffer.Bytes()
 	complete := written[:bytes.LastIndexByte(written, '\n')+1]
-	scanner := bufio.NewScanner(bytes.NewReader(complete))
-	for scanner.Scan() {
+	for line := range bytes.Lines(complete) {
 		record := map[string]any{}
-		if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {
-			t.Fatalf("log line is not JSON: %v", err)
+		if err := json.Unmarshal(line, &record); err != nil {
+			t.Fatalf("log line is not JSON: %v\n%s", err, line)
 		}
 		records = append(records, record)
 	}

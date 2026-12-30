@@ -1,8 +1,6 @@
 package demo_test
 
 import (
-	"bufio"
-	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -63,9 +61,8 @@ func linesOf(t *testing.T, path string) []string {
 		t.Fatalf("read %s: %v", path, err)
 	}
 	var lines []string
-	scanner := bufio.NewScanner(bytes.NewReader(raw))
-	for scanner.Scan() {
-		lines = append(lines, strings.TrimSpace(scanner.Text()))
+	for line := range strings.Lines(string(raw)) {
+		lines = append(lines, strings.TrimSpace(line))
 	}
 	return lines
 }
