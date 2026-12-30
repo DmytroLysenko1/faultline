@@ -2,6 +2,7 @@ package connectapi
 
 import (
 	"io"
+	"log/slog"
 	"net/http"
 	"time"
 )
@@ -33,6 +34,7 @@ func NewServer(handler http.Handler, options *Options) *http.Server {
 		WriteTimeout:      options.Timeout + options.SendTimeout,
 		IdleTimeout:       IdleTimeout,
 		Protocols:         protocols,
+		ErrorLog:          slog.NewLogLogger(options.Logger.Handler(), slog.LevelWarn),
 		HTTP2: &http.HTTP2Config{
 			WriteByteTimeout: options.SendTimeout,
 		},

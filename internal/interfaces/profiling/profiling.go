@@ -101,19 +101,20 @@ func (u *unit) Start(ctx context.Context, sup rolestack.Supervisor) error {
 	u.cancelProfiles = cancel
 	u.sup = sup
 	u.handler = newHandler(u.config.Clock)
-	u.server = newServer(profiles, u.handler)
+	u.server = newServer(profiles, u.handler, u.config.Logger)
 	sup.Spawn(Component, func() error {
 		return rolestack.WithoutSentinel(u.server.Serve(listener), http.ErrServerClosed)
 	})
 	return nil
 }
 
-func newServer(profiles context.Context, handler http.Handler) *http.Server {
+func newServer(profiles context.Context, handler http.Handler, logger *slog.Logger) *http.Server {
 	return &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: readHeaderTimeout,
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       idleTimeout,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 		BaseContext: func(net.Listener) context.Context {
 			return profiles
 		},
