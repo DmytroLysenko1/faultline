@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 
@@ -91,15 +92,12 @@ func start(t *testing.T) *system {
 
 func (s *system) startPipeline(t *testing.T) *memgraph.Store {
 	t.Helper()
-	clock := clocktest.Fixed{
-		At: time.Unix(0, 0),
-	}
 	builder := processingtest.NewBuilder(t)
 	store, err := memgraph.New(builder.Snapshot())
 	if err != nil {
 		t.Fatalf("memgraph.New: %v", err)
 	}
-	pipeline := processingtest.NewPipeline(t, s.journal, builder, store, clock)
+	pipeline := processingtest.NewPipeline(t, s.journal, builder, store, clock.System{})
 	s.pipeline.Go(func() {
 		s.runErr = pipeline.Run(t.Context())
 	})

@@ -36,10 +36,9 @@ const (
 )
 
 type run struct {
-	Windows    []topologytest.LoggedWindow
-	Late       []topologytest.LoggedLateness
-	Snapshots  []*topology.Snapshot
-	Structures []bool
+	Windows   []topologytest.LoggedWindow
+	Late      []topologytest.LoggedLateness
+	Snapshots []*topology.Snapshot
 }
 
 type journal struct {
@@ -150,7 +149,6 @@ func (j *journal) replay(t *testing.T, builder *topology.Builder, log *topologyt
 			builder.Fire()
 		}
 		if j.looks[i] {
-			observed.Structures = append(observed.Structures, builder.StructureChanged())
 			observed.Snapshots = append(observed.Snapshots, builder.Snapshot())
 		}
 	}
@@ -197,10 +195,9 @@ func TestKilledProcessorProducesTheSameWindowsAsAnUninterruptedRun(t *testing.T)
 		after := j.replay(t, second, secondLog, killAt, len(j.batches))
 
 		got := run{
-			Windows:    slices.Concat(before.Windows, after.Windows),
-			Late:       slices.Concat(before.Late, after.Late),
-			Snapshots:  slices.Concat(before.Snapshots, after.Snapshots),
-			Structures: slices.Concat(before.Structures, after.Structures),
+			Windows:   slices.Concat(before.Windows, after.Windows),
+			Late:      slices.Concat(before.Late, after.Late),
+			Snapshots: slices.Concat(before.Snapshots, after.Snapshots),
 		}
 		if diff := cmp.Diff(uninterrupted, got); diff != "" {
 			t.Fatalf("scenario %d, killed after batch %d of %d: restart changed what was published "+
@@ -548,7 +545,6 @@ func runSteady(builder *topology.Builder, log *topologytest.WindowLog, batches [
 		builder.Apply(&received)
 		builder.Fire()
 		if i%10 == 0 {
-			observed.Structures = append(observed.Structures, builder.StructureChanged())
 			observed.Snapshots = append(observed.Snapshots, builder.Snapshot())
 		}
 	}

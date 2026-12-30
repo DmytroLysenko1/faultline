@@ -409,7 +409,6 @@ func (b *Builder) Apply(received batch.Batch)
 // пакет: Graph.Begin → Matcher.Begin → Match каждого спана → Graph.Apply(change) → Applied
 //        → Traffic.Begin(received) → RecordCall… / RecordServed… → Traffic.End()
 func (b *Builder) Fire()               // ранние панели субъектов
-func (b *Builder) StructureChanged() bool
 func (b *Builder) Snapshot() *Snapshot
 ```
 
@@ -553,9 +552,10 @@ enum PaneKind {
 3. **Пенсия ячейки:** сначала `Sink.Retire` (блок арены возвращён), потом обнуление; **закрытие серии:** серия удаляется из индекса, затем `Sink.Closed` (`Registry.Release`) — до освобождения ссылки серию уже не найти, и новое событие откроет новую (уточнено в срезе 6c по коду `pkg/stream`). Счётчик ссылок двигается только в `Closed`. Обратный порядок терял бы блоки и ссылки до рестарта (I12).
 4. **Итерация Pipeline:** `Receive → Apply каждой записи → [Fire] → [Snapshot → Publish → Release held]`. Публикация, когда:
    - пора `Fire` (≤ 1 s);
-   - новый узел или ребро (`StructureChanged`);
    - **`held` ≥ `max_held_bytes`** по `Footprint()`, где `max_held_bytes = journal_max_bytes − max_batch_footprint` (ред. 3: половина журнала стопорила приём на минимальном журнале 48 MiB при пакете 32 MiB — прогон pstack); валидатор требует `max_held_bytes > 0`;
    - `ErrFeedClosed`: финальная публикация дренажа.
+
+   Новый узел или ребро видны со следующим `Fire` (≤ 1 s): отдельная публикация на каждую новую структуру убрана, потому что при потоке новых рёбер граф сортировался и копировался почти на каждой итерации.
 
    Окна, закрытые пульсом, видны со следующим `Fire` (≤ 1 s): отдельная причина публикации для них убрана — прогон pstack показал те же гарантии без неё.
 5. **`Release` только после успешного `Publish`**, в том числе при `ErrFeedClosed` (прогон pstack: иначе «освобождено, но не опубликовано»).
@@ -588,7 +588,7 @@ enum PaneKind {
 | Оракул RED | генератор пар шага 1 + латентности и время → строки закрытых окон (`WithWindowSink`) = пересчёт по истинным вызовам |
 | Replay дампа | `test/replay`: дамп → `AcceptBatch` (нормализация) → `Builder` → пульсы далеко вперёд → финальные панели субъектов и операций = golden; B1, B2, B4 по дампу |
 | I2 расширенный | `TestSnapshotAtomicity` + сводки: на каждом снимке инварианты VO; одна ревизия — одни данные графа и RED (watermark и статистики исключены). `make test-stress`: `-race -count=200` |
-| Каденс Pipeline | фейковые feed и часы: `maxWait`; пульс → `Matcher.Begin` и `Traffic.Begin`/`End`; `Fire` не чаще периода; публикация по 4 причинам и ни по какой другой; `held` по байтам; `Release` после успешного `Publish` (и при `ErrFeedClosed`); ошибка `Publish` → не освобождены |
+| Каденс Pipeline | фейковые feed и часы: `maxWait`; пульс → `Matcher.Begin` и `Traffic.Begin`/`End`; `Fire` не чаще периода; публикация по 3 причинам и ни по какой другой; `held` по байтам; `Release` после успешного `Publish` (и при `ErrFeedClosed`); ошибка `Publish` → не освобождены |
 | `memjournal.Receive(maxWait)` | `testing/synctest`: пусто → `(nil, nil)` через `maxWait`; простой ≥ `idle_after` → один пульс; пакет раньше — сразу; `Close` во время ожидания → `ErrFeedClosed`; отмена → ошибка ctx; goleak |
 | API | `GetGraph` с RED: gRPC = Connect-JSON; допуск по закреплённому снимку (граф растёт между `Latest` и маршалингом — вес не меняется, отдаётся взвешенный снимок); маленькие графы — 4 одновременных; отказ с `RetryInfo`; `api.busy` дросселирован; ответ на максимальном конфиге ≤ 192 MiB |
 | Ingest | `eventtime.FromUnixNanos`; `spanmap`: факты в обеих формах semconv; `response.Attributes` как struct — таблица `failed` шага 1 без изменений; бенчмарк маппинга до/после; `span.Span` ≤ 128 B (`unsafe.Sizeof`) |
@@ -617,7 +617,7 @@ deliveries, err := feed.Receive(ctx, 64, wait)
 Apply каждой доставки (пакет или пульс); held += доставки; heldBytes += delivery.Bytes()   — размер уже посчитан журналом, без повторного Footprint
 now := clock.Now()
 now ≥ nextFire: builder.Fire(); nextFire = now + FirePeriod; publish
-StructureChanged() или heldBytes ≥ MaxHeldBytes: publish
+heldBytes ≥ MaxHeldBytes: publish
 publish: Publish(Snapshot()) — ошибка → return (held не освобождены); иначе release(held)
 ```
 
@@ -1301,7 +1301,6 @@ func WithWindowSink(sink windowSink) Option
 func WithIncompleteSink(sink incompleteSink) Option
 func NewBuilder(limits *Limits, startedAt time.Time, options ...Option) (*Builder, error)
 func (b *Builder) Fire()
-func (b *Builder) StructureChanged() bool
 type NodeView struct {
 	graph.Node
 	Live, Final red.WindowStats
@@ -1312,7 +1311,6 @@ type EdgeView struct {
 }
 // Snapshot: Nodes []NodeView, Edges []EdgeView, + WindowSize time.Duration, Watermark time.Time,
 // WatermarkKnown bool, TrafficStats traffic.Stats; каждый снимок — своя копия (правка читателя не доходит до следующего)
-// StructureChanged — число узлов или рёбер графа отличается от последнего снимка (граф их не удаляет)
 // GeneratedAt — время графа; если изменилась сводка, — max(время графа, StampedAt последнего пакета)
 // Apply переиспользует буферы изменения и очищает их в конце (clear): иначе строки самого большого пакета жили бы после Release
 ```
@@ -1401,7 +1399,7 @@ func ResponseWeight(nodes, edges int) int64                          // конс
 | Ошибка семантики окон на редких порядках | property I6–I8 против пакетного пересчёта до интеграции (срез 2); прототипы ревью подтвердили кольцо, флаги, детерминизм, реестр, каденс |
 | Память | арена и слоты по построению; пробы в срезе 8; порядок уступок без смены пода |
 | `late_dropped` в демо | B2 на дампе (срез 3); delay/lateness — env |
-| Дорогое закрытие окон и снимок | работа ∝ панелям; публикация по 4 причинам; бенчмарки |
+| Дорогое закрытие окон и снимок | работа ∝ панелям; публикация по 3 причинам; бенчмарки |
 | Изменение порта журнала (`Append(spans)`) задевает тесты шага 1 | срез 4 — отдельный, тесты `memjournal` и `ingest` переводятся в нём |
 | Объём шага | линия отсечения |
 

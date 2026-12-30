@@ -47,6 +47,8 @@ tmp/bin/faultctl graph export -o json --server http://127.0.0.1:18080 | jq '.edg
 
 `faultctl` waits 10 s by default; over a slow port-forward use `--timeout 1m`.
 
+The graph is published once per `EARLY_FIRE_PERIOD` (1 s by default), so a new service or edge shows up to one second after the processor has found it, later with a longer period.
+
 With `grpcurl` (reflection is on), large graphs need a bigger message limit than the default 4 MiB:
 
 ```sh

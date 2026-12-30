@@ -636,7 +636,15 @@ func (h *heldUploads) applyAt(t *testing.T, moment time.Duration) {
 	h.clock.Set(h.started.Add(moment))
 	h.records++
 	appendTo(t, h.written, byte(h.records))
-	waittest.EventuallyWithin(t, "the record is applied and finished", checkpointDeadline, h.run.finishedThrough(h.records))
+	waittest.EventuallyWithin(t, "the record is applied", checkpointDeadline, func() bool {
+		return h.run.unit.pipeline.CheckpointStats().AppliedThrough >= h.records
+	})
+	h.clock.Set(h.started.Add(moment + h.firePeriod()))
+	waittest.EventuallyWithin(t, "the record is finished", checkpointDeadline, h.run.finishedThrough(h.records))
+}
+
+func (h *heldUploads) firePeriod() time.Duration {
+	return h.run.unit.config.Options.Limits.EarlyFirePeriod
 }
 
 func (h *heldUploads) uploadAt(t *testing.T, moment time.Duration) *natsjstest.HeldFrame {
@@ -732,7 +740,7 @@ func TestSlowUploadsOfAHealthyPartitionNeverLookStale(t *testing.T) {
 	uploads.refusedAt(t, 2*interval)
 	refused := uploads.judged(t, 2*interval)
 	uploads.land(t, first, interval+uploading)
-	second := uploads.uploadAt(t, 3*interval)
+	second := uploads.uploadAt(t, 3*interval+uploads.firePeriod())
 	landing := 3*interval + uploading
 	longest := uploads.run.unsecured(uploads.started.Add(landing)).AtLeast
 	beforeLanding := uploads.judged(t, landing)

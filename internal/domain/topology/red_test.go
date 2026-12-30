@@ -238,68 +238,6 @@ func TestSnapshotCarriesTheWindowSizeAndTheWatermark(t *testing.T) {
 	}
 }
 
-func TestStructureChangesOnlyWithANewNodeOrEdge(t *testing.T) {
-	builder := newTestBuilder(t, builderLimits())
-	start := telemetrytest.Epoch()
-	steps := []struct {
-		Name     string
-		Args     func()
-		Snapshot bool
-		Want     bool
-	}{
-		{
-			Name: "nothing yet",
-			Args: func() {},
-			Want: false,
-		},
-		{
-			Name: "a new edge and its nodes",
-			Args: func() {
-				builder.Apply(new(receivedAt(t, start, topologytest.TimedPair(t, 1, "frontend", "cart", start, false)...)))
-			},
-			Want: true,
-		},
-		{
-			Name:     "a snapshot publishes the structure",
-			Args:     func() {},
-			Snapshot: true,
-			Want:     false,
-		},
-		{
-			Name: "more calls on a known edge and a live summary are not structure",
-			Args: func() {
-				builder.Apply(new(receivedAt(t, start, topologytest.TimedPair(t, 2, "frontend", "cart", start, true)...)))
-				builder.Fire()
-			},
-			Want: false,
-		},
-		{
-			Name: "a new caller node alone is structure",
-			Args: func() {
-				builder.Apply(new(receivedAt(t, start, telemetrytest.Client(t, 3, 1, "checkout", nil))))
-			},
-			Want: true,
-		},
-		{
-			Name: "a new edge between published nodes is structure",
-			Args: func() {
-				builder.Snapshot()
-				builder.Apply(new(receivedAt(t, start, topologytest.TimedPair(t, 4, "cart", "frontend", start, false)...)))
-			},
-			Want: true,
-		},
-	}
-	for _, step := range steps {
-		step.Args()
-		if step.Snapshot {
-			builder.Snapshot()
-		}
-		if got := builder.StructureChanged(); got != step.Want {
-			t.Errorf("%s: StructureChanged() = %v, want %v", step.Name, got, step.Want)
-		}
-	}
-}
-
 func TestTheWindowSinkSeesSubjectAndOperationRows(t *testing.T) {
 	builder, log := loggedBuilder(t, builderLimits())
 	start := telemetrytest.Epoch()
