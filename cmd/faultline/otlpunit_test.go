@@ -9,6 +9,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/journal/natsjournaltest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/tokens/tokensunit"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlpunit"
 	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
@@ -48,4 +49,8 @@ func TestTheOTLPLayerRefusesToStartBeforeTheTokenDirectory(t *testing.T) {
 
 	rolestacktest.AssertCode(t, running.Stop(), rolestack.ExitFailure, logs)
 	difftest.Assert(t, "stage", "otlp/tap", logs.Event(t, rolestack.EventStartFailed)["stage"])
+}
+
+func TestAnAgeingConnectionOutlivesItsLongestExport(t *testing.T) {
+	difftest.Assert(t, "grace after the connection age", otlp.SlotHoldLimit+journal.MaxPublishTimeout, otlp.MaxConnectionAgeGrace)
 }

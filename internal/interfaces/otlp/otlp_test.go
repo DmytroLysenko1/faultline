@@ -25,6 +25,12 @@ func TestStopGraceIsTheHandshakeTimeoutAndHalfASecond(t *testing.T) {
 	}
 }
 
+func TestAConnectionAtItsAgeLimitWaitsForOneSlotAndOnePublish(t *testing.T) {
+	if grace := otlp.DefaultOptions(nil, nil).Keepalive.MaxConnectionAgeGrace; grace != 18*time.Second {
+		t.Errorf("MaxConnectionAgeGrace = %s, want 18s", grace)
+	}
+}
+
 func assertAscending(t *testing.T, timers ...time.Duration) {
 	t.Helper()
 	if !slices.IsSorted(timers) || len(slices.Compact(slices.Clone(timers))) != len(timers) {
@@ -40,7 +46,7 @@ func TestTheActiveWindowLiesBetweenWriteAndIdle(t *testing.T) {
 func TestTheTokenTimersKeepTheirOrder(t *testing.T) {
 	keepalive := otlp.DefaultOptions(nil, nil).Keepalive
 	assertAscending(t, otlp.RetryDelay, otlp.AuthRetryDelay, otlp.ClientRetryGapMax)
-	assertAscending(t, keepalive.MaxConnectionIdle, keepalive.MaxConnectionAge)
+	assertAscending(t, otlp.SlotHoldLimit, keepalive.MaxConnectionAgeGrace, keepalive.MaxConnectionIdle, keepalive.MaxConnectionAge)
 	assertAscending(t, otlp.ConnectionTimeout, otlp.StopGrace)
 }
 

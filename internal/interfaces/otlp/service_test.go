@@ -20,6 +20,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
@@ -427,6 +428,36 @@ func TestAnInFlightRequestIsNeverLapsed(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestAConnectionAtItsAgeLimitLetsTheLongestExportFinish(t *testing.T) {
+	type outcome struct {
+		BeforeTheLimit connectivity.State
+		AfterTheLimit  connectivity.State
+		Export         exportVerdict
+	}
+	synctest.Test(t, func(t *testing.T) {
+		acceptor := newParkingAcceptor()
+		client := dialGRPCOf(t, serveIngest(t, portFor(1, acceptor.accept)))
+		inFlight := acceptor.park(t, client, bearerOf(otlptest.Token))
+		got := outcome{
+			BeforeTheLimit: client.conn.GetState(),
+		}
+		client.conn.WaitForStateChange(t.Context(), connectivity.Ready)
+		got.AfterTheLimit = client.conn.GetState()
+		synctest.Sleep(SlotHoldLimit + longestPublish - justInTime)
+		close(acceptor.release)
+		got.Export = <-inFlight
+		want := outcome{
+			BeforeTheLimit: connectivity.Ready,
+			AfterTheLimit:  connectivity.Idle,
+			Export:         exportAccepted,
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("an export that ends %s after its connection reached the age limit (-want +got):\n%s",
+				SlotHoldLimit+longestPublish-justInTime, diff)
+		}
+	})
 }
 
 func TestAStalledContinueHoldsAFullPortOnlyUntilTheSlotLimit(t *testing.T) {

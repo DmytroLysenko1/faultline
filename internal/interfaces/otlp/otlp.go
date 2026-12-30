@@ -22,7 +22,7 @@ const (
 	KeepaliveTimeout      = 10 * time.Second
 	MaxConnectionIdle     = time.Minute
 	MaxConnectionAge      = 5 * time.Minute
-	MaxConnectionAgeGrace = 10 * time.Second
+	MaxConnectionAgeGrace = SlotHoldLimit + longestPublish
 	ConnectionTimeout     = 3 * time.Second
 	StopGrace             = ConnectionTimeout + handshakeSlack
 	RetryDelay            = time.Second
@@ -31,6 +31,7 @@ const (
 	MaxSpansPerRequest    = MaxDecodedBytes / decodelimit.MinSpanWeight
 
 	handshakeSlack = 500 * time.Millisecond
+	longestPublish = 3 * time.Second
 
 	RequestSlots             = 10
 	MinTokenShare            = 2
