@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/throttle"
+	"github.com/DmytroLysenko1/faultline/pkg/throttle"
 )
 
 const (

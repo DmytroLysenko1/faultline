@@ -14,8 +14,8 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/decodelimit"
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/throttle"
 	"github.com/DmytroLysenko1/faultline/pkg/recovery"
+	"github.com/DmytroLysenko1/faultline/pkg/throttle"
 )
 
 const (

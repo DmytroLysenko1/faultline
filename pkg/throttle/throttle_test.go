@@ -6,11 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
-
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/throttle"
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/throttle"
 )
 
 const (
