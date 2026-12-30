@@ -19,6 +19,11 @@ func groupByPartition(spans []span.Span, partitions int) []partitionSpans {
 	if len(spans) == 0 {
 		return nil
 	}
+	if partitions == 1 {
+		return []partitionSpans{{
+			spans: spans,
+		}}
+	}
 	partitionOf := make([]uint16, len(spans))
 	var counts partitionCounts
 	for index := range spans {
