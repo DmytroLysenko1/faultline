@@ -50,6 +50,12 @@ func TestTheTokenTimersKeepTheirOrder(t *testing.T) {
 	assertAscending(t, otlp.ConnectionTimeout, otlp.StopGrace)
 }
 
+func TestTheLargestTestRequestIsTheReceiveLimit(t *testing.T) {
+	if otlptest.MaxRequestBytes != otlp.MaxRecvMsgBytes {
+		t.Errorf("otlptest.MaxRequestBytes = %d, the receiver takes %d", otlptest.MaxRequestBytes, otlp.MaxRecvMsgBytes)
+	}
+}
+
 func TestNoAcceptedRequestCarriesMoreThanMaxSpansPerRequest(t *testing.T) {
 	weigher := decodelimit.NewWeigher(decodelimit.Limits{
 		MaxDecodedBytes: otlp.MaxDecodedBytes,
