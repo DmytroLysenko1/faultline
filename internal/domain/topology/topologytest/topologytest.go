@@ -16,8 +16,6 @@ const (
 	maxCallsPerScenario  = 20
 	maxSpansPerStep      = 6
 	maxSpansPerCall      = 3
-	callerSpanID         = 1
-	calleeSpanID         = 2
 	rootServerSpanID     = 3
 	databaseSpanID       = 4
 	internalSpanID       = 5
@@ -116,14 +114,14 @@ func callShapes() []callShape {
 func callerOnly(tb testing.TB, trace byte, caller, _ string) []span.Span {
 	tb.Helper()
 	return []span.Span{
-		telemetrytest.Client(tb, trace, callerSpanID, caller, nil),
+		telemetrytest.Client(tb, trace, telemetrytest.CallerSpanID, caller, nil),
 	}
 }
 
 func calleeOnly(tb testing.TB, trace byte, _, callee string) []span.Span {
 	tb.Helper()
 	return []span.Span{
-		telemetrytest.Server(tb, trace, calleeSpanID, callee, nil),
+		telemetrytest.Server(tb, trace, telemetrytest.CalleeSpanID, callee, nil),
 	}
 }
 
@@ -164,7 +162,7 @@ func internalSpan(tb testing.TB, trace byte, caller, _ string) []span.Span {
 func fullPair(tb testing.TB, trace byte, caller, callee string) []span.Span {
 	tb.Helper()
 	return []span.Span{
-		telemetrytest.Client(tb, trace, callerSpanID, caller, nil),
-		telemetrytest.Server(tb, trace, calleeSpanID, callee, nil),
+		telemetrytest.Client(tb, trace, telemetrytest.CallerSpanID, caller, nil),
+		telemetrytest.Server(tb, trace, telemetrytest.CalleeSpanID, callee, nil),
 	}
 }

@@ -17,7 +17,7 @@ import (
 const (
 	Namespace        = "shop"
 	CallerSpanID     = 1
-	calleeSpanID     = 2
+	CalleeSpanID     = 2
 	epochUnixSeconds = 1_700_000_000
 )
 
@@ -163,7 +163,7 @@ func NumberedSpan(tb testing.TB, spanKind kind.Kind, n uint64, serviceName strin
 	}
 	if spanKind == kind.Server {
 		fields.SpanID = ids.SpanID{
-			calleeSpanID,
+			CalleeSpanID,
 		}
 		fields.ParentSpanID = ids.SpanID{
 			CallerSpanID,
