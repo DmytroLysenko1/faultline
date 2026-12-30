@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/DmytroLysenko1/faultline/pkg/dnslabel"
 )
 
 var ErrInvalid = errors.New("invalid resource")
@@ -13,7 +15,7 @@ var ErrInvalid = errors.New("invalid resource")
 const (
 	MaxServiceNameBytes      = 255
 	MaxServiceNamespaceBytes = 255
-	maxK8sNamespaceBytes     = 63
+	maxK8sNamespaceBytes     = dnslabel.MaxBytes
 	maxK8sPodNameBytes       = 253
 	serviceFieldCount        = 2
 	k8sFieldCount            = 2
