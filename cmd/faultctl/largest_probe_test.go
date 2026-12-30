@@ -31,6 +31,10 @@ func largestGraph(t *testing.T) *faultlinev1.Graph {
 	if err != nil {
 		t.Fatalf("Graph: %v", err)
 	}
+	nodes, edges := len(largest.GetNodes()), len(largest.GetEdges())
+	if nodes != traffic.MaxServedNodes || edges != traffic.MaxServedEdges {
+		t.Fatalf("graph of %d nodes and %d edges, want %d and %d", nodes, edges, traffic.MaxServedNodes, traffic.MaxServedEdges)
+	}
 	return largest
 }
 

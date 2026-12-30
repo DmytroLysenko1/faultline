@@ -16,7 +16,6 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
@@ -49,18 +48,15 @@ func (q staticQuery) Execute(context.Context) (*topology.Snapshot, error) {
 	return q.snapshot, nil
 }
 
-func slowSnapshot() *topology.Snapshot {
+func slowServices() topologytest.ServiceNaming {
 	random := rand.New(rand.NewPCG(slowSeed, slowSeed))
 	namePad := resource.MaxServiceNameBytes - len(strconv.Itoa(slowNodes))
-	nodes := make([]topology.NodeView, 0, slowNodes)
-	for index := range slowNodes {
-		service := resource.ServiceRef{
+	return func(index int) resource.ServiceRef {
+		return resource.ServiceRef{
 			Namespace: randomName(random, resource.MaxServiceNamespaceBytes),
 			Name:      fmt.Sprintf("%s%d", randomName(random, namePad), index),
 		}
-		nodes = append(nodes, topology.NodeView{Node: graph.NewNode(service)})
 	}
-	return topologytest.WithWorstRED(&topology.Snapshot{Nodes: nodes})
 }
 
 func randomName(random *rand.Rand, length int) string {
@@ -73,7 +69,7 @@ func randomName(random *rand.Rand, length int) string {
 
 func slowServer(t *testing.T, http2 bool) (*httptest.Server, *graphservice.Admission) {
 	t.Helper()
-	snapshot := slowSnapshot()
+	snapshot := topologytest.WorstSnapshot(slowServices(), slowNodes, 0)
 	_, handler := faultlinev1connect.NewGraphServiceHandler(graphservice.NewHandler(staticQuery{snapshot}, silentLogger()))
 	admission, err := graphservice.NewAdmission(graphservice.ResponseWeight(slowNodes, 0), handler)
 	if err != nil {

@@ -13,7 +13,7 @@ import (
 
 type ServiceNaming func(index int) resource.ServiceRef
 
-func WorstSummary(kind red.PaneKind) red.WindowStats {
+func worstSummary(kind red.PaneKind) red.WindowStats {
 	return red.WindowStats{
 		StartUnixNano:  math.MaxInt64,
 		Kind:           kind,
@@ -28,15 +28,15 @@ func WorstSummary(kind red.PaneKind) red.WindowStats {
 	}
 }
 
-func WithWorstRED(snapshot *topology.Snapshot) *topology.Snapshot {
+func withWorstRED(snapshot *topology.Snapshot) *topology.Snapshot {
 	for i := range snapshot.Nodes {
 		snapshot.Nodes[i].Served = math.MaxUint64
-		snapshot.Nodes[i].Live = WorstSummary(red.PaneEarly)
-		snapshot.Nodes[i].Final = WorstSummary(red.PaneOnTime)
+		snapshot.Nodes[i].Live = worstSummary(red.PaneEarly)
+		snapshot.Nodes[i].Final = worstSummary(red.PaneOnTime)
 	}
 	for i := range snapshot.Edges {
-		snapshot.Edges[i].Live = WorstSummary(red.PaneEarly)
-		snapshot.Edges[i].Final = WorstSummary(red.PaneOnTime)
+		snapshot.Edges[i].Live = worstSummary(red.PaneEarly)
+		snapshot.Edges[i].Final = worstSummary(red.PaneOnTime)
 	}
 	snapshot.WindowSize = time.Duration(math.MaxInt64)
 	snapshot.Watermark = time.Unix(0, math.MaxInt64)
@@ -57,7 +57,7 @@ func WorstSnapshot(naming ServiceNaming, nodeCount, edgeCount int) *topology.Sna
 			FailedCalls: math.MaxUint64,
 		})
 	}
-	return WithWorstRED(&topology.Snapshot{
+	return withWorstRED(&topology.Snapshot{
 		Revision:    math.MaxUint64,
 		GeneratedAt: telemetrytest.Epoch(),
 		Nodes:       nodes,
