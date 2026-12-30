@@ -1,12 +1,14 @@
 package tombstone_test
 
 import (
+	"io"
 	"testing"
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/ids"
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/tombstone"
+	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint/checkpointtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/heaptest"
 )
@@ -28,6 +30,19 @@ func BenchmarkHeapPerTombstone(b *testing.B) {
 			return filledSet(b)
 		})
 		b.ReportMetric(float64(grown)/benchTombstones, "B/tombstone")
+	}
+}
+
+func BenchmarkWriteCheckpoint(b *testing.B) {
+	stones := filledSet(b)
+	for b.Loop() {
+		w := checkpoint.NewWriter(io.Discard, 1)
+		w.Begin(tombstoneSection)
+		stones.WriteCheckpoint(w)
+		w.End()
+		if err := w.Err(); err != nil {
+			b.Fatalf("write: %v", err)
+		}
 	}
 }
 
