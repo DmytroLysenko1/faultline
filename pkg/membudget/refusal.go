@@ -26,9 +26,7 @@ type overBudgetError struct {
 }
 
 func (o *overBudgetError) Error() string {
-	return o.TextWith(func(name fielderr.Name) fielderr.Name {
-		return name
-	})
+	return o.TextWith(fielderr.KeepName)
 }
 
 func (*overBudgetError) Unwrap() error {

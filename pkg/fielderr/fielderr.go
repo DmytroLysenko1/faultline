@@ -46,7 +46,7 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
-	return e.Render(keepName)
+	return e.Render(KeepName)
 }
 
 func (*Error) fieldNode() {}
@@ -131,7 +131,7 @@ type UnmarkedError struct {
 }
 
 func (u *UnmarkedError) Error() string {
-	return u.message(keepName)
+	return u.message(KeepName)
 }
 
 func (u *UnmarkedError) Unwrap() error {
@@ -267,7 +267,7 @@ func joinedNodes(children []error) []error {
 	return nodes
 }
 
-func keepName(name Name) Name {
+func KeepName(name Name) Name {
 	return name
 }
 
