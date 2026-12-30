@@ -3,7 +3,6 @@ package natsjs
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -190,9 +189,9 @@ func ScopeOf(ctx context.Context, link *Link) (ProbeScope, error) {
 }
 
 func accountOf(data []byte) (string, error) {
-	var info userInfo
-	if err := json.Unmarshal(data, &info); err != nil {
-		return "", fmt.Errorf("decode %s: %w", UserInfoSubject, err)
+	info, err := decodeUserInfo(data)
+	if err != nil {
+		return "", err
 	}
 	if info.Data.Account == "" {
 		return "", fmt.Errorf("%s: %w", UserInfoSubject, errNoAccount)
