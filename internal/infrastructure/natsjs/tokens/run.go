@@ -280,8 +280,17 @@ func (d *Directory) publish(entries *bucketEntries, sent time.Time) {
 	d.epoch.covered = entries.State
 	d.stats.rereads.Add(1)
 	d.stats.lastSequence.Store(entries.State.LastSeq)
-	d.stats.invalidEntries.Store(uint64(len(entries.Invalid)))
+	d.reportInvalidEntries(entries.Invalid)
 	d.reportRecovery()
+}
+
+func (d *Directory) reportInvalidEntries(invalid []string) {
+	count := uint64(len(invalid))
+	previous := d.stats.invalidEntries.Swap(count)
+	if previous == count {
+		return
+	}
+	d.logger.Warn("tokens.invalid_entries_changed", "was", previous, "invalid", count, "entries", namedEntries(invalid))
 }
 
 func (d *Directory) reportMassRevoke(entries *bucketEntries) {

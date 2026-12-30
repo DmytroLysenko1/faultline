@@ -496,6 +496,7 @@ hack/faultline-tokens.sh revoke <id>
 
 - The bearer token is protected only when `OTLP_TLS_CERT_FILE`/`OTLP_TLS_KEY_FILE` are set (the demo sets them); on loopback without them it travels in plaintext HTTP/2. Writes to the bucket are denied to the roles by the accounts and checked by the write probe.
 - Warn `otlp.auth.rejected` and Warn `tokens.check_failed` are a sample: one Warn per reason per 10 s for all peers together, with `suppressed_requests` / `suppressed`; `peer` and `token_id` in it are an example, not the list. The counters (`auth` in `pipeline.stats`) are exact.
+- Warn `tokens.invalid_entries_changed{was, invalid, entries}` comes when the number of invalid entries in the bucket changes, also at the first load, with up to ten names. If one entry is repaired and another breaks between two reads, the number is the same and nothing is written. The number is `auth.tokens.invalid_entries` in `pipeline.stats`; `faultline tokens list` names the entries.
 - A token shown on stdout ends on a signal even into a stalled pipe or a terminal stopped with Ctrl-S: the token is revoked and the command exits 1. `list` and the notes on stderr have no such limit: into a stalled pipe or a stopped terminal they wait, and only SIGKILL ends them (no grant is at stake).
 
 ### Tokens / recreate the bucket

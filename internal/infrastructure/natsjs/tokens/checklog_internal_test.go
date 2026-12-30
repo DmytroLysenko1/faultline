@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
@@ -339,5 +341,45 @@ func TestTheFirstLoadLogsTheBucketEpoch(t *testing.T) {
 		if diff := gocmp.Diff([]any{true, float64(2)}, got); diff != "" {
 			t.Errorf("bucket epoch (-want +got):\n%s", diff)
 		}
+	})
+}
+
+func TestAChangedNumberOfInvalidEntriesWarnsOnceWithTenNamesAtMost(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w, _ := seeded(t, 1)
+		w.invalid = []string{"a"}
+		logs := &logtest.Buffer{}
+		startLogged(t, w, logs, wallclock.System{})
+		time.Sleep(time.Second)
+
+		for index, invalid := range [][]string{{"a"}, strings.Split("abcdefghijkl", ""), {}} {
+			issued := testGrant(t, byte(index+2))
+			w.issue(&issued)
+			w.change(func(w *world) {
+				w.invalid = invalid
+			})
+			time.Sleep(reload)
+		}
+
+		difftest.Assert(t, "warnings of invalid entries", []map[string]any{
+			{
+				"level":   logtest.LevelWarn,
+				"was":     float64(0),
+				"invalid": float64(1),
+				"entries": []any{"a"},
+			},
+			{
+				"level":   logtest.LevelWarn,
+				"was":     float64(1),
+				"invalid": float64(12),
+				"entries": []any{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j"},
+			},
+			{
+				"level":   logtest.LevelWarn,
+				"was":     float64(12),
+				"invalid": float64(0),
+				"entries": []any{},
+			},
+		}, logtest.Picked(logs.All(t, "tokens.invalid_entries_changed"), "level", "was", "invalid", "entries"))
 	})
 }
