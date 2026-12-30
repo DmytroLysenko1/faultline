@@ -35,7 +35,7 @@ func Run(t testing.TB, logs *logtest.Buffer, layers ...rolestack.Layer) *Running
 	running := &Running{
 		Life:     life,
 		t:        t,
-		stopWait: role.WorstStop() + Budget,
+		stopWait: stopBound(role),
 		notify:   notify,
 		done:     Start(t, With(role, life, logger), notify.Context),
 	}

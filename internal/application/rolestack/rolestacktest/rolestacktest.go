@@ -20,6 +20,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/ctxtime"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/signaltest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
 
 const (
@@ -236,10 +237,21 @@ func Launch(t *testing.T, role *rolestack.Stack, notify rolestack.Notify, logs *
 func Start(t testing.TB, role *rolestack.Stack, notify rolestack.Notify) <-chan rolestack.ExitCode {
 	t.Helper()
 	done := make(chan rolestack.ExitCode, 1)
+	var returned atomic.Bool
 	go func() {
+		defer returned.Store(true)
 		done <- rolestack.Launch(t.Context(), notify, role)
 	}()
+	bound := stopBound(role)
+	t.Cleanup(func() {
+		t.Helper()
+		waittest.EventuallyWithin(t, "the end of the role", bound, returned.Load)
+	})
 	return done
+}
+
+func stopBound(role *rolestack.Stack) time.Duration {
+	return role.WorstStop() + Budget
 }
 
 func StoppedCode(t *testing.T, logs *logtest.Buffer) rolestack.ExitCode {
