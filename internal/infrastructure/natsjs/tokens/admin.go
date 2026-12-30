@@ -16,7 +16,8 @@ const (
 	setupBudget  = 3 * time.Second
 	compensation = 6 * time.Second
 
-	keptSeparator = ", "
+	nameSeparator = ", "
+	noteSeparator = "; "
 )
 
 type AdminDeps struct {
@@ -26,16 +27,20 @@ type AdminDeps struct {
 }
 
 type BucketReport struct {
-	Grants int
-	Kept   []string
+	Grants  int
+	Kept    []string
+	Invalid []string
 }
 
 func (r BucketReport) String() string {
-	summary := fmt.Sprintf("token bucket ready, grants: %d", r.Grants)
-	if len(r.Kept) == 0 {
-		return summary
+	notes := []string{fmt.Sprintf("token bucket ready, grants: %d", r.Grants)}
+	if len(r.Kept) > 0 {
+		notes = append(notes, "kept as found: "+strings.Join(r.Kept, nameSeparator))
 	}
-	return summary + "; kept as found: " + strings.Join(r.Kept, keptSeparator)
+	if len(r.Invalid) > 0 {
+		notes = append(notes, InvalidEntriesNote(r.Invalid))
+	}
+	return strings.Join(notes, noteSeparator)
 }
 
 func InitBucket(ctx context.Context, conn *natsjs.Conn, replicas int, storeClock clock) (BucketReport, error) {
@@ -48,13 +53,14 @@ func InitBucket(ctx context.Context, conn *natsjs.Conn, replicas int, storeClock
 	if err != nil {
 		return BucketReport{}, fmt.Errorf("open the token bucket: %w", err)
 	}
-	grants, err := store.List(ctx)
+	listing, err := store.List(ctx)
 	if err != nil {
 		return BucketReport{}, fmt.Errorf("list ingest tokens: %w", err)
 	}
 	return BucketReport{
-		Grants: len(grants),
-		Kept:   store.ConfigNotes(),
+		Grants:  len(listing.Grants),
+		Kept:    store.ConfigNotes(),
+		Invalid: listing.Invalid,
 	}, nil
 }
 
@@ -93,4 +99,16 @@ func RevocationNote(id credential.ID, revocation tokenadmin.Revocation) string {
 		return fmt.Sprintf("ingest token %s is absent: revoked just now or never existed; %s", id, hintCheckList)
 	}
 	return fmt.Sprintf("ingest token %s revoked; %s", id, revokedWithin())
+}
+
+func InvalidEntriesNote(invalid []string) string {
+	if len(invalid) == 0 {
+		return ""
+	}
+	named := namedEntries(invalid)
+	names := strings.Join(named, nameSeparator)
+	if unnamed := len(invalid) - len(named); unnamed > 0 {
+		names += fmt.Sprintf(" and %d more", unnamed)
+	}
+	return fmt.Sprintf("invalid token entries: %d (%s)", len(invalid), names)
 }

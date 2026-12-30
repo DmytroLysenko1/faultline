@@ -218,7 +218,7 @@ func TestRegisterListRevokeOnTheRealBucket(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	if diff := cmp.Diff(ids([]credential.Grant{first, second}), ids(listed)); diff != "" {
+	if diff := cmp.Diff(ids([]credential.Grant{first, second}), ids(listed.Grants)); diff != "" {
 		t.Errorf("listed ids (-want +got):\n%s", diff)
 	}
 	var got []tokenadmin.Revocation
@@ -243,13 +243,13 @@ func TestARegisteredGrantReadsBackWithItsDigest(t *testing.T) {
 		t.Fatalf("Register: %v", err)
 	}
 	listed, err := store.List(t.Context())
-	if err != nil || len(listed) != 1 {
+	if err != nil || len(listed.Grants) != 1 {
 		t.Fatalf("List = %v, %v", listed, err)
 	}
-	if !listed[0].Digest.Equal(grant.Digest) ||
-		listed[0].Tenant != grant.Tenant ||
-		!listed[0].IssuedAt.Equal(grant.IssuedAt) {
-		t.Errorf("listed %+v, want %+v", listed[0], grant)
+	if !listed.Grants[0].Digest.Equal(grant.Digest) ||
+		listed.Grants[0].Tenant != grant.Tenant ||
+		!listed.Grants[0].IssuedAt.Equal(grant.IssuedAt) {
+		t.Errorf("listed %+v, want %+v", listed.Grants[0], grant)
 	}
 }
 
@@ -322,8 +322,8 @@ func TestAFullBucketRefusesIssueButAlwaysRevokes(t *testing.T) {
 		t.Errorf("Register after a revoke on a full bucket = %v", err)
 	}
 	listed, err := store.List(t.Context())
-	if err != nil || len(listed) != MaxGrants {
-		t.Errorf("List = %d grants, %v; want %d", len(listed), err, MaxGrants)
+	if err != nil || len(listed.Grants) != MaxGrants {
+		t.Errorf("List = %d grants, %v; want %d", len(listed.Grants), err, MaxGrants)
 	}
 }
 
@@ -595,7 +595,7 @@ func TestAnIrreversibleBucketRefusesWritesButLists(t *testing.T) {
 		!errors.Is(err, ErrIrreversible) {
 		t.Errorf("Revoke = %v, want ErrRevokeBlocked from the bucket check, before any purge", err)
 	}
-	if listed, err := store.List(t.Context()); err != nil || len(listed) != 1 {
+	if listed, err := store.List(t.Context()); err != nil || len(listed.Grants) != 1 {
 		t.Errorf("List = %v, %v", listed, err)
 	}
 	directory, err := OpenDirectory(t.Context(), b.conn, testOptions())
@@ -624,7 +624,7 @@ func TestADriftedBucketStillRevokesAndLists(t *testing.T) {
 	if err := store.Register(settleContext(t, settleTime), new(testGrant(t, 9))); !errors.Is(err, ErrBucketDrift) {
 		t.Errorf("Register = %v, want ErrBucketDrift", err)
 	}
-	if listed, err := store.List(t.Context()); err != nil || len(listed) != 1 {
+	if listed, err := store.List(t.Context()); err != nil || len(listed.Grants) != 1 {
 		t.Errorf("List = %v, %v", listed, err)
 	}
 	revocation, err := store.Revoke(settleContext(t, settleTime), grant.ID)
@@ -1019,7 +1019,7 @@ func TestAKeyPurgedDuringARereadIsAbsent(t *testing.T) {
 	}
 	_, keptFound := entries.Grants[kept.ID]
 	_, purgedFound := entries.Grants[purged.ID]
-	if !keptFound || purgedFound || entries.Invalid != 0 {
+	if !keptFound || purgedFound || len(entries.Invalid) != 0 {
 		t.Errorf("entries %+v; want the purged key absent and nothing invalid", entries)
 	}
 }
@@ -1036,7 +1036,7 @@ func TestAnIDHeldByAnotherTenantIsTaken(t *testing.T) {
 	if err := b.store(t).Register(settleContext(t, settleTime), &grant); !errors.Is(err, tokenadmin.ErrIDTaken) {
 		t.Errorf("Register = %v, want ErrIDTaken for a grant of another tenant", err)
 	}
-	if listed, err := b.store(t).List(t.Context()); err != nil || len(listed) != 1 || listed[0].Tenant != "bank" {
+	if listed, err := b.store(t).List(t.Context()); err != nil || len(listed.Grants) != 1 || listed.Grants[0].Tenant != "bank" {
 		t.Errorf("List = %v, %v; the other tenant's grant must stay", listed, err)
 	}
 }
@@ -1199,9 +1199,9 @@ func TestOnlyABucketPublishIsAGrant(t *testing.T) {
 		t.Fatalf("readEntries: %v", err)
 	}
 	_, found := entries.Grants[legit.ID]
-	if !found || len(entries.Grants) != 1 || entries.Invalid != uint64(len(forged)) {
+	if !found || len(entries.Grants) != 1 || len(entries.Invalid) != len(forged) {
 		t.Errorf("grants %d, invalid %d; want only the registered grant and %d invalid",
-			len(entries.Grants), entries.Invalid, len(forged))
+			len(entries.Grants), len(entries.Invalid), len(forged))
 	}
 }
 
@@ -1256,7 +1256,7 @@ func TestARepublishIntoTheBucketIsNoGrant(t *testing.T) {
 	}
 }
 
-func awaitInvalidEntries(t *testing.T, reader bucketReader, invalid uint64) bucketEntries {
+func awaitInvalidEntries(t *testing.T, reader bucketReader, invalid int) bucketEntries {
 	t.Helper()
 	var entries bucketEntries
 	waittest.EventuallyEvery(t, "the invalid values in the bucket", quorumWithin, pollEvery, func() bool {
@@ -1265,7 +1265,7 @@ func awaitInvalidEntries(t *testing.T, reader bucketReader, invalid uint64) buck
 			t.Fatalf("readEntries: %v", err)
 		}
 		entries = read
-		return read.Invalid == invalid
+		return len(read.Invalid) == invalid
 	})
 	return entries
 }

@@ -22,7 +22,7 @@ type tokenAdmin interface { //nolint:interfacebloat // one method for each comma
 	Init(ctx context.Context, replicas int) (string, error)
 	Issue(ctx context.Context, out tokenadmin.Output, replicas int, tenant string) (string, error)
 	Revoke(ctx context.Context, out tokenadmin.Output, id credential.ID) (string, error)
-	List(ctx context.Context, out tokenadmin.Output) ([]credential.Grant, error)
+	List(ctx context.Context, out tokenadmin.Output) ([]credential.Grant, string, error)
 }
 
 type refuser interface {
@@ -139,9 +139,15 @@ func revokeToken(ctx context.Context, admin tokenAdmin, request *Request, out *o
 }
 
 func listTokens(ctx context.Context, admin tokenAdmin, _ *Request, out *output) error {
-	grants, err := admin.List(ctx, out)
+	grants, note, err := admin.List(ctx, out)
 	if err != nil {
 		return err
 	}
-	return out.list(grants)
+	if err := out.list(grants); err != nil {
+		return err
+	}
+	if note == "" {
+		return nil
+	}
+	return out.note(note)
 }

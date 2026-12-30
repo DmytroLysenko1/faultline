@@ -85,17 +85,17 @@ func (a *Admin) Revoke(ctx context.Context, out tokenadmin.Output, id credential
 	return note, err
 }
 
-func (a *Admin) List(ctx context.Context, out tokenadmin.Output) ([]credential.Grant, error) {
-	var grants []credential.Grant
+func (a *Admin) List(ctx context.Context, out tokenadmin.Output) ([]credential.Grant, string, error) {
+	var listing tokenadmin.Listing
 	err := a.withConn(ctx, func(conn *natsjs.Conn) error {
 		admin, err := tokens.OpenAdmin(ctx, conn, a.deps(out))
 		if err != nil {
 			return err
 		}
-		grants, err = admin.List(ctx)
+		listing, err = admin.List(ctx)
 		return err
 	})
-	return grants, err
+	return listing.Grants, tokens.InvalidEntriesNote(listing.Invalid), err
 }
 
 func (a *Admin) Refuse(ctx context.Context, err error) (rolestack.ExitCode, error) {

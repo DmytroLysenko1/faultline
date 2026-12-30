@@ -64,6 +64,7 @@ type fakeStore struct {
 	revokeCanceled   bool
 	listDeadline     time.Time
 	listErr          error
+	invalid          []string
 }
 
 func newFakeStore(seeded ...credential.Grant) *fakeStore {
@@ -114,12 +115,15 @@ func (s *fakeStore) revocation(present bool) tokenadmin.Revocation {
 	return tokenadmin.NothingToRevoke
 }
 
-func (s *fakeStore) List(ctx context.Context) ([]credential.Grant, error) {
+func (s *fakeStore) List(ctx context.Context) (tokenadmin.Listing, error) {
 	s.listDeadline, _ = ctx.Deadline()
 	if s.listErr != nil {
-		return nil, s.listErr
+		return tokenadmin.Listing{}, s.listErr
 	}
-	return slices.Collect(maps.Values(s.grants)), nil
+	return tokenadmin.Listing{
+		Grants:  slices.Collect(maps.Values(s.grants)),
+		Invalid: s.invalid,
+	}, nil
 }
 
 func (s *fakeStore) storedIDs() []credential.ID {
@@ -792,16 +796,24 @@ func withOptionalTimeout(ctx context.Context, budget time.Duration) (context.Con
 	return context.WithTimeout(ctx, budget)
 }
 
-func TestListShowsTheStoredGrants(t *testing.T) {
+func TestListShowsTheStoredGrantsAndNamesTheInvalidEntries(t *testing.T) {
 	grant := seededGrant(t)
-	f := newFixture(t, newFakeStore(grant), testBudget())
+	store := newFakeStore(grant)
+	store.invalid = []string{"invalidtoken"}
+	f := newFixture(t, store, testBudget())
 
 	got, err := f.admin.List(t.Context())
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
 
-	if diff := cmp.Diff([]credential.Grant{grant}, got); diff != "" {
+	want := tokenadmin.Listing{
+		Grants: []credential.Grant{
+			grant,
+		},
+		Invalid: []string{"invalidtoken"},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("mismatch (-want +got):\n%s", diff)
 	}
 }
@@ -947,7 +959,7 @@ func TestListReportsAStoreFailure(t *testing.T) {
 	if !errors.Is(err, tokenadmin.ErrStoreUnavailable) {
 		t.Fatalf("err = %v, want %v", err, tokenadmin.ErrStoreUnavailable)
 	}
-	if got != nil {
-		t.Errorf("List returned %v next to an error, want nil", got)
+	if diff := cmp.Diff(tokenadmin.Listing{}, got); diff != "" {
+		t.Errorf("listing next to an error (-want +got):\n%s", diff)
 	}
 }

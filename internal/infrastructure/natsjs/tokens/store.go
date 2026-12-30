@@ -110,18 +110,21 @@ func (s *Store) Revoke(ctx context.Context, id credential.ID) (tokenadmin.Revoca
 	return revocation, nil
 }
 
-func (s *Store) List(ctx context.Context) ([]credential.Grant, error) {
+func (s *Store) List(ctx context.Context) (tokenadmin.Listing, error) {
 	ctx, cancel := bounded(ctx)
 	defer cancel()
 	entries, _, err := s.reader.readEntries(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("token bucket: %w", errors.Join(tokenadmin.ErrStoreUnavailable, err))
+		return tokenadmin.Listing{}, fmt.Errorf("token bucket: %w", errors.Join(tokenadmin.ErrStoreUnavailable, err))
 	}
 	grants := slices.Collect(maps.Values(entries.Grants))
 	slices.SortFunc(grants, func(a, b credential.Grant) int {
 		return cmp.Or(a.IssuedAt.Compare(b.IssuedAt), cmp.Compare(a.ID, b.ID))
 	})
-	return grants, nil
+	return tokenadmin.Listing{
+		Grants:  grants,
+		Invalid: entries.Invalid,
+	}, nil
 }
 
 func (s *Store) writable() error {

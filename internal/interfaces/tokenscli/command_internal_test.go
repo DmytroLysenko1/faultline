@@ -21,6 +21,7 @@ import (
 const (
 	adminReport    = "token bucket ready, grants: 0"
 	adminNote      = "admin note"
+	listNote       = "list note"
 	refusedPrefix  = "refused: "
 	firstListedID  = credential.ID("firsttoken01")
 	secondListedID = credential.ID("secondtoken2")
@@ -33,10 +34,11 @@ var (
 )
 
 type scriptedAdmin struct {
-	token  credential.IngestToken
-	grants []credential.Grant
-	err    error
-	calls  []string
+	token    credential.IngestToken
+	grants   []credential.Grant
+	listNote string
+	err      error
+	calls    []string
 }
 
 func (a *scriptedAdmin) Init(_ context.Context, replicas int) (string, error) {
@@ -60,9 +62,9 @@ func (a *scriptedAdmin) Revoke(_ context.Context, _ tokenadmin.Output, id creden
 	return adminNote, a.err
 }
 
-func (a *scriptedAdmin) List(context.Context, tokenadmin.Output) ([]credential.Grant, error) {
+func (a *scriptedAdmin) List(context.Context, tokenadmin.Output) ([]credential.Grant, string, error) {
 	a.calls = append(a.calls, "list")
-	return a.grants, a.err
+	return a.grants, a.listNote, a.err
 }
 
 type recordedRefusal struct {
@@ -182,6 +184,29 @@ func TestEachActionPrintsWhatTheAdminReports(t *testing.T) {
 			difftest.Assert(t, "calls, code and output", tt.want, got)
 		})
 	}
+}
+
+func TestAListWithANoteKeepsStdoutAndPrintsTheNoteOnStderr(t *testing.T) {
+	admin := &scriptedAdmin{
+		grants: []credential.Grant{
+			{
+				ID:       firstListedID,
+				Tenant:   tenanttest.Tenant,
+				IssuedAt: listedAt,
+			},
+		},
+		listNote: listNote,
+	}
+
+	got := runCommand(t, admin, "list")
+
+	difftest.Assert(t, "calls, code and output", commandRun{
+		Calls: []string{
+			"list",
+		},
+		Stdout: string(firstListedID) + listedTab,
+		Stderr: listNote + "\n",
+	}, got)
 }
 
 func TestARefusedActionPrintsOnlyTheRefusalAndLeavesNoTokenFile(t *testing.T) {

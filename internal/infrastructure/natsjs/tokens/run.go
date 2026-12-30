@@ -84,8 +84,8 @@ func (d *Directory) load(ctx context.Context) error {
 	d.publish(&entries, sent)
 	d.logger.Info("tokens.bucket_epoch", "created", entries.State.Created, "last_sequence", entries.State.LastSeq)
 	d.epoch.next = sent.Add(d.options.ReloadInterval)
-	if entries.Invalid > 0 && entries.Invalid >= uint64(len(entries.Grants)) {
-		d.logger.Error("tokens.mostly_invalid_entries", "invalid", entries.Invalid, "grants", len(entries.Grants))
+	if len(entries.Invalid) > 0 && len(entries.Invalid) >= len(entries.Grants) {
+		d.logger.Error("tokens.mostly_invalid_entries", "invalid", len(entries.Invalid), "grants", len(entries.Grants))
 	}
 	return nil
 }
@@ -280,7 +280,7 @@ func (d *Directory) publish(entries *bucketEntries, sent time.Time) {
 	d.epoch.covered = entries.State
 	d.stats.rereads.Add(1)
 	d.stats.lastSequence.Store(entries.State.LastSeq)
-	d.stats.invalidEntries.Store(entries.Invalid)
+	d.stats.invalidEntries.Store(uint64(len(entries.Invalid)))
 	d.reportRecovery()
 }
 

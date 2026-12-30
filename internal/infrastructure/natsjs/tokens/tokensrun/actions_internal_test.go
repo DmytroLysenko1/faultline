@@ -189,7 +189,7 @@ func TestIssueShowsTheTokenOnceAndListReadsEveryGrant(t *testing.T) {
 	note, err := b.admin.Issue(t.Context(), out, oneReplica, tenanttest.Tenant)
 	issued := b.outcome(t, note, err)
 	second := b.issue(t)
-	listed, err := b.admin.List(t.Context(), &shownTokens{})
+	listed, note, err := b.admin.List(t.Context(), &shownTokens{})
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -214,7 +214,56 @@ func TestIssueShowsTheTokenOnceAndListReadsEveryGrant(t *testing.T) {
 			IssuedAt: issuedAt,
 		},
 	})
-	difftest.Assert(t, "listed and stored grants", []any{want, want}, []any{storedGrants(listed), bucketGrants(t, url)})
+	difftest.Assert(t, "listed and stored grants, no note", []any{want, want, ""}, []any{
+		storedGrants(listed),
+		bucketGrants(t, url),
+		note,
+	})
+}
+
+func publishInvalid(t *testing.T, url string, id credential.ID) {
+	t.Helper()
+	key := "$KV." + tokens.Bucket + "." + string(id)
+	if _, err := natsjstest.JetStream(t, url).Publish(t.Context(), key, []byte(`{}`)); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+}
+
+func TestInitReportsTheInvalidEntriesItFinds(t *testing.T) {
+	url := rightstest.StartNATS(t, singleNode).URLs()[0]
+	b := newBench(t, url)
+	b.issue(t)
+	publishInvalid(t, url, unknownID)
+
+	report, err := b.admin.Init(t.Context(), oneReplica)
+	got := b.outcome(t, report, err)
+
+	difftest.Assert(t, "init on a bucket with one grant and one invalid entry", outcome{
+		Text: tokens.BucketReport{
+			Grants:  1,
+			Invalid: []string{string(unknownID)},
+		}.String(),
+	}, got)
+}
+
+func TestListNotesTheInvalidEntriesBesideTheGrants(t *testing.T) {
+	url := rightstest.StartNATS(t, singleNode).URLs()[0]
+	b := newBench(t, url)
+	kept := b.issue(t)
+	publishInvalid(t, url, unknownID)
+
+	listed, note, err := b.admin.List(t.Context(), &shownTokens{})
+	got := b.outcome(t, note, err)
+
+	difftest.Assert(t, "listed grants and the note", []any{
+		[]credential.ID{kept},
+		outcome{
+			Text: tokens.InvalidEntriesNote([]string{string(unknownID)}),
+		},
+	}, []any{
+		tokensruntest.GrantIDs(listed),
+		got,
+	})
 }
 
 func TestRevokeExplainsEachOutcome(t *testing.T) {
@@ -257,7 +306,7 @@ func TestTheBucketRefusalsNameTheirNextStep(t *testing.T) {
 		{
 			name: "list without a bucket",
 			args: func(ctx context.Context, admin *Admin) error {
-				_, err := admin.List(ctx, &shownTokens{})
+				_, _, err := admin.List(ctx, &shownTokens{})
 				return err
 			},
 			want: initHint,

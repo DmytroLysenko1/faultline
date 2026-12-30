@@ -40,7 +40,7 @@ func (s bucketState) equal(other bucketState) bool {
 type bucketEntries struct {
 	State   bucketState
 	Grants  credential.Grants
-	Invalid uint64
+	Invalid []string
 }
 
 type infoRequest struct {
@@ -91,14 +91,14 @@ func (r bucketReader) readKeys(ctx context.Context, subjects []string) (bucketEn
 		if err != nil && !errors.Is(err, errInvalidEntry) {
 			return bucketEntries{}, err
 		}
-		entries.add(&grant, found, err)
+		entries.add(subject, &grant, found, err)
 	}
 	return entries, nil
 }
 
-func (e *bucketEntries) add(grant *credential.Grant, found bool, err error) {
+func (e *bucketEntries) add(subject string, grant *credential.Grant, found bool, err error) {
 	if err != nil {
-		e.Invalid++
+		e.Invalid = append(e.Invalid, entryName(subject))
 		return
 	}
 	if found {

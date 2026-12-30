@@ -46,10 +46,15 @@ const (
 	NothingToRevoke
 )
 
+type Listing struct {
+	Grants  []credential.Grant
+	Invalid []string
+}
+
 type grantStore interface {
 	Register(ctx context.Context, grant *credential.Grant) error
 	Revoke(ctx context.Context, id credential.ID) (Revocation, error)
-	List(ctx context.Context) ([]credential.Grant, error)
+	List(ctx context.Context) (Listing, error)
 }
 
 type Output interface {
@@ -132,14 +137,14 @@ func (a *Admin) Revoke(ctx context.Context, id credential.ID) (Revocation, error
 	return revocation, nil
 }
 
-func (a *Admin) List(ctx context.Context) ([]credential.Grant, error) {
+func (a *Admin) List(ctx context.Context) (Listing, error) {
 	ctx, cancel := context.WithTimeout(ctx, a.budget.Settle)
 	defer cancel()
-	grants, err := a.store.List(ctx)
+	listing, err := a.store.List(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list ingest tokens: %w", err)
+		return Listing{}, fmt.Errorf("list ingest tokens: %w", err)
 	}
-	return grants, nil
+	return listing, nil
 }
 
 func (a *Admin) afterFailedRegister(ctx context.Context, id credential.ID, cause error) error {

@@ -20,11 +20,11 @@ func BucketGrants(t *testing.T, url string) []credential.Grant {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	grants, err := store.List(t.Context())
+	listing, err := store.List(t.Context())
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	return grants
+	return listing.Grants
 }
 
 func GrantIDs(grants []credential.Grant) []credential.ID {
