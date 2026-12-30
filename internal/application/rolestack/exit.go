@@ -45,15 +45,15 @@ type Rule struct {
 func exitRules(owned []Rule) []Rule {
 	return slices.Concat([]Rule{
 		{
-			Applies: leaseLost,
+			Applies: (*Observed).leaseLost,
 			Outcome: leaseOutcome,
 		},
 		{
-			Applies: leaseLostAfterExit,
+			Applies: (*Observed).startLostLease,
 			Outcome: leaseFollowupOutcome,
 		},
 		{
-			Applies: unitExited,
+			Applies: (*Observed).unitExited,
 			Outcome: unitOutcome,
 		},
 	}, owned, []Rule{
@@ -62,7 +62,7 @@ func exitRules(owned []Rule) []Rule {
 			Outcome: startFailureOutcome,
 		},
 		{
-			Applies: stoppedBySignal,
+			Applies: (*Observed).stoppedBySignal,
 			Outcome: signalOutcome,
 		},
 	})
@@ -85,8 +85,8 @@ func RuleOutcome(rules []Rule, seen *Observed) (Outcome, bool) {
 	return rules[index].Outcome(seen), true
 }
 
-func unitExited(seen *Observed) bool {
-	return seen.Unit != nil
+func (o *Observed) unitExited() bool {
+	return o.Unit != nil
 }
 
 func StartFailed(seen *Observed) bool {
@@ -97,9 +97,9 @@ func StartFailed(seen *Observed) bool {
 		!errors.Is(seen.Err, context.Canceled)
 }
 
-func stoppedBySignal(seen *Observed) bool {
-	return seen.Signal != nil &&
-		errors.Is(seen.Cause, seen.Signal)
+func (o *Observed) stoppedBySignal() bool {
+	return o.Signal != nil &&
+		errors.Is(o.Cause, o.Signal)
 }
 
 func unitOutcome(seen *Observed) Outcome {
@@ -108,7 +108,7 @@ func unitOutcome(seen *Observed) Outcome {
 		State:  StateAborting,
 		Reason: ReasonComponentExit,
 	}
-	if !independentStartFailure(seen) {
+	if !seen.independentStartFailure() {
 		return outcome
 	}
 	outcome.Level = slog.LevelWarn
@@ -117,12 +117,12 @@ func unitOutcome(seen *Observed) Outcome {
 	return outcome
 }
 
-func independentStartFailure(seen *Observed) bool {
-	if seen.Err == nil {
+func (o *Observed) independentStartFailure() bool {
+	if o.Err == nil {
 		return false
 	}
-	return !errors.Is(seen.Err, context.Canceled) &&
-		!errors.Is(seen.Err, seen.Cause)
+	return !errors.Is(o.Err, context.Canceled) &&
+		!errors.Is(o.Err, o.Cause)
 }
 
 func startFailureOutcome(seen *Observed) Outcome {
@@ -167,7 +167,7 @@ func stageHint(err error) string {
 }
 
 func stageAttrs(seen *Observed, err error) []slog.Attr {
-	stage := StageOf(seen)
+	stage := seen.FailedStage()
 	return []slog.Attr{
 		slog.String("stage", stage),
 		errorAfterStage(stage, err),
@@ -198,15 +198,15 @@ func signalOutcome(seen *Observed) Outcome {
 		return outcome
 	}
 	outcome.Event = EventStartCanceled
-	outcome.Attrs = []slog.Attr{slog.String("stage", StageOf(seen))}
+	outcome.Attrs = []slog.Attr{slog.String("stage", seen.FailedStage())}
 	return outcome
 }
 
-func StageOf(seen *Observed) string {
-	if failure, found := errors.AsType[*StageError](seen.Err); found {
+func (o *Observed) FailedStage() string {
+	if failure, found := errors.AsType[*StageError](o.Err); found {
 		return failure.Stage
 	}
-	return seen.Stage
+	return o.Stage
 }
 
 func Report(ctx context.Context, logger *slog.Logger, outcome *Outcome) {

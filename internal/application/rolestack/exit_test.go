@@ -331,7 +331,7 @@ func TestTheStageOfAWrappedStageErrorWins(t *testing.T) {
 		),
 		Stage: "conn",
 	}
-	if diff := cmp.Diff("conn/dial", StageOf(seen)); diff != "" {
+	if diff := cmp.Diff("conn/dial", seen.FailedStage()); diff != "" {
 		t.Errorf("stage mismatch (-want +got):\n%s", diff)
 	}
 }
