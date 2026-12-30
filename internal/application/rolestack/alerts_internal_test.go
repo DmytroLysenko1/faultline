@@ -6,6 +6,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/selfalert"
+	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
@@ -49,5 +50,30 @@ func TestAlertLinesCarryTheirStateValuesAndReason(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("alert lines (-want +got):\n%s", diff)
+	}
+}
+
+func TestAnAlertNamesAServiceWithoutANamespaceByItsNameAlone(t *testing.T) {
+	logs := &logtest.Buffer{}
+	logTransitions(t.Context(), logtest.Logger(logs), []selfalert.Transition{
+		{
+			Event:  selfalert.CardinalityLimitReached,
+			Raised: true,
+			Owners: []resource.ServiceRef{
+				{
+					Name: "checkout",
+				},
+				{
+					Namespace: "otel-demo",
+					Name:      "cart",
+				},
+			},
+		},
+	})
+
+	got := logs.Event(t, selfalert.CardinalityLimitReached)["services"]
+
+	if diff := cmp.Diff([]any{"checkout", "otel-demo/cart"}, got); diff != "" {
+		t.Errorf("services (-want +got):\n%s", diff)
 	}
 }
