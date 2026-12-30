@@ -141,7 +141,7 @@ func stateRules(watermarkLag time.Duration) []Rule {
 			return graph.SeriesLimitReached
 		}),
 		countRule(SketchBudgetExhausted, clearReports, graphOf, func(graph *Graph) uint64 {
-			return graph.Counted.DroppedSamples
+			return graph.Counted.DroppedSamples + graph.Counted.CollapsedAdds
 		}),
 	}
 }

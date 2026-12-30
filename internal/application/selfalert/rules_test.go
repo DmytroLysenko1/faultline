@@ -280,3 +280,41 @@ func TestServicesAndCallsLeftOutOfAFullGraphRaiseOneAlert(t *testing.T) {
 		t.Errorf("transitions per report (-want +got):\n%s", diff)
 	}
 }
+
+func TestLatencySamplesMergedForLackOfMemoryRaiseTheSketchAlert(t *testing.T) {
+	tests := []struct {
+		name string
+		args selfalert.Totals
+	}{
+		{
+			name: "merged samples alone",
+			args: selfalert.Totals{
+				CollapsedAdds: 1,
+			},
+		},
+		{
+			name: "as many merged as dropped samples",
+			args: selfalert.Totals{
+				CollapsedAdds:  1,
+				DroppedSamples: 1,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			short := counted(tt.args)
+
+			got := replay([]selfalert.Sample{counted(selfalert.Totals{}), short, short, short})
+
+			want := [][]outcome{
+				nil,
+				raised("windows.sketch_budget_exhausted"),
+				nil,
+				cleared("windows.sketch_budget_exhausted", false),
+			}
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("transitions per report (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
