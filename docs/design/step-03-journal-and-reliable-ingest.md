@@ -2175,7 +2175,7 @@ const (
 	Prefix       = "flt_"
 	IDLength     = 12
 	SecretBytes  = 32
-	SecretLength = 43
+	SecretLength = (SecretBytes*byteBits + digitBits - 1) / digitBits
 	TokenLength  = len(Prefix) + IDLength + 1 + SecretLength
 )
 

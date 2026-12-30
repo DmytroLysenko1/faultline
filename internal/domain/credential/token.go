@@ -12,11 +12,13 @@ const (
 	Prefix       = "flt_"
 	IDLength     = 12
 	SecretBytes  = 32
-	SecretLength = 43
+	SecretLength = (SecretBytes*byteBits + digitBits - 1) / digitBits
 	TokenLength  = len(Prefix) + IDLength + len(separator) + SecretLength
 )
 
 const (
+	byteBits    = 8
+	digitBits   = 6
 	idAlphabet  = "abcdefghijklmnopqrstuvwxyz234567"
 	separator   = "_"
 	idStart     = len(Prefix)
