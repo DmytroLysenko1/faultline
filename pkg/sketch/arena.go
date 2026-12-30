@@ -120,6 +120,7 @@ func (a *Arena) addZero(s *Sketch) {
 	}
 	s.zero++
 	s.Count++
+	a.generations.touch(s)
 }
 
 func (a *Arena) Release(s *Sketch) {

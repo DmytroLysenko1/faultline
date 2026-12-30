@@ -189,9 +189,12 @@ test-shards: ## Race tests of TEST_PACKAGES only, each split into TEST_SHARDS pa
 	@mkdir -p tmp
 	RACE_SHARDS="$(foreach package,$(TEST_PACKAGES),$(package):$(TEST_SHARDS))" RACE_ONLY_SHARDS=yes ./hack/race-shards.sh tmp/test-shards.out
 
+SKETCH_DEBUG_TEST := TestUsingAStaleCopyOfASketchPanics
+
 .PHONY: test-probes
-test-probes: ## Heap, allocation and time probes: every test compiled only without -race, one run per package
+test-probes: ## Heap, allocation and time probes: every test compiled only without -race, one run per package, then the debug build of the sketch
 	./hack/norace-tests.sh
+	go test -count=1 -v -tags=faultline_debug -run '^$(SKETCH_DEBUG_TEST)$$' ./pkg/sketch/ | tee /dev/stderr | grep '^--- PASS: $(SKETCH_DEBUG_TEST) ' >/dev/null
 
 STRESS_PACKAGES := ./internal/application/ingest/... ./internal/application/processing/... \
 	./internal/infrastructure/journaltest/... ./internal/infrastructure/memgraph/... ./test/pipeline/...
