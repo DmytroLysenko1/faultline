@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -207,6 +208,82 @@ func TestAListWithANoteKeepsStdoutAndPrintsTheNoteOnStderr(t *testing.T) {
 		Stdout: string(firstListedID) + listedTab,
 		Stderr: listNote + "\n",
 	}, got)
+}
+
+func TestAnActionThatCannotWriteItsResultFails(t *testing.T) {
+	tests := []struct {
+		name  string
+		args  []string
+		admin scriptedAdmin
+		want  string
+	}{
+		{
+			name: "help",
+			args: []string{"-h"},
+			want: "refused: usage on stdout: io: read/write on closed pipe",
+		},
+		{
+			name: "init",
+			args: []string{"init"},
+			want: "refused: write to stderr: io: read/write on closed pipe",
+		},
+		{
+			name: "issue",
+			args: []string{"issue", "--stdout"},
+			admin: scriptedAdmin{
+				token: testToken(t),
+			},
+			want: "refused: announce on stderr: io: read/write on closed pipe",
+		},
+		{
+			name: "revoke",
+			args: []string{"revoke", revokedID},
+			want: "refused: write to stderr: io: read/write on closed pipe",
+		},
+		{
+			name: "list",
+			args: []string{"list"},
+			admin: scriptedAdmin{
+				grants: []credential.Grant{
+					{
+						ID:       firstListedID,
+						Tenant:   tenanttest.Tenant,
+						IssuedAt: listedAt,
+					},
+				},
+			},
+			want: "refused: list on stdout: io: read/write on closed pipe",
+		},
+		{
+			name: "the note of a list",
+			args: []string{"list"},
+			admin: scriptedAdmin{
+				listNote: listNote,
+			},
+			want: "refused: write to stderr: io: read/write on closed pipe",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reader, closed := io.Pipe()
+			if err := reader.Close(); err != nil {
+				t.Fatalf("close reader: %v", err)
+			}
+			request, err := Parse(tt.args, parseEnv(t, &parseArgs{}))
+			if err != nil {
+				t.Fatalf("Parse %v: %v", tt.args, err)
+			}
+
+			code, refused := Run(t.Context(), &request, &Config{
+				Stdout:  closed,
+				Stderr:  closed,
+				Admin:   &tt.admin,
+				Refusal: &recordedRefusal{},
+			})
+
+			difftest.Assert(t, "code and refusal", []any{rolestack.ExitFailure, tt.want}, []any{code, difftest.ErrText(refused)})
+		})
+	}
 }
 
 func TestARefusedActionPrintsOnlyTheRefusalAndLeavesNoTokenFile(t *testing.T) {

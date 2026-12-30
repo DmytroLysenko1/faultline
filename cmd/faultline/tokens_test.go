@@ -190,6 +190,53 @@ func TestTokensRefusesItsArgumentsWithCodeTwo(t *testing.T) {
 	}
 }
 
+func TestTokensHelpPrintsTheUsageOnStdoutAndSucceeds(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{
+			name: "no action",
+			args: []string{"-h"},
+		},
+		{
+			name: "no action, the long form",
+			args: []string{"--help"},
+		},
+		{
+			name: actionInit,
+			args: []string{actionInit, "-h"},
+		},
+		{
+			name: actionIssue,
+			args: []string{actionIssue, "--help"},
+		},
+		{
+			name: "issue after another flag",
+			args: []string{actionIssue, "--stdout", "-h"},
+		},
+		{
+			name: actionRevoke,
+			args: []string{actionRevoke, "-h"},
+		},
+		{
+			name: actionList,
+			args: []string{actionList, "--help"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			withoutNATS := withIdentity(t, map[string]string{}, rights.TokensName)
+
+			run := tokensWith(t, withoutNATS, filetest.Open(t), tt.args...)
+
+			difftest.Assert(t, "code and output", tokensRun{
+				Stdout: tokenscli.Usage() + "\n",
+			}, run)
+		})
+	}
+}
+
 func TestTokensNeedNATSConfig(t *testing.T) {
 	run := tokensWith(t, withIdentity(t, map[string]string{}, rights.TokensName), filetest.Open(t), actionList)
 

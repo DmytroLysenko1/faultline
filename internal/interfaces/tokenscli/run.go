@@ -3,6 +3,7 @@ package tokenscli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -112,6 +113,13 @@ func Run(ctx context.Context, request *Request, config *Config) (rolestack.ExitC
 		return config.Refusal.Refuse(ctx, err)
 	}
 	return rolestack.ExitOK, nil
+}
+
+func printUsage(_ context.Context, _ tokenAdmin, _ *Request, out *output) error {
+	if _, err := fmt.Fprintln(out.config.Stdout, Usage()); err != nil {
+		return fmt.Errorf("usage on stdout: %w", err)
+	}
+	return nil
 }
 
 func initTokens(ctx context.Context, admin tokenAdmin, request *Request, out *output) error {

@@ -1,11 +1,13 @@
 package tokenscli
 
 import (
+	"bytes"
 	"cmp"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
@@ -215,6 +217,27 @@ func TestParseReadsEachActionAndRefusesWhatItCannotRun(t *testing.T) {
 			wantErr: credential.ErrMalformed,
 		},
 		{
+			name: "help after an action that does not exist",
+			args: parseArgs{
+				Command: []string{"rotate", "-h"},
+			},
+			want: parsed{
+				Refusal: wantUsage,
+			},
+			wantErr: cliusage.Error(Usage()),
+		},
+		{
+			name: "help after a stray argument",
+			args: parseArgs{
+				Command: []string{"list", "extra", "-h"},
+			},
+			want: parsed{
+				Dials:   true,
+				Refusal: wantUsage,
+			},
+			wantErr: cliusage.Error(Usage()),
+		},
+		{
 			name: "issue with an unknown flag",
 			args: parseArgs{
 				Command: []string{"issue", "--stdout", "--ttl=1h"},
@@ -364,6 +387,83 @@ func TestParseReadsEachActionAndRefusesWhatItCannotRun(t *testing.T) {
 				Refusal:  difftest.ErrText(err),
 			})
 		})
+	}
+}
+
+func processStderr(t *testing.T) *os.File {
+	t.Helper()
+	replaced := filetest.Open(t)
+	original := os.Stderr
+	os.Stderr = replaced
+	t.Cleanup(func() {
+		os.Stderr = original
+	})
+	return replaced
+}
+
+func TestHelpPrintsTheUsageWithoutTheEnvironmentOrTheAdmin(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{
+			name: "no action",
+		},
+		{
+			name: "init",
+			args: []string{"init"},
+		},
+		{
+			name: "issue",
+			args: []string{"issue"},
+		},
+		{
+			name: "issue after another flag",
+			args: []string{"issue", "--stdout"},
+		},
+		{
+			name: "revoke",
+			args: []string{"revoke"},
+		},
+		{
+			name: "revoke after the id",
+			args: []string{"revoke", revokedID},
+		},
+		{
+			name: "list",
+			args: []string{"list"},
+		},
+	}
+	for _, tt := range tests {
+		for _, help := range []string{"-h", "--help"} {
+			t.Run(tt.name+" "+help, func(t *testing.T) {
+				bypassed := processStderr(t)
+				request, err := Parse(append(slices.Clone(tt.args), help), &Env{})
+				if err != nil {
+					t.Fatalf("Parse: %v", err)
+				}
+				var stdout, stderr bytes.Buffer
+
+				code, refused := Run(t.Context(), &request, &Config{
+					Stdout: &stdout,
+					Stderr: &stderr,
+				})
+
+				difftest.Assert(t, "code and output", commandRun{
+					Stdout: wantUsage + "\n",
+				}, commandRun{
+					Code:    code,
+					Stdout:  stdout.String(),
+					Stderr:  stderr.String(),
+					Refusal: difftest.ErrText(refused),
+				})
+				written, err := os.ReadFile(bypassed.Name())
+				if err != nil {
+					t.Fatalf("read the stderr of the process: %v", err)
+				}
+				difftest.Assert(t, "written past the output of the command", "", string(written))
+			})
+		}
 	}
 }
 
