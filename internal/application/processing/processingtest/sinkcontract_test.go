@@ -69,7 +69,7 @@ func TestTheFakesSecondFinalWithNothingInFlightMovesRetention(t *testing.T) {
 			},
 		})
 		if err != nil {
-			t.Fatalf("BeginFinal at %d = %v", sequence, err)
+			t.Fatalf("BeginOnStop at %d = %v", sequence, err)
 		}
 		if err := writer.Close(); err != nil {
 			t.Fatalf("Close at %d = %v", sequence, err)
