@@ -8,7 +8,6 @@ import (
 
 const (
 	EventStillWaiting = "lifecycle.still_waiting"
-	EventForcedStop   = "lifecycle.forced_stop"
 	WaitReportPeriod  = 30 * time.Second
 )
 

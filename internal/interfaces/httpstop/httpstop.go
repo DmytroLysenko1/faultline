@@ -62,7 +62,7 @@ func warn(ctx context.Context, running *Running, forced error) {
 	if forced == nil {
 		return
 	}
-	running.Logger.WarnContext(ctx, rolestack.EventForcedStop, "layer", running.Layer, "error", forced)
+	rolestack.WarnForcedStop(ctx, running.Logger, running.Layer, forced)
 }
 
 func soft(ctx context.Context, server *Server) error {
