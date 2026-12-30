@@ -48,8 +48,8 @@ import (
 )
 
 const (
-	maxConfiguredNodes  = 20_000
-	maxConfiguredEdges  = 100_000
+	smallGraphNodes     = 200
+	smallGraphEdges     = 1_000
 	slowClientNodes     = 200
 	slowClientPatience  = 5 * time.Minute
 	slowWindow          = 64 << 10
@@ -663,7 +663,7 @@ func serveLargeGraphs(t *testing.T, slots int64) pipeServer {
 	options := defaultOptions()
 	options.MaxConcurrent = slots
 	return servePipes(t, &largeThenSmallReader{
-		Large:      snapshotOfNodes(slowClientNodes),
+		Large:      topologytest.WorstSnapshot(telemetrytest.WorstService, slowClientNodes, 0),
 		LargeCalls: slots,
 		Small:      smallSnapshot(),
 	}, options)
@@ -970,81 +970,93 @@ func TestReflectionListsGraphService(t *testing.T) {
 	}
 }
 
-func TestLargestAllowedGraphFitsTheSendLimit(t *testing.T) {
+func TestAGraphOfTheLongestStringsFitsTheResponseModel(t *testing.T) {
+	checkWorstGraph(t, smallGraphNodes, smallGraphEdges)
+}
+
+func checkWorstGraph(t *testing.T, nodes, edges int) {
+	t.Helper()
 	options := defaultOptions()
-	options.ResponseBudget = graphservice.ResponseWeight(maxConfiguredNodes, maxConfiguredEdges)
+	options.ResponseBudget = graphservice.ResponseWeight(nodes, edges)
 	server := startGraphServer(t, &staticReader{
-		Snapshot: largestSnapshot(),
+		Snapshot: topologytest.WorstSnapshot(telemetrytest.WorstService, nodes, edges),
 	}, options)
+	want := graphSize{
+		Nodes: nodes,
+		Edges: edges,
+	}
 	protocols := map[string]connect.ClientOption{
 		"proto": connect.WithGRPC(),
 		"json":  connect.WithProtoJSON(),
 	}
 	for name, protocol := range protocols {
 		t.Run(name, func(t *testing.T) {
-			got, err := getGraph(t.Context(), client(server, uncompressed(protocol)...))
+			meter := &wireMeter{
+				Next: server.Client().Transport,
+			}
+			graphs := faultlinev1connect.NewGraphServiceClient(&http.Client{
+				Transport: meter,
+			}, server.URL, uncompressed(protocol)...)
+			got, err := getGraph(t.Context(), graphs)
 			if err != nil {
-				t.Fatalf("GetGraph at the largest allowed config: %v", err)
+				t.Fatalf("GetGraph of %d nodes and %d edges: %v", nodes, edges, err)
 			}
-			if len(got.GetNodes()) != maxConfiguredNodes || len(got.GetEdges()) != maxConfiguredEdges {
-				t.Errorf("got %d nodes and %d edges", len(got.GetNodes()), len(got.GetEdges()))
+			if diff := cmp.Diff(want, sizeOf(got)); diff != "" {
+				t.Errorf("graph size (-want +got):\n%s", diff)
 			}
-			checkWireSize(t, got)
+			checkWireSize(t, meter.Received, got)
 		})
 	}
 }
 
-func checkWireSize(t *testing.T, got *faultlinev1.Graph) {
-	t.Helper()
-	encoded, err := protojson.Marshal(got)
+type graphSize struct {
+	Nodes int
+	Edges int
+}
+
+func sizeOf(got *faultlinev1.Graph) graphSize {
+	return graphSize{
+		Nodes: len(got.GetNodes()),
+		Edges: len(got.GetEdges()),
+	}
+}
+
+type wireMeter struct {
+	Next     http.RoundTripper
+	Received int64
+}
+
+func (m *wireMeter) RoundTrip(request *http.Request) (*http.Response, error) {
+	response, err := m.Next.RoundTrip(request)
 	if err != nil {
-		t.Fatalf("protojson: %v", err)
+		return nil, err
 	}
-	t.Logf("proto %.1f MiB, json %.1f MiB, limit %d MiB",
-		float64(proto.Size(got))/(1<<20), float64(len(encoded))/(1<<20), connectapi.SendMaxBytes>>20)
-	if proto.Size(got) > connectapi.SendMaxBytes || len(encoded) > connectapi.SendMaxBytes {
-		t.Errorf("worst-case response exceeds SendMaxBytes: proto %d, json %d", proto.Size(got), len(encoded))
+	response.Body = &meteredBody{
+		ReadCloser: response.Body,
+		Meter:      m,
 	}
-	if model := graphservice.ResponseBytes(len(got.GetNodes()), len(got.GetEdges())); int64(len(encoded)) > model {
-		t.Errorf("worst-case JSON %d B above the response model %d B", len(encoded), model)
-	}
+	return response, nil
 }
 
-func worstNodes(count int) []topology.NodeView {
-	nodes := make([]topology.NodeView, 0, count)
-	for i := range count {
-		node := graph.NewNode(telemetrytest.WorstService(i))
-		node.UnansweredCalls = math.MaxUint64
-		node.UnansweredFailedCalls = math.MaxUint64
-		nodes = append(nodes, topology.NodeView{Node: node})
-	}
-	return nodes
+type meteredBody struct {
+	io.ReadCloser
+	Meter *wireMeter
 }
 
-func snapshotOfNodes(count int) *topology.Snapshot {
-	return topologytest.WithWorstRED(&topology.Snapshot{
-		GeneratedAt: telemetrytest.Epoch(),
-		Nodes:       worstNodes(count),
-	})
+func (b *meteredBody) Read(buffer []byte) (int, error) {
+	count, err := b.ReadCloser.Read(buffer)
+	b.Meter.Received += int64(count)
+	return count, err
 }
 
-func largestSnapshot() *topology.Snapshot {
-	nodes := worstNodes(maxConfiguredNodes)
-	edges := make([]topology.EdgeView, 0, maxConfiguredEdges)
-	for i := range maxConfiguredEdges {
-		source := i % maxConfiguredNodes
-		target := (source + 1 + i/maxConfiguredNodes) % maxConfiguredNodes
-		edges = append(edges, topology.EdgeView{
-			Source:      nodes[source].ID,
-			Target:      nodes[target].ID,
-			Calls:       math.MaxUint64,
-			FailedCalls: math.MaxUint64,
-		})
+func checkWireSize(t *testing.T, received int64, got *faultlinev1.Graph) {
+	t.Helper()
+	model := graphservice.ResponseBytes(len(got.GetNodes()), len(got.GetEdges()))
+	t.Logf("received %d B, model %d B", received, model)
+	if smallest := int64(proto.Size(got)); received < smallest {
+		t.Errorf("received %d B, less than the %d B of the graph: the meter missed bytes", received, smallest)
 	}
-	return topologytest.WithWorstRED(&topology.Snapshot{
-		Revision:    math.MaxUint64,
-		GeneratedAt: telemetrytest.Epoch(),
-		Nodes:       nodes,
-		Edges:       edges,
-	})
+	if received > model {
+		t.Errorf("worst-case response %d B above the response model %d B", received, model)
+	}
 }

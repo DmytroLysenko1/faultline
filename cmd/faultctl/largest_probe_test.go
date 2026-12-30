@@ -4,23 +4,16 @@ package main
 
 import (
 	"bytes"
-	"math"
 	"testing"
-	"time"
-
-	"google.golang.org/protobuf/types/known/durationpb"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/telemetrytest"
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	faultlinev1 "github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphmap"
 )
 
-const (
-	worstTimeout = "2m"
-	maxNodes     = 20_000
-	maxEdges     = 100_000
-)
+const worstTimeout = "2m"
 
 type countingWriter struct {
 	written int
@@ -31,57 +24,22 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func worstStats(kind faultlinev1.PaneKind) *faultlinev1.WindowStats {
-	longest := durationpb.New(time.Duration(math.MaxInt64))
-	return &faultlinev1.WindowStats{
-		Start:          timestamppb.New(time.Unix(0, math.MaxInt64)),
-		Kind:           kind,
-		Revision:       math.MaxUint32,
-		Requests:       math.MaxUint64,
-		FailedRequests: math.MaxUint64,
-		LatencySamples: math.MaxUint64,
-		P50:            longest,
-		P95:            longest,
-		P99:            longest,
-		Observed:       longest,
+func largestGraph(t *testing.T) *faultlinev1.Graph {
+	t.Helper()
+	largest, err := graphmap.Graph(topologytest.WorstSnapshot(
+		telemetrytest.WorstService, traffic.MaxServedNodes, traffic.MaxServedEdges))
+	if err != nil {
+		t.Fatalf("Graph: %v", err)
 	}
-}
-
-func largestGraph() *faultlinev1.Graph {
-	largest := &faultlinev1.Graph{
-		Revision:    math.MaxUint64,
-		GeneratedAt: timestamppb.New(telemetrytest.Epoch()),
-		WindowSize:  durationpb.New(time.Duration(math.MaxInt64)),
-		Watermark:   timestamppb.New(time.Unix(0, math.MaxInt64)),
-	}
-	for index := range maxNodes {
-		service := telemetrytest.WorstService(index)
-		largest.Nodes = append(largest.Nodes, &faultlinev1.Node{
-			Id:                    graph.ServiceNodeID(service),
-			Service:               &faultlinev1.ServiceRef{Namespace: service.Namespace, Name: service.Name},
-			UnansweredCalls:       math.MaxUint64,
-			UnansweredFailedCalls: math.MaxUint64,
-			ServedRequests:        math.MaxUint64,
-			Live:                  worstStats(faultlinev1.PaneKind_PANE_KIND_EARLY),
-			Final:                 worstStats(faultlinev1.PaneKind_PANE_KIND_ON_TIME),
-		})
-	}
-	for index := range maxEdges {
-		source := index % maxNodes
-		largest.Edges = append(largest.Edges, &faultlinev1.Edge{
-			SourceIndex: uint32(source),
-			TargetIndex: uint32((source + 1 + index/maxNodes) % maxNodes),
-			Calls:       math.MaxUint64,
-			FailedCalls: math.MaxUint64,
-			Live:        worstStats(faultlinev1.PaneKind_PANE_KIND_EARLY),
-			Final:       worstStats(faultlinev1.PaneKind_PANE_KIND_ON_TIME),
-		})
+	nodes, edges := len(largest.GetNodes()), len(largest.GetEdges())
+	if nodes != traffic.MaxServedNodes || edges != traffic.MaxServedEdges {
+		t.Fatalf("graph of %d nodes and %d edges, want %d and %d", nodes, edges, traffic.MaxServedNodes, traffic.MaxServedEdges)
 	}
 	return largest
 }
 
 func TestLargestAllowedGraphPassesTheClientLimit(t *testing.T) {
-	server := serveGraph(t, fixed(largestGraph()))
+	server := serveGraph(t, fixed(largestGraph(t)))
 	for _, format := range []string{formatJSON, formatDOT} {
 		t.Run(format, func(t *testing.T) {
 			var stdout countingWriter
@@ -104,7 +62,7 @@ func TestLargestAllowedGraphPassesTheClientLimit(t *testing.T) {
 func renderedSize(t *testing.T, format string) int {
 	t.Helper()
 	var local countingWriter
-	if err := renderers()[format](&local, largestGraph()); err != nil {
+	if err := renderers()[format](&local, largestGraph(t)); err != nil {
 		t.Fatalf("render locally: %v", err)
 	}
 	return local.written
