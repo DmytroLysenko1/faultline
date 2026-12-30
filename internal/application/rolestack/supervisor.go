@@ -197,7 +197,7 @@ func (s *supervisor) wait(ctx context.Context, name string) (bool, error) {
 	if !known {
 		return true, nil
 	}
-	awaitExit(ctx, current)
+	current.awaitExit(ctx)
 	return s.claim(current)
 }
 
@@ -216,8 +216,8 @@ func (s *supervisor) unclaimed(ctx context.Context, name string) error {
 	if !known {
 		return nil
 	}
-	awaitExit(ctx, current)
-	if !hasExited(current) {
+	current.awaitExit(ctx)
+	if !current.hasExited() {
 		return errComponentOutlivedStop
 	}
 	return s.leftover(current)
@@ -231,7 +231,7 @@ func (s *supervisor) lookup(name string) (*supervised, bool) {
 }
 
 func (s *supervisor) claim(current *supervised) (bool, error) {
-	if !hasExited(current) {
+	if !current.hasExited() {
 		return false, nil
 	}
 	s.mu.Lock()
@@ -294,18 +294,18 @@ func (s *supervisor) claimLeaseIncident() bool {
 	return owes
 }
 
-func hasExited(current *supervised) bool {
+func (u *supervised) hasExited() bool {
 	select {
-	case <-current.done:
+	case <-u.done:
 		return true
 	default:
 		return false
 	}
 }
 
-func awaitExit(ctx context.Context, current *supervised) {
+func (u *supervised) awaitExit(ctx context.Context) {
 	select {
-	case <-current.done:
+	case <-u.done:
 	case <-ctx.Done():
 	}
 }
