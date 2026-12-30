@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 	"testing"
 
@@ -238,7 +239,7 @@ func (s *CheckpointStore) Latest(_ context.Context, partition uint16,
 func (s *CheckpointStore) Committed() []processing.CheckpointMeta {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]processing.CheckpointMeta(nil), s.committed...)
+	return slices.Clone(s.committed)
 }
 
 func (s *CheckpointStore) CommittedThrough() uint64 {
