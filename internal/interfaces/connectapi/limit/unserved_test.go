@@ -29,7 +29,7 @@ func refuse(t *testing.T, unserved *limit.Unserved, reasons ...limit.Reason) {
 
 func busyLine(reason string, suppressed float64) map[string]any {
 	return map[string]any{
-		"level":               "WARN",
+		"level":               logtest.LevelWarn,
 		"reason":              reason,
 		"procedure":           askedProcedure,
 		"suppressed_requests": suppressed,
@@ -47,7 +47,7 @@ func timedUnserved(t *testing.T) (*limit.Unserved, *clocktest.Manual, *logtest.B
 	return unserved, clock, logs
 }
 
-func TestEachReasonIsCountedAndLoggedOnceInTenSeconds(t *testing.T) {
+func TestEachReasonIsCountedAndLoggedOncePerInterval(t *testing.T) {
 	unserved, clock, logs := timedUnserved(t)
 	refuse(t, unserved, limit.ReasonSlots, limit.ReasonSlots, limit.ReasonSlots, limit.ReasonResponseBudget)
 	clock.Advance(10*time.Second - time.Nanosecond)
@@ -105,12 +105,12 @@ func TestEachStageIsCountedAndLoggedOncePerInterval(t *testing.T) {
 	}, unserved.Stats())
 }
 
-func TestAnUnwrittenRefusalIsLoggedOnceInTenSeconds(t *testing.T) {
+func TestAnUnwrittenRefusalIsLoggedOncePerInterval(t *testing.T) {
 	unserved, clock, logs := timedUnserved(t)
 	for range 3 {
 		unserved.RefusalNotWritten(t.Context(), askedProcedure, errBrokenConnection)
 	}
-	clock.Advance(10 * time.Second)
+	clock.Advance(limit.LogInterval)
 	unserved.RefusalNotWritten(t.Context(), askedProcedure, errBrokenConnection)
 	got := logtest.Values(logs.All(t, "api.reject_write_failed"), "suppressed_requests")
 	difftest.Assert(t, "suppressed lines", []any{float64(0), float64(2)}, got)
