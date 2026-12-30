@@ -275,7 +275,7 @@ func TestAStalledBodyLosesItsSlotWithinTheHoldLimit(t *testing.T) {
 			},
 			TooSlowEvents: []map[string]any{
 				{
-					"level":               "WARN",
+					"level":               logtest.LevelWarn,
 					"msg":                 eventTooSlow,
 					"token_id":            otlptest.TokenID,
 					"peer":                bufconnPeerString,

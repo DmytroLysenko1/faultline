@@ -71,7 +71,7 @@ func (b *Buffer) All(t *testing.T, name string) []map[string]any {
 	t.Helper()
 	var matched []map[string]any
 	for _, record := range b.Records(t) {
-		if record["msg"] == name {
+		if record[slog.MessageKey] == name {
 			matched = append(matched, record)
 		}
 	}
@@ -81,7 +81,7 @@ func (b *Buffer) All(t *testing.T, name string) []map[string]any {
 func (b *Buffer) Event(t *testing.T, name string) map[string]any {
 	t.Helper()
 	for _, record := range b.Records(t) {
-		if record["msg"] == name {
+		if record[slog.MessageKey] == name {
 			return record
 		}
 	}
@@ -113,7 +113,7 @@ func (l *EventLog) List() []string {
 
 func Messages(records []map[string]any) []string {
 	return lo.Map(records, func(record map[string]any, _ int) string {
-		message, _ := record["msg"].(string)
+		message, _ := record[slog.MessageKey].(string)
 		return message
 	})
 }
@@ -137,7 +137,7 @@ func PickedValues(values map[string]any, keys ...string) map[string]any {
 func ErrorLines(t *testing.T, logs *Buffer) []map[string]any {
 	t.Helper()
 	return lo.Filter(logs.Records(t), func(record map[string]any, _ int) bool {
-		return record["level"] == LevelError
+		return record[slog.LevelKey] == LevelError
 	})
 }
 

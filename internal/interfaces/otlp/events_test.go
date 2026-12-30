@@ -14,6 +14,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
 const (
@@ -46,7 +47,7 @@ func TestRejectedSpansAreLoggedWithTheCallerTraceID(t *testing.T) {
 	exportOK(t, h, withTraceparent(t.Context(), otlptest.Traceparent))
 	want := []map[string]any{
 		{
-			"level":               "WARN",
+			"level":               logtest.LevelWarn,
 			"msg":                 otlptest.ExportRejectedEvent,
 			"rejected_spans":      float64(rejectedSpans),
 			"reason":              "invalid span: trace_id: zero",
@@ -96,7 +97,7 @@ func TestALostWriteLogReopensAndCountsWhatItSkipped(t *testing.T) {
 	h.Clock.Advance(otlp.LogInterval)
 	exportUnavailable(t, h)
 	events := h.Logs.All(t, "otlp.export.unavailable")
-	if len(events) != 2 || events[1]["level"] != "ERROR" || events[1]["suppressed_requests"] != float64(2) {
+	if len(events) != 2 || events[1]["level"] != logtest.LevelError || events[1]["suppressed_requests"] != float64(2) {
 		t.Errorf("records after the interval = %v, want a second ERROR with 2 suppressed requests", events)
 	}
 }

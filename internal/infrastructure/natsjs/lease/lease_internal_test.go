@@ -18,6 +18,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/dnslabel"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
 const (
@@ -510,8 +511,14 @@ func TestAKVOutageAroundLostAfterKeepsTheLease(t *testing.T) {
 	}{
 		{Name: "shorter than LostAfter", Args: 10 * time.Second},
 		{Name: "longer than LostAfter", Args: 22 * time.Second, Want: []logged{
-			{Level: "WARN", Message: "lease.suspended"},
-			{Level: "INFO", Message: "lease.resumed"},
+			{
+				Level:   logtest.LevelWarn,
+				Message: "lease.suspended",
+			},
+			{
+				Level:   logtest.LevelInfo,
+				Message: "lease.resumed",
+			},
 		}},
 	}
 	for _, tt := range tests {

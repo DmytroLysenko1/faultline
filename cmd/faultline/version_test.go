@@ -121,7 +121,7 @@ func TestEveryCommandLogsTheVersionOfItsImageOnceBeforeItsWork(t *testing.T) {
 				Code:        exitOK,
 				UpToVersion: command.upToVersion,
 				Versions: []map[string]any{{
-					"level":       "INFO",
+					"level":       logtest.LevelInfo,
 					"commit":      "aaaa",
 					"commit_time": "2026-12-01T00:00:00Z",
 					"modified":    "false",
@@ -151,7 +151,7 @@ func TestAStartThatNATSRefusesHasLoggedItsRecordedVersion(t *testing.T) {
 				Code:        exitConfig,
 				UpToVersion: command.upToVersion,
 				Versions: []map[string]any{{
-					"level":       "INFO",
+					"level":       logtest.LevelInfo,
 					"commit":      "bbbb",
 					"commit_time": "unknown",
 					"modified":    "unknown",

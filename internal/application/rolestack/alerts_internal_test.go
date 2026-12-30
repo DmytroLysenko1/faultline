@@ -40,11 +40,11 @@ func TestAlertLinesCarryTheirStateValuesAndReason(t *testing.T) {
 	}
 	want := []map[string]any{
 		{
-			"msg": selfalert.LateDropRatioHigh, "level": "WARN", "state": "raised",
+			"msg": selfalert.LateDropRatioHigh, "level": logtest.LevelWarn, "state": "raised",
 			"value": 0.02, "threshold": specRaiseRatio, "volume": 3000.0,
 		},
 		{
-			"msg": selfalert.LateDropRatioHigh, "level": "INFO", "state": stateCleared,
+			"msg": selfalert.LateDropRatioHigh, "level": logtest.LevelInfo, "state": stateCleared,
 			"value": 0.0, "threshold": specRaiseRatio, "volume": 12.0, "reason": reasonLowTraffic,
 		},
 	}

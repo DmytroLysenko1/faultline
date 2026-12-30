@@ -24,6 +24,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
 const unlimitedRate = 1_000_000_000
@@ -181,7 +182,7 @@ func TestSlowBodiesWriteOneWarnPerInterval(t *testing.T) {
 		AfterInterval []tooSlowRecord
 	}
 	first := tooSlowRecord{
-		Level:   "WARN",
+		Level:   logtest.LevelWarn,
 		Message: "otlp.export.too_slow",
 	}
 	want := outcome{
@@ -189,7 +190,7 @@ func TestSlowBodiesWriteOneWarnPerInterval(t *testing.T) {
 		AfterInterval: []tooSlowRecord{
 			first,
 			{
-				Level:      "WARN",
+				Level:      logtest.LevelWarn,
 				Message:    "otlp.export.too_slow",
 				Suppressed: 1,
 			},
@@ -221,7 +222,7 @@ func TestARefusalForAnUnknownReasonIsInternal(t *testing.T) {
 		Code: codes.Internal,
 		Records: []logLine{
 			{
-				Level:   "ERROR",
+				Level:   logtest.LevelError,
 				Message: "otlp.export.failed",
 			},
 		},
@@ -261,7 +262,7 @@ func TestARefusalWithoutItsDetailsIsLoggedAsAnInternalFailure(t *testing.T) {
 	shared.admissionRejected(t.Context(), grantedTokenID, admission.ErrShareExceeded)
 	want := []logLine{
 		{
-			Level:   "ERROR",
+			Level:   logtest.LevelError,
 			Message: "otlp.export.failed",
 		},
 	}

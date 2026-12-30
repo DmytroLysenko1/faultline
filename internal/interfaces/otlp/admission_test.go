@@ -25,6 +25,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/connlimit"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
 const (
@@ -672,7 +673,7 @@ func (r refusalRound) run() {
 
 func admissionWarn(reason string, holder string, held int, suppressed int) map[string]any {
 	record := map[string]any{
-		"level":               "WARN",
+		"level":               logtest.LevelWarn,
 		"msg":                 eventAdmission,
 		"reason":              reason,
 		"token_id":            otlptest.TokenID,
