@@ -76,6 +76,11 @@ func (i *idle) attempted(reads uint64) {
 	i.reads = reads
 }
 
+func (i *idle) conflicted() (starved bool) {
+	i.conflicts++
+	return i.conflicts >= starvedConflicts
+}
+
 func (i *idle) written() {
 	i.pulsed = i.clock.Now()
 	i.conflicts = 0
@@ -117,8 +122,7 @@ func (p *pump) conflicted(ctx context.Context, beat *pulse) error {
 		return nil
 	}
 	p.counters.heartbeatConflicts.Add(1)
-	p.idle.conflicts++
-	if p.idle.conflicts < starvedConflicts {
+	if !p.idle.conflicted() {
 		return nil
 	}
 	return p.pulseUnconditionally(ctx, beat)
