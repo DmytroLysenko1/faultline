@@ -51,18 +51,12 @@ func CheckpointSections() []checkpoint.Tag {
 
 func (b *Builder) WriteCheckpoint(out io.Writer) error {
 	w := checkpoint.NewWriter(out, CheckpointVersion)
-	section(w, sectionLimits, b.limits.write)
-	section(w, sectionBuilder, b.published.write)
-	section(w, sectionMatcher, b.Matcher.WriteCheckpoint)
-	section(w, sectionGraph, b.Graph.WriteCheckpoint)
-	section(w, sectionTraffic, b.Traffic.WriteCheckpoint)
+	w.Section(sectionLimits, b.limits.write)
+	w.Section(sectionBuilder, b.published.write)
+	w.Section(sectionMatcher, b.Matcher.WriteCheckpoint)
+	w.Section(sectionGraph, b.Graph.WriteCheckpoint)
+	w.Section(sectionTraffic, b.Traffic.WriteCheckpoint)
 	return w.Err()
-}
-
-func section(w *checkpoint.Writer, tag checkpoint.Tag, write func(*checkpoint.Writer)) {
-	w.Begin(tag)
-	write(w)
-	w.End()
 }
 
 func RestoreBuilder(limits *Limits, in io.Reader, kept Continuity, options ...Option) (*Builder, error) {
@@ -189,7 +183,7 @@ func subjectsOf(services *graph.Graph) *traffic.Subjects {
 func (l *Limits) Hash() uint64 {
 	hash := fnv.New64a()
 	w := checkpoint.NewWriter(hash, CheckpointVersion)
-	section(w, sectionLimits, l.write)
+	w.Section(sectionLimits, l.write)
 	return hash.Sum64()
 }
 

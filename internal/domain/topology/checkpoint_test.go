@@ -577,8 +577,8 @@ func TestLimitsHashSeesEveryLimit(t *testing.T) {
 		func(l *topology.Limits) { l.MaxOperationsPerService++ },
 		func(l *topology.Limits) { l.SketchEntries++ },
 	}
-	if base.Hash() != builderLimits().Hash() {
-		t.Fatalf("equal limits hash differently")
+	if got := base.Hash(); got != 7930872695972577460 {
+		t.Fatalf("hash = %d, want the one other images store for these limits", got)
 	}
 	for i, change := range changes {
 		changed := builderLimits()

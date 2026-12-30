@@ -11,9 +11,7 @@ func Section(tb testing.TB, version uint32, tag checkpoint.Tag, write func(w *ch
 	tb.Helper()
 	var out bytes.Buffer
 	w := checkpoint.NewWriter(&out, version)
-	w.Begin(tag)
-	write(w)
-	w.End()
+	w.Section(tag, write)
 	if err := w.Err(); err != nil {
 		tb.Fatalf("write section %d: %v", tag, err)
 	}
