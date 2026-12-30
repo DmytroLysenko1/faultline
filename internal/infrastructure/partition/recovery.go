@@ -35,7 +35,7 @@ const (
 var (
 	errRecoveryShape      = errors.New("must be discard:<partition>:<checkpoint> or discard:<partition>:none@<first_seq>")
 	errRecoveryPartition  = errors.New("names another partition")
-	errRecoveryCheckpoint = errors.New("checkpoint must be the 26 base32 characters of its object")
+	errRecoveryCheckpoint = errors.New("checkpoint must be the id of its object, 26 base32 or 22 base62 characters")
 )
 
 func (cfg *Options) ParseRecovery(raw string) (*processing.DiscardTarget, error) {

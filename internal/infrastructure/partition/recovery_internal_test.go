@@ -17,6 +17,7 @@ import (
 
 const (
 	testCheckpointName = "FLALVKZUWZFDM3XNJWSSR3FHYQ"
+	libCheckpointName  = "bT8fKzQ0vXa3RmNs19uLwE"
 	laterPartition     = 7
 	answeredFirstSeq   = 42
 	smallFirstSeq      = 3
@@ -42,6 +43,17 @@ func TestADiscardTargetSurvivesItsOwnHint(t *testing.T) {
 			},
 			want: &processing.DiscardTarget{
 				Checkpoint: testCheckpointName,
+			},
+		},
+		{
+			name: "a checkpoint put by hand with the nats client",
+			args: args{
+				target: processing.DiscardTarget{
+					Checkpoint: libCheckpointName,
+				},
+			},
+			want: &processing.DiscardTarget{
+				Checkpoint: libCheckpointName,
 			},
 		},
 		{

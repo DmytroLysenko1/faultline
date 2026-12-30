@@ -3,10 +3,16 @@ package checkpoint
 import "strings"
 
 const (
-	nameBytes    = 26
-	nameAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+	ownNameBytes    = 26
+	ownNameAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+	libNameBytes    = 22
+	libNameAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 )
 
 func ValidName(name string) bool {
-	return len(name) == nameBytes && strings.Trim(name, nameAlphabet) == ""
+	return spelled(name, ownNameBytes, ownNameAlphabet) || spelled(name, libNameBytes, libNameAlphabet)
+}
+
+func spelled(name string, bytes int, alphabet string) bool {
+	return len(name) == bytes && strings.Trim(name, alphabet) == ""
 }
