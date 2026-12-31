@@ -1,18 +1,24 @@
 package topology
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"hash/fnv"
 	"io"
+	"strings"
 
 	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/cardinality"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/matcher"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology/tombstone"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/traffic"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
+	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
+	"github.com/DmytroLysenko1/faultline/pkg/sketch"
 	"github.com/DmytroLysenko1/faultline/pkg/stream"
 )
 
@@ -23,6 +29,7 @@ const (
 
 var (
 	ErrCheckpointIncompatible = errors.New("checkpoint is incompatible with the current limits")
+	ErrCheckpointNewer        = errors.New("checkpoint was written by a newer image")
 	ErrCheckpointCorrupt      = checkpoint.ErrCorrupt
 )
 
@@ -34,6 +41,8 @@ const (
 	sectionTraffic checkpoint.Tag = 5
 
 	maxLimit = 1 << 30
+
+	changeSeparator = ", "
 )
 
 func CheckpointSections() []checkpoint.Tag {
@@ -42,18 +51,12 @@ func CheckpointSections() []checkpoint.Tag {
 
 func (b *Builder) WriteCheckpoint(out io.Writer) error {
 	w := checkpoint.NewWriter(out, CheckpointVersion)
-	section(w, sectionLimits, b.limits.write)
-	section(w, sectionBuilder, b.published.write)
-	section(w, sectionMatcher, b.Matcher.WriteCheckpoint)
-	section(w, sectionGraph, b.Graph.WriteCheckpoint)
-	section(w, sectionTraffic, b.Traffic.WriteCheckpoint)
+	w.Section(sectionLimits, b.limits.write)
+	w.Section(sectionBuilder, b.published.write)
+	w.Section(sectionMatcher, b.Matcher.WriteCheckpoint)
+	w.Section(sectionGraph, b.Graph.WriteCheckpoint)
+	w.Section(sectionTraffic, b.Traffic.WriteCheckpoint)
 	return w.Err()
-}
-
-func section(w *checkpoint.Writer, tag checkpoint.Tag, write func(*checkpoint.Writer)) {
-	w.Begin(tag)
-	write(w)
-	w.End()
 }
 
 func RestoreBuilder(limits *Limits, in io.Reader, kept Continuity, options ...Option) (*Builder, error) {
@@ -73,9 +76,8 @@ func RestoreBuilder(limits *Limits, in io.Reader, kept Continuity, options ...Op
 }
 
 func compatible(limits *Limits, r *checkpoint.Reader) (*Limits, error) {
-	if r.Err() == nil && !readable(r.Version()) {
-		return nil, fmt.Errorf("%w: version %d, want %d to %d", ErrCheckpointIncompatible, r.Version(),
-			oldestReadableVersion, CheckpointVersion)
+	if err := checkVersion(r.Version()); err != nil && r.Err() == nil {
+		return nil, err
 	}
 	r.Begin(sectionLimits)
 	saved := new(readLimits(r))
@@ -86,8 +88,19 @@ func compatible(limits *Limits, r *checkpoint.Reader) (*Limits, error) {
 	return saved, limits.accepts(saved)
 }
 
-func readable(version uint32) bool {
-	return version >= oldestReadableVersion && version <= CheckpointVersion
+func checkVersion(version uint32) error {
+	if version > CheckpointVersion {
+		return fmt.Errorf("%w: %w", ErrCheckpointNewer, unreadable(version))
+	}
+	if version < oldestReadableVersion {
+		return unreadable(version)
+	}
+	return nil
+}
+
+func unreadable(version uint32) error {
+	return fmt.Errorf("%w: version %d, want %d to %d", ErrCheckpointIncompatible, version,
+		oldestReadableVersion, CheckpointVersion)
 }
 
 func (b *Builder) restore(r *checkpoint.Reader) error {
@@ -170,7 +183,7 @@ func subjectsOf(services *graph.Graph) *traffic.Subjects {
 func (l *Limits) Hash() uint64 {
 	hash := fnv.New64a()
 	w := checkpoint.NewWriter(hash, CheckpointVersion)
-	section(w, sectionLimits, l.write)
+	w.Section(sectionLimits, l.write)
 	return hash.Sum64()
 }
 
@@ -205,43 +218,91 @@ func readLimits(r *checkpoint.Reader) Limits {
 	return saved
 }
 
-type capacityName struct {
-	name     string
+type namedCapacity struct {
+	field    fielderr.Name
 	capacity *int
 }
 
-func (l *Limits) named() []capacityName {
-	return []capacityName{
-		{"max pending", &l.MaxPending},
-		{"max tombstones", &l.MaxTombstones},
-		{"max nodes", &l.MaxNodes},
-		{"max edges", &l.MaxEdges},
-		{"max series", &l.MaxSeries},
-		{"max operations per service", &l.MaxOperationsPerService},
-		{"sketch entries", &l.SketchEntries},
+func (l *Limits) named() []namedCapacity {
+	return []namedCapacity{
+		{matcher.FieldMaxPending, &l.MaxPending},
+		{tombstone.FieldMaxTombstones, &l.MaxTombstones},
+		{traffic.FieldMaxNodes, &l.MaxNodes},
+		{traffic.FieldMaxEdges, &l.MaxEdges},
+		{traffic.FieldMaxSeries, &l.MaxSeries},
+		{cardinality.FieldMaxPerService, &l.MaxOperationsPerService},
+		{sketch.FieldMaxEntries, &l.SketchEntries},
 	}
+}
+
+type LimitChange struct {
+	Field fielderr.Name
+	Now   string
+	Saved string
+	Exact bool
+}
+
+func (c LimitChange) String() string {
+	return fmt.Sprintf("%s is %s, the checkpoint has %s", c.Field, c.Now, c.Saved)
+}
+
+type LimitsError struct {
+	Changes []LimitChange
+}
+
+func (e *LimitsError) Error() string {
+	changes := make([]string, 0, len(e.Changes))
+	for _, change := range e.Changes {
+		changes = append(changes, change.String())
+	}
+	return ErrCheckpointIncompatible.Error() + ": " + strings.Join(changes, changeSeparator)
+}
+
+func (*LimitsError) Unwrap() error {
+	return ErrCheckpointIncompatible
+}
+
+type limitChanges []LimitChange
+
+func (c *limitChanges) exact[T comparable](field fielderr.Name, now, saved T) {
+	if now != saved {
+		c.add(field, now, saved, true)
+	}
+}
+
+func (c *limitChanges) atLeast[T cmp.Ordered](field fielderr.Name, now, saved T) {
+	if now < saved {
+		c.add(field, now, saved, false)
+	}
+}
+
+func (c *limitChanges) add(field fielderr.Name, now, saved any, exact bool) {
+	*c = append(*c, LimitChange{
+		Field: field,
+		Now:   fmt.Sprint(now),
+		Saved: fmt.Sprint(saved),
+		Exact: exact,
+	})
 }
 
 func (l *Limits) accepts(saved *Limits) error {
-	if l.Windows != saved.Windows {
-		return fmt.Errorf("%w: windows %+v, checkpoint has %+v", ErrCheckpointIncompatible, l.Windows, saved.Windows)
+	var changes limitChanges
+	changes.exact(stream.FieldSize, l.Windows.Size, saved.Windows.Size)
+	changes.exact(stream.FieldDelay, l.Windows.Delay, saved.Windows.Delay)
+	changes.exact(stream.FieldAllowedLateness, l.Windows.AllowedLateness, saved.Windows.AllowedLateness)
+	changes.exact(stream.FieldSlackWindows, l.Windows.SlackWindows, saved.Windows.SlackWindows)
+	changes.atLeast(matcher.FieldTTL, l.PairingTTL, saved.PairingTTL)
+	changes.atLeast(matcher.FieldTombstoneTTL, l.TombstoneTTL, saved.TombstoneTTL)
+	previous := saved.named()
+	for i, current := range l.named() {
+		changes.atLeast(current.field, *current.capacity, *previous[i].capacity)
 	}
-	if l.PairingTTL < saved.PairingTTL || l.TombstoneTTL < saved.TombstoneTTL {
-		return fmt.Errorf("%w: pairing ttl %s and tombstone ttl %s are below the checkpoint's %s and %s",
-			ErrCheckpointIncompatible, l.PairingTTL, l.TombstoneTTL, saved.PairingTTL, saved.TombstoneTTL)
+	if len(changes) == 0 {
+		return nil
 	}
-	return l.holdsCapacities(saved)
-}
-
-func (l *Limits) holdsCapacities(saved *Limits) error {
-	current, previous := l.named(), saved.named()
-	for i := range current {
-		if *current[i].capacity < *previous[i].capacity {
-			return fmt.Errorf("%w: %s %d is below the checkpoint's %d", ErrCheckpointIncompatible, current[i].name,
-				*current[i].capacity, *previous[i].capacity)
-		}
+	return &LimitsError{
+		Changes: changes,
 	}
-	return nil
 }
 
 func (p published) write(w *checkpoint.Writer) {

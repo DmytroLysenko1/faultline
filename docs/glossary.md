@@ -38,7 +38,7 @@
 | Watermark | `stream.Watermark`; proto `Graph.watermark` | `max(prev, кандидат пакета − watermark_delay)`; функция журнала; не убывает | событийное время |
 | Кандидат пакета | `batch.Batch.Candidate()` | `min(ReceivedAt, max t спанов пакета с известным временем)`; у пакета без таких спанов кандидата нет; у пульса — `ReceivedAt` | — |
 | Опоздание | — | `watermark − t` в момент раскладки события | задержка доставки |
-| Вид панели | `stream.PaneKind` → `red.PaneKind`; proto `PaneKind` | `EARLY` — предварительный результат; `ON_TIME` — финальный при проходе watermark через конец окна; `LATE` — обновлённый финальный | — |
+| Вид панели | `stream.PaneKind` (в домене — псевдоним `red.PaneKind`); proto `PaneKind` | `EARLY` — предварительный результат; `ON_TIME` — финальный при проходе watermark через конец окна; `LATE` — обновлённый финальный | — |
 | Панель | `stream.Pane` | Метаданные выдачи: окно, вид, ревизия | сводка |
 | Сводка окна | `red.WindowStats`; proto `WindowStats` | VO результата окна: запросы, ошибки, p50/p95/p99, покрытие | панель |
 | Ревизия окна | `stream.Pane.Revision`; proto `WindowStats.revision` | `ON_TIME` = 1, каждый `LATE` +1; `EARLY` — 0 | ревизия снимка |

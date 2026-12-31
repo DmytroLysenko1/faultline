@@ -322,7 +322,7 @@ func TestReceiveWaitsAtMostUntilTheNextFire(t *testing.T) {
 	}
 }
 
-func TestPublishesOnlyOnStructureFireAndDrain(t *testing.T) {
+func TestPublishesOnlyOnFireAndDrain(t *testing.T) {
 	var batches scenario
 	tick := firePeriod / 4
 	answers := []answer{
@@ -340,9 +340,20 @@ func TestPublishesOnlyOnStructureFireAndDrain(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 	want := []published{
-		{Calls: 1, Released: 0, Revision: 1, Observed: 2},
-		{Calls: 3, Released: 1, Revision: 2, Observed: 6, EarlyPanes: 2},
-		{Calls: 4, Released: 3, Revision: 3, Observed: 8, EarlyPanes: 2},
+		{
+			Calls:      3,
+			Released:   0,
+			Revision:   1,
+			Observed:   6,
+			EarlyPanes: 2,
+		},
+		{
+			Calls:      4,
+			Released:   3,
+			Revision:   2,
+			Observed:   8,
+			EarlyPanes: 2,
+		},
 	}
 	if diff := gocmp.Diff(want, store.published); diff != "" {
 		t.Errorf("published (-want +got):\n%s", diff)
@@ -368,12 +379,23 @@ func TestAHeartbeatClosesWindowsWithoutItsOwnPublish(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 	want := []published{
-		{Calls: 1, Released: 0, Revision: 1, Observed: 2},
-		{Calls: 1, Released: 1, Revision: 2, Observed: 2, FinalRequests: 1},
-		{Calls: 1, Released: 2, Revision: 2, Observed: 2, FinalRequests: 1},
+		{
+			Calls:         1,
+			Released:      0,
+			Revision:      1,
+			Observed:      2,
+			FinalRequests: 1,
+		},
+		{
+			Calls:         1,
+			Released:      2,
+			Revision:      1,
+			Observed:      2,
+			FinalRequests: 1,
+		},
 	}
 	if diff := gocmp.Diff(want, store.published); diff != "" {
-		t.Errorf("published: the edge, then the Fire with the closed window, then the drain (-want +got):\n%s", diff)
+		t.Errorf("published: the Fire with the closed window, then the drain (-want +got):\n%s", diff)
 	}
 }
 
@@ -392,12 +414,23 @@ func TestAClockThatWentBackStillFires(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 	want := []published{
-		{Calls: 1, Released: 0, Revision: 1, Observed: 2},
-		{Calls: 2, Released: 1, Revision: 2, Observed: 4, EarlyPanes: 2},
-		{Calls: 2, Released: 2, Revision: 2, Observed: 4, EarlyPanes: 2},
+		{
+			Calls:      2,
+			Released:   0,
+			Revision:   1,
+			Observed:   4,
+			EarlyPanes: 2,
+		},
+		{
+			Calls:      2,
+			Released:   2,
+			Revision:   1,
+			Observed:   4,
+			EarlyPanes: 2,
+		},
 	}
 	if diff := gocmp.Diff(want, store.published); diff != "" {
-		t.Errorf("published: the edge, a Fire after the jump back, the drain (-want +got):\n%s", diff)
+		t.Errorf("published: a Fire after the jump back, then the drain (-want +got):\n%s", diff)
 	}
 }
 
@@ -409,18 +442,27 @@ func TestHeldBytesForceAPublishBeforeTheFire(t *testing.T) {
 	args := runArgs{
 		answers: answers,
 		store:   store,
-		maxHeld: second.Bytes() + third.Bytes(),
+		maxHeld: first.Bytes() + second.Bytes(),
 	}
 	if _, err := run(t.Context(), t, &args); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	want := []published{
-		{Calls: 1, Released: 0, Revision: 1, Observed: 2},
-		{Calls: 3, Released: 1, Revision: 2, Observed: 6},
-		{Calls: 3, Released: 3, Revision: 2, Observed: 6},
+		{
+			Calls:    2,
+			Released: 0,
+			Revision: 1,
+			Observed: 4,
+		},
+		{
+			Calls:    3,
+			Released: 2,
+			Revision: 2,
+			Observed: 6,
+		},
 	}
 	if diff := gocmp.Diff(want, store.published); diff != "" {
-		t.Errorf("published: the structure, then the held bytes, then the drain (-want +got):\n%s", diff)
+		t.Errorf("published: the held bytes, then the drain (-want +got):\n%s", diff)
 	}
 }
 
@@ -431,6 +473,7 @@ func TestPublishPrecedesEveryRelease(t *testing.T) {
 	if _, err := run(t.Context(), t, &runArgs{
 		answers: []answer{iteration},
 		store:   store,
+		maxHeld: publishEach,
 	}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -458,15 +501,22 @@ func TestSnapshotWithoutGraphChangeKeepsRevisionAndUpdatesStats(t *testing.T) {
 	if _, err := run(t.Context(), t, &runArgs{
 		answers: answers,
 		store:   store,
+		maxHeld: publishEach,
 	}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	want := []published{
 		{Calls: 1, Released: 0, Revision: 1, Observed: 2},
 		{Calls: 1, Released: 1, Revision: 1, Observed: 3},
+		{
+			Calls:    1,
+			Released: 2,
+			Revision: 1,
+			Observed: 3,
+		},
 	}
 	if diff := gocmp.Diff(want, store.published); diff != "" {
-		t.Errorf("published: the edge, then the drain with the half (-want +got):\n%s", diff)
+		t.Errorf("published: the edge, then the half, then the drain (-want +got):\n%s", diff)
 	}
 }
 
@@ -484,7 +534,7 @@ func TestRunStopsWithTheRightOutcome(t *testing.T) {
 	}
 	single := func(t *testing.T) []answer {
 		var batches scenario
-		return []answer{iterationOf(batches.pair(t))}
+		return []answer{waitedFor(firePeriod, batches.pair(t))}
 	}
 	tests := []struct {
 		Name    string
@@ -530,7 +580,7 @@ func TestRunStopsWithTheRightOutcome(t *testing.T) {
 			Args: args{
 				answers: func(t *testing.T) []answer {
 					var batches scenario
-					return []answer{iterationOf(), iterationOf(batches.pair(t))}
+					return []answer{iterationOf(), waitedFor(firePeriod, batches.pair(t))}
 				},
 			},
 			Want: outcome{
@@ -566,7 +616,7 @@ func TestRunStopsWithTheRightOutcome(t *testing.T) {
 			Args: args{
 				answers: func(t *testing.T) []answer {
 					var batches scenario
-					return []answer{iterationOf(batches.pair(t)), iterationOf(batches.pair(t))}
+					return []answer{waitedFor(firePeriod, batches.pair(t)), iterationOf(batches.pair(t))}
 				},
 				publishErr: errPublishBroken,
 				failFrom:   1,
@@ -683,7 +733,7 @@ func TestSecondRunAfterExitIsRejected(t *testing.T) {
 func TestPublishedSnapshotIsACopy(t *testing.T) {
 	var batches scenario
 	answers := []answer{
-		iterationOf(batches.pair(t)),
+		waitedFor(firePeriod, batches.pair(t)),
 		iterationOf(batches.pair(t)),
 		iterationOf(batches.callerHalf(t)),
 	}

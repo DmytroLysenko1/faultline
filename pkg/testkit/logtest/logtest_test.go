@@ -2,6 +2,7 @@ package logtest_test
 
 import (
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
@@ -38,4 +39,13 @@ func TestRecordsSkipsAnUnterminatedLastLine(t *testing.T) {
 			difftest.Assert(t, "messages", tt.want, logtest.Messages(logs.Records(t)))
 		})
 	}
+}
+
+func TestRecordsKeepsALongLineAndTheLinesAfterIt(t *testing.T) {
+	logs := &logtest.Buffer{}
+	long := `{"msg":"first","stack":"` + strings.Repeat("s", 1<<17) + `"}`
+	if _, err := io.WriteString(logs, long+"\n"+`{"msg":"second"}`+"\n"); err != nil {
+		t.Fatalf("write the log: %v", err)
+	}
+	difftest.Assert(t, "messages", []string{"first", "second"}, logtest.Messages(logs.Records(t)))
 }

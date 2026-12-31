@@ -1,6 +1,7 @@
 package connectapi
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -17,16 +18,20 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/recovery"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/timeout"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/tracing"
+	"github.com/DmytroLysenko1/faultline/pkg/size"
+	"github.com/DmytroLysenko1/faultline/pkg/throttle"
 )
+
+var ErrDependencyMissing = errors.New("a dependency of the api options is missing")
 
 const (
 	RequestTimeout          = 30 * time.Second
 	SendTimeout             = 30 * time.Second
-	SendMaxBytes            = 192 << 20
-	ReadMaxBytes            = 1 << 20
+	SendMaxBytes            = 192 * size.MiB
+	ReadMaxBytes            = size.MiB
 	MaxConcurrentGetGraph   = 4
 	MaxConcurrentReflection = 2
-	DefaultResponseBudget   = 256 << 20
+	DefaultResponseBudget   = 256 * size.MiB
 
 	tracerName = "github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 )
@@ -41,6 +46,8 @@ type Options struct {
 	MaxConcurrent           int64
 	MaxConcurrentReflection int64
 	ResponseBudget          int64
+	Unserved                *limit.Unserved
+	Clock                   timeSource
 	Logger                  *slog.Logger
 	TracerProvider          trace.TracerProvider
 }
@@ -60,24 +67,28 @@ func DefaultOptions(logger *slog.Logger) Options {
 }
 
 func NewMux(graphs faultlinev1connect.GraphServiceHandler, options *Options) (*http.ServeMux, error) {
+	if options.Unserved == nil || options.Clock == nil {
+		return nil, ErrDependencyMissing
+	}
 	mux := http.NewServeMux()
 	path, service := faultlinev1connect.NewGraphServiceHandler(graphs, graphOptions(options)...)
 	mux.Handle(path, service)
-	admitted, err := graphservice.NewAdmission(options.ResponseBudget, service)
+	admitted, err := graphservice.NewAdmission(options.ResponseBudget, options.Unserved, service)
 	if err != nil {
 		return nil, fmt.Errorf("admit %s: %w", faultlinev1connect.GraphServiceGetGraphProcedure, err)
 	}
-	err = mountLimited(mux, faultlinev1connect.GraphServiceGetGraphProcedure, admitted, options.MaxConcurrent, options)
-	if err != nil {
-		return nil, err
+	prompt := &promptBody{
+		Next:     admitted,
+		Clock:    options.Clock,
+		Logger:   options.Logger,
+		Failures: throttle.New(limit.LogInterval, options.Clock),
 	}
-	if err := mountReflection(mux, options); err != nil {
-		return nil, err
-	}
+	mux.Handle(faultlinev1connect.GraphServiceGetGraphProcedure, limit.New(prompt, options.MaxConcurrent, options.Unserved))
+	mountReflection(mux, options)
 	return mux, nil
 }
 
-func mountReflection(mux *http.ServeMux, options *Options) error {
+func mountReflection(mux *http.ServeMux, options *Options) {
 	reflector := grpcreflect.NewStaticReflector(faultlinev1connect.GraphServiceName)
 	versions := []reflectionHandler{
 		grpcreflect.NewHandlerV1,
@@ -85,20 +96,8 @@ func mountReflection(mux *http.ServeMux, options *Options) error {
 	}
 	for _, version := range versions {
 		path, handler := version(reflector, reflectionOptions(options)...)
-		if err := mountLimited(mux, path, handler, options.MaxConcurrentReflection, options); err != nil {
-			return err
-		}
+		mux.Handle(path, limit.New(handler, options.MaxConcurrentReflection, options.Unserved))
 	}
-	return nil
-}
-
-func mountLimited(mux *http.ServeMux, pattern string, next http.Handler, maxConcurrent int64, options *Options) error {
-	limited, err := limit.New(next, maxConcurrent, options.Logger)
-	if err != nil {
-		return fmt.Errorf("limit %s: %w", pattern, err)
-	}
-	mux.Handle(pattern, limited)
-	return nil
 }
 
 func graphOptions(options *Options) []connect.HandlerOption {
@@ -106,17 +105,18 @@ func graphOptions(options *Options) []connect.HandlerOption {
 		connect.WithInterceptors(
 			tracing.Interceptor(options.TracerProvider.Tracer(tracerName)),
 			timeout.Interceptor(options.Timeout),
+			connect.UnaryInterceptorFunc(graphservice.CountDeadlines),
 		),
 		zippedAnswers(),
 		connect.WithSendMaxBytes(options.SendMaxBytes),
 		connect.WithReadMaxBytes(options.ReadMaxBytes),
-		connect.WithRecover(recovery.Handler(options.Logger)),
+		connect.WithRecover(recovery.Handler(options.Unserved, options.Clock, options.Logger)),
 	}
 }
 
 func reflectionOptions(options *Options) []connect.HandlerOption {
 	return []connect.HandlerOption{
 		connect.WithReadMaxBytes(options.ReadMaxBytes),
-		connect.WithRecover(recovery.Handler(options.Logger)),
+		connect.WithRecover(recovery.Handler(options.Unserved, options.Clock, options.Logger)),
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -185,7 +186,7 @@ func TestAServedTraceIsRecordedBeforeItIsSent(t *testing.T) {
 func connectTo(t *testing.T, handler http.Handler) net.Conn {
 	t.Helper()
 	listener := porttest.NewPipeListener()
-	server := newServer(t.Context(), handler)
+	server := newServer(t.Context(), handler, slog.New(slog.DiscardHandler))
 	served := make(chan error, 1)
 	go func() {
 		served <- server.Serve(listener)

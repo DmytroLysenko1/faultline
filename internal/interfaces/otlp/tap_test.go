@@ -21,6 +21,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
 const (
@@ -263,7 +264,7 @@ func TestAnUnexpectedErrorIsCountedAsFailed(t *testing.T) {
 	}
 	want := []map[string]any{
 		{
-			"level":               "ERROR",
+			"level":               logtest.LevelError,
 			"msg":                 eventAuthFailed,
 			"error":               authSecret,
 			"suppressed_requests": float64(0),
@@ -328,7 +329,7 @@ func TestRejectionFloodWritesOneWarnPerReasonPerInterval(t *testing.T) {
 	carrying().export(t, h)
 	warned := func(reason string, suppressed int) map[string]any {
 		return map[string]any{
-			"level":               "WARN",
+			"level":               logtest.LevelWarn,
 			"msg":                 otlptest.AuthRejectedEvent,
 			"reason":              reason,
 			"suppressed_requests": float64(suppressed),

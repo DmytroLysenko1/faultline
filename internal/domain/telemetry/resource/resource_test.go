@@ -194,3 +194,34 @@ func TestResourceServiceRef(t *testing.T) {
 		})
 	}
 }
+
+func TestAServiceIsShownWithItsNamespaceOnlyWhenItHasOne(t *testing.T) {
+	tests := []struct {
+		name string
+		args resource.ServiceRef
+		want string
+	}{
+		{
+			name: "a service with a namespace",
+			args: resource.ServiceRef{
+				Namespace: "otel-demo",
+				Name:      "checkout",
+			},
+			want: "otel-demo/checkout",
+		},
+		{
+			name: "a service without a namespace",
+			args: resource.ServiceRef{
+				Name: "checkout",
+			},
+			want: "checkout",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if diff := cmp.Diff(tt.want, tt.args.String()); diff != "" {
+				t.Errorf("shown service (-want +got):\n%s", diff)
+			}
+		})
+	}
+}

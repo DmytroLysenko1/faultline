@@ -13,6 +13,7 @@ import (
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/pkg/retry"
+	"github.com/DmytroLysenko1/faultline/pkg/throttle"
 )
 
 const (
@@ -21,12 +22,16 @@ const (
 	slowRereadDivisor = 2
 	checkLogInterval  = 10 * time.Second
 	reasonUnavailable = "unavailable"
+	reasonSlowReread  = "slow_reread"
 )
 
 type epoch struct {
-	covered   bucketState
-	regressed bool
-	next      time.Time
+	covered bucketState
+	next    time.Time
+}
+
+func (e *epoch) replacedBy(state bucketState) bool {
+	return !e.covered.Created.IsZero() && !state.Created.Equal(e.covered.Created)
 }
 
 type failureCounter struct {
@@ -36,8 +41,33 @@ type failureCounter struct {
 }
 
 type checkLog struct {
-	next       map[string]time.Time
-	suppressed map[string]uint64
+	clock clock
+	gates map[string]*throttle.Throttle
+}
+
+func newCheckLog(clock clock) checkLog {
+	return checkLog{
+		clock: clock,
+		gates: map[string]*throttle.Throttle{},
+	}
+}
+
+func (l *checkLog) admit(reason string) (int64, bool) {
+	gate := l.gates[reason]
+	if gate == nil {
+		gate = throttle.New(checkLogInterval, l.clock)
+		l.gates[reason] = gate
+	}
+	suppressed, admitted := gate.Admit()
+	return suppressed.Events, admitted
+}
+
+func (l *checkLog) drain() []any {
+	reasons := slices.Sorted(maps.Keys(l.gates))
+	return lo.FilterMap(reasons, func(reason string, _ int) (any, bool) {
+		suppressed := l.gates[reason].Drain()
+		return slog.Int64(reason, suppressed.Events), suppressed.Events > 0
+	})
 }
 
 var failureCounters = []failureCounter{
@@ -84,8 +114,8 @@ func (d *Directory) load(ctx context.Context) error {
 	d.publish(&entries, sent)
 	d.logger.Info("tokens.bucket_epoch", "created", entries.State.Created, "last_sequence", entries.State.LastSeq)
 	d.epoch.next = sent.Add(d.options.ReloadInterval)
-	if entries.Invalid > 0 && entries.Invalid >= uint64(len(entries.Grants)) {
-		d.logger.Error("tokens.mostly_invalid_entries", "invalid", entries.Invalid, "grants", len(entries.Grants))
+	if len(entries.Invalid) > 0 && len(entries.Invalid) >= len(entries.Grants) {
+		d.logger.Error("tokens.mostly_invalid_entries", "invalid", len(entries.Invalid), "grants", len(entries.Grants))
 	}
 	return nil
 }
@@ -158,8 +188,20 @@ func (d *Directory) reread(ctx context.Context) (bucketEntries, error) {
 func (d *Directory) timeReread(took time.Duration) {
 	d.stats.rereadDuration.Store(int64(took))
 	if took > d.options.RereadTime/slowRereadDivisor {
-		d.logger.Warn("tokens.slow_reread", "took", took, "budget", d.options.RereadTime)
+		d.warnSlowReread(took)
 	}
+}
+
+func (d *Directory) warnSlowReread(took time.Duration) {
+	suppressed, admitted := d.checks.admit(reasonSlowReread)
+	if !admitted {
+		return
+	}
+	d.logger.Warn("tokens.slow_reread",
+		"took_seconds", took.Seconds(),
+		"budget_seconds", d.options.RereadTime.Seconds(),
+		"suppressed", suppressed,
+	)
 }
 
 func (d *Directory) accept(verdict *configVerdict, asked time.Time) error {
@@ -197,14 +239,10 @@ func (d *Directory) failed(ctx context.Context, err error) {
 }
 
 func (d *Directory) warnFailed(reason string, err error) {
-	now := d.clock.Now()
-	if now.Before(d.checks.next[reason]) {
-		d.checks.suppressed[reason]++
+	suppressed, admitted := d.checks.admit(reason)
+	if !admitted {
 		return
 	}
-	suppressed := d.checks.suppressed[reason]
-	d.checks.next[reason] = now.Add(checkLogInterval)
-	d.checks.suppressed[reason] = 0
 	d.logger.Warn("tokens.check_failed", "reason", reason, "suppressed", suppressed, "error", err)
 }
 
@@ -223,32 +261,28 @@ func (d *Directory) regressedAt(state bucketState, asked time.Time) bool {
 }
 
 func (d *Directory) followEpoch(state bucketState) {
-	covered := d.epoch.covered
-	if covered.Created.IsZero() || state.Created.Equal(covered.Created) {
+	if !d.epoch.replacedBy(state) {
 		return
 	}
 	d.stats.epochChanges.Add(1)
-	d.logger.Error("tokens.bucket_epoch_changed", "was", covered.Created, "now", state.Created)
-	d.epoch = epoch{
-		next: d.epoch.next,
-	}
+	d.logger.Error("tokens.bucket_epoch_changed", "was", d.epoch.covered.Created, "now", state.Created)
+	d.epoch.covered = bucketState{}
 	d.stats.regressed.Store(false)
 }
 
 func (d *Directory) regressedBy(state bucketState) bool {
-	if !d.epoch.regressed && rolledBack(state, d.epoch.covered) {
-		d.epoch.regressed = true
-		d.stats.regressed.Store(true)
+	if rolledBack(state, d.epoch.covered) && d.stats.regressed.CompareAndSwap(false, true) {
 		d.logger.Error("tokens.sequence_regressed",
 			"last_seq", state.LastSeq,
 			"covered_last_seq", d.epoch.covered.LastSeq,
 		)
 	}
-	if d.epoch.regressed {
-		d.stats.regressedChecks.Add(1)
-		d.stats.checkFailures.Add(1)
+	if !d.stats.regressed.Load() {
+		return false
 	}
-	return d.epoch.regressed
+	d.stats.regressedChecks.Add(1)
+	d.stats.checkFailures.Add(1)
+	return true
 }
 
 func (d *Directory) refresh(sent time.Time) {
@@ -260,14 +294,10 @@ func (d *Directory) refresh(sent time.Time) {
 }
 
 func (d *Directory) reportRecovery() {
-	reasons := slices.Sorted(maps.Keys(d.checks.suppressed))
-	suppressed := lo.FilterMap(reasons, func(reason string, _ int) (any, bool) {
-		return slog.Uint64(reason, d.checks.suppressed[reason]), d.checks.suppressed[reason] > 0
-	})
+	suppressed := d.checks.drain()
 	if len(suppressed) == 0 {
 		return
 	}
-	clear(d.checks.suppressed)
 	d.logger.Info("tokens.check_recovered", slog.Group("suppressed", suppressed...))
 }
 
@@ -280,8 +310,17 @@ func (d *Directory) publish(entries *bucketEntries, sent time.Time) {
 	d.epoch.covered = entries.State
 	d.stats.rereads.Add(1)
 	d.stats.lastSequence.Store(entries.State.LastSeq)
-	d.stats.invalidEntries.Store(entries.Invalid)
+	d.reportInvalidEntries(entries.Invalid)
 	d.reportRecovery()
+}
+
+func (d *Directory) reportInvalidEntries(invalid []string) {
+	count := uint64(len(invalid))
+	previous := d.stats.invalidEntries.Swap(count)
+	if previous == count {
+		return
+	}
+	d.logger.Warn("tokens.invalid_entries_changed", "was", previous, "invalid", count, "entries", namedEntries(invalid))
 }
 
 func (d *Directory) reportMassRevoke(entries *bucketEntries) {

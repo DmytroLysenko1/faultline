@@ -245,6 +245,9 @@ func (w *bucketWant) drift(have *jetstream.StreamConfig) error {
 	if err := checkDrift(have, &w.config); err != nil {
 		return err
 	}
+	if err := checkAgeDrift(have, &w.config); err != nil {
+		return err
+	}
 	if !w.holdsObjects {
 		return nil
 	}
@@ -259,13 +262,17 @@ func checkDrift(have, want *jetstream.StreamConfig) error {
 	return nil
 }
 
+func checkAgeDrift(have, want *jetstream.StreamConfig) error {
+	if have.MaxAge != want.MaxAge {
+		return fmt.Errorf("%w: %s has max age %s; want %s", ErrBucketDrift, want.Name, have.MaxAge, want.MaxAge)
+	}
+	return nil
+}
+
 func checkObjectDrift(have, want *jetstream.StreamConfig) error {
-	if have.Discard != want.Discard ||
-		have.MaxAge != want.MaxAge ||
-		have.MaxMsgsPerSubject != want.MaxMsgsPerSubject {
-		return fmt.Errorf("%w: %s has discard %s, max age %s, %d per subject; want %s, %s, %d", ErrBucketDrift,
-			want.Name, have.Discard, have.MaxAge, have.MaxMsgsPerSubject, want.Discard, want.MaxAge,
-			want.MaxMsgsPerSubject)
+	if have.Discard != want.Discard || have.MaxMsgsPerSubject != want.MaxMsgsPerSubject {
+		return fmt.Errorf("%w: %s has discard %s, %d per subject; want %s, %d", ErrBucketDrift, want.Name,
+			have.Discard, have.MaxMsgsPerSubject, want.Discard, want.MaxMsgsPerSubject)
 	}
 	return nil
 }

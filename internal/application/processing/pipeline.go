@@ -151,7 +151,7 @@ func (p *Pipeline) due() bool {
 		p.nextFire = now.Add(p.cadence.FirePeriod)
 		return true
 	}
-	return p.builder.StructureChanged() || p.heldBytes >= p.cadence.MaxHeldBytes
+	return p.heldBytes >= p.cadence.MaxHeldBytes
 }
 
 func (p *Pipeline) publish(ctx context.Context) error {

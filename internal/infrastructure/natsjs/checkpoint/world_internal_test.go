@@ -309,7 +309,7 @@ func (w *world) pointer(t *testing.T) (*pointerValue, uint64) {
 func (w *world) restorable(t *testing.T) (*objectRef, processing.CheckpointMeta) {
 	t.Helper()
 	ref, meta, reader := w.latestObject(t)
-	if _, err := io.Copy(io.Discard, reader); err != nil {
+	if _, err := readToEnd(reader); err != nil {
 		t.Fatalf("read the latest: %v", err)
 	}
 	if err := reader.Close(); err != nil {

@@ -16,9 +16,31 @@ const (
 	runBudget = time.Second
 	quickRun  = runBudget / 2
 	slowRun   = 2 * runBudget
+	manyRuns  = 100
 )
 
 var errRunFailed = errors.New("run failed")
+
+type endedWithTheRun struct{}
+
+func (endedWithTheRun) Deadline() (time.Time, bool) {
+	return time.Time{}, false
+}
+
+func (endedWithTheRun) Done() <-chan struct{} {
+	synctest.Wait()
+	ended := make(chan struct{})
+	close(ended)
+	return ended
+}
+
+func (endedWithTheRun) Err() error {
+	return context.DeadlineExceeded
+}
+
+func (endedWithTheRun) Value(any) any {
+	return nil
+}
 
 func TestARunFinishesWithinItsContextOrIsLeftBehind(t *testing.T) {
 	type runArgs struct {
@@ -82,4 +104,17 @@ func TestARunFinishesWithinItsContextOrIsLeftBehind(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestARunThatEndsTogetherWithItsContextIsFinished(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for range manyRuns {
+			finished, err := ctxtime.FinishedWithin(endedWithTheRun{}, func() error {
+				return errRunFailed
+			})
+			if !finished || !errors.Is(err, errRunFailed) {
+				t.Fatalf("FinishedWithin = %t, %v, want the finished run with %v", finished, err, errRunFailed)
+			}
+		}
+	})
 }

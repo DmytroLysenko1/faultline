@@ -6,18 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
-	"github.com/samber/lo"
 )
 
 const (
 	sweepCallBudget = 5 * time.Second
 	sweepBudget     = 10 * time.Second
+	subjectSpecials = ".*> \t\r\n"
 )
 
 var (
@@ -200,8 +198,11 @@ func (w *sweeper) storedMeta(ctx context.Context, subject, encoded string) (stor
 		return storedMeta{}, fmt.Errorf("%w: %s: %w", errUnreadableMeta, subject, err)
 	}
 	name, err := base64.URLEncoding.DecodeString(encoded)
-	if err != nil || body.NUID == "" {
-		return storedMeta{}, fmt.Errorf("%w: %s: name or nuid: %w", errUnreadableMeta, subject, err)
+	if err != nil {
+		return storedMeta{}, fmt.Errorf("%w: %s: name: %w", errUnreadableMeta, subject, err)
+	}
+	if !namesOneSubject(body.NUID) {
+		return storedMeta{}, fmt.Errorf("%w: %s: nuid %q", errUnreadableMeta, subject, body.NUID)
 	}
 	return storedMeta{
 		subject: subject,
@@ -243,13 +244,18 @@ func (w *sweeper) sweepOrphans(ctx context.Context, subjects map[string]uint64, 
 }
 
 func (s *Store) orphanSubjects(subjects map[string]uint64, metas []storedMeta) []string {
-	owned := lo.SliceToMap(metas, func(meta storedMeta) (string, bool) {
-		return s.chunkSubject(meta.nuid), true
-	})
+	owned := make(map[string]bool, len(metas))
+	for _, meta := range metas {
+		owned[s.chunkSubject(meta.nuid)] = true
+	}
 	prefix := s.subjectPrefix() + chunkSubjectPart
-	return lo.Filter(slices.Collect(maps.Keys(subjects)), func(subject string, _ int) bool {
-		return strings.HasPrefix(subject, prefix) && !owned[subject]
-	})
+	var orphans []string
+	for subject := range subjects {
+		if strings.HasPrefix(subject, prefix) && !owned[subject] {
+			orphans = append(orphans, subject)
+		}
+	}
+	return orphans
 }
 
 func (w *sweeper) sweepOrphan(ctx context.Context, subject string) error {
@@ -325,6 +331,10 @@ func sweepCall(ctx context.Context, call func(call context.Context) error) error
 
 func (s *Store) subjectPrefix() string {
 	return objSubjectPrefix + s.options.objectBucket()
+}
+
+func namesOneSubject(nuid string) bool {
+	return nuid != "" && !strings.ContainsAny(nuid, subjectSpecials)
 }
 
 func (s *Store) chunkSubject(nuid string) string {

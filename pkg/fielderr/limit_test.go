@@ -84,6 +84,44 @@ func TestALimitRefusesAValueOnEitherSideOfItsRange(t *testing.T) {
 			wantErr: fielderr.ErrAbove,
 		},
 		{
+			name: "a positive limit refuses zero",
+			args: func() error {
+				return fielderr.Counts(fieldLimited).Positive().Check(0)
+			},
+			want:    []string{"owner.Limited: 0 must be positive"},
+			wantErr: fielderr.ErrNotPositive,
+		},
+		{
+			name: "a positive limit refuses a negative duration",
+			args: func() error {
+				return fielderr.Durations(fieldLimited).Positive().Check(-time.Second)
+			},
+			want:    []string{"owner.Limited: -1s must be positive"},
+			wantErr: fielderr.ErrNotPositive,
+		},
+		{
+			name: "a positive limit refuses nothing above zero",
+			args: func() error {
+				return fielderr.Counts(fieldLimited).Positive().Check(1)
+			},
+		},
+		{
+			name: "a positive limit names the high bound for a value above it",
+			args: func() error {
+				return fielderr.Counts(fieldLimited).Positive().AtMost(16).Check(17)
+			},
+			want:    []string{"owner.Limited: 17 must not be above 16"},
+			wantErr: fielderr.ErrAbove,
+		},
+		{
+			name: "a positive limit within a kind carries the kind",
+			args: func() error {
+				return fielderr.Counts(fieldLimited).Positive().Within(errInvalidOwner).Check(0)
+			},
+			want:    []string{"owner.Limited: 0 must be positive"},
+			wantErr: errInvalidOwner,
+		},
+		{
 			name: "a limit without bounds refuses no value",
 			args: func() error {
 				return errors.Join(

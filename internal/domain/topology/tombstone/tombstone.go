@@ -42,6 +42,7 @@ type Entry struct {
 type Set struct {
 	ScopeByKey map[ids.CallKey]Scope
 	Ring       []Entry
+	Scopes     []Scope
 	Head       int
 	Size       int
 	Limit      int
@@ -84,13 +85,18 @@ func (s *Set) Add(key ids.CallKey, scope Scope, deadline time.Duration) (evicted
 		evicted = true
 	}
 	s.grow()
-	s.Ring[(s.Head+s.Size)%len(s.Ring)] = Entry{
+	s.put((s.Head+s.Size)%len(s.Ring), key, scope, deadline)
+	return evicted
+}
+
+func (s *Set) put(slot int, key ids.CallKey, scope Scope, deadline time.Duration) {
+	s.Ring[slot] = Entry{
 		Key:      key,
 		Deadline: deadline,
 	}
+	s.Scopes[slot] = scope
 	s.Size++
 	s.ScopeByKey[key] = scope
-	return evicted
 }
 
 func (s *Set) Expire(now time.Duration) {
@@ -111,10 +117,11 @@ func (s *Set) grow() {
 		return
 	}
 	capacity := min(max(growthFactor*len(s.Ring), minCapacity), s.Limit)
-	ring := make([]Entry, capacity)
+	ring, scopes := make([]Entry, capacity), make([]Scope, capacity)
 	for i := range s.Size {
-		ring[i] = s.Ring[(s.Head+i)%len(s.Ring)]
+		slot := (s.Head + i) % len(s.Ring)
+		ring[i], scopes[i] = s.Ring[slot], s.Scopes[slot]
 	}
-	s.Ring = ring
+	s.Ring, s.Scopes = ring, scopes
 	s.Head = 0
 }

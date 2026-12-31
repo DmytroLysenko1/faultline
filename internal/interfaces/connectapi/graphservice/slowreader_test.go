@@ -18,7 +18,9 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/waittest"
 )
@@ -70,8 +72,13 @@ func randomName(random *rand.Rand, length int) string {
 func slowServer(t *testing.T, http2 bool) (*httptest.Server, *graphservice.Admission) {
 	t.Helper()
 	snapshot := topologytest.WorstSnapshot(slowServices(), slowNodes, 0)
-	_, handler := faultlinev1connect.NewGraphServiceHandler(graphservice.NewHandler(staticQuery{snapshot}, silentLogger()))
-	admission, err := graphservice.NewAdmission(graphservice.ResponseWeight(slowNodes, 0), handler)
+	service := graphservice.NewHandler(staticQuery{snapshot}, clocktest.Fixed{}, silentLogger())
+	_, handler := faultlinev1connect.NewGraphServiceHandler(service)
+	admission, err := graphservice.NewAdmission(
+		graphservice.ResponseWeight(slowNodes, 0),
+		apiunittest.Unserved(t, silentLogger()),
+		handler,
+	)
 	if err != nil {
 		t.Fatalf("NewAdmission: %v", err)
 	}

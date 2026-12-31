@@ -146,14 +146,22 @@ func requestUserInfo(ctx context.Context, link *Link) ([]byte, error) {
 }
 
 func userFrom(data []byte) (string, error) {
-	var info userInfo
-	if err := json.Unmarshal(data, &info); err != nil {
-		return "", fmt.Errorf("decode %s: %w", UserInfoSubject, err)
-	}
-	if info.Error != nil {
-		return "", fmt.Errorf("%s code %d: %w", UserInfoSubject, info.Error.Code, errUserInfoFailed)
+	info, err := decodeUserInfo(data)
+	if err != nil {
+		return "", err
 	}
 	return info.Data.User, nil
+}
+
+func decodeUserInfo(data []byte) (userInfo, error) {
+	var info userInfo
+	if err := json.Unmarshal(data, &info); err != nil {
+		return userInfo{}, fmt.Errorf("decode %s: %w", UserInfoSubject, err)
+	}
+	if info.Error != nil {
+		return userInfo{}, fmt.Errorf("%s code %d: %w", UserInfoSubject, info.Error.Code, errUserInfoFailed)
+	}
+	return info, nil
 }
 
 func DialChecked(ctx context.Context, settings ConnSettings, guards func(ProbeScope) []ProbeTarget) (*Conn, error) {

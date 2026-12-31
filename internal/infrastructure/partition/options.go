@@ -57,6 +57,7 @@ type Options struct {
 	CheckpointDir      string
 	Recovery           *processing.DiscardTarget
 	RecoveryEnv        string
+	SettingEnv         map[fielderr.Name]string
 }
 
 func (cfg *Options) Validate() error {

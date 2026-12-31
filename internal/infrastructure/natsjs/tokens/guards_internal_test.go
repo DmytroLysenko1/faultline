@@ -186,12 +186,12 @@ type bucketSnapshot struct {
 func (b *bed) snapshot(t *testing.T) bucketSnapshot {
 	t.Helper()
 	info := b.stream(t).CachedInfo()
-	grants, err := b.store(t).List(t.Context())
+	listing, err := b.store(t).List(t.Context())
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	keys := make([]string, 0, len(grants))
-	for _, id := range ids(grants) {
+	keys := make([]string, 0, len(listing.Grants))
+	for _, id := range ids(listing.Grants) {
 		keys = append(keys, keyOf(id))
 	}
 	return bucketSnapshot{

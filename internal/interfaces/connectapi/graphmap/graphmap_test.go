@@ -185,12 +185,6 @@ func TestGraphRejectsDanglingEdge(t *testing.T) {
 	}
 }
 
-func TestGraphRejectsNilSnapshot(t *testing.T) {
-	if _, err := graphmap.Graph(nil); !errors.Is(err, graphmap.ErrNilSnapshot) {
-		t.Errorf("err = %v, want %v", err, graphmap.ErrNilSnapshot)
-	}
-}
-
 const (
 	windowSize    = 10 * time.Second
 	earlyObserved = 4 * time.Second

@@ -1,8 +1,6 @@
 package demo_test
 
 import (
-	"bufio"
-	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -32,6 +30,8 @@ const (
 	runInstruction  = "RUN"
 	argInstruction  = "ARG"
 	envInstruction  = "ENV"
+
+	goImageArgument = argInstruction + " GO_IMAGE=golang:"
 )
 
 type instruction []string
@@ -61,9 +61,8 @@ func linesOf(t *testing.T, path string) []string {
 		t.Fatalf("read %s: %v", path, err)
 	}
 	var lines []string
-	scanner := bufio.NewScanner(bytes.NewReader(raw))
-	for scanner.Scan() {
-		lines = append(lines, strings.TrimSpace(scanner.Text()))
+	for line := range strings.Lines(string(raw)) {
+		lines = append(lines, strings.TrimSpace(line))
 	}
 	return lines
 }
@@ -137,15 +136,43 @@ func allowedDirs(t *testing.T, path string) map[string]bool {
 	return allowed
 }
 
-func TestTheModuleRefusesAnOlderGoThanItsToolchain(t *testing.T) {
-	out := outputOf(t, otlptest.ModuleRoot(t), nil, goBinary, "mod", "edit", "-json")
-	var module struct {
-		Go        string
-		Toolchain string
-	}
+type moduleVersions struct {
+	Go        string
+	Toolchain string
+}
+
+func moduleVersionsOf(t *testing.T, root string) moduleVersions {
+	t.Helper()
+	out := outputOf(t, root, nil, goBinary, "mod", "edit", "-json")
+	var module moduleVersions
 	if err := json.Unmarshal([]byte(out), &module); err != nil {
 		t.Fatalf("decode the module file: %v", err)
 	}
+	return module
+}
+
+func imageGoVersion(t *testing.T, path string) string {
+	t.Helper()
+	for _, words := range instructionsOf(t, path) {
+		if tag, found := strings.CutPrefix(words.String(), goImageArgument); found {
+			version, _, _ := strings.Cut(tag, "-")
+			return version
+		}
+	}
+	t.Fatalf("%s has no %s", path, goImageArgument)
+	return ""
+}
+
+func TestTheImageCompilesWithTheGoOfTheModule(t *testing.T) {
+	root := otlptest.ModuleRoot(t)
+	want := moduleVersionsOf(t, root).Go
+	if got := imageGoVersion(t, filepath.Join(root, dockerfilePath)); got != want {
+		t.Errorf("%s compiles with Go %s, the module and its tests use Go %s", dockerfilePath, got, want)
+	}
+}
+
+func TestTheModuleRefusesAnOlderGoThanItsToolchain(t *testing.T) {
+	module := moduleVersionsOf(t, otlptest.ModuleRoot(t))
 	if module.Toolchain != "" {
 		t.Errorf("the module asks for %s but accepts Go %s, so an image with an older Go still builds; raise the go line and drop the toolchain line", module.Toolchain, module.Go)
 	}

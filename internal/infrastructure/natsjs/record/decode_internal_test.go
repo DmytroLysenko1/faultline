@@ -17,18 +17,18 @@ func entry(text string) *tableString {
 func TestEveryNewPairOfNamespaceAndServiceIsJudgedByTheDomain(t *testing.T) {
 	shop, bank := entry("shop"), entry("bank")
 	cart, card := entry("cart"), entry("card")
-	if err := errors.Join(checkService(shop, cart), checkService(bank, card)); err != nil {
+	if err := errors.Join(cart.checkService(shop), card.checkService(bank)); err != nil {
 		t.Fatalf("two valid services: %v", err)
 	}
 	cart.text, card.text = "", ""
 
 	for _, known := range [][2]*tableString{{shop, cart}, {bank, card}} {
-		if err := checkService(known[0], known[1]); err != nil {
+		if err := known[1].checkService(known[0]); err != nil {
 			t.Errorf("a pair already accepted went to the domain again: %v", err)
 		}
 	}
 	for _, mixed := range [][2]*tableString{{bank, cart}, {shop, card}} {
-		if err := checkService(mixed[0], mixed[1]); !errors.Is(err, resource.ErrInvalid) {
+		if err := mixed[1].checkService(mixed[0]); !errors.Is(err, resource.ErrInvalid) {
 			t.Errorf("a new pair of two known strings never reached the domain: err = %v, want %v", err, resource.ErrInvalid)
 		}
 	}
@@ -36,15 +36,15 @@ func TestEveryNewPairOfNamespaceAndServiceIsJudgedByTheDomain(t *testing.T) {
 
 func TestAnOperationIsJudgedByTheDomainOncePerProtocol(t *testing.T) {
 	name := entry("GET /api/cart")
-	if err := checkOperation(name, operation.ProtocolHTTP); err != nil {
+	if err := name.checkOperation(operation.ProtocolHTTP); err != nil {
 		t.Fatalf("a valid operation: %v", err)
 	}
 	name.text = ""
 
-	if err := checkOperation(name, operation.ProtocolHTTP); err != nil {
+	if err := name.checkOperation(operation.ProtocolHTTP); err != nil {
 		t.Errorf("an operation already accepted went to the domain again: %v", err)
 	}
-	if err := checkOperation(name, operation.ProtocolGRPC); !errors.Is(err, operation.ErrInvalidOperation) {
+	if err := name.checkOperation(operation.ProtocolGRPC); !errors.Is(err, operation.ErrInvalidOperation) {
 		t.Errorf("a name accepted for http counts for grpc: err = %v, want %v", err, operation.ErrInvalidOperation)
 	}
 }

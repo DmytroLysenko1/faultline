@@ -195,6 +195,61 @@ func TestRegisterSettled(t *testing.T) {
 	}
 }
 
+func TestFreshSettled(t *testing.T) {
+	tests := []struct {
+		name string
+		args keyState
+		want ruleResult
+	}{
+		{
+			name: "own record is done",
+			args: keyOwn,
+			want: ruleResult{
+				Move: moveDone,
+			},
+		},
+		{
+			name: "a read-back without an answer keeps the acknowledged write a success",
+			args: keyUnreadable,
+			want: ruleResult{
+				Move: moveDone,
+			},
+		},
+		{
+			name: "an acknowledged write without its key is unknown",
+			args: keyAbsent,
+			want: ruleResult{
+				Move: moveFail,
+				Err:  tokenadmin.ErrOutcomeUnknown,
+			},
+		},
+		{
+			name: "a foreign record is a taken id",
+			args: keyForeign,
+			want: ruleResult{
+				Move: moveFail,
+				Err:  tokenadmin.ErrIDTaken,
+			},
+		},
+		{
+			name: "an invalid record is unknown",
+			args: keyInvalid,
+			want: ruleResult{
+				Move: moveFail,
+				Err:  tokenadmin.ErrOutcomeUnknown,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := resultOf(freshSettled(tt.args))
+			if diff := cmp.Diff(tt.want, got, cmp.Comparer(errors.Is)); diff != "" {
+				t.Errorf("mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 func TestRevokeRules(t *testing.T) {
 	type args struct {
 		purged     uint64

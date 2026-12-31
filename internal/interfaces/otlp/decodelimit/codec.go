@@ -58,7 +58,7 @@ func (c *Codec) Marshal(value any) (mem.BufferSlice, error) {
 func (c *Codec) Unmarshal(data mem.BufferSlice, value any) error {
 	target, ok := value.(protoUnmarshaler)
 	if !ok {
-		return c.delegateUnmarshal(data, value)
+		return delegateUnmarshal(data, value)
 	}
 	data.Ref()
 	return c.DecodeAndFree(data, target)
@@ -98,7 +98,7 @@ func classify(err error) error {
 	return ErrMalformed
 }
 
-func (c *Codec) delegateUnmarshal(data mem.BufferSlice, value any) error {
+func delegateUnmarshal(data mem.BufferSlice, value any) error {
 	delegate, err := protoDelegate()
 	if err != nil {
 		return err

@@ -1,6 +1,8 @@
 package throttle
 
 import (
+	"context"
+	"log/slog"
 	"sync"
 	"time"
 )
@@ -21,6 +23,10 @@ func (s Suppressed) with(weight int64) Suppressed {
 	}
 }
 
+func (s Suppressed) Requests() slog.Attr {
+	return slog.Int64("suppressed_requests", s.Events)
+}
+
 type Throttle struct {
 	interval time.Duration
 	clock    clock
@@ -37,7 +43,11 @@ func New(interval time.Duration, clock clock) *Throttle {
 	}
 }
 
-func (t *Throttle) Admit(weight int64) (Suppressed, bool) {
+func (t *Throttle) Admit() (Suppressed, bool) {
+	return t.AdmitWeight(0)
+}
+
+func (t *Throttle) AdmitWeight(weight int64) (Suppressed, bool) {
 	t.lock.Lock()
 	defer t.lock.Unlock()
 	now := t.clock.Now()
@@ -50,4 +60,26 @@ func (t *Throttle) Admit(weight int64) (Suppressed, bool) {
 	t.written = true
 	t.last = now
 	return suppressed, true
+}
+
+func (t *Throttle) Log(
+	ctx context.Context,
+	logger *slog.Logger,
+	level slog.Level,
+	event string,
+	attrs func(Suppressed) []slog.Attr,
+) {
+	suppressed, admitted := t.Admit()
+	if !admitted {
+		return
+	}
+	logger.LogAttrs(ctx, level, event, attrs(suppressed)...)
+}
+
+func (t *Throttle) Drain() Suppressed {
+	t.lock.Lock()
+	defer t.lock.Unlock()
+	suppressed := t.pending
+	t.pending = Suppressed{}
+	return suppressed
 }

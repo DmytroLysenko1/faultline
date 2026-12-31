@@ -1,9 +1,6 @@
 package main
 
 import (
-	"bufio"
-	"bytes"
-	"encoding/json"
 	"io"
 	"slices"
 	"strings"
@@ -31,7 +28,7 @@ func startWith(t *testing.T, values map[string]string) (int, []map[string]any) {
 	values[envMemoryLimit] = tinyLimit
 	values[envNATSURL] = testNATSURL
 	values[envCheckpointDir] = t.TempDir()
-	var stderr bytes.Buffer
+	stderr := &logtest.Buffer{}
 	limits := &recordedLimit{}
 	current := &process{
 		Args: []string{
@@ -41,7 +38,7 @@ func startWith(t *testing.T, values map[string]string) (int, []map[string]any) {
 		ReadBuild:      noBuildRecord,
 		ReadCgroup:     membudgettest.NoCgroup,
 		SetMemoryLimit: limits.setLimit,
-		Stderr:         &stderr,
+		Stderr:         stderr,
 		Hostname:       podHostname,
 		Notify:         signaltest.NewNotify().Context,
 	}
@@ -50,7 +47,7 @@ func startWith(t *testing.T, values map[string]string) (int, []map[string]any) {
 	if diff := cmp.Diff([]int64{tinyLimitBytes}, limits.set); diff != "" {
 		t.Errorf("memory limit set (-want +got):\n%s", diff)
 	}
-	return code, jsonLines(t, stderr.String())
+	return code, stderr.Records(t)
 }
 
 func assertTheHTTPLayerRefusesTheBusyPort(t *testing.T, current process) {
@@ -69,20 +66,6 @@ func assertTheHTTPLayerRefusesTheBusyPort(t *testing.T, current process) {
 	if len(logs.All(t, rolestack.EventStartFailed)) == 0 {
 		t.Fatalf("the http layer of all takes both ports, realMain would go on to dial NATS")
 	}
-}
-
-func jsonLines(t *testing.T, output string) []map[string]any {
-	t.Helper()
-	var lines []map[string]any
-	scanner := bufio.NewScanner(strings.NewReader(output))
-	for scanner.Scan() {
-		line := map[string]any{}
-		if err := json.Unmarshal(scanner.Bytes(), &line); err != nil {
-			t.Fatalf("stderr line is not JSON: %v\n%s", err, scanner.Text())
-		}
-		lines = append(lines, line)
-	}
-	return lines
 }
 
 type startFailure struct {

@@ -13,6 +13,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint"
 	"github.com/DmytroLysenko1/faultline/pkg/checkpoint/checkpointtest"
 	"github.com/DmytroLysenko1/faultline/pkg/sketch"
+	"github.com/DmytroLysenko1/faultline/pkg/stream"
 )
 
 const redArena = 1 << 12
@@ -79,6 +80,21 @@ func TestWindowStatsComeBackField(t *testing.T) {
 
 	if err != nil || restored != original {
 		t.Errorf("window stats %+v (err %v), want %+v", restored, err, original)
+	}
+}
+
+func TestThePaneKindIsStoredByItsNumber(t *testing.T) {
+	want := []uint64{1, 2, 3}
+	got := make([]uint64, 0, len(want))
+	for _, kind := range []stream.PaneKind{stream.PaneEarly, stream.PaneOnTime, stream.PaneLate} {
+		stats := red.SummarizeCounts(paneAt(kind, 1), &red.Counts{}, windowSize)
+		r := checkpoint.NewReader(bytes.NewReader(checkpointtest.Section(t, 1, 1, stats.WriteCheckpoint)))
+		r.Begin(1)
+		r.Int()
+		got = append(got, r.Uint())
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("numbers in a checkpoint (-want +got):\n%s", diff)
 	}
 }
 

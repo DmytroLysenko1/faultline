@@ -14,8 +14,8 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/decodelimit"
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/throttle"
 	"github.com/DmytroLysenko1/faultline/pkg/recovery"
+	"github.com/DmytroLysenko1/faultline/pkg/throttle"
 )
 
 const (
@@ -23,6 +23,11 @@ const (
 	reasonTooDeep      = "too_deep"
 	reasonMalformed    = "malformed"
 	reasonUnclassified = "unclassified"
+
+	reasonSecondMessage = "second_message"
+	reasonUnreadable    = "unreadable"
+
+	eventDecodeRejected = "otlp.export.decode_rejected"
 
 	handshakeFailurePrefix = "http: TLS handshake error"
 )
@@ -94,7 +99,7 @@ func newEvents(options Options) *events {
 
 func (e *events) panicked(ctx context.Context, kind panicKind, caught *recovery.PanicError) {
 	e.panicCount.Add(1)
-	suppressed, admitted := e.panics[kind].Admit(0)
+	suppressed, admitted := e.panics[kind].Admit()
 	if !admitted {
 		return
 	}
@@ -133,7 +138,7 @@ func (e *events) admissionRejected(ctx context.Context, _ credential.ID, err err
 		e.internal(ctx, err)
 		return
 	}
-	suppressed, admitted := e.admissions[rejection.Reason].Admit(0)
+	suppressed, admitted := e.admissions[rejection.Reason].Admit()
 	if !admitted {
 		return
 	}
@@ -161,7 +166,7 @@ func topHolderAttributes(rejection admission.RejectionError) []slog.Attr {
 }
 
 func (e *events) bodyTooSlow(ctx context.Context, id credential.ID, _ error) {
-	suppressed, admitted := e.slowBodies.Admit(0)
+	suppressed, admitted := e.slowBodies.Admit()
 	if !admitted {
 		return
 	}
@@ -180,7 +185,7 @@ func (e *events) accepted(ctx context.Context, result ingest.AcceptResult) {
 	if result.Rejected == 0 {
 		return
 	}
-	suppressed, admitted := e.rejected.Admit(int64(result.Rejected))
+	suppressed, admitted := e.rejected.AdmitWeight(int64(result.Rejected))
 	if !admitted {
 		return
 	}
@@ -193,7 +198,7 @@ func (e *events) accepted(ctx context.Context, result ingest.AcceptResult) {
 }
 
 func (e *events) overloaded(ctx context.Context, _ error) {
-	suppressed, admitted := e.overloads.Admit(0)
+	suppressed, admitted := e.overloads.Admit()
 	if !admitted {
 		return
 	}
@@ -217,7 +222,7 @@ func (e *events) throttled(
 	message string,
 	err error,
 ) {
-	suppressed, admitted := gate.Admit(0)
+	suppressed, admitted := gate.Admit()
 	if !admitted {
 		return
 	}
@@ -228,21 +233,14 @@ func (e *events) throttled(
 }
 
 func (e *events) unavailable(ctx context.Context, err error) {
-	suppressed, admitted := e.outages.Admit(0)
-	if !admitted {
-		return
-	}
-	e.logger.LogAttrs(ctx, slog.LevelError, "otlp.export.unavailable", withTrace(ctx,
-		slog.Any("error", err),
-		slog.Int64("suppressed_requests", suppressed.Events),
-	)...)
+	e.throttled(ctx, e.outages, slog.LevelError, "otlp.export.unavailable", err)
 }
 
 func (e *events) Write(written []byte) (int, error) {
 	e.serverErrors.Add(1)
 	line := string(bytes.TrimSpace(written))
 	kind := e.serverLineKindOf(line)
-	suppressed, admitted := kind.gate.Admit(0)
+	suppressed, admitted := kind.gate.Admit()
 	if !admitted {
 		return len(written), nil
 	}
@@ -279,9 +277,30 @@ func (e *events) interrupted(ctx context.Context, err error) {
 	e.logger.LogAttrs(ctx, slog.LevelDebug, "otlp.export.interrupted", withTrace(ctx, slog.Any("error", err))...)
 }
 
-func (e *events) decodeRejected(rejected decodelimit.Rejection) {
+func (e *events) undecoded() (suppressed throttle.Suppressed, admitted bool) {
 	e.undecodable.Add(1)
-	suppressed, admitted := e.rejections.Admit(0)
+	return e.rejections.Admit()
+}
+
+func (e *events) bodyRefused(ctx context.Context, id credential.ID, answered answeredError) {
+	if answered.refusal == "" {
+		return
+	}
+	suppressed, admitted := e.undecoded()
+	if !admitted {
+		return
+	}
+	e.logger.LogAttrs(ctx, slog.LevelWarn, eventDecodeRejected, withTrace(ctx,
+		slog.String("reason", answered.refusal),
+		slog.Any("error", answered.error),
+		slog.String("token_id", string(id)),
+		slog.String("peer", peerOf(ctx)),
+		slog.Int64("suppressed_requests", suppressed.Events),
+	)...)
+}
+
+func (e *events) decodeRejected(rejected decodelimit.Rejection) {
+	suppressed, admitted := e.undecoded()
 	if !admitted {
 		return
 	}
@@ -293,7 +312,7 @@ func (e *events) decodeRejected(rejected decodelimit.Rejection) {
 	if errors.Is(rejected.Class, decodelimit.ErrTooHeavy) {
 		attributes = append(attributes, slog.Int64("weight", rejected.Weight), slog.Int64("limit", MaxDecodedBytes))
 	}
-	e.logger.Warn("otlp.export.decode_rejected", attributes...)
+	e.logger.Warn(eventDecodeRejected, attributes...)
 }
 
 func decodeReason(class error) string {

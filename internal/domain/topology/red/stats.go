@@ -45,9 +45,10 @@ func SummarizeCounts(pane stream.Pane, counts *Counts, observed time.Duration) W
 	if size := pane.Window.End.Sub(pane.Window.Start); observed < 0 || observed > size {
 		panic(fmt.Sprintf("red: observed %s outside the window of %s", observed, size))
 	}
+	requireKnown(pane.Kind)
 	return WindowStats{
 		StartUnixNano: pane.Window.Start.UnixNano(),
-		Kind:          kindOf(pane.Kind),
+		Kind:          pane.Kind,
 		Revision:      pane.Revision,
 		Requests:      counts.Requests,
 		Failed:        counts.Failed,

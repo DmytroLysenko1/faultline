@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/throttle"
+	"github.com/DmytroLysenko1/faultline/pkg/throttle"
 )
 
 const (
@@ -193,7 +193,7 @@ func (l *Listener) Stats() Stats {
 func (l *Listener) admit(conn net.Conn) (*trackedConn, bool) {
 	admitted := l.register(conn)
 	if admitted.refused != notRefused {
-		peer := conn.RemoteAddr().String()
+		peer := conn.RemoteAddr()
 		l.closeLogged(conn)
 		l.warnRefused(peer, admitted)
 		return nil, false
@@ -272,14 +272,14 @@ func (l *Listener) forget(conn *trackedConn) {
 	delete(l.unreleased, conn)
 }
 
-func (l *Listener) warnRefused(peer string, refusal admittance) {
-	suppressed, admitted := l.refusals.Admit(0)
+func (l *Listener) warnRefused(peer net.Addr, refusal admittance) {
+	suppressed, admitted := l.refusals.Admit()
 	if !admitted {
 		return
 	}
 	l.Logger.LogAttrs(context.Background(), slog.LevelWarn, eventRefused,
 		slog.String("reason", string(refusal.refused)),
-		slog.String("peer", peer),
+		slog.String("peer", peer.String()),
 		slog.Int("open", refusal.open),
 		slog.Int("max_connections", l.Limits.MaxConnections),
 		slog.Int64("suppressed_connections", suppressed.Events),

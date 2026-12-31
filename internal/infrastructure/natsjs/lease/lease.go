@@ -7,13 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
-	"github.com/samber/lo"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 )
@@ -96,7 +96,7 @@ func (o *Options) validateOwner() error {
 
 func (o *Options) validatePositive() error {
 	timing := []time.Duration{o.TTL, o.RenewEvery, o.RetryEvery, o.AttemptTime, o.LostAfter}
-	if lo.SomeBy(timing, func(timing time.Duration) bool {
+	if slices.ContainsFunc(timing, func(timing time.Duration) bool {
 		return timing <= 0
 	}) {
 		return fmt.Errorf("%w: every timing must be positive", ErrInvalidOptions)
@@ -201,8 +201,8 @@ func (l *Lease) wrote(sent time.Duration, revision uint64) {
 }
 
 func (l *Lease) adoptOwnWrite(ctx context.Context) bool {
-	revision, own := l.ownRevision(ctx)
-	if !own || revision <= l.revision {
+	revision, err := l.ownRevision(ctx)
+	if err != nil || revision <= l.revision {
 		return false
 	}
 	l.revision = revision
@@ -210,28 +210,28 @@ func (l *Lease) adoptOwnWrite(ctx context.Context) bool {
 	return true
 }
 
-func (l *Lease) reclaimOwnWrite(ctx context.Context) bool {
-	revision, own := l.ownRevision(ctx)
-	if !own {
-		return false
+func (l *Lease) reclaimOwnWrite(ctx context.Context) error {
+	revision, err := l.ownRevision(ctx)
+	if err != nil {
+		return err
 	}
 	if revision > l.revision {
 		l.counters.lostWrites.Add(1)
 	}
 	l.revision = revision
-	return true
+	return nil
 }
 
-func (l *Lease) ownRevision(ctx context.Context) (uint64, bool) {
+func (l *Lease) ownRevision(ctx context.Context) (uint64, error) {
 	found, err := l.store.Get(ctx, l.key)
 	if err != nil {
-		return 0, false
+		return 0, fmt.Errorf("read the holder of the key: %w", err)
 	}
 	if !bytes.Equal(found.Value(), l.token) {
 		l.attempt = &HeldError{
 			Holder: string(found.Value()),
 		}
-		return 0, false
+		return 0, l.attempt
 	}
-	return found.Revision(), true
+	return found.Revision(), nil
 }

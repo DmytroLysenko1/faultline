@@ -101,7 +101,14 @@ func (e *Encoder) release(work *encoding) {
 	if cap(work.record) > pooledBufferMax || cap(work.spans) > pooledBufferMax {
 		return
 	}
+	work.forget()
 	e.pool.Put(work)
+}
+
+func (w *encoding) forget() {
+	clear(w.indexOf)
+	clear(w.strings)
+	w.strings = w.strings[:0]
 }
 
 func (w *encoding) encode(header Header, spans []span.Span) ([]byte, error) {
@@ -123,8 +130,6 @@ func (w *encoding) encode(header Header, spans []span.Span) ([]byte, error) {
 }
 
 func (w *encoding) reset(tenant string, spans int) {
-	clear(w.indexOf)
-	w.strings = w.strings[:0]
 	w.headBytes = HeaderBytes + len(tenant) + countFields*binary.MaxVarintLen64
 	w.stringBytes = 0
 	w.spans = slices.Grow(w.spans[:0], min(spans*maxSpanBytes, MaxRecordBytes+maxSpanBytes))

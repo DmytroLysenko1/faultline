@@ -157,7 +157,7 @@ func (r *Running) Stop(ctx context.Context) error {
 	failures, abandoned := r.drain(bounded, deadline)
 	releaseCtx, cancelRelease := ctxtime.Detached(bounded, r.config.Budgets.LeaseRelease)
 	defer cancelRelease()
-	return errors.Join(append(failures, runStopStep(releaseCtx, r.releaseStep(abandoned)))...)
+	return errors.Join(append(failures, r.releaseStep(abandoned).execute(releaseCtx))...)
 }
 
 func (r *Running) stopBounded(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -174,7 +174,7 @@ func (r *Running) drain(ctx context.Context, deadline time.Time) ([]error, bool)
 	failures := make([]error, 0, len(steps)+1)
 	abandoned := false
 	for _, step := range steps {
-		failure := runStopStep(drainCtx, step)
+		failure := step.execute(drainCtx)
 		abandoned = abandoned || step.severs && errors.Is(failure, ctxtime.ErrStepAbandoned)
 		failures = append(failures, failure)
 	}
@@ -218,13 +218,13 @@ func (r *Running) releaseStep(abandoned bool) stopStep {
 	}
 }
 
-func runStopStep(ctx context.Context, step stopStep) error {
-	if step.budget == 0 {
-		return stepFailure(step.name, step.run(ctx))
+func (s stopStep) execute(ctx context.Context) error {
+	if s.budget == 0 {
+		return stepFailure(s.name, s.run(ctx))
 	}
-	stepCtx, cancel := context.WithTimeout(ctx, step.budget)
+	stepCtx, cancel := context.WithTimeout(ctx, s.budget)
 	defer cancel()
-	return stepFailure(step.name, step.run(stepCtx))
+	return stepFailure(s.name, s.run(stepCtx))
 }
 
 func stepFailure(name stepName, err error) error {

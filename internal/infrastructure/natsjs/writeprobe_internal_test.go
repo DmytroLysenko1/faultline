@@ -502,6 +502,11 @@ func TestTheAccountComesFromUserInfo(t *testing.T) {
 			data:    `{"data":{}}`,
 			wantErr: errNoAccount,
 		},
+		{
+			name:    "an error answer",
+			data:    `{"error":{"code":503,"description":"unavailable"}}`,
+			wantErr: errUserInfoFailed,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

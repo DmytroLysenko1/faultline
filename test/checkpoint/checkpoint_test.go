@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 
@@ -29,6 +30,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/journaltest"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/memgraph"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
@@ -91,15 +93,12 @@ func start(t *testing.T) *system {
 
 func (s *system) startPipeline(t *testing.T) *memgraph.Store {
 	t.Helper()
-	clock := clocktest.Fixed{
-		At: time.Unix(0, 0),
-	}
 	builder := processingtest.NewBuilder(t)
 	store, err := memgraph.New(builder.Snapshot())
 	if err != nil {
 		t.Fatalf("memgraph.New: %v", err)
 	}
-	pipeline := processingtest.NewPipeline(t, s.journal, builder, store, clock)
+	pipeline := processingtest.NewPipeline(t, s.journal, builder, store, clock.System{})
 	s.pipeline.Go(func() {
 		s.runErr = pipeline.Run(t.Context())
 	})
@@ -109,7 +108,10 @@ func (s *system) startPipeline(t *testing.T) *memgraph.Store {
 func startAPI(t *testing.T, store *memgraph.Store) faultlinev1connect.GraphServiceClient {
 	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
-	mux, err := connectapi.NewMux(graphservice.NewHandler(query.NewGetGraph(store), logger), new(connectapi.DefaultOptions(logger)))
+	options := connectapi.DefaultOptions(logger)
+	options.Unserved = apiunittest.Unserved(t, logger)
+	options.Clock = clock.System{}
+	mux, err := connectapi.NewMux(graphservice.NewHandler(query.NewGetGraph(store), clock.System{}, logger), &options)
 	if err != nil {
 		t.Fatalf("NewMux: %v", err)
 	}

@@ -9,11 +9,17 @@ import (
 )
 
 type Limit[T ~int | ~int64] struct {
-	Field  Name
-	Low    *T
-	High   *T
-	Format func(value T) string
-	Kind   error
+	Field     Name
+	AboveZero bool
+	Low       *T
+	High      *T
+	Format    func(value T) string
+	Kind      error
+}
+
+func (l Limit[T]) Positive() Limit[T] {
+	l.AboveZero = true
+	return l
 }
 
 func (l Limit[T]) AtLeast(low T) Limit[T] {
@@ -36,19 +42,26 @@ func (l Limit[T]) Within(kind error) Limit[T] {
 }
 
 func (l Limit[T]) Check(value T) error {
+	if l.AboveZero && value <= 0 {
+		return l.refuse(fmt.Errorf("%s %w", l.Format(value), ErrNotPositive))
+	}
+	return l.checkRange(value)
+}
+
+func (l Limit[T]) checkRange(value T) error {
 	if l.Low != nil && value < *l.Low {
-		return l.refuse(value, ErrBelow, *l.Low)
+		return l.refuse(fmt.Errorf("%s %w %s", l.Format(value), ErrBelow, l.Format(*l.Low)))
 	}
 	if l.High != nil && value > *l.High {
-		return l.refuse(value, ErrAbove, *l.High)
+		return l.refuse(fmt.Errorf("%s %w %s", l.Format(value), ErrAbove, l.Format(*l.High)))
 	}
 	return nil
 }
 
-func (l Limit[T]) refuse(value T, reason error, bound T) error {
+func (l Limit[T]) refuse(err error) error {
 	return &Error{
 		Field: l.Field,
-		Err:   fmt.Errorf("%s %w %s", l.Format(value), reason, l.Format(bound)),
+		Err:   err,
 		Kind:  l.Kind,
 	}
 }

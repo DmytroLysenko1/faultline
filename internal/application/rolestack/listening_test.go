@@ -118,7 +118,7 @@ func TestTheListeningLineShowsAtEveryLogLevel(t *testing.T) {
 		difftest.Assert(t, "lines at the error level", []map[string]any{
 			{
 				"time":      "2026-12-20T10:30:00Z",
-				"level":     "INFO",
+				"level":     logtest.LevelInfo,
 				"msg":       "lifecycle.listening",
 				"layer":     "ingest",
 				"component": "otlp",
@@ -126,7 +126,7 @@ func TestTheListeningLineShowsAtEveryLogLevel(t *testing.T) {
 			},
 			{
 				"time":      "2026-12-20T10:30:00Z",
-				"level":     "INFO",
+				"level":     logtest.LevelInfo,
 				"msg":       "lifecycle.listening",
 				"layer":     "http",
 				"component": "api",
@@ -165,7 +165,7 @@ func TestALostListeningLineIsReportedAndTheStackServes(t *testing.T) {
 		notify.Send()
 		rolestacktest.AssertCode(t, <-done, rolestack.ExitOK, logs)
 		difftest.Assert(t, "listening lines", []map[string]any{{
-			"level": "WARN",
+			"level": logtest.LevelWarn,
 			"error": "no space left on device",
 		}},
 			logtest.Picked(logs.All(t, "lifecycle.listening"), "level", "error", "address"))

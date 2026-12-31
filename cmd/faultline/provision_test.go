@@ -126,3 +126,47 @@ func TestProvisionWithoutRoomEndsWithOneLineThatNamesTheSettings(t *testing.T) {
 		unnamed,
 	})
 }
+
+func TestProvisionLogsAtItsLogLevel(t *testing.T) {
+	type logged struct {
+		Version bool
+		Closed  bool
+	}
+	tests := []struct {
+		name string
+		args string
+		want logged
+	}{
+		{
+			name: "info",
+			args: "info",
+			want: logged{
+				Version: true,
+				Closed:  true,
+			},
+		},
+		{
+			name: "warn keeps only the version",
+			args: "warn",
+			want: logged{
+				Version: true,
+			},
+		},
+	}
+	url := startNATS(t, singleNATSNode).URLs()[0]
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := provisionWithValues(provisionerValues(t, url, map[string]string{
+				envLogLevel: tt.args,
+			}))
+
+			if got.Code != exitOK {
+				t.Fatalf("provision = %d, want %d:\n%s", got.Code, exitOK, got.Stderr)
+			}
+			difftest.Assert(t, "info lines", tt.want, logged{
+				Version: strings.Contains(got.Stderr, `"msg":"lifecycle.version"`),
+				Closed:  strings.Contains(got.Stderr, `"msg":"nats.closed"`),
+			})
+		})
+	}
+}

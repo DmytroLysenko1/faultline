@@ -3,7 +3,6 @@ package natsjs
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -190,9 +189,9 @@ func ScopeOf(ctx context.Context, link *Link) (ProbeScope, error) {
 }
 
 func accountOf(data []byte) (string, error) {
-	var info userInfo
-	if err := json.Unmarshal(data, &info); err != nil {
-		return "", fmt.Errorf("decode %s: %w", UserInfoSubject, err)
+	info, err := decodeUserInfo(data)
+	if err != nil {
+		return "", err
 	}
 	if info.Data.Account == "" {
 		return "", fmt.Errorf("%s: %w", UserInfoSubject, errNoAccount)
@@ -370,9 +369,7 @@ func (run *writeProbe) openOnExpected(i int) nats.MsgHandler {
 		if msg.Subject != target.Expect {
 			return
 		}
-		run.violations.lock.Lock()
-		defer run.violations.lock.Unlock()
-		run.progress.settle(i, outcomeOpen)
+		run.violations.opened(run, i)
 	}
 }
 
@@ -547,6 +544,21 @@ func (v *Violations) deny(key probeKey) bool {
 	return true
 }
 
+func (v *Violations) opened(run *writeProbe, i int) {
+	v.lock.Lock()
+	defer v.lock.Unlock()
+	run.progress.settle(i, outcomeOpen)
+}
+
+func (v *Violations) finish(run *writeProbe) (WriteProbe, error) {
+	v.lock.Lock()
+	defer v.lock.Unlock()
+	if v.run == run {
+		v.run = nil
+	}
+	return run.result()
+}
+
 func (v *Violations) ownInbox(key probeKey) bool {
 	rest, found := strings.CutPrefix(key.subject, v.inboxPrefix+subjectSeparator)
 	token, _, _ := strings.Cut(rest, subjectSeparator)
@@ -592,12 +604,10 @@ func (run *writeProbe) delivered(msg *nats.Msg) {
 	if !numbered {
 		return
 	}
-	run.violations.lock.Lock()
-	defer run.violations.lock.Unlock()
 	if index < 0 || index >= len(run.plan.targets) || run.plan.targets[index].Kind == ProbeSubscribe {
 		return
 	}
-	run.progress.settle(index, outcomeOpen)
+	run.violations.opened(run, index)
 }
 
 func (run *writeProbe) await(ctx context.Context) (WriteProbe, error) {
@@ -646,11 +656,10 @@ func (run *writeProbe) wait(ctx context.Context) error {
 }
 
 func (run *writeProbe) end() (WriteProbe, error) {
-	run.violations.lock.Lock()
-	defer run.violations.lock.Unlock()
-	if run.violations.run == run {
-		run.violations.run = nil
-	}
+	return run.violations.finish(run)
+}
+
+func (run *writeProbe) result() (WriteProbe, error) {
 	if run.inboxDenied != nil {
 		return WriteProbe{}, run.inboxDenied
 	}

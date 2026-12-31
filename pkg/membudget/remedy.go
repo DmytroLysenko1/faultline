@@ -18,7 +18,7 @@ const (
 
 const (
 	wordSeparator  = " "
-	nameSeparator  = ", "
+	listSeparator  = ", "
 	alternative    = " or "
 	targetPrefix   = " to "
 	notEnoughAlone = ", not enough alone"
@@ -83,7 +83,7 @@ func (r *Remedy) text(excess int64, rename func(name fielderr.Name) fielderr.Nam
 	for _, field := range r.Fields {
 		names = append(names, string(rename(field)))
 	}
-	named := strings.Join(names, nameSeparator)
+	named := strings.Join(names, listSeparator)
 	if r.Share.Bytes > 0 && r.Share.Bytes <= r.Share.Least {
 		return named + alreadyLowest
 	}

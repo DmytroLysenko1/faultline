@@ -98,7 +98,7 @@ func TestStartFailedThenALateLeaseLossIsAFollowup(t *testing.T) {
 		if len(found) != 1 || found[0]["msg"] != rolestack.EventStartFailed {
 			t.Fatalf("errors %v\n%s", found, logs.String())
 		}
-		checkLeaseLine(t, logs, "WARN", true)
+		checkLeaseLine(t, logs, logtest.LevelWarn, true)
 	})
 }
 
@@ -128,7 +128,7 @@ func TestARuleTwoExitThenALateLeaseLossIsAFollowup(t *testing.T) {
 		if len(found) != 1 || found[0]["msg"] != rolestack.EventComponentExit || found[0]["component"] != "a/run" {
 			t.Fatalf("errors %v\n%s", found, logs.String())
 		}
-		checkLeaseLine(t, logs, "WARN", true)
+		checkLeaseLine(t, logs, logtest.LevelWarn, true)
 	})
 }
 
@@ -153,10 +153,10 @@ func TestADrainingRunWithALateLeaseLossLogsOneError(t *testing.T) {
 			t.Fatalf("errors %v\n%s", found, logs.String())
 		}
 		failed := logs.Event(t, rolestack.EventStopFailed)
-		if failed["level"] != "WARN" || failed["followup"] != true {
+		if failed["level"] != logtest.LevelWarn || failed["followup"] != true {
 			t.Fatalf("stop_failed %v", failed)
 		}
-		checkLeaseLine(t, logs, "ERROR", false)
+		checkLeaseLine(t, logs, logtest.LevelError, false)
 	})
 }
 
@@ -179,10 +179,10 @@ func TestALeaseLossAndAStopFailureLogOneError(t *testing.T) {
 			t.Fatalf("errors %v\n%s", found, logs.String())
 		}
 		failed := logs.Event(t, rolestack.EventStopFailed)
-		if failed["level"] != "WARN" || failed["followup"] != true {
+		if failed["level"] != logtest.LevelWarn || failed["followup"] != true {
 			t.Fatalf("stop_failed %v", failed)
 		}
-		checkLeaseLine(t, logs, "ERROR", false)
+		checkLeaseLine(t, logs, logtest.LevelError, false)
 		if got := logs.Event(t, rolestack.EventLeaseLost)["error"]; got != "p0: "+rolestack.ErrLeaseGone.Error() {
 			t.Fatalf("lease.lost error %v", got)
 		}

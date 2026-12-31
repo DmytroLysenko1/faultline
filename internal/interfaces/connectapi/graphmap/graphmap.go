@@ -11,15 +11,9 @@ import (
 	faultlinev1 "github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1"
 )
 
-var (
-	ErrDanglingEdge = errors.New("edge points to a missing node")
-	ErrNilSnapshot  = errors.New("nil snapshot")
-)
+var ErrDanglingEdge = errors.New("edge points to a missing node")
 
 func Graph(snapshot *topology.Snapshot) (*faultlinev1.Graph, error) {
-	if snapshot == nil {
-		return nil, ErrNilSnapshot
-	}
 	mapped, err := edges(snapshot.Edges, indexByID(snapshot.Nodes))
 	if err != nil {
 		return nil, err

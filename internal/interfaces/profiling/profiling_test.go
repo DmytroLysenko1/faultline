@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"runtime"
@@ -32,6 +33,8 @@ const (
 	heapProfile    = "/debug/pprof/heap"
 	stacksSize     = 1 << 20
 	patience       = 5 * time.Second
+
+	acceptFailure = "http: Accept error: accept tcp 127.0.0.1:6060: too many open files; retrying in 5ms"
 
 	fieldOther fielderr.Name = "other.Address"
 )
@@ -177,7 +180,7 @@ func patientLayer(logs *logtest.Buffer) rolestack.Layer {
 }
 
 func TestTheServerKeepsItsTimeouts(t *testing.T) {
-	server := newServer(t.Context(), http.NotFoundHandler())
+	server := newServer(t.Context(), http.NotFoundHandler(), slog.New(slog.DiscardHandler))
 
 	difftest.Assert(t, "read header, write and idle timeouts", []time.Duration{
 		5 * time.Second,
@@ -188,6 +191,20 @@ func TestTheServerKeepsItsTimeouts(t *testing.T) {
 		server.WriteTimeout,
 		server.IdleTimeout,
 	})
+}
+
+func TestTheServerWarnsAboutItsOwnFailuresInTheLogOfTheProcess(t *testing.T) {
+	logs := &logtest.Buffer{}
+	server := newServer(t.Context(), http.NotFoundHandler(), logtest.Logger(logs))
+
+	server.ErrorLog.Print(acceptFailure)
+
+	difftest.Assert(t, "log of the process", []map[string]any{
+		{
+			"level": logtest.LevelWarn,
+			"msg":   acceptFailure,
+		},
+	}, logtest.Picked(logs.Records(t), "level", "msg"))
 }
 
 func TestTheLayerBudgetCoversTheGraceAndTheCloseWait(t *testing.T) {

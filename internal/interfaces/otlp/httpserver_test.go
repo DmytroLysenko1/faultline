@@ -72,7 +72,6 @@ const (
 	floodNewcomers        = 6
 	unsentTailBytes       = 10
 	brokenHeader          = "header without a colon"
-	longestPublish        = 3 * time.Second
 	briefPublish          = time.Millisecond
 	justInTime            = time.Millisecond
 	bodyWrittenAhead      = 1

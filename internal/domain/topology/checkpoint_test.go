@@ -36,10 +36,9 @@ const (
 )
 
 type run struct {
-	Windows    []topologytest.LoggedWindow
-	Late       []topologytest.LoggedLateness
-	Snapshots  []*topology.Snapshot
-	Structures []bool
+	Windows   []topologytest.LoggedWindow
+	Late      []topologytest.LoggedLateness
+	Snapshots []*topology.Snapshot
 }
 
 type journal struct {
@@ -150,7 +149,6 @@ func (j *journal) replay(t *testing.T, builder *topology.Builder, log *topologyt
 			builder.Fire()
 		}
 		if j.looks[i] {
-			observed.Structures = append(observed.Structures, builder.StructureChanged())
 			observed.Snapshots = append(observed.Snapshots, builder.Snapshot())
 		}
 	}
@@ -197,10 +195,9 @@ func TestKilledProcessorProducesTheSameWindowsAsAnUninterruptedRun(t *testing.T)
 		after := j.replay(t, second, secondLog, killAt, len(j.batches))
 
 		got := run{
-			Windows:    slices.Concat(before.Windows, after.Windows),
-			Late:       slices.Concat(before.Late, after.Late),
-			Snapshots:  slices.Concat(before.Snapshots, after.Snapshots),
-			Structures: slices.Concat(before.Structures, after.Structures),
+			Windows:   slices.Concat(before.Windows, after.Windows),
+			Late:      slices.Concat(before.Late, after.Late),
+			Snapshots: slices.Concat(before.Snapshots, after.Snapshots),
 		}
 		if diff := cmp.Diff(uninterrupted, got); diff != "" {
 			t.Fatalf("scenario %d, killed after batch %d of %d: restart changed what was published "+
@@ -248,20 +245,200 @@ func TestEveryShrunkLimitIsIncompatible(t *testing.T) {
 	tests := []struct {
 		name   string
 		change func(*topology.Limits)
+		want   []topology.LimitChange
 	}{
-		{name: "max pending", change: func(l *topology.Limits) { l.MaxPending-- }},
-		{name: "max tombstones", change: func(l *topology.Limits) { l.MaxTombstones-- }},
-		{name: "max nodes", change: func(l *topology.Limits) { l.MaxNodes-- }},
-		{name: "max edges", change: func(l *topology.Limits) { l.MaxEdges-- }},
-		{name: "max series", change: func(l *topology.Limits) { l.MaxSeries-- }},
-		{name: "max operations per service", change: func(l *topology.Limits) { l.MaxOperationsPerService-- }},
-		{name: "sketch entries", change: func(l *topology.Limits) { l.SketchEntries /= 2 }},
-		{name: "window size", change: func(l *topology.Limits) { l.Windows.Size *= 2 }},
-		{name: "watermark delay", change: func(l *topology.Limits) { l.Windows.Delay += time.Second }},
-		{name: "allowed lateness", change: func(l *topology.Limits) { l.Windows.AllowedLateness += time.Second }},
-		{name: "slack windows", change: func(l *topology.Limits) { l.Windows.SlackWindows++ }},
-		{name: "pairing ttl", change: func(l *topology.Limits) { l.PairingTTL-- }},
-		{name: "tombstone ttl", change: func(l *topology.Limits) { l.TombstoneTTL-- }},
+		{
+			name: "max pending",
+			change: func(l *topology.Limits) {
+				l.MaxPending--
+			},
+			want: []topology.LimitChange{
+				{
+					Field: "matcher.MaxPending",
+					Now:   "99",
+					Saved: "100",
+				},
+			},
+		},
+		{
+			name: "max tombstones",
+			change: func(l *topology.Limits) {
+				l.MaxTombstones--
+			},
+			want: []topology.LimitChange{
+				{
+					Field: "tombstone.MaxTombstones",
+					Now:   "99",
+					Saved: "100",
+				},
+			},
+		},
+		{
+			name: "max nodes",
+			change: func(l *topology.Limits) {
+				l.MaxNodes--
+			},
+			want: []topology.LimitChange{
+				{
+					Field: "traffic.MaxNodes",
+					Now:   "99",
+					Saved: "100",
+				},
+			},
+		},
+		{
+			name: "max edges",
+			change: func(l *topology.Limits) {
+				l.MaxEdges--
+			},
+			want: []topology.LimitChange{
+				{
+					Field: "traffic.MaxEdges",
+					Now:   "99",
+					Saved: "100",
+				},
+			},
+		},
+		{
+			name: "max series",
+			change: func(l *topology.Limits) {
+				l.MaxSeries--
+			},
+			want: []topology.LimitChange{
+				{
+					Field: "traffic.MaxSeries",
+					Now:   "999",
+					Saved: "1000",
+				},
+			},
+		},
+		{
+			name: "max operations per service",
+			change: func(l *topology.Limits) {
+				l.MaxOperationsPerService--
+			},
+			want: []topology.LimitChange{
+				{
+					Field: "cardinality.MaxPerService",
+					Now:   "49",
+					Saved: "50",
+				},
+			},
+		},
+		{
+			name: "sketch entries",
+			change: func(l *topology.Limits) {
+				l.SketchEntries /= 2
+			},
+			want: []topology.LimitChange{
+				{
+					Field: "sketch.MaxEntries",
+					Now:   "32768",
+					Saved: "65536",
+				},
+			},
+		},
+		{
+			name: "window size",
+			change: func(l *topology.Limits) {
+				l.Windows.Size *= 2
+			},
+			want: []topology.LimitChange{
+				{
+					Field: "stream.Size",
+					Now:   "20s",
+					Saved: "10s",
+					Exact: true,
+				},
+			},
+		},
+		{
+			name: "watermark delay",
+			change: func(l *topology.Limits) {
+				l.Windows.Delay += time.Second
+			},
+			want: []topology.LimitChange{
+				{
+					Field: "stream.Delay",
+					Now:   "31s",
+					Saved: "30s",
+					Exact: true,
+				},
+			},
+		},
+		{
+			name: "allowed lateness",
+			change: func(l *topology.Limits) {
+				l.Windows.AllowedLateness += time.Second
+			},
+			want: []topology.LimitChange{
+				{
+					Field: "stream.AllowedLateness",
+					Now:   "31s",
+					Saved: "30s",
+					Exact: true,
+				},
+			},
+		},
+		{
+			name: "slack windows",
+			change: func(l *topology.Limits) {
+				l.Windows.SlackWindows++
+			},
+			want: []topology.LimitChange{
+				{
+					Field: "stream.SlackWindows",
+					Now:   "3",
+					Saved: "2",
+					Exact: true,
+				},
+			},
+		},
+		{
+			name: "pairing ttl",
+			change: func(l *topology.Limits) {
+				l.PairingTTL -= time.Second
+			},
+			want: []topology.LimitChange{
+				{
+					Field: "matcher.TTL",
+					Now:   "9s",
+					Saved: "10s",
+				},
+			},
+		},
+		{
+			name: "tombstone ttl",
+			change: func(l *topology.Limits) {
+				l.TombstoneTTL -= time.Second
+			},
+			want: []topology.LimitChange{
+				{
+					Field: "matcher.TombstoneTTL",
+					Now:   "59s",
+					Saved: "1m0s",
+				},
+			},
+		},
+		{
+			name: "two limits at once",
+			change: func(l *topology.Limits) {
+				l.MaxNodes--
+				l.PairingTTL -= time.Second
+			},
+			want: []topology.LimitChange{
+				{
+					Field: "matcher.TTL",
+					Now:   "9s",
+					Saved: "10s",
+				},
+				{
+					Field: "traffic.MaxNodes",
+					Now:   "99",
+					Saved: "100",
+				},
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -270,10 +447,26 @@ func TestEveryShrunkLimitIsIncompatible(t *testing.T) {
 
 			_, err := topology.RestoreBuilder(limits, bytes.NewReader(data), topology.Continuity{})
 
-			if !errors.Is(err, topology.ErrCheckpointIncompatible) {
-				t.Errorf("err = %v, want ErrCheckpointIncompatible", err)
+			refusal, found := errors.AsType[*topology.LimitsError](err)
+			if !found || !errors.Is(err, topology.ErrCheckpointIncompatible) {
+				t.Fatalf("err = %v, want a LimitsError of ErrCheckpointIncompatible", err)
+			}
+			if diff := cmp.Diff(tt.want, refusal.Changes); diff != "" {
+				t.Errorf("changed limits (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+func TestALimitsErrorTellsBothValues(t *testing.T) {
+	limits := builderLimits()
+	limits.MaxNodes--
+
+	_, err := topology.RestoreBuilder(limits, bytes.NewReader(steadyCheckpoint(t)), topology.Continuity{})
+
+	want := "checkpoint is incompatible with the current limits: traffic.MaxNodes is 99, the checkpoint has 100"
+	if err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %q", err, want)
 	}
 }
 
@@ -352,7 +545,6 @@ func runSteady(builder *topology.Builder, log *topologytest.WindowLog, batches [
 		builder.Apply(&received)
 		builder.Fire()
 		if i%10 == 0 {
-			observed.Structures = append(observed.Structures, builder.StructureChanged())
 			observed.Snapshots = append(observed.Snapshots, builder.Snapshot())
 		}
 	}
@@ -385,8 +577,8 @@ func TestLimitsHashSeesEveryLimit(t *testing.T) {
 		func(l *topology.Limits) { l.MaxOperationsPerService++ },
 		func(l *topology.Limits) { l.SketchEntries++ },
 	}
-	if base.Hash() != builderLimits().Hash() {
-		t.Fatalf("equal limits hash differently")
+	if got := base.Hash(); got != 7930872695972577460 {
+		t.Fatalf("hash = %d, want the one other images store for these limits", got)
 	}
 	for i, change := range changes {
 		changed := builderLimits()
@@ -398,18 +590,38 @@ func TestLimitsHashSeesEveryLimit(t *testing.T) {
 }
 
 func TestAnotherVersionIsIncompatible(t *testing.T) {
-	for version, want := range map[uint32]string{
-		0: "version 0, want 1 to 2",
-		3: "version 3, want 1 to 2",
-	} {
-		data := steadyCheckpoint(t)
-		binary.LittleEndian.PutUint32(data[4:], version)
+	tests := []struct {
+		name  string
+		args  uint32
+		want  string
+		newer bool
+	}{
+		{
+			name: "a version older than the oldest readable one",
+			args: 0,
+			want: "version 0, want 1 to 2",
+		},
+		{
+			name:  "a version of a newer image",
+			args:  3,
+			want:  "version 3, want 1 to 2",
+			newer: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data := steadyCheckpoint(t)
+			binary.LittleEndian.PutUint32(data[4:], tt.args)
 
-		_, err := topology.RestoreBuilder(builderLimits(), bytes.NewReader(data), topology.Continuity{})
+			_, err := topology.RestoreBuilder(builderLimits(), bytes.NewReader(data), topology.Continuity{})
 
-		if !errors.Is(err, topology.ErrCheckpointIncompatible) || !strings.Contains(err.Error(), want) {
-			t.Errorf("err = %v, want ErrCheckpointIncompatible with %q", err, want)
-		}
+			if !errors.Is(err, topology.ErrCheckpointIncompatible) || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("err = %v, want ErrCheckpointIncompatible with %q", err, tt.want)
+			}
+			if got := errors.Is(err, topology.ErrCheckpointNewer); got != tt.newer {
+				t.Errorf("err = %v, ErrCheckpointNewer %t, want %t", err, got, tt.newer)
+			}
+		})
 	}
 }
 
@@ -662,6 +874,20 @@ func TestADamagedCheckpointIsRejected(t *testing.T) {
 		if !errors.Is(err, topology.ErrCheckpointCorrupt) && !errors.Is(err, topology.ErrCheckpointIncompatible) {
 			t.Errorf("damage %d: err = %v, want a corrupt or incompatible checkpoint", i, err)
 		}
+	}
+}
+
+func TestWhatIsNoCheckpointIsCorruptAndNotOfAnotherVersion(t *testing.T) {
+	for name, input := range map[string][]byte{
+		"an empty object":          nil,
+		"an object of other bytes": []byte("other bytes"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := topology.RestoreBuilder(builderLimits(), bytes.NewReader(input), topology.Continuity{})
+			if !errors.Is(err, topology.ErrCheckpointCorrupt) || errors.Is(err, topology.ErrCheckpointIncompatible) {
+				t.Errorf("err = %v, want only %v", err, topology.ErrCheckpointCorrupt)
+			}
+		})
 	}
 }
 

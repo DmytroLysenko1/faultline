@@ -418,6 +418,29 @@ func TestAProvisionedOpenOnlyChecksTheBuckets(t *testing.T) {
 	}
 }
 
+func TestABucketWithAMaxAgeIsRefusedAndLeftAsItIs(t *testing.T) {
+	for _, name := range []string{pointerStream, objectStream} {
+		t.Run(name, func(t *testing.T) {
+			l := startLive(t, singleNode)
+			l.provision(t)
+			natsjstest.DriftMaxAge(t, l.cluster.URLs()[0], name)
+
+			_, provisioned := checkpoint.Provision(t.Context(), l.conn, l.options)
+			_, _, opened := checkpoint.Open(t.Context(), l.conn, natsjstest.Held{}, l.options)
+
+			want := "checkpoint bucket configuration drifted: " + name + " has max age 1h0m0s; want 0s"
+			for step, err := range map[string]error{
+				"Provision": provisioned,
+				"Open":      opened,
+			} {
+				if !errors.Is(err, checkpoint.ErrBucketDrift) || !strings.Contains(err.Error(), want) {
+					t.Errorf("%s: err = %v, want %q", step, err, want)
+				}
+			}
+		})
+	}
+}
+
 func TestAnImageWithALargerCheckpointNeedsProvisionBeforeItOpens(t *testing.T) {
 	l := startLive(t, singleNode)
 	l.provision(t)

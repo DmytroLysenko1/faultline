@@ -48,11 +48,16 @@ type tracerSource interface {
 	TracerProvider() trace.TracerProvider
 }
 
+type timeSource interface {
+	Now() time.Time
+}
+
 type Config struct {
 	Address        netaddr.ListenAddress
 	OTLPProbes     []netaddr.Listener
 	ResponseBudget int64
 	Tracer         tracerSource
+	Clock          timeSource
 	Logger         *slog.Logger
 }
 
@@ -115,6 +120,7 @@ func (c *Config) newServer(routes Routes) (*http.Server, error) {
 	options := connectapi.DefaultOptions(c.Logger)
 	options.TracerProvider = c.Tracer.TracerProvider()
 	options.ResponseBudget = c.ResponseBudget
+	options.Clock = c.Clock
 	handler, err := routes(&options)
 	if err != nil {
 		return nil, err

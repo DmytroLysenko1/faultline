@@ -75,6 +75,8 @@ func (g *Graph) readProgress(r *checkpoint.Reader) {
 
 func (g *Graph) readNodes(r *checkpoint.Reader) []*Node {
 	byHandle := make([]*Node, r.Count(g.Limits.MaxNodes))
+	g.Nodes = make(map[resource.ServiceRef]*Node, len(byHandle))
+	g.Evidence = make([]Evidence, 0, len(byHandle))
 	for i := range byHandle {
 		service := resource.ReadServiceRef(r)
 		if _, repeated := g.Nodes[service]; repeated {
@@ -90,6 +92,7 @@ func (g *Graph) readNodes(r *checkpoint.Reader) []*Node {
 
 func (g *Graph) readEdges(r *checkpoint.Reader, byHandle []*Node) {
 	count := r.Count(g.Limits.MaxEdges)
+	g.Edges = make(map[edgeKey]*Edge, count)
 	for range count {
 		g.readEdge(r, byHandle)
 	}

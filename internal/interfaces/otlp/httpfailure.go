@@ -36,7 +36,8 @@ type httpFailure struct {
 
 type httpRule struct {
 	target     error
-	status     *status.Status
+	code       codes.Code
+	message    string
 	override   int
 	header     http.Header
 	drainsBody bool
@@ -53,7 +54,7 @@ func httpFailureOf(err error) (httpFailure, bool) {
 }
 
 func (r httpRule) failure() httpFailure {
-	failure := statusFailure(r.status)
+	failure := statusFailure(status.New(r.code, r.message))
 	if r.override != noOverride {
 		failure.code = r.override
 	}
@@ -75,19 +76,21 @@ func statusFailure(s *status.Status) httpFailure {
 }
 
 func httpRules() []httpRule {
-	return slices.Concat(routeRules(), negotiationRules(), bodyRules())
+	return slices.Concat(routeRules(), negotiationRules(), bodyRules(), decodeRules())
 }
 
 func routeRules() []httpRule {
 	return []httpRule{
 		{
-			target: errPathNotFound,
-			status: status.New(codes.NotFound, pathNotFoundMessage),
-			report: refusedAs(refusedPathNotFound),
+			target:  errPathNotFound,
+			code:    codes.NotFound,
+			message: pathNotFoundMessage,
+			report:  refusedAs(refusedPathNotFound),
 		},
 		{
 			target:   errMethodNotAllowed,
-			status:   status.New(codes.Unimplemented, methodNotAllowedMessage),
+			code:     codes.Unimplemented,
+			message:  methodNotAllowedMessage,
 			override: http.StatusMethodNotAllowed,
 			header: http.Header{
 				allowHeader.String(): {http.MethodPost},
@@ -101,21 +104,24 @@ func negotiationRules() []httpRule {
 	return []httpRule{
 		{
 			target:     errUnsupportedMediaType,
-			status:     status.New(codes.InvalidArgument, unsupportedMediaTypeMessage),
+			code:       codes.InvalidArgument,
+			message:    unsupportedMediaTypeMessage,
 			override:   http.StatusUnsupportedMediaType,
 			drainsBody: true,
 			report:     refusedAs(refusedUnsupportedMediaType),
 		},
 		{
 			target:     errUnsupportedEncoding,
-			status:     status.New(codes.InvalidArgument, unsupportedEncodingMessage),
+			code:       codes.InvalidArgument,
+			message:    unsupportedEncodingMessage,
 			override:   http.StatusUnsupportedMediaType,
 			drainsBody: true,
 			report:     refusedAs(refusedUnsupportedEncoding),
 		},
 		{
 			target:     errBodyTooLarge,
-			status:     status.New(codes.InvalidArgument, errBodyTooLarge.Error()),
+			code:       codes.InvalidArgument,
+			message:    errBodyTooLarge.Error(),
 			override:   http.StatusRequestEntityTooLarge,
 			drainsBody: true,
 			report:     refusedAs(refusedBodyTooLarge),
@@ -127,29 +133,39 @@ func bodyRules() []httpRule {
 	return []httpRule{
 		{
 			target:     errBadGzip,
-			status:     status.New(codes.InvalidArgument, errBadGzip.Error()),
+			code:       codes.InvalidArgument,
+			message:    errBadGzip.Error(),
 			drainsBody: true,
 			report:     refusedAs(refusedBadGzip),
 		},
 		{
-			target: errBodyInterrupted,
-			status: status.New(codes.InvalidArgument, errBodyInterrupted.Error()),
-			report: (*httpEvents).bodyInterrupted,
+			target:  errBodyInterrupted,
+			code:    codes.InvalidArgument,
+			message: errBodyInterrupted.Error(),
+			report:  (*httpEvents).bodyInterrupted,
+		},
+	}
+}
+
+func decodeRules() []httpRule {
+	return []httpRule{
+		{
+			target:  decodelimit.ErrTooHeavy,
+			code:    codes.InvalidArgument,
+			message: undecodableMessage,
+			report:  (*httpEvents).alreadyLogged,
 		},
 		{
-			target: decodelimit.ErrTooHeavy,
-			status: status.New(codes.InvalidArgument, undecodableMessage),
-			report: (*httpEvents).alreadyLogged,
+			target:  decodelimit.ErrTooDeep,
+			code:    codes.InvalidArgument,
+			message: undecodableMessage,
+			report:  (*httpEvents).alreadyLogged,
 		},
 		{
-			target: decodelimit.ErrTooDeep,
-			status: status.New(codes.InvalidArgument, undecodableMessage),
-			report: (*httpEvents).alreadyLogged,
-		},
-		{
-			target: decodelimit.ErrMalformed,
-			status: status.New(codes.InvalidArgument, undecodableMessage),
-			report: (*httpEvents).alreadyLogged,
+			target:  decodelimit.ErrMalformed,
+			code:    codes.InvalidArgument,
+			message: undecodableMessage,
+			report:  (*httpEvents).alreadyLogged,
 		},
 	}
 }

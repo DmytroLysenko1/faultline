@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/DmytroLysenko1/faultline/pkg/dnslabel"
 )
 
 var ErrInvalid = errors.New("invalid resource")
@@ -13,10 +15,11 @@ var ErrInvalid = errors.New("invalid resource")
 const (
 	MaxServiceNameBytes      = 255
 	MaxServiceNamespaceBytes = 255
-	maxK8sNamespaceBytes     = 63
+	maxK8sNamespaceBytes     = dnslabel.MaxBytes
 	maxK8sPodNameBytes       = 253
 	serviceFieldCount        = 2
 	k8sFieldCount            = 2
+	namespaceSeparator       = "/"
 
 	asciiLastControl = 0x1F
 	asciiDelete      = 0x7F
@@ -58,6 +61,13 @@ func (r Resource) ServiceRef() ServiceRef {
 		Namespace: cmp.Or(r.K8sNamespaceName, r.ServiceNamespace),
 		Name:      r.ServiceName,
 	}
+}
+
+func (s ServiceRef) String() string {
+	if s.Namespace == "" {
+		return s.Name
+	}
+	return s.Namespace + namespaceSeparator + s.Name
 }
 
 func (s ServiceRef) Validate() error {

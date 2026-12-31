@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/samber/lo"
-
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/span"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs/record"
@@ -21,15 +19,18 @@ func groupByPartition(spans []span.Span, partitions int) []partitionSpans {
 	if len(spans) == 0 {
 		return nil
 	}
+	if partitions == 1 {
+		return []partitionSpans{{
+			spans: spans,
+		}}
+	}
 	partitionOf := make([]uint16, len(spans))
 	var counts partitionCounts
 	for index := range spans {
 		partitionOf[index] = record.PartitionOf(spans[index].TraceID, partitions)
 		counts[partitionOf[index]]++
 	}
-	touched := lo.CountBy(counts[:], func(count int) bool {
-		return count > 0
-	})
+	touched := counts.touched()
 	if touched == 1 {
 		return []partitionSpans{{
 			partition: partitionOf[0],
@@ -40,6 +41,16 @@ func groupByPartition(spans []span.Span, partitions int) []partitionSpans {
 }
 
 type partitionCounts [natsjs.MaxPartitions]int
+
+func (c *partitionCounts) touched() int {
+	touched := 0
+	for _, count := range c {
+		if count > 0 {
+			touched++
+		}
+	}
+	return touched
+}
 
 func scatter(spans []span.Span, partitionOf []uint16, counts *partitionCounts, touched int) []partitionSpans {
 	sorted := make([]span.Span, len(spans))

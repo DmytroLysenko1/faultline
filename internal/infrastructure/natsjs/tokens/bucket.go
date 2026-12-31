@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
@@ -107,9 +108,16 @@ func reconcile(ctx context.Context, js jetstream.JetStream, actual *jetstream.St
 		return err
 	})
 	if err != nil {
-		return fmt.Errorf("update stream %s: %w", StreamName, errors.Join(ErrNeedsRecreate, err))
+		return fmt.Errorf("update stream %s: %w", StreamName, errors.Join(updateRefusal(err), err))
 	}
 	return readBack(ctx, js)
+}
+
+func updateRefusal(err error) error {
+	if natsjs.HasCode(err, jetstream.ErrorCode(nats.JSStreamInvalidConfig)) {
+		return ErrNeedsRecreate
+	}
+	return ErrBucketDrift
 }
 
 func readBack(ctx context.Context, js jetstream.JetStream) error {

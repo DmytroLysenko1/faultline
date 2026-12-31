@@ -58,6 +58,12 @@ func (w *Writer) End() {
 	w.open = false
 }
 
+func (w *Writer) Section(tag Tag, write func(w *Writer)) {
+	w.Begin(tag)
+	write(w)
+	w.End()
+}
+
 func (w *Writer) Uint(value uint64) {
 	if w.ready() {
 		w.chunk = binary.AppendUvarint(w.chunk, value)

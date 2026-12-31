@@ -575,6 +575,7 @@ func TestEveryRolePrintsExactlyItsAlerts(t *testing.T) {
 		"windows.sketch_budget_exhausted",
 		"pairing.saturated",
 		"pairing.tombstones_evicting",
+		"graph.limit_reached",
 		"feed.lag_high",
 		"journal.sequence_gap",
 		"journal.poison_records",
@@ -630,6 +631,7 @@ func TestNoTwoLayersPrintOneGroup(t *testing.T) {
 	cluster := provisionedNATS(t)
 	grantTestToken(t, defaultTenant, cluster.URLs()...)
 	head := []string{"time", "level", "msg", "final"}
+	served := []string{"api"}
 	intake := []string{
 		"journal", "auth", "ingest", "failures", "admission", "connections", "otlp_http", "http_connections",
 	}
@@ -638,8 +640,8 @@ func TestNoTwoLayersPrintOneGroup(t *testing.T) {
 	}
 	want := map[string][]string{
 		rights.IngesterName:  slices.Concat(head, intake, []string{"stream", "alerts"}),
-		rights.ProcessorName: slices.Concat(head, partitions, []string{"alerts"}),
-		rights.AllName:       slices.Concat(head, intake, partitions, []string{"stream", "alerts"}),
+		rights.ProcessorName: slices.Concat(head, served, partitions, []string{"alerts"}),
+		rights.AllName:       slices.Concat(head, served, intake, partitions, []string{"stream", "alerts"}),
 	}
 	got := map[string][]string{}
 	roles := builtRoles(t, nil, cluster.URLs()...)

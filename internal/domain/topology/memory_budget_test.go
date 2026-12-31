@@ -62,7 +62,6 @@ const (
 	addedEntries         = 1 << 12
 	filledFailOneIn      = 4
 	filledNameDigits     = 8
-	filledCalleeSpanID   = 2
 	filledWindowSize     = 10 * time.Second
 )
 
@@ -109,7 +108,7 @@ func filledHalf(tb testing.TB, spanKind kind.Kind, service int, observed *filled
 		Kind:    spanKind,
 	}
 	if spanKind == kind.Server {
-		fields.SpanID, fields.ParentSpanID = ids.SpanID{filledCalleeSpanID}, ids.SpanID{telemetrytest.CallerSpanID}
+		fields.SpanID, fields.ParentSpanID = ids.SpanID{telemetrytest.CalleeSpanID}, ids.SpanID{telemetrytest.CallerSpanID}
 	}
 	half := telemetrytest.MustSpan(tb, telemetrytest.WorstResource(service), &fields)
 	half.Interval = eventtime.FromUnixNanos(observed.start, unixNanos(observed.end))

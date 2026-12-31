@@ -25,7 +25,7 @@ func TestTheScriptsOfTheLoadRun(t *testing.T) {
 		cases int
 	}{
 		{"verdict", 69},
-		{"run", 60},
+		{"run", 63},
 		{"scenario", 49},
 	}
 	for _, tc := range tests {

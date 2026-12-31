@@ -111,6 +111,86 @@ func rawSet(entries ...rawEntry) func(w *checkpoint.Writer) {
 	}
 }
 
+func addAlternating(set *tombstone.Set, from, to int) {
+	for n := from; n <= to; n++ {
+		set.Add(keyOf(n), tombstone.Scope(n%2), time.Duration(n))
+	}
+}
+
+func TestASetCheckpointHoldsEveryKeyWithItsDeadlineAndScopeInExpiryOrder(t *testing.T) {
+	tests := []struct {
+		name  string
+		limit int
+		fill  func(set *tombstone.Set)
+		want  []rawEntry
+	}{
+		{
+			name:  "the ring wrapped after two evictions",
+			limit: 3,
+			fill: func(set *tombstone.Set) {
+				addAlternating(set, 1, 5)
+			},
+			want: []rawEntry{
+				{
+					key:      3,
+					deadline: 3,
+					scope:    1,
+				},
+				{
+					key:      4,
+					deadline: 4,
+					scope:    0,
+				},
+				{
+					key:      5,
+					deadline: 5,
+					scope:    1,
+				},
+			},
+		},
+		{
+			name:  "the ring grew after it wrapped",
+			limit: restoreLimit,
+			fill: func(set *tombstone.Set) {
+				addAlternating(set, 1, 16)
+				set.Expire(14)
+				addAlternating(set, 17, 31)
+				set.Expire(28)
+			},
+			want: []rawEntry{
+				{
+					key:      29,
+					deadline: 29,
+					scope:    1,
+				},
+				{
+					key:      30,
+					deadline: 30,
+					scope:    0,
+				},
+				{
+					key:      31,
+					deadline: 31,
+					scope:    1,
+				},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			set := newSet(t, tt.limit)
+			tt.fill(&set)
+
+			got := checkpointtest.Section(t, 1, tombstoneSection, set.WriteCheckpoint)
+
+			want := checkpointtest.Section(t, 1, tombstoneSection, rawSet(tt.want...))
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("section bytes (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 func TestASetCheckpointRefusesWhatExpireCouldNotHandle(t *testing.T) {
 	tests := []struct {
 		name    string

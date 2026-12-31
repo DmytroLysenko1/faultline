@@ -323,7 +323,7 @@ func TestLoadRejectsWithAnExactMessage(t *testing.T) {
 				envTombstoneMax: "99999999999999999999",
 			},
 			Want: `TOMBSTONE_MAX: invalid integer "99999999999999999999" (value overflows int64: ` +
-				`strconv.ParseInt: parsing "99999999999999999999": value out of range), want e.g. 1000000`,
+				`strconv.ParseUint: parsing "99999999999999999999": value out of range), want e.g. 1000000`,
 			WantErr: size.ErrOverflow,
 		},
 		{

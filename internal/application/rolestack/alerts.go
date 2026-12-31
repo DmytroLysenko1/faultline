@@ -53,7 +53,7 @@ func stateOf(transition *selfalert.Transition) string {
 func ownerNames(owners []resource.ServiceRef) []string {
 	names := make([]string, 0, len(owners))
 	for _, owner := range owners {
-		names = append(names, owner.Namespace+"/"+owner.Name)
+		names = append(names, owner.String())
 	}
 	return names
 }

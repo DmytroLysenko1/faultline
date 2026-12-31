@@ -52,7 +52,7 @@ func Independent(errs ...error) error {
 	failed := map[Name]bool{}
 	var kept []error
 	for _, node := range Nodes(errors.Join(errs...)) {
-		if admit(leafOf(node), failed, keepName) {
+		if admit(leafOf(node), failed, KeepName) {
 			kept = append(kept, node)
 		}
 	}

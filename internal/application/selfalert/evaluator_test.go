@@ -386,6 +386,7 @@ func TestAlertsReportTheCurrentStateOfEveryRule(t *testing.T) {
 		"windows.sketch_budget_exhausted ok",
 		"pairing.saturated ok",
 		"pairing.tombstones_evicting ok",
+		"graph.limit_reached ok",
 		"auth.token_directory_stale unknown",
 		"auth.token_sequence_regressed unknown",
 		"auth.token_revoke_blocked unknown",

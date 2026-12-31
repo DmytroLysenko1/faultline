@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/google/go-cmp/cmp"
@@ -19,8 +20,12 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/graph"
 	faultlinev1 "github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/limit"
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 	"github.com/DmytroLysenko1/faultline/pkg/testkit/porttest"
 )
 
@@ -58,7 +63,7 @@ func (q *gatedQuery) holdsThisCall() bool {
 
 func admittedServer(t *testing.T, query *gatedQuery, budget int64) *httptest.Server {
 	t.Helper()
-	_, handler := faultlinev1connect.NewGraphServiceHandler(graphservice.NewHandler(query, silentLogger()),
+	_, handler := faultlinev1connect.NewGraphServiceHandler(graphservice.NewHandler(query, clocktest.Fixed{}, silentLogger()),
 		connect.WithRecover(func(context.Context, connect.Spec, http.Header, any) error {
 			return connect.NewError(connect.CodeInternal, graphservice.ErrInternal)
 		}))
@@ -69,7 +74,7 @@ func admittedServer(t *testing.T, query *gatedQuery, budget int64) *httptest.Ser
 			<-query.gate
 		}
 	})
-	admitted, err := graphservice.NewAdmission(budget, holding)
+	admitted, err := graphservice.NewAdmission(budget, apiunittest.Unserved(t, silentLogger()), holding)
 	if err != nil {
 		t.Fatalf("NewAdmission: %v", err)
 	}
@@ -99,7 +104,7 @@ func hasRetryInfo(err error) bool {
 	for _, detail := range failure.Details() {
 		value, err := detail.Value()
 		if retry, isRetry := value.(*errdetails.RetryInfo); err == nil && isRetry {
-			return retry.GetRetryDelay().AsDuration() == limit.RetryDelay
+			return retry.GetRetryDelay().AsDuration() == time.Second
 		}
 	}
 	return false
@@ -155,6 +160,36 @@ func TestAHeldReservationTurnsAwayTheNextResponse(t *testing.T) {
 	}
 }
 
+func TestAFullBudgetIsCountedAndLogged(t *testing.T) {
+	logs := &logtest.Buffer{}
+	unserved := apiunittest.Unserved(t, logtest.Logger(logs))
+	var refused error
+	next := http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
+		refused = graphservice.Reserve(request.Context(), admissionNodes, 0)
+	})
+	admission, err := graphservice.NewAdmission(admissionWeight(), unserved, next)
+	if err != nil {
+		t.Fatalf("NewAdmission: %v", err)
+	}
+	if !admission.Budget.TryAcquire(admissionWeight()) {
+		t.Fatal("could not occupy the budget")
+	}
+	target := faultlinev1connect.GraphServiceGetGraphProcedure
+	admission.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, target, nil))
+	if !errors.Is(refused, graphservice.ErrBusy) {
+		t.Errorf("Reserve with a full budget = %v, want %v", refused, graphservice.ErrBusy)
+	}
+	difftest.Assert(t, "unserved", limit.Stats{
+		Refused: [limit.ReasonCount]uint64{
+			limit.ReasonResponseBudget: 1,
+		},
+	}, unserved.Stats())
+	difftest.Assert(t, "the busy line", map[string]any{
+		"reason":    "response_budget",
+		"procedure": target,
+	}, logtest.PickedValues(logs.Event(t, "api.busy"), "reason", "procedure"))
+}
+
 func TestAPanickingResponseStillReleasesItsWeight(t *testing.T) {
 	query := &gatedQuery{}
 	query.panics.Store(true)
@@ -169,7 +204,8 @@ func TestAPanickingResponseStillReleasesItsWeight(t *testing.T) {
 }
 
 func TestAHandlerWithoutAdmissionFailsClosed(t *testing.T) {
-	_, handler := faultlinev1connect.NewGraphServiceHandler(graphservice.NewHandler(&gatedQuery{}, silentLogger()))
+	service := graphservice.NewHandler(&gatedQuery{}, clocktest.Fixed{}, silentLogger())
+	_, handler := faultlinev1connect.NewGraphServiceHandler(service)
 	server := porttest.UnstartedServer(t, handler)
 	server.Start()
 	if err := call(t.Context(), server); codeOf(err) != connect.CodeInternal {
@@ -189,7 +225,7 @@ func TestNewAdmissionRejectsABudgetWithoutRoom(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
-			_, err := graphservice.NewAdmission(tt.Args, http.NotFoundHandler())
+			_, err := graphservice.NewAdmission(tt.Args, apiunittest.Unserved(t, silentLogger()), http.NotFoundHandler())
 			if !errors.Is(err, tt.WantErr) {
 				t.Fatalf("NewAdmission(%d) = %v, want %v", tt.Args, err, tt.WantErr)
 			}

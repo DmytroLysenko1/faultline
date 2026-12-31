@@ -60,6 +60,10 @@ func testOptions(t *testing.T) Options {
 		CheckpointInterval: testCheckpointEvery,
 		CheckpointDir:      t.TempDir(),
 		RecoveryEnv:        testRecoveryEnv,
+		SettingEnv: map[fielderr.Name]string{
+			traffic.FieldMaxNodes: "NODES_VARIABLE",
+			stream.FieldSize:      "WINDOW_VARIABLE",
+		},
 	}
 }
 

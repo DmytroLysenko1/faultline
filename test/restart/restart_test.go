@@ -36,7 +36,7 @@ const (
 	receiveStep    = time.Second
 	neverFire      = 1000 * time.Hour
 	publishEach    = 1
-	publishOnShape = 1 << 30
+	publishSome    = 4 << 10
 	heartbeatAhead = 10 * time.Minute
 	earlyFire      = 2 * time.Second
 	killSeries     = 64
@@ -45,7 +45,7 @@ const (
 
 var firePeriods = []time.Duration{neverFire, earlyFire}
 
-var heldLimits = []int64{publishEach, publishOnShape}
+var heldLimits = []int64{publishEach, publishSome}
 
 func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m)

@@ -69,7 +69,7 @@ func TestAUnitExitThenAStakeLeaseLossLogsOneError(t *testing.T) {
 			t.Fatalf("code %d", code)
 		}
 		checkOneError(t, logs, rolestack.EventComponentExit)
-		checkLeaseLine(t, logs, "WARN", true)
+		checkLeaseLine(t, logs, logtest.LevelWarn, true)
 		if got := logs.Event(t, rolestack.EventLeaseLost)["stage"]; got != "p0/stake" {
 			t.Fatalf("stage %v", got)
 		}
@@ -116,7 +116,7 @@ func TestALeaseExitAfterAUnitExitBeforeTheSnapshotIsAFollowup(t *testing.T) {
 			t.Fatalf("code %d", code)
 		}
 		checkOneError(t, logs, rolestack.EventComponentExit)
-		checkLeaseLine(t, logs, "WARN", true)
+		checkLeaseLine(t, logs, logtest.LevelWarn, true)
 		checkLeaseStage(t, logs, "a")
 	})
 }
@@ -137,7 +137,7 @@ func TestALeaseLostWhileDrainingIsCodeOne(t *testing.T) {
 			t.Fatalf("code %d\n%s", code, logs.String())
 		}
 		checkOneError(t, logs, rolestack.EventLeaseLost)
-		checkLeaseLine(t, logs, "ERROR", false)
+		checkLeaseLine(t, logs, logtest.LevelError, false)
 		checkLeaseStage(t, logs, rolestack.StageStopping)
 		if failed := logs.All(t, rolestack.EventStopFailed); len(failed) != 0 {
 			t.Fatalf("stop_failed %v", failed)
@@ -197,7 +197,7 @@ func TestALateLeaseExitAfterALateUnitExitIsAFollowup(t *testing.T) {
 			t.Fatalf("code %d", code)
 		}
 		checkOneError(t, logs, rolestack.EventComponentExit)
-		checkLeaseLine(t, logs, "WARN", true)
+		checkLeaseLine(t, logs, logtest.LevelWarn, true)
 		checkLeaseStage(t, logs, rolestack.StageStopping)
 	})
 }

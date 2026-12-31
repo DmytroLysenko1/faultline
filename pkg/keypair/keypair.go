@@ -2,14 +2,19 @@ package keypair
 
 import (
 	"crypto/tls"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/DmytroLysenko1/faultline/pkg/fielderr"
 	"github.com/DmytroLysenko1/faultline/pkg/filerefusal"
 )
 
-var ErrInvalid = errors.New("invalid key pair")
+var (
+	ErrInvalid = errors.New("invalid key pair")
+	errNoPEM   = errors.New("no PEM data in the file")
+)
 
 type Files struct {
 	CertField fielderr.Name
@@ -18,29 +23,42 @@ type Files struct {
 	KeyFile   string
 }
 
-type parseFunc func(certFile, keyFile string) (tls.Certificate, error)
+type readFunc func(path string) ([]byte, error)
 
 func Load(files Files) (tls.Certificate, error) {
-	return load(files, tls.LoadX509KeyPair)
+	return load(files, os.ReadFile)
 }
 
-func load(files Files, parse parseFunc) (tls.Certificate, error) {
-	if err := refusal(files.CertField, filerefusal.Check(files.CertFile)); err != nil {
+func load(files Files, read readFunc) (tls.Certificate, error) {
+	certificate, err := contents(files.CertField, files.CertFile, read)
+	if err != nil {
 		return tls.Certificate{}, err
 	}
-	if err := refusal(files.KeyField, filerefusal.Check(files.KeyFile)); err != nil {
+	key, err := contents(files.KeyField, files.KeyFile, read)
+	if err != nil {
 		return tls.Certificate{}, err
 	}
-	pair, err := parse(files.CertFile, files.KeyFile)
+	pair, err := tls.X509KeyPair(certificate, key)
 	if err != nil {
 		return tls.Certificate{}, refusal(files.CertField, err)
 	}
 	return pair, nil
 }
 
-func refusal(field fielderr.Name, err error) error {
-	if err == nil {
-		return nil
+func contents(field fielderr.Name, path string, read readFunc) ([]byte, error) {
+	if err := filerefusal.Check(path); err != nil {
+		return nil, refusal(field, err)
 	}
+	raw, err := read(path)
+	if err != nil {
+		return nil, refusal(field, err)
+	}
+	if block, _ := pem.Decode(raw); block == nil {
+		return nil, refusal(field, errNoPEM)
+	}
+	return raw, nil
+}
+
+func refusal(field fielderr.Name, err error) error {
 	return filerefusal.FieldRefusal(field, fmt.Errorf("%w: %w", ErrInvalid, err))
 }

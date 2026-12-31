@@ -1,12 +1,14 @@
 package checkpoint
 
 import (
-	"bytes"
+	"bufio"
 	"context"
 	"encoding/base64"
 	"errors"
+	"io"
 	"maps"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -86,7 +88,7 @@ func readAfterFirstChunk(t *testing.T, w *world, between func()) error {
 		t.Fatalf("first chunk: %v", err)
 	}
 	between()
-	_, err = new(bytes.Buffer).ReadFrom(reader)
+	_, err = readToEnd(reader)
 	return err
 }
 
@@ -149,9 +151,14 @@ func readAllOf(reader interface {
 	Close() error
 },
 ) ([]byte, error) {
-	var buffer bytes.Buffer
-	_, err := buffer.ReadFrom(reader)
-	return buffer.Bytes(), errors.Join(err, reader.Close())
+	image, err := readToEnd(reader)
+	return image, errors.Join(err, reader.Close())
+}
+
+func readToEnd(reader io.Reader) ([]byte, error) {
+	var image strings.Builder
+	_, err := bufio.NewReader(reader).WriteTo(&image)
+	return []byte(image.String()), err
 }
 
 func TestAPointerThatKeepsMovingDuringTheLookupIsAMovedPointerNotCorruption(t *testing.T) {

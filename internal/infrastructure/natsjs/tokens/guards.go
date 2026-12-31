@@ -31,18 +31,12 @@ func ParseAPIPrefix(raw string) (natsjs.APIPrefix, error) {
 }
 
 func roleGuardedOps() []natsjs.StreamOp {
-	return []natsjs.StreamOp{
+	return slices.Concat([]natsjs.StreamOp{
 		natsjs.StreamDelete,
 		natsjs.StreamPurge,
 		natsjs.StreamUpdate,
 		natsjs.StreamCreate,
-		natsjs.StreamRestore,
-		natsjs.StreamMsgDelete,
-		natsjs.StreamPeerRemove,
-		natsjs.StreamPeerEvacuate,
-		natsjs.StreamLeaderStepdown,
-		natsjs.StreamCancelMove,
-	}
+	}, commandGuardedOps())
 }
 
 func commandGuardedOps() []natsjs.StreamOp {

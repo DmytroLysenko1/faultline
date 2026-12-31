@@ -8,15 +8,15 @@ func (s *Stack) Readiness() func() bool {
 
 func allReady(current []Layer) bool {
 	for index := range current {
-		if !layerReady(&current[index]) {
+		if !current[index].isReady() {
 			return false
 		}
 	}
 	return true
 }
 
-func layerReady(current *Layer) bool {
-	return current.Ready == nil || current.Ready()
+func (l *Layer) isReady() bool {
+	return l.Ready == nil || l.Ready()
 }
 
 func (s *Stack) currentLayers() []Layer {

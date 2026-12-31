@@ -305,7 +305,7 @@ func TestARefusalThatCannotBeWrittenExitsWithOne(t *testing.T) {
 
 	got := fail(writer, errUsage)
 
-	if got != exitFailure {
-		t.Errorf("exit = %d, want %d", got, exitFailure)
+	if got != 1 {
+		t.Errorf("exit = %d, want 1", got)
 	}
 }

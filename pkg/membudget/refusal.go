@@ -16,7 +16,6 @@ const (
 	raiseBoth     = raiseLimit + " and the container memory above that"
 	raiseMemory   = "derived from the container memory %s, raise that memory to at least %s"
 	partAdvice    = " (%s)"
-	partSeparator = ", "
 	partFixed     = "fixed"
 )
 
@@ -26,9 +25,7 @@ type overBudgetError struct {
 }
 
 func (o *overBudgetError) Error() string {
-	return o.TextWith(func(name fielderr.Name) fielderr.Name {
-		return name
-	})
+	return o.TextWith(fielderr.KeepName)
 }
 
 func (*overBudgetError) Unwrap() error {
@@ -43,10 +40,10 @@ func (o *overBudgetError) TextWith(rename func(name fielderr.Name) fielderr.Name
 func (c *memoryCeiling) raise(worst int64) string {
 	limit := ceilDiv(worst, sharePercent) * percent
 	if c.Setting.Source == SourceCgroup {
-		return fmt.Sprintf(raiseMemory, InMiB(c.Container), size.Format(InWholeMiB(c.Policy.containerDeriving(limit))))
+		return fmt.Sprintf(raiseMemory, InMiB(c.Container.Bytes), size.Format(InWholeMiB(c.Policy.containerDeriving(limit))))
 	}
 	fitting := InWholeMiB(limit)
-	if c.Container > 0 && fitting > c.Container {
+	if c.Container.exceededBy(fitting) {
 		return fmt.Sprintf(raiseBoth, size.Format(fitting))
 	}
 	return fmt.Sprintf(raiseLimit, size.Format(fitting))
@@ -75,7 +72,7 @@ func LargestFirst(parts []Contribution, describe func(part *Contribution) string
 	for i := range sorted {
 		described = append(described, describe(&sorted[i]))
 	}
-	return strings.Join(described, partSeparator)
+	return strings.Join(described, listSeparator)
 }
 
 func (c *Contribution) Sized() string {

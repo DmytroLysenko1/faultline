@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/google/go-cmp/cmp"
@@ -20,6 +21,10 @@ import (
 	faultlinev1 "github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphmap"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/limit"
+	"github.com/DmytroLysenko1/faultline/pkg/clock/clocktest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
 var errQueryBroken = errors.New("query broken")
@@ -63,7 +68,7 @@ func TestGetGraphMapsTheSnapshot(t *testing.T) {
 	}
 	handler := graphservice.NewHandler(&fakeQuery{
 		Snapshot: snapshot,
-	}, silentLogger())
+	}, clocktest.Fixed{}, silentLogger())
 	got, err := getGraph(t, handler)
 	if err != nil {
 		t.Fatalf("GetGraph: %v", err)
@@ -98,7 +103,7 @@ func TestGetGraphPassesContextErrors(t *testing.T) {
 			var logs bytes.Buffer
 			_, err := getGraph(t, graphservice.NewHandler(&fakeQuery{
 				Err: tt.Args,
-			}, slog.New(slog.NewTextHandler(&logs, nil))))
+			}, clocktest.Fixed{}, slog.New(slog.NewTextHandler(&logs, nil))))
 			if diff := cmp.Diff(tt.Want, connect.CodeOf(err)); diff != "" {
 				t.Errorf("code mismatch (-want +got):\n%s", diff)
 			}
@@ -115,8 +120,8 @@ func TestGetGraphPassesContextErrors(t *testing.T) {
 	}
 }
 
-func TestGetGraphHidesInternalFailures(t *testing.T) {
-	dangling := &topology.Snapshot{
+func danglingSnapshot() *topology.Snapshot {
+	return &topology.Snapshot{
 		Edges: []topology.EdgeView{
 			{
 				Source: "svc:shop/a",
@@ -124,6 +129,9 @@ func TestGetGraphHidesInternalFailures(t *testing.T) {
 			},
 		},
 	}
+}
+
+func TestGetGraphHidesInternalFailures(t *testing.T) {
 	tests := []struct {
 		Name string
 		Args fakeQuery
@@ -146,7 +154,7 @@ func TestGetGraphHidesInternalFailures(t *testing.T) {
 		{
 			Name: "edge to a missing node",
 			Args: fakeQuery{
-				Snapshot: dangling,
+				Snapshot: danglingSnapshot(),
 			},
 			Want: "edge points to a missing node: svc:shop/a → svc:shop/b",
 		},
@@ -154,7 +162,8 @@ func TestGetGraphHidesInternalFailures(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
 			var logs bytes.Buffer
-			_, err := getGraph(t, graphservice.NewHandler(&tt.Args, slog.New(slog.NewTextHandler(&logs, nil))))
+			logger := slog.New(slog.NewTextHandler(&logs, nil))
+			_, err := getGraph(t, graphservice.NewHandler(&tt.Args, clocktest.Fixed{}, logger))
 			if diff := cmp.Diff(connect.CodeInternal, connect.CodeOf(err)); diff != "" {
 				t.Errorf("code mismatch (-want +got):\n%s", diff)
 			}
@@ -171,6 +180,75 @@ func TestGetGraphHidesInternalFailures(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestARepeatedFailureIsLoggedOncePerInterval(t *testing.T) {
+	logs := &logtest.Buffer{}
+	clock := clocktest.NewManual(telemetrytest.Epoch())
+	handler := graphservice.NewHandler(&fakeQuery{
+		Err: errQueryBroken,
+	}, clock, logtest.Logger(logs))
+	for _, wait := range []time.Duration{0, 0, limit.LogInterval - time.Nanosecond, time.Nanosecond} {
+		clock.Advance(wait)
+		if _, err := getGraph(t, handler); !errors.Is(err, graphservice.ErrInternal) {
+			t.Errorf("err = %v, want %v", err, graphservice.ErrInternal)
+		}
+	}
+	want := []map[string]any{
+		failureLine("other", 0),
+		failureLine("other", 2),
+	}
+	got := logtest.Picked(logs.All(t, "api.get_graph_failed"), "level", "cause", "suppressed_requests")
+	difftest.Assert(t, "failure lines", want, got)
+}
+
+func failureLine(cause string, suppressed float64) map[string]any {
+	return map[string]any{
+		"level":               logtest.LevelError,
+		"cause":               cause,
+		"suppressed_requests": suppressed,
+	}
+}
+
+func TestAFailureOfAnotherCauseIsLoggedAtOnce(t *testing.T) {
+	logs := &logtest.Buffer{}
+	clock := clocktest.NewManual(telemetrytest.Epoch())
+	graphs := &fakeQuery{}
+	handler := graphservice.NewHandler(graphs, clock, logtest.Logger(logs))
+	noGraph := fakeQuery{
+		Err: query.ErrNoGraph,
+	}
+	dangling := fakeQuery{
+		Snapshot: danglingSnapshot(),
+	}
+	broken := fakeQuery{
+		Err: errQueryBroken,
+	}
+	for _, failing := range []fakeQuery{noGraph, noGraph, dangling, broken, noGraph} {
+		*graphs = failing
+		if _, err := getGraph(t, handler); !errors.Is(err, graphservice.ErrInternal) {
+			t.Errorf("err = %v, want %v", err, graphservice.ErrInternal)
+		}
+	}
+	clock.Advance(limit.LogInterval)
+	if _, err := getGraph(t, handler); !errors.Is(err, graphservice.ErrInternal) {
+		t.Errorf("err = %v, want %v", err, graphservice.ErrInternal)
+	}
+	want := []map[string]any{
+		failureLine("no_graph", 0),
+		failureLine("dangling_edge", 0),
+		failureLine("other", 0),
+		failureLine("no_graph", 2),
+	}
+	got := logtest.Picked(logs.All(t, "api.get_graph_failed"), "level", "cause", "suppressed_requests")
+	difftest.Assert(t, "failure lines", want, got)
+	difftest.Assert(t, "failures", map[string]any{
+		"failed": map[string]any{
+			"no_graph":      uint64(4),
+			"dangling_edge": uint64(1),
+			"other":         uint64(1),
+		},
+	}, logtest.AttrValues([]slog.Attr{handler.FailureGroup()}))
 }
 
 func silentLogger() *slog.Logger {

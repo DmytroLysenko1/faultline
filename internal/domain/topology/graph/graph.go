@@ -8,8 +8,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/samber/lo"
-
 	"github.com/DmytroLysenko1/faultline/internal/domain/telemetry/resource"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/call"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/clock"
@@ -281,7 +279,9 @@ func inViewOrder[K comparable, V any](kept []*V, items map[K]*V, compare func(a,
 }
 
 func copiesOf[V any](order []*V) []V {
-	return lo.Map(order, func(item *V, _ int) V {
-		return *item
-	})
+	copies := make([]V, len(order))
+	for i, item := range order {
+		copies[i] = *item
+	}
+	return copies
 }

@@ -119,7 +119,7 @@ func (u *Unit) Stop(ctx context.Context) error {
 		return nil
 	}
 	if err := u.tracing.Shutdown(ctx); err != nil {
-		u.Logger.WarnContext(ctx, rolestack.EventForcedStop, "layer", LayerName, "error", err)
+		rolestack.WarnForcedStop(ctx, u.Logger, LayerName, err)
 	}
 	return nil
 }

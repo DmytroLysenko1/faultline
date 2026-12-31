@@ -23,6 +23,11 @@ func TestUsingAStaleCopyOfASketchPanics(t *testing.T) {
 			use:   binsThrough,
 		},
 		{name: "add through a copy of a live sketch that changed since", stale: copyOfChangedLive, use: addThrough},
+		{
+			name:  "add through a copy of a live sketch that got a zero since",
+			stale: copyOfLiveWithANewZero,
+			use:   addThrough,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -50,6 +55,13 @@ func copyOfChangedLive(arena *sketch.Arena) *sketch.Sketch {
 	live := record(arena, []int64{1_000})
 	stale := *live
 	arena.Add(live, 4_000_000)
+	return &stale
+}
+
+func copyOfLiveWithANewZero(arena *sketch.Arena) *sketch.Sketch {
+	live := record(arena, []int64{1_000})
+	stale := *live
+	arena.Add(live, 0)
 	return &stale
 }
 

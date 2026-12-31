@@ -22,6 +22,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/topologytest"
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
 const (
@@ -31,6 +32,7 @@ const (
 	headerTableBytes  = 4096
 	changedTimeout    = 5 * time.Second
 	changedSend       = 7 * time.Second
+	acceptFailure     = "http: Accept error: accept tcp 127.0.0.1:8080: too many open files; retrying in 5ms"
 )
 
 type readyFlag bool
@@ -111,6 +113,21 @@ func TestALateBodyLeavesTheRequestItsTimeByDefault(t *testing.T) {
 	server := connectapi.NewServer(http.NotFoundHandler(), options)
 	if latest := server.ReadTimeout + options.Timeout; latest > server.WriteTimeout {
 		t.Errorf("a request may end after %v, its response is cut after %v", latest, server.WriteTimeout)
+	}
+}
+
+func TestTheServerWarnsAboutItsOwnFailuresInTheLogOfTheProcess(t *testing.T) {
+	logs := &logtest.Buffer{}
+	server := connectapi.NewServer(http.NotFoundHandler(), new(connectapi.DefaultOptions(logtest.Logger(logs))))
+	server.ErrorLog.Print(acceptFailure)
+	want := []map[string]any{
+		{
+			"level": logtest.LevelWarn,
+			"msg":   acceptFailure,
+		},
+	}
+	if diff := cmp.Diff(want, logtest.Picked(logs.Records(t), "level", "msg")); diff != "" {
+		t.Errorf("log of the process (-want +got):\n%s", diff)
 	}
 }
 

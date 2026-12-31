@@ -27,7 +27,7 @@ func restoreOutcome(seen *rolestack.Observed) rolestack.Outcome {
 	outcome := rolestack.FailureOutcome(seen, rolestack.ReasonStartFailed, seen.Err)
 	failure, _ := errors.AsType[*RestoreError](seen.Err)
 	outcome.Event = eventRestoreFailed
-	outcome.Attrs = restoreAttrs(rolestack.StageOf(seen), failure, seen.Err)
+	outcome.Attrs = restoreAttrs(seen.FailedStage(), failure, seen.Err)
 	outcome.Hint = failure.Hint
 	return outcome
 }

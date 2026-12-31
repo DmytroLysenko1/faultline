@@ -38,13 +38,15 @@ const (
 	statusOK          = "0"
 	statusCancelled   = "1"
 	grpcStatusHeader  = "grpc-status"
+	grpcMessageHeader = "grpc-message"
 	hpackTableBytes   = 4096
 	bufconnPeerString = "bufconn"
 )
 
 type answer struct {
-	status string
-	at     time.Time
+	status  string
+	message string
+	at      time.Time
 }
 
 type stallClient struct {
@@ -115,17 +117,23 @@ func (c *stallClient) handle(decoder *hpack.Decoder, frame http2.Frame) {
 }
 
 func (c *stallClient) record(stream uint32, fields []hpack.HeaderField) {
-	for _, field := range fields {
-		if field.Name != grpcStatusHeader {
-			continue
-		}
-		c.lock.Lock()
-		c.answers[stream] = answer{
-			status: field.Value,
-			at:     time.Now(),
-		}
-		c.lock.Unlock()
+	answered := answer{
+		at: time.Now(),
 	}
+	for _, field := range fields {
+		switch field.Name {
+		case grpcStatusHeader:
+			answered.status = field.Value
+		case grpcMessageHeader:
+			answered.message = field.Value
+		}
+	}
+	if answered.status == "" {
+		return
+	}
+	c.lock.Lock()
+	defer c.lock.Unlock()
+	c.answers[stream] = answered
 }
 
 func (c *stallClient) write(frame func() error) {
@@ -248,6 +256,7 @@ func TestAStalledBodyLosesItsSlotWithinTheHoldLimit(t *testing.T) {
 		next := client.await(t, secondStreamID)
 		type outcome struct {
 			Stalled         string
+			StalledMessage  string
 			StalledFor      time.Duration
 			InUseAfterStall int
 			Next            string
@@ -255,9 +264,10 @@ func TestAStalledBodyLosesItsSlotWithinTheHoldLimit(t *testing.T) {
 			TooSlowEvents   []map[string]any
 		}
 		want := outcome{
-			Stalled:    statusCancelled,
-			StalledFor: 200 * time.Millisecond,
-			Next:       statusOK,
+			Stalled:        statusCancelled,
+			StalledMessage: "context canceled",
+			StalledFor:     200 * time.Millisecond,
+			Next:           statusOK,
 			Stats: admission.Stats{
 				ActiveTokens: 1,
 				Admitted:     2,
@@ -265,7 +275,7 @@ func TestAStalledBodyLosesItsSlotWithinTheHoldLimit(t *testing.T) {
 			},
 			TooSlowEvents: []map[string]any{
 				{
-					"level":               "WARN",
+					"level":               logtest.LevelWarn,
 					"msg":                 eventTooSlow,
 					"token_id":            otlptest.TokenID,
 					"peer":                bufconnPeerString,
@@ -275,6 +285,7 @@ func TestAStalledBodyLosesItsSlotWithinTheHoldLimit(t *testing.T) {
 		}
 		got := outcome{
 			Stalled:         stalled.status,
+			StalledMessage:  stalled.message,
 			StalledFor:      stalled.at.Sub(opened),
 			InUseAfterStall: afterStall.InUse,
 			Next:            next.status,

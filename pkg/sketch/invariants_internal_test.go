@@ -6,6 +6,8 @@ import (
 	"math/rand/v2"
 	"slices"
 	"testing"
+
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/difftest"
 )
 
 const (
@@ -157,6 +159,121 @@ func TestFoldThatWouldOverflowDropsTheNewSampleAndKeepsCountedOnes(t *testing.T)
 	for i := range fillers {
 		arena.Release(&fillers[i])
 	}
+}
+
+type foldInput struct {
+	lowest uint64
+	second uint64
+	nanos  int64
+}
+
+type foldOutcome struct {
+	Counts    []uint64
+	Collapsed uint64
+	Dropped   uint64
+}
+
+func TestAFullSketchDropsASampleOnlyWhenTheBinThatTakesItIsFull(t *testing.T) {
+	tests := []struct {
+		name string
+		args foldInput
+		want foldOutcome
+	}{
+		{
+			name: "below the lowest bin, the second one full",
+			args: foldInput{
+				lowest: countMask - 1,
+				second: countMask,
+				nanos:  1,
+			},
+			want: foldOutcome{
+				Counts:    []uint64{countMask, countMask},
+				Collapsed: 1,
+			},
+		},
+		{
+			name: "between the two lowest bins, the second one full",
+			args: foldInput{
+				lowest: countMask - 1,
+				second: countMask,
+				nanos:  math.MaxInt32 / 4 * 3,
+			},
+			want: foldOutcome{
+				Counts:    []uint64{countMask, countMask},
+				Collapsed: 1,
+			},
+		},
+		{
+			name: "below a full lowest bin",
+			args: foldInput{
+				lowest: countMask,
+				second: 1,
+				nanos:  1,
+			},
+			want: foldOutcome{
+				Counts:  []uint64{countMask, 1},
+				Dropped: 1,
+			},
+		},
+		{
+			name: "above two bins that just fit into one",
+			args: foldInput{
+				lowest: 1,
+				second: countMask - 1,
+				nanos:  math.MaxInt64,
+			},
+			want: foldOutcome{
+				Counts:    []uint64{countMask, 1},
+				Collapsed: 1,
+			},
+		},
+		{
+			name: "above two bins that are one sample too many for one",
+			args: foldInput{
+				lowest: 1,
+				second: countMask,
+				nanos:  math.MaxInt64,
+			},
+			want: foldOutcome{
+				Counts:  []uint64{1, countMask},
+				Dropped: 1,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			difftest.Assert(t, "counts, collapsed and dropped samples", tt.want, foldOf(t, tt.args))
+		})
+	}
+}
+
+func foldOf(t *testing.T, args foldInput) foldOutcome {
+	t.Helper()
+	arena, err := NewArena(MaxEntriesPerSketch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Sketch{}
+	arena.Add(&s, math.MaxInt32/2)
+	arena.Add(&s, math.MaxInt32)
+	entries := arena.entries(&s)
+	entries[0] = entryKey(entries[0].index()) | entry(args.lowest)
+	entries[1] = entryKey(entries[1].index()) | entry(args.second)
+	s.Count = args.lowest + args.second
+	fillAllBlocks(t, arena)
+	before := arena.Stats
+
+	arena.Add(&s, args.nanos)
+
+	assertSketchInvariants(t, arena, &s)
+	folded := foldOutcome{
+		Collapsed: arena.Stats.CollapsedAdds - before.CollapsedAdds,
+		Dropped:   arena.Stats.DroppedSamples - before.DroppedSamples,
+	}
+	for _, e := range arena.entries(&s) {
+		folded.Counts = append(folded.Counts, e.count())
+	}
+	return folded
 }
 
 func fillAllBlocks(t *testing.T, arena *Arena) []Sketch {

@@ -22,6 +22,7 @@ const (
 
 	EventLayerStopped    = "lifecycle.layer_stopped"
 	EventLayerStopFailed = "lifecycle.layer_stop_failed"
+	EventForcedStop      = "lifecycle.forced_stop"
 
 	exitGrace     = 100 * time.Millisecond
 	stopGraceRuns = 2
@@ -116,6 +117,10 @@ func (l *Layer) stopWithin(base context.Context, sup *supervisor) error {
 		return errStopAbandoned
 	}
 	return err
+}
+
+func WarnForcedStop(ctx context.Context, logger *slog.Logger, layer string, forced error) {
+	logger.WarnContext(ctx, EventForcedStop, "layer", layer, "error", forced)
 }
 
 type Stack struct {
@@ -237,6 +242,14 @@ func (e *StageError) Unwrap() error {
 type StopFailure struct {
 	Layer string
 	Err   error
+}
+
+func (f StopFailure) cause() error {
+	return fmt.Errorf("%s: %w", f.Layer, f.Err)
+}
+
+func (f StopFailure) lostItsLease() bool {
+	return carriesLeaseLoss(f.Err)
 }
 
 type layerSupervisor struct {

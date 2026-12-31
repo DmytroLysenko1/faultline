@@ -67,7 +67,7 @@ func TestOnlyAForcedCloseBecomesAWarning(t *testing.T) {
 			difftest.Assert(t, "links", tt.links, logtest.Values(warned, "connection"))
 			difftest.Assert(t, "reasons", tt.reasons, logtest.Values(warned, "reason"))
 			for _, line := range warned {
-				difftest.Assert(t, "level", any("WARN"), line["level"])
+				difftest.Assert(t, "level", any(logtest.LevelWarn), line["level"])
 			}
 		})
 	}

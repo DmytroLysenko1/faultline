@@ -8,13 +8,20 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
+)
+
+const (
+	publishHeaders = 3
+	parallelReads  = 8
 )
 
 var (
@@ -40,8 +47,10 @@ func (s bucketState) equal(other bucketState) bool {
 type bucketEntries struct {
 	State   bucketState
 	Grants  credential.Grants
-	Invalid uint64
+	Invalid []string
 }
+
+type readKey func(ctx context.Context, subject string) (credential.Grant, bool, error)
 
 type infoRequest struct {
 	SubjectsFilter string `json:"subjects_filter,omitempty"`
@@ -74,7 +83,7 @@ func (r bucketReader) readEntries(ctx context.Context) (bucketEntries, configVer
 	if info.State.NumSubjects > MaxGrants || len(info.State.Subjects) > MaxGrants {
 		return bucketEntries{}, verdict, fmt.Errorf("%d keys, limit %d: %w", info.State.NumSubjects, MaxGrants, ErrTooManyKeys)
 	}
-	entries, err := r.readKeys(ctx, slices.Sorted(maps.Keys(info.State.Subjects)))
+	entries, err := collectEntries(ctx, slices.Sorted(maps.Keys(info.State.Subjects)), r.readKey)
 	if err != nil {
 		return bucketEntries{}, verdict, err
 	}
@@ -82,27 +91,64 @@ func (r bucketReader) readEntries(ctx context.Context) (bucketEntries, configVer
 	return entries, verdict, nil
 }
 
-func (r bucketReader) readKeys(ctx context.Context, subjects []string) (bucketEntries, error) {
-	entries := bucketEntries{
-		Grants: credential.Grants{},
-	}
+func collectEntries(ctx context.Context, subjects []string, read readKey) (bucketEntries, error) {
+	found := newKeyCollector(read)
+	readers, readersCtx := errgroup.WithContext(ctx)
+	readers.SetLimit(parallelReads)
 	for _, subject := range subjects {
-		grant, found, err := r.readKey(ctx, subject)
-		if err != nil && !errors.Is(err, errInvalidEntry) {
-			return bucketEntries{}, err
-		}
-		entries.add(&grant, found, err)
+		readers.Go(func() error {
+			return found.collect(readersCtx, subject)
+		})
 	}
-	return entries, nil
+	if err := readers.Wait(); err != nil {
+		return bucketEntries{}, fmt.Errorf("read %d keys: %w", len(subjects), err)
+	}
+	return found.inOrder(), nil
 }
 
-func (e *bucketEntries) add(grant *credential.Grant, found bool, err error) {
+type keyCollector struct {
+	read    readKey
+	lock    sync.Mutex
+	grants  credential.Grants
+	invalid []string
+}
+
+func newKeyCollector(read readKey) *keyCollector {
+	return &keyCollector{
+		read:   read,
+		grants: credential.Grants{},
+	}
+}
+
+func (c *keyCollector) collect(ctx context.Context, subject string) error {
+	grant, present, err := c.read(ctx, subject)
+	if err != nil && !errors.Is(err, errInvalidEntry) {
+		return err
+	}
+	c.add(subject, &grant, present, err)
+	return nil
+}
+
+func (c *keyCollector) add(subject string, grant *credential.Grant, present bool, err error) {
+	c.lock.Lock()
+	defer c.lock.Unlock()
 	if err != nil {
-		e.Invalid++
+		c.invalid = append(c.invalid, subject)
 		return
 	}
-	if found {
-		e.Grants[grant.ID] = *grant
+	if present {
+		c.grants[grant.ID] = *grant
+	}
+}
+
+func (c *keyCollector) inOrder() bucketEntries {
+	slices.Sort(c.invalid)
+	for index, subject := range c.invalid {
+		c.invalid[index] = entryName(subject)
+	}
+	return bucketEntries{
+		Grants:  c.grants,
+		Invalid: c.invalid,
 	}
 }
 
@@ -123,20 +169,15 @@ func (r bucketReader) readKey(ctx context.Context, subject string) (credential.G
 }
 
 func published(entry rawEntry, id credential.ID) bool {
-	want := map[string]string{
-		jetstream.MsgIDHeader:               string(id),
-		jetstream.ExpectedStreamHeader:      StreamName,
-		jetstream.ExpectedLastSubjSeqHeader: strconv.Itoa(emptySubject),
-	}
-	if len(entry.Header) != len(want) {
-		return false
-	}
-	for key, value := range want {
-		if values := entry.Header[key]; len(values) != 1 || values[0] != value {
-			return false
-		}
-	}
-	return true
+	return len(entry.Header) == publishHeaders &&
+		holdsOnly(entry.Header, jetstream.MsgIDHeader, string(id)) &&
+		holdsOnly(entry.Header, jetstream.ExpectedStreamHeader, StreamName) &&
+		holdsOnly(entry.Header, jetstream.ExpectedLastSubjSeqHeader, strconv.Itoa(emptySubject))
+}
+
+func holdsOnly(header nats.Header, key, value string) bool {
+	values := header[key]
+	return len(values) == 1 && values[0] == value
 }
 
 func (r bucketReader) lookup(ctx context.Context, subject string) (rawEntry, bool, error) {

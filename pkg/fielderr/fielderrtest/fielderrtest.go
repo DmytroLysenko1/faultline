@@ -7,7 +7,7 @@ import (
 )
 
 func Render(err error) []string {
-	report := fielderr.NewReport(asNamed)
+	report := fielderr.NewReport(fielderr.KeepName)
 	report.Add(err)
 	if report.Refusals == nil {
 		return nil
@@ -24,8 +24,4 @@ func Lines(err error) []string {
 		return nil
 	}
 	return strings.Split(err.Error(), "\n")
-}
-
-func asNamed(name fielderr.Name) fielderr.Name {
-	return name
 }

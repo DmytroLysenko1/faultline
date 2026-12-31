@@ -24,7 +24,7 @@ const (
 var (
 	errNoGraph      = errors.New("-graph is required")
 	errDanglingEdge = errors.New("edge refers to a missing node")
-	errNoStats      = errors.New("no pipeline.stats record in the log on stdin")
+	errNoStats      = errors.New("no whole pipeline.stats record in the log on stdin")
 )
 
 type shownGraph struct {
@@ -53,6 +53,7 @@ type graphStats struct {
 
 type statsRecord struct {
 	Message     string       `json:"msg"`
+	Incomplete  bool         `json:"incomplete"`
 	Revision    uint64       `json:"revision"`
 	Pairing     pairing      `json:"pairing"`
 	Graph       graphStats   `json:"graph"`
@@ -136,8 +137,8 @@ func statsLine(line string) (statsRecord, bool) {
 		return statsRecord{}, false
 	}
 	var record statsRecord
-	if err := json.Unmarshal([]byte(line), &record); err != nil || record.Message != statsMessage {
+	if err := json.Unmarshal([]byte(line), &record); err != nil {
 		return statsRecord{}, false
 	}
-	return record, true
+	return record, record.Message == statsMessage && !record.Incomplete
 }

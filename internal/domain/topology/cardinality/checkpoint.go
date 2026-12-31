@@ -57,6 +57,7 @@ func RestoreRegistry(limits Limits, maxOwners, maxOperations int, r *checkpoint.
 
 func (r *Registry) readEntries(in *checkpoint.Reader) {
 	live, previous := in.Count(len(r.entries)), -1
+	r.index = make(map[key]ID, live)
 	for range live {
 		id := in.Index(len(r.entries))
 		if id <= previous {

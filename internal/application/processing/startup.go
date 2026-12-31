@@ -16,6 +16,7 @@ var (
 	ErrCheckpointRefused     = errors.New("checkpoint store refused to start the partition")
 	ErrCheckpointUnavailable = errors.New("checkpoint store unavailable")
 	ErrDiscardRefused        = errors.New("checkpoint discard refused")
+	ErrCheckpointAboveLimits = errors.New("checkpoint object is larger than the current limits allow")
 )
 
 type Staked struct {

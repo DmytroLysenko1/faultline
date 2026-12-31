@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 
 	"github.com/DmytroLysenko1/faultline/internal/domain/credential"
-	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/throttle"
+	"github.com/DmytroLysenko1/faultline/pkg/throttle"
 )
 
 type httpRefusalKind int
@@ -68,7 +68,7 @@ func refusedAs(kind httpRefusalKind) httpReporter {
 
 func (h *httpEvents) refuse(ctx context.Context, kind httpRefusalKind, id credential.ID) {
 	h.refused[kind].Add(1)
-	suppressed, admitted := h.refusals[kind].Admit(0)
+	suppressed, admitted := h.refusals[kind].Admit()
 	if !admitted {
 		return
 	}

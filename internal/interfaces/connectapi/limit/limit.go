@@ -2,46 +2,30 @@ package limit
 
 import (
 	"errors"
-	"fmt"
-	"log/slog"
 	"net/http"
-	"time"
 
 	"connectrpc.com/connect"
 	"golang.org/x/sync/semaphore"
-	"google.golang.org/genproto/googleapis/rpc/errdetails"
-	"google.golang.org/protobuf/types/known/durationpb"
 )
 
-const (
-	RetryDelay      = time.Second
-	slotsPerRequest = 1
-)
+const slotsPerRequest = 1
 
 var ErrTooManyRequests = errors.New("too many concurrent requests")
 
 type Handler struct {
-	Next   http.Handler
-	Slots  *semaphore.Weighted
-	Errors *connect.ErrorWriter
-	Retry  *connect.ErrorDetail
-	Logger *slog.Logger
+	Next     http.Handler
+	Slots    *semaphore.Weighted
+	Errors   *connect.ErrorWriter
+	Unserved *Unserved
 }
 
-func New(next http.Handler, maxConcurrent int64, logger *slog.Logger) (*Handler, error) {
-	retry, err := connect.NewErrorDetail(&errdetails.RetryInfo{
-		RetryDelay: durationpb.New(RetryDelay),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("build retry info: %w", err)
-	}
+func New(next http.Handler, maxConcurrent int64, unserved *Unserved) *Handler {
 	return &Handler{
-		Next:   next,
-		Slots:  semaphore.NewWeighted(maxConcurrent),
-		Errors: connect.NewErrorWriter(),
-		Retry:  retry,
-		Logger: logger,
-	}, nil
+		Next:     next,
+		Slots:    semaphore.NewWeighted(maxConcurrent),
+		Errors:   connect.NewErrorWriter(),
+		Unserved: unserved,
+	}
 }
 
 func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request) {
@@ -54,17 +38,8 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 }
 
 func (h *Handler) reject(response http.ResponseWriter, request *http.Request) {
-	h.Logger.WarnContext(request.Context(), "api.busy", slog.String("procedure", request.URL.Path))
-	if err := h.Errors.Write(response, request, h.tooManyRequests()); err != nil {
-		h.Logger.WarnContext(request.Context(), "api.reject_write_failed",
-			slog.String("procedure", request.URL.Path),
-			slog.String("error", err.Error()),
-		)
+	refusal := h.Unserved.Refuse(request.Context(), ReasonSlots, request.URL.Path, ErrTooManyRequests)
+	if err := h.Errors.Write(response, request, refusal); err != nil {
+		h.Unserved.RefusalNotWritten(request.Context(), request.URL.Path, err)
 	}
-}
-
-func (h *Handler) tooManyRequests() error {
-	failure := connect.NewError(connect.CodeResourceExhausted, ErrTooManyRequests)
-	failure.AddDetail(h.Retry)
-	return failure
 }

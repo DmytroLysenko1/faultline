@@ -1,7 +1,6 @@
 package keypair
 
 import (
-	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"os"
@@ -26,7 +25,7 @@ const (
 const (
 	issuedName  = "served"
 	missingFile = "missing.pem"
-	pemName     = "pair.pem"
+	emptyFile   = "empty.pem"
 )
 
 type loaded struct {
@@ -68,10 +67,38 @@ func TestAKeyPairLoadsOrIsRefusedOnTheFieldOfTheFileThatFailed(t *testing.T) {
 				KeyFile:   garbage,
 			},
 			want: loaded{
-				Refusals: []string{"owner.CertFile: invalid key pair: tls: failed to find any PEM data in certificate input"},
+				Refusals: []string{"owner.CertFile: invalid key pair: no PEM data in the file"},
 				Config:   true,
 			},
-			wantErr: ErrInvalid,
+			wantErr: errNoPEM,
+		},
+		{
+			name: "a key file without pem data",
+			args: Files{
+				CertField: fieldCertFile,
+				KeyField:  fieldKeyFile,
+				CertFile:  issued.CertFile,
+				KeyFile:   garbage,
+			},
+			want: loaded{
+				Refusals: []string{"owner.KeyFile: invalid key pair: no PEM data in the file"},
+				Config:   true,
+			},
+			wantErr: errNoPEM,
+		},
+		{
+			name: "an empty key file",
+			args: Files{
+				CertField: fieldCertFile,
+				KeyField:  fieldKeyFile,
+				CertFile:  issued.CertFile,
+				KeyFile:   filetest.Write(t, emptyFile, nil),
+			},
+			want: loaded{
+				Refusals: []string{"owner.KeyFile: invalid key pair: no PEM data in the file"},
+				Config:   true,
+			},
+			wantErr: errNoPEM,
 		},
 		{
 			name: "a certificate with the key of another pair",
@@ -167,31 +194,64 @@ func TestAKeyPairLoadsOrIsRefusedOnTheFieldOfTheFileThatFailed(t *testing.T) {
 	}
 }
 
-func TestAPairTheSystemFailsToReadIsNoConfigRefusal(t *testing.T) {
-	path := filetest.Write(t, pemName, nil)
-	files := Files{
+func TestAKeyThatMayNotBeReadIsRefusedOnTheFieldOfTheKey(t *testing.T) {
+	issued := tlstest.NewAuthority(t).Issue(t, issuedName, x509.ExtKeyUsageServerAuth)
+	filetest.Unreadable(t, issued.KeyFile)
+
+	_, err := Load(Files{
 		CertField: fieldCertFile,
 		KeyField:  fieldKeyFile,
-		CertFile:  path,
-		KeyFile:   path,
-	}
-
-	_, err := load(files, func(certFile, _ string) (tls.Certificate, error) {
-		return tls.Certificate{}, filetest.SystemFailure(filetest.ReadOp, certFile)
+		CertFile:  issued.CertFile,
+		KeyFile:   issued.KeyFile,
 	})
 
-	if !errors.Is(err, syscall.EIO) || !errors.Is(err, ErrInvalid) {
-		t.Fatalf("load = %v, want %v as an invalid pair", err, syscall.EIO)
+	if !errors.Is(err, os.ErrPermission) || !errors.Is(err, ErrInvalid) || !errors.Is(err, fielderr.ErrConfig) {
+		t.Fatalf("Load = %v, want %v as a refused pair", err, os.ErrPermission)
 	}
-	got := []any{
-		errors.Is(err, fielderr.ErrConfig),
-		fielderrtest.Render(err),
+	want := []string{"owner.KeyFile: invalid key pair: open " + issued.KeyFile + ": permission denied"}
+	if diff := cmp.Diff(want, fielderrtest.Render(err)); diff != "" {
+		t.Errorf("unreadable key (-want +got):\n%s", diff)
 	}
-	want := []any{
-		false,
-		[]string{"owner.CertFile: invalid key pair: read " + path + ": input/output error"},
+}
+
+func TestAFileTheSystemFailsToReadIsNoConfigRefusal(t *testing.T) {
+	issued := tlstest.NewAuthority(t).Issue(t, issuedName, x509.ExtKeyUsageServerAuth)
+	tests := []struct {
+		name string
+		args string
+		want string
+	}{
+		{
+			name: "the certificate",
+			args: issued.CertFile,
+			want: "owner.CertFile: invalid key pair: read " + issued.CertFile + ": input/output error",
+		},
+		{
+			name: "the key",
+			args: issued.KeyFile,
+			want: "owner.KeyFile: invalid key pair: read " + issued.KeyFile + ": input/output error",
+		},
 	}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("system failure (-want +got):\n%s", diff)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := load(Files{
+				CertField: fieldCertFile,
+				KeyField:  fieldKeyFile,
+				CertFile:  issued.CertFile,
+				KeyFile:   issued.KeyFile,
+			}, func(path string) ([]byte, error) {
+				if path == tt.args {
+					return nil, filetest.SystemFailure(filetest.ReadOp, path)
+				}
+				return os.ReadFile(path)
+			})
+
+			if !errors.Is(err, syscall.EIO) || !errors.Is(err, ErrInvalid) || errors.Is(err, fielderr.ErrConfig) {
+				t.Fatalf("load = %v, want %v as an invalid pair and no refusal of the config", err, syscall.EIO)
+			}
+			if diff := cmp.Diff([]string{tt.want}, fielderrtest.Render(err)); diff != "" {
+				t.Errorf("system failure (-want +got):\n%s", diff)
+			}
+		})
 	}
 }

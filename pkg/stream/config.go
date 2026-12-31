@@ -35,24 +35,13 @@ type Config struct {
 
 func (c Config) Validate() error {
 	return fielderr.Independent(
-		c.checkSize(),
+		fielderr.Durations(FieldSize).Positive().Within(ErrInvalidConfig).Check(c.Size),
 		fielderr.Durations(FieldDelay).AtLeast(0).Within(ErrInvalidConfig).Check(c.Delay),
 		fielderr.Durations(FieldAllowedLateness).AtLeast(0).Within(ErrInvalidConfig).Check(c.AllowedLateness),
 		fielderr.Counts(FieldSlackWindows).Between(1, maxSlots).Within(ErrInvalidConfig).Check(c.SlackWindows),
 		c.checkSpan(),
 		c.checkHorizon(),
 	)
-}
-
-func (c Config) checkSize() error {
-	if c.Size > 0 {
-		return nil
-	}
-	return &fielderr.Error{
-		Field: FieldSize,
-		Err:   fmt.Errorf("%s %w", c.Size, fielderr.ErrNotPositive),
-		Kind:  ErrInvalidConfig,
-	}
 }
 
 func (c Config) checkSpan() error {

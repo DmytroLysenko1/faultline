@@ -92,6 +92,15 @@ func closeReader(t *testing.T, reader io.Closer) {
 	}
 }
 
+func closeAfterTheFirstByte(t *testing.T, harness *ResumerHarness) {
+	t.Helper()
+	reader := latestReader(t, harness)
+	if _, err := io.ReadFull(reader, make([]byte, partialBytes)); err != nil {
+		t.Fatalf("read the first byte: %v", err)
+	}
+	closeReader(t, reader)
+}
+
 func step(t *testing.T, what string, run func() error) {
 	t.Helper()
 	if err := run(); err != nil {
@@ -174,22 +183,12 @@ func lateReadKeepsEmpty(t *testing.T, harness *ResumerHarness) {
 
 func earlyCloseKeepsDiscard(t *testing.T, harness *ResumerHarness) {
 	target := withCheckpoint(t, harness)
-	reader := latestReader(t, harness)
-	if _, err := io.ReadFull(reader, make([]byte, partialBytes)); err != nil {
-		t.Fatalf("read the first byte: %v", err)
-	}
-	closeReader(t, reader)
+	closeAfterTheFirstByte(t, harness)
 
 	_, stakeErr := harness.Store.Stake(t.Context())
-	staked, discardErr := harness.Store.Discard(t.Context(), target)
 
 	assertRefused(t, "Stake after an early close", stakeErr, processing.ErrCheckpointRefused)
-	if discardErr != nil {
-		t.Fatalf("Discard after an early close: %v", discardErr)
-	}
-	if diff := cmp.Diff(emptyStake(harness), staked); diff != "" {
-		t.Errorf("discarded (-want +got):\n%s", diff)
-	}
+	assertDiscards(t, harness, target)
 }
 
 func movedReadRefusesDiscard(t *testing.T, harness *ResumerHarness) {
@@ -335,7 +334,7 @@ func assertDiscards(t *testing.T, harness *ResumerHarness, target processing.Dis
 	t.Helper()
 	staked, err := harness.Store.Discard(t.Context(), target)
 	if err != nil {
-		t.Fatalf("Discard of the target Refused named: %v", err)
+		t.Fatalf("Discard of the refused checkpoint: %v", err)
 	}
 	if diff := cmp.Diff(emptyStake(harness), staked); diff != "" {
 		t.Errorf("discarded (-want +got):\n%s", diff)
@@ -344,11 +343,7 @@ func assertDiscards(t *testing.T, harness *ResumerHarness, target processing.Dis
 
 func earlyCloseTargetAccepted(t *testing.T, harness *ResumerHarness) {
 	want := withCheckpoint(t, harness)
-	reader := latestReader(t, harness)
-	if _, err := io.ReadFull(reader, make([]byte, partialBytes)); err != nil {
-		t.Fatalf("read the first byte: %v", err)
-	}
-	closeReader(t, reader)
+	closeAfterTheFirstByte(t, harness)
 
 	target := refusedTarget(t, harness)
 

@@ -55,16 +55,48 @@ type Request struct {
 }
 
 func Parse(args []string, env *Env) (Request, error) {
+	if helpAsked(args) {
+		return helpRequest(), nil
+	}
 	if len(args) == 0 {
 		return Request{}, errUsage()
 	}
-	command, known := lookup(actionName(args[0]))
+	action, known := lookup(actionName(args[0]))
 	if !known {
 		return Request{}, errUsage()
 	}
-	request, err := command.parse(env, args[1:])
-	request.action = command
+	return parseAction(&action, env, args[1:])
+}
+
+func parseAction(action *command, env *Env, args []string) (Request, error) {
+	if helpAsked(args) {
+		return helpRequest(), nil
+	}
+	request, err := action.parse(env, args)
+	if errors.Is(err, flag.ErrHelp) {
+		return helpRequest(), nil
+	}
+	request.action = *action
 	return request, errors.Join(err, env.Connection())
+}
+
+func helpRequest() Request {
+	return Request{
+		action: command{
+			run: printUsage,
+		},
+	}
+}
+
+func helpAsked(args []string) bool {
+	flags := silentFlags("")
+	return errors.Is(flags.Parse(args), flag.ErrHelp)
+}
+
+func silentFlags(name string) *flag.FlagSet {
+	flags := flag.NewFlagSet(name, flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	return flags
 }
 
 func parsePlain(_ *Env, args []string) (Request, error) {
@@ -82,7 +114,13 @@ func parseBucketAction(env *Env, args []string) (Request, error) {
 }
 
 func parseRevoke(_ *Env, args []string) (Request, error) {
-	if len(args) != 1 {
+	if len(args) == 0 {
+		return Request{}, errUsage()
+	}
+	if helpAsked(args[1:]) {
+		return Request{}, flag.ErrHelp
+	}
+	if len(args) > 1 {
 		return Request{}, errUsage()
 	}
 	id, err := credential.ParseID(args[0])
@@ -95,8 +133,7 @@ func parseRevoke(_ *Env, args []string) (Request, error) {
 }
 
 func parseIssue(env *Env, args []string) (Request, error) {
-	flags := flag.NewFlagSet(string(actionIssue), flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
+	flags := silentFlags(string(actionIssue))
 	tenant := flags.String(flagTenant, "", "")
 	file := flags.String(flagOutputFile, "", "")
 	stdout := flags.Bool(flagStdout, false, "")

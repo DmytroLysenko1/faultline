@@ -437,6 +437,23 @@ func TestValueBelowEveryKeptBinFoldsIntoTheLowestEntry(t *testing.T) {
 	releaseAll(arena, fillers)
 }
 
+func TestANewBinBetweenTheTwoLowestTakesTheLowestOne(t *testing.T) {
+	arena := newArena(t, minimalBudget)
+	target := record(arena, []int64{valueInBin(300), valueInBin(300), valueInBin(300), valueInBin(500)})
+	fillers := fillArena(arena)
+
+	arena.Add(target, valueInBin(400))
+
+	want := []uint64{0, 2, 400, 4, 100, 1}
+	if diff := cmp.Diff(want, uvarints(t, arena.AppendBins(nil, target))); diff != "" {
+		t.Errorf("zeros, bins, then step and count of each bin (-want +got):\n%s", diff)
+	}
+	if target.Count != 5 {
+		t.Errorf("Count = %d, want 5", target.Count)
+	}
+	releaseAll(arena, fillers)
+}
+
 func TestStarvedSketchCountsZerosButDropsPositiveSamples(t *testing.T) {
 	arena := newArena(t, minimalBudget)
 	fillers := fillArena(arena)

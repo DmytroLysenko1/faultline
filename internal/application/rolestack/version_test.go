@@ -125,7 +125,7 @@ func TestTheVersionLineShowsAtEveryLogLevelAndNamesWhatIsUnknown(t *testing.T) {
 			},
 			want: []map[string]any{{
 				"time":        "2026-12-20T10:30:00Z",
-				"level":       "INFO",
+				"level":       logtest.LevelInfo,
 				"msg":         "lifecycle.version",
 				"commit":      "aaaa",
 				"commit_time": "2026-12-01T00:00:00Z",
@@ -137,7 +137,7 @@ func TestTheVersionLineShowsAtEveryLogLevelAndNamesWhatIsUnknown(t *testing.T) {
 			name: "nothing known",
 			want: []map[string]any{{
 				"time":        "2026-12-20T10:30:00Z",
-				"level":       "INFO",
+				"level":       logtest.LevelInfo,
 				"msg":         "lifecycle.version",
 				"commit":      "unknown",
 				"commit_time": "unknown",

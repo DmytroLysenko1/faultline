@@ -501,15 +501,8 @@ func TestAStatsUnitThatMissesItsBudgetIsAbandoned(t *testing.T) {
 func TestABlockingHookCannotHoldTheFinalReport(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := &logtest.Buffer{}
-		blocking := Layer{
-			Name: "blocking",
-			StatsGroups: func(ctx context.Context) []slog.Attr {
-				<-ctx.Done()
-				return []slog.Attr{slog.String("blocking", "released")}
-			},
-		}
 		var served atomic.Bool
-		running := startStats(t, logs, served.Load, blocking)
+		running := startStats(t, logs, served.Load, blockingUntilTheStopEnds())
 		served.Store(true)
 		elapsed, err := running.Stop(t)
 		if err != nil || elapsed > running.stats.StopBudget {
@@ -520,6 +513,43 @@ func TestABlockingHookCannotHoldTheFinalReport(t *testing.T) {
 			"blocking": "released",
 		}},
 			logtest.Picked(FinalReports(t, logs), "final", "blocking"))
+	})
+}
+
+func blockingUntilTheStopEnds() Layer {
+	return Layer{
+		Name: "blocking",
+		StatsGroups: func(ctx context.Context) []slog.Attr {
+			<-ctx.Done()
+			return []slog.Attr{slog.String("blocking", "released")}
+		},
+	}
+}
+
+func TestAFinalReportCutBeforeItsLastLayerIsLoggedAsIncomplete(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := &logtest.Buffer{}
+		later := Layer{
+			Name: "later",
+			StatsGroups: func(context.Context) []slog.Attr {
+				return []slog.Attr{slog.String("later", "asked")}
+			},
+		}
+		var served atomic.Bool
+		running := startStats(t, logs, served.Load, blockingUntilTheStopEnds(), later)
+		served.Store(true)
+		if _, err := running.Stop(t); err != nil {
+			t.Fatalf("stop = %v, want nil", err)
+		}
+		want := []map[string]any{
+			{
+				"final":      true,
+				"incomplete": true,
+				"blocking":   "released",
+			},
+		}
+		got := logtest.Picked(FinalReports(t, logs), "final", "incomplete", "blocking", "later")
+		difftest.Assert(t, "final reports", want, got)
 	})
 }
 

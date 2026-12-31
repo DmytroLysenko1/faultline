@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"testing"
 	"testing/synctest"
@@ -14,12 +15,16 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/mem"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/ingest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/admission"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/otlp/otlptest"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
 const unlimitedRate = 1_000_000_000
@@ -65,6 +70,29 @@ func TestAZeroVerdictDoesNotPanic(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("a stream without a verdict (-want +got):\n%s", diff)
+	}
+}
+
+func TestTheServerCodecLeavesOtherMessagesToTheStandardOne(t *testing.T) {
+	codec := grpcCodec{
+		Codec: decodeCodec(newEvents(benchOptions())),
+	}
+	wire, err := codec.Marshal(durationpb.New(time.Second))
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	got := &durationpb.Duration{}
+	if err := codec.Unmarshal(wire, got); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if diff := cmp.Diff(time.Second, got.AsDuration()); diff != "" {
+		t.Errorf("a message that is no export (-want +got):\n%s", diff)
+	}
+	cutVarint := mem.BufferSlice{
+		mem.SliceBuffer{0x08},
+	}
+	if err := codec.Unmarshal(cutVarint, got); !errors.Is(err, proto.Error) {
+		t.Errorf("a broken message that is no export = %v, want the refusal of the standard codec", err)
 	}
 }
 
@@ -154,7 +182,7 @@ func TestSlowBodiesWriteOneWarnPerInterval(t *testing.T) {
 		AfterInterval []tooSlowRecord
 	}
 	first := tooSlowRecord{
-		Level:   "WARN",
+		Level:   logtest.LevelWarn,
 		Message: "otlp.export.too_slow",
 	}
 	want := outcome{
@@ -162,7 +190,7 @@ func TestSlowBodiesWriteOneWarnPerInterval(t *testing.T) {
 		AfterInterval: []tooSlowRecord{
 			first,
 			{
-				Level:      "WARN",
+				Level:      logtest.LevelWarn,
 				Message:    "otlp.export.too_slow",
 				Suppressed: 1,
 			},
@@ -194,7 +222,7 @@ func TestARefusalForAnUnknownReasonIsInternal(t *testing.T) {
 		Code: codes.Internal,
 		Records: []logLine{
 			{
-				Level:   "ERROR",
+				Level:   logtest.LevelError,
 				Message: "otlp.export.failed",
 			},
 		},
@@ -234,7 +262,7 @@ func TestARefusalWithoutItsDetailsIsLoggedAsAnInternalFailure(t *testing.T) {
 	shared.admissionRejected(t.Context(), grantedTokenID, admission.ErrShareExceeded)
 	want := []logLine{
 		{
-			Level:   "ERROR",
+			Level:   logtest.LevelError,
 			Message: "otlp.export.failed",
 		},
 	}

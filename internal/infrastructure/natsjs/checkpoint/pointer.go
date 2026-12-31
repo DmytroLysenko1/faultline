@@ -3,10 +3,14 @@ package checkpoint
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/DmytroLysenko1/faultline/internal/application/processing"
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 )
 
 const (
@@ -19,6 +23,20 @@ const (
 	createdLayout    = time.RFC3339Nano
 	noStreamCreation = ""
 )
+
+var errPreviousBroken = errors.New("only the previous checkpoint of the pointer is broken")
+
+type unusablePointerError struct {
+	cause error
+}
+
+func (e *unusablePointerError) Error() string {
+	return e.cause.Error()
+}
+
+func (e *unusablePointerError) Unwrap() []error {
+	return []error{e.cause, errCorrupt}
+}
 
 type objectRef struct {
 	Name     string `json:"name"`
@@ -98,13 +116,27 @@ func parseCreated(text string) (time.Time, error) {
 }
 
 func (v *pointerValue) check(maxBytes int64) error {
+	if err := v.checkVersion(); err != nil {
+		return err
+	}
+	if err := v.Current.check(maxBytes); err != nil {
+		return err
+	}
+	err := v.Previous.check(maxBytes)
+	if err == nil || errors.Is(err, processing.ErrCheckpointAboveLimits) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", errPreviousBroken, err)
+}
+
+func (v *pointerValue) checkVersion() error {
+	if v.Version > pointerVersion {
+		return &unusablePointerError{
+			cause: fmt.Errorf("%w: pointer version %d, want %d", topology.ErrCheckpointNewer, v.Version, pointerVersion),
+		}
+	}
 	if v.Version != pointerVersion {
 		return fmt.Errorf("%w: pointer version %d, want %d", errCorrupt, v.Version, pointerVersion)
-	}
-	for _, ref := range []*objectRef{v.Current, v.Previous} {
-		if err := ref.check(maxBytes); err != nil {
-			return err
-		}
 	}
 	return nil
 }
@@ -116,17 +148,30 @@ func (r *objectRef) check(maxBytes int64) error {
 	if err := r.checkName(); err != nil {
 		return err
 	}
-	if err := r.checkContent(maxBytes); err != nil {
+	if err := r.checkContent(); err != nil {
 		return err
 	}
-	return checkDigest(r.Digest)
+	if err := checkDigest(r.Digest); err != nil {
+		return err
+	}
+	return r.checkSize(maxBytes)
 }
 
-func (r *objectRef) checkContent(maxBytes int64) error {
-	if r.NUID == "" || r.Size == 0 || r.Size > unsigned(maxBytes) {
+func (r *objectRef) checkContent() error {
+	if !namesOneSubject(r.NUID) || r.Size == 0 {
 		return fmt.Errorf("%w: pointer object %q of %d bytes, nuid %q", errCorrupt, r.Name, r.Size, r.NUID)
 	}
 	return nil
+}
+
+func (r *objectRef) checkSize(maxBytes int64) error {
+	if r.Size <= unsigned(maxBytes) {
+		return nil
+	}
+	return &unusablePointerError{
+		cause: fmt.Errorf("%w: object %q has %d bytes, the limit is %d", processing.ErrCheckpointAboveLimits,
+			r.Name, r.Size, maxBytes),
+	}
 }
 
 func (r *objectRef) checkName() error {

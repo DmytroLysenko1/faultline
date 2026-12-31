@@ -285,40 +285,40 @@ func checkSpan(observed *span.Span, flags spanFlag, used spanStrings) error {
 	if observed.Kind.Normalized() != observed.Kind {
 		return errUnknownKind
 	}
-	if err := checkService(used.namespace, used.service); err != nil {
+	if err := used.service.checkService(used.namespace); err != nil {
 		return err
 	}
-	return checkOperation(used.operation, observed.Operation.Protocol)
+	return used.operation.checkOperation(observed.Operation.Protocol)
 }
 
-func checkService(namespace, name *tableString) error {
-	if name.serviceIn == namespace {
+func (s *tableString) checkService(namespace *tableString) error {
+	if s.serviceIn == namespace {
 		return nil
 	}
 	service := resource.ServiceRef{
 		Namespace: namespace.text,
-		Name:      name.text,
+		Name:      s.text,
 	}
 	if err := service.Validate(); err != nil {
 		return err
 	}
-	name.serviceIn = namespace
+	s.serviceIn = namespace
 	return nil
 }
 
-func checkOperation(name *tableString, protocol operation.Protocol) error {
+func (s *tableString) checkOperation(protocol operation.Protocol) error {
 	accepted := protocolSet(1) << protocol
-	if name.operationThrough&accepted != 0 {
+	if s.operationThrough&accepted != 0 {
 		return nil
 	}
 	named := operation.Operation{
 		Protocol: protocol,
-		Name:     name.text,
+		Name:     s.text,
 	}
 	if err := named.Validate(); err != nil {
 		return err
 	}
-	name.operationThrough |= accepted
+	s.operationThrough |= accepted
 	return nil
 }
 

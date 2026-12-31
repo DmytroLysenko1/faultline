@@ -6,10 +6,9 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 	"github.com/DmytroLysenko1/faultline/internal/domain/topology/red"
 	faultlinev1 "github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1"
-
-	"github.com/DmytroLysenko1/faultline/internal/domain/topology"
 )
 
 func windowStats(stats *red.WindowStats) *faultlinev1.WindowStats {

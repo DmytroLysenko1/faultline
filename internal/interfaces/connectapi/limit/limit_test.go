@@ -12,6 +12,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/DmytroLysenko1/faultline/internal/gen/proto/faultline/v1/faultlinev1connect"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/apiunit/apiunittest"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/limit"
 )
 
@@ -52,11 +53,7 @@ func connectRequest(t *testing.T) *http.Request {
 
 func newHandler(t *testing.T, next http.Handler, maxConcurrent int64, logger *slog.Logger) *limit.Handler {
 	t.Helper()
-	handler, err := limit.New(next, maxConcurrent, logger)
-	if err != nil {
-		t.Fatalf("limit.New: %v", err)
-	}
-	return handler
+	return limit.New(next, maxConcurrent, apiunittest.Unserved(t, logger))
 }
 
 func silentLogger() *slog.Logger {
@@ -96,7 +93,7 @@ func TestBusySlotsRejectWithoutCallingNext(t *testing.T) {
 	if diff := cmp.Diff(0, next.Calls); diff != "" {
 		t.Errorf("next was called while all slots were busy (-want +got):\n%s", diff)
 	}
-	for _, want := range []string{"api.busy", "procedure=" + faultlinev1connect.GraphServiceGetGraphProcedure} {
+	for _, want := range []string{"api.busy", "reason=slots", "procedure=" + faultlinev1connect.GraphServiceGetGraphProcedure} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("log %q does not contain %q", logs.String(), want)
 		}

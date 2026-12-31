@@ -33,10 +33,47 @@ func TestAFailedSweepLeavesTheStakeStanding(t *testing.T) {
 }
 
 func TestAnUnreadableMetaKeepsEveryChunkWithoutAMeta(t *testing.T) {
+	tests := []struct {
+		name string
+		args unreadableMeta
+	}{
+		{
+			name: "a description that is no JSON",
+			args: unreadableMeta{
+				subject: func(w *world) string {
+					return w.metaSubject(unreadableMetaName)
+				},
+				body: "{not json",
+			},
+		},
+		{
+			name: "a name that is not encoded",
+			args: unreadableMeta{
+				subject: func(w *world) string {
+					return w.store.subjectPrefix() + metaSubjectPart + "not-encoded"
+				},
+				body: `{"nuid":"OLD"}`,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assertChunksKept(t, tt.args)
+		})
+	}
+}
+
+type unreadableMeta struct {
+	subject func(w *world) string
+	body    string
+}
+
+func assertChunksKept(t *testing.T, unreadable unreadableMeta) {
+	t.Helper()
 	w := startWorld(t)
 	stale := w.putObject(t, olderEpoch, 20, imageOf(9))
 	_, _ = w.restorable(t)
-	w.publishRaw(t, w.metaSubject(unreadableMetaName), []byte("{not json"))
+	w.publishRaw(t, unreadable.subject(w), []byte(unreadable.body))
 	orphan := w.store.chunkSubject("OLD")
 	if _, err := w.operator.Publish(t.Context(), orphan, imageOf(9)); err != nil {
 		t.Fatalf("publish orphan: %v", err)
@@ -59,6 +96,24 @@ func TestAnUnreadableMetaKeepsEveryChunkWithoutAMeta(t *testing.T) {
 	}
 	got := w.store.Stats()
 	if got.UnreadableMeta != 1 || got.LastSweepError != "unreadable_meta" {
+		t.Errorf("stats %+v, want one unreadable meta reported", got)
+	}
+}
+
+func TestAStaleMetaThatNamesEveryObjectLeavesTheCurrentCheckpoint(t *testing.T) {
+	w := startWorld(t)
+	stale := w.putObject(t, olderEpoch, 20, imageOf(9))
+	current, _ := w.restorable(t)
+	w.publishRaw(t, w.metaSubject(stale.Name), []byte(`{"nuid":">"}`))
+
+	if _, err := w.store.Stake(t.Context()); err != nil {
+		t.Fatalf("Stake: %v", err)
+	}
+
+	if !slices.Contains(w.subjects(t), w.store.chunkSubject(current.NUID)) {
+		t.Error("the sweep removed the chunks of the current checkpoint")
+	}
+	if got := w.store.Stats(); got.UnreadableMeta != 1 {
 		t.Errorf("stats %+v, want one unreadable meta reported", got)
 	}
 }

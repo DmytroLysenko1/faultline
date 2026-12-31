@@ -23,6 +23,9 @@ func (g generations) retire(offset uint32) {
 }
 
 func (g generations) touch(s *Sketch) {
+	if !s.hasBlock() {
+		return
+	}
 	g.retire(s.offset)
 	s.generation = g.current(s.offset)
 }

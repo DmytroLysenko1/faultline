@@ -86,7 +86,7 @@ func TestTheRetryDelayDoublesUpToTheMinuteAndThePeriod(t *testing.T) {
 				RetryFirst: RetryFirst,
 			}
 
-			got := guard.delayOf(linkWithStreak(tt.args.streak), 0)
+			got := guard.delayOf(linkWithStreak(tt.args.streak))
 
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("delay (-want +got):\n%s", diff)

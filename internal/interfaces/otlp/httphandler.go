@@ -71,7 +71,9 @@ func (h *httpHandler) screen(ctx context.Context, request *http.Request) (verdic
 	held := h.export.gate.check(ctx, request.Header.Values(authorizationHeader))
 	request.Header.Del(authorizationHeader)
 	if held.refusal != nil {
-		return held, negotiatedBody{}, answeredError{h.export.gate.refuse(ctx, held.refusal)}
+		return held, negotiatedBody{}, answeredError{
+			error: h.export.gate.refuse(ctx, held.refusal),
+		}
 	}
 	negotiated, err := negotiate(request.Header, request.ContentLength)
 	return held, negotiated, err
@@ -232,6 +234,31 @@ func (x httpExchange) stopReading(ctx context.Context, controller *http.Response
 	if err := controller.SetReadDeadline(pastDeadline()); err != nil {
 		x.events.interrupted(ctx, fmt.Errorf("stop reading: %w", err))
 	}
+}
+
+func (x httpExchange) exit(ctx context.Context, controller *http.ResponseController) {
+	recovered := recover()
+	if recovered == nil {
+		x.answered(ctx, controller)
+		return
+	}
+	x.countPanic(ctx, recovered)
+	x.abortConnection(ctx, controller)
+}
+
+func (x httpExchange) answered(ctx context.Context, controller *http.ResponseController) {
+	if x.closesAfterAnswer(ctx) {
+		x.abortConnection(ctx, controller)
+	}
+}
+
+func (x httpExchange) closesAfterAnswer(ctx context.Context) bool {
+	return !x.body.atEOF || readingCut(ctx)
+}
+
+func (x httpExchange) abortConnection(ctx context.Context, controller *http.ResponseController) {
+	x.stopReading(ctx, controller)
+	panic(http.ErrAbortHandler)
 }
 
 func (x httpExchange) countPanic(ctx context.Context, recovered any) {

@@ -30,10 +30,6 @@ type published struct {
 	edges       int
 }
 
-func (p published) differsFrom(services *graph.Graph) bool {
-	return len(services.Nodes) != p.nodes || len(services.Edges) != p.edges
-}
-
 func (p published) next(view *graph.View) published {
 	return published{
 		revision:    p.revision + 1,

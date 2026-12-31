@@ -57,7 +57,7 @@ type world struct {
 	rereadDelay    time.Duration
 	override       *bucketState
 	rereadOverride *bucketState
-	invalid        uint64
+	invalid        []string
 	onReread       func(w *world)
 	parkAfter      int
 	unpark         chan struct{}
@@ -207,6 +207,11 @@ func start(t *testing.T, w *world) *running {
 	if err := directory.load(t.Context()); err != nil {
 		t.Fatalf("load: %v", err)
 	}
+	return keepChecking(t, directory)
+}
+
+func keepChecking(t *testing.T, directory *Directory) *running {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	r := &running{
 		directory: directory,
@@ -551,6 +556,9 @@ func TestARegressedBucketIsNeitherReadAgainNorTrustedWhenItLooksWellAgain(t *tes
 		w.change(func(w *world) { w.lastSeq++ })
 		time.Sleep(2 * reload)
 		stats := r.directory.Stats()
+		if diff := gocmp.Diff([]uint64{16, 16, 16}, []uint64{stats.Checks, stats.RegressedChecks, stats.CheckFailures}); diff != "" {
+			t.Errorf("checks, regressed ones and failed ones (-want +got):\n%s", diff)
+		}
 		if !stats.Regressed || r.age() <= 3*reload || time.Since(stats.StateReadAt) > reload {
 			t.Errorf("stats %+v, age %s; want a regression that stays, read again by every check, and no refresh", stats, r.age())
 		}
@@ -1326,29 +1334,32 @@ func TestAFirstLoadOfMostlyInvalidEntriesIsAnError(t *testing.T) {
 	tests := []struct {
 		name    string
 		grants  int
-		invalid uint64
+		invalid []string
 		want    bool
 	}{
 		{
 			name:    "only invalid entries",
 			grants:  0,
-			invalid: 3,
+			invalid: []string{"a", "b", "c"},
 			want:    true,
 		},
 		{
 			name:    "as many invalid as grants",
 			grants:  2,
-			invalid: 2,
+			invalid: []string{"a", "b"},
 			want:    true,
 		},
 		{
 			name:    "fewer invalid than grants",
 			grants:  3,
-			invalid: 1,
+			invalid: []string{"a"},
 		},
 		{
 			name:   "no invalid entries",
 			grants: 2,
+		},
+		{
+			name: "an empty bucket",
 		},
 	}
 	for _, tt := range tests {

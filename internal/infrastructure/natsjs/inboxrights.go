@@ -19,7 +19,6 @@ const (
 	probeInbox          = defaultInboxPrefix + subjectSeparator + probeSubject
 	allSubjects         = ">"
 	anyToken            = "*"
-	deadLetterStream    = "DLQ"
 	accountConnz        = "$SYS.REQ.ACCOUNT.PING.CONNZ"
 	serverConnz         = "$SYS.REQ.SERVER.PING.CONNZ"
 	accountRequests     = "$SYS.REQ.ACCOUNT.>"
@@ -58,7 +57,7 @@ func StreamWriteGuards(_ ProbeScope) []ProbeTarget {
 func DestroyGuards(kvBuckets ...string) []ProbeTarget {
 	return slices.Concat(
 		StreamGuards(probeName, []StreamOp{StreamMsgDelete}),
-		cleanupGuards(deadLetterStream),
+		cleanupGuards(DeadLetterStream),
 		lo.FlatMap(kvBuckets, func(bucket string, _ int) []ProbeTarget {
 			return cleanupGuards(KVStreamPrefix + bucket)
 		}),
@@ -96,8 +95,8 @@ func StreamWriteDeny() []string {
 func StreamDestroyDeny(kvBuckets ...string) []string {
 	return append([]string{
 		LocalAPIPrefix.Stream(StreamMsgDelete, anyToken),
-		LocalAPIPrefix.Stream(StreamPurge, deadLetterStream),
-		LocalAPIPrefix.consumerDelete(deadLetterStream, anyToken),
+		LocalAPIPrefix.Stream(StreamPurge, DeadLetterStream),
+		LocalAPIPrefix.consumerDelete(DeadLetterStream, anyToken),
 	}, lo.FlatMap(kvBuckets, func(bucket string, _ int) []string {
 		return []string{
 			LocalAPIPrefix.Stream(StreamPurge, KVStreamPrefix+bucket),

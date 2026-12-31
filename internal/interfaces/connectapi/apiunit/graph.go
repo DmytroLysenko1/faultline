@@ -1,13 +1,16 @@
 package apiunit
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 
 	"github.com/DmytroLysenko1/faultline/internal/application/rolestack"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi"
 	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/graphservice"
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/limit"
 	"github.com/DmytroLysenko1/faultline/pkg/membudget"
 )
 
@@ -22,13 +25,17 @@ type Graph struct {
 
 func GraphLayer(config *Config, graph *Graph) (rolestack.Layer, error) {
 	budgetErr := graphservice.ValidateResponseBudget(config.ResponseBudget, graph.MaxNodes, graph.MaxEdges)
-	layer, layerErr := Layer(config, WithProbes(graph.Ready, graphRoutes(graph)))
-	if err := errors.Join(budgetErr, layerErr); err != nil {
+	unserved, unservedErr := limit.NewUnserved(config.Clock, config.Logger)
+	layer, layerErr := Layer(config, WithProbes(graph.Ready, graphRoutes(graph, unserved)))
+	if err := errors.Join(budgetErr, unservedErr, layerErr); err != nil {
 		return rolestack.Layer{}, err
 	}
 	responses := graph.responses(config.ResponseBudget)
 	layer.Contributions = func() []membudget.Contribution {
 		return responses
+	}
+	layer.StatsGroups = func(context.Context) []slog.Attr {
+		return []slog.Attr{slog.Group(Component, append(unserved.Stats().Groups(), graph.Service.FailureGroup())...)}
 	}
 	return layer, nil
 }
@@ -48,8 +55,9 @@ func (g *Graph) responses(budget int64) []membudget.Contribution {
 	}
 }
 
-func graphRoutes(graph *Graph) MuxRoutes {
+func graphRoutes(graph *Graph, unserved *limit.Unserved) MuxRoutes {
 	return func(options *connectapi.Options) (*http.ServeMux, error) {
+		options.Unserved = unserved
 		mux, err := connectapi.NewMux(graph.Service, options)
 		if err != nil {
 			return nil, fmt.Errorf("build api: %w", err)

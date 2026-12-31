@@ -16,7 +16,7 @@ func ReadOperation(r *checkpoint.Reader) Operation {
 		Protocol: Protocol(r.Uint8(math.MaxUint8)),
 		Name:     r.Text(MaxNameBytes),
 	}
-	if err := read.Validate(); err != nil && r.Err() == nil {
+	if err := read.Validate(); err != nil {
 		r.Fail(err.Error())
 	}
 	return read

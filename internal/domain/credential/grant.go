@@ -54,3 +54,7 @@ func NewGrant(id ID, tenant string, digest Digest, issuedAt time.Time) (Grant, e
 		IssuedAt: issuedAt,
 	}, nil
 }
+
+func (g *Grant) SameAs(other *Grant) bool {
+	return g.ID == other.ID && g.Tenant == other.Tenant && g.Digest.Equal(other.Digest)
+}

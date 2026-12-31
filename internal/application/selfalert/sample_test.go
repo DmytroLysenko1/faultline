@@ -24,9 +24,11 @@ const (
 	lateDropped     = 105
 	overLimit       = 52
 	droppedSamples  = 43
+	collapsedAdds   = 41
 
 	pairingEvicted    = 61
 	tombstonesEvicted = 62
+	leftOutOfGraph    = 216
 )
 
 func crowd(count int) []resource.ServiceRef {
@@ -56,7 +58,7 @@ func observedSnapshot(owners []resource.ServiceRef, watermarkKnown bool) *topolo
 	stats.Overflow.Offered = 302
 	stats.Overflow.LateDropped = 305
 	stats.Overflow.Reassigned = 307
-	stats.Sketch.CollapsedAdds = 41
+	stats.Sketch.CollapsedAdds = collapsedAdds
 	stats.Sketch.DroppedSamples = droppedSamples
 	stats.Cardinality.Operations = 51
 	stats.Cardinality.OwnersOverLimit = overLimit
@@ -66,6 +68,9 @@ func observedSnapshot(owners []resource.ServiceRef, watermarkKnown bool) *topolo
 	snapshot.PairingStats.EvictedCaller = 63
 	snapshot.PairingStats.Expired = 64
 	snapshot.PairingStats.TombstoneEvicted = tombstonesEvicted
+	snapshot.GraphStats.GraphOverflow = 71
+	snapshot.GraphStats.UnansweredOverflow = 72
+	snapshot.GraphStats.NodeOverflow = 73
 	return snapshot
 }
 
@@ -83,8 +88,10 @@ func observedSample(owners []resource.ServiceRef, watermarkKnown bool) *selfaler
 				Reassigned:        reassigned,
 				LateDropped:       lateDropped,
 				DroppedSamples:    droppedSamples,
+				CollapsedAdds:     collapsedAdds,
 				PairingEvicted:    pairingEvicted,
 				TombstonesEvicted: tombstonesEvicted,
+				LeftOutOfGraph:    leftOutOfGraph,
 			},
 		},
 		Tokens: &selfalert.Tokens{
@@ -162,16 +169,20 @@ func TestASampleCountsOnlyWhatGrewSinceTheRestoredTotals(t *testing.T) {
 				Reassigned:        100,
 				LateDropped:       100,
 				DroppedSamples:    40,
+				CollapsedAdds:     30,
 				PairingEvicted:    60,
 				TombstonesEvicted: 60,
+				LeftOutOfGraph:    200,
 			},
 			want: selfalert.Totals{
 				Offered:           2,
 				Reassigned:        7,
 				LateDropped:       5,
 				DroppedSamples:    3,
+				CollapsedAdds:     11,
 				PairingEvicted:    1,
 				TombstonesEvicted: 2,
+				LeftOutOfGraph:    16,
 			},
 		},
 		{
@@ -181,8 +192,10 @@ func TestASampleCountsOnlyWhatGrewSinceTheRestoredTotals(t *testing.T) {
 				Reassigned:        1_000,
 				LateDropped:       1_000,
 				DroppedSamples:    1_000,
+				CollapsedAdds:     1_000,
 				PairingEvicted:    1_000,
 				TombstonesEvicted: 1_000,
+				LeftOutOfGraph:    1_000,
 			},
 			want: selfalert.TotalsOf(observedSnapshot(nil, true)),
 		},

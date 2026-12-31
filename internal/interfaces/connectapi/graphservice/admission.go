@@ -7,6 +7,8 @@ import (
 	"net/http"
 
 	"golang.org/x/sync/semaphore"
+
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/limit"
 )
 
 var (
@@ -19,16 +21,18 @@ var (
 type Admission struct {
 	Budget   *semaphore.Weighted
 	Capacity int64
+	Unserved *limit.Unserved
 	Next     http.Handler
 }
 
-func NewAdmission(budget int64, next http.Handler) (*Admission, error) {
+func NewAdmission(budget int64, unserved *limit.Unserved, next http.Handler) (*Admission, error) {
 	if budget < 1 {
 		return nil, fmt.Errorf("%w: %d bytes", ErrInvalidBudget, budget)
 	}
 	return &Admission{
 		Budget:   semaphore.NewWeighted(budget),
 		Capacity: budget,
+		Unserved: unserved,
 		Next:     next,
 	}, nil
 }
@@ -37,19 +41,20 @@ func (a *Admission) ServeHTTP(response http.ResponseWriter, request *http.Reques
 	held := &reservation{
 		budget:   a.Budget,
 		capacity: a.Capacity,
+		unserved: a.Unserved,
+		request:  request,
 	}
 	defer held.release()
+	held.body = awaitedBody{
+		ReadCloser: request.Body,
+		held:       held,
+	}
+	admitted := request.WithContext(context.WithValue(request.Context(), reservationKey{}, held))
+	admitted.Body = &held.body
 	a.Next.ServeHTTP(&shrinkingWriter{
 		ResponseWriter: response,
 		held:           held,
-	},
-		request.WithContext(context.WithValue(
-			request.Context(),
-			reservationKey{},
-			held,
-		),
-		),
-	)
+	}, admitted)
 }
 
 func reserve(ctx context.Context, nodes, edges int) error {
@@ -62,7 +67,7 @@ func reserve(ctx context.Context, nodes, edges int) error {
 		return fmt.Errorf("%w: %d bytes, budget %d", ErrTooLarge, weight, held.capacity)
 	}
 	if !held.budget.TryAcquire(weight) {
-		return ErrBusy
+		return held.unserved.Refuse(ctx, limit.ReasonResponseBudget, held.request.URL.Path, ErrBusy)
 	}
 	held.held += weight
 	held.nodes, held.edges = nodes, edges
@@ -74,6 +79,10 @@ type reservationKey struct{}
 type reservation struct {
 	budget   *semaphore.Weighted
 	capacity int64
+	unserved *limit.Unserved
+	request  *http.Request
+	body     awaitedBody
+	overdue  bool
 	held     int64
 	nodes    int
 	edges    int

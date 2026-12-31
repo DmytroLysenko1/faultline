@@ -170,7 +170,3 @@ func (b *Builder) notice(service resource.ServiceRef, side role.Role) {
 func (b *Builder) Fire() {
 	b.Traffic.Fire()
 }
-
-func (b *Builder) StructureChanged() bool {
-	return b.published.differsFrom(b.Graph)
-}

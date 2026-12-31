@@ -19,8 +19,6 @@ import (
 const (
 	fleetServicePrefix   = "service-"
 	fleetOperationPrefix = "GET /operation-"
-	fleetCallerSpanID    = 1
-	fleetCalleeSpanID    = 2
 	fastestLatency       = time.Microsecond
 	slowestLatency       = 30 * time.Second
 	spansPerCall         = 2
@@ -69,7 +67,7 @@ func (f Fleet) call(tb testing.TB, rng *rand.Rand, caller, callee int, at time.T
 	client := span.Fields{
 		TraceID: telemetrytest.NumberedTrace(rng.Uint64()),
 		SpanID: ids.SpanID{
-			fleetCallerSpanID,
+			telemetrytest.CallerSpanID,
 		},
 		Kind:      kind.Client,
 		Start:     start,
@@ -78,7 +76,7 @@ func (f Fleet) call(tb testing.TB, rng *rand.Rand, caller, callee int, at time.T
 	}
 	server := client
 	server.SpanID = ids.SpanID{
-		fleetCalleeSpanID,
+		telemetrytest.CalleeSpanID,
 	}
 	server.ParentSpanID = client.SpanID
 	server.Kind = kind.Server

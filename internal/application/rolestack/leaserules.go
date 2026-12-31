@@ -15,14 +15,14 @@ type leaseLoss struct {
 	err       error
 }
 
-func leaseLost(seen *Observed) bool {
-	return errors.Is(lossOf(seen), ownership.ErrLeaseLost)
+func (o *Observed) leaseLost() bool {
+	return errors.Is(o.loss(), ownership.ErrLeaseLost)
 }
 
 func leaseOutcome(seen *Observed) Outcome {
-	loss := lossOf(seen)
-	attrs := leaseAttrs(StageOf(seen), partitionOf(loss), loss)
-	if seen.Unit != nil && independentStartFailure(seen) && !carriesLeaseLoss(seen.Err) {
+	loss := seen.loss()
+	attrs := leaseAttrs(seen.FailedStage(), partitionOf(loss), loss)
+	if seen.independentStartFailure() && !carriesLeaseLoss(seen.Err) {
 		attrs = append(attrs, slog.String("start_error", seen.Err.Error()))
 	}
 	return Outcome{
@@ -35,15 +35,15 @@ func leaseOutcome(seen *Observed) Outcome {
 	}
 }
 
-func lossOf(seen *Observed) error {
-	if seen.Unit != nil {
-		return seen.Unit
+func (o *Observed) loss() error {
+	if o.Unit != nil {
+		return o.Unit
 	}
-	return seen.Err
+	return o.Err
 }
 
-func leaseLostAfterExit(seen *Observed) bool {
-	return seen.Unit != nil && errors.Is(seen.Err, ownership.ErrLeaseLost)
+func (o *Observed) startLostLease() bool {
+	return carriesLeaseLoss(o.Err)
 }
 
 func leaseFollowupOutcome(seen *Observed) Outcome {
@@ -53,7 +53,7 @@ func leaseFollowupOutcome(seen *Observed) Outcome {
 		Reason: ReasonComponentExit,
 		Level:  slog.LevelWarn,
 		Event:  EventLeaseLost,
-		Attrs:  append(leaseAttrs(StageOf(seen), partitionOf(seen.Err), seen.Err), slog.Bool("followup", true)),
+		Attrs:  append(leaseAttrs(seen.FailedStage(), partitionOf(seen.Err), seen.Err), slog.Bool(followupKey, true)),
 	}
 }
 
@@ -149,19 +149,15 @@ func leaseLossIn(exit keptLeaseExit, snapshotStage string, failures []StopFailur
 			err:       exit.err,
 		}
 	}
-	index := slices.IndexFunc(failures, lostItsLease)
+	index := slices.IndexFunc(failures, StopFailure.lostItsLease)
 	if index < 0 {
 		return nil
 	}
 	return &leaseLoss{
 		stage:     stageStopping,
 		partition: failures[index].Layer,
-		err:       failureCause(failures[index], index),
+		err:       failures[index].cause(),
 	}
-}
-
-func lostItsLease(failure StopFailure) bool {
-	return carriesLeaseLoss(failure.Err)
 }
 
 func leaseLostOutcome(loss *leaseLoss, owed bool) Outcome {
@@ -175,7 +171,7 @@ func leaseLostOutcome(loss *leaseLoss, owed bool) Outcome {
 		return outcome
 	}
 	outcome.Level = slog.LevelWarn
-	outcome.Attrs = append(outcome.Attrs, slog.Bool("followup", true))
+	outcome.Attrs = append(outcome.Attrs, slog.Bool(followupKey, true))
 	return outcome
 }
 

@@ -1,6 +1,10 @@
 package graphservice
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/DmytroLysenko1/faultline/internal/interfaces/connectapi/limit"
+)
 
 const (
 	headerContentEncoding = "Content-Encoding"
@@ -15,7 +19,9 @@ type shrinkingWriter struct {
 
 func (w *shrinkingWriter) Write(body []byte) (int, error) {
 	w.held.shrink(compressed(w.Header()))
-	return w.ResponseWriter.Write(body)
+	written, err := w.ResponseWriter.Write(body)
+	w.held.checkDeadline(w.held.request.Context(), limit.StageAnswer, err)
+	return written, err
 }
 
 func (w *shrinkingWriter) Flush() {

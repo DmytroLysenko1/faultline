@@ -3,6 +3,7 @@ package tokenscli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -22,7 +23,7 @@ type tokenAdmin interface { //nolint:interfacebloat // one method for each comma
 	Init(ctx context.Context, replicas int) (string, error)
 	Issue(ctx context.Context, out tokenadmin.Output, replicas int, tenant string) (string, error)
 	Revoke(ctx context.Context, out tokenadmin.Output, id credential.ID) (string, error)
-	List(ctx context.Context, out tokenadmin.Output) ([]credential.Grant, error)
+	List(ctx context.Context, out tokenadmin.Output) ([]credential.Grant, string, error)
 }
 
 type refuser interface {
@@ -114,6 +115,13 @@ func Run(ctx context.Context, request *Request, config *Config) (rolestack.ExitC
 	return rolestack.ExitOK, nil
 }
 
+func printUsage(_ context.Context, _ tokenAdmin, _ *Request, out *output) error {
+	if _, err := fmt.Fprintln(out.config.Stdout, Usage()); err != nil {
+		return fmt.Errorf("usage on stdout: %w", err)
+	}
+	return nil
+}
+
 func initTokens(ctx context.Context, admin tokenAdmin, request *Request, out *output) error {
 	report, err := admin.Init(ctx, request.Replicas)
 	if err != nil {
@@ -139,9 +147,15 @@ func revokeToken(ctx context.Context, admin tokenAdmin, request *Request, out *o
 }
 
 func listTokens(ctx context.Context, admin tokenAdmin, _ *Request, out *output) error {
-	grants, err := admin.List(ctx, out)
+	grants, note, err := admin.List(ctx, out)
 	if err != nil {
 		return err
 	}
-	return out.list(grants)
+	if err := out.list(grants); err != nil {
+		return err
+	}
+	if note == "" {
+		return nil
+	}
+	return out.note(note)
 }

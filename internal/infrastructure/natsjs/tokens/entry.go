@@ -17,6 +17,7 @@ const (
 	operationDelete = "DEL"
 	operationPurge  = "PURGE"
 	issuedAtLayout  = time.RFC3339Nano
+	maxNamedEntries = 10
 )
 
 var (
@@ -38,6 +39,18 @@ func idOf(subject string) (credential.ID, error) {
 		return "", fmt.Errorf("subject %q: %w", subject, errInvalidEntry)
 	}
 	return id, nil
+}
+
+func entryName(subject string) string {
+	id, err := idOf(subject)
+	if err != nil {
+		return fmt.Sprintf("a key of %d bytes that is no token id", len(strings.TrimPrefix(subject, subjectPrefix)))
+	}
+	return string(id)
+}
+
+func namedEntries(names []string) []string {
+	return names[:min(len(names), maxNamedEntries)]
 }
 
 func encodeEntry(grant *credential.Grant) ([]byte, error) {

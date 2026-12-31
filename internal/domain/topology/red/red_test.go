@@ -113,22 +113,6 @@ func TestSummariesWithoutLatencyHaveNoPercentiles(t *testing.T) {
 	}
 }
 
-func TestEveryStreamPaneKindHasADomainKind(t *testing.T) {
-	counts := red.Counts{Requests: 1}
-	want := map[stream.PaneKind]red.PaneKind{
-		stream.PaneEarly:  red.PaneEarly,
-		stream.PaneOnTime: red.PaneOnTime,
-		stream.PaneLate:   red.PaneLate,
-	}
-	got := make(map[stream.PaneKind]red.PaneKind, len(want))
-	for kind := range want {
-		got[kind] = red.SummarizeCounts(paneAt(kind, 1), &counts, windowSize).Kind
-	}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("pane kinds (-want +got):\n%s", diff)
-	}
-}
-
 func TestRateAndErrorRatio(t *testing.T) {
 	tests := []struct {
 		Name string
@@ -201,6 +185,12 @@ func TestSummariesOutsideTheWindowAreWiringPanics(t *testing.T) {
 			red.SummarizeCounts(paneAt(stream.PaneEarly, 0), &red.Counts{}, windowSize+time.Nanosecond)
 		}},
 		{Name: "unknown pane kind", Args: func() { red.SummarizeCounts(paneAt(0, 0), &red.Counts{}, windowSize) }},
+		{
+			Name: "a pane kind after the last one",
+			Args: func() {
+				red.SummarizeCounts(paneAt(stream.PaneLate+1, 0), &red.Counts{}, windowSize)
+			},
+		},
 		{Name: "more failures than requests", Args: func() {
 			red.SummarizeCounts(paneAt(stream.PaneEarly, 0), &red.Counts{Requests: 1, Failed: 2}, windowSize)
 		}},

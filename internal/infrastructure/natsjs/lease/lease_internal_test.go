@@ -18,6 +18,7 @@ import (
 	"github.com/DmytroLysenko1/faultline/internal/infrastructure/natsjs"
 	wallclock "github.com/DmytroLysenko1/faultline/pkg/clock"
 	"github.com/DmytroLysenko1/faultline/pkg/dnslabel"
+	"github.com/DmytroLysenko1/faultline/pkg/testkit/logtest"
 )
 
 const (
@@ -310,6 +311,20 @@ func TestOptionsRefuseTimingsThatCannotKeepOneHolder(t *testing.T) {
 		{Name: "partition outside the topology", Args: func(o *Options) { o.Partition = onePartition },
 			WantErr: ErrInvalidOptions},
 		{Name: "zero timing", Args: func(o *Options) { o.RetryEvery = 0 }, WantErr: ErrInvalidOptions},
+		{
+			Name: "a renewal without a pause",
+			Args: func(o *Options) {
+				o.RenewEvery = 0
+			},
+			WantErr: ErrInvalidOptions,
+		},
+		{
+			Name: "an attempt without time",
+			Args: func(o *Options) {
+				o.AttemptTime = 0
+			},
+			WantErr: ErrInvalidOptions,
+		},
 		{Name: "attempt longer than the retry", Args: func(o *Options) { o.AttemptTime = 2 * time.Second },
 			WantErr: ErrInvalidOptions},
 		{Name: "key outlives Valid by less than the clock margin", Args: func(o *Options) { o.TTL = 24 * time.Second },
@@ -496,8 +511,14 @@ func TestAKVOutageAroundLostAfterKeepsTheLease(t *testing.T) {
 	}{
 		{Name: "shorter than LostAfter", Args: 10 * time.Second},
 		{Name: "longer than LostAfter", Args: 22 * time.Second, Want: []logged{
-			{Level: "WARN", Message: "lease.suspended"},
-			{Level: "INFO", Message: "lease.resumed"},
+			{
+				Level:   logtest.LevelWarn,
+				Message: "lease.suspended",
+			},
+			{
+				Level:   logtest.LevelInfo,
+				Message: "lease.resumed",
+			},
 		}},
 	}
 	for _, tt := range tests {

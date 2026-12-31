@@ -29,6 +29,7 @@ const (
 	CheckpointStale         = "checkpoint.stale"
 	PairingSaturated        = "pairing.saturated"
 	TombstonesEvicting      = "pairing.tombstones_evicting"
+	GraphLimitReached       = "graph.limit_reached"
 
 	minOffered      = 1_000
 	raiseRatio      = 0.01
@@ -37,7 +38,7 @@ const (
 	clearReports    = 2
 	countHold       = time.Hour
 	oneReport       = 1
-	limitReached    = 1
+	flagSet         = 1
 )
 
 type verdict uint8
@@ -92,7 +93,7 @@ type Rule struct {
 }
 
 func GraphRules(watermarkLag time.Duration) []Rule {
-	return slices.Concat(ratioRules(), stateRules(watermarkLag), pairingRules())
+	return slices.Concat(ratioRules(), stateRules(watermarkLag), pairingRules(), limitRules())
 }
 
 func graphOf(sample *Sample) *Graph {
@@ -140,7 +141,7 @@ func stateRules(watermarkLag time.Duration) []Rule {
 			return graph.SeriesLimitReached
 		}),
 		countRule(SketchBudgetExhausted, clearReports, graphOf, func(graph *Graph) uint64 {
-			return graph.Counted.DroppedSamples
+			return graph.Counted.DroppedSamples + graph.Counted.CollapsedAdds
 		}),
 	}
 }
@@ -152,6 +153,14 @@ func pairingRules() []Rule {
 		}),
 		countRule(TombstonesEvicting, clearReports, graphOf, func(graph *Graph) uint64 {
 			return graph.Counted.TombstonesEvicted
+		}),
+	}
+}
+
+func limitRules() []Rule {
+	return []Rule{
+		countRule(GraphLimitReached, clearReports, graphOf, func(graph *Graph) uint64 {
+			return graph.Counted.LeftOutOfGraph
 		}),
 	}
 }
@@ -233,7 +242,7 @@ func flagOf[T any](source func(*Sample) *T, flag func(*T) bool) reader {
 			return Reading{}, verdictLow
 		}
 		return Reading{
-			Value: limitReached,
+			Value: flagSet,
 		}, verdictHigh
 	})
 }
