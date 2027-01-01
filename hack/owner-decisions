@@ -149,3 +149,5 @@ d171 tool hack/internal/load/testdata/foreign/missing/missing.go - 79b4c10d916f
 d172 tool hack/internal/load/testdata/foreign/mixed/first.go - 7008d51281ce
 d173 tool hack/internal/load/testdata/foreign/mixed/second.go - a30e80b92e0a
 d174 tool hack/internal/load/testdata/foreign/only/only.go - e4b294d979f6
+d175 ci .github/workflows/stress.yml 61c75a2ae279 f6488fcd8a95
+d176 make Makefile f34a3305ee12 de9f01571670

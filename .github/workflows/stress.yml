@@ -19,6 +19,9 @@ jobs:
       matrix:
         target:
           - test-stress-races
+          - test-stress-sweeps
+          - test-stress-shutdown
+          - test-stress-kills
           - test-stress-floods
           - test-stress-selfalert
     runs-on: ubuntu-24.04

@@ -126,10 +126,11 @@ ci-verify-check: ## Fail when a prerequisite of verify is not run by exactly one
 	./hack/ci-verify-check.sh Makefile .github/workflows/ci.yml
 
 .PHONY: shutdown-tests-check
-shutdown-tests-check: ## Fail when the SHUTDOWN_TESTS, LEASE_ORDER_TESTS or SELFALERT_TESTS pattern has a space or selects no test for a listed name
+shutdown-tests-check: ## Fail when the SHUTDOWN_TESTS, LEASE_ORDER_TESTS, SELFALERT_TESTS or SWEEP_TESTS pattern has a space or selects no test for a listed name
 	$(call selects-every-name,SHUTDOWN_TESTS,$(SHUTDOWN_TESTS),$(SHUTDOWN_NAMES),$(SHUTDOWN_PACKAGES))
 	$(call selects-every-name,LEASE_ORDER_TESTS,$(LEASE_ORDER_TESTS),$(LEASE_ORDER_NAMES),$(LEASE_ORDER_PACKAGES))
 	$(call selects-every-name,SELFALERT_TESTS,$(SELFALERT_TESTS),$(SELFALERT_NAMES),$(SELFALERT_PACKAGES))
+	$(call selects-every-name,SWEEP_TESTS,$(SWEEP_TESTS),$(SWEEP_NAMES),$(SWEEP_PACKAGES))
 
 define selects-every-name
 	@case '$(2)' in *' '*) echo "$(1) has a space: $(2)"; exit 1;; esac
@@ -197,6 +198,7 @@ STRESS_PACKAGES := ./internal/application/ingest/... ./internal/application/proc
 	./internal/infrastructure/journaltest/... ./internal/infrastructure/memgraph/... ./test/pipeline/...
 STRESS_COUNT := 200
 STRESS_TIMEOUT := 30m
+SWEEP_STRESS_TIMEOUT := 80m
 SHUTDOWN_STRESS_TIMEOUT := 25m
 LEASE_ORDER_STRESS_COUNT := 5
 LEASE_ORDER_STRESS_TIMEOUT := 15m
@@ -232,6 +234,9 @@ LEASE_ORDER_PACKAGES := ./internal/application/rolestack/
 SELFALERT_NAMES := TestADeletedStreamKeepsTheFillAlert TestAStalledDeadLetterRaisesTheLag
 SELFALERT_TESTS := ^($(subst $(space),|,$(strip $(SELFALERT_NAMES))))$$
 SELFALERT_PACKAGES := ./cmd/faultline/
+SWEEP_NAMES := TestAnOutageIsNamedWhateverTheClocks TestLateSpansLostInAnOutageAreMarked TestAWindowCarriesExactlyThePausesItMet
+SWEEP_TESTS := ^($(subst $(space),|,$(strip $(SWEEP_NAMES))))$$
+SWEEP_PACKAGES := ./internal/application/processing/
 KILL_TEST := ^($(subst $(space),|,$(strip $(KILL_NAMES))))$$
 
 BENCH_DIR := tmp/bench
@@ -266,18 +271,28 @@ fuzz: ## Run every Fuzz* target for FUZZTIME each (default 60s); seed corpora al
 	./hack/fuzz.sh
 
 .PHONY: test-stress
-test-stress: test-stress-races test-stress-floods test-stress-selfalert ## Every stress run (nightly CI as three jobs, before a tag)
+test-stress: test-stress-races test-stress-sweeps test-stress-shutdown test-stress-kills test-stress-floods test-stress-selfalert ## Every stress run (nightly CI, one job each; before a tag)
 
 .PHONY: test-stress-floods
 test-stress-floods: ## Connection floods against the OTLP ports, the heap budgets on Linux only
 	TEST_CONN_FLOOD=1 go test -count=1 -timeout=$(CONN_FLOOD_TIMEOUT) -run '$(CONN_FLOOD_TESTS)' ./internal/interfaces/otlp/
 
 .PHONY: test-stress-races
-test-stress-races: ## Repeat concurrency-sensitive tests under the race detector, then the kill tests
-	go test -race -count=$(STRESS_COUNT) -timeout=$(STRESS_TIMEOUT) $(STRESS_PACKAGES)
+test-stress-races: ## Repeat concurrency-sensitive tests under the race detector; the sweeps have a target of their own
+	go test -race -count=$(STRESS_COUNT) -timeout=$(STRESS_TIMEOUT) -skip '$(SWEEP_TESTS)' $(STRESS_PACKAGES)
+
+.PHONY: test-stress-sweeps
+test-stress-sweeps: ## Repeat the sweeps of processing, which alone take longer than all its other tests
+	go test -race -count=$(STRESS_COUNT) -timeout=$(SWEEP_STRESS_TIMEOUT) -run '$(SWEEP_TESTS)' $(SWEEP_PACKAGES)
+
+.PHONY: test-stress-shutdown
+test-stress-shutdown: ## Repeat the shutdown and lease order tests and pkg/stream under the race detector
 	go test -race -count=$(STRESS_COUNT) -timeout=$(SHUTDOWN_STRESS_TIMEOUT) -run '$(SHUTDOWN_TESTS)' $(SHUTDOWN_PACKAGES)
 	go test -race -count=$(LEASE_ORDER_STRESS_COUNT) -timeout=$(LEASE_ORDER_STRESS_TIMEOUT) -run '$(LEASE_ORDER_TESTS)' $(LEASE_ORDER_PACKAGES)
 	go test -race -count=$(STREAM_STRESS_COUNT) -timeout=$(STREAM_STRESS_TIMEOUT) ./pkg/stream/...
+
+.PHONY: test-stress-kills
+test-stress-kills: ## Kill real processes at every point and at random ones
 	TEST_KILL_STRESS=1 TEST_KILL_RANDOM_POINTS=$(KILL_STRESS_POINTS) TEST_KILL_REAL_TTL=1 go test -count=1 -timeout=$(KILL_STRESS_TIMEOUT) -run '$(KILL_TEST)' ./cmd/faultline/
 
 .PHONY: test-stress-selfalert
